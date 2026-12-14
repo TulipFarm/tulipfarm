@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { lockAuthorization } from '@tulipfarm/access';
-import { createWorkspaceRuntime, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import {
+  createWorkspaceRuntime,
+  commonCompatibility,
+  StorageUnavailableError,
+} from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { fixture, loadPlatformBaseline } from '../../workspace-storage/test/integration/fixture.ts';
 import { activeTaskWork, reserveTaskWork, withTaskWork } from '../src/task-activity.ts';
@@ -268,5 +272,26 @@ test('active-work lifetime owns clocks and cleanup across caller transactions', 
     );
     assert.equal((await entries(task.id))[0].status, 'running');
     assert.equal(await charged(task.id), '60000');
+  });
+
+  await t.test('transient storage errors during settlement retry and settle actual elapsed time', async () => {
+    const task = await start();
+    let attempts = 0;
+    await withTaskWork(
+      async operation => {
+        attempts++;
+        if (attempts < 3) throw new StorageUnavailableError('wait_timeout');
+        return locked(task.id, operation);
+      },
+      async work => {
+        await work.admit(() => locked(task.id, tx => reserveTaskWork(tx, task.id, 'tool')));
+        now += 15;
+      },
+    );
+    assert.equal(attempts, 3);
+    assert.deepEqual(await entries(task.id), [
+      { status: 'settled', reserved_milliseconds: '60000', settled_milliseconds: '15' },
+    ]);
+    assert.equal(await charged(task.id), '15');
   });
 });

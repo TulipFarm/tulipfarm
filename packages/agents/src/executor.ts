@@ -27,10 +27,13 @@ import {
   canAccessAsset,
   canAccessTable,
   currentMember,
+  deferRemoteSourceChecks,
+  flushDeferredRemoteSourceChecks,
   lockAuthorization,
   protectedSourceClosure,
   requireTablePermission,
   withMcpSourceContext,
+  withRemoteSourceCheckMemo,
   type Actor,
   type HumanActor,
   type AuthorizationTransaction,
@@ -271,19 +274,21 @@ export function createAgentExecutor(options: Options) {
     publish = true,
     parallel = false,
   ): Promise<T> {
-    return runtime.transaction(ids.workspaceId, agentCompatibility, async tx => {
-      await lockAuthorization(tx);
-      const binding = await taskRun(tx, ids.runId);
-      if (binding && !parallel) await lockTask(tx, binding.task_id);
-      await tx.client.query(
-        `SELECT id FROM ${relation(tx, 'tf_agent_runs')} WHERE id=$1${parallel ? '' : ' FOR UPDATE'}`,
-        [ids.runId],
-      );
-      if (!options.internalActivity) await requireHumanRun(tx, ids.runId);
-      const result = await operation(tx);
-      if (publish) await options.internalActivity?.(tx, ids);
-      return result;
-    });
+    return deferRemoteSourceChecks(() =>
+      runtime.transaction(ids.workspaceId, agentCompatibility, async tx => {
+        await lockAuthorization(tx);
+        const binding = await taskRun(tx, ids.runId);
+        if (binding && !parallel) await lockTask(tx, binding.task_id);
+        await tx.client.query(
+          `SELECT id FROM ${relation(tx, 'tf_agent_runs')} WHERE id=$1${parallel ? '' : ' FOR UPDATE'}`,
+          [ids.runId],
+        );
+        if (!options.internalActivity) await requireHumanRun(tx, ids.runId);
+        const result = await operation(tx);
+        if (publish) await options.internalActivity?.(tx, ids);
+        return result;
+      }),
+    );
   }
 
   async function runTaskBrowser(
@@ -524,772 +529,792 @@ export function createAgentExecutor(options: Options) {
     const parsed = executionIdsSchema.safeParse(input);
     if (!parsed.success) return 'failed';
     const ids = parsed.data;
-    return withTaskWork(
-      operation => executionTransaction(ids, operation),
-      async work => {
-        try {
-          const admitted = await work.admit(() =>
-            executionTransaction(
-              ids,
-              async tx => {
-                const binding = await taskRun(tx, ids.runId);
-                if (!binding) return 'legacy';
-                const row = callRowSchema
-                  .optional()
-                  .parse(
+    return withRemoteSourceCheckMemo(() =>
+      withTaskWork(
+        operation => executionTransaction(ids, operation),
+        async work => {
+          try {
+            const admitted = await work.admit(() =>
+              executionTransaction(
+                ids,
+                async tx => {
+                  const binding = await taskRun(tx, ids.runId);
+                  if (!binding) return 'legacy';
+                  const row = callRowSchema
+                    .optional()
+                    .parse(
+                      (
+                        await tx.client.query(
+                          `SELECT * FROM ${relation(tx, 'tf_agent_tool_calls')} WHERE id=$1 AND run_id=$2`,
+                          [ids.callId, ids.runId],
+                        )
+                      ).rows[0],
+                    );
+                  if (!row) throw new AccessDenied();
+                  if (['completed', 'failed', 'blocked'].includes(row.status)) return 'legacy';
+                  if (row.call.tool === 'github.personal.propose' && (await taskGitHubWaiting(tx, ids.callId)))
+                    return null;
+                  if (
+                    row.call.tool === 'mcp.call' &&
                     (
                       await tx.client.query(
-                        `SELECT * FROM ${relation(tx, 'tf_agent_tool_calls')} WHERE id=$1 AND run_id=$2`,
-                        [ids.callId, ids.runId],
-                      )
-                    ).rows[0],
-                  );
-                if (!row) throw new AccessDenied();
-                if (['completed', 'failed', 'blocked'].includes(row.status)) return 'legacy';
-                if (row.call.tool === 'github.personal.propose' && (await taskGitHubWaiting(tx, ids.callId)))
-                  return null;
-                if (
-                  row.call.tool === 'mcp.call' &&
-                  (
-                    await tx.client.query(
-                      `SELECT 1 FROM ${relation(tx, 'tf_mcp_actions')} a LEFT JOIN ${relation(tx, 'tf_mcp_claims')} c ON c.action_id=a.id LEFT JOIN ${relation(tx, 'tf_mcp_receipts')} r ON r.action_id=a.id WHERE a.id=$1 AND ((c.action_id IS NULL AND a.expires_at>clock_timestamp() AND NOT EXISTS(SELECT 1 FROM ${relation(tx, 'tf_mcp_decisions')} d WHERE d.action_id=a.id) AND NOT EXISTS(SELECT 1 FROM ${relation(tx, 'tf_mcp_policy_evaluations')} p WHERE p.action_id=a.id) AND NOT EXISTS(SELECT 1 FROM ${relation(tx, 'tf_mcp_cancellations')} x WHERE x.action_id=a.id)) OR (r.status='outcome-unknown' AND NOT EXISTS(SELECT 1 FROM ${relation(tx, 'tf_mcp_reconciliations')} x WHERE x.action_id=a.id AND x.observation<>'still-unknown')) OR (c.deadline>clock_timestamp() AND r.action_id IS NULL))`,
-                      [ids.callId],
-                    )
-                  ).rowCount
-                )
-                  return null;
-                const owner = await taskOutputAllowed(tx, ids.workspaceId, ids.runId, true);
-                if (
-                  (
-                    await tx.client.query(
-                      `SELECT 1 FROM ${relation(tx, 'tf_agent_tool_calls')} WHERE run_id=$1 AND sequence<$2 AND status<>'completed'`,
-                      [ids.runId, row.sequence],
-                    )
-                  ).rowCount &&
-                  row.call.tool.startsWith('slack.')
-                )
-                  return null;
-                if (
-                  row.call.tool.startsWith('slack.') &&
-                  (
-                    await tx.client.query(
-                      `SELECT 1 FROM ${relation(tx, 'tf_slack_actions')} a JOIN ${relation(tx, 'tf_slack_action_effects')} e ON e.action_id=a.id LEFT JOIN ${relation(tx, 'tf_slack_action_decisions')} d ON d.action_id=a.id WHERE a.id=$1 AND a.expires_at>clock_timestamp() AND ((e.state='pending' AND a.approval_required AND d.decision IS NULL) OR (e.state IN ('retry','sending') AND e.next_attempt_at>clock_timestamp()))`,
-                      [ids.callId],
-                    )
-                  ).rowCount
-                )
-                  return null;
-                if (
-                  ['rows.create', 'rows.update', 'rows.delete'].includes(row.call.tool) &&
-                  typeof (await taskActionEligibility(tx, owner, ids.runId, ids.callId, row.call, false)) === 'string'
-                )
-                  return null;
-                if (
-                  (
-                    await tx.client.query(
-                      `SELECT 1 FROM ${relation(tx, 'tf_model_attempts')} WHERE run_id=$1 AND status='running' AND lease_until>clock_timestamp()`,
-                      [ids.runId],
-                    )
-                  ).rowCount
-                )
-                  return null;
-                if (batch) {
-                  if (
-                    !(await batch.work.live(tx, binding.task_id)) ||
-                    !(
-                      await tx.client.query(
-                        `SELECT 1 FROM ${relation(tx, 'tf_agent_task_tool_usage')} WHERE task_id=$1 AND call_id=$2`,
-                        [binding.task_id, ids.callId],
+                        `SELECT 1 FROM ${relation(tx, 'tf_mcp_actions')} a LEFT JOIN ${relation(tx, 'tf_mcp_claims')} c ON c.action_id=a.id LEFT JOIN ${relation(tx, 'tf_mcp_receipts')} r ON r.action_id=a.id WHERE a.id=$1 AND ((c.action_id IS NULL AND a.expires_at>clock_timestamp() AND NOT EXISTS(SELECT 1 FROM ${relation(tx, 'tf_mcp_decisions')} d WHERE d.action_id=a.id) AND NOT EXISTS(SELECT 1 FROM ${relation(tx, 'tf_mcp_policy_evaluations')} p WHERE p.action_id=a.id) AND NOT EXISTS(SELECT 1 FROM ${relation(tx, 'tf_mcp_cancellations')} x WHERE x.action_id=a.id)) OR (r.status='outcome-unknown' AND NOT EXISTS(SELECT 1 FROM ${relation(tx, 'tf_mcp_reconciliations')} x WHERE x.action_id=a.id AND x.observation<>'still-unknown')) OR (c.deadline>clock_timestamp() AND r.action_id IS NULL))`,
+                        [ids.callId],
                       )
                     ).rowCount
                   )
                     return null;
-                  return batch.work;
-                }
-                if (await activeTaskWork(tx, binding.task_id)) return null;
-                if (!(await admitTaskCall(tx, binding.task_id, ids.callId))) return null;
-                return reserveTaskWork(tx, binding.task_id, 'tool');
-              },
-              false,
-              Boolean(batch),
-            ),
-          );
-          if (!admitted) return 'waiting';
-          const outcome = await executionTransaction(
-            ids,
-            async transaction => {
-              if (!(await work.live(transaction))) return 'waiting';
-              const executeCall = async () => {
-                await lockAuthorization(transaction);
-                const run = runRowSchema
-                  .optional()
-                  .parse(
+                  const owner = await taskOutputAllowed(tx, ids.workspaceId, ids.runId, true);
+                  if (
                     (
-                      await transaction.client.query(
-                        `SELECT * FROM ${relation(transaction, 'tf_agent_runs')} WHERE id = $1${batch ? '' : ' FOR UPDATE'}`,
+                      await tx.client.query(
+                        `SELECT 1 FROM ${relation(tx, 'tf_agent_tool_calls')} WHERE run_id=$1 AND sequence<$2 AND status<>'completed'`,
+                        [ids.runId, row.sequence],
+                      )
+                    ).rowCount &&
+                    row.call.tool.startsWith('slack.')
+                  )
+                    return null;
+                  if (
+                    row.call.tool.startsWith('slack.') &&
+                    (
+                      await tx.client.query(
+                        `SELECT 1 FROM ${relation(tx, 'tf_slack_actions')} a JOIN ${relation(tx, 'tf_slack_action_effects')} e ON e.action_id=a.id LEFT JOIN ${relation(tx, 'tf_slack_action_decisions')} d ON d.action_id=a.id WHERE a.id=$1 AND a.expires_at>clock_timestamp() AND ((e.state='pending' AND a.approval_required AND d.decision IS NULL) OR (e.state IN ('retry','sending') AND e.next_attempt_at>clock_timestamp()))`,
+                        [ids.callId],
+                      )
+                    ).rowCount
+                  )
+                    return null;
+                  if (
+                    ['rows.create', 'rows.update', 'rows.delete'].includes(row.call.tool) &&
+                    typeof (await taskActionEligibility(tx, owner, ids.runId, ids.callId, row.call, false)) === 'string'
+                  )
+                    return null;
+                  if (
+                    (
+                      await tx.client.query(
+                        `SELECT 1 FROM ${relation(tx, 'tf_model_attempts')} WHERE run_id=$1 AND status='running' AND lease_until>clock_timestamp()`,
                         [ids.runId],
                       )
-                    ).rows[0],
-                  );
-                if (!run || !['ready', 'running', 'waiting'].includes(run.status)) throw new AccessDenied();
-                const row = callRowSchema
-                  .optional()
-                  .parse(
-                    (
-                      await transaction.client.query(
-                        `SELECT * FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE id = $1 AND run_id = $2 FOR UPDATE`,
-                        [ids.callId, ids.runId],
-                      )
-                    ).rows[0],
-                  );
-                if (!row) throw new AccessDenied();
-                const definition = agentDefinitionSchema.parse(
-                  (
-                    await transaction.client.query(
-                      `SELECT definition FROM ${relation(transaction, 'tf_agent_definitions')} WHERE agent_id = $1 AND revision = $2`,
-                      [run.agent_id, run.definition_revision],
+                    ).rowCount
+                  )
+                    return null;
+                  if (batch) {
+                    if (
+                      !(await batch.work.live(tx, binding.task_id)) ||
+                      !(
+                        await tx.client.query(
+                          `SELECT 1 FROM ${relation(tx, 'tf_agent_task_tool_usage')} WHERE task_id=$1 AND call_id=$2`,
+                          [binding.task_id, ids.callId],
+                        )
+                      ).rowCount
                     )
-                  ).rows[0]?.definition,
-                );
-                const binding = await taskRun(transaction, ids.runId);
-                const delegationTools = binding
-                  ? z
-                      .array(toolNameSchema)
-                      .nullable()
-                      .parse(
-                        (
-                          await transaction.client.query(
-                            `SELECT delegation_tools FROM ${relation(transaction, 'tf_agent_tasks')} WHERE id=$1`,
-                            [binding.task_id],
-                          )
-                        ).rows[0]?.delegation_tools ?? null,
-                      )
-                  : null;
-                const automaticSkillRead = row.call.tool === 'skills.read' && (definition.skills?.length ?? 0) > 0;
-                if (
-                  row.call.tool === 'api.request' ||
-                  row.call.tool === 'files.read' ||
-                  row.call.tool === 'secrets.request' ||
-                  row.call.tool === 'secrets.list'
-                ) {
-                  if (!binding) throw new AccessDenied();
-                } else if (isMcpCall(row.call)) {
-                  if (!definition.mcp?.length || delegationTools !== null) throw new AccessDenied();
-                } else if (
-                  !withBrowserGrant(
-                    withKnowledgeRetrieveGrant(
-                      definition.tools.filter(tool => delegationTools === null || delegationTools.includes(tool)),
-                    ),
-                  ).includes(row.call.tool) &&
-                  !automaticSkillRead
-                )
-                  throw new AccessDenied();
-                if (automaticSkillRead && delegationTools !== null && !delegationTools.includes('skills.read'))
-                  throw new AccessDenied();
-                if (row.call.tool === 'skills.read') {
-                  const { skillId } = row.call;
-                  const selected = definition.skills?.find(selection => selection.id === skillId);
-                  if (automaticSkillRead && (!selected || selected.revision !== row.call.revision))
-                    throw new AccessDenied();
-                  if (
-                    z.uuid().safeParse(row.call.skillId).success &&
-                    (!selected || selected.revision !== row.call.revision)
-                  )
-                    throw new AccessDenied();
-                  if (selected && row.call.revision !== undefined && selected.revision !== row.call.revision)
-                    throw new AccessDenied();
-                  if (z.uuid().safeParse(row.call.skillId).success && !/^[a-f0-9]{64}$/.test(row.call.revision ?? ''))
-                    throw new AccessDenied();
-                }
-                const actor: Actor = { kind: 'agent', runId: ids.runId };
-                await requireExternalRun(transaction, ids.workspaceId, ids.runId, options.externalGuard);
-                const procedures = await resolveRunProcedures(transaction, ids.runId);
-                const taskAssociated = await executeTaskCall(
-                  transaction,
-                  ids.workspaceId,
-                  ids.runId,
-                  ids.callId,
-                  row.call,
-                  row.status === 'completed',
-                  work.reserved ? work : null,
-                  Boolean(batch),
-                );
-                if (typeof taskAssociated === 'string') return taskAssociated;
-                if (row.call.tool === 'agents.task.start' || row.call.tool === 'agents.task.read') {
-                  if (!binding || run.kind !== 'delegated' || !run.user_id || !run.membership_id)
-                    throw new AccessDenied();
-                  if (row.status === 'completed') return 'completed';
-                  if (row.status === 'failed' || row.status === 'blocked') return row.status;
-                  if (
-                    (
-                      await transaction.client.query(
-                        `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id=$1 AND sequence<$2 AND status<>'completed' LIMIT 1`,
-                        [ids.runId, row.sequence],
-                      )
-                    ).rowCount
-                  )
-                    return 'waiting';
-                  const local = boundRuntime(transaction, ids.workspaceId);
-                  const tasks = createAgentTasks(local);
-                  let output: unknown;
-                  if (row.call.tool === 'agents.task.start') {
-                    const result = await tasks.delegate(
-                      ids.workspaceId,
-                      run.user_id,
-                      binding.task_id,
-                      ids.runId,
-                      ids.callId,
-                      {
-                        agentId: row.call.agentId,
-                        ...(row.call.activationId ? { activationId: row.call.activationId } : {}),
-                        ...(row.call.scope ? { scope: row.call.scope } : {}),
-                        limits: row.call.limits,
-                        text: row.call.text,
-                      },
-                    );
-                    output = { taskId: result.id, status: result.status };
-                  } else {
-                    output = await tasks.readResult(ids.workspaceId, run.user_id, row.call.taskId, binding.task_id);
+                      return null;
+                    return batch.work;
                   }
-                  await transaction.client.query(
-                    `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='completed',result=$2 WHERE id=$1`,
-                    [ids.callId, JSON.stringify(toolResultSchema.parse(output))],
-                  );
-                  await transaction.client.query(
-                    `INSERT INTO ${relation(transaction, 'tf_agent_task_action_receipts')} (call_id,status) VALUES ($1,'completed') ON CONFLICT DO NOTHING`,
-                    [ids.callId],
-                  );
-                  await transaction.client.query(
-                    `UPDATE ${relation(transaction, 'tf_agent_runs')} SET status='running' WHERE id=$1`,
-                    [ids.runId],
-                  );
-                  return 'completed';
-                }
-                if (row.call.tool === 'images.generate') {
-                  if (!options.images || !imageGenerationOffered(definition.tools)) throw new AccessDenied();
-                  if (row.status === 'completed' || row.status === 'failed' || row.status === 'blocked')
-                    return row.status;
-                  if (
+                  if (await activeTaskWork(tx, binding.task_id)) return null;
+                  if (!(await admitTaskCall(tx, binding.task_id, ids.callId))) return null;
+                  return reserveTaskWork(tx, binding.task_id, 'tool');
+                },
+                false,
+                Boolean(batch),
+              ),
+            );
+            if (!admitted) return 'waiting';
+            const outcome = await executionTransaction(
+              ids,
+              async transaction => {
+                if (!(await work.live(transaction))) return 'waiting';
+                const executeCall = async () => {
+                  await lockAuthorization(transaction);
+                  const run = runRowSchema
+                    .optional()
+                    .parse(
+                      (
+                        await transaction.client.query(
+                          `SELECT * FROM ${relation(transaction, 'tf_agent_runs')} WHERE id = $1${batch ? '' : ' FOR UPDATE'}`,
+                          [ids.runId],
+                        )
+                      ).rows[0],
+                    );
+                  if (!run || !['ready', 'running', 'waiting'].includes(run.status)) throw new AccessDenied();
+                  const row = callRowSchema
+                    .optional()
+                    .parse(
+                      (
+                        await transaction.client.query(
+                          `SELECT * FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE id = $1 AND run_id = $2 FOR UPDATE`,
+                          [ids.callId, ids.runId],
+                        )
+                      ).rows[0],
+                    );
+                  if (!row) throw new AccessDenied();
+                  const definition = agentDefinitionSchema.parse(
                     (
                       await transaction.client.query(
-                        `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id=$1 AND sequence<$2 AND status NOT IN ('completed','failed','blocked')`,
-                        [ids.runId, row.sequence],
+                        `SELECT definition FROM ${relation(transaction, 'tf_agent_definitions')} WHERE agent_id = $1 AND revision = $2`,
+                        [run.agent_id, run.definition_revision],
                       )
-                    ).rowCount
-                  )
-                    return 'waiting';
-                  const owner = z.object({ user_id: z.string(), membership_id: z.uuid() }).parse(
-                    (
-                      await transaction.client.query(
-                        `SELECT m.user_id,m.id AS membership_id FROM ${relation(transaction, 'tf_agent_runs')} r
-            JOIN ${relation(transaction, 'tf_memberships')} m ON m.id=COALESCE(r.membership_id,r.sponsor_membership_id) AND m.removed_at IS NULL WHERE r.id=$1`,
-                        [ids.runId],
-                      )
-                    ).rows[0],
+                    ).rows[0]?.definition,
                   );
-                  const task = binding
+                  const binding = await taskRun(transaction, ids.runId);
+                  const delegationTools = binding
                     ? z
-                        .object({ flow_id: z.uuid(), limits: z.object({ credits: z.number().int().nonnegative() }) })
+                        .array(toolNameSchema)
+                        .nullable()
                         .parse(
                           (
                             await transaction.client.query(
-                              `SELECT flow_id,limits FROM ${relation(transaction, 'tf_agent_tasks')} WHERE id=$1`,
+                              `SELECT delegation_tools FROM ${relation(transaction, 'tf_agent_tasks')} WHERE id=$1`,
                               [binding.task_id],
                             )
-                          ).rows[0],
+                          ).rows[0]?.delegation_tools ?? null,
                         )
                     : null;
-                  await transaction.client.query(
-                    `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
-                    [ids.callId],
-                  );
-                  return {
-                    call: row.call,
-                    actor: { kind: 'human' as const, userId: owner.user_id, membershipId: owner.membership_id },
-                    images: {
-                      agentId: run.agent_id,
-                      flowId: task?.flow_id ?? ids.runId,
-                      allowanceCredits: task ? String(task.limits.credits) : undefined,
-                    },
-                  };
-                }
-                if (row.call.tool === 'skills.execute' || row.call.tool === 'skills.files.read') {
-                  const call = row.call;
+                  const automaticSkillRead = row.call.tool === 'skills.read' && (definition.skills?.length ?? 0) > 0;
                   if (
-                    !options.skills ||
-                    !procedures.some(skill => skill.id === call.skillId && skill.revision === call.revision)
+                    row.call.tool === 'api.request' ||
+                    row.call.tool === 'files.read' ||
+                    row.call.tool === 'secrets.request' ||
+                    row.call.tool === 'secrets.list'
+                  ) {
+                    if (!binding) throw new AccessDenied();
+                  } else if (isMcpCall(row.call)) {
+                    if (!definition.mcp?.length || delegationTools !== null) throw new AccessDenied();
+                  } else if (
+                    !withBrowserGrant(
+                      withKnowledgeRetrieveGrant(
+                        definition.tools.filter(tool => delegationTools === null || delegationTools.includes(tool)),
+                      ),
+                    ).includes(row.call.tool) &&
+                    !automaticSkillRead
                   )
                     throw new AccessDenied();
-                  if (row.status === 'completed' || row.status === 'failed' || row.status === 'blocked')
-                    return row.status;
-                  if (
-                    (
-                      await transaction.client.query(
-                        `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id=$1 AND sequence<$2 AND status NOT IN ('completed','failed','blocked')`,
-                        [ids.runId, row.sequence],
-                      )
-                    ).rowCount
-                  )
-                    return 'waiting';
-                  const owner = z.object({ user_id: z.string(), membership_id: z.uuid() }).parse(
-                    (
-                      await transaction.client.query(
-                        `SELECT m.user_id,m.id AS membership_id FROM ${relation(transaction, 'tf_agent_runs')} r
-            JOIN ${relation(transaction, 'tf_memberships')} m ON m.id=COALESCE(r.membership_id,r.sponsor_membership_id) AND m.removed_at IS NULL WHERE r.id=$1`,
-                        [ids.runId],
-                      )
-                    ).rows[0],
-                  );
-                  await transaction.client.query(
-                    `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
-                    [ids.callId],
-                  );
-                  return {
-                    call,
-                    actor: { kind: 'human' as const, userId: owner.user_id, membershipId: owner.membership_id },
-                  };
-                }
-                if (isGitHubTaskCall(row.call)) {
-                  const binding = await taskRun(transaction, ids.runId);
-                  if (!options.github || !binding || run.kind !== 'delegated' || !run.user_id || !run.membership_id)
+                  if (automaticSkillRead && delegationTools !== null && !delegationTools.includes('skills.read'))
                     throw new AccessDenied();
-                  if (row.status === 'completed' || row.status === 'failed' || row.status === 'blocked')
-                    return row.status;
-                  await transaction.client.query(
-                    `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
-                    [ids.callId],
-                  );
-                  return {
-                    call: row.call,
-                    actor: { kind: 'human' as const, userId: run.user_id, membershipId: run.membership_id },
-                    taskId: binding.task_id,
-                    generation: binding.generation,
-                  };
-                }
-                if (
-                  row.call.tool === 'mcp.call' ||
-                  row.call.tool === 'mcp.search' ||
-                  row.call.tool === 'mcp.describe'
-                ) {
-                  const binding = await taskRun(transaction, ids.runId);
-                  if (!options.mcp || !binding || run.kind !== 'delegated' || !run.user_id || !run.membership_id)
-                    throw new AccessDenied();
-                  if (row.status === 'completed' || row.status === 'failed' || row.status === 'blocked')
-                    return row.status;
-                  if (
-                    !batch &&
-                    (
-                      await transaction.client.query(
-                        `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id=$1 AND sequence<$2 AND status NOT IN ('completed','failed','blocked')`,
-                        [ids.runId, row.sequence],
-                      )
-                    ).rowCount
-                  )
-                    return 'waiting';
-                  await transaction.client.query(
-                    `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
-                    [ids.callId],
-                  );
-                  return {
-                    call: row.call,
-                    actor: { kind: 'human' as const, userId: run.user_id, membershipId: run.membership_id },
-                    taskId: binding.task_id,
-                  };
-                }
-                if (
-                  row.call.tool === 'knowledge.search' ||
-                  row.call.tool === 'knowledge.read' ||
-                  row.call.tool === 'knowledge.retrieve'
-                ) {
-                  const binding = await taskRun(transaction, ids.runId);
-                  if (!binding || run.kind !== 'delegated' || !run.user_id || !run.membership_id)
-                    throw new AccessDenied();
-                  if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed')
-                    return row.status;
-                  if (
-                    !batch &&
-                    !taskAssociated &&
-                    (
-                      await transaction.client.query(
-                        `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id=$1 AND sequence<$2 AND status<>'completed'`,
-                        [ids.runId, row.sequence],
-                      )
-                    ).rowCount
-                  )
-                    return 'waiting';
-                  const task = z
-                    .object({ flow_id: z.uuid(), limits: z.object({ credits: z.number().int().nonnegative() }) })
-                    .parse(
-                      (
-                        await transaction.client.query(
-                          `SELECT flow_id,limits FROM ${relation(transaction, 'tf_agent_tasks')} WHERE id=$1`,
-                          [binding.task_id],
-                        )
-                      ).rows[0],
-                    );
-                  const charged = z
-                    .object({ spent: z.string() })
-                    .parse(
-                      (
-                        await transaction.client.query(
-                          `SELECT COALESCE(sum(COALESCE(charged,reserved)),0)::text AS spent FROM ${relation(transaction, 'tf_credit_usage')} WHERE flow_id=$1`,
-                          [task.flow_id],
-                        )
-                      ).rows[0],
-                    );
-                  const exhausted =
-                    knowledgeCallUsesQuery(row.call) &&
-                    BigInt(charged.spent) + (await knowledgeTaskSpend(transaction, task.flow_id)) >=
-                      BigInt(task.limits.credits) * 1000000000000n;
-                  await transaction.client.query(
-                    `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
-                    [ids.callId],
-                  );
-                  return {
-                    call: row.call,
-                    actor: { kind: 'human' as const, userId: run.user_id, membershipId: run.membership_id },
-                    knowledge: { taskId: binding.task_id, flowId: task.flow_id, exhausted },
-                  };
-                }
-                if (
-                  row.call.tool === 'slack.message.send' ||
-                  row.call.tool === 'slack.thread.reply' ||
-                  row.call.tool === 'slack.reaction.add'
-                ) {
-                  if (!options.slack || !run.user_id || !run.membership_id) throw new AccessDenied();
-                  if (
-                    !(
-                      await transaction.client.query(
-                        `SELECT 1 FROM ${relation(transaction, 'tf_slack_actions')} WHERE id=$1`,
-                        [ids.callId],
-                      )
-                    ).rowCount &&
-                    !(await canAccessAsset(transaction, actor, row.call.destinationId, row.call.tool))
-                  )
-                    throw new AccessDenied();
-                  if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed')
-                    return row.status;
-                  if (
-                    (
-                      await transaction.client.query(
-                        `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id=$1 AND sequence<$2 AND status<>'completed'`,
-                        [ids.runId, row.sequence],
-                      )
-                    ).rowCount
-                  )
-                    return 'waiting';
-                  await transaction.client.query(
-                    `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
-                    [ids.callId],
-                  );
-                  return {
-                    call: row.call,
-                    actor: { kind: 'human' as const, userId: run.user_id, membershipId: run.membership_id },
-                  };
-                }
-                if (
-                  row.call.tool === 'google.read' ||
-                  row.call.tool === 'google.propose' ||
-                  row.call.tool === 'google.status' ||
-                  row.call.tool === 'google.execute'
-                ) {
-                  const owner = await requireGoogleAgentOwner(transaction, ids.runId);
-                  await captureExternalSources(transaction, ids, owner, row.call);
-                  if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed')
-                    return row.status;
-                  if (
-                    !batch &&
-                    (
-                      await transaction.client.query(
-                        `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id=$1 AND sequence<$2 AND status<>'completed'`,
-                        [ids.runId, row.sequence],
-                      )
-                    ).rowCount
-                  )
-                    return 'waiting';
-                  await transaction.client.query(
-                    `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
-                    [ids.callId],
-                  );
-                  return { call: row.call, actor: owner };
-                }
-                if (row.call.tool === 'api.request') {
-                  const binding = await taskRun(transaction, ids.runId);
-                  if (!binding || !run.user_id || !run.membership_id) throw new AccessDenied();
-                  if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed')
-                    return row.status;
-                  if (
-                    !batch &&
-                    !taskAssociated &&
-                    (
-                      await transaction.client.query(
-                        `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id = $1 AND sequence < $2 AND status <> 'completed'`,
-                        [ids.runId, row.sequence],
-                      )
-                    ).rowCount
-                  )
-                    return 'waiting';
-                  await transaction.client.query(
-                    `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
-                    [ids.callId],
-                  );
-                  return {
-                    call: row.call,
-                    actor: { kind: 'human' as const, userId: run.user_id, membershipId: run.membership_id },
-                    apiCall: { taskId: binding.task_id },
-                  };
-                }
-                if (row.call.tool === 'secrets.request' || row.call.tool === 'secrets.list') {
-                  const binding = await taskRun(transaction, ids.runId);
-                  if (!binding || !run.user_id || !run.membership_id) throw new AccessDenied();
-                  if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed')
-                    return row.status;
-                  if (
-                    !batch &&
-                    !taskAssociated &&
-                    (
-                      await transaction.client.query(
-                        `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id = $1 AND sequence < $2 AND status <> 'completed'`,
-                        [ids.runId, row.sequence],
-                      )
-                    ).rowCount
-                  )
-                    return 'waiting';
-                  await transaction.client.query(
-                    `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
-                    [ids.callId],
-                  );
-                  return {
-                    call: row.call,
-                    actor: { kind: 'human' as const, userId: run.user_id, membershipId: run.membership_id },
-                    secretTask: { taskId: binding.task_id },
-                  };
-                }
-                if (
-                  row.call.tool === 'browser.act' ||
-                  row.call.tool === 'browser.handoff' ||
-                  row.call.tool === 'browser.signIn' ||
-                  row.call.tool === 'browser.upload'
-                ) {
-                  if (!binding || !run.user_id || !run.membership_id) throw new AccessDenied();
-                  if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed')
-                    return row.status;
-                  if (
-                    !batch &&
-                    !taskAssociated &&
-                    (
-                      await transaction.client.query(
-                        `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id = $1 AND sequence < $2 AND status <> 'completed'`,
-                        [ids.runId, row.sequence],
-                      )
-                    ).rowCount
-                  )
-                    return 'waiting';
-                  const waiting = row.status === 'waiting' ? browserToolResultSchema.safeParse(row.result) : null;
-                  await transaction.client.query(
-                    `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
-                    [ids.callId],
-                  );
-                  return {
-                    call: row.call,
-                    actor: { kind: 'human' as const, userId: run.user_id, membershipId: run.membership_id },
-                    browserTask: {
-                      taskId: binding.task_id,
-                      settings: definition.browser,
-                      waitingUntil: waiting?.success ? waiting.data.waitingUntil : undefined,
-                    },
-                  };
-                }
-                if (row.call.tool === 'coding.run') {
-                  if (!binding || !run.user_id || !run.membership_id || !options.codingRuns) throw new AccessDenied();
-                  if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed')
-                    return row.status;
-                  if (
-                    !batch &&
-                    !taskAssociated &&
-                    (
-                      await transaction.client.query(
-                        `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id = $1 AND sequence < $2 AND status <> 'completed'`,
-                        [ids.runId, row.sequence],
-                      )
-                    ).rowCount
-                  )
-                    return 'waiting';
-                  await transaction.client.query(
-                    `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
-                    [ids.callId],
-                  );
-                  await transaction.client.query(
-                    `UPDATE ${relation(transaction, 'tf_agent_runs')} SET status='waiting' WHERE id=$1`,
-                    [ids.runId],
-                  );
-                  return {
-                    call: row.call,
-                    actor: { kind: 'human' as const, userId: run.user_id, membershipId: run.membership_id },
-                    codingTask: { taskId: binding.task_id },
-                  };
-                }
-                if (
-                  row.call.tool === 'tables.list' ||
-                  row.call.tool === 'skills.list' ||
-                  row.call.tool === 'skills.read' ||
-                  row.call.tool === 'web.fetch' ||
-                  row.call.tool === 'web.search' ||
-                  row.call.tool === 'files.read'
-                ) {
-                  if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed')
-                    return row.status;
-                  if (
-                    !batch &&
-                    !taskAssociated &&
-                    (
-                      await transaction.client.query(
-                        `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id = $1 AND sequence < $2 AND status <> 'completed'`,
-                        [ids.runId, row.sequence],
-                      )
-                    ).rowCount
-                  )
-                    return 'waiting';
-                  const local: Runtime = { transaction: async (_workspace, _range, action) => action(transaction) };
-                  let result;
-                  switch (row.call.tool) {
-                    case 'tables.list':
-                      result = await createAgentRecordTools(local).list(ids.workspaceId, actor, row.call);
-                      break;
-                    case 'skills.list':
-                      result = listSkills();
-                      break;
-                    case 'skills.read':
-                      if (z.uuid().safeParse(row.call.skillId).success) {
-                        if (row.call.resource) throw new AccessDenied();
-                        const { sources: _sources, ...procedure } = await resolveRunProcedure(
-                          transaction,
-                          ids.runId,
-                          row.call.skillId,
-                          row.call.revision ?? '',
-                        );
-                        result = procedure;
-                      } else result = readSkill(row.call.skillId, row.call.revision, row.call.resource);
-                      break;
-                    case 'web.fetch':
-                      try {
-                        result = await fetchPublicText(row.call.url, { scope: ids.runId });
-                      } catch {
-                        throw new TableError('web-fetch-failed', 400);
-                      }
-                      break;
-                    case 'web.search':
-                      result = await searchPublicWeb(row.call);
-                      break;
-                    case 'files.read':
-                      result = await readTaskApiFile(
-                        taskFileLinks?.objects,
-                        { workspaceId: ids.workspaceId, taskId: binding!.task_id },
-                        row.call,
-                        taskFileResultChars,
-                      );
-                      if ('error' in result && run.user_id && run.membership_id)
-                        result =
-                          (await readTaskRowFile(
-                            transaction,
-                            { kind: 'human', userId: run.user_id, membershipId: run.membership_id },
-                            taskFileLinks?.objects,
-                            ids.workspaceId,
-                            row.call,
-                            taskFileResultChars,
-                          )) ?? result;
-                      break;
-                  }
-                  await transaction.client.query(
-                    `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status = 'completed', result = $2 WHERE id = $1`,
-                    [ids.callId, JSON.stringify(toolResultSchema.parse(result))],
-                  );
-                  return 'completed';
-                }
-                if (row.call.tool === 'github.issue.read') {
-                  await requireIssueAccess(transaction, actor, row.call);
-                  if (run.user_id && run.membership_id)
-                    await captureExternalSources(
-                      transaction,
-                      ids,
-                      { kind: 'human', userId: run.user_id, membershipId: run.membership_id },
-                      row.call,
-                    );
-                  if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed')
-                    return row.status;
-                  const predecessor = await transaction.client.query(
-                    `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id = $1 AND sequence < $2 AND status <> 'completed' LIMIT 1`,
-                    [ids.runId, row.sequence],
-                  );
-                  if (!batch && predecessor.rowCount) return 'waiting';
-                  await transaction.client.query(
-                    `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status = 'waiting' WHERE id = $1`,
-                    [ids.callId],
-                  );
-                  return { call: row.call, actor };
-                }
-                const permission =
-                  row.call.tool === 'rows.create'
-                    ? 'table.row.create'
-                    : row.call.tool === 'rows.update'
-                      ? 'table.row.update'
-                      : row.call.tool === 'rows.delete'
-                        ? 'table.row.delete'
-                        : 'table.row.read';
-                if (row.call.tool !== 'schema.inspect' && row.call.tool !== 'schema.status') {
-                  await requireTablePermission(transaction, actor, row.call.tableId, permission);
-                } else if (!(await canAccessTable(transaction, actor, row.call.tableId, 'table.schema.manage'))) {
-                  await requireTablePermission(transaction, actor, row.call.tableId, 'table.row.read');
-                }
-                const boundResourceRuntime: Options['runtime'] = {
-                  ...runtime,
-                  transaction: async (workspaceId, compatibility, operation) => {
+                  if (row.call.tool === 'skills.read') {
+                    const { skillId } = row.call;
+                    const selected = definition.skills?.find(selection => selection.id === skillId);
+                    if (automaticSkillRead && (!selected || selected.revision !== row.call.revision))
+                      throw new AccessDenied();
                     if (
-                      workspaceId !== ids.workspaceId ||
-                      transaction.commonVersion < compatibility.minimum ||
-                      transaction.commonVersion > compatibility.maximum
+                      z.uuid().safeParse(row.call.skillId).success &&
+                      (!selected || selected.revision !== row.call.revision)
                     )
-                      throw new Error('Incompatible resource transaction');
-                    return operation(transaction);
-                  },
-                };
-                const resources = { records: createAgentRecordTools(boundResourceRuntime) };
-                const registry = createToolRegistry(resources);
-                if (row.status === 'completed') {
-                  if (row.call.tool === 'schema.inspect' || row.call.tool === 'schema.status')
-                    await resources.records.status(ids.workspaceId, actor, row.call.tableId);
-                  return 'completed';
-                }
-                if (row.status === 'failed' || row.status === 'blocked') return row.status;
-                const predecessor = await transaction.client.query(
-                  `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id = $1 AND sequence < $2 AND status <> 'completed' AND NOT (status = 'failed' AND result = $3::jsonb) LIMIT 1`,
-                  [ids.runId, row.sequence, JSON.stringify(recordConflict)],
-                );
-                if (!batch && !taskAssociated && predecessor.rowCount) return 'waiting';
-                if (row.call.tool === 'rows.classify') {
-                  const fetched = await resources.records.fetchRowsForClassification(
+                      throw new AccessDenied();
+                    if (selected && row.call.revision !== undefined && selected.revision !== row.call.revision)
+                      throw new AccessDenied();
+                    if (z.uuid().safeParse(row.call.skillId).success && !/^[a-f0-9]{64}$/.test(row.call.revision ?? ''))
+                      throw new AccessDenied();
+                  }
+                  const actor: Actor = { kind: 'agent', runId: ids.runId };
+                  await requireExternalRun(transaction, ids.workspaceId, ids.runId, options.externalGuard);
+                  const procedures = await resolveRunProcedures(transaction, ids.runId);
+                  const taskAssociated = await executeTaskCall(
+                    transaction,
                     ids.workspaceId,
-                    actor,
-                    row.call.tableId,
-                    row.call.expectedAppliedRevision,
-                    { recordIds: row.call.recordIds, limit: row.call.limit },
+                    ids.runId,
+                    ids.callId,
+                    row.call,
+                    row.status === 'completed',
+                    work.reserved ? work : null,
+                    Boolean(batch),
                   );
-                  if (Array.isArray(fetched)) {
+                  if (typeof taskAssociated === 'string') return taskAssociated;
+                  if (row.call.tool === 'agents.task.start' || row.call.tool === 'agents.task.read') {
+                    if (!binding || run.kind !== 'delegated' || !run.user_id || !run.membership_id)
+                      throw new AccessDenied();
+                    if (row.status === 'completed') return 'completed';
+                    if (row.status === 'failed' || row.status === 'blocked') return row.status;
+                    if (
+                      (
+                        await transaction.client.query(
+                          `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id=$1 AND sequence<$2 AND status<>'completed' LIMIT 1`,
+                          [ids.runId, row.sequence],
+                        )
+                      ).rowCount
+                    )
+                      return 'waiting';
+                    const local = boundRuntime(transaction, ids.workspaceId);
+                    const tasks = createAgentTasks(local);
+                    let output: unknown;
+                    if (row.call.tool === 'agents.task.start') {
+                      const result = await tasks.delegate(
+                        ids.workspaceId,
+                        run.user_id,
+                        binding.task_id,
+                        ids.runId,
+                        ids.callId,
+                        {
+                          agentId: row.call.agentId,
+                          ...(row.call.activationId ? { activationId: row.call.activationId } : {}),
+                          ...(row.call.scope ? { scope: row.call.scope } : {}),
+                          limits: row.call.limits,
+                          text: row.call.text,
+                        },
+                      );
+                      output = { taskId: result.id, status: result.status };
+                    } else {
+                      output = await tasks.readResult(ids.workspaceId, run.user_id, row.call.taskId, binding.task_id);
+                    }
+                    await transaction.client.query(
+                      `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='completed',result=$2 WHERE id=$1`,
+                      [ids.callId, JSON.stringify(toolResultSchema.parse(output))],
+                    );
+                    await transaction.client.query(
+                      `INSERT INTO ${relation(transaction, 'tf_agent_task_action_receipts')} (call_id,status) VALUES ($1,'completed') ON CONFLICT DO NOTHING`,
+                      [ids.callId],
+                    );
+                    await transaction.client.query(
+                      `UPDATE ${relation(transaction, 'tf_agent_runs')} SET status='running' WHERE id=$1`,
+                      [ids.runId],
+                    );
+                    return 'completed';
+                  }
+                  if (row.call.tool === 'images.generate') {
+                    if (!options.images || !imageGenerationOffered(definition.tools)) throw new AccessDenied();
+                    if (row.status === 'completed' || row.status === 'failed' || row.status === 'blocked')
+                      return row.status;
+                    if (
+                      (
+                        await transaction.client.query(
+                          `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id=$1 AND sequence<$2 AND status NOT IN ('completed','failed','blocked')`,
+                          [ids.runId, row.sequence],
+                        )
+                      ).rowCount
+                    )
+                      return 'waiting';
+                    const owner = z.object({ user_id: z.string(), membership_id: z.uuid() }).parse(
+                      (
+                        await transaction.client.query(
+                          `SELECT m.user_id,m.id AS membership_id FROM ${relation(transaction, 'tf_agent_runs')} r
+            JOIN ${relation(transaction, 'tf_memberships')} m ON m.id=COALESCE(r.membership_id,r.sponsor_membership_id) AND m.removed_at IS NULL WHERE r.id=$1`,
+                          [ids.runId],
+                        )
+                      ).rows[0],
+                    );
+                    const task = binding
+                      ? z
+                          .object({ flow_id: z.uuid(), limits: z.object({ credits: z.number().int().nonnegative() }) })
+                          .parse(
+                            (
+                              await transaction.client.query(
+                                `SELECT flow_id,limits FROM ${relation(transaction, 'tf_agent_tasks')} WHERE id=$1`,
+                                [binding.task_id],
+                              )
+                            ).rows[0],
+                          )
+                      : null;
+                    await transaction.client.query(
+                      `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
+                      [ids.callId],
+                    );
+                    return {
+                      call: row.call,
+                      actor: { kind: 'human' as const, userId: owner.user_id, membershipId: owner.membership_id },
+                      images: {
+                        agentId: run.agent_id,
+                        flowId: task?.flow_id ?? ids.runId,
+                        allowanceCredits: task ? String(task.limits.credits) : undefined,
+                      },
+                    };
+                  }
+                  if (row.call.tool === 'skills.execute' || row.call.tool === 'skills.files.read') {
+                    const call = row.call;
+                    if (
+                      !options.skills ||
+                      !procedures.some(skill => skill.id === call.skillId && skill.revision === call.revision)
+                    )
+                      throw new AccessDenied();
+                    if (row.status === 'completed' || row.status === 'failed' || row.status === 'blocked')
+                      return row.status;
+                    if (
+                      (
+                        await transaction.client.query(
+                          `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id=$1 AND sequence<$2 AND status NOT IN ('completed','failed','blocked')`,
+                          [ids.runId, row.sequence],
+                        )
+                      ).rowCount
+                    )
+                      return 'waiting';
+                    const owner = z.object({ user_id: z.string(), membership_id: z.uuid() }).parse(
+                      (
+                        await transaction.client.query(
+                          `SELECT m.user_id,m.id AS membership_id FROM ${relation(transaction, 'tf_agent_runs')} r
+            JOIN ${relation(transaction, 'tf_memberships')} m ON m.id=COALESCE(r.membership_id,r.sponsor_membership_id) AND m.removed_at IS NULL WHERE r.id=$1`,
+                          [ids.runId],
+                        )
+                      ).rows[0],
+                    );
+                    await transaction.client.query(
+                      `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
+                      [ids.callId],
+                    );
+                    return {
+                      call,
+                      actor: { kind: 'human' as const, userId: owner.user_id, membershipId: owner.membership_id },
+                    };
+                  }
+                  if (isGitHubTaskCall(row.call)) {
+                    const binding = await taskRun(transaction, ids.runId);
+                    if (!options.github || !binding || run.kind !== 'delegated' || !run.user_id || !run.membership_id)
+                      throw new AccessDenied();
+                    if (row.status === 'completed' || row.status === 'failed' || row.status === 'blocked')
+                      return row.status;
+                    await transaction.client.query(
+                      `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
+                      [ids.callId],
+                    );
+                    return {
+                      call: row.call,
+                      actor: { kind: 'human' as const, userId: run.user_id, membershipId: run.membership_id },
+                      taskId: binding.task_id,
+                      generation: binding.generation,
+                    };
+                  }
+                  if (
+                    row.call.tool === 'mcp.call' ||
+                    row.call.tool === 'mcp.search' ||
+                    row.call.tool === 'mcp.describe'
+                  ) {
+                    const binding = await taskRun(transaction, ids.runId);
+                    if (!options.mcp || !binding || run.kind !== 'delegated' || !run.user_id || !run.membership_id)
+                      throw new AccessDenied();
+                    if (row.status === 'completed' || row.status === 'failed' || row.status === 'blocked')
+                      return row.status;
+                    if (
+                      !batch &&
+                      (
+                        await transaction.client.query(
+                          `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id=$1 AND sequence<$2 AND status NOT IN ('completed','failed','blocked')`,
+                          [ids.runId, row.sequence],
+                        )
+                      ).rowCount
+                    )
+                      return 'waiting';
+                    await transaction.client.query(
+                      `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
+                      [ids.callId],
+                    );
+                    return {
+                      call: row.call,
+                      actor: { kind: 'human' as const, userId: run.user_id, membershipId: run.membership_id },
+                      taskId: binding.task_id,
+                    };
+                  }
+                  if (
+                    row.call.tool === 'knowledge.search' ||
+                    row.call.tool === 'knowledge.read' ||
+                    row.call.tool === 'knowledge.retrieve'
+                  ) {
+                    const binding = await taskRun(transaction, ids.runId);
+                    if (!binding || run.kind !== 'delegated' || !run.user_id || !run.membership_id)
+                      throw new AccessDenied();
+                    if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed')
+                      return row.status;
+                    if (
+                      !batch &&
+                      !taskAssociated &&
+                      (
+                        await transaction.client.query(
+                          `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id=$1 AND sequence<$2 AND status<>'completed'`,
+                          [ids.runId, row.sequence],
+                        )
+                      ).rowCount
+                    )
+                      return 'waiting';
+                    const task = z
+                      .object({ flow_id: z.uuid(), limits: z.object({ credits: z.number().int().nonnegative() }) })
+                      .parse(
+                        (
+                          await transaction.client.query(
+                            `SELECT flow_id,limits FROM ${relation(transaction, 'tf_agent_tasks')} WHERE id=$1`,
+                            [binding.task_id],
+                          )
+                        ).rows[0],
+                      );
+                    const charged = z
+                      .object({ spent: z.string() })
+                      .parse(
+                        (
+                          await transaction.client.query(
+                            `SELECT COALESCE(sum(COALESCE(charged,reserved)),0)::text AS spent FROM ${relation(transaction, 'tf_credit_usage')} WHERE flow_id=$1`,
+                            [task.flow_id],
+                          )
+                        ).rows[0],
+                      );
+                    const exhausted =
+                      knowledgeCallUsesQuery(row.call) &&
+                      BigInt(charged.spent) + (await knowledgeTaskSpend(transaction, task.flow_id)) >=
+                        BigInt(task.limits.credits) * 1000000000000n;
+                    await transaction.client.query(
+                      `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
+                      [ids.callId],
+                    );
+                    return {
+                      call: row.call,
+                      actor: { kind: 'human' as const, userId: run.user_id, membershipId: run.membership_id },
+                      knowledge: { taskId: binding.task_id, flowId: task.flow_id, exhausted },
+                    };
+                  }
+                  if (
+                    row.call.tool === 'slack.message.send' ||
+                    row.call.tool === 'slack.thread.reply' ||
+                    row.call.tool === 'slack.reaction.add'
+                  ) {
+                    if (!options.slack || !run.user_id || !run.membership_id) throw new AccessDenied();
+                    if (
+                      !(
+                        await transaction.client.query(
+                          `SELECT 1 FROM ${relation(transaction, 'tf_slack_actions')} WHERE id=$1`,
+                          [ids.callId],
+                        )
+                      ).rowCount &&
+                      !(await canAccessAsset(transaction, actor, row.call.destinationId, row.call.tool))
+                    )
+                      throw new AccessDenied();
+                    if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed')
+                      return row.status;
+                    if (
+                      (
+                        await transaction.client.query(
+                          `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id=$1 AND sequence<$2 AND status<>'completed'`,
+                          [ids.runId, row.sequence],
+                        )
+                      ).rowCount
+                    )
+                      return 'waiting';
+                    await transaction.client.query(
+                      `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
+                      [ids.callId],
+                    );
+                    return {
+                      call: row.call,
+                      actor: { kind: 'human' as const, userId: run.user_id, membershipId: run.membership_id },
+                    };
+                  }
+                  if (
+                    row.call.tool === 'google.read' ||
+                    row.call.tool === 'google.propose' ||
+                    row.call.tool === 'google.status' ||
+                    row.call.tool === 'google.execute'
+                  ) {
+                    const owner = await requireGoogleAgentOwner(transaction, ids.runId);
+                    await captureExternalSources(transaction, ids, owner, row.call);
+                    if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed')
+                      return row.status;
+                    if (
+                      !batch &&
+                      (
+                        await transaction.client.query(
+                          `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id=$1 AND sequence<$2 AND status<>'completed'`,
+                          [ids.runId, row.sequence],
+                        )
+                      ).rowCount
+                    )
+                      return 'waiting';
+                    await transaction.client.query(
+                      `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
+                      [ids.callId],
+                    );
+                    return { call: row.call, actor: owner };
+                  }
+                  if (row.call.tool === 'api.request') {
+                    const binding = await taskRun(transaction, ids.runId);
+                    if (!binding || !run.user_id || !run.membership_id) throw new AccessDenied();
+                    if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed')
+                      return row.status;
+                    if (
+                      !batch &&
+                      !taskAssociated &&
+                      (
+                        await transaction.client.query(
+                          `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id = $1 AND sequence < $2 AND status <> 'completed'`,
+                          [ids.runId, row.sequence],
+                        )
+                      ).rowCount
+                    )
+                      return 'waiting';
+                    await transaction.client.query(
+                      `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
+                      [ids.callId],
+                    );
+                    return {
+                      call: row.call,
+                      actor: { kind: 'human' as const, userId: run.user_id, membershipId: run.membership_id },
+                      apiCall: { taskId: binding.task_id },
+                    };
+                  }
+                  if (row.call.tool === 'secrets.request' || row.call.tool === 'secrets.list') {
+                    const binding = await taskRun(transaction, ids.runId);
+                    if (!binding || !run.user_id || !run.membership_id) throw new AccessDenied();
+                    if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed')
+                      return row.status;
+                    if (
+                      !batch &&
+                      !taskAssociated &&
+                      (
+                        await transaction.client.query(
+                          `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id = $1 AND sequence < $2 AND status <> 'completed'`,
+                          [ids.runId, row.sequence],
+                        )
+                      ).rowCount
+                    )
+                      return 'waiting';
+                    await transaction.client.query(
+                      `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
+                      [ids.callId],
+                    );
+                    return {
+                      call: row.call,
+                      actor: { kind: 'human' as const, userId: run.user_id, membershipId: run.membership_id },
+                      secretTask: { taskId: binding.task_id },
+                    };
+                  }
+                  if (
+                    row.call.tool === 'browser.act' ||
+                    row.call.tool === 'browser.handoff' ||
+                    row.call.tool === 'browser.signIn' ||
+                    row.call.tool === 'browser.upload'
+                  ) {
+                    if (!binding || !run.user_id || !run.membership_id) throw new AccessDenied();
+                    if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed')
+                      return row.status;
+                    if (
+                      !batch &&
+                      !taskAssociated &&
+                      (
+                        await transaction.client.query(
+                          `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id = $1 AND sequence < $2 AND status <> 'completed'`,
+                          [ids.runId, row.sequence],
+                        )
+                      ).rowCount
+                    )
+                      return 'waiting';
+                    const waiting = row.status === 'waiting' ? browserToolResultSchema.safeParse(row.result) : null;
+                    await transaction.client.query(
+                      `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
+                      [ids.callId],
+                    );
+                    return {
+                      call: row.call,
+                      actor: { kind: 'human' as const, userId: run.user_id, membershipId: run.membership_id },
+                      browserTask: {
+                        taskId: binding.task_id,
+                        settings: definition.browser,
+                        waitingUntil: waiting?.success ? waiting.data.waitingUntil : undefined,
+                      },
+                    };
+                  }
+                  if (row.call.tool === 'coding.run') {
+                    if (!binding || !run.user_id || !run.membership_id || !options.codingRuns) throw new AccessDenied();
+                    if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed')
+                      return row.status;
+                    if (
+                      !batch &&
+                      !taskAssociated &&
+                      (
+                        await transaction.client.query(
+                          `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id = $1 AND sequence < $2 AND status <> 'completed'`,
+                          [ids.runId, row.sequence],
+                        )
+                      ).rowCount
+                    )
+                      return 'waiting';
+                    await transaction.client.query(
+                      `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
+                      [ids.callId],
+                    );
+                    await transaction.client.query(
+                      `UPDATE ${relation(transaction, 'tf_agent_runs')} SET status='waiting' WHERE id=$1`,
+                      [ids.runId],
+                    );
+                    return {
+                      call: row.call,
+                      actor: { kind: 'human' as const, userId: run.user_id, membershipId: run.membership_id },
+                      codingTask: { taskId: binding.task_id },
+                    };
+                  }
+                  if (
+                    row.call.tool === 'tables.list' ||
+                    row.call.tool === 'skills.list' ||
+                    row.call.tool === 'skills.read' ||
+                    row.call.tool === 'web.fetch' ||
+                    row.call.tool === 'web.search' ||
+                    row.call.tool === 'files.read'
+                  ) {
+                    if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed')
+                      return row.status;
+                    if (
+                      !batch &&
+                      !taskAssociated &&
+                      (
+                        await transaction.client.query(
+                          `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id = $1 AND sequence < $2 AND status <> 'completed'`,
+                          [ids.runId, row.sequence],
+                        )
+                      ).rowCount
+                    )
+                      return 'waiting';
+                    const local: Runtime = { transaction: async (_workspace, _range, action) => action(transaction) };
+                    let result;
+                    switch (row.call.tool) {
+                      case 'tables.list':
+                        result = await createAgentRecordTools(local).list(ids.workspaceId, actor, row.call);
+                        break;
+                      case 'skills.list':
+                        result = listSkills();
+                        break;
+                      case 'skills.read':
+                        if (z.uuid().safeParse(row.call.skillId).success) {
+                          if (row.call.resource) throw new AccessDenied();
+                          const { sources: _sources, ...procedure } = await resolveRunProcedure(
+                            transaction,
+                            ids.runId,
+                            row.call.skillId,
+                            row.call.revision ?? '',
+                          );
+                          result = procedure;
+                        } else result = readSkill(row.call.skillId, row.call.revision, row.call.resource);
+                        break;
+                      case 'web.fetch':
+                        try {
+                          result = await fetchPublicText(row.call.url, { scope: ids.runId });
+                        } catch {
+                          throw new TableError('web-fetch-failed', 400);
+                        }
+                        break;
+                      case 'web.search':
+                        result = await searchPublicWeb(row.call);
+                        break;
+                      case 'files.read':
+                        result = await readTaskApiFile(
+                          taskFileLinks?.objects,
+                          { workspaceId: ids.workspaceId, taskId: binding!.task_id },
+                          row.call,
+                          taskFileResultChars,
+                        );
+                        if ('error' in result && run.user_id && run.membership_id)
+                          result =
+                            (await readTaskRowFile(
+                              transaction,
+                              { kind: 'human', userId: run.user_id, membershipId: run.membership_id },
+                              taskFileLinks?.objects,
+                              ids.workspaceId,
+                              row.call,
+                              taskFileResultChars,
+                            )) ?? result;
+                        break;
+                    }
+                    await transaction.client.query(
+                      `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status = 'completed', result = $2 WHERE id = $1`,
+                      [ids.callId, JSON.stringify(toolResultSchema.parse(result))],
+                    );
+                    return 'completed';
+                  }
+                  if (row.call.tool === 'github.issue.read') {
+                    await requireIssueAccess(transaction, actor, row.call);
+                    if (run.user_id && run.membership_id)
+                      await captureExternalSources(
+                        transaction,
+                        ids,
+                        { kind: 'human', userId: run.user_id, membershipId: run.membership_id },
+                        row.call,
+                      );
+                    if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed')
+                      return row.status;
+                    const predecessor = await transaction.client.query(
+                      `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id = $1 AND sequence < $2 AND status <> 'completed' LIMIT 1`,
+                      [ids.runId, row.sequence],
+                    );
+                    if (!batch && predecessor.rowCount) return 'waiting';
                     await transaction.client.query(
                       `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status = 'waiting' WHERE id = $1`,
                       [ids.callId],
                     );
-                    return {
-                      kind: 'rows-classify' as const,
-                      actor,
-                      call: row.call,
-                      rows: fetched,
-                      taskAssociated,
-                    };
+                    return { call: row.call, actor };
                   }
+                  const permission =
+                    row.call.tool === 'rows.create'
+                      ? 'table.row.create'
+                      : row.call.tool === 'rows.update'
+                        ? 'table.row.update'
+                        : row.call.tool === 'rows.delete'
+                          ? 'table.row.delete'
+                          : 'table.row.read';
+                  if (row.call.tool !== 'schema.inspect' && row.call.tool !== 'schema.status') {
+                    await requireTablePermission(transaction, actor, row.call.tableId, permission);
+                  } else if (!(await canAccessTable(transaction, actor, row.call.tableId, 'table.schema.manage'))) {
+                    await requireTablePermission(transaction, actor, row.call.tableId, 'table.row.read');
+                  }
+                  const boundResourceRuntime: Options['runtime'] = {
+                    ...runtime,
+                    transaction: async (workspaceId, compatibility, operation) => {
+                      if (
+                        workspaceId !== ids.workspaceId ||
+                        transaction.commonVersion < compatibility.minimum ||
+                        transaction.commonVersion > compatibility.maximum
+                      )
+                        throw new Error('Incompatible resource transaction');
+                      return operation(transaction);
+                    },
+                  };
+                  const resources = { records: createAgentRecordTools(boundResourceRuntime) };
+                  const registry = createToolRegistry(resources);
+                  if (row.status === 'completed') {
+                    if (row.call.tool === 'schema.inspect' || row.call.tool === 'schema.status')
+                      await resources.records.status(ids.workspaceId, actor, row.call.tableId);
+                    return 'completed';
+                  }
+                  if (row.status === 'failed' || row.status === 'blocked') return row.status;
+                  const predecessor = await transaction.client.query(
+                    `SELECT 1 FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE run_id = $1 AND sequence < $2 AND status <> 'completed' AND NOT (status = 'failed' AND result = $3::jsonb) LIMIT 1`,
+                    [ids.runId, row.sequence, JSON.stringify(recordConflict)],
+                  );
+                  if (!batch && !taskAssociated && predecessor.rowCount) return 'waiting';
+                  if (row.call.tool === 'rows.classify') {
+                    const fetched = await resources.records.fetchRowsForClassification(
+                      ids.workspaceId,
+                      actor,
+                      row.call.tableId,
+                      row.call.expectedAppliedRevision,
+                      { recordIds: row.call.recordIds, limit: row.call.limit },
+                    );
+                    if (Array.isArray(fetched)) {
+                      await transaction.client.query(
+                        `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status = 'waiting' WHERE id = $1`,
+                        [ids.callId],
+                      );
+                      return {
+                        kind: 'rows-classify' as const,
+                        actor,
+                        call: row.call,
+                        rows: fetched,
+                        taskAssociated,
+                      };
+                    }
+                    await transaction.client.query(
+                      `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status = 'completed', result = $2 WHERE id = $1`,
+                      [ids.callId, JSON.stringify(toolResultSchema.parse(fetched))],
+                    );
+                    if (taskAssociated)
+                      await transaction.client.query(
+                        `INSERT INTO ${relation(transaction, 'tf_agent_task_action_receipts')} (call_id,status) VALUES ($1,'completed') ON CONFLICT DO NOTHING`,
+                        [ids.callId],
+                      );
+                    await transaction.client.query(
+                      `UPDATE ${relation(transaction, 'tf_agent_runs')} SET status = 'running' WHERE id = $1`,
+                      [ids.runId],
+                    );
+                    return 'completed';
+                  }
+                  const result = await registry.invoke(
+                    { workspaceId: ids.workspaceId, actor, callId: ids.callId },
+                    row.call,
+                  );
                   await transaction.client.query(
                     `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status = 'completed', result = $2 WHERE id = $1`,
-                    [ids.callId, JSON.stringify(toolResultSchema.parse(fetched))],
+                    [ids.callId, JSON.stringify(toolResultSchema.parse(result ?? null))],
                   );
                   if (taskAssociated)
                     await transaction.client.query(
@@ -1301,16 +1326,121 @@ export function createAgentExecutor(options: Options) {
                     [ids.runId],
                   );
                   return 'completed';
-                }
-                const result = await registry.invoke(
-                  { workspaceId: ids.workspaceId, actor, callId: ids.callId },
-                  row.call,
+                };
+                const binding = await taskRun(transaction, ids.runId);
+                const persisted = callRowSchema
+                  .optional()
+                  .parse(
+                    (
+                      await transaction.client.query(
+                        `SELECT * FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE id=$1 AND run_id=$2`,
+                        [ids.callId, ids.runId],
+                      )
+                    ).rows[0],
+                  );
+                if (binding && persisted)
+                  await requireInvestigationToolBoundary(
+                    transaction,
+                    { taskId: binding.task_id, generation: binding.generation },
+                    persisted.call.tool,
+                  );
+                if (
+                  binding &&
+                  persisted &&
+                  !isGitHubTaskCall(persisted.call) &&
+                  ![
+                    'tables.list',
+                    'rows.list',
+                    'rows.summarize',
+                    'rows.classify',
+                    'rows.resolveReference',
+                    'rows.reverse',
+                    'rows.get',
+                    'schema.inspect',
+                    'schema.status',
+                    'skills.list',
+                    'skills.read',
+                    'coding.run',
+                  ].includes(persisted.call.tool) &&
+                  (await protectedSourceClosure(transaction, [{ kind: 'private-task', taskId: binding.task_id }])).some(
+                    source => source.kind === 'github-personal',
+                  )
+                )
+                  throw new AccessDenied();
+                const owner = binding
+                  ? await taskOutputAllowed(transaction, ids.workspaceId, ids.runId, persisted?.status !== 'completed')
+                  : null;
+                const sources =
+                  owner && binding ? await taskMcpSources(transaction, owner, binding.task_id, ids.runId) : [];
+                if (owner) await authorizeMcpSources({ transaction, actor: owner, sources });
+                if (
+                  persisted &&
+                  !isMcpCall(persisted.call) &&
+                  sources.some(source => String(source.kind) === 'mcp-integration') &&
+                  (persisted.call.tool.startsWith('web.') ||
+                    persisted.call.tool === 'api.request' ||
+                    ((persisted.call.tool === 'knowledge.search' || persisted.call.tool === 'knowledge.retrieve') &&
+                      knowledgeCallUsesQuery(persisted.call)) ||
+                    persisted.call.tool.startsWith('slack.') ||
+                    persisted.call.tool.startsWith('google.') ||
+                    persisted.call.tool.startsWith('github.'))
+                )
+                  throw new AccessDenied();
+                const result =
+                  persisted && isMcpCall(persisted.call)
+                    ? await executeCall()
+                    : await withMcpSourceContext(transaction, sources, executeCall);
+                if (typeof result === 'string') await work.settle(transaction);
+                return result;
+              },
+              true,
+              Boolean(batch),
+            );
+            if (typeof outcome === 'string')
+              return z.enum(['completed', 'waiting', 'blocked', 'failed']).parse(outcome);
+            if ('kind' in outcome && outcome.kind === 'rows-classify') {
+              const classified = await classifyTableRows({
+                workspaceId: ids.workspaceId,
+                rows: outcome.rows,
+                question: outcome.call.question,
+                labels: outcome.call.labels,
+                criteria: outcome.call.criteria,
+                minConfidence: outcome.call.minConfidence,
+              });
+              const result = agentRowClassificationResultSchema.parse({
+                tableId: outcome.call.tableId,
+                results: classified.results,
+                fallbackUsed: classified.fallbackUsed,
+              });
+              return await executionTransaction(ids, async transaction => {
+                await lockAuthorization(transaction);
+                const run = runRowSchema
+                  .optional()
+                  .parse(
+                    (
+                      await transaction.client.query(
+                        `SELECT * FROM ${relation(transaction, 'tf_agent_runs')} WHERE id = $1 FOR UPDATE`,
+                        [ids.runId],
+                      )
+                    ).rows[0],
+                  );
+                if (!run || !['ready', 'running', 'waiting'].includes(run.status)) throw new AccessDenied();
+                await requireTablePermission(transaction, outcome.actor, outcome.call.tableId, 'table.row.read');
+                const row = callRowSchema.parse(
+                  (
+                    await transaction.client.query(
+                      `SELECT * FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE id = $1 AND run_id = $2 FOR UPDATE`,
+                      [ids.callId, ids.runId],
+                    )
+                  ).rows[0],
                 );
+                if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed')
+                  return row.status;
                 await transaction.client.query(
                   `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status = 'completed', result = $2 WHERE id = $1`,
-                  [ids.callId, JSON.stringify(toolResultSchema.parse(result ?? null))],
+                  [ids.callId, JSON.stringify(toolResultSchema.parse(result))],
                 );
-                if (taskAssociated)
+                if (outcome.taskAssociated)
                   await transaction.client.query(
                     `INSERT INTO ${relation(transaction, 'tf_agent_task_action_receipts')} (call_id,status) VALUES ($1,'completed') ON CONFLICT DO NOTHING`,
                     [ids.callId],
@@ -1320,91 +1450,645 @@ export function createAgentExecutor(options: Options) {
                   [ids.runId],
                 );
                 return 'completed';
+              });
+            }
+            if (isGitHubTaskCall(outcome.call)) {
+              if (
+                !options.github ||
+                !('taskId' in outcome) ||
+                !('generation' in outcome) ||
+                outcome.actor.kind !== 'human'
+              )
+                throw new AccessDenied();
+              const guarded: Runtime = {
+                transaction: (workspaceId, range, action) =>
+                  deferRemoteSourceChecks(() =>
+                    runtime.transaction(workspaceId, range, async tx => {
+                      if (workspaceId !== ids.workspaceId) throw new AccessDenied();
+                      await lockAuthorization(tx);
+                      const binding = await taskRun(tx, ids.runId);
+                      if (!binding) throw new AccessDenied();
+                      await lockTask(tx, binding.task_id);
+                      await taskOutputAllowed(tx, workspaceId, ids.runId, true);
+                      await resolveRunProcedures(tx, ids.runId);
+                      if (!(await work.live(tx))) throw new TaskWorkFenced();
+                      flushDeferredRemoteSourceChecks();
+                      return action(tx);
+                    }),
+                  ),
               };
-              const binding = await taskRun(transaction, ids.runId);
-              const persisted = callRowSchema
-                .optional()
-                .parse(
-                  (
-                    await transaction.client.query(
-                      `SELECT * FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE id=$1 AND run_id=$2`,
-                      [ids.callId, ids.runId],
-                    )
-                  ).rows[0],
+              const response = await options.github(guarded).execute({
+                workspaceId: ids.workspaceId,
+                actor: outcome.actor,
+                taskId: outcome.taskId,
+                generation: outcome.generation,
+                callId: ids.callId,
+                call: outcome.call,
+              });
+              const status =
+                response.state === 'waiting-approval' ||
+                response.state === 'unresolved' ||
+                response.state === 'tool-limit'
+                  ? 'waiting'
+                  : 'completed';
+              const handoff =
+                response.state === 'tool-limit'
+                  ? githubTaskHandoffs['tool-limit']
+                  : response.state === 'selection-required' && response.provider === 'github-investigation'
+                    ? githubTaskHandoffs['selection-required']
+                    : null;
+              await executionTransaction(ids, async tx => {
+                const owner = await taskOutputAllowed(tx, ids.workspaceId, ids.runId, true);
+                await requireDraftSources(tx, owner, response.sources, new Set(), ids.runId);
+                flushDeferredRemoteSourceChecks();
+                await tx.client.query(
+                  `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status=$2,result=$3 WHERE id=$1 AND status='waiting'`,
+                  [ids.callId, status, JSON.stringify(response)],
                 );
-              if (binding && persisted)
-                await requireInvestigationToolBoundary(
-                  transaction,
-                  { taskId: binding.task_id, generation: binding.generation },
-                  persisted.call.tool,
+                await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_runs')} SET status=$2 WHERE id=$1`, [
+                  ids.runId,
+                  status === 'waiting' ? 'waiting' : 'running',
+                ]);
+                if (handoff) {
+                  await tx.client.query(
+                    `UPDATE ${relation(tx, 'tf_agent_tasks')} SET status=$2,pause_reason=$3 WHERE id=$1`,
+                    [outcome.taskId, handoff.status, response.state === 'tool-limit' ? 'limit.toolCalls' : null],
+                  );
+                  await tx.client.query(
+                    `INSERT INTO ${relation(tx, 'tf_agent_task_messages')} (task_id,sequence,generation,role,text,sources) SELECT $1,COALESCE(max(sequence)+1,0),$2,'agent',$3,'[]'::jsonb FROM ${relation(tx, 'tf_agent_task_messages')} WHERE task_id=$1`,
+                    [outcome.taskId, outcome.generation, handoff.text],
+                  );
+                }
+              });
+              return status;
+            }
+            if (
+              outcome.call.tool === 'mcp.call' ||
+              outcome.call.tool === 'mcp.search' ||
+              outcome.call.tool === 'mcp.describe'
+            ) {
+              if (!options.mcp || !('taskId' in outcome) || outcome.actor.kind !== 'human') throw new AccessDenied();
+              const guarded: Runtime = {
+                transaction: (workspaceId, range, action) =>
+                  deferRemoteSourceChecks(() =>
+                    runtime.transaction(workspaceId, range, async tx => {
+                      if (workspaceId !== ids.workspaceId) throw new AccessDenied();
+                      await lockAuthorization(tx);
+                      const binding = await taskRun(tx, ids.runId);
+                      if (!binding) throw new AccessDenied();
+                      await lockTask(tx, binding.task_id);
+                      await taskOutputAllowed(tx, workspaceId, ids.runId, true);
+                      await resolveRunProcedures(tx, ids.runId);
+                      if (!(await work.live(tx))) throw new TaskWorkFenced();
+                      flushDeferredRemoteSourceChecks();
+                      return action(tx);
+                    }),
+                  ),
+              };
+              const response = await options.mcp(guarded).execute(
+                {
+                  workspaceId: ids.workspaceId,
+                  actor: outcome.actor,
+                  origin: { kind: 'named-task', taskId: outcome.taskId, stepId: ids.callId },
+                },
+                ids.callId,
+                outcome.call,
+              );
+              const status = response.result.kind === 'waiting' ? 'waiting' : 'completed';
+              await executionTransaction(ids, async tx => {
+                await taskOutputAllowed(tx, ids.workspaceId, ids.runId, true);
+                await tx.client.query(
+                  `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status=$2,result=$3 WHERE id=$1 AND status='waiting'`,
+                  [ids.callId, status, JSON.stringify(toolResultSchema.parse(response.result))],
                 );
-              if (
-                binding &&
-                persisted &&
-                !isGitHubTaskCall(persisted.call) &&
-                ![
-                  'tables.list',
-                  'rows.list',
-                  'rows.summarize',
-                  'rows.classify',
-                  'rows.resolveReference',
-                  'rows.reverse',
-                  'rows.get',
-                  'schema.inspect',
-                  'schema.status',
-                  'skills.list',
-                  'skills.read',
-                  'coding.run',
-                ].includes(persisted.call.tool) &&
-                (await protectedSourceClosure(transaction, [{ kind: 'private-task', taskId: binding.task_id }])).some(
-                  source => source.kind === 'github-personal',
-                )
-              )
+                await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_runs')} SET status=$2 WHERE id=$1`, [
+                  ids.runId,
+                  status === 'waiting' ? 'waiting' : 'running',
+                ]);
+                if (status === 'completed')
+                  await tx.client.query(
+                    `INSERT INTO ${relation(tx, 'tf_agent_task_action_receipts')} (call_id,status) VALUES ($1,'completed') ON CONFLICT DO NOTHING`,
+                    [ids.callId],
+                  );
+              });
+              return status;
+            }
+            if (outcome.call.tool === 'api.request') {
+              if (!('apiCall' in outcome) || outcome.actor.kind !== 'human') throw new AccessDenied();
+              denyMcpEgress();
+              const history = await executionTransaction(ids, async tx => {
+                await taskOutputAllowed(tx, ids.workspaceId, ids.runId, true);
+                return (
+                  await tx.client.query(
+                    `SELECT call,result FROM ${relation(tx, 'tf_agent_tool_calls')} WHERE run_id=$1 AND call->>'tool'='api.request' AND status='completed' AND sequence<(SELECT sequence FROM ${relation(tx, 'tf_agent_tool_calls')} WHERE id=$2) ORDER BY sequence`,
+                    [ids.runId, ids.callId],
+                  )
+                ).rows;
+              });
+              const guard = createApiCallGuard(
+                history.map(row => row.call),
+                history.map(row => ({ call: row.call, output: row.result })),
+              );
+              if (guard.stoppingReply) {
+                await executionTransaction(ids, tx =>
+                  tx.client.query(
+                    `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status='blocked',result=NULL WHERE id=$1 AND status='waiting'`,
+                    [ids.callId],
+                  ),
+                );
+                return 'blocked';
+              }
+              const origin = { kind: 'task' as const, taskId: outcome.apiCall.taskId, runId: ids.runId };
+              const membershipId = outcome.actor.membershipId;
+              const access = options.taskSecrets;
+              const held = access?.held?.({ workspaceId: ids.workspaceId, actor: outcome.actor, origin });
+              const reach = { secrets: held, privateHosts: access?.privateHosts };
+              const task = { workspaceId: ids.workspaceId, taskId: origin.taskId, callId: ids.callId };
+              const files = taskFileLinks
+                ? {
+                    files: {
+                      save: async (file: Parameters<typeof keepTaskApiFile>[2]) =>
+                        (await keepTaskApiFile(taskFileLinks, task, file)) ? { source: ids.callId } : null,
+                    },
+                  }
+                : {};
+              let response: unknown;
+              if (guard.refused(outcome.call))
+                response = {
+                  status: 'failed',
+                  code: 'address-denied',
+                  message: apiRefusedReply,
+                };
+              else if (isOwnServiceUrl(outcome.call.url, ownServiceDomains())) response = ownServiceRefusal;
+              else if (readMethods.has(outcome.call.method))
+                response = await sendApiCall(outcome.call, {
+                  workspaceId: ids.workspaceId,
+                  calls: apiCallLedger(runtime, { workspaceId: ids.workspaceId, membershipId, origin }),
+                  ...files,
+                  ...reach,
+                });
+              else {
+                const proposed = await proposeApiCall(runtime, {
+                  workspaceId: ids.workspaceId,
+                  membershipId,
+                  origin,
+                  callId: ids.callId,
+                  call: outcome.call,
+                  ...reach,
+                });
+                if ('provider' in proposed) {
+                  const resumed = await resumeApiCall(runtime, ids.workspaceId, ids.callId, { ...files, ...reach });
+                  response = resumed.state === 'waiting' ? proposed : resumed.result;
+                } else response = proposed;
+              }
+              const status = apiCallWaitingSchema.safeParse(response).success ? 'waiting' : 'completed';
+              await executionTransaction(ids, async tx => {
+                await taskOutputAllowed(tx, ids.workspaceId, ids.runId, true);
+                await tx.client.query(
+                  `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status=$2,result=$3 WHERE id=$1 AND status='waiting'`,
+                  [ids.callId, status, JSON.stringify(toolResultSchema.parse(response))],
+                );
+                await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_runs')} SET status=$2 WHERE id=$1`, [
+                  ids.runId,
+                  status === 'waiting' ? 'waiting' : 'running',
+                ]);
+              });
+              return status;
+            }
+            if (outcome.call.tool === 'secrets.request' || outcome.call.tool === 'secrets.list') {
+              if (!('secretTask' in outcome) || outcome.actor.kind !== 'human') throw new AccessDenied();
+              const call = outcome.call;
+              const membershipId = outcome.actor.membershipId;
+              const origin = { kind: 'task' as const, taskId: outcome.secretTask.taskId, runId: ids.runId };
+              const tools = options.taskSecrets?.tools;
+              return executionTransaction(ids, async tx => {
+                await taskOutputAllowed(tx, ids.workspaceId, ids.runId, true);
+                let result: unknown;
+                let status: 'completed' | 'waiting' = 'completed';
+                if (!tools?.enabled())
+                  result = {
+                    error: 'secrets-unavailable',
+                    instruction:
+                      'Secrets are turned off in this workspace. Tell the owner, and do not ask for the secret in a message.',
+                  };
+                else if (call.tool === 'secrets.list') result = await tools.list(tx, membershipId, origin);
+                else {
+                  const answered = await tools.outcome(tx, ids.workspaceId, ids.callId);
+                  if (answered?.status === 'waiting') return 'waiting';
+                  if (answered) result = answered;
+                  else {
+                    const prepared = tools.prepare(call);
+                    if (!prepared.ok) result = prepared.result;
+                    else {
+                      result = await tools.create(tx, {
+                        id: ids.callId,
+                        membershipId,
+                        origin,
+                        request: prepared.request,
+                      });
+                      status = 'waiting';
+                    }
+                  }
+                }
+                await tx.client.query(
+                  `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status=$2,result=$3 WHERE id=$1 AND status='waiting'`,
+                  [ids.callId, status, JSON.stringify(toolResultSchema.parse(result))],
+                );
+                await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_runs')} SET status=$2 WHERE id=$1`, [
+                  ids.runId,
+                  status === 'waiting' ? 'waiting' : 'running',
+                ]);
+                return status;
+              });
+            }
+            if (
+              outcome.call.tool === 'browser.act' ||
+              outcome.call.tool === 'browser.handoff' ||
+              outcome.call.tool === 'browser.signIn' ||
+              outcome.call.tool === 'browser.upload'
+            ) {
+              if (!('browserTask' in outcome) || outcome.actor.kind !== 'human') throw new AccessDenied();
+              return runTaskBrowser(ids, outcome.call, outcome.actor, outcome.browserTask);
+            }
+            if (outcome.call.tool === 'coding.run') {
+              if (!('codingTask' in outcome) || !options.codingRuns || outcome.actor.kind !== 'human')
                 throw new AccessDenied();
-              const owner = binding
-                ? await taskOutputAllowed(transaction, ids.workspaceId, ids.runId, persisted?.status !== 'completed')
-                : null;
-              const sources =
-                owner && binding ? await taskMcpSources(transaction, owner, binding.task_id, ids.runId) : [];
-              if (owner) await authorizeMcpSources({ transaction, actor: owner, sources });
-              if (
-                persisted &&
-                !isMcpCall(persisted.call) &&
-                sources.some(source => String(source.kind) === 'mcp-integration') &&
-                (persisted.call.tool.startsWith('web.') ||
-                  persisted.call.tool === 'api.request' ||
-                  ((persisted.call.tool === 'knowledge.search' || persisted.call.tool === 'knowledge.retrieve') &&
-                    knowledgeCallUsesQuery(persisted.call)) ||
-                  persisted.call.tool.startsWith('slack.') ||
-                  persisted.call.tool.startsWith('google.') ||
-                  persisted.call.tool.startsWith('github.'))
-              )
-                throw new AccessDenied();
+              const result = await options.codingRuns.run({
+                workspaceId: ids.workspaceId,
+                taskId: outcome.codingTask.taskId,
+                runId: ids.runId,
+                callId: ids.callId,
+                actor: outcome.actor,
+                call: outcome.call,
+              });
+              if ('kind' in result) return 'waiting' as const;
+              await settleTaskCodingRun(runtime, {
+                workspaceId: ids.workspaceId,
+                taskId: outcome.codingTask.taskId,
+                runId: ids.runId,
+                callId: ids.callId,
+                result,
+              });
+              return 'completed' as const;
+            }
+            if (outcome.call.tool === 'images.generate') {
+              const call = outcome.call,
+                actor = outcome.actor;
+              const billing = 'images' in outcome ? outcome.images : undefined;
+              if (!options.images || actor.kind !== 'human' || !billing) throw new AccessDenied();
+              const images = options.images;
+              const transaction = <T>(operation: (tx: Transaction) => Promise<T>) =>
+                runtime.transaction(ids.workspaceId, agentCompatibility, async tx => {
+                  await lockAuthorization(tx);
+                  await requireExternalRun(tx, ids.workspaceId, ids.runId, options.externalGuard);
+                  if (!(await work.live(tx))) throw new AccessDenied();
+                  return operation(tx);
+                });
+              const ledger = <T>(operation: (tx: Transaction) => Promise<T>) =>
+                runtime.transaction(ids.workspaceId, agentCompatibility, operation);
+              const chosen = await transaction(async tx => images.choose(tx, ids.runId));
+              const live = new AbortController();
+              let beating = false;
+              const heartbeat = setInterval(() => {
+                if (beating || live.signal.aborted) return;
+                beating = true;
+                transaction(async () => {})
+                  .catch(error => {
+                    if (error instanceof AccessDenied) live.abort(error);
+                  })
+                  .finally(() => {
+                    beating = false;
+                  });
+              }, imageHeartbeatMs);
+              heartbeat.unref?.();
+              const result = await generateImageOutputs(
+                { files: images.files, transaction, ledger },
+                {
+                  workspaceId: ids.workspaceId,
+                  actor,
+                  autonomous: true,
+                  origin: { kind: 'run', runId: ids.runId },
+                  model: chosen.model,
+                  generate: chosen.generate,
+                  credits: {
+                    flowId: billing.flowId,
+                    activity: 'agent',
+                    agentId: billing.agentId,
+                    allowanceCredits: billing.allowanceCredits,
+                  },
+                  signal: live.signal,
+                },
+                call,
+              ).finally(() => clearInterval(heartbeat));
+              return transaction(async tx => {
+                await tx.client.query(
+                  `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status='completed',result=$2 WHERE id=$1 AND status='waiting'`,
+                  [ids.callId, JSON.stringify(toolResultSchema.parse(result))],
+                );
+                await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_runs')} SET status='running' WHERE id=$1`, [
+                  ids.runId,
+                ]);
+                if (work.reserved)
+                  await tx.client.query(
+                    `INSERT INTO ${relation(tx, 'tf_agent_task_action_receipts')} (call_id,status) VALUES ($1,'completed') ON CONFLICT DO NOTHING`,
+                    [ids.callId],
+                  );
+                return 'completed' as const;
+              });
+            }
+            if (outcome.call.tool === 'skills.execute' || outcome.call.tool === 'skills.files.read') {
+              const call = outcome.call,
+                actor = outcome.actor;
+              if (!options.skills || actor.kind !== 'human') throw new AccessDenied();
+              const guarded: Runtime = {
+                transaction: (workspaceId, range, operation) =>
+                  deferRemoteSourceChecks(() =>
+                    runtime.transaction(workspaceId, range, async tx => {
+                      if (workspaceId !== ids.workspaceId) throw new AccessDenied();
+                      await lockAuthorization(tx);
+                      await requireExternalRun(tx, workspaceId, ids.runId, options.externalGuard);
+                      const pinned = await resolveRunProcedures(tx, ids.runId);
+                      if (!pinned.some(skill => skill.id === call.skillId && skill.revision === call.revision))
+                        throw new AccessDenied();
+                      const binding = await taskRun(tx, ids.runId);
+                      if (binding) await taskOutputAllowed(tx, workspaceId, ids.runId, true);
+                      if (!(await work.live(tx))) throw new TaskWorkFenced();
+                      const persisted = await tx.client.query(
+                        `SELECT 1 FROM ${relation(tx, 'tf_agent_tool_calls')} c JOIN ${relation(tx, 'tf_agent_runs')} r ON r.id=c.run_id
+            JOIN ${relation(tx, 'tf_agent_definitions')} d ON d.agent_id=r.agent_id AND d.revision=r.definition_revision
+            WHERE c.id=$1 AND c.run_id=$2 AND c.call=$3::jsonb AND c.status='waiting' AND d.definition->'tools' ? $4`,
+                        [ids.callId, ids.runId, JSON.stringify(call), call.tool],
+                      );
+                      if (!persisted.rowCount) throw new AccessDenied();
+                      flushDeferredRemoteSourceChecks();
+                      return operation(tx);
+                    }),
+                  ),
+              };
+              const sources = await guarded.transaction(ids.workspaceId, agentCompatibility, async tx => {
+                const binding = await taskRun(tx, ids.runId);
+                if (binding) return [{ kind: 'private-task' as const, taskId: binding.task_id }];
+                const rows = (
+                  await tx.client.query(
+                    `SELECT c.call,c.result,s.sources FROM ${relation(tx, 'tf_agent_tool_calls')} c LEFT JOIN ${relation(tx, 'tf_slack_tool_sources')} s ON s.call_id=c.id WHERE c.run_id=$1 AND c.status='completed' ORDER BY c.sequence`,
+                    [ids.runId],
+                  )
+                ).rows;
+                const sources: SourceDependency[] = [];
+                for (const row of rows) {
+                  const previous = toolCallSchema.parse(row.call);
+                  sources.push(
+                    ...sourceDependenciesSchema.parse(row.sources ?? []),
+                    ...(await resultSources(tx, previous, row.result)),
+                  );
+                }
+                return sourceDependenciesSchema.parse(sources);
+              });
+              const context = {
+                workspaceId: ids.workspaceId,
+                actor,
+                callId: ids.callId,
+                scope: { kind: 'run' as const, id: ids.runId },
+                sources,
+              };
+              const service = options.skills(guarded);
               const result =
-                persisted && isMcpCall(persisted.call)
-                  ? await executeCall()
-                  : await withMcpSourceContext(transaction, sources, executeCall);
-              if (typeof result === 'string') await work.settle(transaction);
-              return result;
-            },
-            true,
-            Boolean(batch),
-          );
-          if (typeof outcome === 'string') return z.enum(['completed', 'waiting', 'blocked', 'failed']).parse(outcome);
-          if ('kind' in outcome && outcome.kind === 'rows-classify') {
-            const classified = await classifyTableRows({
-              workspaceId: ids.workspaceId,
-              rows: outcome.rows,
-              question: outcome.call.question,
-              labels: outcome.call.labels,
-              criteria: outcome.call.criteria,
-              minConfidence: outcome.call.minConfidence,
-            });
-            const result = agentRowClassificationResultSchema.parse({
-              tableId: outcome.call.tableId,
-              results: classified.results,
-              fallbackUsed: classified.fallbackUsed,
-            });
+                call.tool === 'skills.execute'
+                  ? await service.execute(context, call)
+                  : await service.readFile(context, call);
+              return guarded.transaction(ids.workspaceId, agentCompatibility, async tx => {
+                await tx.client.query(
+                  `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status='completed',result=$2 WHERE id=$1`,
+                  [ids.callId, JSON.stringify(toolResultSchema.parse(result))],
+                );
+                await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_runs')} SET status='running' WHERE id=$1`, [
+                  ids.runId,
+                ]);
+                if (work.reserved)
+                  await tx.client.query(
+                    `INSERT INTO ${relation(tx, 'tf_agent_task_action_receipts')} (call_id,status) VALUES ($1,'completed') ON CONFLICT DO NOTHING`,
+                    [ids.callId],
+                  );
+                return 'completed' as const;
+              });
+            }
+            if (
+              outcome.call.tool === 'knowledge.search' ||
+              outcome.call.tool === 'knowledge.read' ||
+              outcome.call.tool === 'knowledge.retrieve'
+            ) {
+              const call = outcome.call,
+                owner = outcome.actor;
+              const knowledge = 'knowledge' in outcome ? outcome.knowledge : undefined;
+              if (owner.kind !== 'human' || !knowledge) throw new AccessDenied();
+              const guarded: Runtime = {
+                transaction: (workspaceId, range, action) =>
+                  deferRemoteSourceChecks(() =>
+                    runtime.transaction(workspaceId, range, async tx => {
+                      if (workspaceId !== ids.workspaceId) throw new AccessDenied();
+                      await lockAuthorization(tx);
+                      const binding = await taskRun(tx, ids.runId);
+                      if (!binding || binding.task_id !== knowledge.taskId) throw new AccessDenied();
+                      await taskOutputAllowed(tx, workspaceId, ids.runId, true);
+                      if (!(await work.live(tx))) throw new TaskWorkFenced();
+                      flushDeferredRemoteSourceChecks();
+                      return action(tx);
+                    }),
+                  ),
+              };
+              let output: {
+                result: Record<string, unknown>;
+                sources: z.infer<typeof knowledgeToolResultSchema>['sources'];
+              };
+              if (!options.knowledge) output = { result: knowledgeToolsUnavailable, sources: [] };
+              else if (knowledge.exhausted)
+                output = {
+                  result: {
+                    ...knowledgeToolsUnavailable,
+                    instruction:
+                      'The task credit limit is reached, so knowledge search did not run. Report the limit; do not invent knowledge evidence.',
+                  },
+                  sources: [],
+                };
+              else
+                try {
+                  output = await invokeBoundedKnowledge(
+                    guarded,
+                    options.knowledge,
+                    ids.workspaceId,
+                    owner,
+                    call,
+                    {
+                      commandId: ids.callId,
+                      runId: ids.runId,
+                      deadlineAt: Math.min(Date.now() + 90_000, work.deadlineAt ?? Infinity),
+                    },
+                    runtime,
+                  );
+                } catch (error) {
+                  if (error instanceof AccessDenied) throw error;
+                  output = { result: knowledgeToolsUnavailable, sources: [] };
+                }
+              const result = knowledgeToolResultSchema.parse({ ...output.result, sources: output.sources });
+              await executionTransaction(ids, async tx => {
+                const current = await taskOutputAllowed(tx, ids.workspaceId, ids.runId, true);
+                await requireDraftSources(tx, current, result.sources, new Set(), ids.runId);
+                flushDeferredRemoteSourceChecks();
+                await tx.client.query(
+                  `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status='completed',result=$2 WHERE id=$1 AND status='waiting'`,
+                  [ids.callId, JSON.stringify(result)],
+                );
+                await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_runs')} SET status='running' WHERE id=$1`, [
+                  ids.runId,
+                ]);
+                await tx.client.query(
+                  `INSERT INTO ${relation(tx, 'tf_agent_task_action_receipts')} (call_id,status) VALUES ($1,'completed') ON CONFLICT DO NOTHING`,
+                  [ids.callId],
+                );
+              });
+              return 'completed';
+            }
+            if (
+              outcome.call.tool === 'slack.message.send' ||
+              outcome.call.tool === 'slack.thread.reply' ||
+              outcome.call.tool === 'slack.reaction.add'
+            ) {
+              if (!options.slack) throw new AccessDenied();
+              const guarded: Runtime = {
+                transaction: (workspaceId, range, action) =>
+                  deferRemoteSourceChecks(() =>
+                    runtime.transaction(workspaceId, range, async tx => {
+                      if (workspaceId !== ids.workspaceId) throw new AccessDenied();
+                      await lockAuthorization(tx);
+                      const binding = await taskRun(tx, ids.runId);
+                      if (binding) await lockTask(tx, binding.task_id);
+                      await requireExternalRun(tx, workspaceId, ids.runId, options.externalGuard);
+                      await resolveRunProcedures(tx, ids.runId);
+                      if (await taskRun(tx, ids.runId)) await taskOutputAllowed(tx, workspaceId, ids.runId, true);
+                      flushDeferredRemoteSourceChecks();
+                      return action(tx);
+                    }),
+                  ),
+              };
+              const service = options.slack(guarded);
+              const result = await service.execute(
+                ids.workspaceId,
+                ids.runId,
+                ids.callId,
+                outcome.call,
+                work.reserved
+                  ? async tx => {
+                      if (!(await work.live(tx))) throw new AccessDenied();
+                    }
+                  : undefined,
+              );
+              const status =
+                result.status === 'sent'
+                  ? 'completed'
+                  : ['pending', 'approved', 'retry', 'sending'].includes(result.status)
+                    ? 'waiting'
+                    : 'failed';
+              await executionTransaction(ids, async tx => {
+                await tx.client.query(
+                  `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status=$2,result=$3 WHERE id=$1 AND status='waiting'`,
+                  [ids.callId, status, JSON.stringify(result)],
+                );
+                await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_runs')} SET status=$2 WHERE id=$1`, [
+                  ids.runId,
+                  status === 'waiting' ? 'waiting' : 'running',
+                ]);
+                if (work.reserved && status !== 'waiting')
+                  await tx.client.query(
+                    `INSERT INTO ${relation(tx, 'tf_agent_task_action_receipts')} (call_id,status) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
+                    [ids.callId, status === 'completed' ? 'completed' : 'failed'],
+                  );
+              });
+              try {
+                await service.notify(ids.workspaceId, ids.callId);
+              } catch {}
+              return status;
+            }
+            if (outcome.call.tool !== 'github.issue.read') {
+              const owner = outcome.actor;
+              if (owner.kind !== 'human') throw new AccessDenied();
+              const guarded: Runtime = {
+                transaction: (workspaceId, range, action) =>
+                  runtime.transaction(workspaceId, range, async tx => {
+                    if (workspaceId !== ids.workspaceId) throw new AccessDenied();
+                    await lockAuthorization(tx);
+                    await requireExternalRun(tx, workspaceId, ids.runId, options.externalGuard);
+                    const current = await requireGoogleAgentOwner(tx, ids.runId);
+                    if (current.userId !== owner.userId || current.membershipId !== owner.membershipId)
+                      throw new AccessDenied();
+                    await resolveRunProcedures(tx, ids.runId);
+                    const persisted = await tx.client.query(
+                      `SELECT 1 FROM ${relation(tx, 'tf_agent_tool_calls')} c JOIN ${relation(tx, 'tf_agent_runs')} r ON r.id=c.run_id JOIN ${relation(tx, 'tf_agent_definitions')} d ON d.agent_id=r.agent_id AND d.revision=r.definition_revision WHERE c.id=$1 AND c.run_id=$2 AND c.call=$3::jsonb AND c.status IN ('waiting','completed') AND d.definition->'tools' ? $4 AND ($5::boolean OR NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_tool_calls')} p WHERE p.run_id=c.run_id AND p.sequence<c.sequence AND p.status<>'completed'))`,
+                      [ids.callId, ids.runId, JSON.stringify(outcome.call), outcome.call.tool, Boolean(batch)],
+                    );
+                    if (!persisted.rowCount) throw new AccessDenied();
+                    await options.internalActivity?.(tx, ids);
+                    return action(tx);
+                  }),
+              };
+              const googleConnection = await guarded.transaction(ids.workspaceId, agentCompatibility, async tx => {
+                const row = (
+                  await tx.client.query(
+                    `SELECT d.definition FROM ${relation(tx, 'tf_agent_runs')} r JOIN ${relation(tx, 'tf_agent_definitions')} d ON d.agent_id=r.agent_id AND d.revision=r.definition_revision WHERE r.id=$1`,
+                    [ids.runId],
+                  )
+                ).rows[0] as { definition?: unknown } | undefined;
+                const parsed = agentDefinitionSchema.safeParse(row?.definition);
+                return parsed.success ? parsed.data.defaults?.googleConnection : undefined;
+              });
+              const result = await invokeGoogleTool(
+                guarded,
+                options.google,
+                { workspaceId: ids.workspaceId, actor: owner, callId: ids.callId, googleConnection },
+                outcome.call,
+              );
+              return await guarded.transaction(ids.workspaceId, agentCompatibility, async tx => {
+                const status = 'error' in result ? 'failed' : 'completed';
+                await tx.client.query(
+                  `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status=$3, result=$2 WHERE id=$1 AND status='waiting'`,
+                  [ids.callId, JSON.stringify(result), status],
+                );
+                await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_runs')} SET status='running' WHERE id=$1`, [
+                  ids.runId,
+                ]);
+                await options.internalActivity?.(tx, ids);
+                return status;
+              });
+            }
+            const issueCall = outcome.call;
+            if (!options.integrations) throw new IntegrationError('provider-failed');
+            const guarded: Runtime = {
+              transaction: (workspaceId, range, action) =>
+                runtime.transaction(workspaceId, range, async tx => {
+                  if (workspaceId !== ids.workspaceId) throw new AccessDenied();
+                  await lockAuthorization(tx);
+                  await requireExternalRun(tx, workspaceId, ids.runId, options.externalGuard);
+                  return action(tx);
+                }),
+            };
+            const integrations = options.externalGuard
+              ? createIntegrationService({ runtime: guarded, keyring: integrationCredentialKeyring() })
+              : options.integrations;
+            let result;
+            try {
+              result = await integrations.readIssue(ids.workspaceId, outcome.actor, {
+                requestId: ids.callId,
+                integrationId: outcome.call.integrationId,
+                sourceId: outcome.call.sourceId,
+                issueNumber: outcome.call.issueNumber,
+              });
+            } catch (error) {
+              if (
+                error instanceof IntegrationError &&
+                (error.code === 'in-progress' || error.code === 'provider-retryable')
+              )
+                return 'waiting';
+              throw error;
+            }
             return await executionTransaction(ids, async transaction => {
               await lockAuthorization(transaction);
               const run = runRowSchema
@@ -1418,7 +2102,9 @@ export function createAgentExecutor(options: Options) {
                   ).rows[0],
                 );
               if (!run || !['ready', 'running', 'waiting'].includes(run.status)) throw new AccessDenied();
-              await requireTablePermission(transaction, outcome.actor, outcome.call.tableId, 'table.row.read');
+              await requireIssueAccess(transaction, outcome.actor, issueCall);
+              await requireExternalRun(transaction, ids.workspaceId, ids.runId, options.externalGuard);
+              await resolveRunProcedures(transaction, ids.runId);
               const row = callRowSchema.parse(
                 (
                   await transaction.client.query(
@@ -1432,741 +2118,81 @@ export function createAgentExecutor(options: Options) {
                 `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status = 'completed', result = $2 WHERE id = $1`,
                 [ids.callId, JSON.stringify(toolResultSchema.parse(result))],
               );
-              if (outcome.taskAssociated)
-                await transaction.client.query(
-                  `INSERT INTO ${relation(transaction, 'tf_agent_task_action_receipts')} (call_id,status) VALUES ($1,'completed') ON CONFLICT DO NOTHING`,
-                  [ids.callId],
-                );
               await transaction.client.query(
                 `UPDATE ${relation(transaction, 'tf_agent_runs')} SET status = 'running' WHERE id = $1`,
                 [ids.runId],
               );
               return 'completed';
             });
-          }
-          if (isGitHubTaskCall(outcome.call)) {
-            if (
-              !options.github ||
-              !('taskId' in outcome) ||
-              !('generation' in outcome) ||
-              outcome.actor.kind !== 'human'
-            )
-              throw new AccessDenied();
-            const guarded: Runtime = {
-              transaction: (workspaceId, range, action) =>
-                runtime.transaction(workspaceId, range, async tx => {
-                  if (workspaceId !== ids.workspaceId) throw new AccessDenied();
-                  await lockAuthorization(tx);
-                  const binding = await taskRun(tx, ids.runId);
-                  if (!binding) throw new AccessDenied();
-                  await lockTask(tx, binding.task_id);
-                  await taskOutputAllowed(tx, workspaceId, ids.runId, true);
-                  await resolveRunProcedures(tx, ids.runId);
-                  if (!(await work.live(tx))) throw new TaskWorkFenced();
-                  return action(tx);
-                }),
-            };
-            const response = await options.github(guarded).execute({
-              workspaceId: ids.workspaceId,
-              actor: outcome.actor,
-              taskId: outcome.taskId,
-              generation: outcome.generation,
-              callId: ids.callId,
-              call: outcome.call,
-            });
-            const status =
-              response.state === 'waiting-approval' ||
-              response.state === 'unresolved' ||
-              response.state === 'tool-limit'
-                ? 'waiting'
-                : 'completed';
-            const handoff =
-              response.state === 'tool-limit'
-                ? githubTaskHandoffs['tool-limit']
-                : response.state === 'selection-required' && response.provider === 'github-investigation'
-                  ? githubTaskHandoffs['selection-required']
-                  : null;
-            await executionTransaction(ids, async tx => {
-              const owner = await taskOutputAllowed(tx, ids.workspaceId, ids.runId, true);
-              await requireDraftSources(tx, owner, response.sources, new Set(), ids.runId);
-              await tx.client.query(
-                `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status=$2,result=$3 WHERE id=$1 AND status='waiting'`,
-                [ids.callId, status, JSON.stringify(response)],
-              );
-              await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_runs')} SET status=$2 WHERE id=$1`, [
-                ids.runId,
-                status === 'waiting' ? 'waiting' : 'running',
-              ]);
-              if (handoff) {
-                await tx.client.query(
-                  `UPDATE ${relation(tx, 'tf_agent_tasks')} SET status=$2,pause_reason=$3 WHERE id=$1`,
-                  [outcome.taskId, handoff.status, response.state === 'tool-limit' ? 'limit.toolCalls' : null],
-                );
-                await tx.client.query(
-                  `INSERT INTO ${relation(tx, 'tf_agent_task_messages')} (task_id,sequence,generation,role,text,sources) SELECT $1,COALESCE(max(sequence)+1,0),$2,'agent',$3,'[]'::jsonb FROM ${relation(tx, 'tf_agent_task_messages')} WHERE task_id=$1`,
-                  [outcome.taskId, outcome.generation, handoff.text],
-                );
-              }
-            });
-            return status;
-          }
-          if (
-            outcome.call.tool === 'mcp.call' ||
-            outcome.call.tool === 'mcp.search' ||
-            outcome.call.tool === 'mcp.describe'
-          ) {
-            if (!options.mcp || !('taskId' in outcome) || outcome.actor.kind !== 'human') throw new AccessDenied();
-            const guarded: Runtime = {
-              transaction: (workspaceId, range, action) =>
-                runtime.transaction(workspaceId, range, async tx => {
-                  if (workspaceId !== ids.workspaceId) throw new AccessDenied();
-                  await lockAuthorization(tx);
-                  const binding = await taskRun(tx, ids.runId);
-                  if (!binding) throw new AccessDenied();
-                  await lockTask(tx, binding.task_id);
-                  await taskOutputAllowed(tx, workspaceId, ids.runId, true);
-                  await resolveRunProcedures(tx, ids.runId);
-                  if (!(await work.live(tx))) throw new TaskWorkFenced();
-                  return action(tx);
-                }),
-            };
-            const response = await options.mcp(guarded).execute(
-              {
-                workspaceId: ids.workspaceId,
-                actor: outcome.actor,
-                origin: { kind: 'named-task', taskId: outcome.taskId, stepId: ids.callId },
-              },
-              ids.callId,
-              outcome.call,
-            );
-            const status = response.result.kind === 'waiting' ? 'waiting' : 'completed';
-            await executionTransaction(ids, async tx => {
-              await taskOutputAllowed(tx, ids.workspaceId, ids.runId, true);
-              await tx.client.query(
-                `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status=$2,result=$3 WHERE id=$1 AND status='waiting'`,
-                [ids.callId, status, JSON.stringify(toolResultSchema.parse(response.result))],
-              );
-              await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_runs')} SET status=$2 WHERE id=$1`, [
-                ids.runId,
-                status === 'waiting' ? 'waiting' : 'running',
-              ]);
-              if (status === 'completed')
-                await tx.client.query(
-                  `INSERT INTO ${relation(tx, 'tf_agent_task_action_receipts')} (call_id,status) VALUES ($1,'completed') ON CONFLICT DO NOTHING`,
-                  [ids.callId],
-                );
-            });
-            return status;
-          }
-          if (outcome.call.tool === 'api.request') {
-            if (!('apiCall' in outcome) || outcome.actor.kind !== 'human') throw new AccessDenied();
-            denyMcpEgress();
-            const history = await executionTransaction(ids, async tx => {
-              await taskOutputAllowed(tx, ids.workspaceId, ids.runId, true);
-              return (
-                await tx.client.query(
-                  `SELECT call,result FROM ${relation(tx, 'tf_agent_tool_calls')} WHERE run_id=$1 AND call->>'tool'='api.request' AND status='completed' AND sequence<(SELECT sequence FROM ${relation(tx, 'tf_agent_tool_calls')} WHERE id=$2) ORDER BY sequence`,
-                  [ids.runId, ids.callId],
-                )
-              ).rows;
-            });
-            const guard = createApiCallGuard(
-              history.map(row => row.call),
-              history.map(row => ({ call: row.call, output: row.result })),
-            );
-            if (guard.stoppingReply) {
-              await executionTransaction(ids, tx =>
-                tx.client.query(
-                  `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status='blocked',result=NULL WHERE id=$1 AND status='waiting'`,
-                  [ids.callId],
-                ),
-              );
-              return 'blocked';
-            }
-            const origin = { kind: 'task' as const, taskId: outcome.apiCall.taskId, runId: ids.runId };
-            const membershipId = outcome.actor.membershipId;
-            const access = options.taskSecrets;
-            const held = access?.held?.({ workspaceId: ids.workspaceId, actor: outcome.actor, origin });
-            const reach = { secrets: held, privateHosts: access?.privateHosts };
-            const task = { workspaceId: ids.workspaceId, taskId: origin.taskId, callId: ids.callId };
-            const files = taskFileLinks
-              ? {
-                  files: {
-                    save: async (file: Parameters<typeof keepTaskApiFile>[2]) =>
-                      (await keepTaskApiFile(taskFileLinks, task, file)) ? { source: ids.callId } : null,
-                  },
-                }
-              : {};
-            let response: unknown;
-            if (guard.refused(outcome.call))
-              response = {
-                status: 'failed',
-                code: 'address-denied',
-                message: apiRefusedReply,
-              };
-            else if (isOwnServiceUrl(outcome.call.url, ownServiceDomains())) response = ownServiceRefusal;
-            else if (readMethods.has(outcome.call.method))
-              response = await sendApiCall(outcome.call, {
-                workspaceId: ids.workspaceId,
-                calls: apiCallLedger(runtime, { workspaceId: ids.workspaceId, membershipId, origin }),
-                ...files,
-                ...reach,
-              });
-            else {
-              const proposed = await proposeApiCall(runtime, {
-                workspaceId: ids.workspaceId,
-                membershipId,
-                origin,
-                callId: ids.callId,
-                call: outcome.call,
-                ...reach,
-              });
-              if ('provider' in proposed) {
-                const resumed = await resumeApiCall(runtime, ids.workspaceId, ids.callId, { ...files, ...reach });
-                response = resumed.state === 'waiting' ? proposed : resumed.result;
-              } else response = proposed;
-            }
-            const status = apiCallWaitingSchema.safeParse(response).success ? 'waiting' : 'completed';
-            await executionTransaction(ids, async tx => {
-              await taskOutputAllowed(tx, ids.workspaceId, ids.runId, true);
-              await tx.client.query(
-                `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status=$2,result=$3 WHERE id=$1 AND status='waiting'`,
-                [ids.callId, status, JSON.stringify(toolResultSchema.parse(response))],
-              );
-              await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_runs')} SET status=$2 WHERE id=$1`, [
-                ids.runId,
-                status === 'waiting' ? 'waiting' : 'running',
-              ]);
-            });
-            return status;
-          }
-          if (outcome.call.tool === 'secrets.request' || outcome.call.tool === 'secrets.list') {
-            if (!('secretTask' in outcome) || outcome.actor.kind !== 'human') throw new AccessDenied();
-            const call = outcome.call;
-            const membershipId = outcome.actor.membershipId;
-            const origin = { kind: 'task' as const, taskId: outcome.secretTask.taskId, runId: ids.runId };
-            const tools = options.taskSecrets?.tools;
-            return executionTransaction(ids, async tx => {
-              await taskOutputAllowed(tx, ids.workspaceId, ids.runId, true);
-              let result: unknown;
-              let status: 'completed' | 'waiting' = 'completed';
-              if (!tools?.enabled())
-                result = {
-                  error: 'secrets-unavailable',
-                  instruction:
-                    'Secrets are turned off in this workspace. Tell the owner, and do not ask for the secret in a message.',
-                };
-              else if (call.tool === 'secrets.list') result = await tools.list(tx, membershipId, origin);
-              else {
-                const answered = await tools.outcome(tx, ids.workspaceId, ids.callId);
-                if (answered?.status === 'waiting') return 'waiting';
-                if (answered) result = answered;
-                else {
-                  const prepared = tools.prepare(call);
-                  if (!prepared.ok) result = prepared.result;
-                  else {
-                    result = await tools.create(tx, {
-                      id: ids.callId,
-                      membershipId,
-                      origin,
-                      request: prepared.request,
-                    });
-                    status = 'waiting';
-                  }
-                }
-              }
-              await tx.client.query(
-                `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status=$2,result=$3 WHERE id=$1 AND status='waiting'`,
-                [ids.callId, status, JSON.stringify(toolResultSchema.parse(result))],
-              );
-              await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_runs')} SET status=$2 WHERE id=$1`, [
-                ids.runId,
-                status === 'waiting' ? 'waiting' : 'running',
-              ]);
-              return status;
-            });
-          }
-          if (
-            outcome.call.tool === 'browser.act' ||
-            outcome.call.tool === 'browser.handoff' ||
-            outcome.call.tool === 'browser.signIn' ||
-            outcome.call.tool === 'browser.upload'
-          ) {
-            if (!('browserTask' in outcome) || outcome.actor.kind !== 'human') throw new AccessDenied();
-            return runTaskBrowser(ids, outcome.call, outcome.actor, outcome.browserTask);
-          }
-          if (outcome.call.tool === 'coding.run') {
-            if (!('codingTask' in outcome) || !options.codingRuns || outcome.actor.kind !== 'human')
-              throw new AccessDenied();
-            const result = await options.codingRuns.run({
-              workspaceId: ids.workspaceId,
-              taskId: outcome.codingTask.taskId,
-              runId: ids.runId,
-              callId: ids.callId,
-              actor: outcome.actor,
-              call: outcome.call,
-            });
-            if ('kind' in result) return 'waiting' as const;
-            await settleTaskCodingRun(runtime, {
-              workspaceId: ids.workspaceId,
-              taskId: outcome.codingTask.taskId,
-              runId: ids.runId,
-              callId: ids.callId,
-              result,
-            });
-            return 'completed' as const;
-          }
-          if (outcome.call.tool === 'images.generate') {
-            const call = outcome.call,
-              actor = outcome.actor;
-            const billing = 'images' in outcome ? outcome.images : undefined;
-            if (!options.images || actor.kind !== 'human' || !billing) throw new AccessDenied();
-            const images = options.images;
-            const transaction = <T>(operation: (tx: Transaction) => Promise<T>) =>
-              runtime.transaction(ids.workspaceId, agentCompatibility, async tx => {
-                await lockAuthorization(tx);
-                await requireExternalRun(tx, ids.workspaceId, ids.runId, options.externalGuard);
-                if (!(await work.live(tx))) throw new AccessDenied();
-                return operation(tx);
-              });
-            const ledger = <T>(operation: (tx: Transaction) => Promise<T>) =>
-              runtime.transaction(ids.workspaceId, agentCompatibility, operation);
-            const chosen = await transaction(async tx => images.choose(tx, ids.runId));
-            const live = new AbortController();
-            let beating = false;
-            const heartbeat = setInterval(() => {
-              if (beating || live.signal.aborted) return;
-              beating = true;
-              transaction(async () => {})
-                .catch(error => {
-                  if (error instanceof AccessDenied) live.abort(error);
-                })
-                .finally(() => {
-                  beating = false;
-                });
-            }, imageHeartbeatMs);
-            heartbeat.unref?.();
-            const result = await generateImageOutputs(
-              { files: images.files, transaction, ledger },
-              {
-                workspaceId: ids.workspaceId,
-                actor,
-                autonomous: true,
-                origin: { kind: 'run', runId: ids.runId },
-                model: chosen.model,
-                generate: chosen.generate,
-                credits: {
-                  flowId: billing.flowId,
-                  activity: 'agent',
-                  agentId: billing.agentId,
-                  allowanceCredits: billing.allowanceCredits,
-                },
-                signal: live.signal,
-              },
-              call,
-            ).finally(() => clearInterval(heartbeat));
-            return transaction(async tx => {
-              await tx.client.query(
-                `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status='completed',result=$2 WHERE id=$1 AND status='waiting'`,
-                [ids.callId, JSON.stringify(toolResultSchema.parse(result))],
-              );
-              await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_runs')} SET status='running' WHERE id=$1`, [
-                ids.runId,
-              ]);
-              if (work.reserved)
-                await tx.client.query(
-                  `INSERT INTO ${relation(tx, 'tf_agent_task_action_receipts')} (call_id,status) VALUES ($1,'completed') ON CONFLICT DO NOTHING`,
-                  [ids.callId],
-                );
-              return 'completed' as const;
-            });
-          }
-          if (outcome.call.tool === 'skills.execute' || outcome.call.tool === 'skills.files.read') {
-            const call = outcome.call,
-              actor = outcome.actor;
-            if (!options.skills || actor.kind !== 'human') throw new AccessDenied();
-            const guarded: Runtime = {
-              transaction: (workspaceId, range, operation) =>
-                runtime.transaction(workspaceId, range, async tx => {
-                  if (workspaceId !== ids.workspaceId) throw new AccessDenied();
-                  await lockAuthorization(tx);
-                  await requireExternalRun(tx, workspaceId, ids.runId, options.externalGuard);
-                  const pinned = await resolveRunProcedures(tx, ids.runId);
-                  if (!pinned.some(skill => skill.id === call.skillId && skill.revision === call.revision))
-                    throw new AccessDenied();
-                  const binding = await taskRun(tx, ids.runId);
-                  if (binding) await taskOutputAllowed(tx, workspaceId, ids.runId, true);
-                  if (!(await work.live(tx))) throw new TaskWorkFenced();
-                  const persisted = await tx.client.query(
-                    `SELECT 1 FROM ${relation(tx, 'tf_agent_tool_calls')} c JOIN ${relation(tx, 'tf_agent_runs')} r ON r.id=c.run_id
-            JOIN ${relation(tx, 'tf_agent_definitions')} d ON d.agent_id=r.agent_id AND d.revision=r.definition_revision
-            WHERE c.id=$1 AND c.run_id=$2 AND c.call=$3::jsonb AND c.status='waiting' AND d.definition->'tools' ? $4`,
-                    [ids.callId, ids.runId, JSON.stringify(call), call.tool],
-                  );
-                  if (!persisted.rowCount) throw new AccessDenied();
-                  return operation(tx);
-                }),
-            };
-            const sources = await guarded.transaction(ids.workspaceId, agentCompatibility, async tx => {
-              const binding = await taskRun(tx, ids.runId);
-              if (binding) return [{ kind: 'private-task' as const, taskId: binding.task_id }];
-              const rows = (
-                await tx.client.query(
-                  `SELECT c.call,c.result,s.sources FROM ${relation(tx, 'tf_agent_tool_calls')} c LEFT JOIN ${relation(tx, 'tf_slack_tool_sources')} s ON s.call_id=c.id WHERE c.run_id=$1 AND c.status='completed' ORDER BY c.sequence`,
-                  [ids.runId],
-                )
-              ).rows;
-              const sources: SourceDependency[] = [];
-              for (const row of rows) {
-                const previous = toolCallSchema.parse(row.call);
-                sources.push(
-                  ...sourceDependenciesSchema.parse(row.sources ?? []),
-                  ...(await resultSources(tx, previous, row.result)),
-                );
-              }
-              return sourceDependenciesSchema.parse(sources);
-            });
-            const context = {
-              workspaceId: ids.workspaceId,
-              actor,
-              callId: ids.callId,
-              scope: { kind: 'run' as const, id: ids.runId },
-              sources,
-            };
-            const service = options.skills(guarded);
-            const result =
-              call.tool === 'skills.execute'
-                ? await service.execute(context, call)
-                : await service.readFile(context, call);
-            return guarded.transaction(ids.workspaceId, agentCompatibility, async tx => {
-              await tx.client.query(
-                `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status='completed',result=$2 WHERE id=$1`,
-                [ids.callId, JSON.stringify(toolResultSchema.parse(result))],
-              );
-              await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_runs')} SET status='running' WHERE id=$1`, [
-                ids.runId,
-              ]);
-              if (work.reserved)
-                await tx.client.query(
-                  `INSERT INTO ${relation(tx, 'tf_agent_task_action_receipts')} (call_id,status) VALUES ($1,'completed') ON CONFLICT DO NOTHING`,
-                  [ids.callId],
-                );
-              return 'completed' as const;
-            });
-          }
-          if (
-            outcome.call.tool === 'knowledge.search' ||
-            outcome.call.tool === 'knowledge.read' ||
-            outcome.call.tool === 'knowledge.retrieve'
-          ) {
-            const call = outcome.call,
-              owner = outcome.actor;
-            const knowledge = 'knowledge' in outcome ? outcome.knowledge : undefined;
-            if (owner.kind !== 'human' || !knowledge) throw new AccessDenied();
-            const guarded: Runtime = {
-              transaction: (workspaceId, range, action) =>
-                runtime.transaction(workspaceId, range, async tx => {
-                  if (workspaceId !== ids.workspaceId) throw new AccessDenied();
-                  await lockAuthorization(tx);
-                  const binding = await taskRun(tx, ids.runId);
-                  if (!binding || binding.task_id !== knowledge.taskId) throw new AccessDenied();
-                  await taskOutputAllowed(tx, workspaceId, ids.runId, true);
-                  if (!(await work.live(tx))) throw new TaskWorkFenced();
-                  return action(tx);
-                }),
-            };
-            let output: {
-              result: Record<string, unknown>;
-              sources: z.infer<typeof knowledgeToolResultSchema>['sources'];
-            };
-            if (!options.knowledge) output = { result: knowledgeToolsUnavailable, sources: [] };
-            else if (knowledge.exhausted)
-              output = {
-                result: {
-                  ...knowledgeToolsUnavailable,
-                  instruction:
-                    'The task credit limit is reached, so knowledge search did not run. Report the limit; do not invent knowledge evidence.',
-                },
-                sources: [],
-              };
-            else
-              try {
-                output = await invokeBoundedKnowledge(
-                  guarded,
-                  options.knowledge,
-                  ids.workspaceId,
-                  owner,
-                  call,
-                  {
-                    commandId: ids.callId,
-                    runId: ids.runId,
-                    deadlineAt: Math.min(Date.now() + 90_000, work.deadlineAt ?? Infinity),
-                  },
-                  runtime,
-                );
-              } catch (error) {
-                if (error instanceof AccessDenied) throw error;
-                output = { result: knowledgeToolsUnavailable, sources: [] };
-              }
-            const result = knowledgeToolResultSchema.parse({ ...output.result, sources: output.sources });
-            await executionTransaction(ids, async tx => {
-              const current = await taskOutputAllowed(tx, ids.workspaceId, ids.runId, true);
-              await requireDraftSources(tx, current, result.sources, new Set(), ids.runId);
-              await tx.client.query(
-                `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status='completed',result=$2 WHERE id=$1 AND status='waiting'`,
-                [ids.callId, JSON.stringify(result)],
-              );
-              await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_runs')} SET status='running' WHERE id=$1`, [
-                ids.runId,
-              ]);
-              await tx.client.query(
-                `INSERT INTO ${relation(tx, 'tf_agent_task_action_receipts')} (call_id,status) VALUES ($1,'completed') ON CONFLICT DO NOTHING`,
-                [ids.callId],
-              );
-            });
-            return 'completed';
-          }
-          if (
-            outcome.call.tool === 'slack.message.send' ||
-            outcome.call.tool === 'slack.thread.reply' ||
-            outcome.call.tool === 'slack.reaction.add'
-          ) {
-            if (!options.slack) throw new AccessDenied();
-            const guarded: Runtime = {
-              transaction: (workspaceId, range, action) =>
-                runtime.transaction(workspaceId, range, async tx => {
-                  if (workspaceId !== ids.workspaceId) throw new AccessDenied();
-                  await lockAuthorization(tx);
-                  const binding = await taskRun(tx, ids.runId);
-                  if (binding) await lockTask(tx, binding.task_id);
-                  await requireExternalRun(tx, workspaceId, ids.runId, options.externalGuard);
-                  await resolveRunProcedures(tx, ids.runId);
-                  if (await taskRun(tx, ids.runId)) await taskOutputAllowed(tx, workspaceId, ids.runId, true);
-                  return action(tx);
-                }),
-            };
-            const service = options.slack(guarded);
-            const result = await service.execute(
-              ids.workspaceId,
-              ids.runId,
-              ids.callId,
-              outcome.call,
-              work.reserved
-                ? async tx => {
-                    if (!(await work.live(tx))) throw new AccessDenied();
-                  }
-                : undefined,
-            );
-            const status =
-              result.status === 'sent'
-                ? 'completed'
-                : ['pending', 'approved', 'retry', 'sending'].includes(result.status)
-                  ? 'waiting'
-                  : 'failed';
-            await executionTransaction(ids, async tx => {
-              await tx.client.query(
-                `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status=$2,result=$3 WHERE id=$1 AND status='waiting'`,
-                [ids.callId, status, JSON.stringify(result)],
-              );
-              await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_runs')} SET status=$2 WHERE id=$1`, [
-                ids.runId,
-                status === 'waiting' ? 'waiting' : 'running',
-              ]);
-              if (work.reserved && status !== 'waiting')
-                await tx.client.query(
-                  `INSERT INTO ${relation(tx, 'tf_agent_task_action_receipts')} (call_id,status) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
-                  [ids.callId, status === 'completed' ? 'completed' : 'failed'],
-                );
-            });
-            try {
-              await service.notify(ids.workspaceId, ids.callId);
-            } catch {}
-            return status;
-          }
-          if (outcome.call.tool !== 'github.issue.read') {
-            const owner = outcome.actor;
-            if (owner.kind !== 'human') throw new AccessDenied();
-            const guarded: Runtime = {
-              transaction: (workspaceId, range, action) =>
-                runtime.transaction(workspaceId, range, async tx => {
-                  if (workspaceId !== ids.workspaceId) throw new AccessDenied();
-                  await lockAuthorization(tx);
-                  await requireExternalRun(tx, workspaceId, ids.runId, options.externalGuard);
-                  const current = await requireGoogleAgentOwner(tx, ids.runId);
-                  if (current.userId !== owner.userId || current.membershipId !== owner.membershipId)
-                    throw new AccessDenied();
-                  await resolveRunProcedures(tx, ids.runId);
-                  const persisted = await tx.client.query(
-                    `SELECT 1 FROM ${relation(tx, 'tf_agent_tool_calls')} c JOIN ${relation(tx, 'tf_agent_runs')} r ON r.id=c.run_id JOIN ${relation(tx, 'tf_agent_definitions')} d ON d.agent_id=r.agent_id AND d.revision=r.definition_revision WHERE c.id=$1 AND c.run_id=$2 AND c.call=$3::jsonb AND c.status IN ('waiting','completed') AND d.definition->'tools' ? $4 AND ($5::boolean OR NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_tool_calls')} p WHERE p.run_id=c.run_id AND p.sequence<c.sequence AND p.status<>'completed'))`,
-                    [ids.callId, ids.runId, JSON.stringify(outcome.call), outcome.call.tool, Boolean(batch)],
-                  );
-                  if (!persisted.rowCount) throw new AccessDenied();
-                  await options.internalActivity?.(tx, ids);
-                  return action(tx);
-                }),
-            };
-            const googleConnection = await guarded.transaction(ids.workspaceId, agentCompatibility, async tx => {
-              const row = (
-                await tx.client.query(
-                  `SELECT d.definition FROM ${relation(tx, 'tf_agent_runs')} r JOIN ${relation(tx, 'tf_agent_definitions')} d ON d.agent_id=r.agent_id AND d.revision=r.definition_revision WHERE r.id=$1`,
-                  [ids.runId],
-                )
-              ).rows[0] as { definition?: unknown } | undefined;
-              const parsed = agentDefinitionSchema.safeParse(row?.definition);
-              return parsed.success ? parsed.data.defaults?.googleConnection : undefined;
-            });
-            const result = await invokeGoogleTool(
-              guarded,
-              options.google,
-              { workspaceId: ids.workspaceId, actor: owner, callId: ids.callId, googleConnection },
-              outcome.call,
-            );
-            return await guarded.transaction(ids.workspaceId, agentCompatibility, async tx => {
-              const status = 'error' in result ? 'failed' : 'completed';
-              await tx.client.query(
-                `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status=$3, result=$2 WHERE id=$1 AND status='waiting'`,
-                [ids.callId, JSON.stringify(result), status],
-              );
-              await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_runs')} SET status='running' WHERE id=$1`, [
-                ids.runId,
-              ]);
-              await options.internalActivity?.(tx, ids);
-              return status;
-            });
-          }
-          const issueCall = outcome.call;
-          if (!options.integrations) throw new IntegrationError('provider-failed');
-          const guarded: Runtime = {
-            transaction: (workspaceId, range, action) =>
-              runtime.transaction(workspaceId, range, async tx => {
-                if (workspaceId !== ids.workspaceId) throw new AccessDenied();
-                await lockAuthorization(tx);
-                await requireExternalRun(tx, workspaceId, ids.runId, options.externalGuard);
-                return action(tx);
-              }),
-          };
-          const integrations = options.externalGuard
-            ? createIntegrationService({ runtime: guarded, keyring: integrationCredentialKeyring() })
-            : options.integrations;
-          let result;
-          try {
-            result = await integrations.readIssue(ids.workspaceId, outcome.actor, {
-              requestId: ids.callId,
-              integrationId: outcome.call.integrationId,
-              sourceId: outcome.call.sourceId,
-              issueNumber: outcome.call.issueNumber,
-            });
           } catch (error) {
+            if (error instanceof TaskApprovalError && error.code === 'approval-required') return 'waiting';
+            if (error instanceof TaskWorkFenced) return 'waiting';
             if (
-              error instanceof IntegrationError &&
-              (error.code === 'in-progress' || error.code === 'provider-retryable')
+              !(error instanceof TaskApprovalError) &&
+              !(error instanceof AccessDenied) &&
+              !(error instanceof GoogleLifecycleError) &&
+              !(error instanceof GoogleOperationError) &&
+              !(error instanceof GoogleWorkspaceError) &&
+              !(error instanceof TableError) &&
+              !(error instanceof IntegrationError) &&
+              !(error instanceof z.ZodError) &&
+              !(error instanceof TableValidationError) &&
+              !(error instanceof GenerationError) &&
+              !(error instanceof WorkspaceMemberError) &&
+              !(error instanceof DecisionUnavailableError)
             )
-              return 'waiting';
-            throw error;
-          }
-          return await executionTransaction(ids, async transaction => {
-            await lockAuthorization(transaction);
-            const run = runRowSchema
-              .optional()
-              .parse(
-                (
-                  await transaction.client.query(
-                    `SELECT * FROM ${relation(transaction, 'tf_agent_runs')} WHERE id = $1 FOR UPDATE`,
-                    [ids.runId],
-                  )
-                ).rows[0],
-              );
-            if (!run || !['ready', 'running', 'waiting'].includes(run.status)) throw new AccessDenied();
-            await requireIssueAccess(transaction, outcome.actor, issueCall);
-            await requireExternalRun(transaction, ids.workspaceId, ids.runId, options.externalGuard);
-            await resolveRunProcedures(transaction, ids.runId);
-            const row = callRowSchema.parse(
-              (
+              throw executionUnavailable(error);
+            const status = error instanceof AccessDenied ? 'blocked' : 'failed';
+            if (failed) failed(errorType(error));
+            else
+              log('error', 'tool', 'call_failed', {
+                runtime: options.telemetryRuntime ?? 'agent',
+                operation: 'agent.tool',
+                outcome: status === 'blocked' ? 'blocked' : 'error',
+                'error.type': errorType(error),
+              });
+            await executionTransaction(ids, async transaction => {
+              await lockAuthorization(transaction);
+              const task = await taskRun(transaction, ids.runId);
+              const tool = (
                 await transaction.client.query(
-                  `SELECT * FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE id = $1 AND run_id = $2 FOR UPDATE`,
+                  `SELECT call->>'tool' AS tool FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE id = $1 AND run_id = $2`,
                   [ids.callId, ids.runId],
                 )
-              ).rows[0],
-            );
-            if (row.status === 'completed' || row.status === 'blocked' || row.status === 'failed') return row.status;
-            await transaction.client.query(
-              `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status = 'completed', result = $2 WHERE id = $1`,
-              [ids.callId, JSON.stringify(toolResultSchema.parse(result))],
-            );
-            await transaction.client.query(
-              `UPDATE ${relation(transaction, 'tf_agent_runs')} SET status = 'running' WHERE id = $1`,
-              [ids.runId],
-            );
-            return 'completed';
-          });
-        } catch (error) {
-          if (error instanceof TaskApprovalError && error.code === 'approval-required') return 'waiting';
-          if (error instanceof TaskWorkFenced) return 'waiting';
-          if (
-            !(error instanceof TaskApprovalError) &&
-            !(error instanceof AccessDenied) &&
-            !(error instanceof GoogleLifecycleError) &&
-            !(error instanceof GoogleOperationError) &&
-            !(error instanceof GoogleWorkspaceError) &&
-            !(error instanceof TableError) &&
-            !(error instanceof IntegrationError) &&
-            !(error instanceof z.ZodError) &&
-            !(error instanceof TableValidationError) &&
-            !(error instanceof GenerationError) &&
-            !(error instanceof WorkspaceMemberError) &&
-            !(error instanceof DecisionUnavailableError)
-          )
-            throw executionUnavailable(error);
-          const status = error instanceof AccessDenied ? 'blocked' : 'failed';
-          if (failed) failed(errorType(error));
-          else
-            log('error', 'tool', 'call_failed', {
-              runtime: options.telemetryRuntime ?? 'agent',
-              operation: 'agent.tool',
-              outcome: status === 'blocked' ? 'blocked' : 'error',
-              'error.type': errorType(error),
-            });
-          await executionTransaction(ids, async transaction => {
-            await lockAuthorization(transaction);
-            const task = await taskRun(transaction, ids.runId);
-            const tool = (
+              ).rows[0]?.tool;
+              const conflict =
+                !task &&
+                (tool === 'rows.update' || tool === 'rows.delete') &&
+                error instanceof GenerationError &&
+                error.code === 'stale-record'
+                  ? recordConflict
+                  : null;
+              const memberError = error instanceof WorkspaceMemberError ? { code: error.code } : null;
+              const decisionError = error instanceof DecisionUnavailableError ? { code: error.code } : null;
               await transaction.client.query(
-                `SELECT call->>'tool' AS tool FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE id = $1 AND run_id = $2`,
-                [ids.callId, ids.runId],
-              )
-            ).rows[0]?.tool;
-            const conflict =
-              !task &&
-              (tool === 'rows.update' || tool === 'rows.delete') &&
-              error instanceof GenerationError &&
-              error.code === 'stale-record'
-                ? recordConflict
-                : null;
-            const memberError = error instanceof WorkspaceMemberError ? { code: error.code } : null;
-            const decisionError = error instanceof DecisionUnavailableError ? { code: error.code } : null;
-            await transaction.client.query(
-              `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status = $3, result = $4 WHERE id = $1 AND run_id = $2 AND status <> 'completed'`,
-              [
-                ids.callId,
-                ids.runId,
-                status,
-                JSON.stringify(
-                  conflict ??
-                    memberError ??
-                    decisionError ??
-                    googleToolError(error) ?? { code: status === 'blocked' ? 'access-denied' : 'tool-failed' },
-                ),
-              ],
-            );
-            if (task)
-              await transaction.client.query(
-                `INSERT INTO ${relation(transaction, 'tf_agent_task_action_receipts')} (call_id,status) SELECT id,'failed' FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE id=$1 AND run_id=$2 AND status<>'completed' ON CONFLICT DO NOTHING`,
-                [ids.callId, ids.runId],
+                `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status = $3, result = $4 WHERE id = $1 AND run_id = $2 AND status <> 'completed'`,
+                [
+                  ids.callId,
+                  ids.runId,
+                  status,
+                  JSON.stringify(
+                    conflict ??
+                      memberError ??
+                      decisionError ??
+                      googleToolError(error) ?? { code: status === 'blocked' ? 'access-denied' : 'tool-failed' },
+                  ),
+                ],
               );
-          });
-          return status;
-        }
-      },
+              if (task)
+                await transaction.client.query(
+                  `INSERT INTO ${relation(transaction, 'tf_agent_task_action_receipts')} (call_id,status) SELECT id,'failed' FROM ${relation(transaction, 'tf_agent_tool_calls')} WHERE id=$1 AND run_id=$2 AND status<>'completed' ON CONFLICT DO NOTHING`,
+                  [ids.callId, ids.runId],
+                );
+            });
+            return status;
+          }
+        },
+      ),
     );
   }
 
@@ -2203,35 +2229,37 @@ export function createAgentExecutor(options: Options) {
       return activity ? { activity, api: rows.some(row => row.call.tool === 'api.request') } : null;
     });
     if (!admitted) return ids.map(() => 'waiting');
-    return withTaskWork(
-      operation => executionTransaction(first, operation),
-      async work => {
-        const pending = ids.entries();
-        const statuses: ExecutionStatus[] = [];
-        let blocked = false;
-        await work.admit(admitted.activity ?? 'legacy');
-        const run = async () => {
-          for (const [index, item] of pending) {
-            if (blocked) return;
-            const status = await execute(item, { work });
-            statuses[index] = status;
-            if (status === 'blocked') blocked = true;
+    return withRemoteSourceCheckMemo(() =>
+      withTaskWork(
+        operation => executionTransaction(first, operation),
+        async work => {
+          const pending = ids.entries();
+          const statuses: ExecutionStatus[] = [];
+          let blocked = false;
+          await work.admit(admitted.activity ?? 'legacy');
+          const run = async () => {
+            for (const [index, item] of pending) {
+              if (blocked) return;
+              const status = await execute(item, { work });
+              statuses[index] = status;
+              if (status === 'blocked') blocked = true;
+            }
+          };
+          const settled = await Promise.allSettled(admitted.api ? [run()] : [run(), run()]);
+          for (const outcome of settled) if (outcome.status === 'rejected') throw outcome.reason;
+          if (blocked) {
+            const unstarted = ids.filter((_item, index) => !statuses[index]);
+            if (unstarted.length)
+              await runtime.transaction(workspaceId, agentCompatibility, tx =>
+                tx.client.query(
+                  `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status='blocked',result=CASE WHEN $3 THEN NULL ELSE '{"code":"access-denied"}'::jsonb END WHERE run_id=$1 AND id=ANY($2::uuid[]) AND status='pending'`,
+                  [runId, unstarted.map(item => item.callId), admitted.api],
+                ),
+              );
           }
-        };
-        const settled = await Promise.allSettled(admitted.api ? [run()] : [run(), run()]);
-        for (const outcome of settled) if (outcome.status === 'rejected') throw outcome.reason;
-        if (blocked) {
-          const unstarted = ids.filter((_item, index) => !statuses[index]);
-          if (unstarted.length)
-            await runtime.transaction(workspaceId, agentCompatibility, tx =>
-              tx.client.query(
-                `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status='blocked',result=CASE WHEN $3 THEN NULL ELSE '{"code":"access-denied"}'::jsonb END WHERE run_id=$1 AND id=ANY($2::uuid[]) AND status='pending'`,
-                [runId, unstarted.map(item => item.callId), admitted.api],
-              ),
-            );
-        }
-        return ids.map((_item, index) => statuses[index] ?? 'blocked');
-      },
+          return ids.map((_item, index) => statuses[index] ?? 'blocked');
+        },
+      ),
     );
   }
 

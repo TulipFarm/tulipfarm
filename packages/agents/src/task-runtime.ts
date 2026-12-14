@@ -5,12 +5,15 @@ import { imageGenerationOffered } from './image-generation.ts';
 import type { FileReadReceipt, GoogleFileReadReceipt } from '@tulipfarm/access/source-dependencies';
 import {
   AccessDenied,
+  deferRemoteSourceChecks,
+  flushDeferredRemoteSourceChecks,
   githubTaskContext,
   lockAuthorization,
   requireGoogleDriveBinding,
   requireTaskInvocation,
   resolveHuman,
   canAccessAsset,
+  withRemoteSourceCheckMemo,
   withoutGitHubSourcesBefore,
 } from '@tulipfarm/access';
 import { agentDefinitionSchema, recordConflict, scopeSchema, toolCallSchema, toolResultSchema } from './contracts.ts';
@@ -324,11 +327,13 @@ export function createTaskRuntime(
 ) {
   runtime = withTaskTelemetry(runtime);
   async function locked<T>(workspaceId: string, taskId: string, operation: (tx: Transaction) => Promise<T>) {
-    return runtime.transaction(z.uuid().parse(workspaceId), compatibility, async tx => {
-      await lockAuthorization(tx);
-      await lockTask(tx, z.uuid().parse(taskId));
-      return operation(tx);
-    });
+    return deferRemoteSourceChecks(() =>
+      runtime.transaction(z.uuid().parse(workspaceId), compatibility, async tx => {
+        await lockAuthorization(tx);
+        await lockTask(tx, z.uuid().parse(taskId));
+        return operation(tx);
+      }),
+    );
   }
   async function metered<T>(
     workspaceId: string,
@@ -456,6 +461,7 @@ export function createTaskRuntime(
         actor: owner,
         sources: await taskMcpSources(tx, owner, taskId, runId),
       });
+    flushDeferredRemoteSourceChecks();
     return { local, tasks, task, owner, runId, procedures, definition, history };
   }
   async function message(
@@ -1048,6 +1054,9 @@ export function createTaskRuntime(
     });
   }
   async function process(workspaceId: string, taskId: string) {
+    return withRemoteSourceCheckMemo(() => processStep(workspaceId, taskId));
+  }
+  async function processStep(workspaceId: string, taskId: string) {
     if (model && (await metered(workspaceId, taskId, (tx, meter) => recoverTaskModelUsage(tx, model, taskId, meter))))
       return;
     let claim: Awaited<ReturnType<typeof prepare>>;
@@ -1319,6 +1328,7 @@ export function createTaskRuntime(
         const input = personalMemory !== undefined ? { ...claim.input, personalMemory } : { ...claim.input };
         if (Buffer.byteLength(JSON.stringify(input)) > Buffer.byteLength(JSON.stringify(claim.input)))
           return { request: Promise.resolve({ ...failed('unavailable'), dispatch: 'not-started' as const }) };
+        flushDeferredRemoteSourceChecks();
         request = model
           .infer(claim.attempt.resolution, input, timeoutMs, controller.signal, {
             workspaceId,

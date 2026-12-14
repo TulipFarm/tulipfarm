@@ -1159,6 +1159,40 @@ test('pausing a task during a read fetch completes immediately and discards the 
   assert.deepEqual(stored, { status: 'blocked', result: { code: 'access-denied' } });
 });
 
+test('task execution defers remote GitHub source checks outside transactions and deduplicates per step', async t => {
+  const f = await setup(t);
+  await f.select();
+  const first = await f.queue(repositoryRead);
+  assert.equal(await f.executor.execute(first), 'completed');
+
+  const second = await f.queue({
+    tool: 'github.personal.read',
+    operation: { kind: 'repository.read', owner: 'octocat', repo: 'other' },
+  });
+  let priorRereads = 0;
+  let lockChecked = false;
+  f.intercept(async (url, init, routed) => {
+    const pathname = new URL(String(url)).pathname;
+    if (pathname === '/repos/octocat/other') return Response.json({ id: 2, name: 'other', private: true });
+    if (pathname === '/repos/octocat/private') {
+      priorRereads++;
+      await Promise.race([
+        f.runtime.transaction(f.one.id, commonCompatibility, async tx => {
+          await lockAuthorization(tx);
+        }),
+        delay(500).then(() => {
+          throw new Error('Authorization lock held during GitHub proof re-verification');
+        }),
+      ]);
+      lockChecked = true;
+    }
+    return routed(url, init);
+  });
+  assert.equal(await f.executor.execute(second), 'completed');
+  assert.equal(lockChecked, true);
+  assert.equal(priorRereads, 1, 'prior task source is re-verified once across all transactions in a step');
+});
+
 test(
   'real Temporal task reads, waits for owner approval, resumes on a new worker, and accepts follow-up',
   { skip: !process.env.TASK_TEST_TEMPORAL_ADDRESS },
