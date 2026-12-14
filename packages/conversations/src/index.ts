@@ -730,6 +730,18 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
           `INSERT INTO ${table(tx, 'tf_conversation_turns')} (${columns.join(', ')}) VALUES (${expressions.join(',')})`,
           values,
         );
+        if (!chat.projectId && input.mode) {
+          const requiredVersion = input.mode === 'app' || input.mode === 'diagnose' ? 141 : 115;
+          if (tx.commonVersion >= requiredVersion) {
+            await tx.client.query(
+              `INSERT INTO ${table(tx, 'tf_conversation_turn_modes')} (conversation_id, membership_id, mode, updated_at)
+               VALUES ($1, $2, $3, clock_timestamp())
+               ON CONFLICT (conversation_id, membership_id) DO UPDATE
+               SET mode = EXCLUDED.mode, updated_at = clock_timestamp()`,
+              [chatId, actor.membershipId, input.mode],
+            );
+          }
+        }
         if (!packageInstall && !codeStart && admission.pinTurn && tx.commonVersion >= turnImageModelsVersion) {
           const pinned = await admission.pinTurn(
             tx,

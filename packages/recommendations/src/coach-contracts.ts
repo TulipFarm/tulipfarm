@@ -83,6 +83,7 @@ export const coachActionSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('prompt'),
     prompt: z.string().trim().min(1).max(2000),
+    mode: z.enum(['normal', 'plan', 'code', 'app', 'diagnose']).optional(),
   }),
   z.strictObject({
     kind: z.literal('answer'),

@@ -18,7 +18,7 @@ function loadSkill(id: z.infer<typeof skillIdSchema>) {
   if (meta.get('name') !== id || !name || !description) throw new Error(`Invalid built-in skill ${id}`);
   const references = new URL(`${id}/references/`, root);
   const tools = (meta.get('tools') ?? '').split(/\s+/).filter(Boolean);
-  if (tools.length > 16 || tools.some(tool => !/^[a-z][a-zA-Z0-9.]{0,63}$/.test(tool)))
+  if (tools.length > 32 || tools.some(tool => !/^[a-z][a-zA-Z0-9.]{0,63}$/.test(tool)))
     throw new Error(`Invalid built-in skill tools ${id}`);
   const resources = existsSync(references)
     ? Object.fromEntries(

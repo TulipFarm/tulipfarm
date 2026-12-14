@@ -410,7 +410,7 @@ export function nativeChatTools(
     ],
     discovery: deferredToolIndex(deferred.map(tool => tool.name)),
     load(names) {
-      const requested = new Set(names.slice(0, 16).map(nativeToolName));
+      const requested = new Set(names.slice(0, 32).map(nativeToolName));
       const added = deferred.filter(tool => requested.has(tool.name) && !loaded.has(tool.name));
       for (const tool of added) loaded.add(tool.name);
       return added.map(tool => tool.name);

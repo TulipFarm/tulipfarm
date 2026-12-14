@@ -117,6 +117,7 @@ export type NewChatPrefill = {
   placeholder?: string;
   autoSend?: boolean;
   typed?: boolean;
+  mode?: TurnMode;
   skill?: { id: string; revision: string };
   workflow?: WorkflowReference;
 };
@@ -236,7 +237,7 @@ export function ConversationDetail({
     if (draft || sharedChat || compact || typeof window === 'undefined') return 'normal';
     try {
       const saved = window.sessionStorage.getItem(`tulipfarm.chat-turn-mode.${workspace.id}.${chatId}`);
-      if (saved === 'plan' || saved === 'code') return saved;
+      if (saved === 'plan' || saved === 'code' || saved === 'app' || saved === 'diagnose') return saved;
     } catch {}
     return 'normal';
   });
@@ -259,7 +260,7 @@ export function ConversationDetail({
     let next: TurnMode = 'normal';
     try {
       const saved = window.sessionStorage.getItem(`tulipfarm.chat-turn-mode.${workspace.id}.${chatId}`);
-      if (saved === 'plan' || saved === 'code') next = saved;
+      if (saved === 'plan' || saved === 'code' || saved === 'app' || saved === 'diagnose') next = saved;
     } catch {}
     setMode(next);
   }, [codeApi, codeSessionsEnabled, workspace.id, chatId, draft, sharedChat, compact]);
@@ -332,10 +333,11 @@ export function ConversationDetail({
         setContent(textDocument(prefill.prompt));
         selectPrefill(prefill.prompt, prefill.typed);
       }
+      if (prefill.mode && !sharedChat && !compact) handleModeChange(prefill.mode);
       onPrefillApplied?.();
       if (prefill.workflow) canvas.show(workflowCanvasItem(workspace.id, prefill.workflow));
     }
-  }, [prefill, text, onPrefillApplied]);
+  }, [prefill, text, onPrefillApplied, handleModeChange, sharedChat, compact]);
   const uploads = useConversationAttachments(api, chatId);
   const mentions = useRichFileMentions(draft ? 'new' : chatId, validContent, composerInput);
   useEffect(() => {

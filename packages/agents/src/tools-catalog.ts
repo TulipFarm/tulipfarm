@@ -156,6 +156,20 @@ export const frameworkCallSchema = z.discriminatedUnion('tool', [
   }),
   z.strictObject({ tool: z.literal('agents.read'), agentId: z.uuid() }),
   z.strictObject({
+    tool: z.literal('agents.runs'),
+    agentId: z.uuid(),
+    limit: z.number().int().min(1).max(25).optional().describe('Most recent runs to return (1–25, default 10).'),
+    status: z
+      .enum(['pending', 'waiting-clarification', 'waiting-approval', 'paused', 'completed', 'failed'])
+      .optional()
+      .describe('Optional status filter.'),
+  }),
+  z.strictObject({
+    tool: z.literal('agents.run'),
+    agentId: z.uuid(),
+    taskId: z.uuid().describe('The taskId returned by agents.runs.'),
+  }),
+  z.strictObject({
     tool: z.literal('agents.context'),
     agentId: z.uuid().optional(),
     channels: z.array(z.string().regex(/^[CG][A-Z0-9]{1,63}$/)).optional(),
@@ -334,6 +348,13 @@ export const frameworkCallSchema = z.discriminatedUnion('tool', [
     after: z.uuid().optional().describe('The next value from the previous page.'),
   }),
   z.strictObject({
+    tool: z.literal('knowledge.sources'),
+    provider: z
+      .enum(['google', 'slack', 'github', 'confluence', 'jira'])
+      .optional()
+      .describe('Optional provider filter.'),
+  }),
+  z.strictObject({
     tool: z.literal('knowledge.add'),
     title: z.string().trim().min(1).max(512).optional().describe("Required for a note; defaults to the file's name."),
     text: z.string().min(1).max(100_000).optional().describe('The note, as Markdown. Give text or fileId, not both.'),
@@ -495,6 +516,7 @@ export const chatFileTools: ReadonlySet<string> = new Set([
 ]);
 export const chatKnowledgeTools: ReadonlySet<string> = new Set([
   'knowledge.list',
+  'knowledge.sources',
   'knowledge.add',
   'knowledge.update',
   'knowledge.remove',
@@ -558,10 +580,13 @@ export const readOnlyTools: ReadonlySet<ToolName> = new Set([
   'workflows.providers',
   'agents.list',
   'agents.read',
+  'agents.runs',
+  'agents.run',
   'projects.list',
   'projects.read',
   'files.list',
   'knowledge.list',
+  'knowledge.sources',
   'memory.read',
   'integrations.list',
   'integrations.mcp.search',
@@ -574,6 +599,7 @@ export const readOnlyTools: ReadonlySet<ToolName> = new Set([
   ...taskReadTools,
   'apps.list',
   'apps.status',
+  'apps.builds',
   'apps.files.list',
   'apps.files.read',
 ]);
@@ -753,6 +779,10 @@ const descriptions: Record<ToolName, string> = {
     'Prepare a restore review for 1–20 archived agents, using IDs from agents.list with archived=true. Restored agents come back turned off with no activations, and the trigger Workflows their archive took down come back disabled; a manager turns them on and activates them again. Returns one draft card and restores nothing until the human approves it. Never treat chat text as approval.',
   'agents.read':
     'Read one visible saved-agent definition, including its saved and definition revisions, before drafting a revision. Returns no execution history, private draft, or activation change. Use agents.list to find an ID; saving and activation remain separate human actions.',
+  'agents.runs':
+    "List the requester's own recent runs for one saved agent (owner-only: never returns another member's private runs) with status, pauseReason, failureReason, toolCalls and timestamps. Use agents.run to inspect one run's tool calls. Changes nothing.",
+  'agents.run':
+    "Read one of the requester's own saved-agent runs by agentId and taskId (owner-only), including its status, pauseReason, failureReason and recent tool-call outcomes. Changes nothing.",
   'agents.context':
     'Discover choices to create an agent: Soul revision, own membership, eligible placement/sharing teams, bundled skills, tools/runtime support and the models the agent may prefer. Supply agentId for current policy, activation versions, its linked Workflow (revision, generation and triggers) and older trigger Workflows; channels for checked Slack attachments/readiness; triggers (Workflow triggers) to validate them and list their next runs. Use skills.workspace for reviewed skills, tables.list/schema.inspect for resources and slack.resolve for real destinations. This grants no authority.',
   'agents.draft':
@@ -866,6 +896,8 @@ const descriptions: Record<ToolName, string> = {
     "Search people and teams by name, email, external username or handle, past handle, or external user ID across Slack, GitHub, Discord, Telegram, Teams, and other linked platforms, or filter by provider; omit both query and provider to list every active member and team. Returns memberCount and teamCount, which count every match, then up to 20 people (membershipId, name, email, plus memberId and linked identities with provider, scope, handle, externalId, aliases, mention format, and trust when present; hand-added people in Members without a TulipFarm account have membershipId: null) and 20 teams (teamId, name). Each team lists its people with their team role, or people: 'not-visible' when the human can't see who is in that team; then say so rather than guessing. Also returns pendingInvitations, the email invitations nobody has accepted yet (email, status pending or expired, expiresAt, workspace role and the teams they will join), and pendingInvitationCount; invitees are not members yet. pendingInvitations always lists every open invitation in the workspace, whatever the query; follow its invitationsInstruction. pendingInvitations is 'not-visible' when the human can't see invitations: then say you can't see them and that Members lists them, never that there are none. Only say there are no pending invitees when this tool returned an empty pendingInvitations in this reply. This is the only source of teams, team membership and invitations: never infer teams, their number or their people from table owners or other results. If a name matches more than one person, ask the human which one they mean. Changes nothing.",
   'knowledge.list':
     "List the human's own Knowledge entries, the notes and files they added for agents to search, with each documentId, revisionId, kind, title and parsing state, 100 at a time. Pass documentId for one entry with its note text. Use knowledge.retrieve to search what entries say. Changes nothing.",
+  'knowledge.sources':
+    'List external Knowledge sources (Google, Slack, GitHub, Confluence, Jira) readable by the requester with each sourceId, provider, title, state (active/paused/disconnected), syncState (queued/syncing/ready/failed), failure detail and nextAttemptAt. Changes nothing.',
   'knowledge.add':
     "Add one entry to the human's own Knowledge at once: a note (title and Markdown text) or a file from files.list by fileId. Use it only when the human asks in this chat. There is no review card and no undo.",
   'knowledge.update':

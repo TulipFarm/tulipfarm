@@ -201,6 +201,7 @@ test('built-in skills load from their directories and old pins resolve to the cu
       ['workspace-skill-authoring', 'latest'],
       ['workflow-authoring', 'latest'],
       ['app-authoring', 'latest'],
+      ['diagnose', 'latest'],
       ['browser-setup', 'latest'],
       ['word-document', 'latest'],
       ['excel-workbook', 'latest'],

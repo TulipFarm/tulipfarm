@@ -308,6 +308,7 @@ export async function resultSources(
     case 'knowledge.read':
     case 'knowledge.retrieve':
     case 'knowledge.list':
+    case 'knowledge.sources':
     case 'knowledge.add':
     case 'knowledge.update':
     case 'knowledge.remove':
@@ -375,6 +376,9 @@ export async function resultSources(
         .object({ agents: z.array(z.object({ id: z.uuid(), savedRevision: z.string() })) })
         .parse(result)
         .agents.map(item => ({ kind: 'agent-definition', agentId: item.id, revision: item.savedRevision }));
+    case 'agents.runs':
+    case 'agents.run':
+      return [];
     case 'agents.read':
       return [
         {
@@ -513,6 +517,7 @@ export async function resultSources(
     case 'apps.list':
     case 'apps.create':
     case 'apps.status':
+    case 'apps.builds':
     case 'apps.files.list':
     case 'apps.files.read':
     case 'apps.files.write':

@@ -20,6 +20,8 @@ import { policyWrite, verifyChatDraftDecision, type PrivateBudReview } from './c
 import type { ModelFamilyEligibility } from './model-policy-contracts.ts';
 import { verifiedMcpApps } from './verified-mcp.ts';
 import { mcpCatalogAppByEndpoint } from '@tulipfarm/mcp-catalog';
+import { listAgentRuns, readAgentRun } from './agent-run-diagnostics.ts';
+import { listKnowledgeSources } from './knowledge-source-diagnostics.ts';
 import { createAgentAuthoring } from './authoring.ts';
 import { createSavedAgentService } from './saved-service.ts';
 import { requireAgentPermission, savedAgentCompatibility, withHuman } from './saved-policy.ts';
@@ -970,6 +972,10 @@ export function createChatTools(
           },
         };
       }
+      case 'agents.runs':
+        return listAgentRuns(runtime, workspaceId, actor, call);
+      case 'agents.run':
+        return readAgentRun(runtime, workspaceId, actor, call);
       case 'agents.read':
         return withHuman(runtime, workspaceId, actor, 'read', async (tx, human) => {
           await requireAgentPermission(tx, human, call.agentId, 'read');
@@ -1253,6 +1259,7 @@ export function createChatTools(
           callId,
         );
       case 'apps.status':
+      case 'apps.builds':
       case 'apps.files.list':
       case 'apps.files.read':
       case 'apps.files.write':
@@ -1610,6 +1617,8 @@ export function createChatTools(
           }),
         );
       }
+      case 'knowledge.sources':
+        return listKnowledgeSources(runtime, workspaceId, actor, call);
       case 'knowledge.list': {
         const knowledge = createKnowledgeDrafts(runtime, workspaceId);
         if (call.documentId) {

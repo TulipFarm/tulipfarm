@@ -290,7 +290,11 @@ function ConversationWorkspace({ api }: { api: ConversationApi }) {
                             : early
                               ? { prompt: early.text, autoSend: early.send, typed: true }
                               : searchIntent.prompt
-                                ? { prompt: searchIntent.prompt, typed: true }
+                                ? {
+                                    prompt: searchIntent.prompt,
+                                    typed: true,
+                                    ...(searchIntent.mode ? { mode: searchIntent.mode } : {}),
+                                  }
                                 : null;
   const consumePrefill = () => {
     void navigate({

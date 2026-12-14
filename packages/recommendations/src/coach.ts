@@ -1116,6 +1116,7 @@ function buildLivingOpsCards(
             action: {
               kind: 'prompt',
               prompt: `Help me diagnose why my "${workflow.name}" workflow is ${blocked ? 'blocked' : 'failing'}${errorSnippet ? ` (latest error: "${errorSnippet}")` : ''} and propose a fix I can review.`,
+              mode: 'diagnose',
             },
           },
         ],

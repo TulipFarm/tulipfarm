@@ -69,6 +69,11 @@ export type WorkspaceAppToolName = WorkspaceAppToolCall['tool'];
 export const appToolCallSchemas = [
   z.strictObject({ tool: z.literal('apps.status'), appId: optionalAppId }),
   z.strictObject({
+    tool: z.literal('apps.builds'),
+    appId: optionalAppId,
+    limit: z.number().int().min(1).max(20).optional().describe('Most recent builds to return (1–20, default 10).'),
+  }),
+  z.strictObject({
     tool: z.literal('apps.files.list'),
     appId: optionalAppId,
     prefix: z.string().max(512).optional().describe('Only paths that start with this text, such as "src/".'),
@@ -154,6 +159,8 @@ export const workspaceAppToolDescriptions: Record<WorkspaceAppToolName, string> 
 
 export const appToolDescriptions: Record<AppToolName, string> = {
   'apps.status': `Read the state of an app (this chat's app, or the given appId): its draft (empty, editing, building, built, failed or saved), draft revision, live release and edge status, the newest build of the draft, its files with sizes including changes not yet saved, and the data views the app may use. Changes nothing. ${dataGuide}`,
+  'apps.builds':
+    "List recent builds of an app (this chat's app, or the given appId) with each build ID, commit, status, failure detail and timestamp. Changes nothing.",
   'apps.files.list':
     "List the files of an app (this chat's app, or the given appId), with their sizes: the saved draft plus changes not yet saved. Pass prefix to list one folder. Changes nothing.",
   'apps.files.read':
@@ -362,6 +369,46 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
     });
   }
 
+  async function builds(chat: AppChat, requestedAppId: string | undefined, limit = 10) {
+    return withApp(chat, requestedAppId, async (tx, appId) => {
+      const clamped = Math.min(Math.max(limit, 1), 20);
+      const rows = (
+        await tx.client.query(
+          `SELECT id, commit, created_at::text AS "createdAt"
+           FROM ${table(tx, 'tf_app_builds')}
+           WHERE app_id = $1
+           ORDER BY created_at DESC, id DESC
+           LIMIT $2`,
+          [appId, clamped],
+        )
+      ).rows as { id: AppBuildId; commit: string; createdAt: string }[];
+      const items = await Promise.all(
+        rows.map(async row => {
+          const build = await readBuild(tx, row.id);
+          const status = build?.status ?? null;
+          const failure =
+            status && 'failure' in status && status.failure
+              ? {
+                  code: status.failure.code,
+                  message:
+                    status.failure.message.length > 1500
+                      ? `${status.failure.message.slice(0, 1499)}…`
+                      : status.failure.message,
+                }
+              : undefined;
+          return {
+            id: row.id,
+            commit: row.commit,
+            status: status?.status ?? 'unknown',
+            ...(failure ? { failure } : {}),
+            createdAt: row.createdAt,
+          };
+        }),
+      );
+      return { appId, builds: items };
+    });
+  }
+
   async function list(chat: AppChat, requestedAppId: string | undefined, prefix = '') {
     return withApp(chat, requestedAppId, async (tx, appId) => {
       const { sizes } = await workingTree(chat, tx, appId, (await readDraft(tx, appId))!);
@@ -544,6 +591,8 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
       switch (call.tool) {
         case 'apps.status':
           return status(chat, call.appId);
+        case 'apps.builds':
+          return builds(chat, call.appId, call.limit);
         case 'apps.files.list':
           return list(chat, call.appId, call.prefix);
         case 'apps.files.read':

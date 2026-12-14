@@ -28,7 +28,7 @@ test('every non-default conversation turn mode is registered for both the mode m
 test('matchingActiveChatModes returns all active modes for empty query and filters by keyword prefix', () => {
   assert.deepEqual(
     matchingActiveChatModes('').map(spec => spec.id),
-    ['plan', 'code', 'app'],
+    ['plan', 'code', 'app', 'diagnose'],
   );
   assert.deepEqual(
     matchingActiveChatModes('app').map(spec => spec.id),
@@ -45,6 +45,14 @@ test('matchingActiveChatModes returns all active modes for empty query and filte
   assert.deepEqual(
     matchingActiveChatModes('pl').map(spec => spec.id),
     ['plan'],
+  );
+  assert.deepEqual(
+    matchingActiveChatModes('diag').map(spec => spec.id),
+    ['diagnose'],
+  );
+  assert.deepEqual(
+    matchingActiveChatModes('deb').map(spec => spec.id),
+    ['diagnose'],
   );
   assert.deepEqual(matchingActiveChatModes('zzz'), []);
 });

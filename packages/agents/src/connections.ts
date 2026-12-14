@@ -87,6 +87,8 @@ export type Connection = {
   label?: string | null;
   email?: string | null;
   state: 'connected' | 'reconnect-required' | 'sign-in-incomplete';
+  needsAttention: boolean;
+  reconnectReason?: string;
   ownership: 'personal' | 'business' | 'shared';
   apps?: ConnectableApp[];
   sites?: string[];
@@ -105,6 +107,17 @@ const grantedGoogleApps = (scopes: readonly string[]): ConnectableApp[] =>
     const target: App = connectableApps[app];
     return target.googleApp && googleAppScopes[target.googleApp].every(scope => scopes.includes(scope));
   });
+
+const healthFields = (connectionState: Connection['state']) =>
+  connectionState === 'connected'
+    ? { needsAttention: false }
+    : {
+        needsAttention: true,
+        reconnectReason:
+          connectionState === 'reconnect-required'
+            ? 'Provider credentials expired or were revoked; reconnect required.'
+            : 'Provider sign-in was not completed.',
+      };
 
 export async function listConnections(services: ConnectionServices, workspaceId: string, userId: string) {
   const googleConfigured = services.google?.availability().configured === true;
@@ -125,6 +138,7 @@ export async function listConnections(services: ConnectionServices, workspaceId:
         label: account.label ?? account.email ?? null,
         email: account.email ?? null,
         state: account.status,
+        ...healthFields(account.status),
         ownership: account.ownership,
         apps: grantedGoogleApps(account.scopes),
         canDisconnect: account.canManage,
@@ -136,32 +150,39 @@ export async function listConnections(services: ConnectionServices, workspaceId:
       provider: 'google',
       account: googleLegacy.email,
       state: googleLegacy.status,
+      ...healthFields(googleLegacy.status),
       ownership: 'personal',
       apps: grantedGoogleApps(googleLegacy.scopes),
       canDisconnect: true,
     });
   }
   for (const account of github?.accounts ?? [])
-    if (account.state !== 'disconnected')
+    if (account.state !== 'disconnected') {
+      const mapped = state(account.state);
       connections.push({
         connectionId: `github:${account.id}`,
         provider: 'github',
         account: account.identity?.login ?? null,
-        state: state(account.state),
+        state: mapped,
+        ...healthFields(mapped),
         ownership: 'personal',
         canDisconnect: true,
       });
+    }
   for (const account of atlassian?.accounts ?? [])
-    if (account.state !== 'disconnected')
+    if (account.state !== 'disconnected') {
+      const mapped = state(account.state);
       connections.push({
         connectionId: `atlassian:${account.id}`,
         provider: account.protocol === 'trello' ? 'trello' : 'atlassian',
         account: account.identity?.label ?? null,
-        state: state(account.state),
+        state: mapped,
+        ...healthFields(mapped),
         ownership: account.ownership,
         sites: account.resources.map(resource => resource.name).slice(0, 20),
         canDisconnect: account.capabilities.manage,
       });
+    }
   const configured = (app: ConnectableApp) => {
     const { provider } = connectableApps[app];
     if (provider === 'google') return googleConfigured;

@@ -114,7 +114,7 @@ export async function runCoachAction(input: {
       await navigate({
         to: '/$workspaceSlug',
         params: { workspaceSlug },
-        search: { prompt: action.prompt },
+        search: { prompt: action.prompt, ...(action.mode ? { mode: action.mode } : {}) },
       });
       return;
     }

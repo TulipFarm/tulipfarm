@@ -696,6 +696,7 @@ export const newChatSearch = chatScopeSearch.extend({
   packageName: publicPackageName.optional().catch(undefined),
   packageVersion: publicPackageVersion.optional().catch(undefined),
   prompt: z.string().trim().min(1).max(1000).optional().catch(undefined),
+  mode: z.enum(['normal', 'plan', 'code', 'app', 'diagnose']).optional().catch(undefined),
 });
 const chatRedirectRoute = createRoute({
   getParentRoute: () => rootRoute,

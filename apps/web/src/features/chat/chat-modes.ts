@@ -1,4 +1,4 @@
-import { MapIcon, TerminalIcon, WindowIcon } from '@tulipfarm/icons';
+import { MapIcon, TerminalIcon, WindowIcon, WrenchIcon } from '@tulipfarm/icons';
 import { conversationTurnModes, type ConversationTurnMode } from '@tulipfarm/conversations/turn-modes';
 
 export const chatModes = conversationTurnModes;
@@ -15,8 +15,8 @@ export type ActiveChatModeSpec = {
   slashDescription: string;
   slashActiveDescription: string;
   icon: typeof MapIcon;
-  tone: 'default' | 'info' | 'warning';
-  menuTone: 'info' | 'warning' | 'primary';
+  tone: 'default' | 'info' | 'warning' | 'destructive';
+  menuTone: 'info' | 'warning' | 'primary' | 'destructive';
 };
 
 export const activeChatModeSpecs: Record<ActiveChatMode, ActiveChatModeSpec> = {
@@ -58,6 +58,19 @@ export const activeChatModeSpecs: Record<ActiveChatMode, ActiveChatModeSpec> = {
     tone: 'warning',
     menuTone: 'warning',
   },
+  diagnose: {
+    id: 'diagnose',
+    label: 'Diagnose',
+    description: 'Inspects failures and proposes safe fixes',
+    tooltip: 'Diagnose inspects live failures and prepares reviewable fixes. Select to change mode.',
+    placeholder: 'Describe what is failing, stuck, or misbehaving…',
+    slashKeywords: ['diagnose', 'debug'],
+    slashDescription: 'Enter or leave diagnose mode',
+    slashActiveDescription: 'Active · Leave diagnose mode',
+    icon: WrenchIcon,
+    tone: 'destructive',
+    menuTone: 'destructive',
+  },
 };
 
 export const activeChatModes: readonly ActiveChatModeSpec[] = Object.values(activeChatModeSpecs);
@@ -66,12 +79,14 @@ export const chatModeToneClass: Record<ActiveChatModeSpec['tone'], string> = {
   default: 'flex',
   info: 'flex text-info',
   warning: 'flex text-warning',
+  destructive: 'flex text-destructive',
 };
 
 export const chatModeMenuToneClass: Record<ActiveChatModeSpec['menuTone'], string> = {
   info: 'mt-0.5 flex shrink-0 text-info',
   warning: 'mt-0.5 flex shrink-0 text-warning',
   primary: 'mt-0.5 flex shrink-0 text-primary',
+  destructive: 'mt-0.5 flex shrink-0 text-destructive',
 };
 
 export function isChatMode(value: string): value is ChatMode {
