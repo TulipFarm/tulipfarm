@@ -23,14 +23,14 @@ test('blank name and instructions each ask for the missing text', () => {
   assert.equal(agentDraftFooterError(agentDraftErrors({ ...complete, name: '' })), 'Fix 1 field to save the agent.');
 });
 
-test('more than 20 permitted actions asks for fewer', () => {
-  const tools = Array.from({ length: 21 }, (_, index) => `tool-${index}`);
-  assert.deepEqual(agentDraftErrors({ ...complete, tools }), { tools: 'Choose 20 actions or fewer.' });
-  assert.deepEqual(agentDraftErrors({ ...complete, tools: tools.slice(0, 20) }), {});
+test('more than 200 permitted actions asks for fewer', () => {
+  const tools = Array.from({ length: 201 }, (_, index) => `tool-${index}`);
+  assert.deepEqual(agentDraftErrors({ ...complete, tools }), { tools: 'Choose 200 actions or fewer.' });
+  assert.deepEqual(agentDraftErrors({ ...complete, tools: tools.slice(0, 200) }), {});
 });
 
 test('every problem counts once in the footer', () => {
-  const tools = Array.from({ length: 25 }, (_, index) => `tool-${index}`);
+  const tools = Array.from({ length: 205 }, (_, index) => `tool-${index}`);
   assert.equal(
     agentDraftFooterError(agentDraftErrors({ name: '', instructions: '', tools })),
     'Fix 3 fields to save the agent.',

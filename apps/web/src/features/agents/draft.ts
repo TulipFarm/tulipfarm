@@ -12,7 +12,7 @@ export function agentDraftErrors({
   const errors: AgentDraftErrors = {};
   if (!name.trim()) errors.name = 'Enter a name for this agent.';
   if (!instructions.trim()) errors.instructions = 'Write the instructions this agent follows.';
-  if (tools.length > 20) errors.tools = 'Choose 20 actions or fewer.';
+  if (tools.length > 200) errors.tools = 'Choose 200 actions or fewer.';
   return errors;
 }
 
