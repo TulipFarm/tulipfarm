@@ -274,11 +274,11 @@ const multiAssetPatterns: readonly RegExp[] = [
   /\btables?\b/iu,
   /\b(?:workflows?|automations?)\b/iu,
   /\bagents?\b/iu,
-  /\b(?:slack|emails?|webhooks?|github|jira|confluence|gmail|google (?:docs?|sheets?|slides?|drive|calendar))\b/iu,
+  /\b(?:slack|webhooks?|github|jira|confluence|gmail|google (?:docs?|sheets?|slides?|drive|calendar))\b|\b(?:send|email|notify|alert)\b[\w\s]{0,25}\b(?:emails?|notifications?|messages?)\b/iu,
 ];
 
 function touchesMultipleAssets(texts: readonly string[]) {
-  return multiAssetPatterns.filter(pattern => texts.some(text => pattern.test(text))).length >= 2;
+  return texts.some(text => multiAssetPatterns.filter(pattern => pattern.test(text)).length >= 2);
 }
 
 const requestHints: [RegExp, string][] = [
