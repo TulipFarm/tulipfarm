@@ -1955,7 +1955,7 @@ async fn handle_failure(
                         .await
                         .map_err(pack_error)?;
                     let status: Option<String> = tx
-                        .query_one("SELECT pg_xact_status($1::xid8) AS status", &[&xid])
+                        .query_one("SELECT pg_xact_status($1::text::xid8) AS status", &[&xid])
                         .await?
                         .try_get("status")?;
                     let cur_row = tx
@@ -2120,7 +2120,7 @@ async fn handle_failure(
                     .map_err(pack_error)?;
                 if let Some(ref rec) = recovery {
                     let status: Option<String> = tx
-                        .query_one("SELECT pg_xact_status($1::xid8) AS status", &[&rec.xid])
+                        .query_one("SELECT pg_xact_status($1::text::xid8) AS status", &[&rec.xid])
                         .await?
                         .try_get("status")?;
                     let cur_repr = existing
