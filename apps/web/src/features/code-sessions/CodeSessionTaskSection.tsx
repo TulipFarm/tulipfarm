@@ -16,11 +16,17 @@ import { useFlag } from '@/lib/feature-flags';
 
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
-const codingAgentBrand: Record<CodingAgent, Brand> = {
+const codingAgentBrand: Record<CodingAgent, Brand | null> = {
   'claude-code': 'claude',
   codex: 'openai',
   copilot: 'github',
+  pi: null,
 };
+
+function CodingAgentGlyph({ agent }: { agent: CodingAgent }) {
+  const brand = codingAgentBrand[agent];
+  return brand ? <BrandIcon brand={brand} size="inline" /> : <CodeIcon size="xs" aria-hidden="true" />;
+}
 
 export function CodeSessionTaskSection({
   workspaceId,
@@ -143,7 +149,7 @@ export function CodeSessionTaskSection({
               <SelectTrigger aria-label="Coding agent">
                 <SelectValue>
                   <span className="inline-flex items-center gap-2 whitespace-nowrap">
-                    <BrandIcon brand={codingAgentBrand[agent]} size="inline" />
+                    <CodingAgentGlyph agent={agent} />
                     <span>{codingAgentLabels[agent]}</span>
                   </span>
                 </SelectValue>
@@ -152,7 +158,7 @@ export function CodeSessionTaskSection({
                 {codingAgents.map(candidate => (
                   <SelectItem key={candidate} value={candidate}>
                     <span className="inline-flex items-center gap-2 whitespace-nowrap">
-                      <BrandIcon brand={codingAgentBrand[candidate]} size="inline" />
+                      <CodingAgentGlyph agent={candidate} />
                       <span>{codingAgentLabels[candidate]}</span>
                     </span>
                   </SelectItem>
@@ -203,7 +209,7 @@ function TaskSessionSummary({
     <div className="space-y-2 text-xs">
       <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
         <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-          <BrandIcon brand={codingAgentBrand[session.agent]} size="inline" />
+          <CodingAgentGlyph agent={session.agent} />
           <span>{codingAgentLabels[session.agent]}</span>
         </span>
         <span>·</span>

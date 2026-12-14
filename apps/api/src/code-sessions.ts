@@ -180,19 +180,23 @@ export function createCodeSessionService(options: {
         'claude-code': 'claude',
         codex: 'chatgpt',
         copilot: 'copilot',
+        pi: null,
       } as const;
+      const hasBuiltInPi = Boolean(process.env.ANTHROPIC_API_KEY?.trim()) || devSessionsAllowed();
 
       const agents = codingAgents.map(agent => {
         const provider = providerByAgent[agent];
-        const hasPlan = connectedPlanProviders.has(provider);
+        const hasCredential = provider === null ? hasBuiltInPi : connectedPlanProviders.has(provider);
         return {
           agent,
           label: codingAgentLabels[agent],
-          available: spawnboxReady && hasPlan,
+          available: spawnboxReady && hasCredential,
           reason: !spawnboxReady
             ? 'Code execution sandbox is not configured on this deployment.'
-            : !hasPlan
-              ? `Connect your ${codingAgentLabels[agent]} plan in Settings → Models to run this agent.`
+            : !hasCredential
+              ? provider === null
+                ? 'Built-in Pi harness requires a configured model API key on this deployment.'
+                : `Connect your ${codingAgentLabels[agent]} plan in Settings → Models to run this agent.`
               : null,
         };
       });

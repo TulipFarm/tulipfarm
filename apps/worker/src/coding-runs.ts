@@ -6,9 +6,10 @@ import { createFileOutput, type FileOutputStore } from '@tulipfarm/conversations
 import type { ConversationRuntime, ResumeCodingRun } from '@tulipfarm/conversations/runtime';
 import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
 import {
-  codingAgentProviders,
   codingRunLimitMs,
   createCodingRuns,
+  planRequiredMessage,
+  resolveCodingPlan,
   runCodingJob,
   truncateCodingMessage,
   type CodingJobOutcome,
@@ -16,7 +17,7 @@ import {
   type CodingRunServices,
   type CodingRuns,
 } from '@tulipfarm/agents/coding-runs';
-import { codingAgentLabels, type TaskCodingRunResult } from '@tulipfarm/agents/coding-run-contracts';
+import type { TaskCodingRunResult } from '@tulipfarm/agents/coding-run-contracts';
 import { settleTaskCodingRun } from '@tulipfarm/agents';
 import {
   interruptCodingRun,
@@ -90,6 +91,7 @@ export function codingRunServices(
       }
       return null;
     },
+    builtInPiToken: () => process.env.ANTHROPIC_API_KEY?.trim() || null,
     github:
       options.github ??
       ((workspaceId, actor, origin, login) =>
@@ -165,12 +167,11 @@ export function createCodingRunActivities(
       const context = Context.current();
       const heartbeat = setInterval(() => context.heartbeat(), 20_000);
       try {
-        const provider = codingAgentProviders[input.call.agent];
-        const plan = await services.plan(input.workspaceId, input.actor.membershipId, provider);
+        const plan = await resolveCodingPlan(services, input.workspaceId, input.actor.membershipId, input.call.agent);
         if (!plan) {
           await settleTask(input, {
             status: 'plan-required',
-            message: `${codingAgentLabels[input.call.agent]} requires a connected plan enabled for coding runs.`,
+            message: planRequiredMessage(input.call.agent),
           });
           return;
         }

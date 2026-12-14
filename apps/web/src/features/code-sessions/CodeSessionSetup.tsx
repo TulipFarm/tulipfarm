@@ -8,6 +8,7 @@ import {
   GitBranchIcon,
   LockIcon,
   SettingsIcon,
+  TerminalIcon,
 } from '@tulipfarm/icons';
 import { BrandIcon, type Brand } from '@tulipfarm/sprout/brand-icon';
 import { Button } from '@tulipfarm/sprout/button';
@@ -43,13 +44,14 @@ type CodingAgentMeta = {
   id: CodingAgent;
   label: string;
   subtitle: string;
-  brand: Brand;
+  brand: Brand | null;
 };
 
 const CODING_AGENTS: readonly CodingAgentMeta[] = [
   { id: 'claude-code', label: 'Claude Code', subtitle: 'Anthropic CLI', brand: 'claude' },
   { id: 'codex', label: 'Codex', subtitle: 'OpenAI CLI', brand: 'openai' },
   { id: 'copilot', label: 'Copilot CLI', subtitle: 'GitHub CLI', brand: 'github' },
+  { id: 'pi', label: 'Pi', subtitle: 'Built-in (workspace credits)', brand: null },
 ];
 
 const BUDGET_PRESETS = [1, 2, 4, 8] as const;
@@ -495,7 +497,11 @@ export function CodeAgentPicker({
           }
         >
           <span className="relative inline-flex items-center">
-            <BrandIcon brand={active.brand} size="inline" />
+            {active.brand ? (
+              <BrandIcon brand={active.brand} size="inline" />
+            ) : (
+              <TerminalIcon size="xs" aria-hidden="true" />
+            )}
             {needsSetup && <span aria-hidden="true" className="code-mode-agent-warn" />}
           </span>
           <span className="truncate">{active.label}</span>
@@ -509,7 +515,7 @@ export function CodeAgentPicker({
           <DropdownMenuRadioGroup
             value={value}
             onValueChange={next => {
-              if (next === 'claude-code' || next === 'codex' || next === 'copilot') {
+              if (next === 'claude-code' || next === 'codex' || next === 'copilot' || next === 'pi') {
                 onChange(next);
               }
             }}
@@ -521,7 +527,11 @@ export function CodeAgentPicker({
                 <DropdownMenuRadioItem key={agent.id} value={agent.id} closeOnClick>
                   <span className="flex w-full items-start gap-2.5 py-0.5">
                     <span className="mt-0.5 flex shrink-0">
-                      <BrandIcon brand={agent.brand} size="inline" />
+                      {agent.brand ? (
+                        <BrandIcon brand={agent.brand} size="inline" />
+                      ) : (
+                        <TerminalIcon size="xs" aria-hidden="true" />
+                      )}
                     </span>
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span>{agent.label}</span>

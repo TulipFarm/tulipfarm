@@ -205,7 +205,7 @@ export const agentTaskLimitsSchema = z.strictObject({
     .default(defaultTaskLimits.activeMilliseconds),
   credits: z.number().int().min(1).max(maximumTaskLimits.credits).default(defaultTaskLimits.credits),
 });
-export const workflowCodingAgents = ['claude-code', 'codex', 'copilot'] as const;
+export const workflowCodingAgents = ['claude-code', 'codex', 'copilot', 'pi'] as const;
 export const workflowRepositorySchema = z
   .string()
   .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/)

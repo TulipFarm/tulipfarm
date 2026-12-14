@@ -62,7 +62,7 @@ const stepTitles: Record<Step['kind'], string> = {
   'create-row': 'Create a row',
   'update-row': 'Update a row',
 };
-const codingAgentNames = { 'claude-code': 'Claude Code', codex: 'Codex', copilot: 'Copilot' };
+const codingAgentNames = { 'claude-code': 'Claude Code', codex: 'Codex', copilot: 'Copilot', pi: 'Pi' };
 export const triggerTitles: Record<Trigger['kind'], string> = {
   webhook: 'Webhook received',
   event: 'Event received',

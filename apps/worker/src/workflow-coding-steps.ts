@@ -6,8 +6,8 @@ import { temporalConnectionOptions } from '@tulipfarm/config/temporal';
 import type { ConversationRuntime } from '@tulipfarm/conversations/runtime';
 import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
 import {
-  codingAgentProviders,
   codingAgents,
+  resolveCodingPlan,
   runCodingJob,
   truncateCodingMessage,
   type CodingJobOutcome,
@@ -352,12 +352,7 @@ export function createWorkflowCodingActivities(
     const { job } = found;
     if (!agents.includes(job.agent))
       return { kind: 'failed', error: 'unavailable', message: '' } satisfies CodingStepResult;
-    const plan = await services.plan(
-      workspaceId,
-      found.membershipId,
-      codingAgentProviders[job.agent],
-      job.planConnectionId,
-    );
+    const plan = await resolveCodingPlan(services, workspaceId, found.membershipId, job.agent, job.planConnectionId);
     if (!plan) return { kind: 'failed', error: 'plan-required', message: '' } satisfies CodingStepResult;
     const account = job.githubSecret
       ? await secretGitHubAccount(

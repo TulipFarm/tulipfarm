@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createChatExecution } from '../src/chat-execution.ts';
 import {
+  codingPlanSecret,
   codingRunCallSchema,
   codingRunScript,
   copilotTokenPrefix,
@@ -604,4 +605,68 @@ test('The run script head+tail truncates long agent messages for both claude-cod
   assert.ok(codexResult.message.includes('\n…[truncated]…\n'));
   assert.ok(codexResult.message.endsWith(footer));
   assert.equal(codexResult.message.includes('\uFFFD'), false);
+});
+
+test('Built-in pi coding runs work without a connected subscription plan and parse JSONL output', async t => {
+  const secret = codingPlanSecret('pi', 'sk-ant-built-in', { hosts: ['api.anthropic.com'] });
+  assert.equal(secret.env, 'ANTHROPIC_API_KEY');
+  assert.equal(secret.value, 'sk-ant-built-in');
+  assert.equal(secret.header, 'x-api-key');
+  assert.equal(secret.format, '{value}');
+  assert.deepEqual(secret.hosts, ['api.anthropic.com']);
+
+  const { root } = scriptFixture(t);
+  writeFileSync(
+    join(root, 'bin', 'pi'),
+    `#!/bin/bash\nprintf '%s\\n' '{"type":"agent_start"}' '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Implemented feature with Pi."}]}}'\n`,
+  );
+  chmodSync(join(root, 'bin', 'pi'), 0o755);
+  const work = join(root, 'work-pi');
+  mkdirSync(work);
+  const output = spawnSync(
+    'bash',
+    ['-c', codingRunScript('pi'), 'coding-run', 'octo/app', 'pi-run', '', 'pi', '60', ''],
+    {
+      cwd: work,
+      encoding: 'utf8',
+      env: {
+        PATH: `${join(root, 'bin')}:${process.env.PATH}`,
+        HOME: root,
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: `url.${root}/.insteadOf`,
+        GIT_CONFIG_VALUE_0: 'https://github.com/',
+      },
+    },
+  );
+  assert.equal(output.status, 0, output.stderr);
+  const line = output.stdout.split('\n').find(item => item.startsWith('TULIPFARM_CODING_RUN '));
+  const piResult = JSON.parse(line.slice('TULIPFARM_CODING_RUN '.length));
+  assert.equal(piResult.stage, 'done');
+  assert.equal(piResult.message, 'Implemented feature with Pi.');
+
+  const { backend, calls } = fakeBackend({ stdout: summary({}), templates: ['pi'] });
+  const fake = fakeServices({
+    hasPlan: async () => false,
+    plan: async () => null,
+    builtInPiToken: () => 'sk-ant-built-in',
+  });
+  const piRuns = createCodingRuns(backend, configuration, fake.services);
+  assert.equal(await piRuns.offered(randomUUID(), actor.membershipId), true);
+  const result = await approvedRun(backend, fake, { ...call, agent: 'pi' });
+  assert.equal(result.status, 'completed');
+  const [, prepared] = calls.find(([name]) => name === 'prepare');
+  assert.equal(prepared.profile.template, 'pi');
+  assert.deepEqual(
+    prepared.secrets.find(item => item.name === 'plan'),
+    {
+      name: 'plan',
+      value: 'sk-ant-built-in',
+      env: 'ANTHROPIC_API_KEY',
+      hosts: ['api.anthropic.com'],
+      header: 'x-api-key',
+      format: '{value}',
+    },
+  );
+  assert.match(planRequiredMessage('pi'), /built-in model API key/);
 });

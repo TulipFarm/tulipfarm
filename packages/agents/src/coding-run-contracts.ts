@@ -1,11 +1,12 @@
 import { z } from 'zod';
 
-export const codingAgents = ['claude-code', 'codex', 'copilot'] as const;
+export const codingAgents = ['claude-code', 'codex', 'copilot', 'pi'] as const;
 export type CodingAgent = (typeof codingAgents)[number];
 export const codingAgentLabels: Record<CodingAgent, string> = {
   'claude-code': 'Claude Code',
   codex: 'Codex',
   copilot: 'Copilot CLI',
+  pi: 'Pi',
 };
 
 export const codingModelSchema = z
@@ -40,7 +41,11 @@ export const codingRunCallSchema = z.strictObject({
     .refine(value => !['.', '..'].includes(value.split('/')[1]!), 'Expected owner/name')
     .describe('GitHub repository as owner/name.'),
   task: z.string().trim().min(1).max(16000).describe('What the coding agent should do, in full.'),
-  agent: z.enum(codingAgents).describe('claude-code runs on Claude, codex on ChatGPT and copilot on GitHub Copilot.'),
+  agent: z
+    .enum(codingAgents)
+    .describe(
+      'claude-code runs on Claude, codex on ChatGPT, copilot on GitHub Copilot, and pi uses the built-in harness.',
+    ),
   model: codingModelSchema
     .optional()
     .describe('Model ID passed to the coding agent CLI via --model. Omit to use the CLI default.'),

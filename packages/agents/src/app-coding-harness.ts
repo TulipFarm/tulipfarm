@@ -516,19 +516,6 @@ export function addUsage(total: AppHarnessUsage, delta: AppHarnessUsage): AppHar
   };
 }
 
-function defaultHostsForHarness(harness: AppHarnessKind): string[] {
-  switch (harness) {
-    case 'claude-code':
-      return ['api.anthropic.com'];
-    case 'codex':
-      return ['api.openai.com'];
-    case 'copilot':
-      return ['api.github.com', 'api.githubcopilot.com', '*.githubcopilot.com'];
-    case 'pi':
-      return ['api.anthropic.com', 'api.openai.com', 'generativelanguage.googleapis.com'];
-  }
-}
-
 function hostOfUrl(url: string): string | null {
   try {
     return new URL(url).hostname.toLowerCase();
@@ -557,23 +544,12 @@ export async function runAppHarnessTurn(
     : input.prompt;
   const secrets: ExecutionSecret[] = [];
   if (input.harnessToken) {
-    if (input.harness === 'pi') {
-      secrets.push({
+    secrets.push(
+      codingPlanSecret(input.harness, input.harnessToken, {
         name: 'harness',
-        value: input.harnessToken,
-        env: 'ANTHROPIC_API_KEY',
-        hosts: input.harnessHosts?.length ? [...input.harnessHosts] : defaultHostsForHarness('pi'),
-        header: 'x-api-key',
-        format: '{value}',
-      });
-    } else {
-      secrets.push(
-        codingPlanSecret(input.harness, input.harnessToken, {
-          name: 'harness',
-          ...(input.harnessHosts?.length ? { hosts: input.harnessHosts } : {}),
-        }),
-      );
-    }
+        ...(input.harnessHosts?.length ? { hosts: input.harnessHosts } : {}),
+      }),
+    );
   }
   if (input.workspaceMcpToken && input.workspaceMcpUrl) {
     const mcpHost = hostOfUrl(input.workspaceMcpUrl);

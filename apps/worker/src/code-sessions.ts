@@ -20,8 +20,8 @@ import {
   readCodeSessionSystem,
   recordCodeSessionStep,
 } from '@tulipfarm/agents/code-session-store';
-import { codingAgentProviders, planRequiredMessage, runCodingJob } from '@tulipfarm/agents/coding-runs';
-import { codingAgentLabels } from '@tulipfarm/agents/coding-run-contracts';
+import { planRequiredMessage, resolveCodingPlan, runCodingJob } from '@tulipfarm/agents/coding-runs';
+import { codingAgentLabels, type CodingAgent } from '@tulipfarm/agents/coding-run-contracts';
 import { codingRunServices } from './coding-runs.ts';
 import { agentDefinitionSchema } from '@tulipfarm/agents/contracts';
 import { githubChatReads } from './github-composition.ts';
@@ -233,7 +233,21 @@ export function createCodeSessionActivities(
         return { outcome, activeMs: Date.now() - startedAt };
       }
 
-      const plan = await services.plan(workspaceId, session.ownerMembershipId, codingAgentProviders[session.agent]);
+      let effectiveAgent: CodingAgent = session.agent;
+      let plan = await resolveCodingPlan(services, workspaceId, session.ownerMembershipId, effectiveAgent);
+      if (!plan && effectiveAgent !== 'pi' && (coding.backend.descriptor.templates ?? []).includes('pi')) {
+        const piPlan = await resolveCodingPlan(services, workspaceId, session.ownerMembershipId, 'pi');
+        if (piPlan) {
+          effectiveAgent = 'pi';
+          plan = piPlan;
+          await appendCodeSessionTerminalChunk(runtime, workspaceId, {
+            sessionId,
+            stage,
+            stream: 'system',
+            chunk: `[${stage}] No ${codingAgentLabels[session.agent]} plan connected — falling back to built-in ${codingAgentLabels.pi}.`,
+          });
+        }
+      }
       if (!plan) {
         const reason = planRequiredMessage(session.agent);
         await appendCodeSessionTerminalChunk(runtime, workspaceId, {
@@ -245,7 +259,7 @@ export function createCodeSessionActivities(
         await recordCodeSessionStep(runtime, workspaceId, {
           sessionId,
           stage,
-          agent: session.agent,
+          agent: effectiveAgent,
           outcome: 'blocked',
           finalMessage: reason,
           activeMs: Date.now() - startedAt,
@@ -295,7 +309,7 @@ export function createCodeSessionActivities(
             repository: session.repository,
             task: prompt,
             branch: cloneBranch,
-            agent: session.agent,
+            agent: effectiveAgent,
             planToken: plan.token,
             githubToken: github.token,
             ...(stage === 'code'
@@ -530,7 +544,15 @@ export function createCodeSessionActivities(
           });
           continue;
         }
-        const plan = await services.plan(workspaceId, session.ownerMembershipId, codingAgentProviders[reviewer.agent]);
+        let reviewAgent: CodingAgent = reviewer.agent;
+        let plan = await resolveCodingPlan(services, workspaceId, session.ownerMembershipId, reviewAgent);
+        if (!plan && reviewAgent !== 'pi' && (coding.backend.descriptor.templates ?? []).includes('pi')) {
+          const piPlan = await resolveCodingPlan(services, workspaceId, session.ownerMembershipId, 'pi');
+          if (piPlan) {
+            reviewAgent = 'pi';
+            plan = piPlan;
+          }
+        }
         if (!plan) {
           verdicts.push({
             reviewerAgent: reviewer.agent,
@@ -545,9 +567,9 @@ export function createCodeSessionActivities(
           `Inspect the git diff ("git diff origin/${session.baseBranch}...HEAD") for bugs, security flaws, or missing tests.`,
           'Emit a single final line: TULIPFARM_CODE_STAGE {"kind":"done","summary":"<concise review>"} if approved, or TULIPFARM_CODE_STAGE {"kind":"blocked","reason":"<issues to fix>"} if changes are requested.',
         ].join('\n');
-        Context.current().heartbeat({ stage: 'review', sessionId, reviewer: reviewer.agent });
+        Context.current().heartbeat({ stage: 'review', sessionId, reviewer: reviewAgent });
         const heartbeatTimer = setInterval(() => {
-          Context.current().heartbeat({ stage: 'review', sessionId, reviewer: reviewer.agent });
+          Context.current().heartbeat({ stage: 'review', sessionId, reviewer: reviewAgent });
         }, 30_000);
         let job;
         try {
@@ -560,7 +582,7 @@ export function createCodeSessionActivities(
               repository: session.repository,
               task: reviewPrompt,
               branch: session.sessionBranch,
-              agent: reviewer.agent,
+              agent: reviewAgent,
               planToken: plan.token,
               githubToken: github.token,
             },

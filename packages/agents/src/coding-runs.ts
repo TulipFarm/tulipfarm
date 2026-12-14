@@ -17,10 +17,11 @@ import type { CodingRunRecord } from './coding-run-store.ts';
 export { codingAgents, codingModelSchema, codingRunCallSchema, type CodingAgent, type CodingRunCall };
 export type CodingPlanProvider = 'claude' | 'chatgpt' | 'copilot';
 
-export const codingAgentProviders: Record<CodingAgent, CodingPlanProvider> = {
+export const codingAgentProviders: Record<CodingAgent, CodingPlanProvider | null> = {
   'claude-code': 'claude',
   codex: 'chatgpt',
   copilot: 'copilot',
+  pi: null,
 };
 const providerLabels: Record<CodingPlanProvider, string> = {
   claude: 'Claude',
@@ -56,6 +57,7 @@ export type CodingRunServices = {
     preferredConnectionId?: string | null,
   ): Promise<CodingRunPlan | null>;
   hasPlan(workspaceId: string, membershipId: string, provider: CodingPlanProvider): Promise<boolean>;
+  builtInPiToken?(): string | null;
   github(
     workspaceId: string,
     actor: HumanActor,
@@ -110,6 +112,7 @@ const commands: Record<CodingAgent, string> = {
     'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; codex exec "${m[@]}" --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --output-last-message "$out/message.txt" -- "$task" >"$out/agent.log" 2>&1 </dev/null',
   copilot:
     'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; copilot "${m[@]}" --prompt="$task" --output-format json --silent --allow-all >"$out/agent.jsonl" 2>"$out/agent.log" </dev/null',
+  pi: 'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; printf %s "$task" | PI_OFFLINE=1 pi --mode json -p "${m[@]}" >"$out/agent.jsonl" 2>"$out/agent.log"',
 };
 
 const summary = `
@@ -157,6 +160,29 @@ else if (agent === 'copilot') {
     } catch {}
   }
   message = parsed ? last : raw;
+}
+else if (agent === 'pi') {
+  const raw = readText('agent.jsonl', ${outputBytes});
+  const texts = [];
+  let parsed = false;
+  for (const line of raw.split('\\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const event = JSON.parse(trimmed);
+      parsed = true;
+      if (event && typeof event.text === 'string' && event.text.trim()) {
+        texts.push(event.text);
+      } else if (event && event.message && Array.isArray(event.message.content)) {
+        const joined = event.message.content
+          .filter(part => part && part.type === 'text' && typeof part.text === 'string')
+          .map(part => part.text)
+          .join('\\n');
+        if (joined.trim()) texts.push(joined);
+      }
+    } catch {}
+  }
+  message = parsed ? (texts.length ? texts[texts.length - 1] : '') : raw;
 }
 else message = readText('message.txt', ${outputBytes});
 const exit = read('agent.exit', 16)[0].trim();
@@ -253,6 +279,14 @@ export function codingPlanSecret(
       header: 'Authorization',
       format: 'Bearer {value}',
     },
+    pi: {
+      name,
+      value: planToken,
+      env: 'ANTHROPIC_API_KEY',
+      hosts: options?.hosts ? [...options.hosts] : ['api.anthropic.com'],
+      header: 'x-api-key',
+      format: '{value}',
+    },
   };
   return plan[agent];
 }
@@ -283,8 +317,28 @@ export function codingRunDigest(call: CodingRunCall, planOwnerMembershipId: stri
     .digest('hex');
 }
 
-export const planRequiredMessage = (agent: CodingAgent) =>
-  `Connect your ${providerLabels[codingAgentProviders[agent]]} plan in Settings → Models and turn on Use for coding to use ${codingAgentLabels[agent]}.`;
+export const planRequiredMessage = (agent: CodingAgent) => {
+  const provider = codingAgentProviders[agent];
+  if (!provider) {
+    return `${codingAgentLabels[agent]} requires a built-in model API key configured on this deployment.`;
+  }
+  return `Connect your ${providerLabels[provider]} plan in Settings → Models and turn on Use for coding to use ${codingAgentLabels[agent]}.`;
+};
+
+export async function resolveCodingPlan(
+  services: Pick<CodingRunServices, 'plan' | 'builtInPiToken'>,
+  workspaceId: string,
+  membershipId: string,
+  agent: CodingAgent,
+  preferredConnectionId?: string | null,
+): Promise<CodingRunPlan | null> {
+  const provider = codingAgentProviders[agent];
+  if (!provider) {
+    const token = services.builtInPiToken?.()?.trim();
+    return token ? { connectionId: 'built-in-pi', ownerMembershipId: membershipId, token } : null;
+  }
+  return services.plan(workspaceId, membershipId, provider, preferredConnectionId);
+}
 
 const githubRequired = {
   status: 'github-account-required',
@@ -312,8 +366,14 @@ export function createCodingRuns(
   return {
     agents,
     async offered(workspaceId: string, membershipId: string) {
-      for (const agent of agents)
-        if (await services.hasPlan(workspaceId, membershipId, codingAgentProviders[agent])) return true;
+      for (const agent of agents) {
+        const provider = codingAgentProviders[agent];
+        if (!provider) {
+          if (services.builtInPiToken?.()?.trim()) return true;
+        } else if (await services.hasPlan(workspaceId, membershipId, provider)) {
+          return true;
+        }
+      }
       return false;
     },
     async run(
@@ -328,8 +388,7 @@ export function createCodingRuns(
           instruction:
             'githubSecret is only supported in saved-agent tasks and workflow coding steps. In interactive chat, omit githubSecret to use your connected GitHub account.',
         };
-      const provider = codingAgentProviders[call.agent];
-      const plan = await services.plan(workspaceId, actor.membershipId, provider);
+      const plan = await resolveCodingPlan(services, workspaceId, actor.membershipId, call.agent);
       if (!plan) return { status: 'plan-required', message: planRequiredMessage(call.agent) };
       const github = await services.github(workspaceId, actor, { conversationId, turnId }, call.githubAccount);
       if (!github) return call.githubAccount ? namedGitHubRequired(call.githubAccount) : githubRequired;
@@ -360,7 +419,7 @@ export function createCodingRuns(
         ...(run.branch === null ? {} : { branch: run.branch }),
       });
       if (!agents.includes(call.agent)) throw new Error('coding-run-unavailable');
-      const plan = await services.plan(workspaceId, run.actor.membershipId, codingAgentProviders[call.agent]);
+      const plan = await resolveCodingPlan(services, workspaceId, run.actor.membershipId, call.agent);
       if (!plan) return { status: 'plan-required', message: planRequiredMessage(call.agent) };
       if (codingRunDigest(call, plan.ownerMembershipId) !== run.digest)
         return {
