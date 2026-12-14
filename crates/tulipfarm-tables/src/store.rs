@@ -689,7 +689,7 @@ pub async fn match_unique_record(
     let rows = tx
         .query(
             &format!(
-                "SELECT row_id FROM {} WHERE generation_id=$1 AND key_id=$2 AND digest=$3 AND value=$4::jsonb LIMIT 2",
+                "SELECT row_id FROM {} WHERE generation_id=$1 AND key_id=$2 AND digest=$3 AND value=$4::text::jsonb LIMIT 2",
                 qualified(schema, "tf_table_unique_values")
             ),
             &[&generation.id, &entry.key_id, &entry.digest, &entry.serialized],
@@ -734,7 +734,7 @@ async fn replace_unique_values(
             let dup = tx
                 .query_opt(
                     &format!(
-                        "SELECT 1 FROM {rel} WHERE generation_id=$1 AND key_id=$2 AND digest=$3 AND value=$4::jsonb AND row_id<>$5 LIMIT 1"
+                        "SELECT 1 FROM {rel} WHERE generation_id=$1 AND key_id=$2 AND digest=$3 AND value=$4::text::jsonb AND row_id<>$5 LIMIT 1"
                     ),
                     &[&generation.id, &key.key_id, &key.digest, &key.serialized, &record_id],
                 )
@@ -745,7 +745,7 @@ async fn replace_unique_values(
         }
         tx.execute(
             &format!(
-                "INSERT INTO {rel}(generation_id,key_id,row_id,digest,value) VALUES($1,$2,$3,$4,$5::jsonb)"
+                "INSERT INTO {rel}(generation_id,key_id,row_id,digest,value) VALUES($1,$2,$3,$4,$5::text::jsonb)"
             ),
             &[&generation.id, &key.key_id, &record_id, &key.digest, &key.serialized],
         )

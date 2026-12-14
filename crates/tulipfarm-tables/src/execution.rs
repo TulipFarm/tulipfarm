@@ -1083,7 +1083,7 @@ async fn run_execution_tx(
         tx.execute(
             &format!(
                 "UPDATE {} f SET authority_epoch=a.lock_version \
-                 FROM {} a, jsonb_to_recordset($2::jsonb) AS checked(row_id uuid,file_id uuid) \
+                 FROM {} a, jsonb_to_recordset($2::text::jsonb) AS checked(row_id uuid,file_id uuid) \
                  WHERE a.id=1 AND f.execution_id=$1 AND f.row_id=checked.row_id AND f.file_id=checked.file_id",
                 qualified(schema, "tf_table_execution_files"),
                 qualified(schema, "tf_authorization_lock"),
