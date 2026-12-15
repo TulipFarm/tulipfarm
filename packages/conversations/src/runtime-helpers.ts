@@ -757,6 +757,7 @@ export type TurnHead = NonNullable<Awaited<ReturnType<typeof head>>>;
 export type RuntimeTransactionRunner = <T>(
   workspaceId: string,
   operation: (tx: RuntimeTransaction) => Promise<T>,
+  mode?: 'read' | 'write',
 ) => Promise<T>;
 export type GuardedTurnRunner = <T>(
   fence: ReplyFence,

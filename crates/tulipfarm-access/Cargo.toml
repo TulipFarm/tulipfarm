@@ -15,3 +15,6 @@ tokio = { workspace = true, features = ["time"] }
 tokio-postgres.workspace = true
 tulipfarm-workspace-storage.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }

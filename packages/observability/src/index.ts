@@ -2624,6 +2624,7 @@ export async function observeTool<T>(
       let errorCode: string | undefined;
       let issues: string[] | undefined;
       let details: Partial<ReturnType<typeof errorAttributes>> = {};
+      let lockUpgradeRetry = false;
       try {
         const result = await call();
         const observation = outcomeOf(result);
@@ -2636,6 +2637,14 @@ export async function observeTool<T>(
         }
         return result;
       } catch (error) {
+        if (
+          typeof error === 'object' &&
+          error !== null &&
+          (error as { code?: unknown }).code === 'authorization-lock-upgrade'
+        ) {
+          lockUpgradeRetry = true;
+          throw error;
+        }
         details = errorAttributes(error);
         failure = details['error.type'];
         issues = issueCodes(error);
@@ -2644,30 +2653,35 @@ export async function observeTool<T>(
         span.setAttributes(details);
         throw error;
       } finally {
-        const failed = outcome === 'error' || outcome === 'result_error' || outcome === 'blocked';
-        const seconds = (performance.now() - start) / 1000;
-        if (failed) {
-          errorCode ??= 'unclassified';
-          if (outcome === 'result_error') failure ??= errorCode;
-          span.setStatus({ code: SpanStatusCode.ERROR });
-          span.setAttribute('error.code', errorCode);
-          metrics
-            .getMeter(scope)
-            .createCounter('cloud_tool_failures')
-            .add(1, { ...dimensions, tool, runtime, outcome, error_code: errorCode });
+        if (lockUpgradeRetry) {
+          span.setAttribute('outcome', 'retry');
+          span.end();
+        } else {
+          const failed = outcome === 'error' || outcome === 'result_error' || outcome === 'blocked';
+          const seconds = (performance.now() - start) / 1000;
+          if (failed) {
+            errorCode ??= 'unclassified';
+            if (outcome === 'result_error') failure ??= errorCode;
+            span.setStatus({ code: SpanStatusCode.ERROR });
+            span.setAttribute('error.code', errorCode);
+            metrics
+              .getMeter(scope)
+              .createCounter('cloud_tool_failures')
+              .add(1, { ...dimensions, tool, runtime, outcome, error_code: errorCode });
+          }
+          span.setAttribute('outcome', outcome);
+          callMetrics('tool', tool, outcome, seconds, { tool, runtime });
+          log(failed ? 'error' : 'info', 'tool', failed ? 'call_failed' : 'call_completed', {
+            ...attributes,
+            ...details,
+            outcome,
+            duration_ms: seconds * 1000,
+            ...(failed ? { 'error.code': errorCode } : {}),
+            ...(failure ? { 'error.type': failure } : {}),
+            ...(issues ? { 'error.issues': issues } : {}),
+          });
+          span.end();
         }
-        span.setAttribute('outcome', outcome);
-        callMetrics('tool', tool, outcome, seconds, { tool, runtime });
-        log(failed ? 'error' : 'info', 'tool', failed ? 'call_failed' : 'call_completed', {
-          ...attributes,
-          ...details,
-          outcome,
-          duration_ms: seconds * 1000,
-          ...(failed ? { 'error.code': errorCode } : {}),
-          ...(failure ? { 'error.type': failure } : {}),
-          ...(issues ? { 'error.issues': issues } : {}),
-        });
-        span.end();
       }
     });
 }

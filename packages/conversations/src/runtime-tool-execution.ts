@@ -226,7 +226,10 @@ export function createTurnToolExecutor(deps: {
     const toolStarted = performance.now();
     let sequence = calls;
     let sequenceReserved = false;
-    async function guarded<T>(action: (tx: RuntimeTransaction, context: ConversationToolContext) => Promise<T>) {
+    async function guarded<T>(
+      action: (tx: RuntimeTransaction, context: ConversationToolContext) => Promise<T>,
+      mode: 'read' | 'write' = 'read',
+    ) {
       const execute = async (tx: RuntimeTransaction) => {
         const chat = await root(tx, fence);
         const turn = await head(tx, fence.conversationId);
@@ -300,7 +303,7 @@ export function createTurnToolExecutor(deps: {
         );
         return result;
       };
-      const attempt = () => transaction(fence.workspaceId, execute);
+      const attempt = () => transaction(fence.workspaceId, execute, mode);
       for (let retries = 0; ; retries++) {
         try {
           return await attempt();
@@ -654,6 +657,22 @@ export function createTurnToolExecutor(deps: {
         });
       }
       await guarded(tx => receipt(tx, 'running'));
+      const toolLockMode: 'read' | 'write' =
+        name === 'tables.propose' ||
+        name === 'agents.draft' ||
+        name === 'skills.draft' ||
+        name === 'workflows.draft' ||
+        name === 'rows.create' ||
+        name === 'rows.create.batch' ||
+        name === 'rows.update' ||
+        name === 'rows.update.batch' ||
+        name === 'rows.delete' ||
+        name === 'tasks.create' ||
+        name === 'tasks.update' ||
+        name === 'tasks.assign' ||
+        name === 'plan.save'
+          ? 'write'
+          : 'read';
       return await guarded(async (tx, context) => {
         await planning?.authorizeTool?.(tx, fence, name, callId);
         let result = await observeChatTool(() => operation(context));
@@ -701,7 +720,7 @@ export function createTurnToolExecutor(deps: {
         await receipt(tx, 'completed');
         await saveOutput(tx, result);
         return result;
-      });
+      }, toolLockMode);
     } catch (error) {
       if (error instanceof ExternalActionWaiting) throw error;
       const planningFailure = planning?.failure?.(error);

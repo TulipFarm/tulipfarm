@@ -1492,6 +1492,30 @@ test('observeTool logs one rich failure record and marks thrown errors as logged
   assert.doesNotMatch(lines.join(''), /PRIVATE|private user text/);
 });
 
+test('observeTool rethrows authorization-lock-upgrade without logging a tool failure', async t => {
+  const lines = [];
+  t.mock.method(process.stdout, 'write', line => {
+    lines.push(line);
+    return true;
+  });
+  const upgrade = Object.assign(new Error('Authorization lock upgrade required'), {
+    name: 'AuthorizationLockUpgradeError',
+    code: 'authorization-lock-upgrade',
+  });
+  await assert.rejects(
+    observeTool('tables.propose', 'chat', async () => {
+      throw upgrade;
+    }),
+    e => e === upgrade,
+  );
+  t.mock.restoreAll();
+  assert.equal(toolFailureLogged(upgrade), false);
+  assert.deepEqual(
+    lines.map(line => JSON.parse(line)).filter(record => record.event === 'call_failed'),
+    [],
+  );
+});
+
 test('a service name override replaces tulipfarm-<app> and must stay a bounded tulipfarm label', () => {
   const build = { app: 'worker', version: '2026.10.2.7', commit: 'b'.repeat(40) };
   assert.equal(telemetryIdentity(build, true).attributes['service.name'], 'tulipfarm-worker');
