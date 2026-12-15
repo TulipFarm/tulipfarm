@@ -61,6 +61,7 @@ test(
           return route.fulfill({ json: { proposals: [], nextCursor: null } });
         if (path.endsWith('/workspace-mcp/capabilities'))
           return route.fulfill({ status: 404, json: { error: 'not-found' } });
+        if (path.endsWith('/secrets/capabilities')) return route.fulfill({ json: { enabled: false } });
         if (path.endsWith('/candidates')) return route.fulfill({ json: [] });
         if (path === `/v1/workspaces/${workspace.id}/files/suggestions`) {
           const query = url.searchParams.get('query') ?? '';
@@ -147,6 +148,7 @@ test(
           return route.fulfill({ status: 503, json: { error: 'recommendations-unavailable' } });
         if (path.endsWith('/workspace-mcp/capabilities'))
           return route.fulfill({ status: 404, json: { error: 'not-found' } });
+        if (path.endsWith('/secrets/capabilities')) return route.fulfill({ json: { enabled: false } });
         if (method === 'GET' && path.endsWith('/github/accounts'))
           return route.fulfill({ json: { configured: false, accounts: [] } });
         if (method === 'GET' && path.endsWith('/atlassian/accounts'))
