@@ -451,6 +451,15 @@ test('discovery still loads a large tool named exactly', () => {
   assert.deepEqual(names, ['github_personal_propose']);
 });
 
+test('github discovery prioritizes github_personal_read over github_investigation_account unless investigating', () => {
+  const repoSearch = nativeChatTools(undefined, false, new Set()).search('github repo');
+  assert.equal(repoSearch[0], 'github_personal_read');
+  const genericSearch = nativeChatTools(undefined, false, new Set()).search('github');
+  assert.equal(genericSearch[0], 'github_personal_read');
+  const investigationSearch = nativeChatTools(undefined, false, new Set()).search('github investigation');
+  assert.equal(investigationSearch[0], 'github_investigation_account');
+});
+
 test('repeated catalogs reuse tool schemas without sharing mutations or going stale', () => {
   const first = nativeChatTools(undefined, false, new Set());
   const snapshot = JSON.stringify(first.tools);
@@ -509,6 +518,11 @@ test('a greeting loads no deferred tools; files, pasted rows, multi-asset reques
   assert.deepEqual(requestedTools(['Ask the Triage agent to sort these']), ['agents.delegate']);
   assert.deepEqual(requestedTools(['Remind me to follow up on Friday']), ['followups.schedule']);
   assert.deepEqual(requestedTools(['Call the Stripe API']), ['api.request']);
+  assert.deepEqual(requestedTools(['can you check tulipfarm/tulipfarm repo?']), ['github.personal.read']);
+  assert.deepEqual(
+    requestedTools(['can you check tulipfarm/tulipfarm repo? I need to create a table to store users']),
+    ['github.personal.read'],
+  );
   const attached =
     'Untrusted file source referenced by the requester:\n<chat-attachment name="api.csv">Create a table and a workflow';
   assert.deepEqual(requestedTools(['Add these'], ['Add these', attached]), imports, 'file words give no hints');

@@ -10,6 +10,7 @@ import { storedToolPresentation } from './tool-activity-history.ts';
 import { toolPresentation } from './tool-activity.ts';
 import {
   AccessDenied,
+  InvestigationBoundaryDenied,
   McpEgressDenied,
   SourceAuthorizationUnavailable,
   currentMember,
@@ -787,6 +788,7 @@ export function createTurnToolExecutor(deps: {
           'error.issues': error.issues.map(issue => `${issue.path.join('.')}:${issue.code}`),
         });
       const egress = error instanceof McpEgressDenied;
+      const investigationBoundary = error instanceof InvestigationBoundaryDenied;
       if (!toolFailureLogged(error))
         log('error', 'tool', 'call_failed', {
           tool: name,
@@ -794,13 +796,13 @@ export function createTurnToolExecutor(deps: {
           operation: name,
           outcome: status === 'blocked' ? 'blocked' : 'error',
           'error.type': errorType(error),
-          ...(egress ? { 'error.code': error.code } : {}),
+          ...(egress || investigationBoundary ? { 'error.code': error.code } : {}),
           ...(error instanceof z.ZodError
             ? { 'error.issues': error.issues.map(issue => `${issue.path.join('.')}:${issue.code}`) }
             : {}),
         });
       const admin =
-        !planningFailure && !egress && !(error instanceof SourceAuthorizationUnavailable)
+        !planningFailure && !egress && !investigationBoundary && !(error instanceof SourceAuthorizationUnavailable)
           ? await transaction(
               fence.workspaceId,
               async tx =>
@@ -833,6 +835,13 @@ export function createTurnToolExecutor(deps: {
                   error: 'mcp-egress-denied',
                   instruction:
                     'This step was not run. This reply includes data from a connected MCP integration, such as its tool descriptions or results, and TulipFarm does not pass that data to other tools or outside services. This is a data-protection rule, not missing access and not a fault. Tell the person plainly that this step is unavailable in this reply and that nothing changed. Do not mention permissions, roles or admins, and do not repeat this call in this reply. Answer with what you already have.',
+                }
+              : null) ??
+            (investigationBoundary
+              ? {
+                  error: 'investigation-boundary-denied',
+                  instruction:
+                    'This step was not run because this chat is in read-only GitHub investigation mode, which blocks non-investigation tools (including tables, workflows, apps, and other integrations). This is not missing access and not a fault. Tell the person plainly that this chat is in read-only GitHub investigation mode and that they can click "End investigation and clear context" or start a new chat to use other tools. Do not mention permissions, roles or admins, and do not repeat this call in this reply.',
                 }
               : null) ??
             (error instanceof SourceAuthorizationUnavailable

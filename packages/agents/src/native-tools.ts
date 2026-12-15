@@ -286,6 +286,7 @@ const requestHints: [RegExp, string][] = [
   [/\bdelegat\w*|\b(?:ask|have|tell|let) (?:the |my |our )?[\w -]{0,30}\bagent\b/iu, 'agents.delegate'],
   [/\bremind|\bfollow[- ]?ups?\b|\bcheck back\b/iu, 'followups.schedule'],
   [/\bapis?\b|\bendpoints?\b|\bwebhooks?\b/iu, 'api.request'],
+  [/\b(?:github|repos?(?:itor(?:y|ies))?|pull requests?)\b|github\.com\//iu, 'github.personal.read'],
   [appRequestPattern, 'apps.list'],
   [appRequestPattern, 'apps.create'],
   [appRequestPattern, 'apps.status'],
@@ -480,7 +481,27 @@ export function nativeChatTools(
                 'apps.preview.build',
                 'apps.code.run',
               ].map(nativeToolName)
-            : [];
+            : !deferred.some(tool => tool.name === exact) &&
+                words.some(word =>
+                  [
+                    'github',
+                    'repo',
+                    'repos',
+                    'repository',
+                    'repositories',
+                    'pr',
+                    'prs',
+                    'pull',
+                    'pulls',
+                    'commit',
+                    'commits',
+                    'branch',
+                    'branches',
+                  ].includes(word),
+                ) &&
+                !words.some(word => word.startsWith('investigat'))
+              ? ['github.personal.read', 'github.personal.account'].map(nativeToolName)
+              : [];
       const authoringTools = authoring.flatMap(name =>
         deferred.filter(tool => tool.name === name && !loaded.has(name)),
       );

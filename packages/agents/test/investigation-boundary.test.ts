@@ -4,7 +4,7 @@ import { requireInvestigationToolBoundary } from '../src/investigation-boundary.
 import { githubTaskCallSchema } from '../src/github-task-contracts.ts';
 import { frameworkCallSchema, readOnlyTools } from '../src/tools.ts';
 import { readSkill } from '../src/skills.ts';
-import { sourceDependencySchema } from '@tulipfarm/access';
+import { AccessDenied, InvestigationBoundaryDenied, sourceDependencySchema } from '@tulipfarm/access';
 import { createGitHubReads } from '@tulipfarm/github/reads';
 import { createGitHubInvestigation } from '@tulipfarm/github/investigation';
 import { createGitHubTaskTools } from '../src/github-tasks.ts';
@@ -65,7 +65,13 @@ test('scope blocks all alternate providers and writes while allowing investigati
       'skills.execute',
       'rows.create',
     ])
-      await assert.rejects(requireInvestigationToolBoundary(tx, origin, tool));
+      await assert.rejects(
+        requireInvestigationToolBoundary(tx, origin, tool),
+        error =>
+          error instanceof InvestigationBoundaryDenied &&
+          error instanceof AccessDenied &&
+          error.code === 'investigation-boundary-denied',
+      );
     await requireInvestigationToolBoundary(tx, origin, 'github.investigation.read');
     await requireInvestigationToolBoundary(tx, origin, 'skills.read');
   }

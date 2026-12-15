@@ -94,6 +94,9 @@ export class PersonalMemoryDenied extends AccessDenied {}
 export class McpEgressDenied extends AccessDenied {
   readonly code = 'mcp-egress-denied';
 }
+export class InvestigationBoundaryDenied extends AccessDenied {
+  readonly code = 'investigation-boundary-denied';
+}
 export class AuthorizationLockUpgradeError extends Error {
   readonly code = 'authorization-lock-upgrade';
 

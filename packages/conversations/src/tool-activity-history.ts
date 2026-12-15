@@ -295,6 +295,10 @@ const mcpEgressDeniedSchema = z.union([
   z.object({ error: z.literal('mcp-egress-denied') }),
   z.object({ result: z.object({ error: z.literal('mcp-egress-denied') }) }),
 ]);
+const investigationBoundaryDeniedSchema = z.union([
+  z.object({ error: z.literal('investigation-boundary-denied') }),
+  z.object({ result: z.object({ error: z.literal('investigation-boundary-denied') }) }),
+]);
 
 export async function storedToolActivity(
   tx: AuthorizationTransaction,
@@ -306,6 +310,12 @@ export async function storedToolActivity(
       status: 'blocked',
       detail:
         'Not run: this chat includes data from a connected integration, which TulipFarm doesn’t pass to other tools.',
+    };
+  if (row.status === 'blocked' && investigationBoundaryDeniedSchema.safeParse(row.output).success)
+    return {
+      status: 'blocked',
+      detail:
+        'Not run: this chat is in read-only GitHub investigation mode, which blocks other tools. End the investigation or start a new chat to use this tool.',
     };
   if (row.status === 'blocked' && row.tool === 'tables.propose') {
     const detail = viewer.admin ? adminTableDenial : deniedProposalDetail(row.call);

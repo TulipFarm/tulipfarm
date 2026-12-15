@@ -107,7 +107,7 @@ const toolGroups: Record<string, { purpose: string; tools: readonly string[] }> 
   },
   'github-personal': {
     purpose:
-      "Read or change the member's own connected GitHub account in a private chat: repos, issues, PRs, files, releases, and prepare GitHub writes for review",
+      'Default GitHub tools for reading or changing repositories, code, files, issues, PRs, releases, and actions in a private chat (auto-selects a single personal account and works alongside tables, workflows, and all other tools)',
     tools: [
       'github_personal_account',
       'github_personal_read',
@@ -118,7 +118,7 @@ const toolGroups: Record<string, { purpose: string; tools: readonly string[] }> 
   },
   'github-investigation': {
     purpose:
-      'Investigate code, issues or history in GitHub repositories through a selected team or personal source; read one issue by number',
+      'Dedicated read-only multi-repository incident investigation sandbox (team or personal source). Only choose when the user explicitly asks for a read-only GitHub investigation or a team GitHub integration; never choose when the request also uses tables, workflows, apps, or other tools because investigation mode locks the chat out of all non-investigation tools',
     tools: [
       'github_investigation_account',
       'github_investigation_repositories',
