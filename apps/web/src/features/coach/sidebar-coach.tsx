@@ -486,7 +486,7 @@ export function SidebarCoach({ workspaceId, workspaceSlug }: { workspaceId: stri
               variant="ghost"
               size="sm"
               nativeButton={false}
-              render={<Link to="/$workspaceSlug/settings/account" params={{ workspaceSlug }} />}
+              render={<Link to="/$workspaceSlug/settings/assistant" params={{ workspaceSlug }} />}
             >
               View
             </Button>

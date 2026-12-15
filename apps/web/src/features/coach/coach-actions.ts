@@ -84,6 +84,10 @@ export async function runCoachAction(input: {
         });
         return;
       }
+      if (action.destination === 'account') {
+        await navigate({ to: '/p/settings' });
+        return;
+      }
       const routeMap = {
         integrations: '/$workspaceSlug/integrations',
         files: '/$workspaceSlug/files',
@@ -92,7 +96,6 @@ export async function runCoachAction(input: {
         agents: '/$workspaceSlug/agents',
         workflows: '/$workspaceSlug/workflows',
         tables: '/$workspaceSlug/tables',
-        account: '/$workspaceSlug/settings/account',
       } as const;
       await navigate({
         to: routeMap[action.destination],

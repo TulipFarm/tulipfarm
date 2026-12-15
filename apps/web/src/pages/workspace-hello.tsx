@@ -466,7 +466,7 @@ function RememberedMemoryStrip({
         variant="ghost"
         size="sm"
         nativeButton={false}
-        render={<Link to="/$workspaceSlug/settings/account" params={{ workspaceSlug }} />}
+        render={<Link to="/$workspaceSlug/settings/assistant" params={{ workspaceSlug }} />}
       >
         Edit memory
       </Button>
@@ -689,7 +689,7 @@ export function WorkspaceHelloPage() {
                     variant="outline"
                     size="sm"
                     nativeButton={false}
-                    render={<Link to="/$workspaceSlug/settings/account" params={{ workspaceSlug: workspace.slug }} />}
+                    render={<Link to="/$workspaceSlug/settings/assistant" params={{ workspaceSlug: workspace.slug }} />}
                   >
                     Edit memory
                   </Button>

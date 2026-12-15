@@ -129,8 +129,9 @@ export type WorkspacePath =
   | '/$workspaceSlug/workflows'
   | '/$workspaceSlug/apps'
   | '/$workspaceSlug/settings'
-  | '/$workspaceSlug/settings/account'
-  | '/$workspaceSlug/settings/appearance'
+  | '/p/settings'
+  | '/p/settings/appearance'
+  | '/$workspaceSlug/settings/assistant'
   | '/$workspaceSlug/settings/secrets'
   | '/$workspaceSlug/settings/browser-logins'
   | '/$workspaceSlug/settings/code'
@@ -234,18 +235,25 @@ const settings: Page = {
   shortcut: 'G S',
 };
 const account: Page = {
-  label: 'Account',
-  to: '/$workspaceSlug/settings/account',
+  label: 'Profile',
+  to: '/p/settings',
   icon: UserCircleIcon,
-  detail: 'Personal profile, memory, and assistant preferences',
-  keywords: ['profile', 'me', 'memory', 'bud'],
+  detail: 'Your TulipFarm identity and sign-in settings across all workspaces',
+  keywords: ['profile', 'account', 'me', 'password', 'email', 'avatar'],
 };
 const appearance: Page = {
   label: 'Appearance',
-  to: '/$workspaceSlug/settings/appearance',
+  to: '/p/settings/appearance',
   icon: SlidersIcon,
   detail: 'Color mode, accent, interface/chat fonts, and code themes',
   keywords: ['theme', 'dark', 'light', 'accent', 'font', 'code', 'typography'],
+};
+const assistant: Page = {
+  label: 'Assistant & memory',
+  to: '/$workspaceSlug/settings/assistant',
+  icon: SparklesIcon,
+  detail: 'Private Bud output style and personal memory in this workspace',
+  keywords: ['assistant', 'bud', 'output style', 'tone', 'memory', 'preferences', 'instructions'],
 };
 const secrets: Page = {
   label: 'Secrets',
@@ -442,6 +450,7 @@ const pages = [
   tasks,
   account,
   appearance,
+  assistant,
   secrets,
   browserLogins,
   codeSettingsPage,
@@ -472,6 +481,7 @@ export const searchPages = [
   externalAccess,
   account,
   appearance,
+  assistant,
   secrets,
   browserLogins,
   help,
@@ -553,14 +563,23 @@ function StandardNavItem({ page }: { page: Page }) {
         aria-current={active ? 'page' : undefined}
         nativeButton={false}
         render={
-          <Link
-            to={page.to}
-            params={{ workspaceSlug: workspace.slug }}
-            activeOptions={{ exact: page === newChat }}
-            preload={false}
-            onPointerEnter={() => void preloadPageCode(page, workspace.slug)}
-            onFocus={() => void preloadPageCode(page, workspace.slug)}
-          />
+          page.to === '/p/settings' || page.to === '/p/settings/appearance' ? (
+            <Link
+              to={page.to}
+              preload={false}
+              onPointerEnter={() => void preloadPageCode(page, workspace.slug)}
+              onFocus={() => void preloadPageCode(page, workspace.slug)}
+            />
+          ) : (
+            <Link
+              to={page.to}
+              params={{ workspaceSlug: workspace.slug }}
+              activeOptions={{ exact: page === newChat }}
+              preload={false}
+              onPointerEnter={() => void preloadPageCode(page, workspace.slug)}
+              onFocus={() => void preloadPageCode(page, workspace.slug)}
+            />
+          )
         }
         onClick={() => setOpenMobile(false)}
       >
@@ -783,12 +802,9 @@ function ProfileMenu() {
           <DropdownMenuLabel>
             <span className="block truncate">{user.email}</span>
           </DropdownMenuLabel>
-          <DropdownMenuItem
-            render={<Link to={account.to} params={{ workspaceSlug: workspace.slug }} />}
-            onClick={() => setOpenMobile(false)}
-          >
+          <DropdownMenuItem render={<Link to="/p/settings" />} onClick={() => setOpenMobile(false)}>
             <UserCircleIcon size="sm" aria-hidden="true" />
-            Account settings
+            Profile & account
           </DropdownMenuItem>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
@@ -841,6 +857,7 @@ function useSettingsMode() {
   return (
     current === account ||
     current === appearance ||
+    current === assistant ||
     current === secrets ||
     current === browserLogins ||
     current === teams ||
@@ -889,16 +906,37 @@ function SettingsNavigation({ backHref }: { backHref: string }) {
       <SidebarContent>
         <nav aria-label="Settings">
           <SidebarGroup>
-            <SidebarGroupLabel>Personal</SidebarGroupLabel>
+            <SidebarGroupLabel>
+              <span className="flex w-full items-center justify-between gap-2">
+                <span>Account</span>
+                <span className="truncate font-normal opacity-70">All workspaces</span>
+              </span>
+            </SidebarGroupLabel>
             <SidebarMenu>
               <NavItem page={account} />
               <NavItem page={appearance} />
+            </SidebarMenu>
+          </SidebarGroup>
+          <SidebarGroup>
+            <SidebarGroupLabel>
+              <span className="flex w-full items-center justify-between gap-2">
+                <span>My settings</span>
+                <span className="truncate font-normal opacity-70">{workspace.name}</span>
+              </span>
+            </SidebarGroupLabel>
+            <SidebarMenu>
+              <NavItem page={assistant} />
               {secretsVisible && <NavItem page={secrets} />}
               <NavItem page={browserLogins} />
             </SidebarMenu>
           </SidebarGroup>
           <SidebarGroup>
-            <SidebarGroupLabel>{workspace.name}</SidebarGroupLabel>
+            <SidebarGroupLabel>
+              <span className="flex w-full items-center justify-between gap-2">
+                <span className="truncate">{workspace.name}</span>
+                <span className="shrink-0 font-normal opacity-70">Shared</span>
+              </span>
+            </SidebarGroupLabel>
             <SidebarMenu>
               {settingsPages
                 .filter(page => (page !== soul || soulVisible) && (page !== externalAccess || externalAccessVisible))
@@ -1169,7 +1207,11 @@ function WorkspaceSearchMount({
         onSelect={target => {
           switch (target.kind) {
             case 'page':
-              void navigate({ to: target.to, params: { workspaceSlug } });
+              if (target.to === '/p/settings' || target.to === '/p/settings/appearance') {
+                void navigate({ to: target.to });
+              } else {
+                void navigate({ to: target.to, params: { workspaceSlug } });
+              }
               break;
             case 'create-workspace':
               void navigate({ to: '/create-workspace' });
@@ -1336,6 +1378,7 @@ function WorkspaceShellContent() {
           <div
             data-scroll-restoration-id={workspacePageScroller}
             data-viewport-content=""
+            data-settings-viewport={settingsMode ? '' : undefined}
             className="flex min-h-0 flex-1 flex-col overflow-y-auto"
           >
             <Outlet />

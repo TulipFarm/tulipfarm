@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { CheckIcon } from '@tulipfarm/icons';
+import { CheckIcon, GlobeIcon } from '@tulipfarm/icons';
+import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { SettingsGroup, SettingsRow } from '@tulipfarm/sprout/settings-list';
@@ -49,14 +50,23 @@ export function AppearanceSettingsPage() {
   }
 
   return (
-    <div className="appearance-page space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <PageHeader
-          titleId="appearance-heading"
-          focusable
-          title="Appearance"
-          description="Customize color mode, accent, fonts, and code themes. Changes apply immediately."
-        />
+    <div className="appearance-page space-y-6">
+      <PageHeader titleId="appearance-heading" focusable title="Appearance" />
+      <div className="flex flex-wrap items-start justify-between gap-4 pt-2">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <p aria-hidden="true" className="text-xl font-semibold tracking-tight text-foreground">
+              Appearance
+            </p>
+            <Badge variant="secondary">
+              <GlobeIcon size="xs" aria-hidden="true" />
+              All workspaces · This browser
+            </Badge>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Customize color mode, accent, fonts, and code themes across all workspaces in this browser.
+          </p>
+        </div>
         <div className="flex items-center gap-2.5 pt-1">
           <span className="text-xs text-muted-foreground" role="status" aria-live="polite">
             {restored ? (

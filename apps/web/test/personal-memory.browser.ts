@@ -19,7 +19,7 @@ test(
       page.setDefaultTimeout(10000);
       const errors = [];
       page.on('pageerror', error => errors.push(String(error)));
-      const url = `http://127.0.0.1:${server.httpServer.address().port}/memory-mock/settings/account`;
+      const url = `http://127.0.0.1:${server.httpServer.address().port}/memory-mock/settings/assistant`;
       const edit = name => page.getByRole('button', { name: `Edit ${name}`, exact: true });
       const item = path => page.locator(`[data-memory-file="${path}"]`);
       const contents = name => page.getByRole('textbox', { name: `${name} contents` });

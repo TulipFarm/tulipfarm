@@ -29,7 +29,8 @@ import {
   sessionIdentity,
 } from '@/lib/auth';
 import { devAutoSignIn } from '@/lib/dev-auto-sign-in';
-import { forgetSession } from '@/lib/last-workspace';
+import { forgetSession, lastWorkspace, rememberWorkspace } from '@/lib/last-workspace';
+import { listWorkspaces } from '@/lib/workspaces';
 import { loadSignedInSession, requireProfile } from '@/lib/profile-guard';
 import { isSignInPage } from '@/lib/sign-in-pages';
 import { loadSessionLayer, useSessionLayer } from '@/lib/session-layer';
@@ -134,7 +135,9 @@ const IntegrationsPage = lazyRouteComponent(routePage('integrations'), 'Integrat
 const IntegrationDetailPage = lazyRouteComponent(routePage('integrationDetail'), 'IntegrationDetailPage');
 const ModelsPage = lazyRouteComponent(routePage('models'), 'ModelsPage');
 const SettingsPage = lazyRouteComponent(routePage('settings'), 'SettingsPage');
+const PersonalSettingsShell = lazyRouteComponent(routePage('personalSettingsShell'), 'PersonalSettingsShell');
 const AccountSettingsPage = lazyRouteComponent(routePage('accountSettings'), 'AccountSettingsPage');
+const AssistantSettingsPage = lazyRouteComponent(routePage('assistantSettings'), 'AssistantSettingsPage');
 const AppearanceSettingsPage = lazyRouteComponent(routePage('appearanceSettings'), 'AppearanceSettingsPage');
 const SecretsSettingsPage = lazyRouteComponent(routePage('secretsSettings'), 'SecretsSettingsPage');
 const BrowserLoginsSettingsPage = lazyRouteComponent(routePage('browserLoginsSettings'), 'BrowserLoginsSettingsPage');
@@ -481,6 +484,45 @@ export const workspaceRecoveryRoute = createRoute({
   path: '/account/workspace-recovery',
   beforeLoad: async ({ location }) => ({ userId: (await requireProfile(location.href)).user.id }),
   component: WorkspaceRecoveryPage,
+});
+const personalRootRedirectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/p',
+  beforeLoad: () => {
+    throw redirect({ to: '/p/settings', replace: true });
+  },
+});
+export const personalSettingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/p/settings',
+  beforeLoad: async ({ location }) => {
+    const session = await requireProfile(location.href);
+    const workspaces = await listWorkspaces(AbortSignal.timeout(15_000)).catch(() => []);
+    return {
+      user: session.user,
+      sessionId: session.session.id,
+      workspaces,
+      activeWorkspace: lastWorkspace(session.user.id, workspaces),
+    };
+  },
+  component: PersonalSettingsShell,
+});
+const personalProfileRoute = createRoute({
+  getParentRoute: () => personalSettingsRoute,
+  path: '/',
+  component: AccountSettingsPage,
+});
+const personalProfileRedirectRoute = createRoute({
+  getParentRoute: () => personalSettingsRoute,
+  path: 'profile',
+  beforeLoad: () => {
+    throw redirect({ to: '/p/settings', replace: true });
+  },
+});
+const personalAppearanceRoute = createRoute({
+  getParentRoute: () => personalSettingsRoute,
+  path: 'appearance',
+  component: AppearanceSettingsPage,
 });
 export const workspaceSetupRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -993,15 +1035,26 @@ export const workspaceModelsRoute = createRoute({
       .parse(search),
   component: ModelsPage,
 });
+const workspaceAssistantRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: 'settings/assistant',
+  component: AssistantSettingsPage,
+});
 const workspaceAccountRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'settings/account',
-  component: AccountSettingsPage,
+  beforeLoad: ({ context, location }) => {
+    rememberWorkspace(context.user.id, context.workspace.id);
+    throw redirect({ href: `/p/settings${location.searchStr}`, replace: true });
+  },
 });
 const workspaceAppearanceRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'settings/appearance',
-  component: AppearanceSettingsPage,
+  beforeLoad: ({ context, location }) => {
+    rememberWorkspace(context.user.id, context.workspace.id);
+    throw redirect({ href: `/p/settings/appearance${location.searchStr}`, replace: true });
+  },
 });
 const workspaceSecretsRoute = createRoute({
   getParentRoute: () => workspaceRoute,
@@ -1179,6 +1232,8 @@ export const router = createRouter({
     onboardingRoute,
     onboardingChatRoute,
     workspaceRecoveryRoute,
+    personalRootRedirectRoute,
+    personalSettingsRoute.addChildren([personalProfileRoute, personalProfileRedirectRoute, personalAppearanceRoute]),
     workspaceSetupRoute,
     loginRoute,
     registerRoute,
@@ -1222,6 +1277,7 @@ export const router = createRouter({
       workspaceCalendarRoute,
       workspaceSettingsRoute,
       workspaceSoulRoute,
+      workspaceAssistantRoute,
       workspaceAccountRoute,
       workspaceAppearanceRoute,
       workspaceSecretsRoute,

@@ -98,12 +98,17 @@ export function forgetWorkspaceId(userId: string, slug: string) {
   writeWorkspaceIds(userId, ids);
 }
 
-export function workspaceDestination(userId: string, workspaces: Workspace[]) {
+export function lastWorkspace(userId: string, workspaces: Workspace[]): Workspace | null {
   let lastWorkspaceId: string | null = null;
   try {
     lastWorkspaceId = window.localStorage.getItem(storageKey(userId));
   } catch {}
-  const workspace = workspaces.find(item => item.id === lastWorkspaceId) ?? workspaces[0];
+  const workspace = workspaces.find(item => item.id === lastWorkspaceId) ?? workspaces[0] ?? null;
   if (lastWorkspaceId && !workspaces.some(item => item.id === lastWorkspaceId)) forgetWorkspace(userId);
+  return workspace;
+}
+
+export function workspaceDestination(userId: string, workspaces: Workspace[]) {
+  const workspace = lastWorkspace(userId, workspaces);
   return workspace ? `/${workspace.slug}` : '/create-workspace';
 }
