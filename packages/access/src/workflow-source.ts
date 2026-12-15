@@ -4,7 +4,7 @@ import {
   AccessDenied,
   canAccessTable,
   currentMember,
-  requireTaskInvocation,
+  requireWorkflowAgentRead,
   type AuthorizationTransaction,
   type HumanActor,
 } from './index.ts';
@@ -106,7 +106,7 @@ export async function requireWorkflowSource(
   const definition = z.object({ triggers: z.array(target), steps: z.array(target) }).parse(row.definition);
   for (const item of [...definition.triggers, ...definition.steps]) {
     if (item.tableId && !(await canAccessTable(tx, actor, item.tableId, 'table.row.read'))) throw new AccessDenied();
-    if (item.agentId) await requireTaskInvocation(tx, actor, item.agentId);
+    if (item.agentId) await requireWorkflowAgentRead(tx, actor, item.agentId);
     if (item.kind === 'gmail') {
       if (!item.integrationId) throw new AccessDenied();
       await requireGoogleIntegration(tx, actor, item.integrationId);

@@ -40,6 +40,16 @@ export async function requireAgentGrant(
     throw new AccessDenied();
 }
 
+export async function requireWorkflowAgentRead(tx: AuthorizationTransaction, actor: HumanActor, agentId: string) {
+  try {
+    await requireAgentGrant(tx, actor, agentId, 'read', { deleted: true });
+    return;
+  } catch (error) {
+    if (!(error instanceof AccessDenied)) throw error;
+  }
+  await requireAgentGrant(tx, actor, agentId, 'invoke', { deleted: true });
+}
+
 export async function requireAgentRunInvocation(
   tx: AuthorizationTransaction,
   actor: HumanActor,

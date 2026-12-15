@@ -2,7 +2,7 @@ import { z } from 'zod';
 import {
   AccessDenied,
   canAccessTable,
-  requireTaskInvocation,
+  requireWorkflowAgentRead,
   requireWorkflowDefinitionSources,
   type AuthorizationTransaction,
   type HumanActor,
@@ -526,7 +526,7 @@ export function createWorkflowQueries(deps: {
     for (const step of parsed.steps) {
       if (isTableStep(step) && !(await canAccessTable(tx, actor, step.tableId, 'table.row.read')))
         throw new AccessDenied();
-      if (step.kind === 'agent') await requireTaskInvocation(tx, actor, step.agentId);
+      if (step.kind === 'agent') await requireWorkflowAgentRead(tx, actor, step.agentId);
       if (step.kind === 'http' && step.credential)
         await providers.authorize(
           tx,

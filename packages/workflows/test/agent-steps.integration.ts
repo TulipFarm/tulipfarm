@@ -338,3 +338,53 @@ test(
     assert.deepEqual([failed.run.status, failed.run.error], ['failed', 'agent-task-unavailable']);
   },
 );
+
+test(
+  'reading an agent workflow definition allows agent read without invoke and tolerates deleted agents',
+  { timeout: 60000 },
+  async t => {
+    const { db, runtime, workspace, agentId } = await agentWorkspace(t);
+    const table = name => `"${workspace.names.schema}".${name}`;
+    const reader = { userId: randomUUID(), membershipId: randomUUID() };
+    await db.platform.query(`INSERT INTO ${table('tf_memberships')} (id,user_id,role) VALUES ($1,$2,'member')`, [
+      reader.membershipId,
+      reader.userId,
+    ]);
+    const service = createWorkflows(runtime, {
+      agentTasks: { start: async () => ({ id: randomUUID() }), result: async () => ({ status: 'pending' }) },
+    });
+    const id = randomUUID(),
+      revision = randomUUID();
+    await service.save(workspace.id, workspace.userId, id, {
+      revision,
+      expectedRevision: null,
+      definition: {
+        version: 1,
+        name: 'Agent triage',
+        triggers: [],
+        steps: [
+          {
+            id: 'triage',
+            kind: 'agent',
+            agentId,
+            prompt: { kind: 'literal', value: 'Triage incoming requests.' },
+            limits: agentLimits,
+          },
+        ],
+      },
+    });
+    await db.platform.query(
+      `INSERT INTO ${table('tf_workflow_grants')} (workflow_id,membership_id,permission) VALUES ($1,$2,'read')`,
+      [id, reader.membershipId],
+    );
+    await assert.rejects(service.definition(workspace.id, reader.userId, id), AccessDenied);
+    await db.platform.query(
+      `INSERT INTO ${table('tf_agent_person_grants')} (agent_id,membership_id,permission) VALUES ($1,$2,'read')`,
+      [agentId, reader.membershipId],
+    );
+    assert.equal((await service.definition(workspace.id, reader.userId, id)).definition.name, 'Agent triage');
+    await db.platform.query(`UPDATE ${table('tf_agents')} SET deleted_at=clock_timestamp() WHERE id=$1`, [agentId]);
+    assert.equal((await service.definition(workspace.id, reader.userId, id)).definition.name, 'Agent triage');
+    assert.equal((await service.definition(workspace.id, workspace.userId, id)).definition.name, 'Agent triage');
+  },
+);

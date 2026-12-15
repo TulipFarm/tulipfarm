@@ -11,6 +11,7 @@ import {
   type KeepClient,
   type KeepKnowledgeEpisode,
 } from '@tulipfarm/memory-keep';
+import { log } from '@tulipfarm/observability';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { z } from 'zod';
 import { knowledgeTenantRuntime, type KnowledgeRuntime, type KnowledgeTransaction } from '../storage-ports.ts';
@@ -18,7 +19,7 @@ import { knowledgeTenantRuntime, type KnowledgeRuntime, type KnowledgeTransactio
 export const keepKnowledgeVersion = 93;
 export const keepKnowledgeResumeVersion = 116;
 const deliveryTimeoutMs = 30000;
-const searchTimeoutMs = 5000;
+const searchTimeoutMs = 15000;
 const searchLimit = 30;
 const searchBudgetTokens = 8000;
 const batchBytes = 128 * 1024;
@@ -72,7 +73,14 @@ export function createKnowledgeKeepIndex({
       );
       const hits: KnowledgeIndexHit[] = [];
       for (const result of results) {
-        if (result.status !== 'ok') throw new KnowledgeSearchUnavailable(failure(result));
+        if (result.status !== 'ok') {
+          const reason = failure(result);
+          log('warn', 'dependency', 'call_failed', {
+            operation: 'keep.knowledge.search',
+            reason,
+          });
+          throw new KnowledgeSearchUnavailable(reason);
+        }
         for (const hit of result.value.hits) {
           const metadata = hit.citation?.sourceMetadata ?? {};
           const documentId = hit.sourceId ?? hit.citation?.sourceId;
