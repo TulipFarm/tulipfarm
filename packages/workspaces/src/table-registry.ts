@@ -67,11 +67,51 @@ const columns = (table: string, names: readonly string[]) => names.map(name => `
 const hostingColumns = (privilege: 'select' | 'insert' | 'update') =>
   appHostingAccess.flatMap(access => columns(access.table, access[privilege] ?? []));
 
+function registryColumns(capability: z.infer<typeof registrySchema>['capability']) {
+  const authoring = capability === 'authoring';
+  const credential = authoring ? 'runtime_credential' : `${capability}_credential`;
+  return {
+    select: [
+      ...columns('workspace_storage', ['workspace_id', 'generation', 'stage', credential]),
+      ...(authoring ? [...columns('workspaces', authoringWorkspaceColumns), ...hostingColumns('select')] : []),
+    ],
+    insert: authoring ? hostingColumns('insert') : [],
+    update: authoring ? hostingColumns('update') : [],
+  };
+}
+
+async function reconcileRegistryRelations(
+  client: SqlClient,
+  role: string,
+  allowed: ReturnType<typeof registryColumns>,
+) {
+  const drift = await client.query(
+    `SELECT 1 FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) acl
+      WHERE c.relnamespace='app'::regnamespace AND c.relkind IN ('r','p','v','m','f','S')
+        AND acl.grantee=$1::regrole
+    UNION ALL SELECT 1 FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid
+      CROSS JOIN LATERAL aclexplode(a.attacl) acl
+      WHERE c.relnamespace='app'::regnamespace AND c.relkind IN ('r','p','v','m','f')
+        AND a.attnum>0 AND NOT a.attisdropped AND acl.grantee=$1::regrole
+        AND (acl.is_grantable OR position('.' in c.relname)>0 OR position('.' in a.attname)>0 OR NOT CASE acl.privilege_type
+          WHEN 'SELECT' THEN c.relname || '.' || a.attname = ANY($2::text[])
+          WHEN 'INSERT' THEN c.relname || '.' || a.attname = ANY($3::text[])
+          WHEN 'UPDATE' THEN c.relname || '.' || a.attname = ANY($4::text[])
+          ELSE false END)
+    LIMIT 1`,
+    [role, allowed.select, allowed.insert, allowed.update],
+  );
+  if (!drift.rowCount) return;
+  const name = escapeIdentifier(role);
+  await client.query(`REVOKE ALL ON ALL TABLES IN SCHEMA app FROM ${name}`);
+  await client.query(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA app FROM ${name}`);
+}
+
 async function verifyRegistryPrivileges(
   client: SqlClient,
   role: string,
   capability: z.infer<typeof registrySchema>['capability'],
-  credential: string,
+  allowed: ReturnType<typeof registryColumns>,
 ) {
   const violations = await client.query(
     `
@@ -84,7 +124,7 @@ async function verifyRegistryPrivileges(
     SELECT 'column' FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
       JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
-      AND c.relkind IN ('r', 'p', 'v', 'm', 'f') AND a.attnum > 0 AND NOT a.attisdropped
+      AND c.relkind IN ('r', 'p', 'v', 'm', 'f') AND a.attnum > 0 AND NOT a.attisdropped AND a.attacl IS NOT NULL
       AND (has_column_privilege($1, c.oid, a.attnum,
           'REFERENCES,SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION,UPDATE WITH GRANT OPTION')
         OR (has_column_privilege($1, c.oid, a.attnum, 'SELECT') AND NOT (n.nspname = 'app' AND c.relname || '.' || a.attname = ANY($2::text[])))
@@ -111,18 +151,7 @@ async function verifyRegistryPrivileges(
     UNION ALL
     SELECT 'database' WHERE has_database_privilege($1, current_database(), 'CREATE,TEMPORARY')
     LIMIT 1`,
-    [
-      role,
-      [
-        ...columns('workspace_storage', ['workspace_id', 'generation', 'stage', credential]),
-        ...(capability === 'authoring'
-          ? [...columns('workspaces', authoringWorkspaceColumns), ...hostingColumns('select')]
-          : []),
-      ],
-      capability === 'authoring' ? hostingColumns('insert') : [],
-      capability,
-      capability === 'authoring' ? hostingColumns('update') : [],
-    ],
+    [role, allowed.select, allowed.insert, capability, allowed.update],
   );
   if (violations.rowCount) throw new Error('Registry login has ambient privileges outside its capability boundary');
 }
@@ -212,21 +241,10 @@ export async function provisionTableRegistry(client: SqlClient, input: z.input<t
     await transaction.query(`GRANT CONNECT ON DATABASE ${escapeIdentifier(database)} TO ${name}`);
     await transaction.query(`REVOKE ALL ON SCHEMA app FROM ${name}; GRANT USAGE ON SCHEMA app TO ${name}`);
     await repairRegistryDefaults(transaction, role);
-    await transaction.query(`REVOKE ALL ON ALL TABLES IN SCHEMA app FROM ${name}`);
-    await transaction.query(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA app FROM ${name}`);
+    const allowed = registryColumns(capability);
+    await reconcileRegistryRelations(transaction, role, allowed);
     await transaction.query(`REVOKE ALL ON ALL ROUTINES IN SCHEMA app FROM ${name}`);
-    const columns = z.array(z.object({ relation: z.string(), column: z.string() })).parse(
-      (
-        await transaction.query(`SELECT c.relname AS relation, a.attname AS column
-      FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname = 'app' AND c.relkind IN ('r', 'p', 'v', 'm', 'f') AND a.attnum > 0 AND NOT a.attisdropped`)
-      ).rows,
-    );
-    for (const column of columns)
-      await transaction.query(
-        `REVOKE ALL (${escapeIdentifier(column.column)}) ON app.${escapeIdentifier(column.relation)} FROM ${name}`,
-      );
-    const credential = await grantTableRegistryAccess(transaction, role, capability);
-    await verifyRegistryPrivileges(transaction, role, capability, credential);
+    await grantTableRegistryAccess(transaction, role, capability);
+    await verifyRegistryPrivileges(transaction, role, capability, allowed);
   });
 }

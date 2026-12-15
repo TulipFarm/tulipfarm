@@ -86,6 +86,45 @@ export async function inspectProvisionerWorkspaces(client: SqlClient, provisione
   return scopes;
 }
 
+async function inspectWorkspaceOwners(client: SqlClient, owners: string[], schemas: string[], extension: number[]) {
+  if (!owners.length) return;
+  const violations = await client.query(
+    `WITH owners AS MATERIALIZED (
+      SELECT o.role::regrole AS id, o.schema FROM unnest($1::text[], $2::text[]) o(role, schema)
+    ), relations AS MATERIALIZED (
+      SELECT c.oid, c.relowner, c.relkind, c.relacl, n.nspname
+      FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%'
+    ), grants AS (
+      SELECT nspname, relowner AS grantee FROM relations
+      UNION ALL SELECT c.nspname, a.grantee FROM relations c
+        CROSS JOIN LATERAL aclexplode(c.relacl) a WHERE c.relkind IN ('r','p','v','m','f','S')
+      UNION ALL SELECT c.nspname, acl.grantee FROM relations c JOIN pg_attribute a ON a.attrelid=c.oid
+        CROSS JOIN LATERAL aclexplode(a.attacl) acl WHERE c.relkind IN ('r','p','v','m','f')
+        AND a.attnum>0 AND NOT a.attisdropped AND a.attacl IS NOT NULL
+    )
+    SELECT 'membership' FROM owners o JOIN pg_roles r ON r.oid=o.id
+      WHERE r.rolsuper OR EXISTS (SELECT 1 FROM pg_auth_members WHERE member=o.id)
+    UNION ALL SELECT 'relation' FROM grants g JOIN owners o ON o.id=g.grantee WHERE g.nspname<>o.schema
+    UNION ALL SELECT 'public' FROM grants g WHERE g.grantee=0 AND EXISTS (
+      SELECT 1 FROM owners o WHERE g.nspname<>o.schema)
+    UNION ALL SELECT 'routine' FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+      JOIN owners o ON n.nspname<>o.schema
+      WHERE n.nspname NOT IN ('pg_catalog','information_schema')
+        AND (p.proowner=o.id OR (has_schema_privilege(o.id,n.oid,'USAGE') AND has_function_privilege(o.id,p.oid,'EXECUTE')))
+        AND NOT (p.oid=ANY($3::oid[]) AND NOT has_function_privilege(o.id,p.oid,'EXECUTE WITH GRANT OPTION'))
+    UNION ALL SELECT 'schema' FROM pg_namespace n JOIN owners o ON n.nspname<>o.schema
+      WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND (n.nspowner=o.id OR
+        has_schema_privilege(o.id,n.oid,'CREATE,USAGE WITH GRANT OPTION,CREATE WITH GRANT OPTION'))
+    UNION ALL SELECT 'database' FROM pg_database d CROSS JOIN owners o
+      WHERE d.datdba=o.id OR has_database_privilege(o.id,d.oid,'CREATE,CREATE WITH GRANT OPTION,TEMPORARY WITH GRANT OPTION')
+        OR (d.datname=current_database() AND has_database_privilege(o.id,d.oid,'TEMPORARY'))
+    LIMIT 1`,
+    [owners, schemas, extension],
+  );
+  if (violations.rowCount) throw new StorageReleaseError('Provisioner has unexpected object privileges or ownership.');
+}
+
 export async function inspectProvisionerAccess(
   client: SqlClient,
   scopes: Awaited<ReturnType<typeof inspectProvisionerWorkspaces>>,
@@ -109,18 +148,18 @@ export async function inspectProvisionerAccess(
       )
     ).rows,
   );
+  const creatorRoles = new Set(memberships.filter(row => row.creator).map(row => row.role));
+  const ownerRoles = new Set(memberships.filter(row => row.owner).map(row => row.role));
   if (
     memberships.length !== roles.length + owners.length ||
-    roles.some(role => memberships.filter(row => row.role === role && row.creator).length !== 1) ||
-    owners.some(role => memberships.filter(row => row.role === role && row.owner).length !== 1)
+    roles.some(role => !creatorRoles.has(role)) ||
+    owners.some(role => !ownerRoles.has(role))
   ) {
     throw new StorageReleaseError('Storage release login has missing or unexpected role membership or options.');
   }
-  for (const principal of [provisioner, ...owners]) {
-    const ownScope = scopes.find(scope => scope.customOwner === principal);
-    const allowedSchemas = ownScope ? [ownScope.schema] : schemas;
-    const violations = await client.query(
-      `WITH relations AS (
+  await inspectWorkspaceOwners(client, owners, schemas, pgvectorExtension);
+  const violations = await client.query(
+    `WITH relations AS (
       SELECT c.*, n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
       WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%'
         AND NOT (n.nspname=ANY($2::text[]))
@@ -173,11 +212,9 @@ export async function inspectProvisionerAccess(
       AND NOT ($3 AND d.datname=current_database() AND d.datdba<>$1::regrole AND NOT has_database_privilege($1,d.oid,'TEMPORARY'))
     UNION ALL SELECT 'database delegation' FROM pg_database d WHERE has_database_privilege($1,d.oid,'CREATE WITH GRANT OPTION,TEMPORARY WITH GRANT OPTION')
     LIMIT 1`,
-      [principal, allowedSchemas, principal === provisioner, pgvectorFunctions, pgvectorExtension],
-    );
-    if (violations.rowCount)
-      throw new StorageReleaseError('Provisioner has unexpected object privileges or ownership.');
-  }
+    [provisioner, schemas, true, pgvectorFunctions, pgvectorExtension],
+  );
+  if (violations.rowCount) throw new StorageReleaseError('Provisioner has unexpected object privileges or ownership.');
   const defaults = await client.query(
     `SELECT 1 FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid=d.defaclnamespace
     CROSS JOIN LATERAL aclexplode(d.defaclacl) a

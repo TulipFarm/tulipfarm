@@ -16,6 +16,7 @@ import {
 import { releaseLogins, runStorageRelease } from '../src/storage-release.ts';
 import { encryptCredential } from '../../../packages/workspaces/src/credentials.ts';
 import { inspectProvisionerAccess, inspectProvisionerWorkspaces } from '../src/storage-release-access.ts';
+import { configureReleaseLogins, releaseLoginPasswords } from '../src/setup.ts';
 
 const exec = promisify(execFile);
 
@@ -58,6 +59,7 @@ test(
         return client;
       }
       const admin = await open(url);
+      await admin.query('CREATE ROLE tulipfarm NOLOGIN');
       await admin.query('CREATE ROLE separate_database_owner NOLOGIN');
       await admin.query('CREATE DATABASE release_test OWNER separate_database_owner');
       await provisionTestPgvector(admin, 'release_test');
@@ -207,6 +209,44 @@ test(
       await t.test('ordinary provisioning memberships permit inspection and reconciliation', async () => {
         await inspectStorageReleaseLogins(client);
         await configureStorageReleaseLogin(client, releaseLogins[0], password);
+      });
+      await t.test('registry replay repairs drift, rotates passwords and reports only capability timings', async () => {
+        const login = releaseLogins[2];
+        const keys = releaseLoginPasswords();
+        const timings = [];
+        await client.query(`REVOKE SELECT (confirmation_credential) ON app.workspace_storage FROM ${login.role};
+          GRANT SELECT (runtime_credential) ON app.workspace_storage TO ${login.role};
+          GRANT SELECT (generation) ON app.workspace_storage TO ${login.role} WITH GRANT OPTION`);
+        await configureReleaseLogins(client, 'release_test', keys, timing => timings.push(timing));
+        assert.deepEqual(
+          timings.map(timing => timing.capability),
+          releaseLogins.map(item => item.capability),
+        );
+        for (const timing of timings) {
+          assert.ok(Number.isInteger(timing.elapsedMs) && timing.elapsedMs >= 0);
+          assert.deepEqual(timing, { capability: timing.capability, elapsedMs: timing.elapsedMs, succeeded: true });
+        }
+        const target = new URL(url);
+        target.username = login.role;
+        target.password = password;
+        await assert.rejects(open(target.href), { code: '28P01' });
+        target.password = keys[login.role];
+        const scoped = await open(target.href);
+        await scoped.query('SELECT confirmation_credential FROM app.workspace_storage');
+        await assert.rejects(scoped.query('SELECT runtime_credential FROM app.workspace_storage'), { code: '42501' });
+        assert.equal(
+          (
+            await scoped.query(
+              `SELECT has_column_privilege('app.workspace_storage','generation','SELECT WITH GRANT OPTION') AS allowed`,
+            )
+          ).rows[0].allowed,
+          false,
+        );
+        await configureReleaseLogins(
+          client,
+          'release_test',
+          Object.fromEntries(releaseLogins.map(item => [item.role, password])),
+        );
       });
       await assert.rejects(checkStorageReleasePrerequisites(client, migrations), /registry\/schema/);
       await t.test(
@@ -480,6 +520,33 @@ test(
             });
         },
       );
+      await t.test('owner audit rejects cross-workspace and PUBLIC privileges even without schema usage', async () => {
+        const other = await provisionWorkspace({
+          connectionString: provisioningUrl.href,
+          workspaceId: randomUUID(),
+          migrations: common,
+          passwords: { runtime: password, migration: password, confirmation: password },
+          initialAdmin: { userId, membershipId: randomUUID() },
+        });
+        await inspectStorageReleaseLogins(client);
+        const table = `${names.schema}.tf_provisioning`;
+        await client.query(`CREATE SEQUENCE ${names.schema}.audit_probe`);
+        for (const grant of [
+          `SELECT ON ${table} TO ${other.customOwner}`,
+          `SELECT (workspace_id) ON ${table} TO ${other.customOwner} WITH GRANT OPTION`,
+          `SELECT (workspace_id) ON ${table} TO PUBLIC`,
+          `USAGE ON SEQUENCE ${names.schema}.audit_probe TO ${other.customOwner}`,
+        ]) {
+          await client.query('BEGIN');
+          try {
+            await client.query(`GRANT ${grant}`);
+            await assert.rejects(inspectStorageReleaseLogins(client), /unexpected object/);
+          } finally {
+            await client.query('ROLLBACK');
+          }
+        }
+        await inspectStorageReleaseLogins(client);
+      });
     } finally {
       await Promise.all(clients.map(client => client.end()));
       await exec('docker', ['rm', '--force', container]).catch(() => undefined);
