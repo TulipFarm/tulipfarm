@@ -103,7 +103,6 @@ import { SidebarCoach } from '@/features/coach/sidebar-coach';
 import { WorkspaceQueryProvider } from '@/lib/query';
 import { setAnalyticsWorkspace } from '@/lib/analytics';
 import { setFlagWorkspace, useFlag } from '@/lib/feature-flags';
-import { useWorkspaceSettings } from '@/features/settings/queries';
 import { useSecretsCapabilities } from '@/features/secrets/queries';
 import type { RecentSection } from '@/features/navigation/recent-queries';
 import { ReauthorizationBanner } from '@/features/integrations/reauthorization-banner';
@@ -838,14 +837,16 @@ function useSettingsMode() {
 }
 
 function SettingsNavigation({ backHref }: { backHref: string }) {
-  const { workspace } = workspaceRoute.useRouteContext();
+  const { workspace, membership: admittedMembership } = workspaceRoute.useRouteContext();
   const navigate = useNavigate();
-  const workspaceSettings = useWorkspaceSettings(workspace.id);
-  const soulVisible =
-    workspaceSettings.state.kind === 'ready' &&
-    !workspaceSettings.state.error &&
-    workspaceSettings.state.data.settings.canManage &&
-    workspaceSettings.state.data.membership.role === 'admin';
+  const ownMembership = useOwnMembership(workspace.id);
+  const role =
+    ownMembership.state.kind === 'ready'
+      ? ownMembership.state.data.role
+      : ownMembership.state.kind === 'unavailable'
+        ? null
+        : (admittedMembership?.role ?? null);
+  const soulVisible = role === 'admin';
   const capabilities = useSecretsCapabilities(workspace.id);
   const secretsVisible = capabilities.state.kind === 'ready' && capabilities.state.data.enabled;
   const externalAccessVisible = useFlag('external-access');
@@ -1209,6 +1210,7 @@ function WorkspaceSearchMount({
 
 function WorkspaceShellContent() {
   const { user, workspace, workspaceStale, membershipId } = workspaceRoute.useRouteContext();
+  useSecretsCapabilities(workspace.id, Boolean(membershipId && workspace.status === 'ready'));
   const locationHref = useLocation({ select: location => location.href });
   const settingsMode = useSettingsMode();
   const [lastWorkspaceHref, setLastWorkspaceHref] = useState(`/${workspace.slug}`);

@@ -24,6 +24,7 @@ export function shellRead(method, path, workspace) {
   if (/^\/v1\/workspaces\/[^/]+\/integrations$/.test(path)) return { json: { integrations: [] } };
   if (path.endsWith('/atlassian/accounts')) return { json: { accounts: [], providers: [] } };
   if (path.endsWith('/workspace-mcp/capabilities')) return { status: 404, json: { error: 'not-found' } };
+  if (path.endsWith('/secrets/capabilities')) return { json: { enabled: false } };
   if (/^\/v1\/workspaces\/[^/]+\/workspace-members$/.test(path)) return { status: 404, json: { error: 'not-found' } };
   if (/^\/v1\/workspaces\/[^/]+\/workspace-members\/identities\/search$/.test(path)) return { json: { matches: [] } };
   if (/^\/v1\/workspaces\/[^/]+\/workspace-members\/[^/]+\/identities$/.test(path))
