@@ -1,5 +1,19 @@
 import type { ComponentType, ReactNode } from 'react';
-import { CpuIcon, KeyIcon, RepeatIcon, UserIcon, UsersIcon, WalletIcon } from '@tulipfarm/icons';
+import {
+  AppsIcon,
+  BoxIcon,
+  CpuIcon,
+  DatabaseIcon,
+  FolderIcon,
+  GlobeIcon,
+  KeyIcon,
+  RepeatIcon,
+  TerminalIcon,
+  UserIcon,
+  UsersIcon,
+  WalletIcon,
+  ZapIcon,
+} from '@tulipfarm/icons';
 import type { ModelFallbackReason } from '@tulipfarm/config/model-fallback';
 import type { UsageDimension, UsageReport } from '@tulipfarm/workspace-storage/model-usage-contracts';
 import { AgentMark } from '@/components/agent-mark';
@@ -64,14 +78,29 @@ const activities: Record<string, string> = {
   compute: 'Compute',
   other: 'Other',
 };
-const resourceModels: Record<string, string> = {
-  'storage-database': 'Database storage',
-  'storage-objects': 'File storage',
-  'storage-apps': 'Published app storage',
-  'compute-sandbox': 'Sandboxes',
-  'compute-runs': 'Agent and workflow runs',
-  'compute-browser': 'Browser sessions',
+const resourceEntries: Record<
+  string,
+  { name: string; icon: ComponentType<{ size?: number; 'aria-hidden'?: boolean }> }
+> = {
+  'storage-database': { name: 'Database storage', icon: DatabaseIcon },
+  'storage-objects': { name: 'File storage', icon: FolderIcon },
+  'storage-apps': { name: 'Published app storage', icon: AppsIcon },
+  'compute-sandbox': { name: 'Sandboxes', icon: TerminalIcon },
+  'compute-runs': { name: 'Agent and workflow runs', icon: ZapIcon },
+  'compute-browser': { name: 'Browser sessions', icon: GlobeIcon },
+  'app-build': { name: 'App builds', icon: BoxIcon },
+  'app-hosting': { name: 'App hosting', icon: AppsIcon },
 };
+const resourceModels: Record<string, string> = Object.fromEntries(
+  Object.entries(resourceEntries).map(([id, entry]) => [id, entry.name]),
+);
+export function resourceInfo(id: string) {
+  const entry = resourceEntries[id];
+  return {
+    name: entry?.name ?? id,
+    icon: glyph(entry?.icon ?? CpuIcon),
+  };
+}
 const activityName = (value: string) =>
   activities[value] ?? (value.startsWith('knowledge-') ? `Knowledge (${value.slice(10).replaceAll('-', ' ')})` : value);
 

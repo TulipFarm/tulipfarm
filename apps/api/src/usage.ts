@@ -242,6 +242,7 @@ export function registerUsage(
           rows: read.report.rows,
           series: read.report.series,
           options: read.report.options,
+          resources: read.report.resources,
           labels: {
             models: modelNames(models.map(option => option.value)),
             agents: read.agents,

@@ -68,6 +68,19 @@ export const usageConnectionSchema = z.object({
 });
 export type UsageConnection = z.infer<typeof usageConnectionSchema>;
 
+export const usageResourceCategorySchema = z.enum(['compute', 'storage']);
+export type UsageResourceCategory = z.infer<typeof usageResourceCategorySchema>;
+
+export const usageResourceSchema = z.object({
+  category: usageResourceCategorySchema,
+  activity: z.string(),
+  id: z.string(),
+  events: z.number().nonnegative(),
+  credits: z.number().nonnegative(),
+  billedUsd: z.number().nonnegative(),
+});
+export type UsageResource = z.infer<typeof usageResourceSchema>;
+
 export const usageReportSchema = z.object({
   viewer: z.object({ membershipId: z.string(), admin: z.boolean() }),
   balance: z.object({
@@ -78,6 +91,7 @@ export const usageReportSchema = z.object({
   rows: z.array(usageMeasuresSchema.extend({ keys: z.array(z.string()) })),
   series: z.array(usageMeasuresSchema.extend({ date: z.string(), key: z.string() })),
   options: z.partialRecord(usageFilterDimensionSchema, z.array(usageMeasuresSchema.extend({ value: z.string() }))),
+  resources: z.array(usageResourceSchema).default([]),
   labels: z.object({
     models: z.record(z.string(), z.object({ name: z.string(), vendor: z.string().nullable() })),
     agents: z.record(z.string(), z.string()),

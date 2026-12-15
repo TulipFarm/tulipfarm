@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { chargeCredits } from '../../src/credits.ts';
 import { modelUsageReport, recordModelUsage, usageConnections } from '../../src/model-usage.ts';
 import { qualified } from '../../src/provisioning.ts';
 import { connect, fixture } from './fixture.ts';
@@ -212,6 +213,97 @@ test(
         (await db.platform.query('SELECT to_regclass($1) AS present', [at('tf_model_usage')])).rows[0].present,
         null,
       );
+    } finally {
+      await db.close();
+    }
+  },
+);
+
+test(
+  'compute and storage charges stay out of model rows and report estimated list-price costs',
+  { timeout: 120000 },
+  async () => {
+    const db = await fixture();
+    try {
+      const workspace = await db.create();
+      const at = name => qualified(workspace.names.schema, name);
+      await asRuntime(db, workspace, db.baseline.length, async tx => {
+        await recordModelUsage(tx, [
+          call({ membershipId: workspace.membershipId, modelId: 'claude-opus-4-6', paidBy: 'key' }),
+        ]);
+        await chargeCredits(tx, {
+          id: 'compute:runs:1',
+          flowId: 'flow:1',
+          activity: 'compute',
+          modelId: 'compute-runs',
+          units: 150n * pico,
+        });
+        await chargeCredits(tx, {
+          id: 'storage:database:2026-12-15',
+          flowId: 'storage:database',
+          activity: 'storage',
+          modelId: 'storage-database',
+          units: 50n * pico,
+        });
+        await tx.client.query(
+          `INSERT INTO ${at('tf_credit_usage')} (id,flow_id,model_id,activity,reserved,charged,provider_pico_usd,pricing_revision)
+           VALUES ('compute:sandbox:legacy','flow:legacy','compute-sandbox','compute',$1,$1,NULL,'units')`,
+          [(100n * pico).toString()],
+        );
+
+        const stored = await tx.client.query(
+          `SELECT id, provider_pico_usd::text FROM ${at('tf_credit_usage')} WHERE id IN ('compute:runs:1','storage:database:2026-12-15') ORDER BY id`,
+        );
+        assert.deepEqual(
+          stored.rows.map(row => [row.id, row.provider_pico_usd]),
+          [
+            ['compute:runs:1', ((150n * pico) / 100n).toString()],
+            ['storage:database:2026-12-15', ((50n * pico) / 100n).toString()],
+          ],
+        );
+
+        const report = await modelUsageReport(
+          tx,
+          { ...range, group: ['model'], filters: {}, timeZone: 'UTC' },
+          { membershipId: workspace.membershipId, admin: true },
+        );
+        assert.deepEqual(
+          report.rows.map(row => row.keys[0]),
+          ['claude-opus-4-6'],
+          'resource charges are excluded from model rows',
+        );
+        assert.deepEqual(
+          report.options.model.map(option => option.value),
+          ['claude-opus-4-6'],
+          'resource charges are excluded from model filter options',
+        );
+        assert.deepEqual(report.resources, [
+          {
+            category: 'compute',
+            activity: 'compute',
+            id: 'compute-runs',
+            events: 1,
+            credits: 150,
+            billedUsd: 1.5,
+          },
+          {
+            category: 'compute',
+            activity: 'compute',
+            id: 'compute-sandbox',
+            events: 1,
+            credits: 100,
+            billedUsd: 1,
+          },
+          {
+            category: 'storage',
+            activity: 'storage',
+            id: 'storage-database',
+            events: 1,
+            credits: 50,
+            billedUsd: 0.5,
+          },
+        ]);
+      });
     } finally {
       await db.close();
     }

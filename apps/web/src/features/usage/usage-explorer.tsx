@@ -58,6 +58,7 @@ import { useMemberDirectory } from '@/features/secrets/queries';
 import { usageSearchSchema, type UsageSearch } from './search.ts';
 import { useUsageReport } from './queries.ts';
 import { usageDimensions, type Member, type UsageDimensions } from './usage-dimensions.tsx';
+import { ResourceSection } from './usage-resource-section.tsx';
 import {
   UsageBreakdownChart,
   type BreakdownLegendItem,
@@ -165,6 +166,14 @@ function Explorer({
   );
   const [controlsOpen, setControlsOpen] = useState(false);
   const filterCount = Object.values(state.filters).filter(values => values?.length).length;
+  const computeResources = useMemo(
+    () => report.resources.filter(resource => resource.category === 'compute'),
+    [report.resources],
+  );
+  const storageResources = useMemo(
+    () => report.resources.filter(resource => resource.category === 'storage'),
+    [report.resources],
+  );
 
   return (
     <div className="space-y-6" aria-busy={updating}>
@@ -242,7 +251,13 @@ function Explorer({
         <StatePanel
           kind="empty"
           icon={ChartBarIcon}
-          title={filterCount ? 'No usage matches these filters' : 'No usage in this range'}
+          title={
+            filterCount
+              ? 'No usage matches these filters'
+              : report.resources.length
+                ? 'No model usage in this range'
+                : 'No usage in this range'
+          }
           description={
             filterCount
               ? 'Remove a filter or choose a longer time range.'
@@ -257,6 +272,28 @@ function Explorer({
         </StatePanel>
       )}
 
+      {computeResources.length > 0 && (
+        <ResourceSection
+          id="usage-compute"
+          title="Compute"
+          description="Sandboxes, browser sessions, and agent or workflow runs billed to TulipFarm credits."
+          eventsLabel="Charges"
+          eventsHint="Number of billed runs, sandbox windows, or browser sessions in this range."
+          resources={computeResources}
+        />
+      )}
+
+      {storageResources.length > 0 && (
+        <ResourceSection
+          id="usage-storage"
+          title="Storage"
+          description="Database, file, and published app storage billed daily to TulipFarm credits."
+          eventsLabel="Days billed"
+          eventsHint="Number of UTC days this storage source was metered in this range."
+          resources={storageResources}
+        />
+      )}
+
       <div className="max-w-prose space-y-2 text-sm text-muted-foreground">
         {report.truncated && (
           <p>
@@ -265,9 +302,9 @@ function Explorer({
           </p>
         )}
         <p>
-          Est. cost uses each model’s list price. Plan value is what requests on members’ own ChatGPT, Claude, and
-          GitHub Copilot plans would cost at list price. Those plans pay the provider; any TulipFarm fee for those
-          requests shows as credits.
+          Est. cost uses each model’s or resource’s list price. Plan value is what requests on members’ own ChatGPT,
+          Claude, and GitHub Copilot plans would cost at list price. Those plans pay the provider; any TulipFarm fee for
+          those requests shows as credits.
         </p>
         <p>
           {report.detailSince
@@ -292,6 +329,7 @@ function SourceSummary({ context }: { context: Context }) {
   const total = (paidBy: string) =>
     addMeasures(emptyMeasures(), report.options.paidBy?.find(option => option.value === paidBy) ?? emptyMeasures());
   const credits = total('credits');
+  const resourceCredits = report.resources.reduce((sum, resource) => sum + resource.credits, 0);
   const plans = total('plan');
   const keys = total('key');
   const connections = Object.values(report.labels.connections).filter(
@@ -313,7 +351,7 @@ function SourceSummary({ context }: { context: Context }) {
         icon={<WalletIcon size="sm" aria-hidden />}
         title="TulipFarm credits"
         value={balance.available === null ? 'Unlimited' : formatNumber(balance.available)}
-        caption={`${balanceCaption(balance)}${measureInfo.credits.format(credits.credits).replace('—', '0')} used in ${days} days`}
+        caption={`${balanceCaption(balance)}${measureInfo.credits.format(credits.credits + resourceCredits).replace('—', '0')} used in ${days} days`}
         onOpen={() => open('credits')}
         openLabel="See credit usage"
       />
