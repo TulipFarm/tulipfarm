@@ -59,6 +59,12 @@ test('code sessions persist settings, stream terminal chunks, enforce visibility
   assert.equal(initialSettings.branchPrefix, 'tulipfarm');
 
   const updatedSettings = await updateMemberCodeSettings(runtime, workspace.id, owner, {
+    ...initialSettings,
+    defaultAgent: 'copilot',
+    defaultGithubAccount: 'octocat',
+    defaultBaseBranch: 'develop',
+    defaultBudgetMinutes: 30,
+    agentModels: { copilot: 'example-model' },
     branchPrefix: 'dev-code',
     openPullRequests: true,
     openAsDraft: true,
@@ -66,6 +72,8 @@ test('code sessions persist settings, stream terminal chunks, enforce visibility
   });
   assert.equal(updatedSettings.branchPrefix, 'dev-code');
   assert.equal(updatedSettings.openAsDraft, true);
+  assert.deepEqual(await getMemberCodeSettings(runtime, workspace.id, owner), updatedSettings);
+  assert.deepEqual(await getMemberCodeSettings(runtime, workspace.id, peer), initialSettings);
 
   const [{ id: tableId }] = (
     await db.platform.query(`SELECT core_definition->>'id' AS id FROM ${schema}.tf_system_tables WHERE kind = 'tasks'`)
@@ -78,10 +86,13 @@ test('code sessions persist settings, stream terminal chunks, enforce visibility
     start: {
       agent: 'copilot',
       repository: 'TulipFarm/tulipfarm',
-      baseBranch: 'main',
     },
   });
   assert.equal(created.stage, 'brainstorm');
+  assert.equal(created.baseBranch, 'develop');
+  assert.equal(created.githubAccount, 'octocat');
+  assert.equal(created.budgetMs, 1_800_000);
+  assert.deepEqual(created.reviewers, []);
   assert.equal(created.rowId, rowId);
   assert.ok(created.sessionBranch.startsWith('dev-code/'));
 
@@ -137,8 +148,17 @@ test('code sessions persist settings, stream terminal chunks, enforce visibility
 
   const privateSession = await createCodeSession(runtime, workspace.id, owner, {
     request: 'Secret private prompt',
-    start: { agent: 'copilot', repository: 'TulipFarm/tulipfarm', baseBranch: 'main' },
+    start: {
+      agent: 'copilot',
+      repository: 'TulipFarm/tulipfarm',
+      baseBranch: 'HEAD',
+      budgetMinutes: 60,
+      githubAccount: 'other',
+    },
   });
+  assert.equal(privateSession.baseBranch, 'HEAD');
+  assert.equal(privateSession.githubAccount, 'other');
+  assert.equal(privateSession.budgetMs, 3_600_000);
   const peerWorkspaceList = await listCodeSessions(runtime, workspace.id, peer, { scope: 'workspace' });
   assert.equal(peerWorkspaceList.length, 1);
   assert.equal(peerWorkspaceList[0].id, created.id);

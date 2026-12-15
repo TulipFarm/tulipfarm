@@ -59,6 +59,7 @@ function fixture() {
     deleted: false,
     catalogStatus: 200,
     settingsStatus: 200,
+    codeSessions: false,
     modelStatus: 200,
     receiptStatus: 200,
     nextWrite: 'commit',
@@ -120,7 +121,7 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
         return;
       }
       if (request.method === 'GET') {
-        if (path === '/v1/feature-flags') return send({});
+        if (path === '/v1/feature-flags') return send({ 'code-sessions': current.codeSessions });
         if (path === `${base}/inbox`) return send({ items: [], open: 0 });
         if (path === `${base}/inbox/slack`)
           return send({ connected: false, kinds: { assigned: true, waiting: true, finished: true, mention: true } });
@@ -547,9 +548,11 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
     }
 
     await scenario('loading keeps navigation visible, then read-only identity and reset work', async (page, f) => {
+      f.codeSessions = true;
       f.readGate = gate();
       await page.goto(`${origin}/acme/settings`);
       await page.getByRole('status', { name: 'Loading workspace settings', exact: true }).waitFor();
+      await nav(page).getByRole('link', { name: 'Code', exact: true }).waitFor();
       assert.equal(await nav(page).getByRole('link').count(), 12);
       f.readGate.release();
       await page.getByLabel('Workspace name', { exact: true }).waitFor();
@@ -704,7 +707,8 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
       await page.getByRole('heading', { name: 'workspace settings unavailable', exact: true }).waitFor();
       assert.equal(await page.getByLabel('Workspace name', { exact: true }).count(), 0);
       assert.equal(await page.getByLabel('Workspace ID', { exact: true }).count(), 0);
-      assert.equal(await nav(page).getByRole('link').count(), 12);
+      assert.equal(await nav(page).getByRole('link', { name: 'Code', exact: true }).count(), 0);
+      assert.equal(await nav(page).getByRole('link').count(), 11);
       f.settingsStatus = 200;
       await page.getByRole('button', { name: 'Reload workspace settings' }).click();
       await page.getByLabel('Workspace name', { exact: true }).waitFor();

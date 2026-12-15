@@ -238,7 +238,7 @@ export async function policyWrite(
     const policy = await readReviewPolicy(tx);
     if (policy.mode === 'legacy') return null;
     const name = (s: string) => relation(tx, s);
-    const allowProjectChat = action !== 'create-table' || tx.commonVersion >= 144;
+    const allowProjectChat = action !== 'create-table' || tx.commonVersion >= 145;
     const turn = await activeAuthoringTurn(tx, origin.conversationId, origin.turnId, actor, allowProjectChat);
     if (!turn?.text) return null;
     const receipts = name('tf_action_review_receipts');
