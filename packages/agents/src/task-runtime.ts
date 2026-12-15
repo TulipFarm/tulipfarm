@@ -9,8 +9,10 @@ import {
   flushDeferredRemoteSourceChecks,
   githubTaskContext,
   lockAuthorization,
+  RemoteSourceChecksDeferred,
   requireGoogleDriveBinding,
   requireTaskInvocation,
+  SourceAuthorizationUnavailable,
   resolveHuman,
   canAccessAsset,
   withRemoteSourceCheckMemo,
@@ -327,13 +329,16 @@ export function createTaskRuntime(
   chatTools?: AgentChatToolsOptions,
 ) {
   runtime = withTaskTelemetry(runtime);
+  const taskRemoteSourceCheckMilliseconds = 30_000;
   async function locked<T>(workspaceId: string, taskId: string, operation: (tx: Transaction) => Promise<T>) {
-    return deferRemoteSourceChecks(() =>
-      runtime.transaction(z.uuid().parse(workspaceId), compatibility, async tx => {
-        await lockAuthorization(tx);
-        await lockTask(tx, z.uuid().parse(taskId));
-        return operation(tx);
-      }),
+    return deferRemoteSourceChecks(
+      () =>
+        runtime.transaction(z.uuid().parse(workspaceId), compatibility, async tx => {
+          await lockAuthorization(tx);
+          await lockTask(tx, z.uuid().parse(taskId));
+          return operation(tx);
+        }),
+      { milliseconds: taskRemoteSourceCheckMilliseconds },
     );
   }
   async function metered<T>(
@@ -1235,7 +1240,11 @@ export function createTaskRuntime(
       }
     } catch (error) {
       const contextLimit = error instanceof AgentTaskError && error.code === 'context-limit';
-      if (!(error instanceof AccessDenied) && !(error instanceof AgentError) && !contextLimit) throw error;
+      if (
+        error instanceof SourceAuthorizationUnavailable ||
+        (!(error instanceof AccessDenied) && !(error instanceof AgentError) && !contextLimit)
+      )
+        throw error;
       await locked(workspaceId, taskId, async tx => {
         if (error instanceof AccessDenied) {
           const changed = await tx.client.query(
@@ -1647,7 +1656,12 @@ export function createTaskRuntime(
           await tx.client.query('RELEASE SAVEPOINT task_decision');
           taskTransition(tx, 'completed', completedRows, taskId);
         } catch (error) {
-          if (transientStorageError(error)) throw error;
+          if (
+            transientStorageError(error) ||
+            error instanceof RemoteSourceChecksDeferred ||
+            error instanceof SourceAuthorizationUnavailable
+          )
+            throw error;
           await tx.client.query('ROLLBACK TO SAVEPOINT task_decision');
           rollbackTelemetry();
           continuing = false;

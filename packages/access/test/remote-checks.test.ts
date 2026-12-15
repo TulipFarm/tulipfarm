@@ -4,6 +4,7 @@ import { SourceAuthorizationUnavailable } from '../src/index.ts';
 import {
   deferRemoteSourceChecks,
   flushDeferredRemoteSourceChecks,
+  isRemoteSourceCheckRemembered,
   remoteSourceCheck,
   remoteSourceCheckDeadline,
   remoteSourceCheckLimits,
@@ -291,4 +292,39 @@ test('flushDeferredRemoteSourceChecks stops before side effects when checks are 
   assert.equal(result, 'verified');
   assert.equal(sideEffects, 1);
   assert.deepEqual(log, ['begin', 'end', 'check', 'begin', 'side-effect', 'end']);
+});
+
+test('deferRemoteSourceChecks accepts a custom millisecond budget and remoteSourceCheckDeadline respects it', async t => {
+  t.mock.method(Date, 'now', () => now);
+  let now = 1_000;
+  let observedDeadline = 0;
+  const result = await deferRemoteSourceChecks(
+    transaction(
+      [],
+      [
+        [
+          'a',
+          async () => {
+            observedDeadline = remoteSourceCheckDeadline();
+          },
+        ],
+      ],
+    ),
+    { milliseconds: 30_000 },
+  );
+  assert.deepEqual(result, ['a:verified']);
+  assert.equal(observedDeadline, 31_000);
+});
+
+test('isRemoteSourceCheckRemembered reflects memo entries until they expire', async t => {
+  t.mock.method(Date, 'now', () => now);
+  let now = 0;
+  assert.equal(isRemoteSourceCheckRemembered('target'), false);
+  await withRemoteSourceCheckMemo(async () => {
+    assert.equal(isRemoteSourceCheckRemembered('target'), false);
+    rememberRemoteSourceCheck('target');
+    assert.equal(isRemoteSourceCheckRemembered('target'), true);
+    now = remoteSourceCheckLimits.reuseMilliseconds;
+    assert.equal(isRemoteSourceCheckRemembered('target'), false);
+  });
 });

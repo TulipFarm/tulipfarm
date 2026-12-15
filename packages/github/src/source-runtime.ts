@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   AccessDenied,
   deferRemoteSourceChecks,
+  isRemoteSourceCheckRemembered,
   rememberRemoteSourceCheck,
   remoteSourceCheck,
   remoteSourceCheckDeadline,
@@ -62,6 +63,14 @@ type Proof = NonNullable<PersonalSource['proof']>;
 const personalCheckKey = (workspaceId: string, actor: HumanActor, source: PersonalSource) =>
   remoteSourceCheckKey(['github-personal', workspaceId, actor, source]);
 
+const accessTargetKey = (
+  workspaceId: string,
+  actor: HumanActor,
+  source: PersonalSource,
+  operation: Proof['operation'],
+) =>
+  remoteSourceCheckKey(['github-personal-target', workspaceId, actor, source.accountId, source.generation, operation]);
+
 export function rememberFreshGitHubSources(
   workspaceId: string,
   actor: HumanActor,
@@ -78,9 +87,11 @@ function spendReread(limits: { attempts: number }) {
   if (limits.attempts++ >= rereadsPerSource) throw new GitHubSourceUnavailable('github-unavailable');
 }
 
-const accessTargetConcurrency = 4;
+const accessTargetConcurrency = 8;
 
 async function verifyGitHubProof(
+  workspaceId: string,
+  actor: HumanActor,
   source: PersonalSource,
   proof: Proof,
   bindings: ReturnType<typeof githubRuntimeConfiguration>['readBindings'],
@@ -182,20 +193,33 @@ async function verifyGitHubProof(
         return output;
       }
       if (pinnedSearch && proof.accessTargets) {
+        const targets: { operation: Proof['operation']; key: string }[] = [];
+        const seen = new Set<string>();
         for (const operation of proof.accessTargets) {
           if (!hasFixedAccessTarget(operation)) throw new AccessDenied();
           spendReread(limits);
+          const key = accessTargetKey(workspaceId, actor, source, operation);
+          if (seen.has(key) || isRemoteSourceCheckRemembered(key)) continue;
+          seen.add(key);
+          targets.push({ operation, key });
         }
-        const targets = [...proof.accessTargets];
         let failure: { error: unknown } | undefined;
         await Promise.all(
           Array.from({ length: Math.min(accessTargetConcurrency, targets.length) }, async () => {
-            for (let operation = targets.shift(); operation && !failure; operation = targets.shift())
-              await dispatchGitHubRead({ operation, credential, bindings: [], fetcher, accessCheck: true }).catch(
-                (error: unknown) => {
+            for (let target = targets.shift(); target && !failure; target = targets.shift())
+              await dispatchGitHubRead({
+                operation: target.operation,
+                credential,
+                bindings: [],
+                fetcher,
+                accessCheck: true,
+              })
+                .then(() => {
+                  rememberRemoteSourceCheck(target.key);
+                })
+                .catch((error: unknown) => {
                   failure ??= { error };
-                },
-              );
+                });
           }),
         );
         if (failure) throw failure.error;
@@ -398,6 +422,8 @@ export function withGitHubSourceAuthorization<T extends AccountRuntime>(
             const remote = remoteSourceCheck(remoteKey, () =>
               once(remoteKey, () =>
                 verifyGitHubProof(
+                  workspaceId,
+                  actor,
                   source,
                   proof,
                   bindings,
@@ -414,8 +440,10 @@ export function withGitHubSourceAuthorization<T extends AccountRuntime>(
             if (remote === 'verified') {
               await requireUsable(accounts, workspaceId, actor, source);
             } else {
-              deadline ??= Date.now() + 10000;
+              deadline ??= remoteSourceCheckDeadline();
               await verifyGitHubProof(
+                workspaceId,
+                actor,
                 source,
                 proof,
                 bindings,

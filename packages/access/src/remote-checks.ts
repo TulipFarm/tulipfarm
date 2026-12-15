@@ -3,7 +3,7 @@ import { SourceAuthorizationUnavailable } from './index.ts';
 
 type Outcome = { ok: true } | { ok: false; error: unknown };
 type Scope = { outcomes: Map<string, Outcome>; pending: Map<string, () => Promise<void>>; inline: boolean };
-type Budget = { deadline: number | null; checks: number; unavailable: boolean };
+type Budget = { deadline: number | null; checks: number; unavailable: boolean; milliseconds: number };
 const scopes = new AsyncLocalStorage<Scope>();
 const budgets = new AsyncLocalStorage<Budget>();
 const memos = new AsyncLocalStorage<Map<string, number>>();
@@ -27,6 +27,10 @@ export function rememberRemoteSourceCheck(key: string) {
   memos.getStore()?.set(key, Date.now());
 }
 
+export function isRemoteSourceCheckRemembered(key: string): boolean {
+  return remembered(key);
+}
+
 function remembered(key: string) {
   const memo = memos.getStore();
   const at = memo?.get(key);
@@ -45,16 +49,28 @@ function spent(budget: Budget) {
 }
 
 function start(budget: Budget) {
-  return (budget.deadline ??= Date.now() + remoteSourceCheckLimits.milliseconds);
+  return (budget.deadline ??= Date.now() + budget.milliseconds);
 }
 
-export function withRemoteSourceCheckBudget<T>(operation: () => Promise<T>): Promise<T> {
+export function withRemoteSourceCheckBudget<T>(
+  operation: () => Promise<T>,
+  options?: { milliseconds?: number },
+): Promise<T> {
   if (budgets.getStore()) return operation();
-  return budgets.run({ deadline: null, checks: 0, unavailable: false }, operation);
+  return budgets.run(
+    {
+      deadline: null,
+      checks: 0,
+      unavailable: false,
+      milliseconds: options?.milliseconds ?? remoteSourceCheckLimits.milliseconds,
+    },
+    operation,
+  );
 }
 
-export function remoteSourceCheckDeadline(milliseconds = remoteSourceCheckLimits.milliseconds) {
+export function remoteSourceCheckDeadline(milliseconds?: number) {
   const budget = budgets.getStore();
+  if (milliseconds === undefined) return budget ? start(budget) : Date.now() + remoteSourceCheckLimits.milliseconds;
   return Math.min(Date.now() + milliseconds, budget ? start(budget) : Infinity);
 }
 
@@ -68,9 +84,17 @@ export function flushDeferredRemoteSourceChecks() {
   if (scopes.getStore()?.pending.size) throw new RemoteSourceChecksDeferred();
 }
 
-export async function deferRemoteSourceChecks<T>(operation: () => Promise<T>, rounds = 3): Promise<T> {
+export async function deferRemoteSourceChecks<T>(
+  operation: () => Promise<T>,
+  options: number | { rounds?: number; milliseconds?: number } = 3,
+): Promise<T> {
   if (scopes.getStore()) return operation();
-  return withRemoteSourceCheckBudget(() => deferWithin(budgets.getStore()!, operation, rounds));
+  const rounds = typeof options === 'number' ? options : (options.rounds ?? 3);
+  const milliseconds = typeof options === 'number' ? undefined : options.milliseconds;
+  return withRemoteSourceCheckBudget(
+    () => deferWithin(budgets.getStore()!, operation, rounds),
+    milliseconds === undefined ? undefined : { milliseconds },
+  );
 }
 
 async function deferWithin<T>(budget: Budget, operation: () => Promise<T>, rounds: number): Promise<T> {
