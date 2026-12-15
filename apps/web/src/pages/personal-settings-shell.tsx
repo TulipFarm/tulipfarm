@@ -1,4 +1,4 @@
-import { useMemo, useState, type ComponentProps, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, type ComponentProps, type CSSProperties } from 'react';
 import {
   BoxIcon,
   ChartBarIcon,
@@ -55,6 +55,7 @@ import {
 import { Toaster } from '@tulipfarm/sprout/toast';
 import { TooltipProvider } from '@tulipfarm/sprout/tooltip';
 import { personalSettingsRoute } from '@/router';
+import { setFlagWorkspace, useFlag } from '@/lib/feature-flags';
 import { workspacePageScroller } from '@/lib/page-scroller';
 import { readTheme, saveTheme, type Theme } from '@/lib/theme';
 
@@ -168,7 +169,6 @@ const workspaceNavItems = [
   { label: 'Members & teams', to: '/$workspaceSlug/members', icon: UsersIcon },
   { label: 'Table access', to: '/$workspaceSlug/grants', icon: ShieldUserIcon },
   { label: 'Models', to: '/$workspaceSlug/settings/models', icon: CpuIcon },
-  { label: 'Code', to: '/$workspaceSlug/settings/code', icon: TerminalIcon },
   { label: 'Sandbox', to: '/$workspaceSlug/settings/sandbox', icon: BoxIcon },
   { label: 'Usage', to: '/$workspaceSlug/settings/usage', icon: ChartBarIcon },
   { label: 'API and MCP', to: '/$workspaceSlug/settings/api', icon: CodeIcon },
@@ -178,9 +178,15 @@ function PersonalSettingsNavigation() {
   const { activeWorkspace } = personalSettingsRoute.useRouteContext();
   const pathname = useLocation({ select: location => location.pathname.replace(/\/$/, '') });
   const { setOpenMobile } = useSidebar();
+  const codeSessionsVisible = useFlag('code-sessions');
+  const externalAccessVisible = useFlag('external-access');
   const onAppearance = pathname === '/p/settings/appearance';
   const onProfile = !onAppearance;
   const backLabel = activeWorkspace ? `Back to ${activeWorkspace.name}` : 'Back to TulipFarm';
+
+  useEffect(() => {
+    if (activeWorkspace?.slug) setFlagWorkspace(activeWorkspace.slug);
+  }, [activeWorkspace?.slug]);
 
   return (
     <Sidebar collapsible="icon" label="Settings">
@@ -270,6 +276,21 @@ function PersonalSettingsNavigation() {
                         Assistant & memory
                       </SidebarMenuButton>
                     </SidebarMenuItem>
+                    {codeSessionsVisible && (
+                      <SidebarMenuItem>
+                        <SidebarMenuButton
+                          icon={<TerminalIcon size="md" aria-hidden="true" />}
+                          tooltip="Code"
+                          nativeButton={false}
+                          render={
+                            <Link to="/$workspaceSlug/settings/code" params={{ workspaceSlug: activeWorkspace.slug }} />
+                          }
+                          onClick={() => setOpenMobile(false)}
+                        >
+                          Code
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    )}
                     <SidebarMenuItem>
                       <SidebarMenuButton
                         icon={<LockIcon size="md" aria-hidden="true" />}
@@ -312,19 +333,21 @@ function PersonalSettingsNavigation() {
                     </span>
                   </SidebarGroupLabel>
                   <SidebarMenu>
-                    {workspaceNavItems.map(({ label, to, icon: Icon }) => (
-                      <SidebarMenuItem key={to}>
-                        <SidebarMenuButton
-                          icon={<Icon size="md" aria-hidden="true" />}
-                          tooltip={label}
-                          nativeButton={false}
-                          render={<Link to={to} params={{ workspaceSlug: activeWorkspace.slug }} />}
-                          onClick={() => setOpenMobile(false)}
-                        >
-                          {label}
-                        </SidebarMenuButton>
-                      </SidebarMenuItem>
-                    ))}
+                    {workspaceNavItems
+                      .filter(item => item.to !== '/$workspaceSlug/settings/api' || externalAccessVisible)
+                      .map(({ label, to, icon: Icon }) => (
+                        <SidebarMenuItem key={to}>
+                          <SidebarMenuButton
+                            icon={<Icon size="md" aria-hidden="true" />}
+                            tooltip={label}
+                            nativeButton={false}
+                            render={<Link to={to} params={{ workspaceSlug: activeWorkspace.slug }} />}
+                            onClick={() => setOpenMobile(false)}
+                          >
+                            {label}
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
+                      ))}
                   </SidebarMenu>
                 </SidebarGroup>
               </>

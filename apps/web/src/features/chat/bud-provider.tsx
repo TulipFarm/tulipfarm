@@ -83,6 +83,7 @@ export function BudProvider({ children, headerActions }: { children: ReactNode; 
   const pathname = useLocation({ select: location => location.pathname });
   const globalHeader = useContext(ChatHeaderContext);
   const docked =
+    pathname.replace(/\/$/, '') === `/${workspace.slug}/settings/code` ||
     pathname === `/${workspace.slug}/calendar` ||
     pathname.replace(/\/$/, '') === `/${workspace.slug}` ||
     pathname.startsWith(`/${workspace.slug}/chat/`);

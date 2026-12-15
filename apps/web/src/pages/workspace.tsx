@@ -428,7 +428,6 @@ const settingsPages: Page[] = [
   membersAndTeams,
   tableAccess,
   models,
-  codeSettingsPage,
   sandboxSettingsPage,
   usage,
   externalAccess,
@@ -858,6 +857,7 @@ function useSettingsMode() {
     current === account ||
     current === appearance ||
     current === assistant ||
+    current === codeSettingsPage ||
     current === secrets ||
     current === browserLogins ||
     current === teams ||
@@ -879,6 +879,7 @@ function SettingsNavigation({ backHref }: { backHref: string }) {
   const capabilities = useSecretsCapabilities(workspace.id);
   const secretsVisible = capabilities.state.kind === 'ready' && capabilities.state.data.enabled;
   const externalAccessVisible = useFlag('external-access');
+  const codeSessionsVisible = useFlag('code-sessions');
   const { setOpenMobile } = useSidebar();
   const backLabel = `Back to ${workspace.name}`;
   return (
@@ -926,6 +927,7 @@ function SettingsNavigation({ backHref }: { backHref: string }) {
             </SidebarGroupLabel>
             <SidebarMenu>
               <NavItem page={assistant} />
+              {codeSessionsVisible && <NavItem page={codeSettingsPage} />}
               {secretsVisible && <NavItem page={secrets} />}
               <NavItem page={browserLogins} />
             </SidebarMenu>
@@ -1192,9 +1194,13 @@ function WorkspaceSearchMount({
   onToggleSidebar: () => void;
 }) {
   const navigate = useNavigate();
+  const codeSessionsVisible = useFlag('code-sessions');
   const visibleSearchPages = useMemo(
-    () => searchPages.filter(page => page !== secrets || secretsEnabled),
-    [secretsEnabled],
+    () =>
+      searchPages.filter(
+        page => (page !== secrets || secretsEnabled) && (page !== codeSettingsPage || codeSessionsVisible),
+      ),
+    [secretsEnabled, codeSessionsVisible],
   );
   return (
     <Suspense fallback={null}>

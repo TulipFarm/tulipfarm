@@ -110,11 +110,26 @@ export const gitBranchNameSchema = z
   .max(200)
   .refine(value => !value.includes('..') && !/\s/.test(value), 'Invalid branch name');
 
+export const codingModelSchema = z.string().trim().min(1).max(120);
+
+export const agentModelsSchema = z.strictObject({
+  'claude-code': codingModelSchema.optional(),
+  codex: codingModelSchema.optional(),
+  copilot: codingModelSchema.optional(),
+  pi: codingModelSchema.optional(),
+});
+export type AgentModels = z.infer<typeof agentModelsSchema>;
+
 export const memberCodeSettingsSchema = z.strictObject({
   branchPrefix: branchPrefixSchema,
   openPullRequests: z.boolean(),
   openAsDraft: z.boolean(),
   reviewers: z.array(sessionReviewerSchema).max(5),
+  defaultAgent: z.enum(codingAgents).nullable().optional().default(null),
+  defaultBudgetMinutes: z.number().int().min(15).max(1440).optional().default(DEFAULT_CODE_SESSION_BUDGET_MINUTES),
+  defaultGithubAccount: z.string().trim().min(1).max(120).nullable().optional().default(null),
+  defaultBaseBranch: gitBranchNameSchema.nullable().optional().default(null),
+  agentModels: agentModelsSchema.optional().default({}),
 });
 export type MemberCodeSettings = z.infer<typeof memberCodeSettingsSchema>;
 
@@ -123,12 +138,17 @@ export const defaultMemberCodeSettings: MemberCodeSettings = Object.freeze({
   openPullRequests: false,
   openAsDraft: true,
   reviewers: [],
+  defaultAgent: null,
+  defaultBudgetMinutes: DEFAULT_CODE_SESSION_BUDGET_MINUTES,
+  defaultGithubAccount: null,
+  defaultBaseBranch: null,
+  agentModels: Object.freeze({}),
 });
 
 export const codeSessionStartInputSchema = z.strictObject({
   agent: z.enum(codingAgents),
   repository: repositorySlugSchema,
-  baseBranch: gitBranchNameSchema,
+  baseBranch: gitBranchNameSchema.optional(),
   githubAccount: z.string().trim().min(1).max(120).optional(),
   reviewers: z.array(sessionReviewerSchema).max(5).optional(),
   budgetMinutes: z.number().int().min(15).max(1440).optional(),
@@ -338,6 +358,7 @@ export const codeModeAvailabilitySchema = z.strictObject({
       agent: z.enum(codingAgents),
       label: z.string(),
       available: z.boolean(),
+      models: z.array(z.strictObject({ slug: codingModelSchema, label: z.string() })).optional(),
       reason: z.string().nullable(),
     }),
   ),

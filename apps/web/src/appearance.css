@@ -649,17 +649,14 @@
   }
 
   /* Appearance page layout */
-  [data-settings-viewport] .sprout-page-content:not([data-task-page]) {
+  [data-settings-viewport] .sprout-page-content {
     max-width: 64rem;
     margin-inline: auto;
   }
 
   .appearance-page {
     container-type: inline-size;
-    width: 100%;
-    max-width: 64rem;
-    margin-inline: auto;
-    padding: 1.25rem 1.5rem 4rem;
+    padding-bottom: 4rem;
   }
 
   .appearance-split {
