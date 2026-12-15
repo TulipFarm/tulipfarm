@@ -14,6 +14,7 @@ export type DimensionInfo = {
   label: string;
   name: (value: string) => string;
   icon?: (value: string) => ReactNode;
+  brand?: (value: string) => Brand | null;
 };
 
 const providers: Record<string, { name: string; brand?: Brand }> = {
@@ -118,6 +119,10 @@ export function usageDimensions(report: UsageReport, members: ReadonlyMap<string
     const owner = members.get(connection.ownerMembershipId)?.name;
     return owner ? `${owner}’s ${plan}` : plan;
   };
+  const connectionBrand = (id: string) => {
+    const connection = report.labels.connections[id];
+    return connection ? planBrands[connection.provider] : null;
+  };
   const connectionIcon = (id: string) => {
     const connection = report.labels.connections[id];
     if (connection) {
@@ -128,9 +133,9 @@ export function usageDimensions(report: UsageReport, members: ReadonlyMap<string
     if (id === 'credits') return glyph(WalletIcon);
     return glyph(UserIcon);
   };
+  const modelBrandOf = (id: string) => modelBrand(report.labels.models[id]?.vendor ?? undefined);
   const modelIcon = (id: string) => {
-    const label = report.labels.models[id];
-    const brand = modelBrand(label?.vendor ?? undefined);
+    const brand = modelBrandOf(id);
     return brand ? <BrandIcon brand={brand} size="inline" /> : glyph(CpuIcon);
   };
   const dimensions: Record<UsageDimension, DimensionInfo> = {
@@ -138,6 +143,7 @@ export function usageDimensions(report: UsageReport, members: ReadonlyMap<string
       label: 'Model',
       name: id => report.labels.models[id]?.name ?? resourceModels[id] ?? (id === 'unknown' ? 'Unknown model' : id),
       icon: modelIcon,
+      brand: modelBrandOf,
     },
     provider: {
       label: 'Model provider',
@@ -146,13 +152,14 @@ export function usageDimensions(report: UsageReport, members: ReadonlyMap<string
         const brand = providers[value]?.brand;
         return brand ? <BrandIcon brand={brand} size="inline" /> : glyph(CpuIcon);
       },
+      brand: value => providers[value]?.brand ?? null,
     },
     paidBy: {
       label: 'Paid by',
       name: value => paidByLabels[value] ?? value,
       icon: value => (value === 'credits' ? glyph(WalletIcon) : value === 'key' ? glyph(KeyIcon) : glyph(UserIcon)),
     },
-    connection: { label: 'Plan or key', name: connectionName, icon: connectionIcon },
+    connection: { label: 'Plan or key', name: connectionName, icon: connectionIcon, brand: connectionBrand },
     usedBy: {
       label: 'Person or agent',
       name: value => {

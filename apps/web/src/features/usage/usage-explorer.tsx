@@ -59,6 +59,13 @@ import { usageSearchSchema, type UsageSearch } from './search.ts';
 import { useUsageReport } from './queries.ts';
 import { usageDimensions, type Member, type UsageDimensions } from './usage-dimensions.tsx';
 import {
+  UsageBreakdownChart,
+  type BreakdownLegendItem,
+  type BreakdownRow,
+  type BreakdownSegment,
+} from './usage-breakdown-chart.tsx';
+import { brandTone, chartPaletteColor, fallbackTone, seriesBrandColor } from './usage-chart-theme.ts';
+import {
   addMeasures,
   dateOf,
   dimensionKeys,
@@ -85,8 +92,6 @@ import {
   type PivotRow,
   type Preset,
 } from './usage-model.ts';
-
-const chartColor = (index: number) => (index < 5 ? `var(--chart-${index + 1})` : 'var(--muted-foreground)');
 
 type SetSearch = (next: Partial<UsageSearch>) => void;
 function useSetSearch(): SetSearch {
@@ -709,16 +714,25 @@ function ExplorerChart({ context }: { context: Context }) {
   }, [report, mode, timeFirst, stackDim]);
 
   const { series, slotOf } = useMemo(() => {
-    if (!stackDim) return { series: [{ key: 's0', label: info.label, color: chartColor(0) }], slotOf: () => 's0' };
+    if (!stackDim)
+      return { series: [{ key: 's0', label: info.label, color: chartPaletteColor(0) }], slotOf: () => 's0' };
     const totals = new Map<string, number>();
     for (const point of points)
       if (point.stack !== null) totals.set(point.stack, (totals.get(point.stack) ?? 0) + point.measures[measure]);
     const ranked = [...totals.entries()].filter(([, total]) => total > 0).sort((a, b) => b[1] - a[1]);
     const slots = new Map(ranked.map(([id], index) => [id, `s${Math.min(index, 5)}`]));
-    const list: UsageSeries[] = ranked
-      .slice(0, 5)
-      .map(([id], index) => ({ key: `s${index}`, label: dims[stackDim].name(id), color: chartColor(index) }));
-    if (ranked.length > 5) list.push({ key: 's5', label: `${ranked.length - 5} more`, color: chartColor(5) });
+    const brandCounts = new Map<string, number>();
+    const list: UsageSeries[] = ranked.slice(0, 5).map(([id], index) => {
+      const brand = dims[stackDim].brand?.(id) ?? null;
+      const seen = brand ? (brandCounts.get(brand) ?? 0) : 0;
+      if (brand) brandCounts.set(brand, seen + 1);
+      return {
+        key: `s${index}`,
+        label: dims[stackDim].name(id),
+        color: seriesBrandColor(brand, seen, index),
+      };
+    });
+    if (ranked.length > 5) list.push({ key: 's5', label: `${ranked.length - 5} more`, color: chartPaletteColor(5) });
     return { series: list, slotOf: (point: Point) => slots.get(point.stack ?? '') ?? 's5' };
   }, [points, stackDim, measure, dims, info.label]);
 
@@ -737,22 +751,77 @@ function ExplorerChart({ context }: { context: Context }) {
     return [...rows.values()];
   }, [points, slotOf, measure, first, mode, state.from, state.to]);
 
-  const grouped = useMemo(() => {
-    if (mode !== 'group' || !first) return [];
-    const rows = new Map<string, ChartRow & { total: number }>();
+  const breakdown = useMemo(() => {
+    if (mode !== 'group' || !first)
+      return { rows: [] as BreakdownRow[], grandTotal: 0, totalGroups: 0, legend: undefined };
+    const firstDim = dims[first];
+    const secondDim = second ? dims[second] : null;
+    const primaryBranded = Boolean(firstDim.brand);
+    const secondaryBranded = Boolean(secondDim?.brand);
+    const grouped = new Map<string, { total: number; parts: Map<string, number> }>();
+    const stackTotals = new Map<string, number>();
+    let grandTotal = 0;
+
     for (const point of points) {
-      const row = rows.get(point.at) ?? { category: dims[first].name(point.at), total: 0 };
-      const key = slotOf(point);
       const amount = point.measures[measure];
-      row[key] = ((row[key] as number | undefined) ?? 0) + amount;
-      row.total += amount;
-      rows.set(point.at, row);
+      if (amount <= 0) continue;
+      grandTotal += amount;
+      const entry = grouped.get(point.at) ?? { total: 0, parts: new Map<string, number>() };
+      entry.total += amount;
+      if (second && point.stack !== null) {
+        entry.parts.set(point.stack, (entry.parts.get(point.stack) ?? 0) + amount);
+        stackTotals.set(point.stack, (stackTotals.get(point.stack) ?? 0) + amount);
+      }
+      grouped.set(point.at, entry);
     }
-    return [...rows.values()]
-      .filter(row => row.total > 0)
-      .sort((a, b) => b.total - a.total)
-      .slice(0, 8);
-  }, [points, mode, first, slotOf, measure, dims]);
+
+    const sortedGroups = [...grouped.entries()].sort((a, b) => b[1].total - a[1].total);
+    const rankedStacks = [...stackTotals.entries()].sort((a, b) => b[1] - a[1]);
+    const stackIndex = new Map(rankedStacks.map(([id], index) => [id, index]));
+
+    const colorBySecondary = Boolean(secondDim) && !primaryBranded;
+    const legend: BreakdownLegendItem[] | undefined = colorBySecondary
+      ? rankedStacks.slice(0, 5).map(([id], index) => ({
+          id,
+          label: secondDim!.name(id),
+          tone: brandTone(secondDim!.brand?.(id)) ?? fallbackTone(index),
+          icon: secondaryBranded ? secondDim!.icon?.(id) : undefined,
+        }))
+      : undefined;
+
+    const rows: BreakdownRow[] = sortedGroups.slice(0, 8).map(([id, entry], rowIndex) => {
+      const rowTone = brandTone(firstDim.brand?.(id)) ?? fallbackTone(rowIndex);
+      const segments: BreakdownSegment[] =
+        secondDim && entry.parts.size > 0
+          ? [...entry.parts.entries()]
+              .sort((a, b) => b[1] - a[1])
+              .map(([partId, value], partIndex) => {
+                const segTone = colorBySecondary
+                  ? (brandTone(secondDim.brand?.(partId)) ?? fallbackTone(stackIndex.get(partId) ?? partIndex))
+                  : rowTone;
+                const shade = colorBySecondary ? 0 : (Math.min(partIndex, 3) as 0 | 1 | 2 | 3);
+                return {
+                  id: partId,
+                  label: secondDim.name(partId),
+                  value,
+                  tone: segTone,
+                  shade,
+                };
+              })
+          : [{ id, label: firstDim.name(id), value: entry.total, tone: rowTone, shade: 0 }];
+
+      return {
+        id,
+        label: firstDim.name(id),
+        total: entry.total,
+        tone: rowTone,
+        icon: firstDim.icon?.(id),
+        segments,
+      };
+    });
+
+    return { rows, grandTotal, totalGroups: sortedGroups.length, legend };
+  }, [points, mode, first, second, measure, dims]);
 
   const title =
     mode === 'time'
@@ -762,9 +831,16 @@ function ExplorerChart({ context }: { context: Context }) {
   return (
     <section aria-labelledby="usage-chart" className="space-y-3 rounded-lg border p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="usage-chart" className="text-sm font-medium">
-          {title}
-        </h2>
+        <div className="flex flex-wrap items-baseline gap-2">
+          <h2 id="usage-chart" className="text-sm font-medium">
+            {title}
+          </h2>
+          {mode === 'group' && breakdown.grandTotal > 0 && (
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {info.format(breakdown.grandTotal)} total
+            </span>
+          )}
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           <Select value={measure} onValueChange={next => next && context.custom({ measure: next })}>
             <SelectTrigger size="sm" aria-label="Chart measure">
@@ -807,14 +883,13 @@ function ExplorerChart({ context }: { context: Context }) {
           valueFormatter={info.format}
         />
       ) : (
-        <CategoryChart
-          rows={grouped}
-          category="category"
-          series={series}
-          horizontal
-          stack="stacked"
+        <UsageBreakdownChart
+          rows={breakdown.rows}
+          grandTotal={breakdown.grandTotal}
+          totalGroups={breakdown.totalGroups}
           title={title}
           valueFormatter={info.format}
+          legend={breakdown.legend}
         />
       )}
     </section>
