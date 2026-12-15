@@ -209,10 +209,11 @@ export function BudProvider({ children, headerActions }: { children: ReactNode; 
   useEffect(() => {
     let stream: ReturnType<typeof import('./recommendation-stream').createRecommendationStream> | undefined;
     let closed = false;
-    const sync = () => {
-      if (!stream) return;
-      if (document.visibilityState === 'hidden') stream.stop();
-      else if (current()) stream.start();
+    const reconnect = () => {
+      if (current()) stream?.start();
+    };
+    const visibility = () => {
+      if (document.visibilityState !== 'hidden') reconnect();
     };
     void import('./recommendation-stream').then(({ createRecommendationStream }) => {
       if (closed) return;
@@ -225,15 +226,17 @@ export function BudProvider({ children, headerActions }: { children: ReactNode; 
             runtime.client.setQueryData<BudState>(featureKey(scope, key), previous =>
               previous ? { ...previous, nudge: null } : previous,
             );
-          void runtime.applyChange(scope, { kind: 'change', keys: [key] });
+          void runtime.applyChange(scope, { kind: 'change', keys: [key], background: true });
         },
       );
-      sync();
+      if (current()) stream.start();
     });
-    document.addEventListener('visibilitychange', sync);
+    document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('online', reconnect);
     return () => {
       closed = true;
-      document.removeEventListener('visibilitychange', sync);
+      document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('online', reconnect);
       stream?.stop();
     };
   }, [workspace.id, scope, current, runtime]);

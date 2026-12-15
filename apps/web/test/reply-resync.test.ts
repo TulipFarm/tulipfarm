@@ -92,7 +92,7 @@ test('recovery does not overlap reads or leak a previous attempt into a new one'
   assert.equal(reads, 2);
 });
 
-test('returning from a hidden view checks immediately without discarding its recovery budget', async t => {
+test('hidden active replies keep recovering in the background and returning checks immediately without replenishing the budget', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let reads = 0;
   const recovery = createReplyResync(async () => {
@@ -100,27 +100,28 @@ test('returning from a hidden view checks immediately without discarding its rec
   });
   recovery.update({ key: 'turn:0', progress: progress(1), recovery: true });
   recovery.setVisible(false);
-  t.mock.timers.tick(60_000);
-  assert.equal(reads, 0);
+  t.mock.timers.tick(1000);
+  await Promise.resolve();
+  assert.equal(reads, 1, 'hidden active turns continue bounded recovery checks');
   recovery.setVisible(true);
-  assert.equal(reads, 1, 'foreground return checks before any timer runs');
+  assert.equal(reads, 2, 'foreground return checks immediately for an active turn');
   await Promise.resolve();
   recovery.setVisible(false);
-  t.mock.timers.tick(60_000);
-  recovery.setVisible(true);
-  assert.equal(reads, 2);
-  await Promise.resolve();
   t.mock.timers.tick(5000);
   await Promise.resolve();
   assert.equal(reads, 3);
   t.mock.timers.tick(60_000);
-  assert.equal(reads, 3, 'foreground checks do not replenish the silent recovery budget');
-  recovery.setVisible(false);
+  await Promise.resolve();
+  assert.equal(reads, 3, 'background checks remain bounded by the silent recovery budget');
   recovery.setVisible(true);
   assert.equal(reads, 4, 'returning still checks once when the automatic budget was already exhausted');
   await Promise.resolve();
   t.mock.timers.tick(60_000);
   assert.equal(reads, 4, 'that return does not restart automatic checking');
+  recovery.update({ key: null, progress: new Map(), recovery: false });
+  recovery.setVisible(false);
+  recovery.setVisible(true);
+  assert.equal(reads, 4, 'returning to an idle chat starts no check');
   recovery.stop();
 });
 

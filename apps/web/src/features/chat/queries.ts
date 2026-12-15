@@ -65,10 +65,14 @@ export function useConversationChanges() {
             conversationKeys.lists(),
             ...(['rename', 'archive', 'pin', 'create', 'move'].includes(command.kind) ? [] : [creditKeys.balance()]),
           ],
+          background: ['send', 'retry', 'layout-action'].includes(command.kind),
         }),
       progress: () => change({ keys: [conversationKeys.lists(), creditKeys.balance()] }),
       interaction: (chatId: string) =>
-        change({ keys: [conversationKeys.detail(chatId), conversationKeys.lists(), creditKeys.balance()] }),
+        change({
+          keys: [conversationKeys.detail(chatId), conversationKeys.lists(), creditKeys.balance()],
+          background: true,
+        }),
       draft: (chatId: string, id: string) => change({ keys: [conversationKeys.draft(chatId, id)] }),
       savedDraft: (chatId: string, kind: AuthoringProposal['kind'] | 'row') =>
         change({

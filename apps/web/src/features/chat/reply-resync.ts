@@ -29,7 +29,7 @@ export function createReplyResync(refresh: () => Promise<boolean | void>) {
     timer = undefined;
   };
   const schedule = () => {
-    if (timer !== undefined || checking || !visible || !input.key) return;
+    if (timer !== undefined || checking || !input.key) return;
     if (!online) {
       publish(true);
       return;
@@ -47,7 +47,7 @@ export function createReplyResync(refresh: () => Promise<boolean | void>) {
     );
   };
   async function check() {
-    if (checking || !visible || !input.key) return;
+    if (checking || !input.key) return;
     if (!online) {
       publish(true);
       return;
@@ -102,9 +102,10 @@ export function createReplyResync(refresh: () => Promise<boolean | void>) {
       if (next === visible) return;
       const returning = !visible && next;
       visible = next;
-      clear();
-      if (returning) void check();
-      else schedule();
+      if (returning && input.key) {
+        clear();
+        void check();
+      }
     },
     setOnline(next: boolean) {
       if (next === online) return;

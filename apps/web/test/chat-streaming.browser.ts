@@ -84,9 +84,13 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
       'cache-control': 'no-cache',
     });
     response.write(state.events.body || ': connected\n\n');
+    state.events.active = (state.events.active ?? 0) + 1;
     state.events.send = body => response.write(body);
     state.events.disconnect = () => response.end();
-    response.on('close', () => response.end());
+    response.on('close', () => {
+      state.events.active = Math.max(0, (state.events.active ?? 1) - 1);
+      response.end();
+    });
   });
   let eventOrigin;
   try {
@@ -546,16 +550,17 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
     );
 
     await scenario(
-      'returning from a hidden tab refreshes completion without a stream open or polling timer',
+      'hidden tab keeps streaming and syncing an active reply in the background and stops once completed',
       async ({ page, state, turnId, complete, open }) => {
         await page.clock.install();
+        const initial = 'Working on your reply';
         const answer = 'This reply completed while the tab was hidden.';
         state.events = {
           status: 200,
-          body: `event: text\ndata: ${JSON.stringify({ turnId, generation: 0, epoch: 1, step: 0, seq: 0, offset: 0, text: answer, reset: true })}\n\n`,
+          body: `event: text\ndata: ${JSON.stringify({ turnId, generation: 0, epoch: 1, step: 0, seq: 0, offset: 0, text: initial, reset: true })}\n\n`,
         };
         await open();
-        await page.getByText(answer, { exact: true }).waitFor();
+        await page.getByText(initial, { exact: true }).waitFor();
         const now = await page.evaluate(() => Date.now());
         await page.clock.pauseAt(new Date(now + 1000));
         const visibility = value =>
@@ -564,37 +569,45 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
             Object.defineProperty(document, 'hidden', { configurable: true, value: value === 'hidden' });
             document.dispatchEvent(new Event('visibilitychange'));
           }, value);
-        const reconnect = Promise.withResolvers();
         try {
           await visibility('hidden');
           await page.clock.runFor(1);
           await delay(100);
-          const reads = state.historyReads;
+          assert.equal(state.events.active, 1, 'SSE stream stays open while an active reply runs in a hidden tab');
+          state.events.send(
+            `event: text\ndata: ${JSON.stringify({ turnId, generation: 0, epoch: 1, step: 0, seq: 1, offset: 0, text: answer, reset: true })}\n\n`,
+          );
+          await page.getByText(answer, { exact: true }).waitFor();
+          const readsBeforeComplete = state.historyReads;
           complete(answer);
-          state.events.ready = reconnect.promise;
-          await page.clock.fastForward(60_000);
-          assert.equal(state.historyReads, reads, 'hidden tabs do not poll history');
-          const returningAt = await page.evaluate(() => Date.now());
-          await visibility('visible');
-          for (let i = 0; i < 20 && state.historyReads === reads; i++) {
-            await page.clock.runFor(10);
-            await delay(25);
-          }
-          assert.ok(state.historyReads > reads, 'foreground return immediately requests durable history');
-          assert.ok((await page.evaluate(() => Date.now())) - returningAt <= 200, 'the read starts within 200 ms');
+          state.events.send('event: changed\ndata: {}\n\n');
+          await page.clock.fastForward(500);
           for (let i = 0; i < 50; i++) {
             await page.clock.runFor(1);
             await delay(25);
             if (!(await page.getByRole('button', { name: 'Stop reply', exact: true }).count())) break;
           }
+          assert.ok(
+            state.historyReads > readsBeforeComplete,
+            'SSE changed event refetches durable history while hidden during an active turn',
+          );
           assert.equal(
             await page.getByRole('button', { name: 'Stop reply', exact: true }).count(),
             0,
-            'foreground return reads saved completion without waiting for a stream open or a polling interval',
+            'reply completion updates the UI while the tab is still hidden',
           );
           assert.equal(await page.getByText(answer, { exact: true }).count(), 1);
+          for (let i = 0; i < 20 && state.events.active > 0; i++) {
+            await page.clock.runFor(1);
+            await delay(25);
+          }
+          assert.equal(state.events.active, 0, 'SSE stream closes once the reply completes while hidden');
+          const readsAfterComplete = state.historyReads;
+          await page.clock.fastForward(60_000);
+          await delay(100);
+          assert.equal(state.historyReads, readsAfterComplete, 'completed idle tab does not poll history while hidden');
+          await visibility('visible');
         } finally {
-          reconnect.resolve();
           await page.clock.resume();
         }
         await page.getByRole('status', { name: 'Loading plans', exact: true }).waitFor({ state: 'detached' });

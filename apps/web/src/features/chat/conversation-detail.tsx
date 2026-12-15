@@ -670,6 +670,17 @@ export function ConversationDetail({
   const replyRunning = !!data?.messages.some(
     message => message.turn && ['queued', 'processing', 'waiting', 'reconciling'].includes(message.turn.status),
   );
+  const activeTurnInBackground =
+    outgoing !== null ||
+    ((write.state.kind === 'sending' || write.state.kind === 'checking') &&
+      ['send', 'retry', 'layout-action'].includes(write.state.command.kind)) ||
+    incomingTurns.length > 0 ||
+    !!data?.messages.some(
+      message => message.turn && ['queued', 'processing', 'reconciling'].includes(message.turn.status),
+    );
+  useEffect(() => {
+    stream.setKeepAlive(activeTurnInBackground);
+  }, [stream.setKeepAlive, activeTurnInBackground]);
   const layoutsLocked =
     draft ||
     locked ||
