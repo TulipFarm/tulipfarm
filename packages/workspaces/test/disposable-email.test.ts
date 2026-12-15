@@ -14,6 +14,7 @@ describe('disposable-email', () => {
       'mitsibishi.com',
       'smailr.com',
       'fraspel.com',
+      'yetianyi.cv',
     ]) {
       assert.equal(isDisposableEmail(`user@${domain}`), true, `expected ${domain} to be blocked`);
       assert.equal(isDisposableEmail(`user@sub.${domain}`), true, `expected sub.${domain} to be blocked`);

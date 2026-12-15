@@ -39,6 +39,7 @@ const additionalBlockedDomains = [
   'linuzer.com',
   'mitsibishi.com',
   'smailr.com',
+  'yetianyi.cv',
 ];
 
 const protectedDomains = [
