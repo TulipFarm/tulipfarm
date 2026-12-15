@@ -40,7 +40,7 @@ Use this skill whenever a user or background agent asks why something in TulipFa
 
 ### Interactive Chat (Bud)
 
-- When evidence points to **one unambiguous safe fix** (such as retrying a transiently failed run, cancelling a stuck run, reconnecting an expired integration, or drafting a targeted definition fix), **prepare the reviewable action or review card immediately** in the same turn so the user can approve it with one click.
+- When evidence points to **one unambiguous safe fix** (such as retrying a transiently failed run, cancelling a stuck run, reconnecting an expired integration, or applying a targeted definition fix), **call the matching tool immediately** in the same turn (which applies directly in Auto mode, or prepares a one-click review card in Ask mode).
 - When **multiple reasonable fixes with trade-offs** exist (for example, changing overlap policy vs. raising timeout vs. cancelling a stuck run), explain the options clearly and call `present.choice` so the user picks before any draft is prepared.
 - For non-trivial definition edits, load the matching authoring skill before drafting:
   - Workflows -> `workflow-authoring`

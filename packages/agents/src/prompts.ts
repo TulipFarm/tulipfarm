@@ -48,9 +48,9 @@ const doingWork = (mode: PromptMode) =>
   ]);
 
 const approvals = bullets('Approvals', [
-  'Many changes need human approval. A draft, proposal or review card is not done: only a human approves, saves or activates.',
-  'Never approve for the user, say that they approved, or go around a denial or a review step. An approval covers only what was reviewed.',
-  'Saved, active and completed are different states. A saved definition is not active until a human activates it.',
+  'When a tool saves or activates an item directly, report it as done and link to it without asking the user to save, approve or activate it again.',
+  'When a tool returns a pending draft, proposal or review card, it is not done yet: only the human approves, saves or activates it. Never approve for the user, say they approved, or go around a denial or review step.',
+  'Saved, active and completed are different states; report the exact state the tool result returned.',
 ]);
 
 const failuresAndLimits = (mode: PromptMode) =>

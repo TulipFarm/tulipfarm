@@ -608,9 +608,9 @@ test('chat runtime reminders omit agent skill selections so an invoked chat skil
       {
         id: 'table-authoring',
         revision: '1',
-        name: 'Propose business records for review',
+        name: 'Create and update business tables',
         description:
-          'Design or update business table schemas and prepare changes for human review. Use it to define a new table, add or change fields, or archive or restore a table. Adding rows, including fake/sample tickets, to an existing table does not need this skill: inspect the fields and use the row tools.',
+          'Design, create, update, archive, or restore business table schemas and imports. Use it to define a new table, add or change fields, or archive or restore a table. Adding rows, including fake/sample tickets, to an existing table does not need this skill: inspect the fields and use the row tools.',
       },
     ],
   );
@@ -2133,9 +2133,9 @@ for (const provider of Object.keys(routes)) {
         {
           id: 'table-authoring',
           revision: '1',
-          name: 'Propose business records for review',
+          name: 'Create and update business tables',
           description:
-            'Design or update business table schemas and prepare changes for human review. Use it to define a new table, add or change fields, or archive or restore a table. Adding rows, including fake/sample tickets, to an existing table does not need this skill: inspect the fields and use the row tools.',
+            'Design, create, update, archive, or restore business table schemas and imports. Use it to define a new table, add or change fields, or archive or restore a table. Adding rows, including fake/sample tickets, to an existing table does not need this skill: inspect the fields and use the row tools.',
         },
       ],
     );
