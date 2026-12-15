@@ -59,7 +59,15 @@ test('selectTaskCompactionSlice advances only over items after previous coverage
       coveredThroughGeneration: 0,
       coveredThroughCallSequence: 1,
       coveredThroughMessageSequence: 1,
-      summary: { goal: 'g', findings: [], completedWork: [], openQuestions: [], nextSteps: [] },
+      summary: {
+        goal: 'g',
+        state: 's',
+        decisions: [],
+        completedWork: [],
+        findings: [],
+        openWork: [],
+        constraints: [],
+      },
     },
     minGeneration: 0,
     targetTokens: 5_000,
@@ -75,10 +83,14 @@ test('selectTaskCompactionSlice advances only over items after previous coverage
 
 test('parseTaskWorkingSummary accepts fenced JSON and rejects invalid payloads', () => {
   const parsed = parseTaskWorkingSummary(
-    '```json\n{"goal":"Inspect repo","findings":["Found 2 files"],"completedWork":["Read README"],"openQuestions":[],"nextSteps":["Run coding agent"]}\n```',
+    '```json\n{"goal":"Inspect repo","state":"Checked metadata","decisions":["Use coding agent"],"completedWork":["Read README"],"findings":["Found 2 files"],"openWork":["Run tests"],"constraints":["Do not touch prod"]}\n```',
   );
   assert.equal(parsed.goal, 'Inspect repo');
+  assert.equal(parsed.state, 'Checked metadata');
+  assert.deepEqual(parsed.decisions, ['Use coding agent']);
   assert.deepEqual(parsed.findings, ['Found 2 files']);
+  assert.deepEqual(parsed.openWork, ['Run tests']);
+  assert.deepEqual(parsed.constraints, ['Do not touch prod']);
   assert.throws(() => parseTaskWorkingSummary('not json'));
 });
 
@@ -91,10 +103,12 @@ test('summarizeTaskContext chunks oversized slices to stay within compactor wind
       return {
         text: JSON.stringify({
           goal: 'Complete task',
-          findings: [`Chunk ${step}`],
+          state: `After chunk ${step}`,
+          decisions: [],
           completedWork: [`Processed step ${step}`],
-          openQuestions: [],
-          nextSteps: ['Continue'],
+          findings: [`Chunk ${step}`],
+          openWork: ['Continue'],
+          constraints: [],
         }),
         familyId: 'test-family',
         fallbackFrom: null,
@@ -104,9 +118,11 @@ test('summarizeTaskContext chunks oversized slices to stay within compactor wind
   const fence: TaskCompactionFence = {
     workspaceId: 'ws-1',
     taskId: 'task-1',
-    flowId: 'flow-1',
+    runId: 'run-1',
+    activityId: 'activity-1',
     generation: 0,
     step: 3,
+    flowId: 'flow-1',
   };
   const summarized = await summarizeTaskContext(
     compactor,
@@ -119,18 +135,23 @@ test('summarizeTaskContext chunks oversized slices to stay within compactor wind
   assert.ok(calls.length >= 2);
   assert.equal(summarized.familyId, 'test-family');
   assert.equal(summarized.summary.goal, 'Complete task');
+  assert.deepEqual(summarized.summary.openWork, ['Continue']);
 });
 
-test('trimTaskResultsToBudget shrinks oversized results only until prompt fits window', () => {
+test('trimTaskResultsToBudget shrinks oversized results without nested re-wrapping and omits leading items when needed', () => {
   const results = [resultEntry(0, 120_000), resultEntry(1, 120_000)];
   const trimmed = trimTaskResultsToBudget(
     { task: 't' },
     results,
     prompt => Math.ceil(Buffer.byteLength(prompt, 'utf8') / 4),
-    20_000,
+    2_500,
     30,
   );
-  assert.ok(trimmed.tokens <= 20_000);
-  const parsed = JSON.parse(trimmed.prompt) as { results: Array<{ result: { truncated?: boolean } }> };
+  assert.ok(trimmed.tokens <= 2_500);
+  const parsed = JSON.parse(trimmed.prompt) as {
+    results: Array<{ result: { truncated?: boolean; originalCharacters?: number; preview?: string } }>;
+  };
   assert.equal(parsed.results[0]!.result.truncated, true);
+  assert.equal(parsed.results[0]!.result.originalCharacters, JSON.stringify(results[0]!.result).length);
+  assert.equal(parsed.results[0]!.result.preview?.startsWith('{"body":"xxx'), true);
 });

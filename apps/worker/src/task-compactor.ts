@@ -32,7 +32,7 @@ export function taskCompactor(
         const resolved = resolve(family);
         if (!resolved) continue;
         const { route, price } = resolved;
-        const id = `task-compact:${fence.taskId}:${fence.generation}:${fence.step}:${step}:${family}`;
+        const id = `task-compact:${fence.taskId}:${fence.activityId}:${step}:${family}`;
         let text: string;
         try {
           text = await inferWithSystem(

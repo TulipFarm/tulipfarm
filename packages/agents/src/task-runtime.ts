@@ -24,7 +24,7 @@ import { effectiveAgentScope, unavailableTableMessage } from './data-scope.ts';
 import { agentModelInputSchema, DecisionParseError, modelDecisionSchema, parseModelDecision } from './model.ts';
 import { effectiveCompactionPolicy } from './compaction-policy.ts';
 import {
-  estimateTaskInputTokens,
+  createTaskPromptMeter,
   hasTaskCompactionTable,
   readTaskWorkingSummary,
   saveTaskWorkingSummary,
@@ -1049,7 +1049,8 @@ export function createTaskRuntime(
       const window = family.maxInputTokens;
       let prompt = JSON.stringify({ ...basePrompt, results });
       let input = buildInput(prompt);
-      let estimatedTokens = estimateTaskInputTokens(input, family);
+      const measurePrompt = createTaskPromptMeter(input, family);
+      let estimatedTokens = measurePrompt(prompt);
       const policy = await effectiveCompactionPolicy(tx);
       const threshold = Math.floor((window * policy.triggerPercent) / 100);
       if (
@@ -1077,11 +1078,13 @@ export function createTaskRuntime(
               workspaceId,
               taskId,
               runId,
+              activityId: activity.id,
               generation: task.generation,
               step: step.step,
               flowId: task.flowId,
             },
             families: policy.families,
+            minGeneration: githubContext.generation,
             previous: savedSummary,
             slice,
             beforeTokens: estimatedTokens,
@@ -1090,13 +1093,7 @@ export function createTaskRuntime(
         }
       }
       if (estimatedTokens > window) {
-        const trimmed = trimTaskResultsToBudget(
-          basePrompt,
-          results,
-          nextPrompt => estimateTaskInputTokens(buildInput(nextPrompt), family),
-          window,
-          policy.targetPercent,
-        );
+        const trimmed = trimTaskResultsToBudget(basePrompt, results, measurePrompt, window, policy.targetPercent);
         prompt = trimmed.prompt;
         input = buildInput(prompt);
         estimatedTokens = trimmed.tokens;
@@ -1345,6 +1342,7 @@ export function createTaskRuntime(
                   await saveTaskWorkingSummary(tx, {
                     taskId,
                     expectedRevision: preparation.previous?.revision ?? 0,
+                    minGeneration: preparation.minGeneration,
                     coveredThroughGeneration: preparation.slice.coveredThroughGeneration,
                     coveredThroughCallSequence: preparation.slice.coveredThroughCallSequence,
                     coveredThroughMessageSequence: preparation.slice.coveredThroughMessageSequence,

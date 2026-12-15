@@ -28,6 +28,7 @@ export type TaskCompactionFence = {
   workspaceId: string;
   taskId: string;
   runId: string;
+  activityId: string;
   generation: number;
   step: number;
   flowId: string;
@@ -127,6 +128,7 @@ export async function saveTaskWorkingSummary(
   input: {
     taskId: string;
     expectedRevision: number;
+    minGeneration?: number;
     coveredThroughGeneration: number;
     coveredThroughCallSequence: number;
     coveredThroughMessageSequence: number;
@@ -145,19 +147,37 @@ export async function saveTaskWorkingSummary(
     );
     if (deactivated.rowCount !== 1) return false;
   } else {
+    if ((input.minGeneration ?? 0) > 0) {
+      await tx.client.query(
+        `UPDATE ${relation(tx, 'tf_agent_task_working_summaries')} SET active=false WHERE task_id=$1 AND active AND covered_through_generation<$2`,
+        [input.taskId, input.minGeneration],
+      );
+    }
     const existing = await tx.client.query(
       `SELECT 1 FROM ${relation(tx, 'tf_agent_task_working_summaries')} WHERE task_id=$1 AND active`,
       [input.taskId],
     );
     if (existing.rowCount) return false;
   }
+  const nextRevision = z.coerce
+    .number()
+    .int()
+    .positive()
+    .parse(
+      (
+        await tx.client.query(
+          `SELECT COALESCE(MAX(revision), 0) + 1 AS next FROM ${relation(tx, 'tf_agent_task_working_summaries')} WHERE task_id=$1`,
+          [input.taskId],
+        )
+      ).rows[0]?.next,
+    );
   await tx.client.query(
     `INSERT INTO ${relation(tx, 'tf_agent_task_working_summaries')}
       (task_id, revision, covered_through_generation, covered_through_call_sequence, covered_through_message_sequence, summary, model_family_id, fallback_from_family_id, before_tokens, after_tokens, active)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,true)`,
     [
       input.taskId,
-      input.expectedRevision + 1,
+      nextRevision,
       input.coveredThroughGeneration,
       input.coveredThroughCallSequence,
       input.coveredThroughMessageSequence,
@@ -171,17 +191,30 @@ export async function saveTaskWorkingSummary(
   return true;
 }
 
+export function createTaskPromptMeter(
+  input: z.infer<typeof agentModelInputSchema>,
+  family: Pick<TaskReadingFamily, 'imageInputTokens'>,
+): (prompt: string) => number {
+  const envelopeBytes = Buffer.byteLength(JSON.stringify(modelNativeTools(input).tools), 'utf8') + 2048;
+  const { files, prompt: _ignored, ...rest } = input;
+  const fixedBytes = Buffer.byteLength(JSON.stringify({ ...rest, prompt: '' }), 'utf8') + envelopeBytes;
+  const fileTokens = files
+    ? estimateInputTokens(
+        files.reduce((sum, part) => sum + (part.type === 'text' ? Buffer.byteLength(part.text) : 0), 0),
+      ) +
+      files.filter(part => part.type === 'image').length * family.imageInputTokens
+    : 0;
+  return (nextPrompt: string) => {
+    const promptBytes = Buffer.byteLength(JSON.stringify(nextPrompt), 'utf8') - 2;
+    return estimateInputTokens(fixedBytes + promptBytes) + fileTokens;
+  };
+}
+
 export function estimateTaskInputTokens(
   input: z.infer<typeof agentModelInputSchema>,
   family: Pick<TaskReadingFamily, 'imageInputTokens'>,
 ): number {
-  const envelopeBytes = Buffer.byteLength(JSON.stringify(modelNativeTools(input).tools), 'utf8') + 2048;
-  const { files, ...rest } = input;
-  const bytes = Buffer.byteLength(JSON.stringify(rest), 'utf8');
-  if (!files) return estimateInputTokens(bytes + envelopeBytes);
-  const images = files.filter(part => part.type === 'image').length;
-  const textBytes = files.reduce((sum, part) => sum + (part.type === 'text' ? Buffer.byteLength(part.text) : 0), 0);
-  return estimateInputTokens(bytes + envelopeBytes) + estimateInputTokens(textBytes) + images * family.imageInputTokens;
+  return createTaskPromptMeter(input, family)(input.prompt);
 }
 
 export function selectTaskCompactionSlice<T extends IndexedTaskToolResult>(input: {
@@ -325,16 +358,16 @@ export function trimTaskResultsToBudget<T extends { call: unknown; status: strin
     });
 
   let working = results.map(item => ({ ...item }));
-  let omittedCount = 0;
-  let prompt = serialize(working, omittedCount);
+  let prompt = serialize(working, 0);
   let tokens = measurePrompt(prompt);
   if (tokens <= window) return { prompt, tokens };
 
+  const originalSerialized = results.map(row => JSON.stringify(row.result));
   const previewCaps = [12_000, 4_000, 1_500, 500];
   for (const cap of previewCaps) {
-    working = working.map(row => {
-      const serialized = JSON.stringify(row.result);
-      if (serialized.length <= cap) return row;
+    working = results.map((row, index) => {
+      const serialized = originalSerialized[index]!;
+      if (serialized.length <= cap) return { ...row };
       return {
         ...row,
         result: {
@@ -344,16 +377,26 @@ export function trimTaskResultsToBudget<T extends { call: unknown; status: strin
         },
       };
     });
-    prompt = serialize(working, omittedCount);
+    prompt = serialize(working, 0);
     tokens = measurePrompt(prompt);
     if (tokens <= goal || tokens <= window) return { prompt, tokens };
   }
 
-  while (working.length > 0 && tokens > window) {
-    working.shift();
-    omittedCount += 1;
-    prompt = serialize(working, omittedCount);
-    tokens = measurePrompt(prompt);
+  let low = 1;
+  let high = working.length;
+  let bestPrompt = serialize([], working.length);
+  let bestTokens = measurePrompt(bestPrompt);
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const candidatePrompt = serialize(working.slice(mid), mid);
+    const candidateTokens = measurePrompt(candidatePrompt);
+    if (candidateTokens <= window) {
+      bestPrompt = candidatePrompt;
+      bestTokens = candidateTokens;
+      high = mid - 1;
+    } else {
+      low = mid + 1;
+    }
   }
-  return { prompt, tokens };
+  return { prompt: bestPrompt, tokens: bestTokens };
 }
