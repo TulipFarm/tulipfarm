@@ -49,10 +49,9 @@ export const taskFileContentSchema = z
   )
   .min(1);
 export type TaskFileContent = z.infer<typeof taskFileContentSchema>;
-export const agentPromptCharacterLimit = 200_000;
 export const agentModelInputSchema = z
   .strictObject({
-    prompt: z.string().min(1).max(agentPromptCharacterLimit),
+    prompt: z.string().min(1),
     definition: agentDefinitionSchema,
     scope: scopeSchema,
     procedures: resolvedProceduresSchema.optional(),

@@ -97,7 +97,7 @@ export async function activeTaskWork(tx: AgentTransaction, taskId: string) {
   );
 }
 
-export async function reserveTaskWork(tx: AgentTransaction, taskId: string, kind: 'files' | 'tool') {
+export async function reserveTaskWork(tx: AgentTransaction, taskId: string, kind: 'files' | 'tool' | 'compaction') {
   if (await activeTaskWork(tx, taskId)) return null;
   const reserved = await tx.client.query(
     `WITH remaining AS (SELECT id,(limits->>'activeMilliseconds')::bigint-active_milliseconds AS milliseconds FROM ${relation(tx, 'tf_agent_tasks')} WHERE id=$1 AND status IN ('pending','waiting-approval') AND active_milliseconds<(limits->>'activeMilliseconds')::bigint) UPDATE ${relation(tx, 'tf_agent_tasks')} t SET active_milliseconds=active_milliseconds+r.milliseconds FROM remaining r WHERE t.id=r.id RETURNING r.milliseconds::text`,
