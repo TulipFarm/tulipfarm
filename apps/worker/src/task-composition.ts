@@ -40,6 +40,8 @@ import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/run
 import { endRunBrowser } from './browser-logins.ts';
 import { taskBrowserMeter } from './browser-usage.ts';
 import { agentChatToolsComposition } from './agent-chat-tools-composition.ts';
+import { conversationModel } from './conversation-model.ts';
+import { taskCompactor } from './task-compactor.ts';
 
 export function createTaskComposition(
   storage: Parameters<typeof createTaskRuntime>[0],
@@ -155,6 +157,7 @@ export function createTaskComposition(
       ...(files ? { outputs: files } : {}),
       ...(skillExecution ? { skillExecution } : {}),
     }),
+    taskCompactor(runtime, family => conversationModel(family)),
   );
   async function endTaskBrowser(workspaceId: string, taskId: string) {
     if (!browser) return;
