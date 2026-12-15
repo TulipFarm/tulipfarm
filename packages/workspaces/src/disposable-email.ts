@@ -1,13 +1,13 @@
 import { readFileSync } from 'node:fs';
 
-interface DisposableEmailDomainFile {
-  domains: string[];
-}
-
 function loadBuiltInDomains(): ReadonlySet<string> {
-  const raw = readFileSync(new URL('../data/disposable-email-domains.json', import.meta.url), 'utf8');
-  const parsed = JSON.parse(raw) as DisposableEmailDomainFile;
-  return new Set(parsed.domains);
+  const raw = readFileSync(new URL('../data/disposable-email-domains.txt', import.meta.url), 'utf8');
+  const domains = new Set<string>();
+  for (const line of raw.split(/\r?\n/)) {
+    const domain = line.trim();
+    if (domain && !domain.startsWith('#')) domains.add(domain);
+  }
+  return domains;
 }
 
 const builtInDomains = loadBuiltInDomains();
