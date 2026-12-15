@@ -6,6 +6,7 @@ import { EntityAvatar } from '@tulipfarm/sprout/avatar';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
 import { SearchField } from '@tulipfarm/sprout/search-field';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { Table } from '@tulipfarm/sprout/table';
 import {
@@ -75,6 +76,7 @@ export function MembersList({ page }: { page: AccessPage }) {
   const { workspaceId, workspaceSlug, admin, data, access, busy, change } = page;
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState<'all' | 'admin' | 'member'>('all');
   const [identityMatches, setIdentityMatches] = useState<IdentityMatches>(emptyIdentityMatches);
   const confirmation = useConfirmation();
   const invitations = useInvitations(workspaceId, admin, page.accessLost, '', true);
@@ -176,14 +178,17 @@ export function MembersList({ page }: { page: AccessPage }) {
       };
     });
   const activeIdentityMatches = identityMatches.query === needle ? identityMatches : emptyIdentityMatches;
-  const rows = [...members, ...invites, ...added].filter(
-    row =>
+  const rows = [...members, ...invites, ...added].filter(row => {
+    if (roleFilter === 'admin' && !row.admin) return false;
+    if (roleFilter === 'member' && row.admin) return false;
+    return (
       !needle ||
       row.name.toLowerCase().includes(needle) ||
       row.email.toLowerCase().includes(needle) ||
       (row.memberId !== null && activeIdentityMatches.memberIds.has(row.memberId)) ||
-      (row.kind === 'member' && activeIdentityMatches.membershipIds.has(row.id)),
-  );
+      (row.kind === 'member' && activeIdentityMatches.membershipIds.has(row.id))
+    );
+  });
 
   const base = (id: string) => `${governancePath(workspaceId)}/invitations/${id}`;
   async function invitationAction(row: Row, action: 'copy' | 'resend' | 'revoke'): Promise<string | null> {
@@ -459,22 +464,35 @@ export function MembersList({ page }: { page: AccessPage }) {
           onChange={setSearch}
           placeholder="Search by name, email, or handle"
         />
-        {(people || invite) && (
-          <div className="flex flex-wrap gap-2">
-            {people && (
-              <MemberDirectoryStatus
-                table={people.table}
-                api={tables}
-                workspace={{ id: workspaceId, slug: workspaceSlug, sessionId: page.sessionId }}
-                refresh={async () => {
-                  await Promise.all([membersTable.refresh(), manual.refresh()]);
-                }}
-              />
-            )}
-            {addPerson}
-            {invite}
-          </div>
-        )}
+        <div className="ml-auto flex flex-wrap items-end gap-2">
+          <Select
+            value={roleFilter}
+            onValueChange={value => setRoleFilter((value as 'all' | 'admin' | 'member') ?? 'all')}
+          >
+            <SelectTrigger aria-label="Filter by role">
+              <SelectValue>
+                {roleFilter === 'all' ? 'All roles' : roleFilter === 'admin' ? 'Admins' : 'Members'}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All roles</SelectItem>
+              <SelectItem value="admin">Admins</SelectItem>
+              <SelectItem value="member">Members</SelectItem>
+            </SelectContent>
+          </Select>
+          {people && (
+            <MemberDirectoryStatus
+              table={people.table}
+              api={tables}
+              workspace={{ id: workspaceId, slug: workspaceSlug, sessionId: page.sessionId }}
+              refresh={async () => {
+                await Promise.all([membersTable.refresh(), manual.refresh()]);
+              }}
+            />
+          )}
+          {addPerson}
+          {invite}
+        </div>
       </div>
       {manual.state.kind === 'error' && (
         <p className="text-sm text-muted-foreground">

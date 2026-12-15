@@ -78,6 +78,46 @@ export const invitationTeamSchema = z.strictObject({
 export const invitationPolicySchema = z
   .strictObject({ scope: policyScopeSchema, permissions: uniquePermissions.min(1) })
   .refine(scopedPermissions, 'Create tables applies only to a team scope');
+export const workspaceCapabilitySchema = z.enum([
+  'tables.create',
+  'agents.create',
+  'workflows.create',
+  'files.create',
+  'integrations.manage',
+  'secrets.manage',
+  'members.manage',
+  'settings.manage',
+]);
+export type WorkspaceCapability = z.infer<typeof workspaceCapabilitySchema>;
+export const capabilitySubjectSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('everyone') }),
+  z.object({ kind: z.literal('admins') }),
+  z.object({ kind: z.literal('team'), id: z.uuid() }),
+  z.object({ kind: z.literal('member'), id: z.uuid() }),
+]);
+export type CapabilitySubject = z.infer<typeof capabilitySubjectSchema>;
+export const capabilityGrantSchema = z.object({
+  capability: workspaceCapabilitySchema,
+  subjects: z.array(capabilitySubjectSchema),
+});
+export type CapabilityGrant = z.infer<typeof capabilityGrantSchema>;
+export const capabilityInputSchema = z.strictObject({
+  subjects: z.array(capabilitySubjectSchema).min(1).max(100),
+});
+export const resourceAccessKindSchema = z.enum(['table', 'file', 'agent', 'workflow', 'secret']);
+export type ResourceAccessKind = z.infer<typeof resourceAccessKindSchema>;
+export const resourceAccessEntrySchema = z.object({
+  id: z.uuid(),
+  kind: resourceAccessKindSchema,
+  name: z.string(),
+  generalAccess: z.enum(['restricted', 'everyone']),
+  sharedWith: z.array(z.string()),
+});
+export type ResourceAccessEntry = z.infer<typeof resourceAccessEntrySchema>;
+const uniqueCapabilities = z
+  .array(workspaceCapabilitySchema)
+  .max(8)
+  .refine(values => new Set(values).size === values.length, 'Duplicate capability');
 export const invitationChoicesSchema = z.strictObject({
   role: memberRoleSchema.default('member'),
   teams: z
@@ -86,6 +126,7 @@ export const invitationChoicesSchema = z.strictObject({
     .refine(teams => new Set(teams.map(team => team.id)).size === teams.length, 'Duplicate team')
     .default([]),
   policies: z.array(invitationPolicySchema).max(100).default([]),
+  capabilities: uniqueCapabilities.default([]),
 });
 export type InvitationChoices = z.infer<typeof invitationChoicesSchema>;
 export const invitationTeamEnrollmentSchema = z.strictObject({
@@ -155,6 +196,8 @@ export const governanceSnapshotSchema = z.object({
   grants: z.array(z.object({ teamId: z.uuid(), target: grantTargetSchema })),
   teamNames: z.array(z.object({ id: z.uuid(), name: z.string() })).default([]),
   personGrants: z.array(personGrantSchema).default([]),
+  capabilities: z.array(capabilityGrantSchema).default([]),
+  resources: z.array(resourceAccessEntrySchema).default([]),
 });
 export type GovernanceSnapshot = z.infer<typeof governanceSnapshotSchema>;
 export const ownMembershipSchema = z.object({
@@ -174,6 +217,7 @@ export const invitationInputSchema = z.strictObject({
   role: invitationChoicesSchema.shape.role.optional(),
   teams: invitationChoicesSchema.shape.teams.optional(),
   policies: invitationChoicesSchema.shape.policies.optional(),
+  capabilities: invitationChoicesSchema.shape.capabilities.optional(),
 });
 export const resendInvitationSchema = z.strictObject({
   requestId: z.uuid(),
@@ -196,6 +240,7 @@ export const invitationSchema = z.object({
   policies: z
     .array(z.object({ scope: policyScopeSchema, permissions: z.array(policyPermissionSchema), name: z.string() }))
     .default([]),
+  capabilities: z.array(workspaceCapabilitySchema).default([]),
   skipped: skippedChoicesSchema.nullable().default(null),
 });
 export { invitationTokenSchema };

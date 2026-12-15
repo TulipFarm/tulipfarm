@@ -216,6 +216,7 @@ try {
   admin = true;
   grants.push({ teamId: hiddenTeam, target: { kind: 'table', id: tableId, permission: 'table.row.read' } });
   await page.goto(`${origin}/team-proof/grants`);
+  await page.getByRole('tab', { name: 'Resource access', exact: true }).click();
   const invoices = `Invoices · Team ${hiddenTeam.slice(0, 8)} · aaaaaaaa`,
     namesake = 'invoices · Admin · bbbbbbbb';
   await page.getByRole('heading', { name: invoices, exact: true }).waitFor();

@@ -683,7 +683,7 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
       await page.getByRole('button', { name: 'Reset name' }).click();
       for (const [label, heading, tab] of [
         ['Members & teams', 'Members & teams', 'Teams'],
-        ['Table access', 'Table access'],
+        ['Permissions', 'Permissions'],
         ['Members & teams', 'Members & teams'],
         ['General', 'General'],
       ]) {

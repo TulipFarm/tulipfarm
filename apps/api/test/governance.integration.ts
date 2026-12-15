@@ -897,6 +897,40 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
     assert.equal(adminSnapshot.adminTeamId, adminTeamId);
     assert.equal(adminSnapshot.tableTeamIds.includes(adminTeamId), false);
     assert.equal((await ok(member, 'GET')).adminTeamId, null);
+    assert.deepEqual(adminSnapshot.capabilities.find(entry => entry.capability === 'tables.create')?.subjects, [
+      { kind: 'everyone' },
+    ]);
+    assert.deepEqual(adminSnapshot.capabilities.find(entry => entry.capability === 'agents.create')?.subjects, [
+      { kind: 'admins' },
+    ]);
+    assert.equal(
+      adminSnapshot.resources.some(
+        entry => entry.kind === 'table' && entry.id === tableId && entry.name === 'Invoices',
+      ),
+      true,
+    );
+    assert.equal(
+      (await http(member, 'PUT', '/capabilities/agents.create', { subjects: [{ kind: 'everyone' }] })).statusCode,
+      404,
+    );
+    const capabilityTeam = randomUUID();
+    await ok(admin, 'PUT', `/teams/${capabilityTeam}`, { name: 'Builders' });
+    const updatedCapability = await ok(admin, 'PUT', '/capabilities/tables.create', {
+      subjects: [{ kind: 'team', id: capabilityTeam }],
+    });
+    assert.deepEqual(updatedCapability, {
+      capability: 'tables.create',
+      subjects: [{ kind: 'team', id: capabilityTeam }],
+    });
+    assert.deepEqual(
+      (await ok(admin, 'GET')).capabilities.find(entry => entry.capability === 'tables.create')?.subjects,
+      [{ kind: 'team', id: capabilityTeam }],
+    );
+    await ok(admin, 'DELETE', `/teams/${capabilityTeam}`);
+    assert.deepEqual(
+      (await ok(admin, 'GET')).capabilities.find(entry => entry.capability === 'tables.create')?.subjects,
+      [{ kind: 'admins' }],
+    );
     await grant(adminTeamId, 'table.row.read');
     assert.deepEqual(
       (await ok(admin, 'GET')).grants.filter(entry => entry.teamId === adminTeamId),

@@ -6,6 +6,8 @@ import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import { createGovernanceService, GovernanceConflict } from '@tulipfarm/workspaces/governance';
 import { WorkspaceMemberError } from '@tulipfarm/tables/workspace-members';
 import {
+  capabilityGrantSchema,
+  capabilityInputSchema,
   collaborationDirectorySchema,
   teamRoleInputSchema,
   createdInvitationSchema,
@@ -33,6 +35,7 @@ import {
   redeemInvitationSchema,
   teamInputSchema,
   teamUpdateSchema,
+  workspaceCapabilitySchema,
 } from '@tulipfarm/workspaces/governance-contracts';
 import { authConfig, type registerAuth } from './auth.ts';
 import { requestBoundaryError } from './security.ts';
@@ -41,6 +44,7 @@ const workspaceParams = z.object({ workspaceId: z.uuid() });
 const memberParams = workspaceParams.extend({ membershipId: z.uuid() });
 const teamParams = workspaceParams.extend({ teamId: z.uuid() });
 const invitationParams = workspaceParams.extend({ invitationId: z.uuid() });
+const capabilityParams = workspaceParams.extend({ capability: workspaceCapabilitySchema });
 const ownershipInput = z.strictObject({ teamId: z.uuid() });
 const invitationBody = invitationInputSchema;
 const json = (schema: z.ZodType) => z.toJSONSchema(schema, { target: 'openapi-3.0', io: 'input' });
@@ -90,7 +94,12 @@ export function registerGovernance(
       if (error instanceof GovernanceConflict)
         return reply
           .code(
-            ['invitations-unavailable', 'teams-unavailable', 'person-grants-unavailable'].includes(error.code)
+            [
+              'invitations-unavailable',
+              'teams-unavailable',
+              'person-grants-unavailable',
+              'capabilities-unavailable',
+            ].includes(error.code)
               ? 503
               : 409,
           )
@@ -210,6 +219,14 @@ export function registerGovernance(
       `${base}/policies`,
       { schema: schema('setAccessPolicyV1', workspaceParams, policyInputSchema, policyChangeSchema) },
       request => service.setPolicy(workspaceParams.parse(request.params).workspaceId, user(request), request.body),
+    );
+    routes.put(
+      `${base}/capabilities/:capability`,
+      { schema: schema('setWorkspaceCapabilityV1', capabilityParams, capabilityInputSchema, capabilityGrantSchema) },
+      request => {
+        const { workspaceId, capability } = capabilityParams.parse(request.params);
+        return service.setCapability(workspaceId, user(request), capability, request.body);
+      },
     );
     routes.get(
       `${base}/members/:membershipId/access`,

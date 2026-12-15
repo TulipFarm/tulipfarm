@@ -82,10 +82,14 @@ export function BudProvider({ children, headerActions }: { children: ReactNode; 
   const router = useRouter();
   const pathname = useLocation({ select: location => location.pathname });
   const globalHeader = useContext(ChatHeaderContext);
+  const cleanPath = pathname.replace(/\/$/, '');
   const docked =
-    pathname.replace(/\/$/, '') === `/${workspace.slug}/settings/code` ||
+    cleanPath === `/${workspace.slug}/settings/code` ||
+    cleanPath === `/${workspace.slug}/members` ||
+    cleanPath === `/${workspace.slug}/teams` ||
+    cleanPath === `/${workspace.slug}/grants` ||
     pathname === `/${workspace.slug}/calendar` ||
-    pathname.replace(/\/$/, '') === `/${workspace.slug}` ||
+    cleanPath === `/${workspace.slug}` ||
     pathname.startsWith(`/${workspace.slug}/chat/`);
   const changes = useConversationChanges();
   const read = useFeatureRead({

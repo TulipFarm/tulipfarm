@@ -386,13 +386,13 @@ function AccessContent({
       <PageHeader
         titleId="governance-heading"
         focusable
-        title="Table access"
+        title="Permissions"
         description={
           state.kind === 'admin'
-            ? 'Who can use each table and why. To change access, edit a team’s or member’s policies.'
+            ? 'Control workspace-wide creation capabilities and audit who can access each resource.'
             : state.kind === 'member'
-              ? 'Tables your teams give you access to. Admins can use every table.'
-              : 'Who can use each table and why.'
+              ? 'Workspace capabilities and resources your teams give you access to.'
+              : 'Workspace capabilities and resource-level access.'
         }
       />
     ) : listing ? (

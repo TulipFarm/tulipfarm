@@ -416,11 +416,11 @@ const soul: Page = {
   keywords: ['git', 'commits', 'history', 'repo'],
 };
 const tableAccess: Page = {
-  label: 'Table access',
+  label: 'Permissions',
   to: '/$workspaceSlug/grants',
   icon: ShieldUserIcon,
-  detail: 'Control which people and teams can read or edit tables',
-  keywords: ['grants', 'permissions', 'access control', 'security'],
+  detail: 'Control workspace capabilities and resource-level access',
+  keywords: ['grants', 'permissions', 'capabilities', 'access control', 'security'],
 };
 const administrationPages: Page[] = [members, teams, tableAccess];
 const settingsPages: Page[] = [
