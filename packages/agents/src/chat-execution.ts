@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   prepareExecutionAllocation as prepareAllocation,
-  resolveExecutionProfile as profileOf,
+  resolveExecutionProfileForMemory as profileForMemory,
   runExecutionJob as runJob,
   type ExecutionAllocation as Allocation,
   type ExecutionBackend,
@@ -57,13 +57,20 @@ export async function runIsolated(
     timeoutMs?: number;
     limitMs?: number;
     template?: string;
+    profileId?: string;
+    memoryMiB?: number;
+    cpuMillis?: number;
     secrets?: readonly ExecutionSecret[];
     outputBytes?: number;
   },
   outer?: AbortSignal,
 ): Promise<ChatExecutionResult> {
   const { policy } = configuration;
-  const defaultProfile = profileOf(configuration);
+  const defaultProfile = profileForMemory(configuration, {
+    profileId: input.profileId,
+    memoryMiB: input.memoryMiB,
+    cpuMillis: input.cpuMillis,
+  });
   const profile = input.template ? { ...defaultProfile, template: input.template } : defaultProfile;
   const timeout = Math.min(input.limitMs ?? policy.limits.jobTimeoutSeconds * 1000, input.timeoutMs ?? Infinity);
   const margin = input.timeoutMs === undefined && input.limitMs === undefined ? slack : Math.min(slack, 5000);
@@ -123,11 +130,22 @@ done
 rm -f -- "$m"`;
 const checkedSchema = /^(?:ok (\d+) ([a-f0-9]{64})|(missing|not-a-file|unchanged|too-large))$/;
 
-export function createChatExecution(backend: ExecutionBackend, configuration: RunnableConfiguration): ChatExecution {
-  const profile = profileOf(configuration, chatProfileId);
+export function createChatExecution(
+  backend: ExecutionBackend,
+  configuration: RunnableConfiguration,
+  options?: {
+    readonly resolveMemoryMiB?: (workspaceId: string) => Promise<number | undefined>;
+    readonly resolveCpuMillis?: (workspaceId: string) => Promise<number | undefined>;
+  },
+): ChatExecution {
   const preparing = new Map<string, Promise<void>>();
   async function ready(allocation: Allocation, workspaceId: string, fresh: boolean, signal: AbortSignal) {
     if (fresh) await backend.destroy(allocation, { signal });
+    const [memoryMiB, cpuMillis] = await Promise.all([
+      options?.resolveMemoryMiB?.(workspaceId),
+      options?.resolveCpuMillis?.(workspaceId),
+    ]);
+    const profile = profileForMemory(configuration, { profileId: chatProfileId, memoryMiB, cpuMillis });
     const prepare = () =>
       prepareAllocation(
         backend,

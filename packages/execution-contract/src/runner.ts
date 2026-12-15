@@ -32,6 +32,38 @@ export function resolveExecutionProfile(configuration: RunnableExecutionConfigur
   return profile;
 }
 
+export function resolveExecutionProfileForMemory(
+  configuration: RunnableExecutionConfiguration,
+  options: {
+    readonly profileId?: string | undefined;
+    readonly memoryMiB?: number | undefined;
+    readonly cpuMillis?: number | undefined;
+  } = {},
+): ExecutionProfile {
+  const base = resolveExecutionProfile(configuration, options.profileId);
+  if (options.memoryMiB === undefined && options.cpuMillis === undefined) return base;
+  const matched = configuration.policy.profiles.find(
+    item =>
+      item.resources.kind === 'limited' &&
+      (options.memoryMiB === undefined || item.resources.memoryMiB === options.memoryMiB) &&
+      (options.cpuMillis === undefined || item.resources.cpuMillis === options.cpuMillis),
+  );
+  if (matched) {
+    return base.template && !matched.template ? { ...matched, template: base.template } : matched;
+  }
+  if (base.resources.kind === 'limited') {
+    return {
+      ...base,
+      resources: {
+        ...base.resources,
+        ...(options.memoryMiB !== undefined ? { memoryMiB: options.memoryMiB } : {}),
+        ...(options.cpuMillis !== undefined ? { cpuMillis: options.cpuMillis } : {}),
+      },
+    };
+  }
+  return base;
+}
+
 export async function prepareExecutionAllocation(
   backend: ExecutionBackend,
   configuration: RunnableExecutionConfiguration,

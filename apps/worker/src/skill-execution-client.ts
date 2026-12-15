@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   prepareExecutionAllocation,
-  resolveExecutionProfile,
+  resolveExecutionProfileForMemory,
   runExecutionJob as runJob,
   type ExecutionAllocation,
   type ExecutionBackend,
@@ -180,8 +180,11 @@ async function readOutputFile(
 export function createExecutionSkillClient(
   backend: ExecutionBackend,
   configuration: RunnableConfiguration,
+  options?: {
+    readonly resolveMemoryMiB?: (workspaceId: string) => Promise<number | undefined>;
+    readonly resolveCpuMillis?: (workspaceId: string) => Promise<number | undefined>;
+  },
 ): SkillClient {
-  const profile = resolveExecutionProfile(configuration);
   return {
     async available() {
       return true;
@@ -203,6 +206,11 @@ export function createExecutionSkillClient(
       };
 
       try {
+        const [memoryMiB, cpuMillis] = await Promise.all([
+          options?.resolveMemoryMiB?.(validJob.workspaceId),
+          options?.resolveCpuMillis?.(validJob.workspaceId),
+        ]);
+        const profile = resolveExecutionProfileForMemory(configuration, { memoryMiB, cpuMillis });
         const state = await prepareExecutionAllocation(
           backend,
           configuration,

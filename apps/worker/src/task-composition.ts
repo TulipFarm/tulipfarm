@@ -23,6 +23,7 @@ import { workspaceMcpFromEnvironment } from './workspace-mcp-composition.ts';
 import type { McpExecutionFactory } from '@tulipfarm/agents/mcp-runtime';
 import { githubTaskTools } from './github-composition.ts';
 import { withKnowledgeSourceAuthorization } from '@tulipfarm/knowledge';
+import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
 import type { KnowledgeToolsFactory } from '@tulipfarm/agents/tools';
 import { createKnowledgeTools } from './knowledge-tools-composition.ts';
 import { createSkillExecutionFactory } from '@tulipfarm/agents/skill-execution';
@@ -84,6 +85,10 @@ export function createTaskComposition(
         secrets: taskBrowserSecrets(secrets),
         meter: taskBrowserMeter(runtime),
         files: files ?? undefined,
+        resolveMemoryMiB: workspaceId =>
+          loadWorkspaceMachineSizes(runtime, workspaceId).then(settings => settings.browserMemoryMiB),
+        resolveCpuMillis: workspaceId =>
+          loadWorkspaceMachineSizes(runtime, workspaceId).then(settings => settings.browserCpuMillis),
         loadLogin: async ({ workspaceId, actor, sessionId, loginId }) => {
           const login = await browserLogins.use(workspaceId, actor, loginId);
           await browser!.client.loadLogin(sessionId, { id: login.id, site: login.site, state: login.state });

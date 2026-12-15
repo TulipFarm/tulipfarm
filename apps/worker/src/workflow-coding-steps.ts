@@ -18,6 +18,7 @@ import { log } from '@tulipfarm/observability';
 import type { SecretOrigin, Secrets } from '@tulipfarm/secrets';
 import { recordUse, resolveForSend } from '@tulipfarm/secrets/send';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
+import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
 import { createWorkflows, type CodingStepRunner } from '@tulipfarm/workflows';
 import type { CodingStepJob, CodingStepResult } from '@tulipfarm/workflows/contracts';
 import { codingRunServices } from './coding-runs.ts';
@@ -380,6 +381,7 @@ export function createWorkflowCodingActivities(
         } satisfies CodingStepResult;
       fork = { fullName: forkResult.fullName, owner: forkResult.owner };
     }
+    const machineSizes = await loadWorkspaceMachineSizes(runtime, workspaceId);
     const outcome = await runCodingJob(
       backend,
       configuration,
@@ -389,6 +391,8 @@ export function createWorkflowCodingActivities(
         repository: job.repository,
         task: codingStepPrompt(job),
         branch: job.branch,
+        memoryMiB: machineSizes.codingMemoryMiB,
+        cpuMillis: machineSizes.codingCpuMillis,
         agent: job.agent,
         model: job.model,
         planToken: plan.token,

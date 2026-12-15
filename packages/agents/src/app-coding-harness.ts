@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import type {
-  ExecutionBackend,
-  ExecutionConfiguration,
-  ExecutionJob,
-  ExecutionSecret,
+import {
+  resolveExecutionProfileForMemory,
+  type ExecutionBackend,
+  type ExecutionConfiguration,
+  type ExecutionJob,
+  type ExecutionSecret,
 } from '@tulipfarm/execution-contract';
 import { codingPlanSecret, copilotPrefixCommand, copilotTokenPrefix } from './coding-runs.ts';
 
@@ -82,6 +83,8 @@ export type AppHarnessTurnInput = {
   readonly harness: AppHarnessKind;
   readonly prompt: string;
   readonly configuration?: Exclude<ExecutionConfiguration, { mode: 'off' }>;
+  readonly memoryMiB?: number;
+  readonly cpuMillis?: number;
   readonly conversationContext?: string;
   readonly initialBundle?: Uint8Array;
   readonly bundleReadUrl?: string;
@@ -580,10 +583,9 @@ export async function runAppHarnessTurn(
     jobId: randomUUID(),
   };
   const deadline = new Date(Date.now() + timeoutMs).toISOString();
-  const baseProfile = input.configuration?.policy.profiles.find(
-    p => p.id === input.configuration?.policy.defaultProfile,
-  ) ??
-    backend.descriptor.profiles[0] ?? { id: 'default', resources: { kind: 'shared' as const } };
+  const baseProfile = input.configuration
+    ? resolveExecutionProfileForMemory(input.configuration, { memoryMiB: input.memoryMiB, cpuMillis: input.cpuMillis })
+    : (backend.descriptor.profiles[0] ?? { id: 'default', resources: { kind: 'shared' as const } });
   const desiredTemplate = spawnboxTemplateForHarness(input.harness);
   const availableTemplates = backend.descriptor.templates;
   const chosenTemplate =

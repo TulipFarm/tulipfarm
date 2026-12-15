@@ -74,6 +74,7 @@ import { createEvalActivities } from './eval-activities.ts';
 import { createWorkspaceMcpDiscoveryActivities, createWorkspaceMcpHostedSweep } from './workspace-mcp-composition.ts';
 import { createSkillExecutionFactory } from '@tulipfarm/agents/skill-execution';
 import { createChatExecution, type ChatExecution } from '@tulipfarm/agents/chat-execution';
+import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
 import { codingRunsFactory, createCodingRunActivities, createCodingRunDispatcher } from './coding-runs.ts';
 import { createCodeSessionActivities } from './code-sessions.ts';
 import { createWorkflowCodingActivities, createWorkflowCodingDispatcher } from './workflow-coding-steps.ts';
@@ -98,15 +99,30 @@ let chatExecution: ChatExecution | undefined;
 let coding: { backend: ExecutionBackend; configuration: Exclude<ExecutionConfiguration, { mode: 'off' }> } | undefined;
 let snippets: SnippetClient | undefined;
 let skillClient: SkillClient | undefined;
+let resolveExecutionMemoryMiB: ((workspaceId: string) => Promise<number | undefined>) | undefined;
+let resolveExecutionCpuMillis: ((workspaceId: string) => Promise<number | undefined>) | undefined;
+const executionMemoryMiB = (workspaceId: string) =>
+  resolveExecutionMemoryMiB?.(workspaceId) ?? Promise.resolve(undefined);
+const executionCpuMillis = (workspaceId: string) =>
+  resolveExecutionCpuMillis?.(workspaceId) ?? Promise.resolve(undefined);
 if (role !== 'knowledge') {
   try {
     const configuration = executionConfiguration();
     const backend = configuredExecutionBackend(configuration);
     if (backend && configuration.mode !== 'off') {
-      chatExecution = createChatExecution(backend, configuration);
+      chatExecution = createChatExecution(backend, configuration, {
+        resolveMemoryMiB: executionMemoryMiB,
+        resolveCpuMillis: executionCpuMillis,
+      });
       coding = { backend, configuration };
-      snippets = createExecutionSnippetClient(backend, configuration);
-      skillClient = createExecutionSkillClient(backend, configuration);
+      snippets = createExecutionSnippetClient(backend, configuration, {
+        resolveMemoryMiB: executionMemoryMiB,
+        resolveCpuMillis: executionCpuMillis,
+      });
+      skillClient = createExecutionSkillClient(backend, configuration, {
+        resolveMemoryMiB: executionMemoryMiB,
+        resolveCpuMillis: executionCpuMillis,
+      });
     }
   } catch (error) {
     await shutdownExtensions();
@@ -176,6 +192,10 @@ async function run() {
     const coreResources = role === 'knowledge' ? undefined : resources;
     const knowledgeResources = role === 'core' ? undefined : resources;
     if (coreResources) {
+      resolveExecutionMemoryMiB = workspaceId =>
+        loadWorkspaceMachineSizes(coreResources.runtime, workspaceId).then(settings => settings.executionMemoryMiB);
+      resolveExecutionCpuMillis = workspaceId =>
+        loadWorkspaceMachineSizes(coreResources.runtime, workspaceId).then(settings => settings.executionCpuMillis);
       memberProfiles = createMemberProfileComposition({
         runtime: coreResources.runtime,
         source: coreResources.memberProfiles,

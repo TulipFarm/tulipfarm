@@ -5,6 +5,7 @@ import { temporalConnectionOptions } from '@tulipfarm/config/temporal';
 import { createFileOutput, type FileOutputStore } from '@tulipfarm/conversations/file-outputs';
 import type { ConversationRuntime, ResumeCodingRun } from '@tulipfarm/conversations/runtime';
 import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
+import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
 import {
   codingRunLimitMs,
   createCodingRuns,
@@ -97,6 +98,10 @@ export function codingRunServices(
       ((workspaceId, actor, origin, login) =>
         (reads ??= githubChatReads(runtime)).cloneToken(workspaceId, actor, origin, login)),
     propose: (workspaceId, run) => proposeCodingRun(runtime, workspaceId, run),
+    resolveMemoryMiB: workspaceId =>
+      loadWorkspaceMachineSizes(runtime, workspaceId).then(settings => settings.codingMemoryMiB),
+    resolveCpuMillis: workspaceId =>
+      loadWorkspaceMachineSizes(runtime, workspaceId).then(settings => settings.codingCpuMillis),
   };
 }
 
@@ -229,6 +234,7 @@ export function createCodingRunActivities(
             fork = { fullName: forkResult.fullName, owner: forkResult.owner };
           }
         }
+        const machineSizes = await loadWorkspaceMachineSizes(runtime, input.workspaceId);
         const outcome = await runCodingJob(
           backend,
           configuration,
@@ -238,6 +244,8 @@ export function createCodingRunActivities(
             repository: input.call.repository,
             task: input.call.task,
             branch: input.call.branch ?? null,
+            memoryMiB: machineSizes.codingMemoryMiB,
+            cpuMillis: machineSizes.codingCpuMillis,
             agent: input.call.agent,
             model: input.call.model ?? null,
             planToken: plan.token,

@@ -196,6 +196,8 @@ export type TaskBrowser = {
     | ((input: { workspaceId: string; actor: HumanActor; sessionId: string; loginId: string }) => Promise<void>)
     | undefined;
   loadTaskState?: ((input: { workspaceId: string; taskId: string; sessionId: string }) => Promise<void>) | undefined;
+  resolveMemoryMiB?: ((workspaceId: string) => Promise<number | undefined>) | undefined;
+  resolveCpuMillis?: ((workspaceId: string) => Promise<number | undefined>) | undefined;
 };
 export type TaskSecretsAccess = {
   tools: TaskSecretTools;
@@ -381,6 +383,8 @@ export function createAgentExecutor(options: Options) {
         mode: 'task',
         imageInput: false,
         files: files ? taskBrowserFiles(files, ids, actor, task.taskId) : undefined,
+        resolveMemoryMiB: browser.resolveMemoryMiB ? () => browser.resolveMemoryMiB!(ids.workspaceId) : undefined,
+        resolveCpuMillis: browser.resolveCpuMillis ? () => browser.resolveCpuMillis!(ids.workspaceId) : undefined,
         allowedSites: task.settings?.sites,
         secrets: holder
           ? () =>

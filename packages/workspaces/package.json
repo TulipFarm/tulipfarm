@@ -11,6 +11,14 @@
       "types": "./dist/action-review-contracts.d.ts",
       "default": "./dist/action-review-contracts.js"
     },
+    "./machine-sizes": {
+      "types": "./dist/machine-sizes.d.ts",
+      "default": "./dist/machine-sizes.js"
+    },
+    "./machine-sizes-contracts": {
+      "types": "./dist/machine-sizes-contracts.d.ts",
+      "default": "./dist/machine-sizes-contracts.js"
+    },
     "./soul-explorer": {
       "types": "./dist/soul-explorer.d.ts",
       "default": "./dist/soul-explorer.js"

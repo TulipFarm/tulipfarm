@@ -13,6 +13,7 @@ import {
   AddIcon,
   AgentIcon,
   AppsIcon,
+  BoxIcon,
   ChartBarIcon,
   ChatIcon,
   CheckIcon,
@@ -133,6 +134,7 @@ export type WorkspacePath =
   | '/$workspaceSlug/settings/secrets'
   | '/$workspaceSlug/settings/browser-logins'
   | '/$workspaceSlug/settings/code'
+  | '/$workspaceSlug/settings/sandbox'
   | '/$workspaceSlug/settings/models'
   | '/$workspaceSlug/settings/usage'
   | '/$workspaceSlug/settings/api'
@@ -370,6 +372,13 @@ const codeSettingsPage: Page = {
   detail: 'Branch prefix, pull request defaults, and code reviewers',
   keywords: ['code', 'coding', 'pr', 'git', 'claude', 'codex', 'copilot'],
 };
+const sandboxSettingsPage: Page = {
+  label: 'Sandbox',
+  to: '/$workspaceSlug/settings/sandbox',
+  icon: BoxIcon,
+  detail: 'Default machine sizes for coding, browser, and execution sandboxes',
+  keywords: ['sandbox', 'machine', 'memory', 'ram', 'compute', 'size'],
+};
 const models: Page = {
   label: 'Models',
   to: '/$workspaceSlug/settings/models',
@@ -412,6 +421,7 @@ const settingsPages: Page[] = [
   tableAccess,
   models,
   codeSettingsPage,
+  sandboxSettingsPage,
   usage,
   externalAccess,
   soul,
@@ -435,6 +445,7 @@ const pages = [
   secrets,
   browserLogins,
   codeSettingsPage,
+  sandboxSettingsPage,
   models,
   usage,
   externalAccess,
@@ -456,6 +467,7 @@ export const searchPages = [
   ...administrationPages,
   models,
   codeSettingsPage,
+  sandboxSettingsPage,
   usage,
   externalAccess,
   account,

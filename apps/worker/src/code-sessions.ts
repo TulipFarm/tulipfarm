@@ -5,6 +5,7 @@ import { temporalConnectionOptions } from '@tulipfarm/config/temporal';
 import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
 import type { ConversationRuntime } from '@tulipfarm/conversations/runtime';
 import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
+import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
 import {
   CODE_SESSION_COMMIT_TRAILER,
   parseCodeStageMarker,
@@ -298,6 +299,7 @@ export function createCodeSessionActivities(
       const heartbeatTimer = setInterval(() => {
         Context.current().heartbeat({ stage, sessionId });
       }, 30_000);
+      const machineSizes = await loadWorkspaceMachineSizes(runtime, workspaceId);
       let job;
       try {
         job = await runCodingJob(
@@ -309,6 +311,8 @@ export function createCodeSessionActivities(
             repository: session.repository,
             task: prompt,
             branch: cloneBranch,
+            memoryMiB: machineSizes.codingMemoryMiB,
+            cpuMillis: machineSizes.codingCpuMillis,
             agent: effectiveAgent,
             planToken: plan.token,
             githubToken: github.token,
@@ -571,6 +575,7 @@ export function createCodeSessionActivities(
         const heartbeatTimer = setInterval(() => {
           Context.current().heartbeat({ stage: 'review', sessionId, reviewer: reviewAgent });
         }, 30_000);
+        const machineSizes = await loadWorkspaceMachineSizes(runtime, workspaceId);
         let job;
         try {
           job = await runCodingJob(
@@ -582,6 +587,8 @@ export function createCodeSessionActivities(
               repository: session.repository,
               task: reviewPrompt,
               branch: session.sessionBranch,
+              memoryMiB: machineSizes.codingMemoryMiB,
+              cpuMillis: machineSizes.codingCpuMillis,
               agent: reviewAgent,
               planToken: plan.token,
               githubToken: github.token,

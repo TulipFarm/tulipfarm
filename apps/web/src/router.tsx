@@ -139,6 +139,7 @@ const AppearanceSettingsPage = lazyRouteComponent(routePage('appearanceSettings'
 const SecretsSettingsPage = lazyRouteComponent(routePage('secretsSettings'), 'SecretsSettingsPage');
 const BrowserLoginsSettingsPage = lazyRouteComponent(routePage('browserLoginsSettings'), 'BrowserLoginsSettingsPage');
 const CodeSettingsPage = lazyRouteComponent(routePage('codeSettings'), 'CodeSettingsPage');
+const SandboxSettingsPage = lazyRouteComponent(routePage('sandboxSettings'), 'SandboxSettingsPage');
 const ExternalAccessSettingsPage = lazyRouteComponent(
   routePage('externalAccessSettings'),
   'ExternalAccessSettingsPage',
@@ -1017,6 +1018,11 @@ const workspaceCodeSettingsRoute = createRoute({
   path: 'settings/code',
   component: CodeSettingsPage,
 });
+const workspaceSandboxSettingsRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: 'settings/sandbox',
+  component: SandboxSettingsPage,
+});
 const workspaceExternalAccessRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'settings/api',
@@ -1221,6 +1227,7 @@ export const router = createRouter({
       workspaceSecretsRoute,
       workspaceBrowserLoginsRoute,
       workspaceCodeSettingsRoute,
+      workspaceSandboxSettingsRoute,
       workspaceExternalAccessRoute,
       workspaceModelsRoute,
       workspaceUsageRoute,

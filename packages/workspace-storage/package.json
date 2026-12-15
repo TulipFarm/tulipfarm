@@ -11,6 +11,14 @@
       "types": "./dist/action-review.d.ts",
       "default": "./dist/action-review.js"
     },
+    "./machine-sizes-contracts": {
+      "types": "./dist/machine-sizes-contracts.d.ts",
+      "default": "./dist/machine-sizes-contracts.js"
+    },
+    "./machine-sizes": {
+      "types": "./dist/machine-sizes.d.ts",
+      "default": "./dist/machine-sizes.js"
+    },
     "./knowledge-retrieval": {
       "types": "./dist/knowledge-retrieval.d.ts",
       "default": "./dist/knowledge-retrieval.js"

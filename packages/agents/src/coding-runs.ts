@@ -58,6 +58,8 @@ export type CodingRunServices = {
   ): Promise<CodingRunPlan | null>;
   hasPlan(workspaceId: string, membershipId: string, provider: CodingPlanProvider): Promise<boolean>;
   builtInPiToken?(): string | null;
+  resolveMemoryMiB?(workspaceId: string): Promise<number | undefined>;
+  resolveCpuMillis?(workspaceId: string): Promise<number | undefined>;
   github(
     workspaceId: string,
     actor: HumanActor,
@@ -433,6 +435,10 @@ export function createCodingRuns(
         run.githubLogin,
       );
       if (!github) return run.githubLogin ? namedGitHubRequired(run.githubLogin) : githubRequired;
+      const [memoryMiB, cpuMillis] = await Promise.all([
+        services.resolveMemoryMiB?.(workspaceId),
+        services.resolveCpuMillis?.(workspaceId),
+      ]);
       const {
         base: _base,
         pushed: _pushed,
@@ -450,6 +456,8 @@ export function createCodingRuns(
           model: call.model ?? null,
           planToken: plan.token,
           githubToken: github.token,
+          ...(memoryMiB !== undefined ? { memoryMiB } : {}),
+          ...(cpuMillis !== undefined ? { cpuMillis } : {}),
         },
         signal,
       );
@@ -468,6 +476,8 @@ export type CodingJob = {
   model?: string | null;
   planToken: string;
   githubToken: string;
+  memoryMiB?: number | undefined;
+  cpuMillis?: number | undefined;
   push?: { branch: string; name: string; email: string; message: string; repository?: string };
 };
 export type CodingJobOutcome = {
@@ -506,6 +516,8 @@ export async function runCodingJob(
     {
       workspaceId: job.workspaceId,
       areaId: job.areaId,
+      ...(job.memoryMiB !== undefined ? { memoryMiB: job.memoryMiB } : {}),
+      ...(job.cpuMillis !== undefined ? { cpuMillis: job.cpuMillis } : {}),
       command: {
         program: 'bash',
         args: [

@@ -82,6 +82,8 @@ export type AppWork = {
   readonly host: AppHost;
   readonly credits: CreditGate;
   readonly workspaces: () => AsyncIterable<string>;
+  readonly resolveMemoryMiB?: (workspaceId: string) => Promise<number | undefined>;
+  readonly resolveCpuMillis?: (workspaceId: string) => Promise<number | undefined>;
 };
 
 const table = (tx: AppTransaction, name: string) => `${escapeIdentifier(tx.schema)}.${escapeIdentifier(name)}`;
@@ -246,6 +248,10 @@ export function createAppActivities(work: AppWork) {
     }
     if (build.recipe.kind === 'server') throw new Error('Server recipes build through buildServer');
     const builder = work.builder!;
+    const [memoryMiB, cpuMillis] = await Promise.all([
+      work.resolveMemoryMiB?.(workspaceId),
+      work.resolveCpuMillis?.(workspaceId),
+    ]);
     const timeout = AbortSignal.timeout(appLimits.buildSeconds * 1000);
     const result = await builder
       .build(
@@ -255,6 +261,8 @@ export function createAppActivities(work: AppWork) {
           buildId: build.id,
           recipe: build.recipe,
           source: () => archive(repository, build.commit),
+          ...(memoryMiB !== undefined ? { memoryMiB } : {}),
+          ...(cpuMillis !== undefined ? { cpuMillis } : {}),
           limits: {
             seconds: appLimits.buildSeconds,
             outputBytes: appLimits.artifactBytes,
@@ -296,6 +304,10 @@ export function createAppActivities(work: AppWork) {
     if (build.recipe.kind !== 'server') throw new Error(`Build ${build.id} is not a server build`);
     const recipe = build.recipe;
     const repository = await work.source(workspaceId, build.appId, build.commit);
+    const [memoryMiB, cpuMillis] = await Promise.all([
+      work.resolveMemoryMiB?.(workspaceId),
+      work.resolveCpuMillis?.(workspaceId),
+    ]);
     const timeout = AbortSignal.timeout(appLimits.buildSeconds * 1000);
     const result = await work.builder!.buildServer!(
       {
@@ -304,6 +316,8 @@ export function createAppActivities(work: AppWork) {
         buildId: build.id,
         recipe,
         source: () => archive(repository, build.commit),
+        ...(memoryMiB !== undefined ? { memoryMiB } : {}),
+        ...(cpuMillis !== undefined ? { cpuMillis } : {}),
         limits: {
           seconds: appLimits.buildSeconds,
           outputBytes: appLimits.artifactBytes,

@@ -6,6 +6,7 @@ import { Client, Connection } from '@temporalio/client';
 import { resolveAppHarness, runAppHarnessTurn, type AppHarnessKind } from '@tulipfarm/agents/app-coding-harness';
 import { createAppEditing, type AppEditing, type AppTurnOutcome } from '@tulipfarm/agents/app-tools';
 import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
+import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
 import { codingRunServices } from './coding-runs.ts';
 import {
   appBuildWorkflowId,
@@ -178,6 +179,7 @@ export function workerAppEditing(
               const env = options.env ?? process.env;
               harnessToken = env.ANTHROPIC_API_KEY || undefined;
             }
+            const machineSizes = await loadWorkspaceMachineSizes(runtime, input.workspaceId);
             return runAppHarnessTurn(coding.backend, {
               workspaceId: input.workspaceId,
               appId: input.appId,
@@ -186,6 +188,8 @@ export function workerAppEditing(
               harness,
               prompt: input.prompt,
               configuration: coding.configuration,
+              memoryMiB: machineSizes.codingMemoryMiB,
+              cpuMillis: machineSizes.codingCpuMillis,
               timeoutMs: 6 * 60_000,
               ...(input.initialBundle ? { initialBundle: input.initialBundle } : {}),
               ...(harnessToken ? { harnessToken } : {}),

@@ -236,6 +236,8 @@ export type McpHostLaunch = {
     readonly placement: McpHostPlacement;
   }>;
   readonly egress: readonly string[];
+  readonly memoryMiB?: number | undefined;
+  readonly cpuMillis?: number | undefined;
 };
 
 export type McpHost = {
@@ -283,6 +285,8 @@ export type AppBuildInput = {
   readonly recipe: AppCommandRecipe;
   readonly source: () => AsyncIterable<Uint8Array>;
   readonly limits: { readonly seconds: number; readonly outputBytes: number; readonly outputFiles: number };
+  readonly memoryMiB?: number | undefined;
+  readonly cpuMillis?: number | undefined;
 };
 
 export type AppBuildResult =
@@ -398,7 +402,11 @@ export type BrowserHostConnection = {
 export type BrowserHost = {
   open(
     sessionId: string,
-    options?: { readonly workspaceId?: string | undefined },
+    options?: {
+      readonly workspaceId?: string | undefined;
+      readonly memoryMiB?: number | undefined;
+      readonly cpuMillis?: number | undefined;
+    },
     signal?: AbortSignal,
   ): Promise<BrowserHostConnection>;
   resolve(sessionId: string, signal?: AbortSignal): Promise<BrowserHostConnection | null>;

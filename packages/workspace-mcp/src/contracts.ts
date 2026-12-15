@@ -279,6 +279,8 @@ export type McpHostLaunch = {
   env: Record<string, string>;
   protectedSecrets: Array<{ variable: string; value: string; hosts: string[]; placement: McpHostPlacement }>;
   egress: string[];
+  memoryMiB?: number;
+  cpuMillis?: number;
 };
 export type McpHostPort = {
   provision(input: McpHostLaunch, signal: AbortSignal): Promise<{ sandboxId: string }>;

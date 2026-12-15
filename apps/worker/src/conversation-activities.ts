@@ -23,6 +23,7 @@ import {
 } from '@tulipfarm/agents/inference';
 import { chatTurnFiles } from './turn-files-composition.ts';
 import type { AttachmentBytes } from '@tulipfarm/conversations/attachments';
+import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
 import type { FileBytes } from '@tulipfarm/files';
 import type { GitHubSubscriptions } from '@tulipfarm/workflows/github-triggers';
 import type { Work as WorkflowWork } from '@tulipfarm/workflows/contracts';
@@ -432,6 +433,10 @@ export function meteredReply(
             imageInput: routeCapabilities(validatedRoute).imageInput,
             secrets: chatBrowserSecrets(secretServices),
             meter: chatBrowserMeter(runtime),
+            resolveMemoryMiB: (id: string) =>
+              loadWorkspaceMachineSizes(runtime, id).then(settings => settings.browserMemoryMiB),
+            resolveCpuMillis: (id: string) =>
+              loadWorkspaceMachineSizes(runtime, id).then(settings => settings.browserCpuMillis),
             opened: async (target: { workspaceId: string; actor: typeof requester; sessionId: string }) => {
               if (!browserProfiles.enabled()) return;
               try {
