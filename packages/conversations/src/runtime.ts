@@ -124,6 +124,7 @@ import {
   type ResumeMcpAction,
   type RuntimeTransaction,
   type TitleListener,
+  runAuthorizedTransaction,
 } from './runtime-helpers.ts';
 import { createCompactionRuntime } from './runtime-compaction.ts';
 import { loadTurnContext } from './runtime-context.ts';
@@ -172,13 +173,21 @@ export function createConversationExecutor(
   const replayable = (chat: { slack: unknown; context: unknown }) =>
     Boolean(resumeMcp || resumeApiCall || resumeCodingRun) && !chat.slack && !chat.context;
 
-  async function transaction<T>(workspaceId: string, operation: (tx: RuntimeTransaction) => Promise<T>) {
+  async function transaction<T>(
+    workspaceId: string,
+    operation: (tx: RuntimeTransaction) => Promise<T>,
+    mode: 'read' | 'write' = 'read',
+  ) {
     return guardChatReplyFinal(() =>
-      deferRemoteSourceChecks(() =>
-        runtime.transaction(workspaceId, { minimum: 1, maximum: commonCompatibility.maximum }, async tx => {
-          await lockAuthorization(tx);
-          return operation(bindFileSources(tx));
-        }),
+      runAuthorizedTransaction(
+        lockMode =>
+          deferRemoteSourceChecks(() =>
+            runtime.transaction(workspaceId, { minimum: 1, maximum: commonCompatibility.maximum }, async tx => {
+              await lockAuthorization(tx, lockMode);
+              return operation(bindFileSources(tx));
+            }),
+          ),
+        mode,
       ),
     );
   }

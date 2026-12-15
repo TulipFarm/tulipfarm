@@ -117,7 +117,7 @@ export function createWorkflowProviders(runtime: WorkflowRuntime, options: Provi
         const row = await authorize(tx, trigger, actor.membershipId);
         return { id: row.id, name: row.name, source: row.source };
       },
-      'write',
+      'read',
     );
   }
   async function audit(tx: AuthorizationTransaction, membershipId: string, id: string, operation: string) {
@@ -336,7 +336,7 @@ export function createWorkflowProviders(runtime: WorkflowRuntime, options: Provi
         ).rows[0];
         return providerStatusSchema.parse(row ?? { lastSuccess: null, error: null, pending: 0, nextPoll: null });
       },
-      'write',
+      'read',
     );
   }
   async function poll(workspaceId: string) {
@@ -497,19 +497,19 @@ export function createWorkflowProviders(runtime: WorkflowRuntime, options: Provi
     }
   }
   const grants = (workspaceId: string, user: string, id: string) =>
-    memberTransaction(workspaceId, user, tx => listGrants(tx, user, id, 'provider'), 'write');
+    memberTransaction(workspaceId, user, tx => listGrants(tx, user, id, 'provider'), 'read');
   const share = (workspaceId: string, user: string, id: string, value: unknown) =>
     memberTransaction(workspaceId, user, tx => changeGrant(tx, user, id, value, 'provider'), 'write');
   async function test(workspaceId: string, user: string, input: unknown) {
-    await memberTransaction(workspaceId, user, tx => workflowMember(tx, user), 'write');
+    await memberTransaction(workspaceId, user, tx => workflowMember(tx, user), 'read');
     const result = await discovery.test(input);
-    await memberTransaction(workspaceId, user, tx => workflowMember(tx, user), 'write');
+    await memberTransaction(workspaceId, user, tx => workflowMember(tx, user), 'read');
     return result;
   }
   async function resources(workspaceId: string, user: string, input: unknown) {
-    await memberTransaction(workspaceId, user, tx => workflowMember(tx, user), 'write');
+    await memberTransaction(workspaceId, user, tx => workflowMember(tx, user), 'read');
     const result = await discovery.resources(input);
-    await memberTransaction(workspaceId, user, tx => workflowMember(tx, user), 'write');
+    await memberTransaction(workspaceId, user, tx => workflowMember(tx, user), 'read');
     return result;
   }
   return {

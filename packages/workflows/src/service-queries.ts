@@ -197,7 +197,7 @@ export function createWorkflowQueries(deps: {
         }
         return workflowCalendarSchema.parse({ workflows, actions, more });
       },
-      'write',
+      'read',
     );
   }
   async function inboxItems(workspaceId: string, user: string): Promise<WorkflowInboxItem[]> {
@@ -464,7 +464,7 @@ export function createWorkflowQueries(deps: {
           ).rows,
         );
       },
-      'write',
+      'read',
     );
   }
   async function usingTable(workspaceId: string, user: string, tableId: string) {
@@ -623,7 +623,7 @@ export function createWorkflowQueries(deps: {
           canManage: await hasGrant(tx, actor.membershipId, id, 'manage'),
         });
       },
-      'write',
+      'read',
     );
   }
   const actionableSkips = ['github-repository-not-connected'];
@@ -688,7 +688,7 @@ export function createWorkflowQueries(deps: {
         }
         return totalCount === undefined ? { runs: result, nextCursor } : { runs: result, nextCursor, totalCount };
       },
-      'write',
+      'read',
     );
   }
   async function unreadableAgentResult(

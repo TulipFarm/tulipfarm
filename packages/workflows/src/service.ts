@@ -508,7 +508,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
       workspaceId,
       user,
       async tx => requireGitHubRepository(tx, trigger, (await workflowMember(tx, user)).membershipId),
-      'write',
+      'read',
     );
   }
   async function revisionHasGitHub(tx: WorkflowTransaction, id: string, revision: string | null) {
@@ -550,7 +550,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
           filter: trigger.filter ? recordFilterLabels(definition.fields, trigger.filter) : null,
         };
       },
-      'write',
+      'read',
     );
   }
   async function rowSourceLabels(workspaceId: string, user: string, trigger: RowTrigger) {
@@ -566,7 +566,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
           filter: trigger.filter ? recordFilterLabels(definition.fields, trigger.filter) : null,
         };
       },
-      'write',
+      'read',
     );
   }
   async function checkTableSteps(workspaceId: string, user: string, definition: z.infer<typeof definitionSchema>) {
@@ -580,7 +580,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
           await requireTableStepAuthority(tx, definition, membershipId, []);
         return labels;
       },
-      'write',
+      'read',
     );
   }
   async function save(

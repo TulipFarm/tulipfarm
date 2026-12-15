@@ -94,6 +94,13 @@ export class PersonalMemoryDenied extends AccessDenied {}
 export class McpEgressDenied extends AccessDenied {
   readonly code = 'mcp-egress-denied';
 }
+export class AuthorizationLockUpgradeError extends Error {
+  readonly code = 'authorization-lock-upgrade';
+
+  constructor() {
+    super('Authorization lock cannot be upgraded from read to write within an active transaction');
+  }
+}
 
 function table(transaction: AuthorizationTransaction, name: string) {
   return `${escapeIdentifier(transaction.schema)}.${escapeIdentifier(name)}`;
@@ -101,11 +108,21 @@ function table(transaction: AuthorizationTransaction, name: string) {
 
 const lockBudgetMs = 15_000;
 
+function alreadyLocked(transaction: AuthorizationTransaction, mode: 'read' | 'write') {
+  if (knownInTransaction(transaction.client, 'authorization:write')) return true;
+  if (knownInTransaction(transaction.client, 'authorization:read')) {
+    if (mode === 'write') throw new AuthorizationLockUpgradeError();
+    return true;
+  }
+  return false;
+}
+
 export async function lockAuthorization(
   transaction: AuthorizationTransaction,
   mode: 'read' | 'write' = 'read',
   options: { retry?: boolean; budgetMs?: number } = {},
 ) {
+  if (alreadyLocked(transaction, mode)) return;
   await takeAuthorizationLock(transaction, mode, options);
   heldLock(transaction, mode);
 }
@@ -253,6 +270,7 @@ export async function lockAndResolveHuman(
   userId: string,
   mode: 'read' | 'write' = 'read',
 ) {
+  if (alreadyLocked(transaction, mode)) return resolveHuman(transaction, userId);
   if (mode === 'write') {
     const { taken, followed } = await retryLockWait(
       transaction,

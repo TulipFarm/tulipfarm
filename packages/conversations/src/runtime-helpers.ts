@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { closeUnavailableDraft } from './activity.ts';
 
 import { z } from 'zod';
 
 import {
   AccessDenied,
+  AuthorizationLockUpgradeError,
   SourceAuthorizationUnavailable,
   currentMember,
   uuidSchema,
@@ -391,6 +393,37 @@ export function replyFailureCause(error: unknown): string | undefined {
   if (error instanceof SourceAuthorizationUnavailable && code === 'github-rate-limited') return code;
   if (code === 'tool-unavailable') return code;
   return undefined;
+}
+const retryableDatabaseConflictCodes = new Set(['40P01', '40001', '55P03']);
+export function retryableDatabaseConflict(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && typeof current === 'object' && current !== null; depth++) {
+    const code = 'code' in current ? current.code : undefined;
+    if (typeof code === 'string' && retryableDatabaseConflictCodes.has(code)) return true;
+    current = 'cause' in current ? current.cause : undefined;
+  }
+  return false;
+}
+export async function runAuthorizedTransaction<T>(
+  attempt: (mode: 'read' | 'write') => Promise<T>,
+  initialMode: 'read' | 'write' = 'read',
+  maxConflictRetries = 3,
+): Promise<T> {
+  let mode = initialMode;
+  for (let retries = 0; ;) {
+    try {
+      return await attempt(mode);
+    } catch (error) {
+      if (mode === 'read' && error instanceof AuthorizationLockUpgradeError) {
+        mode = 'write';
+        continue;
+      }
+      if (retries >= maxConflictRetries || !retryableDatabaseConflict(error)) throw error;
+      const backoff = Math.min(400, 25 * 2 ** retries) * (0.5 + Math.random());
+      retries++;
+      await delay(backoff);
+    }
+  }
 }
 export const terminalReplyCauses = new Set(['tool-unavailable']);
 export const conversationToolNameAllowed = (name: string) => /^[a-z][a-zA-Z0-9.]{0,63}$/.test(name);

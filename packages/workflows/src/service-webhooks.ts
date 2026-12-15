@@ -510,7 +510,7 @@ export function createWorkflowWebhooks(deps: {
           ).rows,
         });
       },
-      'write',
+      'read',
     );
   }
 

@@ -20,7 +20,7 @@ import {
   type AuthorizationTransaction,
 } from '@tulipfarm/access';
 
-import { commonCompatibility, transientStorageError } from '@tulipfarm/workspace-storage/runtime';
+import { afterCommit, commonCompatibility, transientStorageError } from '@tulipfarm/workspace-storage/runtime';
 import { chatToolCallLimit } from './contracts.ts';
 import { notifyConversationTool } from './event-publisher.ts';
 import { conversationResultSchema, mergeSources, type SourceDependency } from './results.ts';
@@ -57,6 +57,8 @@ import {
   protectedOutputSchema,
   readableDrafts,
   renewConversationReplyLease,
+  retryableDatabaseConflict,
+  runAuthorizedTransaction,
   skillFailure,
   staged,
   table,
@@ -168,7 +170,9 @@ export function createTurnToolExecutor(deps: {
         flushDeferredRemoteSourceChecks();
         const memory = await readPersonalMemoryContext(tx, chat.requester, source.currentMessage.text);
         if (memory?.content)
-          inheritedSources.push({ kind: 'personal-memory', membershipId: chat.requester.membershipId });
+          afterCommit(tx.client, () => {
+            inheritedSources.push({ kind: 'personal-memory', membershipId: chat.requester.membershipId });
+          });
         return memory;
       }),
     );
@@ -257,7 +261,6 @@ export function createTurnToolExecutor(deps: {
               )
             ).rows[0]?.sequence,
           );
-          sequenceReserved = true;
         }
         if (
           (
@@ -302,7 +305,13 @@ export function createTurnToolExecutor(deps: {
         try {
           return await attempt();
         } catch (error) {
-          if (name !== 'skills.read' || retries >= 2 || !transientStorageError(error)) throw error;
+          if (
+            name !== 'skills.read' ||
+            retries >= 2 ||
+            retryableDatabaseConflict(error) ||
+            !transientStorageError(error)
+          )
+            throw error;
           await delay(100 * (retries + 1));
         }
       }
@@ -340,6 +349,9 @@ export function createTurnToolExecutor(deps: {
         ],
       );
       if (!saved.rowCount) throw new Error('tool-receipt-terminal');
+      afterCommit(tx.client, () => {
+        sequenceReserved = true;
+      });
       await notifyConversationTool(tx, {
         workspaceId: fence.workspaceId,
         conversationId: fence.conversationId,
@@ -371,24 +383,29 @@ export function createTurnToolExecutor(deps: {
         protectedOutput.success &&
         z.object({ status: z.literal('applied'), documentId: uuidSchema }).safeParse(protectedOutput.data.result);
       if (knowledgeChange && knowledgeChange.success) {
-        changedKnowledge.add(knowledgeChange.data.documentId);
-        const kept = unchangedKnowledge(inheritedSources);
-        inheritedSources.splice(0, inheritedSources.length, ...kept);
+        const documentId = knowledgeChange.data.documentId;
+        afterCommit(tx.client, () => {
+          changedKnowledge.add(documentId);
+          const kept = unchangedKnowledge(inheritedSources);
+          inheritedSources.splice(0, inheritedSources.length, ...kept);
+        });
       }
       if (protectedOutput.success) {
         const requester = await turnRequester(tx, fence.conversationId, fence.turnId);
         await requireGoogleSources(tx, requester, protectedOutput.data.sources);
         await requireKnowledgeSources(tx, requester, protectedOutput.data.sources);
         await requireWorkflowSources(tx, requester, protectedOutput.data.sources);
-        inheritedSources.push(
-          ...protectedOutput.data.sources.filter(
-            source =>
-              source.kind === 'google-integration' ||
-              source.kind === 'knowledge-document' ||
-              source.kind === 'workflow-definition' ||
-              source.kind === 'workflow-provider',
-          ),
+        const retainedSources = protectedOutput.data.sources.filter(
+          source =>
+            source.kind === 'google-integration' ||
+            source.kind === 'knowledge-document' ||
+            source.kind === 'workflow-definition' ||
+            source.kind === 'workflow-provider',
         );
+        if (retainedSources.length > 0)
+          afterCommit(tx.client, () => {
+            inheritedSources.push(...retainedSources);
+          });
       }
       if ((captureOutput || (interactiveChat && protectedOutput.success)) && call !== undefined) {
         const parsed = protectedOutputSchema.parse(output);
@@ -528,33 +545,35 @@ export function createTurnToolExecutor(deps: {
           await planning?.authorizeTool?.(tx, fence, name, callId);
           const guardedRuntime: ConversationRuntime = {
             transaction: async (workspace, range, action) =>
-              deferRemoteSourceChecks(() =>
-                runtime.transaction(workspace, range, async current => {
-                  if (workspace !== fence.workspaceId) throw new AccessDenied();
-                  await lockAuthorization(current);
-                  const chat = await root(current, fence);
-                  if (!chat) throw new AccessDenied();
-                  await renewConversationReplyLease(current, fence, leaseMs);
-                  if (chat.slack)
-                    await requireResultSources(current, chat.requester, fence.conversationId, currentSources);
-                  if (name !== 'github.personal.execute')
-                    await requireGitHubSources(current, chat.requester, [...inheritedSources, ...currentSources]);
-                  await requireGoogleSources(current, chat.requester, [...inheritedSources, ...currentSources]);
-                  await requireKnowledgeSources(
-                    current,
-                    chat.requester,
-                    unchangedKnowledge([...inheritedSources, ...currentSources]),
-                  );
-                  await requireGoogleFileSources(current, chat.requester, [...inheritedSources, ...fileSources]);
-                  await requireReplyMcpSources(current, chat.requester, fence.conversationId, [
-                    ...inheritedSources,
-                    ...currentSources,
-                  ]);
-                  if (chat.context && externalContext) await externalContext(current, fence, currentSources);
-                  await planning?.authorizeTool?.(current, fence, name, callId);
-                  flushDeferredRemoteSourceChecks();
-                  return action(current);
-                }),
+              runAuthorizedTransaction(lockMode =>
+                deferRemoteSourceChecks(() =>
+                  runtime.transaction(workspace, range, async current => {
+                    if (workspace !== fence.workspaceId) throw new AccessDenied();
+                    await lockAuthorization(current, lockMode);
+                    const chat = await root(current, fence);
+                    if (!chat) throw new AccessDenied();
+                    await renewConversationReplyLease(current, fence, leaseMs);
+                    if (chat.slack)
+                      await requireResultSources(current, chat.requester, fence.conversationId, currentSources);
+                    if (name !== 'github.personal.execute')
+                      await requireGitHubSources(current, chat.requester, [...inheritedSources, ...currentSources]);
+                    await requireGoogleSources(current, chat.requester, [...inheritedSources, ...currentSources]);
+                    await requireKnowledgeSources(
+                      current,
+                      chat.requester,
+                      unchangedKnowledge([...inheritedSources, ...currentSources]),
+                    );
+                    await requireGoogleFileSources(current, chat.requester, [...inheritedSources, ...fileSources]);
+                    await requireReplyMcpSources(current, chat.requester, fence.conversationId, [
+                      ...inheritedSources,
+                      ...currentSources,
+                    ]);
+                    if (chat.context && externalContext) await externalContext(current, fence, currentSources);
+                    await planning?.authorizeTool?.(current, fence, name, callId);
+                    flushDeferredRemoteSourceChecks();
+                    return action(current);
+                  }),
+                ),
               ),
           };
           return { ...context, runtime: guardedRuntime };
