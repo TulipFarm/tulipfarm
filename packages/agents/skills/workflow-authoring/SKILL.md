@@ -1,13 +1,13 @@
 ---
 name: workflow-authoring
-title: Draft a workflow
-description: Draft or update an automated workflow for human review. Use it whenever someone wants work to happen on a schedule, when a row is created or changed, from a webhook, or as a repeatable sequence of steps, even if they do not say "workflow". Also use it to enable or disable one.
+title: Create and configure a workflow
+description: Create, update, enable, or disable an automated workflow. Use it whenever someone wants work to happen on a schedule, when a row is created or changed, from a webhook, or as a repeatable sequence of steps, even if they do not say "workflow".
 tools: workflows.list workflows.read workflows.runs workflows.run workflows.retry workflows.start workflows.cancel workflows.draft workflows.providers
 ---
 
-# Draft a workflow for review
+# Create and configure a workflow
 
-Use this procedure when a person wants work to repeat or run automatically: on a schedule, when a row changes, from a webhook, or on demand. You prepare a draft; a human reviews it on a chat card.
+Use this procedure when a person wants work to repeat or run automatically: on a schedule, when a row changes, from a webhook, or on demand. In workspaces with Auto permission mode, `workflows.draft` saves and activates the workflow immediately; in Ask/review workspaces, it returns a review card for the person to confirm.
 
 When the request spans multiple assets (such as a table, app, agent, workflow, or external channel), use the planning skill and `plans.create` to track all deliverables and final verification, preparing prerequisite tables or agents first with their own skills. When a workflow needs to store, track, or deduplicate structured data across runs (for example processed items, targets, or opened PRs), prefer a TulipFarm table (prepare it first with the `table-authoring` skill if none exists, then read and write rows with table steps) rather than scraping external APIs or storing state in code steps. To run one agent when something happens, such as a new row, put the trigger in that agent's setup (agent authoring), which passes the trigger's data to the agent; use a workflow only for other steps or several of them. Research the actual trigger and action support first. A saved draft does not prove activation or a successful end-to-end run.
 
@@ -73,4 +73,4 @@ Set `activate` to true by default so the workflow is active immediately unless t
 
 Follow the `workflows.draft` result. If workspace policy saved and activated the workflow, link to it and confirm it is active; do not ask the person to save or activate it again. Only describe a pending review when the tool actually returned a card. If you still need answers and have not drafted anything, say so.
 
-For a pending card, ask the person to review each trigger, its next run, and the read-only diagram in Canvas. Edits stay in the chat composer; the chat card records explicit saving and activation approval. Chat text never approves. Webhook keys, new provider integrations, and secret rotation stay on the Workflows setup page. Existing connected-app triggers can be edited through chat using the authorized sources above.
+For a pending card (`status: "review-required"`), ask the person to review each trigger, its next run, and the read-only diagram in Canvas. Edits stay in the chat composer; the chat card records explicit saving and activation approval. Chat text never approves. Webhook keys, new provider integrations, and secret rotation stay on the Workflows setup page. Existing connected-app triggers can be edited through chat using the authorized sources above.

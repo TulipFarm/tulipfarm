@@ -1,7 +1,7 @@
 ---
 name: workspace-skill-authoring
 title: Create, import, and improve reusable skills
-description: Draft a reusable workspace procedure for review. Use it whenever someone wants to create, import, edit, or improve a skill, or to save a repeated way of working as a reusable procedure. Also use it to archive or restore a skill.
+description: Create, import, edit, archive, or restore a reusable workspace procedure. Use it whenever someone wants to create, import, edit, or improve a skill, or to save a repeated way of working as a reusable procedure. Also use it to archive or restore a skill.
 tools: skills.workspace skills.workspace.read skills.draft skills.import skills.import.status skills.import.select skills.archive skills.restore
 ---
 
@@ -65,8 +65,8 @@ Edit:
 
 Suggest two or three realistic test prompts and the expected result. Run tests only when asked, with safe sample data and the supported isolated runner. Never use a live business write as a test without its normal approval. Do not start automatic paid benchmarks, tuning loops, or provider-specific local tooling. Gather feedback and make targeted changes; distinguish tests actually run from examples merely proposed.
 
-## 6. Hand over for review
+## 6. Report the result
 
-If `skills.draft` returns `saved`, link to the private skill. It is not enabled or safety-reviewed; do not ask the person to save it again. For a package review, explain meaningful changes, safety warnings, and limits. The person chooses Install and enable once to save and enable that exact package privately.
+Follow the `skills.draft` result. If it returns `saved` (`decision: "workspace-policy"`), link to the saved skill and confirm it is ready without asking the person to save or approve it again. Only when it returns a pending review card, explain meaningful changes, safety warnings, and limits so the person can review and install it.
 
 Never treat chat text as approval, approve your own work, or claim success before the durable result. Sharing remains explicit. Existing agents retain their selected revision. Upstream updates are checked manually and reviewed; never silently overwrite local edits.

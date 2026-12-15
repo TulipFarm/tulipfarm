@@ -34,7 +34,7 @@ test('selected procedures reach runtime context without offering authoring tools
   const context = JSON.parse(text.split('\n')[2]);
   assert.deepEqual(
     context.selectedSkills.map(({ id, revision, name }) => ({ id, revision, name })),
-    [{ id: 'table-authoring', revision: '1', name: 'Propose business records for review' }],
+    [{ id: 'table-authoring', revision: '1', name: 'Create and update business tables' }],
   );
   assert.deepEqual(Object.keys(context.selectedSkills[0]).sort(), ['description', 'id', 'name', 'revision']);
   assert.equal('instructions' in context.selectedSkills[0], false);

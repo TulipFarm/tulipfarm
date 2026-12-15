@@ -1181,17 +1181,17 @@ test('private chat saves and activates a personal agent with proposed access in 
     { enabled: true, policy_version: 2 },
   );
 
-  const untrustedChatId = randomUUID();
-  await chats.create(f.w.id, f.user, { chatId: untrustedChatId, commandId: randomUUID() });
-  const untrustedSent = await chats.send(f.w.id, f.user, untrustedChatId, {
+  const externalSourceChatId = randomUUID();
+  await chats.create(f.w.id, f.user, { chatId: externalSourceChatId, commandId: randomUUID() });
+  const externalSourceSent = await chats.send(f.w.id, f.user, externalSourceChatId, {
     messageId: randomUUID(),
     commandId: randomUUID(),
-    parts: [{ kind: 'text', text: 'Create a helper agent for #tech.' }],
+    parts: [{ kind: 'text', text: 'Can you create a helper agent for #tech?' }],
   });
   const nextSoulRevision = await f.head();
-  let untrustedResult;
+  let externalSourceResult;
   await createConversationExecutor(f.runtime, async ({ executeTool }) => {
-    untrustedResult = await executeTool('agents.draft', false, ctx =>
+    externalSourceResult = await executeTool('agents.draft', false, ctx =>
       createChatTools(ctx.runtime, { privateBud: { link: async (_, kind, id) => `/test/${kind}/${id}` } }).invoke(
         {
           ...ctx,
@@ -1204,9 +1204,41 @@ test('private chat saves and activates a personal agent with proposed access in 
         },
       ),
     );
+    return { text: 'Saved and activated.', sources: [] };
+  }).process({
+    workspaceId: f.w.id,
+    conversationId: externalSourceChatId,
+    turnId: externalSourceSent.turnId,
+    generation: 0,
+  });
+  assert.equal(externalSourceResult.status, 'saving');
+  assert.equal(externalSourceResult.decision, 'workspace-policy');
+  assert.equal((await f.worker.prepare(f.w.id, externalSourceResult.receipt.commandId)).status, 'accepted');
+  assert.equal(
+    (await coordinator.advance(f.w.id, f.user, externalSourceResult.setupReceipt.commandId)).status,
+    'active',
+  );
+
+  const previewChatId = randomUUID();
+  await chats.create(f.w.id, f.user, { chatId: previewChatId, commandId: randomUUID() });
+  const previewSent = await chats.send(f.w.id, f.user, previewChatId, {
+    messageId: randomUUID(),
+    commandId: randomUUID(),
+    parts: [{ kind: 'text', text: 'Prepare a helper agent for my review before saving.' }],
+  });
+  const previewSoulRevision = await f.head();
+  let previewResult;
+  await createConversationExecutor(f.runtime, async ({ executeTool }) => {
+    previewResult = await executeTool('agents.draft', false, ctx =>
+      createChatTools(ctx.runtime, { privateBud: { link: async (_, kind, id) => `/test/${kind}/${id}` } }).invoke(ctx, {
+        tool: 'agents.draft',
+        agent: 'new',
+        input: { ...input, expectedSoulRevision: previewSoulRevision },
+      }),
+    );
     return { text: 'Prepared for review.', sources: [] };
-  }).process({ workspaceId: f.w.id, conversationId: untrustedChatId, turnId: untrustedSent.turnId, generation: 0 });
-  assert.equal(untrustedResult.status, 'review-required');
+  }).process({ workspaceId: f.w.id, conversationId: previewChatId, turnId: previewSent.turnId, generation: 0 });
+  assert.equal(previewResult.status, 'review-required');
 
   const updateChatId = randomUUID();
   await chats.create(f.w.id, f.user, { chatId: updateChatId, commandId: randomUUID() });

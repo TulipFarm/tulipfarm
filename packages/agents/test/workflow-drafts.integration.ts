@@ -1319,12 +1319,14 @@ test('Auto mode auto-saves new workflows inactive even with activate: true and a
   });
   assert.equal(preview.status, 'review-required');
 
-  const question = await runTurn(previewChat, 'Should we run it at 9am?', {
+  const question = await runTurn(previewChat, 'Can you create a weekday review workflow at 9am?', {
     tool: 'workflows.draft',
     definition: JSON.stringify(weekdayReview),
     activate: true,
   });
-  assert.equal(question.status, 'review-required');
+  assert.equal(question.status, 'saved');
+  assert.equal(question.decision, 'workspace-policy');
+  assert.equal(question.enabled, true);
 
   const updateChat = randomUUID();
   await store.create(w.id, w.userId, { chatId: updateChat, commandId: randomUUID() });

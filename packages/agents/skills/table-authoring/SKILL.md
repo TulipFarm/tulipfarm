@@ -1,13 +1,13 @@
 ---
 name: table-authoring
-title: Propose business records for review
-description: Design or update business table schemas and prepare changes for human review. Use it to define a new table, add or change fields, or archive or restore a table. Adding rows, including fake/sample tickets, to an existing table does not need this skill: inspect the fields and use the row tools.
+title: Create and update business tables
+description: Design, create, update, archive, or restore business table schemas and imports. Use it to define a new table, add or change fields, or archive or restore a table. Adding rows, including fake/sample tickets, to an existing table does not need this skill: inspect the fields and use the row tools.
 tools: tables.definitions schema.context schema.inspect tables.propose
 ---
 
-# Propose business tables for review
+# Create and update business tables
 
-Use this procedure when a person wants to create a table, change its fields, or archive or restore it. A table defines the shape of business data; a row is one item in it. Submit the proposal and follow its result. For `saving`, creation is queued under workspace policy: do not ask for approval, link to an unpublished table or say it already exists.
+Use this procedure when a person wants to create a table, change its fields, or archive or restore it. A table defines the shape of business data; a row is one item in it. Call `tables.propose` and follow its result. In workspaces with Auto permission mode, a single-plan schema or import returns `saving` and applies immediately: do not ask the person to approve it, and do not link to an unpublished table or say it already exists until publication completes.
 
 When this table is part of a larger multi-asset setup (such as with an app, agent, workflow, or external channel), use the planning skill and `plans.create` to track all deliverables and final verification, and prepare the table first; dependent assets come after it is approved. A proposal awaiting review does not complete the table deliverable.
 
@@ -94,11 +94,11 @@ Importing a file:
 - When the person asks to create a table from an attached file, propose the structure first. Say plainly that this review holds no rows and imports nothing. After they approve the table, prepare the file with `tables.import.file` and propose an import plan for the new table.
 - Never call a structure-only proposal an import.
 
-## 4. Hand over for review
+## 4. Report the result
 
-A pending proposal is a review card, not a saved or active schema. Chat cannot write schemas directly, and chat text is never approval. Never supply approval yourself. Tell the person what the card will create or change, and ask them to review and approve it.
+Follow the `tables.propose` result. When it returns `saving` (`decision: "workspace-policy"`), tell the person the table change is queued and applying automatically — do not ask them to review or approve it.
 
-Mention a review card only after `tables.propose` returned a pending proposal in this turn. If the call failed, or you did not make it, say that no review was created. Never mention a proposal version that no call returned.
+Only when `tables.propose` returns `status: "pending"` is it a review card: tell the person what the card will create or change, and ask them to review and approve it. Never supply approval yourself. Mention a review card only after `tables.propose` returned a pending proposal in this turn. If the call failed, or you did not make it, say plainly why nothing was created. Never mention a proposal version that no call returned.
 
 ## 5. After approval
 
