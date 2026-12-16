@@ -452,13 +452,15 @@ test(
         'typing holds the proactive bubble',
       );
       await pageInput.evaluate(element => element.blur());
+      while (!commands.some(command => command.kind === 'present')) await delay(50);
+      assert.equal(await page.getByRole('dialog').count(), 0, 'the question never opens chat by itself');
+      await page.getByRole('button', { name: 'Inbox, suggestions available', exact: true }).click();
       await page.getByRole('region', { name: 'Bud suggestion' }).waitFor();
       assert.equal(
         await dock.getByRole('region', { name: 'Bud suggestion' }).count(),
         0,
-        'proactive suggestion renders in the sidebar rather than beside the Bud launcher',
+        'proactive suggestion renders in the Inbox popover rather than beside the Bud launcher',
       );
-      assert.equal(await page.getByRole('dialog').count(), 0, 'the question never opens chat by itself');
       await shot('bud-nudge');
       await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
       await page.getByRole('region', { name: 'Bud suggestion' }).waitFor({ state: 'hidden' });

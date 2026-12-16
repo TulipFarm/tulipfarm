@@ -8,7 +8,7 @@ export const BudContext = createContext<{
   busy: boolean;
   error: string | null;
   command: (command: BudCommand) => Promise<BudState | null>;
-  acceptNudge: () => Promise<void>;
+  acceptNudge: () => Promise<boolean>;
   refresh: () => void;
   returnFromSetup: () => void;
   mainHost: (element: HTMLDivElement | null) => void;

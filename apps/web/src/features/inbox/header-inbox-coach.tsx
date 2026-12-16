@@ -369,8 +369,9 @@ function PopoverBudNudge({ onAccept }: { onAccept: () => void }) {
           size="sm"
           disabled={bud.busy}
           onClick={() => {
-            onAccept();
-            void bud.acceptNudge();
+            void bud.acceptNudge().then(ok => {
+              if (ok) onAccept();
+            });
           }}
         >
           Let&apos;s do it
@@ -393,14 +394,13 @@ export function HeaderInboxCoach({ workspaceId, workspaceSlug }: { workspaceId: 
   const onHello = useLocation({
     select: location => location.pathname.replace(/\/$/, '') === `/${workspaceSlug}/hello`,
   });
-  const inbox = useInbox(workspaceId);
-  const { codeRequests } = useCodeSessionRequests(workspaceId);
-  const coach = useCoach(workspaceId);
-  const bud = useBud();
-
   const [open, setOpen] = useState(false);
   const [running, setRunning] = useState(false);
   const [rememberedToast, setRememberedToast] = useState<string | null>(null);
+  const inbox = useInbox(workspaceId);
+  const { codeRequests } = useCodeSessionRequests(workspaceId, open);
+  const coach = useCoach(workspaceId);
+  const bud = useBud();
 
   useEffect(() => {
     if (!rememberedToast) return;

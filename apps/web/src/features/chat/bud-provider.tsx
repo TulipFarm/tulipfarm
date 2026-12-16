@@ -311,9 +311,9 @@ export function BudProvider({ children, headerActions }: { children: ReactNode; 
   };
   const nudge = data?.nudge?.presented ? data.nudge : null;
   const acceptNudge = useCallback(async () => {
-    if (!nudge) return;
+    if (!nudge) return false;
     const next = await command({ kind: 'open-nudge', fingerprint: nudge.fingerprint });
-    if (!next) return;
+    if (!next) return false;
     if (nudge.action.kind === 'open')
       if (nudge.action.sourcePicker)
         void navigate({
@@ -330,6 +330,7 @@ export function BudProvider({ children, headerActions }: { children: ReactNode; 
       setOpen(true);
       if (next.conversationId) void changes.created(next.conversationId);
     }
+    return true;
   }, [nudge, command, navigate, workspace.slug, changes]);
   const context = useMemo(
     () => ({

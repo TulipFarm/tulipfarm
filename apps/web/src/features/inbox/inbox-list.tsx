@@ -42,8 +42,9 @@ function RowTitles({
   return null;
 }
 
-export function useCodeSessionRequests(workspaceId: string) {
+export function useCodeSessionRequests(workspaceId: string, enabled = true) {
   const codeSessionsEnabled = useFlag('code-sessions');
+  const active = enabled && codeSessionsEnabled;
   const codeApi = useMemo(() => codeSessionApi(workspaceId), [workspaceId]);
   const [codeRequests, setCodeRequests] = useState<OpenCodeSessionRequestItem[]>([]);
   const refresh = useCallback(
@@ -56,7 +57,7 @@ export function useCodeSessionRequests(workspaceId: string) {
     [codeApi],
   );
   useEffect(() => {
-    if (!codeSessionsEnabled) return;
+    if (!active) return;
     const controller = new AbortController();
     void refresh(controller.signal);
     const timer = window.setInterval(() => {
@@ -69,7 +70,7 @@ export function useCodeSessionRequests(workspaceId: string) {
       window.removeEventListener('focus', onFocus);
       controller.abort();
     };
-  }, [codeSessionsEnabled, refresh]);
+  }, [active, refresh]);
   return { codeApi, codeRequests, refresh };
 }
 
