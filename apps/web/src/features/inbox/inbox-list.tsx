@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
-import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { RefreshingIndicator } from '@/components/read-feedback';
 import { TableRequestError } from '@/features/tables/request-state';
@@ -43,16 +42,11 @@ function RowTitles({
   return null;
 }
 
-export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string; workspaceSlug: string }) {
-  const read = useInbox(workspaceId);
+export function useCodeSessionRequests(workspaceId: string) {
   const codeSessionsEnabled = useFlag('code-sessions');
   const codeApi = useMemo(() => codeSessionApi(workspaceId), [workspaceId]);
   const [codeRequests, setCodeRequests] = useState<OpenCodeSessionRequestItem[]>([]);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [titles, setTitles] = useState<Record<string, string>>({});
-  const report = useCallback((found: Record<string, string>) => setTitles(current => ({ ...current, ...found })), []);
-  const refreshCodeRequests = useCallback(
+  const refresh = useCallback(
     async (signal?: AbortSignal) => {
       try {
         const result = await codeApi.openRequests(signal);
@@ -64,18 +58,42 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
   useEffect(() => {
     if (!codeSessionsEnabled) return;
     const controller = new AbortController();
-    void refreshCodeRequests(controller.signal);
+    void refresh(controller.signal);
     const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void refreshCodeRequests(controller.signal);
+      if (document.visibilityState === 'visible') void refresh(controller.signal);
     }, 4000);
-    const onFocus = () => void refreshCodeRequests(controller.signal);
+    const onFocus = () => void refresh(controller.signal);
     window.addEventListener('focus', onFocus);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener('focus', onFocus);
       controller.abort();
     };
-  }, [codeSessionsEnabled, refreshCodeRequests]);
+  }, [codeSessionsEnabled, refresh]);
+  return { codeApi, codeRequests, refresh };
+}
+
+export function InboxItemsList({
+  workspaceId,
+  workspaceSlug,
+  compact = false,
+  maxItems,
+  showEmpty = true,
+  onNavigate,
+}: {
+  workspaceId: string;
+  workspaceSlug: string;
+  compact?: boolean;
+  maxItems?: number;
+  showEmpty?: boolean;
+  onNavigate?: () => void;
+}) {
+  const read = useInbox(workspaceId);
+  const { codeApi, codeRequests, refresh: refreshCodeRequests } = useCodeSessionRequests(workspaceId);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [titles, setTitles] = useState<Record<string, string>>({});
+  const report = useCallback((found: Record<string, string>) => setTitles(current => ({ ...current, ...found })), []);
   const tables = useMemo(() => {
     const byTable = new Map<string, string[]>();
     if (read.state.kind === 'ready')
@@ -84,29 +102,38 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
           byTable.set(item.tableId, [...new Set([...(byTable.get(item.tableId) ?? []), item.rowId])]);
     return [...byTable].map(([tableId, rowIds]) => ({ tableId, rowIds: rowIds.sort() }));
   }, [read.state]);
+
   if (read.state.kind === 'error')
     return (
       <StatePanel
-        heading="h1"
         kind="error"
         title="Your Inbox could not be loaded"
         description="Check your connection and try again."
       >
-        <Button onClick={() => void read.refresh()}>Try again</Button>
+        <Button size={compact ? 'sm' : 'md'} onClick={() => void read.refresh()}>
+          Try again
+        </Button>
       </StatePanel>
     );
-  if (read.state.kind !== 'ready') return <p className="p-6 text-sm text-muted-foreground">Loading Inbox…</p>;
-  const { items } = read.state.data;
-  return (
-    <section aria-label="Inbox" className="mx-auto w-full max-w-3xl space-y-4 overflow-auto p-6">
-      <PageHeader
-        title="Inbox"
-        description={
-          items.length === 0 && codeRequests.length === 0
-            ? undefined
-            : 'Approvals, workflow actions, tasks assigned to you, agent questions, and mentions.'
-        }
+  if (read.state.kind !== 'ready') return <p className="py-4 text-sm text-muted-foreground">Loading Inbox…</p>;
+
+  const allItems = read.state.data.items;
+  const visibleItems = maxItems ? allItems.slice(0, maxItems) : allItems;
+  const hiddenCount = Math.max(0, allItems.length - visibleItems.length);
+
+  if (allItems.length === 0 && codeRequests.length === 0) {
+    if (!showEmpty) return null;
+    return (
+      <StatePanel
+        kind="empty"
+        title="Nothing needs you"
+        description="Workflow approvals, failed runs, tasks assigned to you, agent questions, and mentions show up here."
       />
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
       {read.state.refreshing && <RefreshingIndicator label="Refreshing inbox…" />}
       {tables.map(table => (
         <RowTitles
@@ -123,7 +150,7 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
         </p>
       )}
       {codeRequests.length > 0 && (
-        <ul className="divide-y rounded-md border">
+        <ul className="divide-y rounded-xl border border-border bg-card">
           {codeRequests.map(item => (
             <CodeSessionRequestCard
               key={item.request.id}
@@ -150,20 +177,21 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
           ))}
         </ul>
       )}
-      {items.length === 0 && codeRequests.length === 0 ? (
-        <StatePanel
-          kind="empty"
-          title="Nothing needs you"
-          description="Workflow approvals, failed runs, tasks assigned to you, agent questions, and mentions show up here."
-        />
-      ) : (
-        <ul className="divide-y rounded-md border">
-          {items.map(item =>
+      {visibleItems.length > 0 && (
+        <ul className="divide-y rounded-xl border border-border bg-card">
+          {visibleItems.map(item =>
             isWorkflowInboxItem(item) ? (
-              <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
+              <li
+                key={item.id}
+                className={
+                  compact
+                    ? 'flex flex-col gap-2 p-3'
+                    : 'flex flex-col gap-2.5 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3'
+                }
+              >
                 <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2 text-sm">
-                    <Badge variant={item.kind === 'action_required' ? 'destructive' : 'warning'}>
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <Badge size="chip" variant={item.kind === 'action_required' ? 'destructive' : 'warning'}>
                       {item.kind === 'waiting'
                         ? 'Approval needed'
                         : item.autoPaused
@@ -171,17 +199,19 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
                           : kindLabels[item.kind]}
                     </Badge>
                     {item.failureCount && item.failureCount > 1 && (
-                      <Badge variant="secondary">Failed ×{item.failureCount}</Badge>
+                      <Badge size="chip" variant="secondary">
+                        Failed ×{item.failureCount}
+                      </Badge>
                     )}
                     <span className="text-muted-foreground">Workflow</span>
                     <span className="text-muted-foreground">
                       {new Date(item.createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
                     </span>
                   </div>
-                  <p className="truncate text-sm font-medium">{item.workflowName}</p>
-                  {item.summary && <p className="text-sm text-muted-foreground">{item.summary}</p>}
+                  <p className="truncate text-sm font-medium text-foreground">{item.workflowName}</p>
+                  {item.summary && <p className="line-clamp-2 text-xs text-muted-foreground">{item.summary}</p>}
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-1.5">
                   {item.kind === 'action_required' && (
                     <Button
                       size="sm"
@@ -200,6 +230,7 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
                           }}
                         />
                       }
+                      onClick={onNavigate}
                     >
                       Fix with Bud
                     </Button>
@@ -215,6 +246,7 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
                         search={{ view: 'runs', run: item.runId }}
                       />
                     }
+                    onClick={onNavigate}
                   >
                     {item.kind === 'waiting' ? 'Review run' : 'Open run'}
                   </Button>
@@ -229,6 +261,7 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
                           params={{ workspaceSlug, taskId: item.taskId }}
                         />
                       }
+                      onClick={onNavigate}
                     >
                       Review task
                     </Button>
@@ -259,10 +292,18 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
                 </div>
               </li>
             ) : (
-              <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
+              <li
+                key={item.id}
+                className={
+                  compact
+                    ? 'flex flex-col gap-2 p-3'
+                    : 'flex flex-col gap-2.5 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3'
+                }
+              >
                 <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
                     <Badge
+                      size="chip"
                       variant={
                         item.kind === 'failed' ? 'destructive' : item.kind === 'waiting' ? 'warning' : 'secondary'
                       }
@@ -274,10 +315,12 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
                       {new Date(item.createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
                     </span>
                   </div>
-                  {titles[item.rowId] && <p className="truncate text-sm font-medium">{titles[item.rowId]}</p>}
-                  {item.summary && <p className="text-sm text-muted-foreground">{item.summary}</p>}
+                  {titles[item.rowId] && (
+                    <p className="truncate text-sm font-medium text-foreground">{titles[item.rowId]}</p>
+                  )}
+                  {item.summary && <p className="line-clamp-2 text-xs text-muted-foreground">{item.summary}</p>}
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-1.5">
                   {item.kind === 'failed' && item.taskId && (
                     <Button
                       size="sm"
@@ -290,6 +333,7 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
                           search={{ intent: 'fix-task', taskId: item.taskId }}
                         />
                       }
+                      onClick={onNavigate}
                     >
                       Fix with Bud
                     </Button>
@@ -309,6 +353,7 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
                         />
                       )
                     }
+                    onClick={onNavigate}
                   >
                     {item.taskKey ? 'Open task' : 'Open record'}
                   </Button>
@@ -323,6 +368,7 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
                           params={{ workspaceSlug, taskId: item.taskId }}
                         />
                       }
+                      onClick={onNavigate}
                     >
                       Open run
                     </Button>
@@ -354,6 +400,19 @@ export function InboxList({ workspaceId, workspaceSlug }: { workspaceId: string;
           )}
         </ul>
       )}
-    </section>
+      {hiddenCount > 0 && (
+        <div className="flex justify-center">
+          <Button
+            size="sm"
+            variant="ghost"
+            nativeButton={false}
+            render={<Link to="/$workspaceSlug/hello" params={{ workspaceSlug }} />}
+            onClick={onNavigate}
+          >
+            View {hiddenCount} more in Inbox
+          </Button>
+        </div>
+      )}
+    </div>
   );
 }

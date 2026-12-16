@@ -72,7 +72,6 @@ function routePage<K extends keyof RoutePages>(name: K): RoutePages[K] {
 }
 
 const MembersPage = lazyRouteComponent(routePage('governance'), 'MembersPage');
-const InboxPage = lazyRouteComponent(routePage('workspace'), 'InboxPage');
 const WorkspaceShell = lazyRouteComponent(routePage('workspace'), 'WorkspaceShell');
 const WorkspaceRecoveryPage = lazyRouteComponent(routePage('workspaceRecovery'), 'WorkspaceRecoveryPage');
 const RecoveryNotice = lazy(() =>
@@ -791,8 +790,18 @@ export const workspaceChatRoute = createRoute({
   },
   component: WorkspaceHomePage,
 });
-const workspaceInboxRoute = createRoute({ getParentRoute: () => workspaceRoute, path: 'inbox', component: InboxPage });
-const workspaceHelloRoute = createRoute({
+const workspaceInboxRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: 'inbox',
+  beforeLoad: ({ params }) => {
+    throw redirect({
+      to: '/$workspaceSlug/hello',
+      params,
+      replace: true,
+    });
+  },
+});
+export const workspaceHelloRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'hello',
   component: lazyRouteComponent(routePage('workspaceHello'), 'WorkspaceHelloPage'),

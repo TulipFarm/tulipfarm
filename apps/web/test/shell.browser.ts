@@ -134,11 +134,12 @@ try {
       await page.goto(`${origin}${path}`);
       await toggle.waitFor();
       assert.equal(await shellHeader.getByText(title).count(), 0, 'The page H1 carries the title, not the top bar');
+      assert.equal(await shellHeader.getByRole('button', { name: /^Inbox/ }).count(), 1);
       await openNavigation();
       assert.equal(await nav.locator('[aria-current="page"]').count(), active ? 1 : 0);
       if (active)
         assert.equal(await nav.getByRole('link', { name: active, exact: true }).getAttribute('aria-current'), 'page');
-      assert.equal(await nav.getByRole('link', { name: 'Inbox', exact: true }).count(), active ? 1 : 0);
+      assert.equal(await nav.getByRole('link', { name: 'Inbox', exact: true }).count(), 0);
       if (mobile) {
         for (const link of await nav.getByRole('link').all()) assert.ok((await link.boundingBox()).height >= 44);
         await page.getByRole('button', { name: 'Close', exact: true }).click();
