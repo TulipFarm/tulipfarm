@@ -178,8 +178,8 @@ export function taskCards(records: readonly TableDataRow[], activity: TaskActivi
     const value = record.values[taskFields.runState];
     const state = live?.runState ?? (value?.kind === 'single-select' ? runStateOf(value.optionId) : null);
     const lane = laneOf(state);
-    const access = activity?.access[record.id] ?? defaultAccess;
-    const watchers = activity?.watchers[record.id] ?? [];
+    const access = activity?.access?.[record.id] ?? defaultAccess;
+    const watchers = activity?.watchers?.[record.id] ?? [];
     const needsMe = lane === 'needs-you' && Boolean(activity?.needsMe?.[record.id]);
     return {
       id: record.id,
