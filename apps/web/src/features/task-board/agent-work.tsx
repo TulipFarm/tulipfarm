@@ -15,10 +15,16 @@ import { currentStep, duration, sentence, useAssignmentRun } from './live';
 export const stateLabels = {
   queued: 'Queued',
   working: 'Working',
-  waiting: 'Waiting for you',
+  waiting: 'Waiting for input',
   done: 'Done',
   failed: 'Failed',
 } as const;
+
+export function taskStateLabel(card: Pick<TaskCard, 'state' | 'needsMe'>): string {
+  if (!card.state) return 'To do';
+  if (card.state === 'waiting') return card.needsMe ? 'Waiting for you' : 'Waiting for input';
+  return stateLabels[card.state];
+}
 
 export function AgentWork({
   card,
@@ -99,7 +105,8 @@ export function AgentWork({
         <p
           className={`rounded-md px-3 py-2 text-sm ${card.state === 'failed' ? 'bg-destructive/10 text-destructive' : 'bg-warning-subtle text-warning'}`}
         >
-          {sentence(activity.reason)} Reply below to continue.
+          {sentence(activity.reason)}{' '}
+          {card.needsMe ? 'Reply below to continue.' : 'Waiting on a task watcher to respond.'}
         </p>
       )}
       {run && latest && card.state === 'waiting' && (

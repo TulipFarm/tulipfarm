@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AccessDenied, canAccessAsset, requireTablePermission, type HumanActor } from '@tulipfarm/access';
 import { writeRunState } from '@tulipfarm/tables/store';
+import { canWriteTask, privateTaskVisible } from '@tulipfarm/tables/task-privacy';
 import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 import { agentCompatibility, relation, type AgentStorage, type AgentTransaction } from './store.ts';
-import { isAuthorizedEscalationResponder } from './escalation-recipients.ts';
+import { isAuthorizedEscalationResponder, resolveTaskWaitingRecipients } from './escalation-recipients.ts';
 import {
   githubAccountChoiceSchema,
   taskClarificationAnswerInputSchema,
@@ -143,6 +144,7 @@ async function listGitHubAccountChoices(tx: AgentTransaction, actor: HumanActor)
 function toView(
   row: z.infer<typeof clarificationRowSchema>,
   githubAccounts: GitHubAccountChoice[],
+  access?: { canAnswer: boolean; waitingOnMembershipIds: string[] },
 ): TaskClarificationView {
   return taskClarificationViewSchema.parse({
     id: row.id,
@@ -159,6 +161,8 @@ function toView(
     answeredAt: row.answered_at?.toISOString() ?? null,
     answeredVia: row.answered_via,
     answers: row.answers,
+    canAnswer: access?.canAnswer ?? true,
+    waitingOnMembershipIds: access?.waitingOnMembershipIds ?? [row.sponsor_membership_id],
   });
 }
 
@@ -231,6 +235,7 @@ export function createTaskClarifications(options: {
   ): Promise<TaskClarificationView[]> {
     return runtime.transaction(workspaceId, agentCompatibility, async tx => {
       await requireTablePermission(tx, actor, tableId, 'table.row.read');
+      if (!(await privateTaskVisible(tx, actor.membershipId, tableId, rowId))) throw new AccessDenied();
       if (!(await relationInstalled(tx.client, relation(tx, 'tf_row_clarifications')))) return [];
       const rows = z.array(clarificationRowSchema).parse(
         (
@@ -247,7 +252,35 @@ export function createTaskClarifications(options: {
       if (!rows.length) return [];
       const needsGitHub = rows.some(row => row.fields.some(field => field.kind === 'github_account'));
       const accounts = needsGitHub ? await listGitHubAccountChoices(tx, actor) : [];
-      return rows.map(row => toView(row, accounts));
+      const resolvedCache = new Map<string, { recipients: string[]; hasWatchers: boolean }>();
+      const views: TaskClarificationView[] = [];
+      for (const row of rows) {
+        const cacheKey = `${row.agent_id}:${row.sponsor_membership_id}`;
+        let resolved = resolvedCache.get(cacheKey);
+        if (!resolved) {
+          resolved = await resolveTaskWaitingRecipients(tx, {
+            tableId: row.table_id,
+            rowId: row.row_id,
+            sponsorMembershipId: row.sponsor_membership_id,
+            agentId: row.agent_id,
+          });
+          resolvedCache.set(cacheKey, resolved);
+        }
+        const auth = await isAuthorizedEscalationResponder(tx, actor, {
+          sponsorMembershipId: row.sponsor_membership_id,
+          agentId: row.agent_id,
+          tableId: row.table_id,
+          rowId: row.row_id,
+          preResolved: resolved,
+        });
+        views.push(
+          toView(row, accounts, {
+            canAnswer: auth.authorized,
+            waitingOnMembershipIds: resolved.recipients,
+          }),
+        );
+      }
+      return views;
     });
   }
 
@@ -271,9 +304,26 @@ export function createTaskClarifications(options: {
       );
       if (!row) return null;
       await requireTablePermission(tx, actor, row.table_id, 'table.row.read');
+      if (!(await privateTaskVisible(tx, actor.membershipId, row.table_id, row.row_id))) throw new AccessDenied();
       const needsGitHub = row.fields.some(field => field.kind === 'github_account');
       const accounts = needsGitHub ? await listGitHubAccountChoices(tx, actor) : [];
-      return toView(row, accounts);
+      const resolved = await resolveTaskWaitingRecipients(tx, {
+        tableId: row.table_id,
+        rowId: row.row_id,
+        sponsorMembershipId: row.sponsor_membership_id,
+        agentId: row.agent_id,
+      });
+      const auth = await isAuthorizedEscalationResponder(tx, actor, {
+        sponsorMembershipId: row.sponsor_membership_id,
+        agentId: row.agent_id,
+        tableId: row.table_id,
+        rowId: row.row_id,
+        preResolved: resolved,
+      });
+      return toView(row, accounts, {
+        canAnswer: auth.authorized,
+        waitingOnMembershipIds: resolved.recipients,
+      });
     });
   }
 
@@ -307,6 +357,8 @@ export function createTaskClarifications(options: {
         throw new TaskClarificationError('not-found');
       }
       await requireTablePermission(tx, actor, row.table_id, 'table.row.read');
+      if (!(await privateTaskVisible(tx, actor.membershipId, row.table_id, row.row_id))) throw new AccessDenied();
+      if (!(await canWriteTask(tx, actor.membershipId, row.table_id, row.row_id))) throw new AccessDenied();
       const responder = await isAuthorizedEscalationResponder(tx, actor, {
         sponsorMembershipId: row.sponsor_membership_id,
         agentId: row.agent_id,

@@ -93,6 +93,6 @@ export async function invokeAgentChatTool(input: {
     };
   }
   const tools = createChatTools(runtime, { ...chatTools, telemetryRuntime });
-  const { result } = await tools.invokeWithSources({ workspaceId, actor, callId }, call);
+  const { result } = await tools.invokeWithSources({ workspaceId, actor, callId, agentId }, call);
   return result;
 }

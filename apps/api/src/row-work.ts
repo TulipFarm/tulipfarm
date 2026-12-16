@@ -18,9 +18,13 @@ import {
   rowThreadSchema,
   taskActivitySchema,
   taskDetailSchema,
+  taskGrantMemberInputSchema,
   taskKeysSchema,
   TaskReminderError,
+  taskSharingInputSchema,
+  taskSharingSchema,
   tasksTableSchema,
+  taskWatchSchema,
 } from '@tulipfarm/agents/row-work';
 import { workflowInboxItemSchema, type WorkflowInboxItem } from '@tulipfarm/workflows/contracts';
 import { createRowAttachments, rowAttachmentSchema } from '@tulipfarm/agents/row-attachments';
@@ -248,6 +252,65 @@ export function registerRowWork(
       request => {
         const p = row.parse(request.params);
         return service.clearWake(p.workspaceId, user(request), p.tableId, p.rowId);
+      },
+    );
+    const sharingResponse = { 200: validation.json(taskSharingSchema), ...errors };
+    routes.get(
+      `${base}/sharing`,
+      {
+        logLevel: 'silent',
+        schema: { operationId: 'taskSharingGet', params: validation.json(row), response: sharingResponse },
+      },
+      request => {
+        const p = row.parse(request.params);
+        return service.sharing(p.workspaceId, user(request), p.tableId, p.rowId);
+      },
+    );
+    routes.put(
+      `${base}/sharing`,
+      {
+        schema: {
+          operationId: 'taskSharingSet',
+          params: validation.json(row),
+          body: validation.json(taskSharingInputSchema),
+          response: sharingResponse,
+        },
+      },
+      request => {
+        const p = row.parse(request.params);
+        return service.setSharing(p.workspaceId, user(request), p.tableId, p.rowId, request.body);
+      },
+    );
+    routes.post(
+      `${base}/sharing/grant`,
+      {
+        schema: {
+          operationId: 'taskSharingGrant',
+          params: validation.json(row),
+          body: validation.json(taskGrantMemberInputSchema),
+          response: sharingResponse,
+        },
+      },
+      request => {
+        const p = row.parse(request.params);
+        return service.grantAccess(p.workspaceId, user(request), p.tableId, p.rowId, request.body);
+      },
+    );
+    const watchResponse = { 200: validation.json(taskWatchSchema), ...errors };
+    routes.put(
+      `${base}/watch`,
+      { schema: { operationId: 'taskWatch', params: validation.json(row), response: watchResponse } },
+      request => {
+        const p = row.parse(request.params);
+        return service.setWatching(p.workspaceId, user(request), p.tableId, p.rowId, true);
+      },
+    );
+    routes.delete(
+      `${base}/watch`,
+      { schema: { operationId: 'taskUnwatch', params: validation.json(row), response: watchResponse } },
+      request => {
+        const p = row.parse(request.params);
+        return service.setWatching(p.workspaceId, user(request), p.tableId, p.rowId, false);
       },
     );
     routes.get(

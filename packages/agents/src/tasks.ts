@@ -780,10 +780,19 @@ export function createAgentTasks(
             ).rows[0],
           );
         if (!candidate || candidate.status !== 'waiting-clarification') throw new AccessDenied();
+        const linkedRow = (await relationInstalled(tx.client, relation(tx, 'tf_row_assignments')))
+          ? (
+              await tx.client.query<{ table_id: string; row_id: string }>(
+                `SELECT table_id, row_id FROM ${relation(tx, 'tf_row_assignments')} WHERE current_task_id=$1 OR last_task_id=$1 LIMIT 1`,
+                [id],
+              )
+            ).rows[0]
+          : undefined;
         const check = await isAuthorizedEscalationResponder(tx, actor, {
           sponsorMembershipId: candidate.owner_membership_id,
           agentId: candidate.agentId,
           definitionRevision: candidate.definitionRevision,
+          ...(linkedRow ? { tableId: linkedRow.table_id, rowId: linkedRow.row_id } : {}),
           sourceId: id,
         });
         if (!check.authorized) throw new AccessDenied();

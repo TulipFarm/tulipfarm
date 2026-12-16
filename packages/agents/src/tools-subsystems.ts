@@ -76,6 +76,7 @@ export type ChatToolInvokeContext = {
   workspaceId: string;
   actor: HumanActor;
   callId: string;
+  agentId?: string;
   deadlineAt?: number;
   signal?: AbortSignal;
   knowledgeAttemptId?: string;
@@ -636,11 +637,6 @@ export function createChatToolSubsystems(deps: {
     call: TaskToolCall,
   ): Promise<{ result: unknown; sources: SourceDependency[] }> {
     const { workspaceId, actor } = context;
-    if (!context.origin)
-      return {
-        result: { error: 'tasks-unavailable', instruction: 'Tasks tools are not available here. Nothing was changed.' },
-        sources: [],
-      };
     const origin = context.origin;
     const rowWork = createRowWork(runtime, agentCompatibility);
     const read = <T>(operation: (tx: AgentTransaction) => Promise<T>) =>
@@ -658,8 +654,10 @@ export function createChatToolSubsystems(deps: {
       throw error;
     };
     const untrusted = async () =>
-      usedUntrustedContent([...origin.sources, ...(origin.files ?? [])], actor) ||
-      (await importedSkillPackages(workspaceId, actor, origin.conversationId));
+      origin
+        ? usedUntrustedContent([...origin.sources, ...(origin.files ?? [])], actor) ||
+          (await importedSkillPackages(workspaceId, actor, origin.conversationId))
+        : false;
     try {
       switch (call.tool) {
         case 'tasks.list': {
@@ -677,14 +675,23 @@ export function createChatToolSubsystems(deps: {
         case 'tasks.create':
         case 'tasks.update':
         case 'tasks.assign': {
+          if (!origin && call.tool !== 'tasks.assign' && call.attachments?.length)
+            throw new TaskToolError(
+              'attachments-unavailable',
+              'Chat attachments can only be attached from a conversation.',
+            );
+          const effectiveCall =
+            call.tool === 'tasks.create' && !call.reporter && context.agentId
+              ? { ...call, reporter: `agent:${context.agentId}` }
+              : call;
           const target = await read(async tx => {
-            const task = call.tool === 'tasks.create' ? null : await taskOfKey(tx, actor, call.key);
+            const task = effectiveCall.tool === 'tasks.create' ? null : await taskOfKey(tx, actor, effectiveCall.key);
             const tasks = task ?? (await readableTasks(tx, actor));
             return {
               tableId: tasks.tableId,
               revision: tasks.generation.revision,
               record: task?.record ?? null,
-              values: await taskValues(tx, tasks.tableId, call, { defaultToBud: true }),
+              values: await taskValues(tx, tasks.tableId, effectiveCall, { defaultToBud: true }),
             };
           });
           if (call.tool === 'tasks.update' && !Object.keys(target.values).length)
@@ -789,7 +796,12 @@ export function createChatToolSubsystems(deps: {
           });
           const sources: SourceDependency[] = [{ kind: 'table-rows', tableId: task.tableId, revision: task.revision }];
           const isUntrusted = call.tool === 'tasks.comment' ? await untrusted() : false;
-          if (call.tool === 'tasks.comment' && (call.attachments?.length || isUntrusted)) {
+          if (!origin && call.tool === 'tasks.comment' && call.attachments?.length)
+            throw new TaskToolError(
+              'attachments-unavailable',
+              'Chat attachments can only be attached from a conversation.',
+            );
+          if (origin && call.tool === 'tasks.comment' && (call.attachments?.length || isUntrusted)) {
             if (call.attachments?.length && !isUntrusted) {
               const applied = await autoPolicyWrite(runtime, deps.privateBud, context, async (_bound, tx) => {
                 const existing = await tx.client.query(
@@ -811,6 +823,7 @@ export function createChatToolSubsystems(deps: {
                     task.rowId,
                     { body: call.body, mentions: call.mentions ?? [], attachmentIds },
                     context.callId,
+                    context.agentId,
                   );
                 }
                 return { key: task.key, posted: true, decision: 'workspace-policy' };
@@ -862,10 +875,17 @@ export function createChatToolSubsystems(deps: {
               sources: [],
             };
           if (call.tool === 'tasks.comment') {
-            await rowWork.comment(workspaceId, actor.userId, task.tableId, task.rowId, {
-              body: call.body,
-              mentions: call.mentions ?? [],
-            });
+            await rowWork.comment(
+              workspaceId,
+              actor.userId,
+              task.tableId,
+              task.rowId,
+              {
+                body: call.body,
+                mentions: call.mentions ?? [],
+              },
+              context.agentId,
+            );
             return { result: { key: task.key, posted: true }, sources };
           }
           if (call.action === 'cancel') {

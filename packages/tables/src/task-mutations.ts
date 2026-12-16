@@ -14,7 +14,7 @@ import {
 } from './tasks-table.ts';
 import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 import { allocateTaskKey, taskKeysReady } from './task-keys.ts';
-import { privateTasksInstalled } from './task-privacy.ts';
+import { autoWatchTask, initializeTaskAccess, privateTaskVisible } from './task-privacy.ts';
 import { taskOriginInstalled } from './task-origin.ts';
 
 type Tx = AuthorizationTransaction;
@@ -193,11 +193,6 @@ export async function finishTaskWrite(tx: Tx, input: TaskWrite, plan: TaskPlan) 
         `UPDATE ${relation(tx, 'tf_task_reminders')} SET status='stopped',stop_reason='deleted',stopped_at=clock_timestamp(),next_fire_at=NULL WHERE table_id=$1 AND row_id=$2 AND status='active'`,
         [input.tableId, input.recordId],
       );
-    if (plan.tasks && (await privateTasksInstalled(tx)))
-      await tx.client.query(`DELETE FROM ${relation(tx, 'tf_private_tasks')} WHERE table_id=$1 AND row_id=$2`, [
-        input.tableId,
-        input.recordId,
-      ]);
     if (plan.tasks && (await taskOriginInstalled(tx)))
       await tx.client.query(`DELETE FROM ${relation(tx, 'tf_task_origin_channels')} WHERE table_id=$1 AND row_id=$2`, [
         input.tableId,
@@ -205,8 +200,19 @@ export async function finishTaskWrite(tx: Tx, input: TaskWrite, plan: TaskPlan) 
       ]);
     return;
   }
-  if (plan.tasks && (input.operation === 'create' || input.operation === 'restore'))
+  if (plan.tasks && (input.operation === 'create' || input.operation === 'restore')) {
     await allocateTaskKey(tx, input.tableId, input.recordId);
+    if (input.operation === 'create' && writer) {
+      const parentVal = plan.values[taskFields.parent];
+      const parentRowId = parentVal?.kind === 'relationship' ? (parentVal.recordIds[0] ?? null) : null;
+      await initializeTaskAccess(tx, {
+        tableId: input.tableId,
+        rowId: input.recordId,
+        ownerMembershipId: writer.membershipId,
+        parentRowId,
+      });
+    }
+  }
   if (sameActor(previous, next)) return;
   if (plan.tasks && previous?.type === 'member' && (await taskKeysReady(tx)))
     await tx.client.query(
@@ -231,11 +237,18 @@ export async function finishTaskWrite(tx: Tx, input: TaskWrite, plan: TaskPlan) 
     `UPDATE ${relation(tx, 'tf_inbox_items')} SET resolved_at=clock_timestamp() WHERE table_id=$1 AND row_id=$2 AND kind IN ('assigned','waiting','finished') AND resolved_at IS NULL`,
     [input.tableId, input.recordId],
   );
-  if (next?.type === 'member' && next.id !== (writer?.agentId ? null : writer?.membershipId))
-    await tx.client.query(
-      `INSERT INTO ${relation(tx, 'tf_inbox_items')}(id,membership_id,kind,table_id,row_id,source_id) VALUES($1,$2,'assigned',$3,$4,$5) ON CONFLICT DO NOTHING`,
-      [randomUUID(), next.id, input.tableId, input.recordId, randomUUID()],
-    );
+  if (plan.tasks && writer) await autoWatchTask(tx, input.tableId, input.recordId, writer.membershipId, 'assigned');
+  if (next?.type === 'member') {
+    const canSee = !plan.tasks || (await privateTaskVisible(tx, next.id, input.tableId, input.recordId));
+    if (canSee) {
+      if (plan.tasks) await autoWatchTask(tx, input.tableId, input.recordId, next.id, 'assigned');
+      if (next.id !== (writer?.agentId ? null : writer?.membershipId))
+        await tx.client.query(
+          `INSERT INTO ${relation(tx, 'tf_inbox_items')}(id,membership_id,kind,table_id,row_id,source_id) VALUES($1,$2,'assigned',$3,$4,$5) ON CONFLICT DO NOTHING`,
+          [randomUUID(), next.id, input.tableId, input.recordId, randomUUID()],
+        );
+    }
+  }
   await threadEvent(tx, input, writer, {
     type: next ? (previous ? 'reassigned' : 'assigned') : 'unassigned',
     from: previous ? actorKey(previous) : null,

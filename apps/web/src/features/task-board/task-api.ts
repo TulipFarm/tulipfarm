@@ -6,7 +6,14 @@ import { TableRequestError } from '@/features/tables/request-state';
 import { tableValuesSchema } from '@/features/tables/review-contracts';
 import { rowAttachmentSchema } from '@/features/tables/row-attachments';
 import { rowThreadSchema } from '@/features/tables/row-thread';
-import { taskKeysSchema } from './api';
+import {
+  taskKeysSchema,
+  taskSharingSchema,
+  taskWatchSchema,
+  type TaskGrant,
+  type TaskRole,
+  type TaskVisibility,
+} from './api';
 
 const workspaceBase = (workspaceId: string) => `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}`;
 
@@ -130,11 +137,59 @@ export const taskDetailSchema = z.object({
   record: z.object({ id: z.uuid(), token: z.uuid(), values: tableValuesSchema }),
   runState: z.enum(['queued', 'working', 'waiting', 'done', 'failed']).nullable(),
   canEdit: z.boolean(),
+  watching: z.boolean().default(false),
+  watchers: z.array(z.uuid()).default([]),
+  sharing: taskSharingSchema.optional(),
   thread: rowThreadSchema,
   reminders: remindersSchema,
   attachments: z.array(rowAttachmentSchema),
 });
 export type TaskDetail = z.infer<typeof taskDetailSchema>;
+
+export function taskSharingApi(workspaceId: string, tableId: string, rowId: string) {
+  const base = `${workspaceBase(workspaceId)}/tables/${encodeURIComponent(tableId)}/rows/${encodeURIComponent(rowId)}/sharing`;
+  const send = async (path: string, method: string, signal: AbortSignal, body?: unknown) => {
+    const response = await jsonResponse(`${base}${path}`, { method, body, signal, cache: 'no-store' });
+    const value = await readJson(response, true);
+    if (!response.ok) {
+      throw new TableRequestError(
+        response.status,
+        responseError(value, 'sharing-unavailable'),
+        response.status === 404
+          ? 'Only the task owner can change sharing settings.'
+          : 'Sharing settings could not be updated. Try again.',
+      );
+    }
+    return taskSharingSchema.parse(value);
+  };
+  return {
+    read: (signal: AbortSignal) => send('', 'GET', signal),
+    save: (input: { visibility: TaskVisibility; workspaceRole: TaskRole; grants: readonly TaskGrant[] }) =>
+      send('', 'PUT', AbortSignal.timeout(30_000), input),
+    grantMember: (membershipId: string, role: TaskRole = 'write') =>
+      send('/grant', 'POST', AbortSignal.timeout(30_000), { membershipId, role }),
+  };
+}
+
+export function taskWatchApi(workspaceId: string, tableId: string, rowId: string) {
+  const base = `${workspaceBase(workspaceId)}/tables/${encodeURIComponent(tableId)}/rows/${encodeURIComponent(rowId)}/watch`;
+  const send = async (method: 'PUT' | 'DELETE') => {
+    const response = await jsonResponse(base, { method, signal: AbortSignal.timeout(30_000), cache: 'no-store' });
+    const value = await readJson(response, true);
+    if (!response.ok) {
+      throw new TableRequestError(
+        response.status,
+        responseError(value, 'watch-unavailable'),
+        'Watch preference could not be updated. Try again.',
+      );
+    }
+    return taskWatchSchema.parse(value);
+  };
+  return {
+    watch: () => send('PUT'),
+    unwatch: () => send('DELETE'),
+  };
+}
 
 export async function readTask(workspaceId: string, key: string, signal: AbortSignal) {
   const response = await jsonResponse(`${workspaceBase(workspaceId)}/tasks/${encodeURIComponent(key)}`, {
