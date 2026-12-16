@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { browserSessionId } from '@tulipfarm/browser';
-import { endRunBrowser, saveBackBrowserLogins, savePersonalBrowserProfile } from '../dist/browser-logins.js';
+import {
+  autoLoadBrowserLogins,
+  endRunBrowser,
+  saveBackBrowserLogins,
+  savePersonalBrowserProfile,
+} from '../dist/browser-logins.js';
 
 const workspaceId = '6f1e2d3c-4b5a-4968-8776-655443322110';
 const conversationId = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
@@ -171,4 +176,101 @@ test('savePersonalBrowserProfile skips when disabled, skipped after load failure
     actor,
   });
   assert.equal(called, 0);
+});
+
+test('autoLoadBrowserLogins loads usable shared logins, honors skipSites and allowedSites, and tolerates failures', async () => {
+  const sessionId = browserSessionId(workspaceId, { conversationId });
+  const loaded = [];
+  const list = [
+    {
+      id: '1',
+      name: 'GitHub',
+      site: 'github.com',
+      status: 'active',
+      canUse: true,
+      savedAt: '2026-12-16T10:00:00.000Z',
+      lastUsedAt: null,
+    },
+    {
+      id: '2',
+      name: 'Linear',
+      site: 'linear.app',
+      status: 'active',
+      canUse: true,
+      savedAt: '2026-12-16T09:00:00.000Z',
+      lastUsedAt: null,
+    },
+    {
+      id: '3',
+      name: 'Broken',
+      site: 'broken.example',
+      status: 'active',
+      canUse: true,
+      savedAt: '2026-12-16T08:00:00.000Z',
+      lastUsedAt: null,
+    },
+    {
+      id: '4',
+      name: 'Expired',
+      site: 'expired.example',
+      status: 'needs-sign-in',
+      canUse: true,
+      savedAt: '2026-12-16T07:00:00.000Z',
+      lastUsedAt: null,
+    },
+    {
+      id: '5',
+      name: 'NoAccess',
+      site: 'private.example',
+      status: 'active',
+      canUse: false,
+      savedAt: '2026-12-16T06:00:00.000Z',
+      lastUsedAt: null,
+    },
+  ];
+  const service = {
+    capabilities: () => ({ enabled: true }),
+    list: async () => list,
+    use: async (_workspace, _who, id) => {
+      if (id === '3') throw new Error('decrypt failed');
+      const login = list.find(item => item.id === id);
+      return { id: login.id, name: login.name, site: login.site, state: { cookies: [], origins: [] } };
+    },
+  };
+  const client = {
+    loadLogin: async (sid, payload) => {
+      loaded.push([sid, payload.id, payload.site]);
+    },
+  };
+
+  await autoLoadBrowserLogins({
+    client,
+    logins: service,
+    workspaceId,
+    sessionId,
+    actor,
+    skipSites: ['linear.app'],
+  });
+  assert.deepEqual(loaded, [[sessionId, '1', 'github.com']]);
+
+  loaded.length = 0;
+  await autoLoadBrowserLogins({
+    client,
+    logins: service,
+    workspaceId,
+    sessionId,
+    actor,
+    allowedSites: ['linear.app'],
+  });
+  assert.deepEqual(loaded, [[sessionId, '2', 'linear.app']]);
+
+  loaded.length = 0;
+  await autoLoadBrowserLogins({
+    client,
+    logins: { ...service, capabilities: () => ({ enabled: false }) },
+    workspaceId,
+    sessionId,
+    actor,
+  });
+  assert.deepEqual(loaded, []);
 });

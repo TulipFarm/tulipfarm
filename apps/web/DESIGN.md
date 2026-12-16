@@ -449,7 +449,25 @@ uses `lg`, controls `md` and dense rows `sm`. Each icon has its own module in
 `packages/icons/src/icons/`, so a page loads only the icons it uses. To change
 an icon everywhere, edit its module, such as `icons/chat.tsx`. Sizes and stroke
 width live in `icons/create-icon.tsx`. Third-party marks use
-`BrandIcon`.
+`BrandIcon`. Prefer leading `@tulipfarm/icons` icons (`size="sm"`,
+`aria-hidden="true"`) on `DropdownMenuItem` actions unless an edge case makes
+icons unhelpful (such as dynamic or user-authored lists). Reuse the same icon
+for the same action across the app:
+
+| Action                     | Icon               |
+| -------------------------- | ------------------ |
+| Add / Create               | `AddIcon`          |
+| Share / Access             | `ShareIcon`        |
+| View details / Info        | `InfoIcon`         |
+| Edit / Rename              | `EditIcon`         |
+| Copy / Duplicate           | `CopyIcon`         |
+| Refresh / Update / Replace | `RefreshIcon`      |
+| Settings / Configure       | `SettingsIcon`     |
+| Download / Export          | `DownloadIcon`     |
+| Open external              | `ExternalLinkIcon` |
+| Archive                    | `ArchiveIcon`      |
+| Log out / Sign out         | `LogoutIcon`       |
+| Delete / Remove            | `DeleteIcon`       |
 
 Dropdowns are Sprout's searchable `Combobox` (`@tulipfarm/sprout/combobox`):
 `ComboboxInput`, `ComboboxContent`, `ComboboxEmpty` and a `ComboboxList` of

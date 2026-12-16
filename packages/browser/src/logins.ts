@@ -15,11 +15,12 @@ import { browserSiteSchema, browserSiteStateSchema, siteIncludes, type BrowserSi
 import {
   BrowserLoginError,
   browserLoginNameSchema,
-  saveBrowserLoginSchema,
   shareBrowserLoginSchema,
+  shareBrowserProfileSiteSchema,
   type BrowserLoginStatus,
   type BrowserLoginSummary,
   type SaveBrowserLogin,
+  type ShareBrowserProfileSite,
 } from './login-contracts.ts';
 
 export * from './login-contracts.ts';
@@ -341,12 +342,13 @@ export function createBrowserLogins(options: BrowserLoginsOptions) {
     async save(
       workspaceId: string,
       principal: BrowserLoginsPrincipal,
-      input: SaveBrowserLogin,
+      input: SaveBrowserLogin | ShareBrowserProfileSite,
       state: BrowserSiteState,
     ) {
       requireEnabled();
-      const { name, site } = parse(saveBrowserLoginSchema, input);
+      const { name, site, grants: requestedGrants } = parse(shareBrowserProfileSiteSchema, input);
       return authorized(workspaceId, principal, 'write', async (tx, actor) => {
+        const entries = requestedGrants ? await validateGrants(tx, actor.membershipId, requestedGrants) : [];
         const id = randomUUID();
         const envelope = cipher.encrypt(workspaceId, id, 1, state);
         await tx.client.query(
@@ -355,6 +357,14 @@ export function createBrowserLogins(options: BrowserLoginsOptions) {
           [id, actor.membershipId, name, site, JSON.stringify(envelope)],
         );
         await event(tx, id, actor.membershipId, 'saved', { site });
+        for (const [key, entry] of entries)
+          await tx.client.query(
+            `INSERT INTO ${table(tx, '_grants')} (login_id, grantee, membership_id, team_id, role, granted_by)
+             VALUES ($1,$2,$3,$4,$5,$6)`,
+            [id, key, entry.membershipId, entry.teamId, entry.role, actor.membershipId],
+          );
+        if (entries.length)
+          await event(tx, id, actor.membershipId, 'shared', { grantees: entries.map(([key]) => key) });
         return one(tx, actor, id);
       });
     },

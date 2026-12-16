@@ -26,10 +26,9 @@ import {
   DatabaseIcon,
   FilesIcon,
   FolderIcon,
-  GlobeIcon,
   HelpCircleIcon,
   InboxIcon,
-  LockIcon,
+  KeyIcon,
   LogoutIcon,
   MonitorIcon,
   MoonIcon,
@@ -130,8 +129,7 @@ export type WorkspacePath =
   | '/p/settings'
   | '/p/settings/appearance'
   | '/$workspaceSlug/settings/assistant'
-  | '/$workspaceSlug/settings/secrets'
-  | '/$workspaceSlug/settings/browser-logins'
+  | '/$workspaceSlug/settings/credentials'
   | '/$workspaceSlug/settings/code'
   | '/$workspaceSlug/settings/sandbox'
   | '/$workspaceSlug/settings/models'
@@ -259,19 +257,24 @@ const assistant: Page = {
   detail: 'Private Bud output style and personal memory in this workspace',
   keywords: ['assistant', 'bud', 'output style', 'tone', 'memory', 'preferences', 'instructions'],
 };
-const secrets: Page = {
-  label: 'Secrets',
-  to: '/$workspaceSlug/settings/secrets',
-  icon: LockIcon,
-  detail: 'Encrypted API keys and credentials for agents and workflows',
-  keywords: ['api keys', 'tokens', 'credentials', 'env'],
-};
-const browserLogins: Page = {
-  label: 'Browser logins',
-  to: '/$workspaceSlug/settings/browser-logins',
-  icon: GlobeIcon,
-  detail: 'Saved website sessions for browser-capable agents',
-  keywords: ['browser', 'sessions', 'cookies', 'sign in'],
+const credentials: Page = {
+  label: 'Credentials',
+  to: '/$workspaceSlug/settings/credentials',
+  icon: KeyIcon,
+  detail: 'API keys, passwords, and browser sign-ins for agents and workflows',
+  keywords: [
+    'secrets',
+    'api keys',
+    'tokens',
+    'passwords',
+    'credentials',
+    'env',
+    'browser',
+    'logins',
+    'sessions',
+    'cookies',
+    'sign in',
+  ],
 };
 const members: Page = {
   label: 'Members',
@@ -445,8 +448,7 @@ const pages = [
   account,
   appearance,
   assistant,
-  secrets,
-  browserLogins,
+  credentials,
   codeSettingsPage,
   sandboxSettingsPage,
   models,
@@ -475,8 +477,7 @@ export const searchPages = [
   account,
   appearance,
   assistant,
-  secrets,
-  browserLogins,
+  credentials,
   help,
 ];
 
@@ -830,8 +831,7 @@ function useSettingsMode() {
     current === appearance ||
     current === assistant ||
     current === codeSettingsPage ||
-    current === secrets ||
-    current === browserLogins ||
+    current === credentials ||
     current === teams ||
     settingsPages.some(page => page.to === current.to)
   );
@@ -848,8 +848,6 @@ function SettingsNavigation({ backHref }: { backHref: string }) {
         ? null
         : (admittedMembership?.role ?? null);
   const soulVisible = role === 'admin';
-  const capabilities = useSecretsCapabilities(workspace.id);
-  const secretsVisible = capabilities.state.kind === 'ready' && capabilities.state.data.enabled;
   const externalAccessVisible = useFlag('external-access');
   const codeSessionsVisible = useFlag('code-sessions');
   const { setOpenMobile } = useSidebar();
@@ -900,8 +898,7 @@ function SettingsNavigation({ backHref }: { backHref: string }) {
             <SidebarMenu>
               <NavItem page={assistant} />
               {codeSessionsVisible && <NavItem page={codeSettingsPage} />}
-              {secretsVisible && <NavItem page={secrets} />}
-              <NavItem page={browserLogins} />
+              <NavItem page={credentials} />
             </SidebarMenu>
           </SidebarGroup>
           <SidebarGroup>
@@ -1125,8 +1122,6 @@ function WorkspaceSearchWithSecrets({
   workspaceReady: boolean;
   onToggleSidebar: () => void;
 }) {
-  const capabilities = useSecretsCapabilities(workspaceId, workspaceReady);
-  const secretsEnabled = capabilities.state.kind === 'ready' && capabilities.state.data.enabled;
   return (
     <WorkspaceSearchMount
       open={open}
@@ -1134,7 +1129,6 @@ function WorkspaceSearchWithSecrets({
       workspaceId={workspaceId}
       workspaceSlug={workspaceSlug}
       workspaceReady={workspaceReady}
-      secretsEnabled={secretsEnabled}
       onToggleSidebar={onToggleSidebar}
     />
   );
@@ -1146,7 +1140,6 @@ function WorkspaceSearchMount({
   workspaceId,
   workspaceSlug,
   workspaceReady,
-  secretsEnabled,
   onToggleSidebar,
 }: {
   open: boolean;
@@ -1154,17 +1147,13 @@ function WorkspaceSearchMount({
   workspaceId: string;
   workspaceSlug: string;
   workspaceReady: boolean;
-  secretsEnabled: boolean;
   onToggleSidebar: () => void;
 }) {
   const navigate = useNavigate();
   const codeSessionsVisible = useFlag('code-sessions');
   const visibleSearchPages = useMemo(
-    () =>
-      searchPages.filter(
-        page => (page !== secrets || secretsEnabled) && (page !== codeSettingsPage || codeSessionsVisible),
-      ),
-    [secretsEnabled, codeSessionsVisible],
+    () => searchPages.filter(page => page !== codeSettingsPage || codeSessionsVisible),
+    [codeSessionsVisible],
   );
   return (
     <Suspense fallback={null}>
@@ -1377,7 +1366,6 @@ function WorkspaceShellContent() {
             workspaceId={workspace.id}
             workspaceSlug={workspace.slug}
             workspaceReady={false}
-            secretsEnabled={false}
             onToggleSidebar={toggleSidebar}
           />
         ))}

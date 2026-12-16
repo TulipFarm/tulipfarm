@@ -193,7 +193,22 @@ export type TaskBrowser = {
   meter?: ((run: { workspaceId: string; taskId: string; sessionId: string }) => BrowserMeter | undefined) | undefined;
   files?: (FileOutputStore & FolderLibrary) | undefined;
   loadLogin?:
-    | ((input: { workspaceId: string; actor: HumanActor; sessionId: string; loginId: string }) => Promise<void>)
+    | ((input: {
+        workspaceId: string;
+        actor: HumanActor;
+        sessionId: string;
+        loginId: string;
+      }) => Promise<string | void>)
+    | undefined;
+  loadAvailableLogins?:
+    | ((input: {
+        workspaceId: string;
+        actor: HumanActor;
+        sessionId: string;
+        skipSites?: readonly string[] | undefined;
+        skipLoginIds?: readonly string[] | undefined;
+        allowedSites?: readonly string[] | undefined;
+      }) => Promise<void>)
     | undefined;
   loadTaskState?: ((input: { workspaceId: string; taskId: string; sessionId: string }) => Promise<void>) | undefined;
   resolveMemoryMiB?: ((workspaceId: string) => Promise<number | undefined>) | undefined;
@@ -398,10 +413,24 @@ export function createAgentExecutor(options: Options) {
           await browser
             .loadTaskState?.({ workspaceId: ids.workspaceId, taskId: task.taskId, sessionId })
             .catch(() => undefined);
-          for (const loginId of task.settings?.logins ?? [])
-            await browser
+          const loadedSites: string[] = [];
+          const explicitIds = task.settings?.logins ?? [];
+          for (const loginId of explicitIds) {
+            const site = await browser
               .loadLogin?.({ workspaceId: ids.workspaceId, actor, sessionId, loginId })
               .catch(() => undefined);
+            if (site) loadedSites.push(site);
+          }
+          await browser
+            .loadAvailableLogins?.({
+              workspaceId: ids.workspaceId,
+              actor,
+              sessionId,
+              skipSites: loadedSites,
+              skipLoginIds: explicitIds,
+              allowedSites: task.settings?.sites,
+            })
+            .catch(() => undefined);
         },
       },
       call,

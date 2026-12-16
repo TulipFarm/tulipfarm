@@ -37,7 +37,7 @@ import { browserHost as extensionBrowserHost } from '@tulipfarm/extensions';
 import { integrationCredentialKeyring } from '@tulipfarm/integrations';
 import type { TaskBrowser, TaskCodingRuns } from '@tulipfarm/agents/task-runtime';
 import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
-import { endRunBrowser } from './browser-logins.ts';
+import { autoLoadBrowserLogins, endRunBrowser } from './browser-logins.ts';
 import { taskBrowserMeter } from './browser-usage.ts';
 import { agentChatToolsComposition } from './agent-chat-tools-composition.ts';
 import { conversationModel } from './conversation-model.ts';
@@ -94,6 +94,19 @@ export function createTaskComposition(
         loadLogin: async ({ workspaceId, actor, sessionId, loginId }) => {
           const login = await browserLogins.use(workspaceId, actor, loginId);
           await browser!.client.loadLogin(sessionId, { id: login.id, site: login.site, state: login.state });
+          return login.site;
+        },
+        loadAvailableLogins: async ({ workspaceId, actor, sessionId, skipSites, skipLoginIds, allowedSites }) => {
+          await autoLoadBrowserLogins({
+            client: browser!.client,
+            logins: browserLogins,
+            workspaceId,
+            sessionId,
+            actor,
+            skipSites,
+            skipLoginIds,
+            allowedSites,
+          });
         },
         loadTaskState: async ({ workspaceId, taskId, sessionId }) => {
           if (!taskBrowserState.enabled()) return;
