@@ -134,7 +134,10 @@ try {
       await page.goto(`${origin}${path}`);
       await toggle.waitFor();
       assert.equal(await shellHeader.getByText(title).count(), 0, 'The page H1 carries the title, not the top bar');
-      assert.equal(await shellHeader.getByRole('button', { name: /^Inbox/ }).count(), 1);
+      assert.equal(
+        await shellHeader.getByRole('button', { name: /^Inbox/ }).count(),
+        path.startsWith('/acme/settings') ? 0 : 1,
+      );
       await openNavigation();
       assert.equal(await nav.locator('[aria-current="page"]').count(), active ? 1 : 0);
       if (active)
