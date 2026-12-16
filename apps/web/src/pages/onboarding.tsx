@@ -6,8 +6,9 @@ import { Button } from '@tulipfarm/sprout/button';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { AuthVerification } from '@/features/auth/verification';
 import { PublicAuthQueryProvider } from '@/features/auth/public-query';
-import { OnboardingChatHistory, OnboardingChatSetup, OnboardingChatSlug } from '@/features/auth/onboarding-chat';
+import { OnboardingChatHistory, OnboardingChatSetup } from '@/features/auth/onboarding-chat';
 import { clearHelloChat } from '@/features/hello/hello-storage';
+import { provisionFirstAgent, rememberPendingFirstAgent } from '@/features/onboarding/first-agent';
 import { useWorkspaceChanges } from '@/features/workspaces/changes';
 import { completeOnboarding, markOnboardingToContinue, resumeOnboarding } from '@/lib/onboarding';
 import { WorkspaceRequestError } from '@/lib/workspaces';
@@ -82,13 +83,30 @@ function OnboardingResume({ token, chat }: { token: string; chat: boolean }) {
     async (created: Workspace) => {
       if (!mounted.current || activeToken.current !== token) return;
       setPhase('opening');
-      if (draft?.details.profile || (draft?.details.messages.length ?? 0) > 0) markOnboardingToContinue(created.id);
+      const firstAgent = draft?.details.profile?.firstAgent ?? null;
+      if (!firstAgent && (draft?.details.profile || (draft?.details.messages.length ?? 0) > 0))
+        markOnboardingToContinue(created.id);
       try {
         await changes.changed();
         if (!mounted.current || activeToken.current !== token) return;
-        if (chat || created.status === 'ready')
+        if (chat || created.status === 'ready') {
+          if (firstAgent) {
+            const provisioned = await provisionFirstAgent(created.id, firstAgent);
+            if (!mounted.current || activeToken.current !== token) return;
+            if (provisioned) {
+              await navigate({
+                to: '/$workspaceSlug/agents/$agentId',
+                params: { workspaceSlug: created.slug, agentId: provisioned.agentId },
+                replace: true,
+              });
+              return;
+            }
+          }
           await navigate({ to: '/$workspaceSlug', params: { workspaceSlug: created.slug }, replace: true });
-        else await navigate({ to: '/workspace-setups/$setupId', params: { setupId: created.id }, replace: true });
+        } else {
+          if (firstAgent) rememberPendingFirstAgent(created.id, firstAgent);
+          await navigate({ to: '/workspace-setups/$setupId', params: { setupId: created.id }, replace: true });
+        }
       } catch {
         if (!mounted.current || activeToken.current !== token) return;
         setError('Your workspace was created, but could not be opened. Try opening it again.');
@@ -155,20 +173,14 @@ function OnboardingResume({ token, chat }: { token: string; chat: boolean }) {
             description={error}
           >
             {conflict ? (
-              chat && draft ? (
-                <OnboardingChatSlug
-                  key={token}
-                  draft={draft}
-                  onSaved={async replacement => {
-                    if (!mounted.current || activeToken.current !== token) return;
-                    await navigate({ to: '/onboarding/chat', hash: `token=${replacement}`, replace: true });
-                  }}
-                />
-              ) : (
-                <Button nativeButton={false} render={<Link to="/create-workspace" hash={`token=${token}`} />}>
-                  Choose a different workspace URL
-                </Button>
-              )
+              <Button
+                onClick={() => {
+                  setConflict(false);
+                  setPhase('ready');
+                }}
+              >
+                Try again
+              </Button>
             ) : (
               <Button
                 onClick={() => {
@@ -212,7 +224,9 @@ function OnboardingResume({ token, chat }: { token: string; chat: boolean }) {
               phase === 'loading'
                 ? 'Restoring your workspace details'
                 : phase === 'opening'
-                  ? 'Opening your workspace'
+                  ? draft?.details.profile?.firstAgent
+                    ? `Starting ${draft.details.profile.firstAgent.name}`
+                    : 'Opening your workspace'
                   : phase === 'ready'
                     ? 'Finish creating your workspace'
                     : 'Creating your workspace'

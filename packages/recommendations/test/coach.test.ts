@@ -461,6 +461,24 @@ test('extracts remembered Keep preferences, updates topics in-place, and unlocks
   );
 });
 
+test('onboarding memory choices prioritize matching everyday tools in starter recommendations and skip focus question', () => {
+  const state = synthesizeCoachState(
+    baseInput({
+      memoryText:
+        '- Primary focus: Engineering, Product\n- Everyday tools: GitHub, Slack\n- First agent: Bug & PR Triage',
+    }),
+  );
+  assert.equal(state.context.direction, 'engineering');
+  assert.ok(!state.cards.some(card => card.id === 'question-focus'));
+  const toolsStep = state.starter.find(step => step.id === 'starter-tools');
+  assert.ok(toolsStep);
+  assert.deepEqual(
+    toolsStep.card.choices?.map(choice => choice.id),
+    ['connect-slack', 'connect-github', 'connect-gmail'],
+  );
+  assert.match(toolsStep.card.description, /Slack and GitHub/);
+});
+
 test('invited teammates joining an active workspace get a team briefing and tailored starter steps', () => {
   const agentId = '11111111-1111-4111-8111-111111111111';
   const tableId = '22222222-2222-4222-8222-222222222222';

@@ -125,6 +125,25 @@ test('Bud continues the chat with the picked agents and remembers the business',
   assert.match(seed.memory, /About Basecamp: We make project software\./);
   assert.match(seed.memory, /What I want agents to help with first: Answer support emails/);
 
+  const guided = onboardingSeed({
+    workspaceName: 'Tulip Labs',
+    messages: [],
+    profile: {
+      ...emptyOnboardingProfile,
+      workAreas: ['engineering', 'product'],
+      tools: ['github', 'slack', 'linear'],
+      firstAgent: {
+        templateId: 'bug-pr-triage',
+        name: 'Bug & PR Triage',
+        instructions: 'Triage new issues and PRs every morning.',
+      },
+    },
+  });
+  assert.match(guided.memory, /- Primary focus: Engineering and Product/);
+  assert.match(guided.memory, /- Everyday tools: GitHub, Slack and Linear/);
+  assert.match(guided.memory, /- First agent: Bug & PR Triage/);
+  assert.equal(guided.request, null);
+
   const none = onboardingSeed({ workspaceName: 'Basecamp', messages: [], profile: emptyOnboardingProfile });
   assert.equal(none.request, null, 'Nothing is built for them without a pick');
   assert.equal(none.memory, '');

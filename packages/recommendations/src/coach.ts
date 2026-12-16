@@ -691,6 +691,58 @@ function buildStarterSteps(
       }),
     });
   } else {
+    const memoryLower = input.memoryText.toLowerCase();
+    const allToolChoices: readonly { match: RegExp; name: string; choice: CoachChoice; brand: CoachBrand }[] = [
+      {
+        match: /\b(gmail|google workspace|google calendar|google drive|google sheets)\b/i,
+        name: 'Gmail',
+        brand: 'gmail',
+        choice: {
+          id: 'connect-gmail',
+          label: 'Connect Gmail',
+          description: 'Read threads, summarize follow-ups, and draft replies.',
+          visual: 'inbox',
+          brands: ['gmail'],
+          action: { kind: 'connect', provider: 'google', googleApp: 'gmail' },
+        },
+      },
+      {
+        match: /\bslack\b/i,
+        name: 'Slack',
+        brand: 'slack',
+        choice: {
+          id: 'connect-slack',
+          label: 'Connect Slack',
+          description: 'Receive agent notifications and collaborate in channels.',
+          visual: 'channels',
+          brands: ['slack'],
+          action: { kind: 'connect', provider: 'slack' },
+        },
+      },
+      {
+        match: /\bgithub\b/i,
+        name: 'GitHub',
+        brand: 'github',
+        choice: {
+          id: 'connect-github',
+          label: 'Connect GitHub',
+          description: 'Track PRs, issues, and repository activity directly.',
+          visual: 'code',
+          brands: ['github'],
+          action: { kind: 'connect', provider: 'github' },
+        },
+      },
+    ];
+    const prioritized = [...allToolChoices].sort((left, right) => {
+      const leftMatched = left.match.test(memoryLower) ? 1 : 0;
+      const rightMatched = right.match.test(memoryLower) ? 1 : 0;
+      return rightMatched - leftMatched;
+    });
+    const matchedNames = prioritized.filter(item => item.match.test(memoryLower)).map(item => item.name);
+    const description =
+      matchedNames.length > 0
+        ? `You use ${matchedNames.join(' and ')} — connect them so your agents work on live context from day one.`
+        : 'Give agents live context from Gmail, Slack, or GitHub instead of starting from scratch.';
     steps.push({
       id: 'starter-tools',
       label: anyIntegration ? 'Workspace tools connected' : 'Connect your daily tools',
@@ -699,37 +751,12 @@ function buildStarterSteps(
         id: 'starter-tools',
         kind: 'action',
         title: 'Connect your daily tools',
-        description: 'Give agents live context from Gmail, Slack, or GitHub instead of starting from scratch.',
-        visual: 'channels',
-        brands: ['gmail', 'slack', 'github'],
+        description,
+        visual: prioritized[0]?.choice.visual ?? 'channels',
+        brands: prioritized.map(item => item.brand),
         ctaLabel: 'Connect tools',
-        choices: [
-          {
-            id: 'connect-gmail',
-            label: 'Connect Gmail',
-            description: 'Read threads, summarize follow-ups, and draft replies.',
-            visual: 'inbox',
-            brands: ['gmail'],
-            action: { kind: 'connect', provider: 'google', googleApp: 'gmail' },
-          },
-          {
-            id: 'connect-slack',
-            label: 'Connect Slack',
-            description: 'Receive agent notifications and collaborate in channels.',
-            visual: 'channels',
-            brands: ['slack'],
-            action: { kind: 'connect', provider: 'slack' },
-          },
-          {
-            id: 'connect-github',
-            label: 'Connect GitHub',
-            description: 'Track PRs, issues, and repository activity directly.',
-            visual: 'code',
-            brands: ['github'],
-            action: { kind: 'connect', provider: 'github' },
-          },
-        ],
-        facts: { anyIntegration },
+        choices: prioritized.map(item => item.choice),
+        facts: { anyIntegration, matchedNames },
       }),
     });
   }
