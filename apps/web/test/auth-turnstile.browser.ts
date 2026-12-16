@@ -29,37 +29,31 @@ test(
         await route.fulfill({ json: { available: true } });
       });
       await page.goto(`${origin}/register?redirect=%2F`);
+      assert.equal(await page.getByLabel('Workspace URL', { exact: true }).count(), 0);
       await page.getByLabel('Workspace name', { exact: true }).fill('Acme Partners');
-      const url = page.getByLabel('Workspace URL', { exact: true });
-      assert.equal(await url.inputValue(), 'acme-partners');
-      await url.fill('acme-team');
-      await page.getByText('You can’t change this later.', { exact: true }).waitFor();
-      const continueBox = await page.getByRole('button', { name: 'Continue' }).boundingBox();
+      const nextBox = await page.getByRole('button', { name: 'Next', exact: true }).boundingBox();
       assert.ok(
-        continueBox && continueBox.y + continueBox.height <= 720,
-        `Continue ends at ${continueBox ? continueBox.y + continueBox.height : 'an unknown position'}px`,
+        nextBox && nextBox.y + nextBox.height <= 720,
+        `Next ends at ${nextBox ? nextBox.y + nextBox.height : 'an unknown position'}px`,
       );
-      await page.getByRole('button', { name: 'Continue' }).click();
-      await page
-        .getByRole('main')
-        .getByText(`${new URL(origin).host}/acme-team`, { exact: true })
-        .waitFor();
-      assert.equal(checkedSlugs.at(-1), 'acme-team', 'Continue checks the chosen address is free');
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByRole('button', { name: 'Get started' }).click();
+      await page.getByRole('heading', { name: 'Create your account' }).waitFor();
+      assert.equal(checkedSlugs.length, 0, 'Guided onboarding does not prompt for a workspace URL');
       const submit = await page.getByRole('button', { name: 'Create workspace with email' }).boundingBox();
       assert.ok(
         submit && submit.y + submit.height <= 720,
         `Primary action ends at ${submit ? submit.y + submit.height : 'an unknown position'}px`,
       );
-      assert.equal(await page.getByRole('link', { name: 'log in' }).getAttribute('href'), '/login?redirect=%2F');
-      const demo = page.locator('aside[aria-hidden="true"]');
-      await demo.locator(':scope > *').waitFor();
-      const { before, after } = await demo.evaluate(aside => {
-        document.documentElement.dataset.analyticsConsent = 'open';
-        const content = aside.firstElementChild;
-        if (!(content instanceof HTMLElement)) throw new Error('The demo has no content');
-        return { before: aside.offsetHeight, after: content.offsetHeight };
-      });
-      assert.ok(before - after >= 256, `Demo keeps ${after}px of ${before}px beside the consent notice`);
+      assert.equal(
+        await page
+          .getByRole('region', { name: 'Create your account' })
+          .getByRole('link', { name: 'Log in' })
+          .getAttribute('href'),
+        '/login?redirect=%2F',
+      );
     } finally {
       await context.close();
       await browser.close();
@@ -125,10 +119,16 @@ test(
         if (path === '/register') await page.getByLabel('Name', { exact: true }).fill('Ada');
         await page.getByRole('alert').waitFor();
         assert.equal(await submit.isDisabled(), true);
-        await page.getByRole('button', { name: 'Retry verification' }).click();
+        await Promise.all([
+          page.waitForResponse(response => response.url().endsWith('/v1/auth/options')),
+          page.getByRole('button', { name: 'Retry verification' }).click(),
+        ]);
         await page.getByRole('alert').waitFor();
         optionsFailure = false;
-        await page.getByRole('button', { name: 'Retry verification' }).click();
+        await Promise.all([
+          page.waitForResponse(response => response.url().endsWith('/v1/auth/options')),
+          page.getByRole('button', { name: 'Retry verification' }).click(),
+        ]);
         await page.getByText('Test verification widget').waitFor();
         assert.equal(await page.evaluate(() => window.challengeAppearance), 'interaction-only');
         assert.equal(await submit.isDisabled(), true);

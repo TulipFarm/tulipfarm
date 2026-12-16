@@ -85,7 +85,7 @@ export function browserLoginsApi(workspaceId: string) {
       profileSummarySchema.parse(
         await request(`${profileBase}/sites/${encodeURIComponent(site)}`, timeout(), 'DELETE'),
       ),
-    shareProfileSite: async (input: { name: string; site: string }) =>
+    shareProfileSite: async (input: { name: string; site: string; grants?: SecretGrant[] }) =>
       browserLoginSummarySchema.parse(await request(`${profileBase}/share`, timeout(), 'POST', input)),
   };
 }

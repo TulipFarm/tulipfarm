@@ -14,6 +14,7 @@ import {
   memberBrowserProfileSummarySchema,
   saveBrowserLoginSchema,
   shareBrowserLoginSchema,
+  shareBrowserProfileSiteSchema,
   type BrowserLogins,
 } from '@tulipfarm/browser/logins';
 import type { MemberBrowserProfileStore } from '@tulipfarm/browser/profile';
@@ -320,12 +321,12 @@ export function registerBrowserLogins(
           'Browser logins',
           workspaceParams,
           browserLoginSummarySchema,
-          { body: saveBrowserLoginSchema },
+          { body: shareBrowserProfileSiteSchema },
         ),
       },
       async request => {
         const { workspaceId } = workspaceParams.parse(request.params);
-        const input = saveBrowserLoginSchema.parse(request.body);
+        const input = shareBrowserProfileSiteSchema.parse(request.body);
         if (!profiles?.enabled()) throw new BrowserLoginError('disabled');
         const userId = user(request);
         const state = await profiles.extractSite(workspaceId, userId, input.site);

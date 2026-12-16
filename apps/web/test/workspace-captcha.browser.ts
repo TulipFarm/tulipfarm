@@ -47,7 +47,17 @@ test(
             status: optionsFailure ? 503 : 200,
             json: optionsFailure ? {} : { turnstileSiteKey: 'fixture-site', google: true, magicLink: true },
           });
-        if (path === '/v1/workspaces' && route.request().method() === 'POST') {
+        if (path === '/v1/onboarding/drafts' && route.request().method() === 'POST') {
+          const body = route.request().postDataJSON();
+          return route.fulfill({
+            json: {
+              id: workspace.id,
+              details: { ...body.details, slug: workspace.slug },
+              expiresAt: '2099-01-01T00:00:00.000Z',
+            },
+          });
+        }
+        if (path === '/v1/onboarding/complete' && route.request().method() === 'POST') {
           sends.push(route.request().postDataJSON());
           await new Promise(resolve => setTimeout(resolve, 150));
           if (outcome === 'lost') return route.abort('connectionreset');
@@ -75,6 +85,10 @@ test(
             `${error.message}\nURL: ${page.url()}\n${await page.locator('body').innerText()}\n${errors.join('\n')}`,
           );
         });
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByRole('heading', { name: 'Create your first agent' }).waitFor();
       await page.getByRole('alert').waitFor();
       const submit = page.locator('button[type=submit]');
       assert.equal(await submit.isDisabled(), true);
@@ -99,8 +113,6 @@ test(
       await submit.click();
       await page.getByText('Verification failed. Please complete a new challenge.').waitFor();
       assert.equal(await submit.isDisabled(), true);
-      assert.equal(await page.getByLabel('Workspace name', { exact: true }).inputValue(), workspace.name);
-      assert.equal(await page.getByLabel('Workspace URL', { exact: true }).inputValue(), workspace.slug);
       for (const colorScheme of ['light', 'dark']) {
         await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -113,7 +125,7 @@ test(
       await page.evaluate(() => window.challenge.solve());
       await submit.click();
       await page
-        .getByText('We couldn’t confirm creation. Your details are still here. Check your connection and try again.')
+        .getByText('We could not finish creating your workspace. Your answers are still here. Try again.')
         .waitFor();
       assert.equal(await submit.isDisabled(), true);
       outcome = 'success';
@@ -122,15 +134,18 @@ test(
       await page.waitForURL(`**/workspace-setups/${workspace.id}`);
       assert.equal(sends.length, 4, 'Double-click creates one request');
       assert.equal(
-        new Set(sends.map(input => input.requestId)).size,
+        new Set(sends.map(input => input.token)).size,
         1,
-        'Rejection and lost responses preserve the request ID',
+        'Rejection and lost responses preserve the onboarding token',
       );
       assert.equal(new Set(sends.map(input => input.challengeToken)).size, 4, 'Each UI retry supplies a fresh token');
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.goto(`${origin}create-workspace`);
-      await page.getByText('Test verification widget').waitFor();
       await page.getByLabel('Workspace name', { exact: true }).fill('Signed out');
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByText('Test verification widget').waitFor();
       outcome = 'signed-out';
       await page.evaluate(() => window.challenge.solve());
       await submit.click();

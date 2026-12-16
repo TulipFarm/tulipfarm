@@ -1,34 +1,17 @@
 import { useId, useRef, useState, type ReactNode } from 'react';
-import { Link } from '@tanstack/react-router';
-import { AddIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, KeyIcon, MoreIcon } from '@tulipfarm/icons';
-import { workspaceRoute } from '@/router';
-import { RefreshingIndicator } from '@/components/read-feedback';
-import { editListed, useFeatureScope, useOptimisticUpdate } from '@/lib/query';
-import { Badge } from '@tulipfarm/sprout/badge';
+import { CheckIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon } from '@tulipfarm/icons';
+import { editListed, useOptimisticUpdate } from '@/lib/query';
 import { Button } from '@tulipfarm/sprout/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@tulipfarm/sprout/dropdown-menu';
 import { Input } from '@tulipfarm/sprout/input';
-import { PageContent } from '@tulipfarm/sprout/page-content';
-import { PageHeader } from '@tulipfarm/sprout/page-header';
-import { RecordList } from '@tulipfarm/sprout/record-list';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
-import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { ToggleGroup, ToggleGroupItem } from '@tulipfarm/sprout/toggle-group';
 import { TableRequestError } from '@/features/tables/request-state';
-import { useOwnMembership } from '@/features/governance/queries';
-import { AudiencePicker, canManage, roleOptions, type AudienceOption, type People } from '@/components/sharing';
+import { GrantsEditor, type People } from '@/components/sharing';
 import { ConfirmDeleteDialog, DialogForm, FormDialog, GrantsSharingDialog } from '@/features/secrets/resource-dialogs';
 import { secretErrorMessage } from '@/features/secrets/api';
 import {
   MAX_DESTINATIONS,
-  destinationHosts,
   destinationInput,
   destinationLabel,
   kindLabels,
@@ -58,218 +41,19 @@ import {
   type ExpiryChoice,
 } from '@/features/secrets/fields';
 import {
-  useMemberDirectory,
+  secretsKeys,
   useSecretHistory,
   useSecretReveals,
-  useSecrets,
   useSecretsApi,
-  useSecretsCapabilities,
   useSecretsChanges,
-  secretsKeys,
 } from '@/features/secrets/queries';
 
-type Action =
+export type SecretAction =
   | { kind: 'add' }
   | {
       kind: 'details' | 'rename' | 'replace' | 'take' | 'destinations' | 'sharing' | 'expiry' | 'save' | 'delete';
       secret: SecretSummary;
     };
-
-export function SecretsSettingsPage() {
-  const { workspace } = workspaceRoute.useRouteContext();
-  const capabilities = useSecretsCapabilities(workspace.id);
-  return (
-    <PageContent>
-      <PageHeader
-        titleId="secrets-heading"
-        focusable
-        title="Secrets"
-        description="API keys, passwords and tokens that agents can use for you. Agents never see the values."
-      />
-      {capabilities.state.kind === 'loading' ? (
-        <div role="status" aria-label="Loading secrets" className="space-y-3">
-          <Skeleton />
-          <Skeleton />
-        </div>
-      ) : capabilities.state.kind === 'error' ? (
-        <StatePanel kind="error" heading="h2" title="Could not load secrets" description="Check your connection.">
-          <Button variant="outline" onClick={() => void capabilities.refresh()}>
-            Try again
-          </Button>
-        </StatePanel>
-      ) : capabilities.state.kind === 'ready' && capabilities.state.data.enabled ? (
-        <Secrets workspaceId={workspace.id} />
-      ) : (
-        <StatePanel
-          kind="unavailable"
-          heading="h2"
-          title="Secrets are turned off"
-          description="This workspace is not set up to store secrets."
-        />
-      )}
-    </PageContent>
-  );
-}
-
-function Secrets({ workspaceId }: { workspaceId: string }) {
-  const { workspace } = workspaceRoute.useRouteContext();
-  const scope = useFeatureScope();
-  const you = scope.kind === 'workspace' ? scope.membershipId : '';
-  const read = useSecrets(workspaceId, true);
-  const directory = useMemberDirectory(workspaceId);
-  const membership = useOwnMembership(workspaceId);
-  const [action, setAction] = useState<Action | null>(null);
-  const members = directory.state.kind === 'ready' ? directory.state.data : [];
-  const people: People = {
-    you,
-    name: id => (id === you ? 'You' : (members.find(member => member.id === id)?.name ?? 'A former member')),
-    members: members.map(member => ({ id: member.id, name: member.name })),
-    teams: membership.state.kind === 'ready' ? membership.state.data.teams : [],
-  };
-  const secrets = read.state.kind === 'ready' ? read.state.data : [];
-  const saved = secrets.filter(secret => secret.lifetime === 'saved');
-  const temporary = secrets.filter(secret => secret.lifetime === 'conversation');
-  const status = read.state.kind === 'loading' ? 'loading' : read.state.kind === 'ready' ? 'ready' : 'error';
-  const close = () => setAction(null);
-  const list = (items: SecretSummary[], label: string, empty: ReactNode) => (
-    <RecordList
-      items={items.map(secret => ({ ...secret, title: secret.name }))}
-      label={label}
-      status={status}
-      error="Could not load your secrets. Check your connection."
-      onRetry={() => void read.refresh()}
-      empty={empty}
-      onItemOpen={secret => setAction({ kind: 'details', secret })}
-      renderTitle={secret => (
-        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-          <span>{secret.name}</span>
-          <span className="font-mono text-xs font-normal text-muted-foreground">{secret.variableName}</span>
-        </span>
-      )}
-      badges={secret => <SecretBadges secret={secret} you={you} />}
-      values={secret => [
-        { label: 'Used with', value: destinationHosts(secret.destinations) },
-        secret.lifetime === 'conversation' && secret.origin
-          ? {
-              label: secret.origin.kind === 'chat' ? 'Chat' : 'Task',
-              value:
-                secret.origin.kind === 'chat' ? (
-                  <Link
-                    to="/$workspaceSlug/chat/$chatId"
-                    params={{ workspaceSlug: workspace.slug, chatId: secret.origin.conversationId }}
-                  >
-                    Open chat
-                  </Link>
-                ) : (
-                  'Agent task run'
-                ),
-              text: secret.origin.kind === 'chat' ? 'Open chat' : 'Agent task run',
-            }
-          : { label: 'Owner', value: people.name(secret.ownerMembershipId) },
-      ]}
-      renderActions={secret => <SecretActions secret={secret} you={you} open={setAction} />}
-    />
-  );
-  return (
-    <div className="space-y-8 pb-20">
-      {read.state.kind === 'ready' && read.state.refreshing && <RefreshingIndicator label="Refreshing secrets…" />}
-      <section aria-labelledby="saved-secrets" className="space-y-3">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div className="space-y-1">
-            <h2 id="saved-secrets" className="text-base font-medium">
-              Saved secrets
-            </h2>
-            <p className="text-sm text-muted-foreground">Yours and those shared with you.</p>
-          </div>
-          <Button onClick={() => setAction({ kind: 'add' })}>
-            <AddIcon size="md" aria-hidden="true" />
-            Add secret
-          </Button>
-        </div>
-        {list(
-          saved,
-          'Saved secrets',
-          <StatePanel
-            kind="empty"
-            heading="h3"
-            icon={KeyIcon}
-            title="No saved secrets yet"
-            description="Add one here, or save one when an agent asks for it in a chat."
-          />,
-        )}
-      </section>
-      <section aria-labelledby="temporary-secrets" className="space-y-3">
-        <div className="space-y-1">
-          <h2 id="temporary-secrets" className="text-base font-medium">
-            Only for one chat
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Values you gave for a single chat or task. They are deleted when they expire.
-          </p>
-        </div>
-        {status === 'ready' && temporary.length === 0 ? (
-          <p className="text-sm text-muted-foreground">None right now.</p>
-        ) : (
-          list(temporary, 'Secrets for one chat', <p className="text-sm text-muted-foreground">None right now.</p>)
-        )}
-      </section>
-      {action?.kind === 'add' && <AddSecretDialog workspaceId={workspaceId} people={people} close={close} />}
-      {action && action.kind !== 'add' && (
-        <SecretDialog workspaceId={workspaceId} action={action} people={people} close={close} />
-      )}
-    </div>
-  );
-}
-
-function sharingLabel(secret: SecretSummary, you: string) {
-  if (secret.grants.some(grant => grant.grantee.kind === 'workspace')) return 'Everyone';
-  if (secret.grants.length) return `Shared with ${secret.grants.length}`;
-  return secret.ownerMembershipId === you ? 'Just you' : null;
-}
-
-function SecretBadges({ secret, you }: { secret: SecretSummary; you: string }) {
-  const sharing = secret.lifetime === 'saved' ? sharingLabel(secret, you) : null;
-  return (
-    <>
-      {secret.status === 'suspended' && <Badge variant="warning">Owner left</Badge>}
-      {secret.status === 'expired' && <Badge variant="secondary">Expired</Badge>}
-      {secret.lifetime === 'conversation' && <Badge variant="info">One chat</Badge>}
-      {sharing && <Badge variant="outline">{sharing}</Badge>}
-      {secret.expiresAt && secret.status === 'active' && (
-        <Badge variant="secondary">Expires {formatDate(secret.expiresAt)}</Badge>
-      )}
-    </>
-  );
-}
-
-function SecretActions({ secret, you, open }: { secret: SecretSummary; you: string; open: (action: Action) => void }) {
-  const owner = secret.ownerMembershipId === you;
-  const saved = secret.lifetime === 'saved';
-  const active = secret.status === 'active';
-  const item = (kind: Exclude<Action['kind'], 'add'>, label: string) => (
-    <DropdownMenuItem onClick={() => open({ kind, secret })}>{label}</DropdownMenuItem>
-  );
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`Actions for ${secret.name}`} />}>
-        <MoreIcon size="md" aria-hidden="true" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuGroup>
-          {item('details', secret.canManage ? 'Details and history' : 'Details')}
-          {secret.canManage && item('rename', 'Rename')}
-          {secret.canManage && active && item('replace', 'Replace value')}
-          {secret.canManage && secret.status === 'suspended' && item('take', 'Take ownership')}
-          {secret.canManage && active && item('destinations', "Change where it's used")}
-          {secret.canManage && active && saved && item('sharing', 'Change who can use it')}
-          {active && (saved ? secret.canManage : owner) && item('expiry', "Change when it's deleted")}
-          {!saved && owner && active && item('save', 'Save to my secrets')}
-          {(secret.canManage || (!saved && owner)) && item('delete', 'Delete')}
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
 
 type SecretEdit = (secret: Record<string, unknown>) => Record<string, unknown> | null;
 
@@ -325,16 +109,20 @@ function hasValue(value: SecretValue) {
 }
 
 type Saving = 'key' | 'login';
-type Audience = 'me' | 'team' | 'everyone';
 
-function grantFor(key: string, role: SecretGrant['role']): SecretGrant {
-  const [kind, target = ''] = key.split(':');
-  return kind === 'team'
-    ? { grantee: { kind: 'team', teamId: target }, role }
-    : { grantee: { kind: 'member', membershipId: target }, role };
+function isVariableNameTaken(failure: unknown) {
+  return failure instanceof TableRequestError && failure.code === 'secret-variable-name-taken';
 }
 
-function AddSecretDialog({ workspaceId, people, close }: { workspaceId: string; people: People; close: () => void }) {
+export function AddSecretDialog({
+  workspaceId,
+  people,
+  close,
+}: {
+  workspaceId: string;
+  people: People;
+  close: () => void;
+}) {
   const api = useSecretsApi(workspaceId);
   const change = useChange(close);
   const id = useId();
@@ -347,37 +135,15 @@ function AddSecretDialog({ workspaceId, people, close }: { workspaceId: string; 
   const [name, setName] = useState('');
   const [value, setValue] = useState<SecretValue>(emptyValue('api-key'));
   const [destinations, setDestinations] = useState(['']);
-  const [audience, setAudience] = useState<Audience>('me');
-  const [target, setTarget] = useState('');
+  const [grants, setGrants] = useState<SecretGrant[]>([]);
   const [advanced, setAdvanced] = useState(false);
   const [placement, setPlacement] = useState<Placement>({ kind: 'bearer' });
   const [expiry, setExpiry] = useState<ExpiryChoice>({ preset: 'none', custom: '' });
-  const [role, setRole] = useState<SecretGrant['role']>('use');
   const [variableName, setVariableName] = useState<string | null>(null);
   const [takenName, setTakenName] = useState<string | null>(null);
   const variableInput = useRef<HTMLInputElement>(null);
   const kind: SecretKind = saving === 'login' ? 'username-password' : keyKind;
   const suggestedName = suggestVariableName(name, kind);
-  const targets: AudienceOption[] = [
-    ...people.teams.map(team => ({ key: `team:${team.id}`, id: team.id, kind: 'team' as const, label: team.name })),
-    ...people.members
-      .filter(member => member.id !== people.you)
-      .map(member => ({
-        key: `member:${member.id}`,
-        id: member.id,
-        kind: 'person' as const,
-        label: member.name,
-        subtitle: member.email,
-      })),
-  ];
-  const chosen = targets.find(option => option.key === target) ?? targets[0];
-  const grant: SecretGrant | null =
-    audience === 'everyone'
-      ? { grantee: { kind: 'workspace' }, role: 'use' }
-      : audience === 'team' && chosen
-        ? grantFor(chosen.key, 'use')
-        : null;
-  const grants: SecretGrant[] = grant ? [{ ...grant, role: canManage(grant) ? role : 'use' }] : [];
   const edited =
     <T,>(set: (value: T) => void) =>
     (next: T) => {
@@ -389,27 +155,26 @@ function AddSecretDialog({ workspaceId, people, close }: { workspaceId: string; 
     name: name.trim() ? null : 'Give it a name.',
     value: valueError(value),
     destinations: destinationsError(destinations),
-    audience: audience === 'team' && !chosen ? 'There is nobody else to share with yet.' : null,
     placement: placementError(kind, placement),
     expiry: expiryError(expiry),
     variableName:
       variableName === null
         ? null
         : variableName.trim().toUpperCase() === takenName
-          ? `You already have a secret called ${takenName}.`
+          ? `You already have a credential called ${takenName}.`
           : variableNameError(variableName),
   };
   const shown = (error: string | null) => (attempted ? (error ?? undefined) : undefined);
   return (
     <FormDialog
-      title="Add secret"
-      description="Agents can use it for you. Nobody can read it back."
+      title="Add key or password"
+      description="Agents can use it for you. Nobody can read the value back."
       close={close}
-      dirty={hasValue(value) || !!name}
+      dirty={hasValue(value) || !!name || grants.length > 0}
       initialFocus={nameInput}
     >
       <DialogForm
-        submitLabel="Add secret"
+        submitLabel="Add credential"
         sendingLabel="Adding…"
         sending={change.sending}
         error={change.error}
@@ -497,44 +262,21 @@ function AddSecretDialog({ workspaceId, people, close }: { workspaceId: string; 
           onChange={edited(setDestinations)}
         />
         <div className="space-y-1.5">
-          <p id={`${id}-audience`} className="text-sm font-medium">
-            Who can use it
-          </p>
-          <ToggleGroup
-            aria-labelledby={`${id}-audience`}
-            variant="outline"
-            spacing={0}
-            value={[audience]}
+          <p className="text-sm font-medium">Who can use it</p>
+          <GrantsEditor
+            workspaceId={workspaceId}
+            value={grants}
+            owner={people.you}
+            people={people}
             disabled={change.sending}
-            onValueChange={next => {
-              const choice = next[0];
-              if (choice === 'me' || choice === 'team' || choice === 'everyone') edited(setAudience)(choice);
-            }}
-          >
-            <ToggleGroupItem value="me">Just me</ToggleGroupItem>
-            <ToggleGroupItem value="team">My team</ToggleGroupItem>
-            <ToggleGroupItem value="everyone">Everyone</ToggleGroupItem>
-          </ToggleGroup>
-          {audience === 'team' && targets.length > 0 && chosen && (
-            <div className="space-y-1.5 pt-1">
-              <AudiencePicker
-                workspaceId={workspaceId}
-                options={targets}
-                onSelect={option => edited(setTarget)(option.key)}
-                disabled={change.sending}
-                label="Choose team or person"
-                placeholder={`Selected: ${chosen.label} — search to change`}
-              />
-            </div>
-          )}
-          {shown(errors.audience) && <p className="text-xs text-destructive">{errors.audience}</p>}
+            onChange={edited(setGrants)}
+          />
         </div>
         <div>
           <div>
             <Button
               variant="link"
               size="sm"
-
               aria-expanded={advanced}
               aria-controls={`${id}-advanced`}
               onClick={() => setAdvanced(!advanced)}
@@ -599,33 +341,6 @@ function AddSecretDialog({ workspaceId, people, close }: { workspaceId: string; 
                 disabled={change.sending}
                 onChange={edited(setExpiry)}
               />
-              {grant && canManage(grant) && (
-                <div className="sm:w-1/2">
-                  <Labelled id={`${id}-role`} label="What they can do">
-                    <Select
-                      value={role}
-                      disabled={change.sending}
-                      onValueChange={next => {
-                        if (next) edited(setRole)(next);
-                      }}
-                    >
-                      <SelectTrigger id={`${id}-role`} width="full">
-                        <SelectValue>{roleOptions[role].label}</SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        {(['use', 'manage'] as const).map(option => (
-                          <SelectItem key={option} value={option}>
-                            <span className="flex flex-col">
-                              <span>{roleOptions[option].label}</span>
-                              <span className="text-xs text-muted-foreground">{roleOptions[option].hint}</span>
-                            </span>
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </Labelled>
-                </div>
-              )}
             </div>
           )}
         </div>
@@ -634,14 +349,14 @@ function AddSecretDialog({ workspaceId, people, close }: { workspaceId: string; 
   );
 }
 
-function SecretDialog({
+export function SecretDialog({
   workspaceId,
   action,
   people,
   close,
 }: {
   workspaceId: string;
-  action: Exclude<Action, { kind: 'add' }>;
+  action: Exclude<SecretAction, { kind: 'add' }>;
   people: People;
   close: () => void;
 }) {
@@ -664,10 +379,6 @@ function SecretDialog({
     case 'delete':
       return <DeleteDialog workspaceId={workspaceId} secret={secret} close={close} />;
   }
-}
-
-function isVariableNameTaken(failure: unknown) {
-  return failure instanceof TableRequestError && failure.code === 'secret-variable-name-taken';
 }
 
 function RenameDialog({
@@ -693,7 +404,7 @@ function RenameDialog({
     name: name.trim() ? null : 'Give it a name.',
     variableName:
       nextVariableName === takenName
-        ? `You already have a secret called ${takenName}.`
+        ? `You already have a credential called ${takenName}.`
         : variableNameError(variableName),
   };
   const changes = {
@@ -938,7 +649,7 @@ function ExpiryDialog({
       close={close}
     >
       <DialogForm
-        submitLabel={save ? 'Save to my secrets' : 'Save'}
+        submitLabel={save ? 'Save credential' : 'Save'}
         sendingLabel="Saving…"
         sending={change.sending}
         error={change.error}
@@ -973,7 +684,7 @@ function ExpiryDialog({
           current={secret.expiresAt}
           value={expiry}
           error={attempted ? error : null}
-          helper={temporary ? 'A secret for one chat is always deleted at some point.' : undefined}
+          helper={temporary ? 'A one-time chat credential is always deleted at some point.' : undefined}
           disabled={change.sending}
           onChange={next => {
             change.clear();
@@ -1000,8 +711,8 @@ function DeleteDialog({
     <ConfirmDeleteDialog
       title={`Delete ${secret.name}?`}
       description="Agents stop using it at once, and anything that relies on it will fail. This cannot be undone."
-      cancelLabel="Keep secret"
-      confirmLabel="Delete secret"
+      cancelLabel="Keep credential"
+      confirmLabel="Delete credential"
       sending={change.sending}
       error={change.error}
       onConfirm={() =>

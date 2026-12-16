@@ -97,10 +97,10 @@ import { getConversationTurnMode } from '@tulipfarm/agents/code-session-store';
 import { createReplyTextPublisher } from '@tulipfarm/conversations/event-publisher';
 import { browserSessionId, createBrowserHostClient } from '@tulipfarm/browser';
 import { createBrowserLogins } from '@tulipfarm/browser/logins';
-import { createMemberBrowserProfile } from '@tulipfarm/browser/profile';
+import { createMemberBrowserProfile, profileSitesOf } from '@tulipfarm/browser/profile';
 import { browserHostConfiguration } from '@tulipfarm/config/browser-host';
 import { browserHost as extensionBrowserHost } from '@tulipfarm/extensions';
-import { saveBackBrowserLogins, savePersonalBrowserProfile } from './browser-logins.ts';
+import { autoLoadBrowserLogins, saveBackBrowserLogins, savePersonalBrowserProfile } from './browser-logins.ts';
 import { beginReplySession } from './reply-session.ts';
 import { heartbeating } from './app-activities.ts';
 import {
@@ -438,18 +438,31 @@ export function meteredReply(
             resolveCpuMillis: (id: string) =>
               loadWorkspaceMachineSizes(runtime, id).then(settings => settings.browserCpuMillis),
             opened: async (target: { workspaceId: string; actor: typeof requester; sessionId: string }) => {
-              if (!browserProfiles.enabled()) return;
-              try {
-                const loaded = await browserProfiles.load(target.workspaceId, target.actor);
-                if (loaded) await browserClient.loadStorageState(target.sessionId, loaded.state);
-                loadedProfileVersion = loaded?.version ?? 0;
-              } catch (error) {
-                profileLoadFailed = true;
-                log('warn', 'activity', 'call_failed', {
-                  operation: 'browser.profile-load',
-                  ...errorAttributes(error),
-                });
+              let profileSites: string[] = [];
+              if (browserProfiles.enabled()) {
+                try {
+                  const loaded = await browserProfiles.load(target.workspaceId, target.actor);
+                  if (loaded) {
+                    await browserClient.loadStorageState(target.sessionId, loaded.state);
+                    profileSites = profileSitesOf(loaded.state);
+                  }
+                  loadedProfileVersion = loaded?.version ?? 0;
+                } catch (error) {
+                  profileLoadFailed = true;
+                  log('warn', 'activity', 'call_failed', {
+                    operation: 'browser.profile-load',
+                    ...errorAttributes(error),
+                  });
+                }
               }
+              await autoLoadBrowserLogins({
+                client: browserClient,
+                logins: browserLogins,
+                workspaceId: target.workspaceId,
+                sessionId: target.sessionId,
+                actor: target.actor,
+                skipSites: profileSites,
+              });
             },
           }
         : undefined;

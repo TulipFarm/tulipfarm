@@ -6,8 +6,7 @@ import {
   ChevronUpIcon,
   CodeIcon,
   CpuIcon,
-  GlobeIcon,
-  LockIcon,
+  KeyIcon,
   LogoutIcon,
   MonitorIcon,
   MoonIcon,
@@ -291,34 +290,18 @@ function PersonalSettingsNavigation() {
                     )}
                     <SidebarMenuItem>
                       <SidebarMenuButton
-                        icon={<LockIcon size="md" aria-hidden="true" />}
-                        tooltip="Secrets"
+                        icon={<KeyIcon size="md" aria-hidden="true" />}
+                        tooltip="Credentials"
                         nativeButton={false}
                         render={
                           <Link
-                            to="/$workspaceSlug/settings/secrets"
+                            to="/$workspaceSlug/settings/credentials"
                             params={{ workspaceSlug: activeWorkspace.slug }}
                           />
                         }
                         onClick={() => setOpenMobile(false)}
                       >
-                        Secrets
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                    <SidebarMenuItem>
-                      <SidebarMenuButton
-                        icon={<GlobeIcon size="md" aria-hidden="true" />}
-                        tooltip="Browser logins"
-                        nativeButton={false}
-                        render={
-                          <Link
-                            to="/$workspaceSlug/settings/browser-logins"
-                            params={{ workspaceSlug: activeWorkspace.slug }}
-                          />
-                        }
-                        onClick={() => setOpenMobile(false)}
-                      >
-                        Browser logins
+                        Credentials
                       </SidebarMenuButton>
                     </SidebarMenuItem>
                   </SidebarMenu>

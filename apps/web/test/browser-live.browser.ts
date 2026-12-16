@@ -544,6 +544,8 @@ test('the browser logins settings page lists, renames and deletes logins', { tim
       page: 'settings/browser-logins',
       browser: signInBrowser,
       handle: (path, method, request) => {
+        if (path === '/secrets/capabilities' && method === 'GET') return { json: { enabled: false } };
+        if (path === '/browser-profile' && method === 'GET') return { json: { enabled: true, sites: [] } };
         if (path === '/browser-logins' && method === 'GET') return { json: { enabled: true, logins } };
         const one = /^\/browser-logins\/([\w-]+)$/.exec(path);
         if (one && method === 'PATCH') {
@@ -571,7 +573,7 @@ test('the browser logins settings page lists, renames and deletes logins', { tim
 
       await page.getByRole('button', { name: 'Actions for Old shop' }).click();
       await page.getByRole('menuitem', { name: 'Delete' }).click();
-      await page.getByRole('button', { name: 'Delete login' }).click();
+      await page.getByRole('button', { name: 'Delete session' }).click();
       await page.getByRole('button', { name: 'Actions for Old shop' }).waitFor({ state: 'detached' });
       assert.deepEqual(changes, [
         ['rename', savedLogin.id, 'Shop for the team'],

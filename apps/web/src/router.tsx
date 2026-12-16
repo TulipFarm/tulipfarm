@@ -137,8 +137,7 @@ const PersonalSettingsShell = lazyRouteComponent(routePage('personalSettingsShel
 const AccountSettingsPage = lazyRouteComponent(routePage('accountSettings'), 'AccountSettingsPage');
 const AssistantSettingsPage = lazyRouteComponent(routePage('assistantSettings'), 'AssistantSettingsPage');
 const AppearanceSettingsPage = lazyRouteComponent(routePage('appearanceSettings'), 'AppearanceSettingsPage');
-const SecretsSettingsPage = lazyRouteComponent(routePage('secretsSettings'), 'SecretsSettingsPage');
-const BrowserLoginsSettingsPage = lazyRouteComponent(routePage('browserLoginsSettings'), 'BrowserLoginsSettingsPage');
+const CredentialsSettingsPage = lazyRouteComponent(routePage('credentialsSettings'), 'CredentialsSettingsPage');
 const CodeSettingsPage = lazyRouteComponent(routePage('codeSettings'), 'CodeSettingsPage');
 const SandboxSettingsPage = lazyRouteComponent(routePage('sandboxSettings'), 'SandboxSettingsPage');
 const ExternalAccessSettingsPage = lazyRouteComponent(
@@ -1064,15 +1063,24 @@ const workspaceAppearanceRoute = createRoute({
     throw redirect({ href: `/p/settings/appearance${location.searchStr}`, replace: true });
   },
 });
+const workspaceCredentialsRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: 'settings/credentials',
+  component: CredentialsSettingsPage,
+});
 const workspaceSecretsRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'settings/secrets',
-  component: SecretsSettingsPage,
+  beforeLoad: ({ params }) => {
+    throw redirect({ to: '/$workspaceSlug/settings/credentials', params, replace: true });
+  },
 });
 const workspaceBrowserLoginsRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'settings/browser-logins',
-  component: BrowserLoginsSettingsPage,
+  beforeLoad: ({ params }) => {
+    throw redirect({ to: '/$workspaceSlug/settings/credentials', params, replace: true });
+  },
 });
 const workspaceCodeSettingsRoute = createRoute({
   getParentRoute: () => workspaceRoute,
@@ -1290,6 +1298,7 @@ export const router = createRouter({
       workspaceAssistantRoute,
       workspaceAccountRoute,
       workspaceAppearanceRoute,
+      workspaceCredentialsRoute,
       workspaceSecretsRoute,
       workspaceBrowserLoginsRoute,
       workspaceCodeSettingsRoute,

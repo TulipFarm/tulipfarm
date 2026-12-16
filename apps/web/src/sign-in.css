@@ -12,8 +12,10 @@
 @import '@tulipfarm/sprout/styles/avatar.css';
 @import '@tulipfarm/sprout/styles/monster-avatar.css';
 @import '@tulipfarm/sprout/styles/badge.css';
+@import '@tulipfarm/sprout/styles/brand-icon.css';
 @import '@tulipfarm/sprout/styles/button.css';
 @import '@tulipfarm/sprout/styles/canvas.css';
+@import '@tulipfarm/sprout/styles/checkbox.css';
 @import '@tulipfarm/sprout/styles/choice-list.css';
 @import '@tulipfarm/sprout/styles/code-block.css';
 @import '@tulipfarm/sprout/styles/collapsible.css';
@@ -29,6 +31,7 @@
 @import '@tulipfarm/sprout/styles/notice-banner.css';
 @import '@tulipfarm/sprout/styles/radio-group.css';
 @import '@tulipfarm/sprout/styles/rich-text-editor.css';
+@import '@tulipfarm/sprout/styles/search-field.css';
 @import '@tulipfarm/sprout/styles/separator.css';
 @import '@tulipfarm/sprout/styles/sidebar.css';
 @import '@tulipfarm/sprout/styles/spinner.css';

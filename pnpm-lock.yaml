@@ -528,8 +528,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/slack
       '@tulipfarm/sprout':
-        specifier: 0.20.3
-        version: 0.20.3(@date-fns/tz@1.5.0)(@floating-ui/dom@1.8.0)(@tiptap/extensions@3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(date-fns@4.4.0)(immer@11.1.21)(react-dom@19.3.0(react@19.3.0))(react-is@19.3.1)(react@19.3.0)(redux@5.0.1)(tailwindcss@4.3.3)(use-sync-external-store@1.7.0(react@19.3.0))(zod@4.6.6)
+        specifier: 0.20.4
+        version: 0.20.4(@date-fns/tz@1.5.0)(@floating-ui/dom@1.8.0)(@tiptap/extensions@3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(date-fns@4.4.0)(immer@11.1.21)(react-dom@19.3.0(react@19.3.0))(react-is@19.3.1)(react@19.3.0)(redux@5.0.1)(tailwindcss@4.3.3)(use-sync-external-store@1.7.0(react@19.3.0))(zod@4.6.6)
       '@tulipfarm/tables':
         specifier: workspace:*
         version: link:../../packages/tables
@@ -1180,8 +1180,8 @@ importers:
         specifier: workspace:*
         version: link:../observability
       '@tulipfarm/sprout':
-        specifier: 0.20.3
-        version: 0.20.3(@date-fns/tz@1.5.0)(@floating-ui/dom@1.8.0)(@tiptap/extensions@3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(date-fns@4.4.0)(immer@11.1.21)(react-dom@19.3.0(react@19.3.0))(react-is@19.3.1)(react@19.3.0)(redux@5.0.1)(tailwindcss@4.3.3)(use-sync-external-store@1.7.0(react@19.3.0))(zod@4.6.6)
+        specifier: 0.20.4
+        version: 0.20.4(@date-fns/tz@1.5.0)(@floating-ui/dom@1.8.0)(@tiptap/extensions@3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(date-fns@4.4.0)(immer@11.1.21)(react-dom@19.3.0(react@19.3.0))(react-is@19.3.1)(react@19.3.0)(redux@5.0.1)(tailwindcss@4.3.3)(use-sync-external-store@1.7.0(react@19.3.0))(zod@4.6.6)
       '@tulipfarm/workspace-storage':
         specifier: workspace:*
         version: link:../workspace-storage
@@ -4844,8 +4844,8 @@ packages:
     resolution: {integrity: sha512-MKlqEHRHWdfKs5AyViYwmXK6BJkUnZA76nOR7PYS8XE4e0+lOnZtAQ4eIxXalDt/68FCysXrsNr0lTxr7hSMEw==}
     engines: {node: '>=20'}
 
-  '@tulipfarm/sprout@0.20.3':
-    resolution: {integrity: sha512-qtJZQhcj0LlLaNZ1jDLR20zVZLww+I4KtABT8c1DRJM3aRzejsU/o7gauRaa/FmS593ACytyH6bu+4ifRc064A==}
+  '@tulipfarm/sprout@0.20.4':
+    resolution: {integrity: sha512-0hAPcznkGlhMQIbRh4/meu9WCqFw2H9FLwMKOGFuNCykTzqnHLg0YhIezh56bm69fCy5r9N8kdqQZUJeaGxb7Q==}
     peerDependencies:
       nuqs: ^2.0.0
       react: ^19.0.0
@@ -11242,7 +11242,7 @@ snapshots:
 
   '@tulipfarm/keep-sdk@0.1.0': {}
 
-  '@tulipfarm/sprout@0.20.3(@date-fns/tz@1.5.0)(@floating-ui/dom@1.8.0)(@tiptap/extensions@3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(date-fns@4.4.0)(immer@11.1.21)(react-dom@19.3.0(react@19.3.0))(react-is@19.3.1)(react@19.3.0)(redux@5.0.1)(tailwindcss@4.3.3)(use-sync-external-store@1.7.0(react@19.3.0))(zod@4.6.6)':
+  '@tulipfarm/sprout@0.20.4(@date-fns/tz@1.5.0)(@floating-ui/dom@1.8.0)(@tiptap/extensions@3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0))(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(date-fns@4.4.0)(immer@11.1.21)(react-dom@19.3.0(react@19.3.0))(react-is@19.3.1)(react@19.3.0)(redux@5.0.1)(tailwindcss@4.3.3)(use-sync-external-store@1.7.0(react@19.3.0))(zod@4.6.6)':
     dependencies:
       '@base-ui/react': 1.9.0(@date-fns/tz@1.5.0)(@types/react@19.3.0)(date-fns@4.4.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@dnd-kit/core': 6.3.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
