@@ -17,6 +17,7 @@ export const chatSchema = z.object({
   projectId: z.uuid().nullable().default(null),
   agentId: z.uuid().nullable().optional(),
   model: z.string().nullable().optional(),
+  lastMessagePreview: z.string().nullable().optional(),
 });
 export const listSchema = z.object({ chats: z.array(chatSchema), nextCursor: z.string().nullable() });
 export const digestSchema = z.string().regex(/^[a-f0-9]{64}$/);

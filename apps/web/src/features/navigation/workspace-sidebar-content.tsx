@@ -26,6 +26,7 @@ import {
   type SidebarItemFilters,
   type SidebarOrderBy,
 } from './sidebar-shared';
+import { OngoingAgentsSidebar } from './ongoing-agents-sidebar';
 
 function formatRelativeAge(iso: string): string {
   const timestamp = Date.parse(iso);
@@ -371,6 +372,14 @@ export function WorkspaceSidebarContent({
 
   return (
     <div data-sidebar-redesign="true">
+      {workspaceReady && expandedSidebar && (
+        <OngoingAgentsSidebar
+          workspaceId={workspaceId}
+          workspaceSlug={workspaceSlug}
+          enabled={sidebarActive}
+          chats={activeChatsRead.state.kind === 'ready' ? activeChatsRead.state.data.chats : []}
+        />
+      )}
       {workspaceReady && expandedSidebar && (
         <SidebarGroup>
           <SidebarSectionHeader

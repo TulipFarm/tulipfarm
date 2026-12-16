@@ -15,7 +15,7 @@ import {
   DataListRow,
   DataListSecondary,
 } from '@/components/data-list';
-import { AddIcon, ArchiveUpIcon, ChatIcon, MessageEditIcon, SettingsIcon, UsersIcon } from '@tulipfarm/icons';
+import { AddIcon, ArchiveUpIcon, ChatIcon, SettingsIcon, UsersIcon } from '@tulipfarm/icons';
 import { Alert, AlertDescription, AlertTitle } from '@tulipfarm/sprout/alert';
 import {
   DropdownMenu,
@@ -31,6 +31,7 @@ import { ToggleGroup, ToggleGroupItem } from '@tulipfarm/sprout/toggle-group';
 import { AgentEditor } from '@/features/agents/editor';
 import { AgentPolicy } from '@/features/agents/policy';
 import { AgentTriggerWorkflows } from '@/features/agents/agent-workflows';
+import { AgentTriggersBar } from '@/features/agents/agent-triggers-bar';
 import { AgentEvals } from '@/features/agents/evals';
 import { AgentLessons } from '@/features/agents/lessons';
 import { AssignmentLimitsSettings } from '@/features/tables/assignment-limits';
@@ -605,17 +606,6 @@ function AgentChatHome({
         title={ready && detail ? detail.name : 'Agent'}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            {ready && detail && can('invoke') && chatId && (
-              <Button
-                variant="ghost"
-                size="sm"
-                nativeButton={false}
-                render={<Link to="/$workspaceSlug/agents/$agentId" params={{ workspaceSlug: slug, agentId: id }} />}
-              >
-                <MessageEditIcon size="md" aria-hidden="true" />
-                New chat
-              </Button>
-            )}
             {ready && detail && can('invoke') && (
               <AgentRecentChatsMenu workspaceId={workspaceId} slug={slug} agentId={detail.id} activeChatId={chatId} />
             )}
@@ -635,6 +625,9 @@ function AgentChatHome({
           </div>
         }
       />
+      {ready && detail && (
+        <AgentTriggersBar agentId={detail.id} workspaceId={workspaceId} slug={slug} canEdit={editable} />
+      )}
       {!ready && (
         <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6">
           <AgentRead state={read.state} refresh={read.refresh}>
@@ -643,7 +636,7 @@ function AgentChatHome({
         </div>
       )}
       {ready && detail && (
-        <AgentConversations
+        <OngoingAgentConversation
           workspaceId={workspaceId}
           chatId={chatId}
           agent={{
@@ -657,6 +650,60 @@ function AgentChatHome({
       )}
     </div>
   );
+}
+
+function OngoingAgentConversation({
+  workspaceId,
+  agent,
+  chatId,
+}: {
+  workspaceId: string;
+  agent: {
+    id: string;
+    name: string;
+    instructions: string;
+    canChat: boolean;
+    blockedNotice: ReactNode;
+  };
+  chatId?: string | undefined;
+}) {
+  if (chatId) return <AgentConversations workspaceId={workspaceId} agent={agent} chatId={chatId} />;
+  return (
+    <ConversationAccess workspaceId={workspaceId}>
+      {api => <OngoingAgentConversationResolver workspaceId={workspaceId} api={api} agent={agent} />}
+    </ConversationAccess>
+  );
+}
+
+function OngoingAgentConversationResolver({
+  workspaceId,
+  api,
+  agent,
+}: {
+  workspaceId: string;
+  api: ConversationApi;
+  agent: {
+    id: string;
+    name: string;
+    instructions: string;
+    canChat: boolean;
+    blockedNotice: ReactNode;
+  };
+}) {
+  const list = useConversationList(api, false, '', 1, null, agent.id, 'scoped', agent.canChat);
+  if (agent.canChat && list.state.kind === 'loading') {
+    return (
+      <div
+        className="flex min-h-0 flex-1 items-center justify-center p-8"
+        role="status"
+        aria-label="Loading conversation"
+      >
+        <p className="text-sm text-muted-foreground">Opening ongoing conversation…</p>
+      </div>
+    );
+  }
+  const latestChatId = list.state.kind === 'ready' ? list.state.data.chats[0]?.id : undefined;
+  return <AgentConversations workspaceId={workspaceId} agent={agent} chatId={latestChatId} />;
 }
 
 function AgentRecentChatsMenu({

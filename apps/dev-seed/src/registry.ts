@@ -5,6 +5,7 @@ import { addRows, ensureTable, tableTemplates } from './tables.ts';
 import { ensureMember, ensureTeam, ensureUser, ensureWorkspace, seedEmailDomain } from './workspace.ts';
 import { extraGenerators } from './extras.ts';
 import { seedAgentBuilder } from './agent-builder.ts';
+import { seedOngoingAgents } from './ongoing-agents.ts';
 import { number, primaryTeam, text, type Generator, type Options, type Target } from './options.ts';
 
 export type { Generator, Options, Target };
@@ -192,6 +193,12 @@ export const scenarios: Scenario[] = [
     description:
       'People Ops team, sample policies, reviewed and draft skills, inactive setup and active manual agent. No automatic work or provider calls.',
     run: seedAgentBuilder,
+  },
+  {
+    name: 'ongoing-agents',
+    description:
+      'TulipFarm HQ with 7 active ongoing-conversation agents across cron, interval, row, webhook, event, and one-time triggers.',
+    run: seedOngoingAgents,
   },
   {
     name: 'empty',
