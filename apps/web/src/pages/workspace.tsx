@@ -1337,7 +1337,7 @@ function WorkspaceShellContent() {
               />
             </Suspense>
           )}
-          {membershipId && workspace.status === 'ready' && (
+          {!settingsMode && membershipId && workspace.status === 'ready' && (
             <div className={onCalendar ? 'hidden sm:flex' : 'contents'}>
               <HeaderInboxCoach key={workspace.id} workspaceId={workspace.id} workspaceSlug={workspace.slug} />
             </div>
