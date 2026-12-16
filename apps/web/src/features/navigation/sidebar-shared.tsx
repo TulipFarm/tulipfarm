@@ -22,8 +22,8 @@ import {
   SortIcon,
   WorkflowIcon,
 } from '@tulipfarm/icons';
-import { AgentMark } from '@/components/agent-mark';
 import { Button } from '@tulipfarm/sprout/button';
+import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -79,7 +79,7 @@ export function SidebarAgentAvatarHoverCard({
         render={<span className="sidebar-redesign-agent-trigger" />}
         onClick={event => event.stopPropagation()}
       >
-        <AgentMark agentId={agentId} size={24} />
+        <MonsterAvatar agentId={agentId} size={20} />
         {isRun && (
           <span className="sidebar-redesign-run-pip" aria-hidden="true">
             <PlayIcon size="sm" />
@@ -89,7 +89,7 @@ export function SidebarAgentAvatarHoverCard({
       <HoverCardContent side="right" align="start" sideOffset={10}>
         <div className="sidebar-redesign-agent-card">
           <div className="sidebar-redesign-agent-card-header">
-            <AgentMark agentId={agentId} size={32} />
+            <MonsterAvatar agentId={agentId} size={32} />
             <div className="sidebar-redesign-agent-card-identity">
               <span className="sidebar-redesign-agent-card-name">{name}</span>
               {role && <span className="sidebar-redesign-agent-card-role">{role}</span>}
