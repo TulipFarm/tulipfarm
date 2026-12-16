@@ -347,13 +347,7 @@ const help: Page = {
   detail: 'Guides, documentation, and support options',
   keywords: ['docs', 'support', 'contact', 'faq'],
 };
-const automatePages: Page[] = [agents, workflows, apps];
-const dataPages: Page[] = [tables, files, integrations];
-const workspaceGroups: { label: string; pages: Page[] }[] = [
-  { label: 'Automate', pages: automatePages },
-  { label: 'Data', pages: dataPages },
-];
-const workspacePages = workspaceGroups.flatMap(group => group.pages);
+const workspacePages: Page[] = [agents, workflows, apps, tables, files, integrations];
 const preloadPageCode = (page: Page, slug: string) => preloadRouteCode(page.to.replace('$workspaceSlug', slug));
 function usePreloadSidebarCode(slug: string) {
   useEffect(() => {
@@ -994,18 +988,9 @@ function WorkspaceNavigation({ onSearch, backHref }: { onSearch: () => void; bac
                     <SidebarMenu>
                       <StandardNavItem page={chats} />
                       {workspace.status === 'ready' && <StandardNavItem page={tasks} />}
+                      <NavItem page={files} />
                     </SidebarMenu>
                   </SidebarGroup>
-                  {workspaceGroups.map(group => (
-                    <SidebarGroup key={group.label}>
-                      <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
-                      <SidebarMenu>
-                        {group.pages.map(page => (
-                          <NavItem key={page.to} page={page} />
-                        ))}
-                      </SidebarMenu>
-                    </SidebarGroup>
-                  ))}
                   <WorkspaceSidebarContent
                     workspaceId={workspace.id}
                     workspaceSlug={workspace.slug}

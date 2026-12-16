@@ -238,27 +238,18 @@ test('starting a new chat from an agent page creates and stays on the chat', { t
       .getByRole('list', { name: 'Messages' })
       .getByText('Draft a weekly star growth update', { exact: true })
       .waitFor();
-    await page.getByRole('link', { name: 'New chat', exact: true }).waitFor();
     assert.equal(await page.getByRole('heading', { name: 'Personal chats unavailable' }).count(), 0);
     assert.equal(createdBodies.length, 1);
     assert.equal(createdBodies[0]?.agentId, agentId);
     const firstChatId = createdBodies[0]!.id;
 
-    await page.getByRole('link', { name: 'New chat', exact: true }).click();
-    await page.waitForURL(new RegExp(`/${workspace.slug}/agents/${agentId}$`));
-    await composer.fill('Start a second agent thread');
-    await page.getByRole('button', { name: 'Send message', exact: true }).click();
-
-    await page.waitForURL(new RegExp(`/${workspace.slug}/agents/${agentId}/chats/[0-9a-f-]+$`));
-    await page.getByRole('button', { name: 'Stop reply' }).waitFor();
+    await page.goto(`${origin}/${workspace.slug}/agents/${agentId}`);
     await page
       .getByRole('list', { name: 'Messages' })
-      .getByText('Start a second agent thread', { exact: true })
+      .getByText('Draft a weekly star growth update', { exact: true })
       .waitFor();
-    assert.equal(await page.getByRole('heading', { name: 'Personal chats unavailable' }).count(), 0);
-    assert.equal(createdBodies.length, 2);
-    assert.equal(createdBodies[1]?.agentId, agentId);
-    assert.notEqual(createdBodies[1]?.id, firstChatId);
+    assert.equal(createdBodies.length, 1);
+    assert.equal(createdBodies[0]?.id, firstChatId);
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

@@ -197,7 +197,7 @@ export const scenarios: Scenario[] = [
   {
     name: 'ongoing-agents',
     description:
-      'TulipFarm HQ with 7 active ongoing-conversation agents across cron, interval, row, webhook, event, and one-time triggers.',
+      'TulipFarm HQ with 11 active ongoing-conversation agents and 9 titled chats across cron, interval, row, webhook, event, and one-time triggers.',
     run: seedOngoingAgents,
   },
   {

@@ -125,10 +125,11 @@ try {
       if (mobile) await toggle.click();
     };
     for (const [path, title, active] of [
-      ['/acme/agents/new', 'Agents / New agent', 'Agents'],
-      [`/acme/agents/${chatId}`, 'Agents / Agent details', 'Agents'],
-      ['/acme/tables/new', 'Tables / New table', 'Tables'],
-      [`/acme/tables/${chatId}/edit`, 'Tables / Edit table', 'Tables'],
+      ['/acme/files', 'Files / Browse', 'Files'],
+      ['/acme/agents/new', 'Agents / New agent', 'New agent'],
+      [`/acme/agents/${chatId}`, 'Agents / Agent details', null],
+      ['/acme/tables/new', 'Tables / New table', null],
+      [`/acme/tables/${chatId}/edit`, 'Tables / Edit table', null],
       ['/acme/settings/models', 'Settings / Models', null],
     ]) {
       await page.goto(`${origin}${path}`);
@@ -282,11 +283,11 @@ try {
     if (mobile) {
       await openNavigation();
       await page.getByRole('dialog', { name: 'Acme', exact: true }).waitFor();
-      await nav.getByRole('link', { name: 'Agents', exact: true }).waitFor();
+      await nav.getByRole('link', { name: 'Files', exact: true }).waitFor();
       if (process.env.SHELL_SCREENSHOT_DIR)
         await page.screenshot({ path: `${process.env.SHELL_SCREENSHOT_DIR}/shell-mobile-drawer.png` });
-      await nav.getByRole('link', { name: 'Agents', exact: true }).click();
-      await page.waitForURL('**/acme/agents');
+      await nav.getByRole('link', { name: 'Files', exact: true }).click();
+      await page.waitForURL('**/acme/files');
       await nav.waitFor({ state: 'hidden' });
     } else {
       await page.reload();

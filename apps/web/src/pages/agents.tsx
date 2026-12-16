@@ -667,10 +667,9 @@ function OngoingAgentConversation({
   };
   chatId?: string | undefined;
 }) {
-  if (chatId) return <AgentConversations workspaceId={workspaceId} agent={agent} chatId={chatId} />;
   return (
     <ConversationAccess workspaceId={workspaceId}>
-      {api => <OngoingAgentConversationResolver workspaceId={workspaceId} api={api} agent={agent} />}
+      {api => <OngoingAgentConversationResolver workspaceId={workspaceId} api={api} agent={agent} chatId={chatId} />}
     </ConversationAccess>
   );
 }
@@ -679,6 +678,7 @@ function OngoingAgentConversationResolver({
   workspaceId,
   api,
   agent,
+  chatId,
 }: {
   workspaceId: string;
   api: ConversationApi;
@@ -689,9 +689,10 @@ function OngoingAgentConversationResolver({
     canChat: boolean;
     blockedNotice: ReactNode;
   };
+  chatId?: string | undefined;
 }) {
-  const list = useConversationList(api, false, '', 1, null, agent.id, 'scoped', agent.canChat);
-  if (agent.canChat && list.state.kind === 'loading') {
+  const list = useConversationList(api, false, '', 1, null, agent.id, 'scoped', agent.canChat && !chatId);
+  if (!chatId && agent.canChat && list.state.kind === 'loading') {
     return (
       <div
         className="flex min-h-0 flex-1 items-center justify-center p-8"
@@ -702,8 +703,8 @@ function OngoingAgentConversationResolver({
       </div>
     );
   }
-  const latestChatId = list.state.kind === 'ready' ? list.state.data.chats[0]?.id : undefined;
-  return <AgentConversations workspaceId={workspaceId} agent={agent} chatId={latestChatId} />;
+  const resolvedChatId = chatId ?? (list.state.kind === 'ready' ? list.state.data.chats[0]?.id : undefined);
+  return <AgentConversations workspaceId={workspaceId} agent={agent} chatId={resolvedChatId} />;
 }
 
 function AgentRecentChatsMenu({
