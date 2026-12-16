@@ -8,6 +8,7 @@ import { agentApi } from '@/features/agents/api';
 import { agentReads } from '@/features/agents/queries';
 import type { Chat } from '@/features/chat/conversation-api';
 import { AgentHoverCard, AgentHoverTrigger } from '@/features/navigation/agent-hover-card';
+import { BudSidebarItem } from '@/features/navigation/bud-sidebar-item';
 import { ChatStatusHoverCard, deriveChatStatus } from '@/features/navigation/chat-status-hover-card';
 import { workflowQueries } from '@/features/workflows/queries';
 import { liveTriggers } from '@/features/workflows/triggers';
@@ -193,6 +194,8 @@ export function OngoingAgentsSidebar({
           </Button>
         </div>
       </div>
+
+      <BudSidebarItem workspaceSlug={workspaceSlug} onNavigate={() => setOpenMobile(false)} />
 
       {agentsRead.state.kind === 'ready' && (
         <div className="ongoing-agents-tabs" role="tablist" aria-label="Agent list view">

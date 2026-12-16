@@ -54,20 +54,9 @@ test(
       const lastCard = await chips.last().boundingBox();
       assert.ok(lastCard.y + lastCard.height <= composerBounds.y, 'The composer sits below the suggestions');
 
-      await page.getByRole('button', { name: /Open quick chat$/ }).click();
-      const popup = page.getByRole('dialog');
-      await popup.getByText('Your separate private chat', { exact: true }).waitFor();
-      const budEditor = popup.getByRole('textbox', { name: 'Message' });
-      await budEditor.locator('[data-placeholder="Reply…"]').waitFor();
-      await budEditor.fill('Keep this private draft');
-      await page.getByRole('button', { name: 'Minimize chat', exact: true }).click();
-      await composer
-        .locator('[data-placeholder="What would you like to get done? / for commands, @ for files, agents, or people"]')
-        .waitFor();
-      await page.getByRole('button', { name: /Open quick chat$/ }).click();
-      assert.equal(await budEditor.innerText(), 'Keep this private draft');
-      await page.getByRole('button', { name: 'Minimize chat', exact: true }).click();
-      await popup.waitFor({ state: 'hidden' });
+      const budButton = page.getByRole('button', { name: 'Bud Personal agent', exact: true });
+      await budButton.waitFor();
+      assert.equal(await page.locator('[aria-label="Bud assistant"]').count(), 0);
 
       const disabled = () => chips.evaluateAll(buttons => buttons.map(button => button.disabled));
       await composer.fill('Help me plan a customer follow-up');
@@ -77,12 +66,6 @@ test(
       assert.deepEqual(await disabled(), [false, false, false, false]);
       const warning = page.getByRole('region', { name: 'Integration authorization', exact: true });
       assert.match(await warning.innerText(), /GitHub reads and actions with this account need renewed access/);
-      const launcher = page.getByRole('button', { name: 'Bud. Open quick chat', exact: true });
-      assert.equal(
-        await page.locator('[aria-label="Workspace header"] [aria-label="Bud assistant"]').getByRole('button').count(),
-        1,
-      );
-      assert.equal(await launcher.getAttribute('title'), 'Your separate private quick chat');
 
       for (const colorScheme of ['light', 'dark']) {
         await page.emulateMedia({ colorScheme });
@@ -111,7 +94,7 @@ test(
             true,
             `${colorScheme} cards fit within ${width}px`,
           );
-          assert.equal(await page.getByRole('button', { name: /Open quick chat$/ }).isVisible(), true);
+          assert.equal(await page.locator('[aria-label="Bud assistant"]').count(), 0);
         }
         await page.setViewportSize({ width: 1440, height: 1000 });
         await page.mouse.move(0, 0);
@@ -202,14 +185,7 @@ test(
         .getByRole('region', { name: 'Personal conversations' })
         .evaluate(element => element.querySelector('.overflow-y-auto')?.scrollTo({ top: 1e6, behavior: 'instant' }));
       const lastBounds = await lastControl.boundingBox();
-      const launcherBounds = await page.getByRole('button', { name: /Open quick chat$/ }).boundingBox();
-      assert.ok(
-        lastBounds.y >= launcherBounds.y + launcherBounds.height ||
-          lastBounds.y + lastBounds.height <= launcherBounds.y ||
-          lastBounds.x >= launcherBounds.x + launcherBounds.width ||
-          lastBounds.x + lastBounds.width <= launcherBounds.x,
-        'Bud quick chat never covers the last setup control',
-      );
+      assert.ok(lastBounds && lastBounds.y >= 0 && lastBounds.y + lastBounds.height <= 844);
       assert.deepEqual(errors, []);
     } catch (error) {
       console.error(error);

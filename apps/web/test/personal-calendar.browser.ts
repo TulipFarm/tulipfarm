@@ -279,9 +279,9 @@ test(
         'filters do not take permanent space from the week',
       );
       assert.equal(
-        await page.locator('[aria-label="Workspace header"] [aria-label="Bud assistant"]').count(),
-        1,
-        'Bud stays in the header, outside calendar cells',
+        await page.locator('[aria-label="Bud assistant"]').count(),
+        0,
+        'Bud is pinned in the Agents sidebar instead of floating over the calendar',
       );
       await openFilters();
       const sourceDisclosure = calendarFilters.getByRole('button', { name: 'Google calendars', exact: true });
@@ -649,7 +649,6 @@ test(
           'Calendar filters',
           'More calendar actions',
           'Create',
-          'Bud. Open quick chat',
         ]) {
           const box = await page.getByRole('button', { name, exact: true }).boundingBox();
           assert.ok(box.width >= 44 && box.height >= 44, `${name} has a 44px touch target at ${width}`);

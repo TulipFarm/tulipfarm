@@ -12,7 +12,7 @@ import { membership, credits, notifyChange } from './chat-query.fixture.ts';
 import { clearEditor, modelPicker } from './browser-controls.ts';
 
 test(
-  'Bud has a compact drag-only popup, retaining chat, approvals and preference consent',
+  'Bud is pinned in the Agents sidebar, retaining chat, approvals and preference consent',
   { timeout: 180000 },
   async () => {
     const port = Number(process.env.BUD_PORT ?? 5327),
@@ -230,50 +230,12 @@ test(
           membershipId: membership.membershipId,
           version: 1,
         });
-      const composer = page.locator('[data-bud-conversation]').getByRole('textbox', { name: 'Message', exact: true });
-      const popup = page.getByRole('dialog', { name: 'Bud quick chat', exact: true });
-      const dock = page.getByRole('complementary', { name: 'Bud assistant' });
-      const dragCorner = async (corner, persisted = true) => {
-        const button = dock.getByRole('button', { name: /^(Bud|Minimize) quick chat\./ });
-        const start = await button.boundingBox(),
-          viewport = page.viewportSize();
-        await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
-        await page.mouse.down();
-        await page.mouse.move(
-          corner.endsWith('left') ? 40 : viewport.width - 40,
-          corner.startsWith('top') ? 40 : viewport.height - 40,
-          { steps: 8 },
-        );
-        await page.mouse.up();
-        await page.waitForFunction(
-          value => document.querySelector('[aria-label="Bud assistant"]')?.getAttribute('data-corner') === value,
-          corner,
-        );
-        await page.waitForFunction(value => {
-          const anchor = document.querySelector('[aria-label="Bud assistant"]').getBoundingClientRect();
-          const panel = document
-            .querySelector('[data-slot="popover-content"][data-size="bud"]')
-            .getBoundingClientRect();
-          return value.startsWith('top') ? panel.y >= anchor.bottom : panel.bottom <= anchor.y;
-        }, corner);
-        if (persisted) assert.equal(await page.evaluate(() => localStorage.getItem('tulipfarm:bud-corner')), corner);
-        const anchor = await dock.boundingBox(),
-          panel = await popup.boundingBox();
-        assert.ok(anchor && panel && viewport);
-        assert.ok(
-          panel.x >= 0 &&
-            panel.y >= 0 &&
-            panel.x + panel.width <= viewport.width &&
-            panel.y + panel.height <= viewport.height,
-          'popup stays inside the screen',
-        );
-        assert.ok(
-          corner.startsWith('top') ? panel.y >= anchor.y + anchor.height : panel.y + panel.height <= anchor.y,
-          'popup opens inward from its corner',
-        );
-      };
+      const budChat = page.locator('[data-bud-conversation]');
+      const composer = budChat.getByRole('textbox', { name: 'Message', exact: true });
+      const budButton = page.getByRole('button', { name: 'Bud Personal agent', exact: true });
       await page.goto(`${origin}/acme/chat`);
-      await page.getByRole('button', { name: /Open quick chat$/ }).waitFor();
+      await budButton.waitFor();
+      assert.equal(await page.locator('[aria-label="Bud assistant"]').count(), 0);
       while (!commands.some(command => command.kind === 'bootstrap')) await delay(50);
       await delay(1000);
       assert.equal(new URL(page.url()).pathname, '/acme/chat', 'a new member is not sent to a Bud chat');
@@ -284,71 +246,22 @@ test(
         0,
         'no setup checks before the member opens Bud',
       );
-      await page.getByRole('button', { name: /Open quick chat$/ }).click();
-      await popup.waitFor();
-      await popup.getByText(budGreeting, { exact: true }).waitFor();
+      await budButton.click();
+      await page.waitForURL(`**/acme/chat/${chatId}`);
+      await budChat.getByText(budGreeting, { exact: true }).waitFor();
       assert.equal(history.length, 1);
       await shot('bud-onboarding');
-      await popup.getByRole('button', { name: 'Skip setup', exact: true }).click();
-      await popup.getByRole('button', { name: 'Skip setup', exact: true }).waitFor({ state: 'hidden' });
+      await budChat.getByRole('button', { name: 'Skip setup', exact: true }).click();
+      await budChat.getByRole('button', { name: 'Skip setup', exact: true }).waitFor({ state: 'hidden' });
       state.onboarding = 'completed';
       await emit('changed');
-      await popup.getByRole('button', { name: 'Continue', exact: true }).click();
-      await popup.waitFor({ state: 'hidden' });
-      assert.equal(new URL(page.url()).pathname, '/acme/chat', 'Continue in the popup keeps the current page');
+      await budChat.getByRole('button', { name: 'Continue', exact: true }).click();
+      await page.waitForURL('**/acme');
       state.onboarding = 'skipped';
       await emit('changed');
-      await page.getByRole('button', { name: /Open quick chat$/ }).click();
-      await popup.waitFor();
-      assert.equal(await popup.getByRole('combobox').count(), 0, 'no position selector');
-      assert.equal(
-        await popup
-          .getByRole('button', {
-            name: /canvas|Model:|Add files or run commands|Add files and more|Mode:|Chat actions/i,
-          })
-          .count(),
-        0,
-        'full-chat controls are absent',
-      );
-      assert.equal(await popup.locator('[data-slot="canvas"]').count(), 0);
-      assert.equal(await popup.getByText('TulipFarm can make mistakes.', { exact: false }).count(), 0);
-      const compactBounds = await popup.boundingBox();
-      assert.ok(compactBounds.width <= 384 && compactBounds.height <= 416, 'desktop quick chat is small');
-      assert.equal(
-        await popup.getByRole('button', { name: /Snooze|Turn bubbles/ }).count(),
-        0,
-        'bubble settings do not clutter the conversation',
-      );
-      assert.ok(
-        (await popup.getByRole('form', { name: 'Message composer' }).boundingBox()).height < 80,
-        'compact input is not the full composer',
-      );
-      await shot('bud-popup-desktop');
-      await composer.fill('Keep this draft while I look around');
-      await page.getByRole('heading', { name: 'Chats', exact: true }).click();
-      await popup.waitFor({ state: 'hidden' });
-      await page.getByRole('button', { name: /Open quick chat$/ }).click();
-      await popup.waitFor();
-      assert.equal(
-        await composer.innerText(),
-        'Keep this draft while I look around',
-        'outside click preserves the draft',
-      );
-      await dock.getByRole('button', { name: 'Minimize quick chat. Separate private chat', exact: true }).click();
-      await popup.waitFor({ state: 'hidden' });
-      await dock.getByRole('button', { name: /Open quick chat$/ }).click();
-      assert.notEqual(await popup.getAttribute('aria-modal'), 'true', 'the page stays usable behind Bud');
-      await composer.click();
-      await emit('invalidated');
-      assert.equal(await composer.innerText(), 'Keep this draft while I look around');
-      await page.keyboard.press('Escape');
-      await page.getByRole('dialog').waitFor({ state: 'hidden' });
-      await page.getByRole('button', { name: /Open quick chat$/ }).click();
-      assert.equal(await composer.innerText(), 'Keep this draft while I look around');
-      await page.getByRole('button', { name: 'Open full chat', exact: true }).click();
+      await budButton.click();
       await page.waitForURL(`**/acme/chat/${chatId}`);
-      assert.equal(await composer.innerText(), 'Keep this draft while I look around');
-      assert.equal(await page.getByText(budGreeting, { exact: true }).count(), 1);
+      assert.equal(await budChat.getByText(budGreeting, { exact: true }).count(), 1);
       assert.equal(
         await page.getByRole('button', { name: /^(Show|Hide) canvas/ }).count(),
         0,
@@ -356,9 +269,22 @@ test(
       );
       await modelPicker(page).waitFor();
       await page.getByRole('button', { name: 'Add files or run commands', exact: true }).waitFor();
+      await composer.fill('Keep this draft while I look around');
+      await emit('invalidated');
+      assert.equal(await composer.innerText(), 'Keep this draft while I look around');
+      await page.evaluate(() => {
+        history.pushState(history.state, '', '/acme/chat');
+        dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+      });
+      await page.waitForURL('**/acme/chat');
+      await budButton.click();
+      await page.waitForURL(`**/acme/chat/${chatId}`);
+      assert.equal(
+        await composer.innerText(),
+        'Keep this draft while I look around',
+        'navigating away and back preserves the draft',
+      );
       await clearEditor(composer);
-      await page.goBack();
-      await page.getByRole('button', { name: /Open quick chat$/ }).click();
       state.preferences = [
         {
           id: randomUUID(),
@@ -373,7 +299,7 @@ test(
       ];
       await emit('changed');
       await page.getByText('How should I reply?', { exact: true }).waitFor();
-      await popup.getByRole('radio', { name: 'Short answers', exact: true }).focus();
+      await budChat.getByRole('radio', { name: 'Short answers', exact: true }).focus();
       await page.keyboard.press('ArrowDown');
       assert.equal(
         commands.filter(command => command.kind === 'answer-preference').length,
@@ -381,7 +307,7 @@ test(
         'browsing reply styles with arrows does not save',
       );
       await shot('bud-reply-styles');
-      await popup.getByRole('radio', { name: 'Custom', exact: true }).check();
+      await budChat.getByRole('radio', { name: 'Custom', exact: true }).check();
       assert.equal(
         commands.filter(command => command.kind === 'answer-preference').length,
         0,
@@ -395,46 +321,15 @@ test(
       failSave = false;
       await page.getByRole('button', { name: 'Save answer', exact: true }).click();
       await page.getByText('Remembered for this workspace', { exact: true }).waitFor();
-      for (const corner of ['top-right', 'top-left', 'bottom-left', 'bottom-right']) {
-        await dragCorner(corner);
-      }
-      await page.setViewportSize({ width: 390, height: 844 });
-      await page.getByText(budGreeting, { exact: true }).waitFor();
-      await page.waitForFunction(() => {
-        const popup = document.querySelector('[role="dialog"][data-slot="popover-content"]');
-        if (!popup) return false;
-        const bounds = popup.getBoundingClientRect();
-        return (
-          bounds.width <= 374 &&
-          bounds.height <= 480 &&
-          bounds.x > 0 &&
-          bounds.y > 0 &&
-          bounds.right <= 390 &&
-          bounds.bottom <= 844
-        );
-      });
-      const bounds = await page.getByRole('dialog').boundingBox();
-      await shot('bud-popup-phone-bounds');
-      assert.ok(
-        bounds &&
-          bounds.width <= 374 &&
-          bounds.height <= 480 &&
-          bounds.x > 0 &&
-          bounds.y > 0 &&
-          bounds.x + bounds.width <= 390 &&
-          bounds.y + bounds.height <= 844,
-        `phone popup leaves the page visible and stays inside it: ${JSON.stringify(bounds)}`,
-      );
-      await shot('bud-popup-phone');
       await page.getByRole('button', { name: 'Undo', exact: true }).click();
       await page.getByText('Remembered for this workspace', { exact: true }).waitFor({ state: 'hidden' });
-      assert.equal(state.bubblesEnabled, true, 'closing chat does not change bubble settings');
-      await page.emulateMedia({ colorScheme: 'dark' });
-      await shot('bud-popup-phone-dark');
-      await page.emulateMedia({ colorScheme: 'light' });
-      await page.keyboard.press('Escape');
-      await page.getByRole('dialog').waitFor({ state: 'hidden' });
-      await page.setViewportSize({ width: 1440, height: 1000 });
+      assert.equal(state.bubblesEnabled, true, 'undoing a preference does not change bubble settings');
+
+      await page.evaluate(() => {
+        history.pushState(history.state, '', '/acme/chat');
+        dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+      });
+      await page.waitForURL('**/acme/chat');
       const pageInput = page.getByRole('textbox', { name: 'Search chat titles', exact: true });
       await pageInput.fill('I am still typing');
       state.nudge = {
@@ -449,18 +344,13 @@ test(
       assert.equal(
         commands.some(command => command.kind === 'present'),
         false,
-        'typing holds the proactive bubble',
+        'typing holds the proactive suggestion',
       );
       await pageInput.evaluate(element => element.blur());
       while (!commands.some(command => command.kind === 'present')) await delay(50);
-      assert.equal(await page.getByRole('dialog').count(), 0, 'the question never opens chat by itself');
+      assert.equal(new URL(page.url()).pathname, '/acme/chat', 'the question never opens chat by itself');
       await page.getByRole('button', { name: 'Inbox, suggestions available', exact: true }).click();
       await page.getByRole('region', { name: 'Bud suggestion' }).waitFor();
-      assert.equal(
-        await dock.getByRole('region', { name: 'Bud suggestion' }).count(),
-        0,
-        'proactive suggestion renders in the Inbox popover rather than beside the Bud launcher',
-      );
       await shot('bud-nudge');
       await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
       await page.getByRole('region', { name: 'Bud suggestion' }).waitFor({ state: 'hidden' });
@@ -478,12 +368,12 @@ test(
       await emit('changed');
       failNudge = true;
       await page.getByRole('button', { name: "Let's do it", exact: true }).click();
-      await dock.getByRole('alert').waitFor();
-      assert.equal(await popup.count(), 0, 'failed acceptance does not pretend to start chat');
+      await page.getByRole('alert').first().waitFor();
+      assert.equal(new URL(page.url()).pathname, '/acme/chat', 'failed acceptance does not navigate to chat');
       failNudge = false;
       await page.getByRole('button', { name: "Let's do it", exact: true }).click();
-      await popup.waitFor();
-      await popup.getByRole('button', { name: 'Stop reply', exact: true }).waitFor();
+      await page.waitForURL(`**/acme/chat/${chatId}`);
+      await budChat.getByRole('button', { name: 'Stop reply', exact: true }).waitFor();
       assert.equal(history.at(-1).author, 'human');
       const preferenceTurn = history.at(-1).turn;
       preferenceTurn.status = 'completed';
@@ -501,119 +391,25 @@ test(
       ];
       await emit('changed');
       await notifyChange(page, workspace.id, 'ada', 'detail', chatId);
-      await popup.getByRole('radio', { name: 'Short answers', exact: true }).waitFor();
-      for (const width of [320, 375, 414, 768]) {
-        await page.setViewportSize({ width, height: 844 });
-        await page.emulateMedia({ colorScheme: width === 375 ? 'dark' : 'light' });
-        await page.waitForFunction(async width => {
-          for (let frame = 0; frame < 3; frame++) {
-            await new Promise(resolve => setTimeout(resolve, 100));
-            const element = document.querySelector('[data-slot="popover-content"][data-size="bud"]');
-            const panel = element.getBoundingClientRect();
-            if (
-              panel.width !== Math.min(384, width - 32) ||
-              panel.left < 0 ||
-              panel.right > width ||
-              panel.top < 0 ||
-              panel.bottom > innerHeight
-            )
-              return false;
-            if (document.documentElement.scrollWidth > innerWidth) return false;
-            if (getComputedStyle(element).color !== (width === 375 ? 'rgb(255, 255, 255)' : 'rgb(27, 27, 27)'))
-              return false;
-          }
-          return true;
-        }, width);
-        const layout = await page.evaluate(() => ({
-          width: innerWidth,
-          scrollWidth: document.documentElement.scrollWidth,
-          overflowing: [...document.body.querySelectorAll('*')]
-            .filter(
-              element =>
-                element.getBoundingClientRect().right > innerWidth &&
-                element.getClientRects().length &&
-                getComputedStyle(element).visibility !== 'hidden',
-            )
-            .slice(0, 12)
-            .map(element => ({
-              tag: element.tagName,
-              slot: element.getAttribute('data-slot'),
-              class: element.className,
-              right: element.getBoundingClientRect().right,
-            })),
-        }));
-        assert.ok(layout.scrollWidth <= layout.width, JSON.stringify(layout));
-        await shot(`bud-styles-${width}`);
-      }
-      await popup.getByRole('radio', { name: 'Short answers', exact: true }).check();
-      await popup.getByText('Remembered for this workspace', { exact: true }).waitFor();
+      await budChat.getByRole('radio', { name: 'Short answers', exact: true }).waitFor();
+      await budChat.getByRole('radio', { name: 'Short answers', exact: true }).check();
+      await budChat.getByText('Remembered for this workspace', { exact: true }).waitFor();
       assert.equal(state.preferences[0].value, 'Keep replies short and direct. Lead with the answer.');
-      await popup.getByRole('button', { name: 'Undo', exact: true }).click();
-      await popup.getByText('Remembered for this workspace', { exact: true }).waitFor({ state: 'hidden' });
-      await page.keyboard.press('Escape');
-      await popup.waitFor({ state: 'hidden' });
-      await page.setViewportSize({ width: 1440, height: 1000 });
-      const launcher = page.getByRole('button', { name: /Open quick chat$/ });
-      await launcher.hover();
-      await page.mouse.down();
-      await page.mouse.move(40, 40, { steps: 8 });
-      await page.mouse.up();
-      await page.waitForFunction(async () => {
-        const element = document.querySelector('[aria-label="Bud assistant"]');
-        if (element?.getAttribute('data-corner') !== 'top-left') return false;
-        const before = element.getBoundingClientRect();
-        await new Promise(requestAnimationFrame);
-        const after = element.getBoundingClientRect();
-        return (
-          getComputedStyle(element).transform === 'none' &&
-          ['x', 'y', 'width', 'height'].every(key => before[key] === after[key]) &&
-          after.width > 0 &&
-          after.height > 0 &&
-          after.x >= 0 &&
-          after.y >= 0 &&
-          after.right <= innerWidth &&
-          after.bottom <= innerHeight
-        );
-      });
-      assert.equal(await dock.getAttribute('data-corner'), 'top-left', 'drag snaps to the closest corner');
-      assert.equal(await popup.count(), 0, 'drag does not open chat');
-      await page.reload();
-      await launcher.waitFor();
-      assert.equal(await dock.getAttribute('data-corner'), 'top-left', 'corner survives a page reload');
-      await launcher.click();
-      await popup.waitFor();
-      await page.getByText(budGreeting, { exact: true }).waitFor();
-      await shot('bud-popup-top-left');
-      await page.evaluate(() => {
-        const original = Storage.prototype.setItem;
-        window.restoreBudStorage = () => {
-          Storage.prototype.setItem = original;
-        };
-        Storage.prototype.setItem = function (key, value) {
-          if (key === 'tulipfarm:bud-corner')
-            throw new DOMException('Fixture storage unavailable', 'QuotaExceededError');
-          return original.call(this, key, value);
-        };
-      });
-      await dragCorner('bottom-left', false);
-      await page.getByRole('alert').filter({ hasText: 'could not save its position' }).waitFor();
-      assert.equal(await dock.getAttribute('data-corner'), 'bottom-left');
-      await page.evaluate(() => window.restoreBudStorage());
-      await page.getByRole('button', { name: 'Save position again' }).click();
-      assert.equal(await page.evaluate(() => localStorage.getItem('tulipfarm:bud-corner')), 'bottom-left');
-      await page.getByRole('alert').filter({ hasText: 'could not save its position' }).waitFor({ state: 'hidden' });
+      await budChat.getByRole('button', { name: 'Undo', exact: true }).click();
+      await budChat.getByText('Remembered for this workspace', { exact: true }).waitFor({ state: 'hidden' });
+
       await composer.fill('Give me one quick next step');
       failSend = true;
-      await popup.getByRole('button', { name: 'Send message', exact: true }).click();
-      await popup.getByRole('alert').filter({ hasText: 'server rejected this input' }).waitFor();
+      await budChat.getByRole('button', { name: 'Send message', exact: true }).click();
+      await budChat.getByRole('alert').filter({ hasText: 'server rejected this input' }).waitFor();
       assert.equal(await composer.innerText(), 'Give me one quick next step', 'failed sends retain the draft');
       failSend = false;
-      await popup.getByRole('button', { name: 'Refresh before editing', exact: true }).click();
-      await popup.getByRole('alert').filter({ hasText: 'server rejected this input' }).waitFor({ state: 'hidden' });
+      await budChat.getByRole('button', { name: 'Refresh before editing', exact: true }).click();
+      await budChat.getByRole('alert').filter({ hasText: 'server rejected this input' }).waitFor({ state: 'hidden' });
       assert.equal(await composer.innerText(), 'Give me one quick next step');
-      assert.equal(await popup.getByRole('button', { name: 'Review retained input', exact: true }).count(), 0);
-      await popup.getByRole('button', { name: 'Send message', exact: true }).click();
-      await popup.getByRole('button', { name: 'Stop reply', exact: true }).waitFor();
+      assert.equal(await budChat.getByRole('button', { name: 'Review retained input', exact: true }).count(), 0);
+      await budChat.getByRole('button', { name: 'Send message', exact: true }).click();
+      await budChat.getByRole('button', { name: 'Stop reply', exact: true }).waitFor();
       assert.equal(sends.length, 1);
       assert.equal(sends[0].parts[0].text, 'Give me one quick next step');
       const turn = history.at(-1).turn;
@@ -634,10 +430,9 @@ test(
           }),
         { turnId: turn.id, toolId: randomUUID() },
       );
-      await popup.getByRole('button', { name: /Working… Reading a row/ }).click();
-      await popup.getByText('Reading a row', { exact: true }).waitFor();
-      assert.equal(await popup.locator('[data-slot="canvas"]').count(), 0, 'tool activity cannot open Canvas');
-      assert.equal(new URL(page.url()).pathname, '/acme/chat', 'background work stays in the popup');
+      await budChat.getByRole('button', { name: /Working… Reading a row/ }).click();
+      await budChat.getByText('Reading a row', { exact: true }).waitFor();
+      assert.equal(await budChat.locator('[data-slot="canvas"]').count(), 0, 'tool activity cannot open Canvas');
       await page.evaluate(
         turnId =>
           window.budChatEvent({
@@ -655,7 +450,7 @@ test(
           }),
         turn.id,
       );
-      await popup.getByText('Start with your next task.', { exact: true }).waitFor();
+      await budChat.getByText('Start with your next task.', { exact: true }).waitFor();
       turn.status = 'completed';
       history.push({
         id: randomUUID(),
@@ -666,8 +461,8 @@ test(
         turn: null,
       });
       await notifyChange(page, workspace.id, 'ada', 'detail', chatId);
-      await popup.getByRole('button', { name: 'Stop reply', exact: true }).waitFor({ state: 'hidden' });
-      assert.equal(await popup.getByText('Start with your next task.', { exact: true }).count(), 1);
+      await budChat.getByRole('button', { name: 'Stop reply', exact: true }).waitFor({ state: 'hidden' });
+      assert.equal(await budChat.getByText('Start with your next task.', { exact: true }).count(), 1);
       approval = {
         id: randomUUID(),
         turnId: turn.id,
@@ -693,89 +488,28 @@ test(
         turn: null,
       });
       await notifyChange(page, workspace.id, 'ada', 'detail', chatId);
-      await popup.getByRole('button', { name: 'Approve action', exact: true }).waitFor();
+      await budChat.getByRole('button', { name: 'Approve action', exact: true }).waitFor();
       assert.equal(decisions.length, 0, 'showing a proposal never approves it');
-      await popup.getByRole('button', { name: 'Decline', exact: true }).click();
-      await popup.getByText('The proposed action was declined.', { exact: true }).waitFor();
+      await budChat.getByRole('button', { name: 'Decline', exact: true }).click();
+      await budChat.getByText('The proposed action was declined.', { exact: true }).waitFor();
       assert.equal(decisions.length, 1, 'decline submits one decision');
       assert.equal(decisions[0].decision, 'reject');
       assert.equal(decisions[0].expectedRevision, 1);
-      assert.equal(new URL(page.url()).pathname, '/acme/chat', 'approval is handled inline');
-      history.push({
-        id: randomUUID(),
-        sequence: history.length + 1,
-        author: 'assistant',
-        createdAt: new Date().toISOString(),
-        parts: [
-          {
-            kind: 'text',
-            text: Array.from(
-              { length: 30 },
-              (_, index) => `Example step ${index + 1}: review the saved workflow before making changes.`,
-            ).join('\n\n'),
-          },
-        ],
-        turn: null,
-      });
-      await page.evaluate(() => localStorage.setItem('tulipfarm:bud-corner', 'invalid-corner'));
-      await page.reload();
-      await launcher.click();
-      await page.getByRole('alert').filter({ hasText: 'Saved Bud position is invalid' }).waitFor();
-      await page.getByRole('button', { name: 'Save position again' }).click();
-      const transcript = popup.getByRole('region', { name: 'Conversation', exact: true });
-      await page
-        .getByText('Example step 30: review the saved workflow before making changes.', { exact: true })
-        .waitFor();
-      assert.ok(
-        await transcript.evaluate(element => element.scrollHeight > element.clientHeight),
-        'long chat scrolls inside the popup',
-      );
-      await transcript.evaluate(element => {
-        element.scrollTop = 0;
-      });
-      assert.equal(await transcript.evaluate(element => element.scrollTop), 0);
-      const composerBounds = await composer.boundingBox(),
-        popupBounds = await popup.boundingBox();
-      assert.ok(
-        composerBounds.y >= popupBounds.y &&
-          composerBounds.y + composerBounds.height <= popupBounds.y + popupBounds.height,
-        'composer stays inside the popup while history scrolls',
-      );
       assert.equal(commands.filter(command => command.kind === 'bootstrap').length, 1);
-      await composer.fill('Keep this draft on the calendar');
-      await page.keyboard.press('Escape');
-      await popup.waitFor({ state: 'hidden' });
-      const savedCorner = await dock.getAttribute('data-corner');
+      await composer.fill('Keep this draft across routes');
       await page.evaluate(() => {
         history.pushState(history.state, '', '/acme/calendar');
         dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
       });
-      await page.waitForFunction(
-        () => document.querySelector('[aria-label="Bud assistant"]')?.getAttribute('data-corner') === 'header',
-      );
-      assert.equal(await page.locator('[aria-label="Workspace header"] [aria-label="Bud assistant"]').count(), 1);
-      await launcher.click();
-      await popup.waitFor();
+      await page.waitForURL('**/acme/calendar');
+      assert.equal(await page.locator('[aria-label="Bud assistant"]').count(), 0);
+      await page.getByRole('button', { name: 'Toggle sidebar', exact: true }).click();
+      await budButton.click();
+      await page.waitForURL(`**/acme/chat/${chatId}`);
       assert.equal(
         await composer.innerText(),
-        'Keep this draft on the calendar',
-        'docking keeps the same conversation and draft',
-      );
-      await shot('bud-calendar-docked');
-      await page.keyboard.press('Escape');
-      await popup.waitFor({ state: 'hidden' });
-      await page.evaluate(() => {
-        history.pushState(history.state, '', '/acme/chat');
-        dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
-      });
-      await page.waitForFunction(
-        corner => document.querySelector('[aria-label="Bud assistant"]')?.getAttribute('data-corner') === corner,
-        savedCorner,
-      );
-      assert.equal(
-        await page.evaluate(() => localStorage.getItem('tulipfarm:bud-corner')),
-        savedCorner,
-        'calendar docking never overwrites the saved floating corner',
+        'Keep this draft across routes',
+        'reopening Bud from the sidebar keeps the same conversation and draft',
       );
       assert.deepEqual(errors, []);
     } catch (error) {

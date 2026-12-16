@@ -1378,13 +1378,7 @@ function WorkspaceShellContent() {
         >
           <PageChromeContext value={chrome}>
             <ChatHeaderContext value={headerElement}>
-              {budActive ? (
-                <BudProvider key={workspace.id} headerActions={actionsElement}>
-                  {workspaceBody}
-                </BudProvider>
-              ) : (
-                workspaceBody
-              )}
+              {budActive ? <BudProvider key={workspace.id}>{workspaceBody}</BudProvider> : workspaceBody}
             </ChatHeaderContext>
           </PageChromeContext>
         </SidebarProvider>
