@@ -1,6 +1,6 @@
 import type { z } from 'zod';
-import { AgentMark } from '@/components/agent-mark';
 import { EntityAvatar } from '@tulipfarm/sprout/avatar';
+import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import {
   Select,
   SelectContent,
@@ -87,7 +87,7 @@ export function ActorName({
     <span className="flex min-w-0 items-center gap-2">
       <span aria-hidden="true" className="flex shrink-0">
         {actor.type === 'agent' ? (
-          <AgentMark agentId={actor.id} size={24} />
+          <MonsterAvatar agentId={actor.id} size={24} />
         ) : (
           <EntityAvatar seed={actor.id} name={label} image={actorImage(workspaceId, data, actor)} size="sm" />
         )}

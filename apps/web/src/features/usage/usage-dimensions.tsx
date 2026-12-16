@@ -16,9 +16,9 @@ import {
 } from '@tulipfarm/icons';
 import type { ModelFallbackReason } from '@tulipfarm/config/model-fallback';
 import type { UsageDimension, UsageReport } from '@tulipfarm/workspace-storage/model-usage-contracts';
-import { AgentMark } from '@/components/agent-mark';
 import { EntityAvatar } from '@tulipfarm/sprout/avatar';
 import { BrandIcon, type Brand } from '@tulipfarm/sprout/brand-icon';
+import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { modelBrand } from '@/features/models/model-brand';
 import { planLabels } from '@/features/chat/reply-failure-copy';
 import { dateOf } from './usage-model.ts';
@@ -197,14 +197,14 @@ export function usageDimensions(report: UsageReport, members: ReadonlyMap<string
       },
       icon: value => {
         const [kind, id = ''] = value.split(/:(.*)/s);
-        return kind === 'agent' ? <AgentMark agentId={id} size={24} /> : memberIcon(id);
+        return kind === 'agent' ? <MonsterAvatar agentId={id} size={24} /> : memberIcon(id);
       },
     },
     member: { label: 'Member', name: memberName, icon: memberIcon },
     agent: {
       label: 'Agent',
       name: agentName,
-      icon: value => (value === 'none' ? null : <AgentMark agentId={value} size={24} />),
+      icon: value => (value === 'none' ? null : <MonsterAvatar agentId={value} size={24} />),
     },
     activity: { label: 'Activity', name: activityName },
     fallback: {

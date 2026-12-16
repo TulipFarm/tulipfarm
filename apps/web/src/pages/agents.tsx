@@ -4,9 +4,9 @@ import { workspaceRoute, agentChatRoute, agentDetailRoute, agentEditRoute, newAg
 import { Button, jumpTo } from '@tulipfarm/sprout/button';
 import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
+import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { SearchField } from '@tulipfarm/sprout/search-field';
 import { AgentsSample, StatePanel } from '@tulipfarm/sprout/state-panel';
-import { AgentMark } from '@/components/agent-mark';
 import {
   DataList,
   DataListActions,
@@ -190,7 +190,7 @@ export function AgentsPage() {
                 {page.agents.map(agent => (
                   <DataListRow key={agent.id}>
                     <DataListCell>
-                      <AgentMark agentId={agent.id} size={32} />
+                      <MonsterAvatar agentId={agent.id} size={32} />
                       <DataListLink
                         render={
                           <Link
@@ -258,7 +258,7 @@ function ArchivedAgentRow({
   return (
     <DataListRow>
       <DataListCell>
-        <AgentMark agentId={id} size={32} />
+        <MonsterAvatar agentId={id} size={32} />
         {name}
       </DataListCell>
       <DataListActions>

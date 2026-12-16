@@ -8,7 +8,7 @@ import { BookOpenIcon } from '@tulipfarm/icons';
 import { FileTypeIcon } from '@tulipfarm/sprout/attachment';
 import { EntityAvatar } from '@tulipfarm/sprout/avatar';
 import { MentionGroup, MentionList, MentionOption, MentionStatus } from '@tulipfarm/sprout/mention-list';
-import { AgentMark } from '@/components/agent-mark';
+import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 
 export type FileNodeMetadata = { name: string; mediaType: string };
 export type EditorSuggestionItem = {
@@ -186,8 +186,8 @@ export function composerMentionExtension() {
                   <BookOpenIcon size="sm" />
                 </span>
               ) : kind === 'agent' ? (
-                <span className="composer-chip-avatar" aria-hidden="true">
-                  <AgentMark agentId={id} size={24} />
+                <span className="composer-chip-icon" aria-hidden="true">
+                  <MonsterAvatar agentId={id} size={16} />
                 </span>
               ) : (
                 <span className="composer-chip-avatar" aria-hidden="true">

@@ -17,7 +17,7 @@ import { BrandIcon } from '@tulipfarm/sprout/brand-icon';
 import { ResultCard } from '@tulipfarm/sprout/result-card';
 import { DocumentTextIcon } from '@tulipfarm/icons';
 import { MentionGroup, MentionList, MentionOption, MentionStatus } from '@tulipfarm/sprout/mention-list';
-import { AgentMark } from '@/components/agent-mark';
+import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { formatFileSize } from '@/lib/file-viewer';
 import { loadCollaborationDirectory } from '@/lib/governance';
 import { useFeatureRead, useFeatureScope } from '@/lib/query';
@@ -603,7 +603,7 @@ export function useRichFileMentions(
               group: 'Agents',
               title: agent.name,
               description: 'Workspace agent',
-              media: <AgentMark agentId={agent.id} size={24} />,
+              media: <MonsterAvatar agentId={agent.id} size={24} />,
               apply: (editor: Editor, range: Range) => {
                 editor
                   .chain()

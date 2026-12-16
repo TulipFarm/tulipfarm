@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { GitBranchIcon, UserCircleIcon } from '@tulipfarm/icons';
-import { AgentMark } from '@/components/agent-mark';
 import { EntityAvatar } from '@tulipfarm/sprout/avatar';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@tulipfarm/sprout/command';
+import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { Popover, PopoverContent, PopoverTrigger } from '@tulipfarm/sprout/popover';
 import { Status, type StatusState } from '@tulipfarm/sprout/status';
 import { Chip, PropertyChip } from '@/components/ui/chip';
@@ -113,7 +113,7 @@ export const statusIcon = (state: StatusState) => <Status state={state} size="sm
 
 export function ActorAvatar({ actor, name, image = null }: { actor: Actor; name: string; image?: string | null }) {
   return actor.type === 'agent' ? (
-    <AgentMark agentId={actor.id} size={24} />
+    <MonsterAvatar agentId={actor.id} size={24} />
   ) : (
     <EntityAvatar seed={actor.id} name={name} image={image} size="sm" />
   );

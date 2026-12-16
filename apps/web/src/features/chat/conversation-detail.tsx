@@ -20,9 +20,9 @@ import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@tulipfar
 import type { RichTextEditorHandle } from '@tulipfarm/sprout/rich-text-editor';
 import { useSidebar } from '@tulipfarm/sprout/sidebar';
 import { ToolActivity } from '@tulipfarm/sprout/tool-activity';
+import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { TypedText } from '@tulipfarm/sprout/typed-text';
 import { workspaceRoute } from '@/router';
-import { AgentMark } from '@/components/agent-mark';
 import { SuggestionCard, SuggestionGrid } from '@/components/chat-suggestions';
 import { lazyCard } from '@/components/lazy-card';
 import { useFlag } from '@/lib/feature-flags';
@@ -1257,7 +1257,7 @@ export function ConversationDetail({
           >
             <hgroup className="space-y-2">
               <h2 className="flex items-center gap-3 text-4xl font-semibold tracking-tight sm:text-5xl">
-                <AgentMark agentId={agent.id} size={40} />
+                <MonsterAvatar agentId={agent.id} size={40} />
                 <span className="min-w-0 truncate">{agent.name}</span>
               </h2>
               <p className="line-clamp-2 text-base leading-relaxed text-muted-foreground sm:text-lg">
