@@ -48,7 +48,6 @@ function installInviteMembersMock() {
     teamNames: [],
     personGrants: [],
     capabilities: [],
-    resources: [],
   };
   const receipts = new Map<
     string,

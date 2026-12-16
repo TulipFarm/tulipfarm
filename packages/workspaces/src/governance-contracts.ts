@@ -104,16 +104,6 @@ export type CapabilityGrant = z.infer<typeof capabilityGrantSchema>;
 export const capabilityInputSchema = z.strictObject({
   subjects: z.array(capabilitySubjectSchema).min(1).max(100),
 });
-export const resourceAccessKindSchema = z.enum(['table', 'file', 'agent', 'workflow', 'secret']);
-export type ResourceAccessKind = z.infer<typeof resourceAccessKindSchema>;
-export const resourceAccessEntrySchema = z.object({
-  id: z.uuid(),
-  kind: resourceAccessKindSchema,
-  name: z.string(),
-  generalAccess: z.enum(['restricted', 'everyone']),
-  sharedWith: z.array(z.string()),
-});
-export type ResourceAccessEntry = z.infer<typeof resourceAccessEntrySchema>;
 const uniqueCapabilities = z
   .array(workspaceCapabilitySchema)
   .max(8)
@@ -197,7 +187,6 @@ export const governanceSnapshotSchema = z.object({
   teamNames: z.array(z.object({ id: z.uuid(), name: z.string() })).default([]),
   personGrants: z.array(personGrantSchema).default([]),
   capabilities: z.array(capabilityGrantSchema).default([]),
-  resources: z.array(resourceAccessEntrySchema).default([]),
 });
 export type GovernanceSnapshot = z.infer<typeof governanceSnapshotSchema>;
 export const ownMembershipSchema = z.object({

@@ -904,12 +904,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       { kind: 'admins' },
     ]);
     assert.equal(
-      adminSnapshot.resources.some(
-        entry => entry.kind === 'table' && entry.id === tableId && entry.name === 'Invoices',
-      ),
-      true,
-    );
-    assert.equal(
       (await http(member, 'PUT', '/capabilities/agents.create', { subjects: [{ kind: 'everyone' }] })).statusCode,
       404,
     );
