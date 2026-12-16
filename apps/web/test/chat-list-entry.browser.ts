@@ -97,6 +97,8 @@ test('split chat list retains loading, recovery, filters, pagination, and denial
                 },
         });
       }
+      if (path.endsWith('/agents')) return route.fulfill({ json: { agents: [], nextCursor: null } });
+      if (path.endsWith('/workflows')) return route.fulfill({ json: [] });
       throw new Error(`Unexpected API request ${path}`);
     });
     const chatRow = name => page.getByRole('main').getByRole('link', { name, exact: true });

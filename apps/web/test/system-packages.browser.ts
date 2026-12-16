@@ -201,6 +201,9 @@ async function packageFixture(browser, { legacy = false, adminWithoutTeams = fal
       });
     if (path.endsWith('/plans')) return route.fulfill({ json: { plans: [], nextCursor: null } });
     if (path.endsWith('/agents/recent')) return route.fulfill({ json: [] });
+    if (path.endsWith('/agents') && request.method() === 'GET')
+      return route.fulfill({ json: { agents: [], nextCursor: null } });
+    if (path.endsWith('/workflows') && request.method() === 'GET') return route.fulfill({ json: [] });
     if (/\/github\/chats\/[\w-]+\/selection$/.test(path) && request.method() === 'GET')
       return route.fulfill({ json: { accountId: null, generation: null, version: 0 } });
     if (path.endsWith('/governance/me'))

@@ -137,6 +137,8 @@ test(
         if (path.endsWith('/conversations') && method === 'GET')
           return route.fulfill({ json: { chats: [chat], nextCursor: null } });
         if (path.endsWith('/agents/recent')) return route.fulfill({ json: [] });
+        if (path.endsWith('/agents')) return route.fulfill({ json: { agents: [], nextCursor: null } });
+        if (path.endsWith('/workflows')) return route.fulfill({ json: [] });
         if (path.endsWith('/conversations/pinned')) return route.fulfill({ json: { chats: [] } });
         if (path.endsWith('/selection'))
           return route.fulfill({ json: { accountId: null, generation: null, version: 0 } });

@@ -185,6 +185,8 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
           else if (path.endsWith('/governance/me')) json = membership;
           else if (path.endsWith('/credits')) json = credits;
           else if (path.endsWith('/model-catalog')) json = chatCatalog;
+          else if (path.endsWith('/agents')) json = { agents: [], nextCursor: null };
+          else if (path.endsWith('/workflows')) json = [];
           else if (path.endsWith('/system-package-installations')) json = { installations: [], nextCursor: null };
           else if (path.endsWith('/slack/status'))
             json = { state: 'active', teamId: 'T_TEST', canManage: false, linked: true, scopes: [] };

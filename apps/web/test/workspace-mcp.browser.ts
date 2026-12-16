@@ -390,6 +390,8 @@ try {
     } else if (path.endsWith('/chat/availability') || path.endsWith(`/agents/${agentId}/chat`))
       json = { configured: true };
     else if (path.endsWith('/projects')) json = [];
+    else if (path.endsWith('/agents')) json = { agents: [], nextCursor: null };
+    else if (path.endsWith('/workflows')) json = [];
     else if (path.endsWith('/conversations')) json = { chats: [], nextCursor: null };
     else if (path.includes('/conversations/'))
       json = path.endsWith('/messages')

@@ -194,39 +194,28 @@ test(
 
       await page.goto(`${origin}/${slug}/integrations`);
       const nav = page.locator('[data-sprout-sidebar]');
-      await nav.getByRole('link', { name: 'Launch checklist' }).waitFor();
-      await nav.getByRole('link', { name: 'Weekly digest' }).waitFor();
-      await nav.getByRole('link', { name: 'Order triage' }).waitFor();
+      const targetChat = chats[2];
+      const targetLink = nav.getByRole('link', { name: /Order triage/ });
+      await targetLink.waitFor();
 
-      assert.equal(counts.tasks ?? 0, 0, 'Agent runs are not fetched while toggled off');
-      assert.equal(counts.workflows ?? 0, 0, 'Workflow runs are not fetched while toggled off');
+      assert.equal(counts.tasks ?? 0, 0, 'Agent runs are not fetched by the ongoing-agent sidebar');
+      assert.equal(counts.agents, 1, 'Sidebar fetches agents once on load');
 
-      await nav.getByRole('button', { name: 'View and filter options', exact: true }).click();
-      await page.getByRole('menuitemcheckbox', { name: 'Agent runs' }).click();
+      await nav.getByRole('tab', { name: /^All agents/ }).click();
       await nav.getByRole('link', { name: /Order assistant/ }).waitFor();
-      assert.equal(counts.tasks, 1, 'toggling Agent runs on fetches tasks lazily');
 
-      await page.getByRole('menuitemcheckbox', { name: 'Workflow runs' }).click();
-      await nav.getByRole('link', { name: /Nightly sync/ }).waitFor();
-      assert.equal(counts.workflows, 1, 'toggling Workflow runs on fetches workflows lazily');
-      await page.keyboard.press('Escape');
-
-      const targetChat = chats[1];
-      const targetLink = nav.getByRole('link', { name: targetChat.name });
-      await targetLink.hover();
-      await nav.getByRole('button', { name: `Pin ${targetChat.name}`, exact: true }).click();
-      await targetLink.hover();
-      await nav.getByRole('button', { name: `Unpin ${targetChat.name}`, exact: true }).waitFor();
+      await nav.getByRole('tab', { name: /^Recent/ }).click();
+      await targetLink.waitFor();
       await targetLink.click();
-      await page.waitForURL(`${origin}/${slug}/chat/${targetChat.id}`);
+      await page.waitForURL(`${origin}/${slug}/agents/${agentId}/chats/${targetChat.id}`);
       assert.equal(await targetLink.getAttribute('aria-current'), 'page');
 
       status.conversations = 503;
       await page.reload();
       await nav.getByRole('alert').waitFor();
       delete status.conversations;
-      await nav.getByRole('button', { name: 'Retry', exact: true }).click();
-      await nav.getByRole('link', { name: 'Launch checklist' }).waitFor();
+      await nav.getByRole('button', { name: 'Retry loading recent chats', exact: true }).click();
+      await targetLink.waitFor();
       assert.deepEqual(errors, []);
     } finally {
       await browser?.close();

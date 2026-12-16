@@ -35,6 +35,8 @@ export function workspaceShellReads(workspaceId) {
     [`${base}/conversations/pinned`, { chats: [] }],
     [`${base}/projects`, []],
     [`${base}/agents/recent`, []],
+    [`${base}/agents`, { agents: [], nextCursor: null }],
+    [`${base}/workflows`, []],
     [`${base}/inbox`, { items: [], open: 0 }],
     [
       `${base}/bud`,

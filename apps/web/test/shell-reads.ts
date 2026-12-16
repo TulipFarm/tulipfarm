@@ -13,7 +13,7 @@ export function shellRead(method, path, workspace) {
   if (path.endsWith('/conversations/pinned')) return { json: { chats: [] } };
   if (/^\/v1\/workspaces\/[^/]+\/projects$/.test(path)) return { json: [] };
   if (/^\/v1\/workspaces\/[^/]+\/agents$/.test(path)) return { json: { agents: [], nextCursor: null } };
-  if (/^\/v1\/workspaces\/[^/]+\/workflows$/.test(path)) return { json: { workflows: [], nextCursor: null } };
+  if (/^\/v1\/workspaces\/[^/]+\/workflows$/.test(path)) return { json: [] };
   if (/\/(agents|tasks|workflows)\/recent$/.test(path)) return { json: [] };
   if (path === '/v1/google-workspace/availability') return { json: { configured: false } };
   if (path.endsWith('/google-workspace')) return { json: { status: 'disconnected' } };

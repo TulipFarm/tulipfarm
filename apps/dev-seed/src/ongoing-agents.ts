@@ -4,7 +4,7 @@ import { createAgentSetup } from '@tulipfarm/agents/setup';
 import { createConversations } from '@tulipfarm/conversations';
 import { createConversationExecutor } from '@tulipfarm/conversations/runtime';
 import { withGitHubSourceAuthorization } from '@tulipfarm/github/source-runtime';
-import type { WorkflowTrigger } from '@tulipfarm/workflows/contracts';
+import type { TriggerVariant } from '@tulipfarm/workflows/contracts';
 import { createWorkspaceTableAuthoring } from '@tulipfarm/workspaces/table-authoring';
 import type { SeedContext } from './context.ts';
 import { recordEntity } from './manifest.ts';
@@ -24,7 +24,7 @@ type OngoingAgentSpec = {
   name: string;
   instructions: string;
   prompt: string;
-  triggers: Array<{ key: string; trigger: WorkflowTrigger }>;
+  triggers: Array<{ key: string; trigger: TriggerVariant }>;
   chats: OngoingChatSpec[];
 };
 

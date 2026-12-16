@@ -161,6 +161,7 @@ test(
         if (method === 'GET' && path.endsWith('/agents/recent')) return route.fulfill({ json: [] });
         if (method === 'GET' && path.endsWith('/agents'))
           return route.fulfill({ json: { agents: [], nextCursor: null } });
+        if (method === 'GET' && path.endsWith('/workflows')) return route.fulfill({ json: [] });
         if (method === 'GET' && path.endsWith('/governance/directory'))
           return route.fulfill({ json: { members: [], teams: [] } });
         if (method === 'GET' && path.endsWith('/governance')) return route.fulfill({ json: governance });

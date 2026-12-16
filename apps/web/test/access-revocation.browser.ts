@@ -382,24 +382,24 @@ test('private workspace views respect revocation across concurrent refreshes', {
           assert.equal(await f.checkbox.isChecked(), false, 'Recovery requires a fresh confirmation');
         }),
       );
-    await t.test('Agents and account identity are concealed on background session 401', () =>
+    await t.test('Tasks and account identity are concealed on background session 401', () =>
       fixture(async f => {
         await f.page
           .getByRole('navigation', { name: 'Workspace navigation' })
-          .getByRole('link', { name: 'Agents', exact: true })
+          .getByRole('link', { name: 'Tasks', exact: true })
           .click();
-        const agents = f.page.getByRole('heading', { name: 'Agents', exact: true });
-        await agents.waitFor();
+        const tasks = f.page.getByRole('heading', { name: 'Tasks', exact: true });
+        await tasks.waitFor();
         assert.equal(await f.page.getByRole('button', { name: 'A, account menu', exact: true }).innerText(), 'A');
         f.faults.session = 401;
         await f.refreshSession(identity('A'));
         await delay(350);
-        assert.equal(await agents.count(), 0, 'Shared shell must conceal sibling pages on session denial');
+        assert.equal(await tasks.count(), 0, 'Shared shell must conceal sibling pages on session denial');
         assert.equal(await f.page.getByRole('button', { name: /, account menu$/ }).count(), 0);
         await f.page.getByRole('heading', { name: 'Sign in to continue', exact: true }).waitFor();
         f.faults.session = 200;
         await f.refreshSession(identity('A'));
-        await agents.waitFor();
+        await tasks.waitFor();
         assert.equal(await f.page.getByRole('button', { name: 'A, account menu', exact: true }).innerText(), 'A');
       }),
     );

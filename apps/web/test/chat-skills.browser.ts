@@ -226,6 +226,7 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
         }
         if (method === 'GET' && path === `${base}/agents`)
           return route.fulfill({ json: { agents: [], nextCursor: null } });
+        if (method === 'GET' && path === `${base}/workflows`) return route.fulfill({ json: [] });
         if (method === 'GET' && path === `${base}/governance/directory`)
           return route.fulfill({ json: { members: [], teams: [] } });
         unexpected.push(`${method} ${path}${url.search}`);

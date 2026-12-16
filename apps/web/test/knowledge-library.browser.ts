@@ -101,6 +101,8 @@ async function environment(t, { entries = [], enabled = true, otherMember = fals
     else if (path === `${base}/conversations/pinned`) response = answer({ chats: [] });
     else if (path === `${base}/conversations`) response = answer({ chats: [], nextCursor: null });
     else if (path === `${base}/agents/recent`) response = answer([]);
+    else if (path === `${base}/agents`) response = answer({ agents: [], nextCursor: null });
+    else if (path === `${base}/workflows`) response = answer([]);
     else if (path === `${base}/knowledge/defaults`) response = answer({ enabled, items: [] });
     else if (/\/knowledge\/(github|google|slack|atlassian)\/sources$/.test(path)) response = answer({ items: [] });
     else if (path === `${base}/files/suggestions` || path === `${base}/files/recent`)
