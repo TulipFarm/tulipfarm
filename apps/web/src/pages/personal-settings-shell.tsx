@@ -11,6 +11,7 @@ import {
   MonitorIcon,
   MoonIcon,
   SettingsIcon,
+  ShareIcon,
   SidebarLeftIcon,
   SlidersIcon,
   SparklesIcon,
@@ -165,6 +166,7 @@ function PersonalProfileMenu() {
 const workspaceNavItems = [
   { label: 'General', to: '/$workspaceSlug/settings', icon: SettingsIcon },
   { label: 'Members & teams', to: '/$workspaceSlug/members', icon: UsersIcon },
+  { label: 'Permissions & sharing', to: '/$workspaceSlug/settings/sharing', icon: ShareIcon },
   { label: 'Models', to: '/$workspaceSlug/settings/models', icon: CpuIcon },
   { label: 'Sandbox', to: '/$workspaceSlug/settings/sandbox', icon: BoxIcon },
   { label: 'Usage', to: '/$workspaceSlug/settings/usage', icon: ChartBarIcon },

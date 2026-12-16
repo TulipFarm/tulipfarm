@@ -1,4 +1,5 @@
-import type { WorkspaceCapability } from '@tulipfarm/workspaces/governance-contracts';
+import type { CapabilitySubject, WorkspaceCapability } from '@tulipfarm/workspaces/governance-contracts';
+import { everyoneLabel, teamLabel, workspaceAdminsLabel } from '@/features/governance/team-labels';
 
 export type CapabilityMeta = {
   id: WorkspaceCapability;
@@ -6,6 +7,25 @@ export type CapabilityMeta = {
   description: string;
   group: 'create' | 'manage';
 };
+
+export function formatCapabilitySubjects(
+  subjects: readonly CapabilitySubject[],
+  teams: ReadonlyMap<string, string>,
+  members: ReadonlyMap<string, string>,
+): string {
+  if (subjects.some(subject => subject.kind === 'everyone')) return everyoneLabel;
+  if (subjects.length === 0 || (subjects.length === 1 && subjects[0]?.kind === 'admins')) return workspaceAdminsLabel;
+  const labels = subjects.map(subject => {
+    if (subject.kind === 'admins') return workspaceAdminsLabel;
+    if (subject.kind === 'everyone') return everyoneLabel;
+    if (subject.kind === 'team') {
+      const name = teams.get(subject.id);
+      return name ? teamLabel(name) : 'Team';
+    }
+    return members.get(subject.id) ?? 'Member';
+  });
+  return labels.join(', ');
+}
 
 export const workspaceCapabilityList: readonly CapabilityMeta[] = [
   {

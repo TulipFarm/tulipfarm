@@ -35,6 +35,7 @@ import {
   PlugIcon,
   SearchIcon,
   SettingsIcon,
+  ShareIcon,
   SidebarLeftIcon,
   SlidersIcon,
   SparklesIcon,
@@ -130,6 +131,7 @@ export type WorkspacePath =
   | '/p/settings/appearance'
   | '/$workspaceSlug/settings/assistant'
   | '/$workspaceSlug/settings/credentials'
+  | '/$workspaceSlug/settings/sharing'
   | '/$workspaceSlug/settings/code'
   | '/$workspaceSlug/settings/sandbox'
   | '/$workspaceSlug/settings/models'
@@ -422,10 +424,30 @@ const soul: Page = {
   detail: 'Versioned workspace configuration and agent definitions',
   keywords: ['git', 'commits', 'history', 'repo'],
 };
+const sharingSettingsPage: Page = {
+  label: 'Permissions & sharing',
+  to: '/$workspaceSlug/settings/sharing',
+  icon: ShareIcon,
+  detail: 'Manage individual asset sharing and workspace capabilities',
+  keywords: [
+    'permissions',
+    'sharing',
+    'access',
+    'grants',
+    'capabilities',
+    'tables',
+    'agents',
+    'workflows',
+    'files',
+    'apps',
+    'skills',
+  ],
+};
 const administrationPages: Page[] = [members, teams];
 const settingsPages: Page[] = [
   { label: 'General', to: settings.to, icon: SettingsIcon },
   membersAndTeams,
+  sharingSettingsPage,
   models,
   sandboxSettingsPage,
   usage,
@@ -449,6 +471,7 @@ const pages = [
   appearance,
   assistant,
   credentials,
+  sharingSettingsPage,
   codeSettingsPage,
   sandboxSettingsPage,
   models,
@@ -469,6 +492,7 @@ export const searchPages = [
   agentTasks,
   settings,
   ...administrationPages,
+  sharingSettingsPage,
   models,
   codeSettingsPage,
   sandboxSettingsPage,

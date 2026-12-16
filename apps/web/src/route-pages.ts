@@ -37,6 +37,7 @@ export const accountSettings = () => import('@/pages/account-settings');
 export const assistantSettings = () => import('@/pages/assistant-settings');
 export const appearanceSettings = () => import('@/pages/appearance-settings');
 export const credentialsSettings = () => import('@/pages/credentials-settings');
+export const sharingSettings = () => import('@/pages/sharing-settings');
 export const codeSettings = () => import('@/pages/code-settings');
 export const sandboxSettings = () => import('@/pages/sandbox-settings');
 export const externalAccessSettings = () => import('@/pages/external-access-settings');
