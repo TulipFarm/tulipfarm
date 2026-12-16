@@ -64,7 +64,7 @@
     "@tulipfarm/recommendations": "workspace:*",
     "@tulipfarm/secrets": "workspace:*",
     "@tulipfarm/slack": "workspace:*",
-    "@tulipfarm/sprout": "0.20.2",
+    "@tulipfarm/sprout": "0.20.3",
     "@tulipfarm/tables": "workspace:*",
     "@tulipfarm/workflows": "workspace:*",
     "@tulipfarm/workspace-mcp": "workspace:*",
