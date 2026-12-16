@@ -87,7 +87,6 @@ export function BudProvider({ children, headerActions }: { children: ReactNode; 
     cleanPath === `/${workspace.slug}/settings/code` ||
     cleanPath === `/${workspace.slug}/members` ||
     cleanPath === `/${workspace.slug}/teams` ||
-    cleanPath === `/${workspace.slug}/grants` ||
     pathname === `/${workspace.slug}/calendar` ||
     cleanPath === `/${workspace.slug}` ||
     pathname.startsWith(`/${workspace.slug}/chat/`);

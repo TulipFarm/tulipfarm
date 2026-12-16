@@ -31,7 +31,6 @@ import { InviteMembers, type InvitePreset } from './access-invite';
 import { PersonDetail, PersonTitle } from './access-person';
 import { MemberDetail } from './access-member';
 import { TeamDetail, TeamsList } from './access-teams';
-import { TableAccess } from './access-tables';
 
 export type GovernanceChange = (
   path: string,
@@ -52,7 +51,7 @@ export type GovernanceChange = (
   | 'team-owns-integrations'
 >;
 
-type Section = 'members' | 'teams' | 'settings' | 'grants' | 'invite' | 'edit-invite' | 'member' | 'person' | 'team';
+type Section = 'members' | 'teams' | 'settings' | 'invite' | 'edit-invite' | 'member' | 'person' | 'team';
 type LoadState =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
@@ -381,58 +380,44 @@ function AccessContent({
       }
     : null;
   const members = { label: 'Members & teams', link: <Link to="/$workspaceSlug/members" params={{ workspaceSlug }} /> };
-  const header =
-    section === 'grants' ? (
-      <PageHeader
-        titleId="governance-heading"
-        focusable
-        title="Permissions"
-        description={
-          state.kind === 'admin'
-            ? 'Control workspace-wide creation capabilities and audit who can access each resource.'
-            : state.kind === 'member'
-              ? 'Workspace capabilities and resources your teams give you access to.'
-              : 'Workspace capabilities and resource-level access.'
-        }
-      />
-    ) : listing ? (
-      <PageHeader
-        titleId="governance-heading"
-        focusable
-        title="Members & teams"
-        description="People in this workspace, the teams they belong to, and what they can access."
-      />
-    ) : section === 'invite' ? (
-      <PageHeader titleId="governance-heading" focusable parent={members} title="Invite members" />
-    ) : section === 'edit-invite' ? (
-      <PageHeader titleId="governance-heading" focusable parent={members} title="Edit invite" />
-    ) : section === 'member' ? (
-      <PageHeader
-        titleId="governance-heading"
-        focusable
-        parent={members}
-        title={
-          (ready &&
-            (state.data.directory.find(member => member.id === membershipId)?.name ||
-              state.data.directory.find(member => member.id === membershipId)?.email)) ||
-          'Member'
-        }
-      />
-    ) : section === 'person' ? (
-      <PageHeader
-        titleId="governance-heading"
-        focusable
-        parent={members}
-        title={ready && memberId ? <PersonTitle workspaceId={workspaceId} memberId={memberId} /> : 'Person'}
-      />
-    ) : (
-      <PageHeader
-        titleId="governance-heading"
-        focusable
-        parent={{ label: 'Teams', link: <Link to="/$workspaceSlug/teams" params={{ workspaceSlug }} /> }}
-        title={(ready && state.data.teams.find(team => team.id === teamId)?.name) || 'Team'}
-      />
-    );
+  const header = listing ? (
+    <PageHeader
+      titleId="governance-heading"
+      focusable
+      title="Members & teams"
+      description="People in this workspace, the teams they belong to, and what they can access."
+    />
+  ) : section === 'invite' ? (
+    <PageHeader titleId="governance-heading" focusable parent={members} title="Invite members" />
+  ) : section === 'edit-invite' ? (
+    <PageHeader titleId="governance-heading" focusable parent={members} title="Edit invite" />
+  ) : section === 'member' ? (
+    <PageHeader
+      titleId="governance-heading"
+      focusable
+      parent={members}
+      title={
+        (ready &&
+          (state.data.directory.find(member => member.id === membershipId)?.name ||
+            state.data.directory.find(member => member.id === membershipId)?.email)) ||
+        'Member'
+      }
+    />
+  ) : section === 'person' ? (
+    <PageHeader
+      titleId="governance-heading"
+      focusable
+      parent={members}
+      title={ready && memberId ? <PersonTitle workspaceId={workspaceId} memberId={memberId} /> : 'Person'}
+    />
+  ) : (
+    <PageHeader
+      titleId="governance-heading"
+      focusable
+      parent={{ label: 'Teams', link: <Link to="/$workspaceSlug/teams" params={{ workspaceSlug }} /> }}
+      title={(ready && state.data.teams.find(team => team.id === teamId)?.name) || 'Team'}
+    />
+  );
   return (
     <PageContent>
       {header}
@@ -511,7 +496,6 @@ function AccessContent({
           {section === 'member' && membershipId && <MemberDetail page={page} membershipId={membershipId} />}
           {section === 'person' && memberId && <PersonDetail page={page} memberId={memberId} />}
           {section === 'team' && teamId && <TeamDetail page={page} teamId={teamId} />}
-          {section === 'grants' && <TableAccess page={page} />}
         </>
       )}
     </PageContent>
@@ -526,4 +510,3 @@ export const MemberDetailPage = () => <AccessShell section="member" />;
 export const PersonDetailPage = () => <AccessShell section="person" />;
 export const TeamsPage = () => <AccessShell section="teams" />;
 export const TeamDetailPage = () => <AccessShell section="team" />;
-export const GrantsPage = () => <AccessShell section="grants" />;

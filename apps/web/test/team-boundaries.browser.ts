@@ -213,32 +213,12 @@ try {
   await page.getByText('ben@example.com', { exact: true }).waitFor();
   await page.setViewportSize({ width: 1280, height: 900 });
 
-  admin = true;
-  grants.push({ teamId: hiddenTeam, target: { kind: 'table', id: tableId, permission: 'table.row.read' } });
   await page.goto(`${origin}/team-proof/grants`);
-  await page.getByRole('tab', { name: 'Resource access', exact: true }).click();
-  const invoices = `Invoices · Team ${hiddenTeam.slice(0, 8)} · aaaaaaaa`,
-    namesake = 'invoices · Admin · bbbbbbbb';
-  await page.getByRole('heading', { name: invoices, exact: true }).waitFor();
-  await page.getByRole('heading', { name: namesake, exact: true }).waitFor();
-  assert.equal(
-    await page.getByLabel(`Owning team for ${invoices}`, { exact: true }).innerText(),
-    'A team you can’t see',
-  );
-  assert.equal(await page.getByLabel(`Owning team for ${namesake}`, { exact: true }).innerText(), 'Admin');
-  await page
-    .getByRole('table', { name: `Who can use ${invoices}` })
-    .getByText('A team you can’t see')
-    .waitFor();
-  await page
-    .getByRole('article', { name: namesake, exact: true })
-    .getByText('Only admins can use this table.', { exact: true })
-    .waitFor();
-  assert.equal(await page.getByText('Private operations', { exact: true }).count(), 0);
-  assert.equal(await page.getByText('Renamed operations', { exact: true }).count(), 0);
+  await page.waitForURL(/\/team-proof\/members$/);
+  await page.getByText('ben@example.com', { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   process.stdout.write(
-    'Verified ordinary creator and manager controls, handoff, read-only team membership, directory, opaque and workspace-admin table owners, duplicate table names, loading/error recovery and mobile layout.\n',
+    'Verified ordinary creator and manager controls, handoff, read-only team membership, directory, legacy /grants redirect, loading/error recovery and mobile layout.\n',
   );
 } finally {
   await browser?.close();

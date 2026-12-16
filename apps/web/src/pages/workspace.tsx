@@ -36,7 +36,6 @@ import {
   PlugIcon,
   SearchIcon,
   SettingsIcon,
-  ShieldUserIcon,
   SidebarLeftIcon,
   SlidersIcon,
   SparklesIcon,
@@ -140,7 +139,6 @@ export type WorkspacePath =
   | '/$workspaceSlug/settings/usage'
   | '/$workspaceSlug/settings/api'
   | '/$workspaceSlug/teams'
-  | '/$workspaceSlug/grants'
   | '/$workspaceSlug/members'
   | '/$workspaceSlug/tables'
   | '/$workspaceSlug/integrations'
@@ -415,18 +413,10 @@ const soul: Page = {
   detail: 'Versioned workspace configuration and agent definitions',
   keywords: ['git', 'commits', 'history', 'repo'],
 };
-const tableAccess: Page = {
-  label: 'Permissions',
-  to: '/$workspaceSlug/grants',
-  icon: ShieldUserIcon,
-  detail: 'Control workspace capabilities and resource-level access',
-  keywords: ['grants', 'permissions', 'capabilities', 'access control', 'security'],
-};
-const administrationPages: Page[] = [members, teams, tableAccess];
+const administrationPages: Page[] = [members, teams];
 const settingsPages: Page[] = [
   { label: 'General', to: settings.to, icon: SettingsIcon },
   membersAndTeams,
-  tableAccess,
   models,
   sandboxSettingsPage,
   usage,

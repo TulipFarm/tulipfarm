@@ -12,7 +12,6 @@ import {
   MonitorIcon,
   MoonIcon,
   SettingsIcon,
-  ShieldUserIcon,
   SidebarLeftIcon,
   SlidersIcon,
   SparklesIcon,
@@ -167,7 +166,6 @@ function PersonalProfileMenu() {
 const workspaceNavItems = [
   { label: 'General', to: '/$workspaceSlug/settings', icon: SettingsIcon },
   { label: 'Members & teams', to: '/$workspaceSlug/members', icon: UsersIcon },
-  { label: 'Permissions', to: '/$workspaceSlug/grants', icon: ShieldUserIcon },
   { label: 'Models', to: '/$workspaceSlug/settings/models', icon: CpuIcon },
   { label: 'Sandbox', to: '/$workspaceSlug/settings/sandbox', icon: BoxIcon },
   { label: 'Usage', to: '/$workspaceSlug/settings/usage', icon: ChartBarIcon },

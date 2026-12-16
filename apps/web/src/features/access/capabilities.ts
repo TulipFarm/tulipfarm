@@ -1,8 +1,4 @@
-import type {
-  CapabilitySubject,
-  ResourceAccessKind,
-  WorkspaceCapability,
-} from '@tulipfarm/workspaces/governance-contracts';
+import type { WorkspaceCapability } from '@tulipfarm/workspaces/governance-contracts';
 
 export type CapabilityMeta = {
   id: WorkspaceCapability;
@@ -61,28 +57,3 @@ export const workspaceCapabilityList: readonly CapabilityMeta[] = [
     group: 'manage',
   },
 ];
-
-export const resourceKindLabels: Record<ResourceAccessKind, string> = {
-  table: 'Table',
-  file: 'File',
-  agent: 'Agent',
-  workflow: 'Workflow',
-  secret: 'Secret',
-};
-
-export function formatCapabilitySubjects(
-  subjects: readonly CapabilitySubject[],
-  teamNames: ReadonlyMap<string, string>,
-  memberNames: ReadonlyMap<string, string>,
-): string {
-  if (subjects.some(subject => subject.kind === 'everyone')) return 'Everyone';
-  const labels = subjects.map(subject => {
-    if (subject.kind === 'admins') return 'Admins';
-    if (subject.kind === 'team') return teamNames.get(subject.id) ?? 'Team';
-    if (subject.kind === 'member') return memberNames.get(subject.id) ?? 'Member';
-    return 'Everyone';
-  });
-  if (!labels.length) return 'Admins';
-  if (labels.length === 1 && labels[0] === 'Admins') return 'Admins only';
-  return labels.join(', ');
-}

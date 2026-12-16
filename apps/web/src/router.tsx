@@ -99,7 +99,6 @@ const AtlassianCallbackPage = lazyRouteComponent(routePage('atlassianCallback'),
 const WorkspaceHomePage = lazyRouteComponent(routePage('workspaceHome'), 'WorkspaceHomePage');
 const WorkspaceChatsPage = lazyRouteComponent(routePage('workspaceChats'), 'WorkspaceChatsPage');
 const TeamsPage = lazyRouteComponent(routePage('governance'), 'TeamsPage');
-const GrantsPage = lazyRouteComponent(routePage('governance'), 'GrantsPage');
 const InviteMembersPage = lazyRouteComponent(routePage('governance'), 'InviteMembersPage');
 const EditInvitePage = lazyRouteComponent(routePage('governance'), 'EditInvitePage');
 const MembersSettingsPage = lazyRouteComponent(routePage('governance'), 'MembersSettingsPage');
@@ -1168,7 +1167,9 @@ const workspaceTeamRoute = createRoute({
 const workspaceGrantsRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'grants',
-  component: GrantsPage,
+  beforeLoad: ({ params }) => {
+    throw redirect({ to: '/$workspaceSlug/members', params, replace: true });
+  },
 });
 export const knowledgeRoute = createRoute({
   getParentRoute: () => workspaceRoute,

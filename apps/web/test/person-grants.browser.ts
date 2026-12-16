@@ -176,14 +176,7 @@ async function waitFor(condition, timeout = 10_000) {
 }
 
 test('a table owned by the admin team is labelled Admin', async t => {
-  const { page } = await openAccess(t, { path: '/acme/grants' });
-  await page.getByRole('tab', { name: 'Resource access', exact: true }).click();
-  await page.getByRole('heading', { name: adminLabel, exact: true }).waitFor();
-  await page.getByRole('heading', { name: opsLabel, exact: true }).waitFor();
-  assert.equal(await page.getByLabel(`Owning team for ${adminLabel}`).innerText(), 'Admin');
-  assert.equal(await page.getByText(`Team ${adminTeamId.slice(0, 8)}`).count(), 0);
-
-  await page.goto(`${app.origin}/acme/members/${memberId}`);
+  const { page } = await openAccess(t);
   await page.getByRole('button', { name: 'Create a policy', exact: true }).first().click();
   await page.getByRole('dialog').getByLabel('Applies to').click();
   await page.getByRole('option', { name: adminLabel, exact: true }).waitFor();

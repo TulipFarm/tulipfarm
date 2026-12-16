@@ -177,7 +177,7 @@ test('a denied step names the table permission it needs and where to ask for it'
   ]);
   assert.match(
     String(propose?.detail),
-    /needs a table permission you don’t have, such as Create tables .* Table access/,
+    /needs a table permission you don’t have, such as Create tables .* Members & teams/,
   );
   assert.match(String(update?.detail), /needs Update rows on the table/);
   assert.doesNotMatch(String(propose?.detail), /review your permissions/);

@@ -63,7 +63,7 @@ export function failedDetail(tool: string) {
 
 export type Viewer = { admin?: boolean };
 
-const tableAccessStep = 'Ask a workspace admin to grant it to you or your team in Table access, then ask again.';
+const tableAccessStep = 'Ask a workspace admin to grant it to you or your team in Members & teams, then ask again.';
 const rowPermissions: [RegExp, string][] = [
   [/^rows\.create/, 'Create rows'],
   [/^rows\.update/, 'Update rows'],
