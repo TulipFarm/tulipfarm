@@ -159,7 +159,7 @@ const taskReadAdmitted = (
   call.tool === 'secrets.list' ||
   (isMcpCall(call)
     ? Boolean(definition.mcp?.length)
-    : withBrowserGrant(withKnowledgeRetrieveGrant(definition.tools)).includes(call.tool) ||
+    : new Set<string>(withBrowserGrant(withKnowledgeRetrieveGrant(definition.tools))).has(call.tool) ||
       (call.tool === 'skills.read' && (definition.skills?.length ?? 0) > 0));
 const indexedCallsSchema = z.array(
   z.object({

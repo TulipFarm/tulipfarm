@@ -835,6 +835,17 @@ export function createChatTools(
               'Slack actions are turned off on this TulipFarm deployment, whatever this workspace has connected. Tell the person that their TulipFarm operator must enable Slack actions; do not ask a workspace admin to set up or reconnect Slack.',
           };
         return slack(runtime).resolve(workspaceId, actor, call);
+      case 'slack.member.notify':
+        if (!slack)
+          return {
+            error: 'slack-disabled',
+            instruction:
+              'Slack actions are turned off on this TulipFarm deployment, whatever this workspace has connected. Tell the person that their TulipFarm operator must enable Slack actions; do not ask a workspace admin to set up or reconnect Slack.',
+          };
+        return slack(runtime).notifyMember(
+          { workspaceId, actor, callId: context.callId, origin: context.origin },
+          call,
+        );
       case 'slack.message.send':
       case 'slack.thread.reply':
       case 'slack.reaction.add':

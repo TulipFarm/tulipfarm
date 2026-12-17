@@ -285,6 +285,52 @@ test('discovery ranks an exact tool name ahead of description-only matches', () 
   assert.equal(catalog.search('rows.create')[0], 'rows_create');
 });
 
+test('slack_member_notify is admitted only when Slack is enabled, validates arguments, and is discoverable', t => {
+  const previous = process.env.SLACK_OUTBOUND_ENABLED;
+  t.after(() => {
+    if (previous === undefined) delete process.env.SLACK_OUTBOUND_ENABLED;
+    else process.env.SLACK_OUTBOUND_ENABLED = previous;
+  });
+
+  delete process.env.SLACK_OUTBOUND_ENABLED;
+  const disabled = nativeChatTools(undefined, false, new Set());
+  assert.equal(disabled.search('slack.member.notify').includes('slack_member_notify'), false);
+  assert.equal(
+    disabled.resolve({
+      id: 'call',
+      name: 'slack_member_notify',
+      input: { membershipId: '11111111-1111-4111-8111-111111111111', text: 'Are you free at 5?' },
+      providerId: true,
+    }).ok,
+    false,
+  );
+
+  process.env.SLACK_OUTBOUND_ENABLED = 'true';
+  const enabled = nativeChatTools(undefined, false, new Set());
+  assert.ok(enabled.discovery?.includes('slack_member_notify'));
+  assert.equal(enabled.search('slack.member.notify')[0], 'slack_member_notify');
+  const keywordSearch = nativeChatTools(undefined, false, new Set());
+  assert.ok(keywordSearch.search('direct slack message workspace member bot').includes('slack_member_notify'));
+
+  const resolve = input =>
+    enabled.resolve({
+      id: 'call',
+      name: 'slack_member_notify',
+      input: { activity: 'Notifying a member', ...input },
+      providerId: true,
+    });
+  assert.equal(resolve({ membershipId: '11111111-1111-4111-8111-111111111111', text: 'Are you free at 5?' }).ok, true);
+  assert.equal(resolve({ membershipId: '11111111-1111-4111-8111-111111111111', text: 'a'.repeat(2000) }).ok, true);
+  for (const invalid of [
+    { membershipId: 'not-a-uuid', text: 'Hi' },
+    { membershipId: '11111111-1111-4111-8111-111111111111', text: '' },
+    { membershipId: '11111111-1111-4111-8111-111111111111', text: '   ' },
+    { membershipId: '11111111-1111-4111-8111-111111111111', text: 'a'.repeat(2001) },
+    { membershipId: '11111111-1111-4111-8111-111111111111', text: 'Hi', extra: true },
+  ])
+    assert.equal(resolve(invalid).ok, false);
+});
+
 test('deferred discovery names are visible outside the search description without loading their schemas', () => {
   const loaded = new Set();
   const catalog = nativeChatTools(undefined, false, loaded);

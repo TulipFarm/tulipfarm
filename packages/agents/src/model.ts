@@ -274,22 +274,22 @@ export function parseModelDecision(value: unknown, input: Parameters<AgentModel>
         : input.runtime
           ? new Set<string>(agentRuntimeToolNames[input.runtime])
           : null;
-      const grantedTools = withBrowserGrant(withKnowledgeRetrieveGrant(input.definition.tools));
+      const grantedTools = new Set<string>(withBrowserGrant(withKnowledgeRetrieveGrant(input.definition.tools)));
       if (call.tool === 'api.request' || call.tool === 'files.read') {
         if (input.task && (call.tool === 'api.request' || input.taskFiles)) continue;
-        if (!grantedTools.includes(call.tool)) throw new Error('tool-not-admitted');
+        if (!grantedTools.has(call.tool)) throw new Error('tool-not-admitted');
         continue;
       }
       if (call.tool === 'secrets.request' || call.tool === 'secrets.list') {
         if (input.task && input.taskSecrets) continue;
-        if (!grantedTools.includes(call.tool)) throw new Error('tool-not-admitted');
+        if (!grantedTools.has(call.tool)) throw new Error('tool-not-admitted');
         continue;
       }
       const automaticSkillRead = call.tool === 'skills.read' && (input.definition.skills?.length ?? 0) > 0;
       if (automaticSkillRead && call.revision === undefined)
         call.revision = input.definition.skills?.find(selection => selection.id === call.skillId)?.revision;
       if (
-        (!grantedTools.includes(call.tool) && !automaticSkillRead) ||
+        (!grantedTools.has(call.tool) && !automaticSkillRead) ||
         (call.tool.startsWith('browser.') && !input.browser) ||
         (runtimeTools && !withBrowserGrant([...runtimeTools]).includes(call.tool))
       )

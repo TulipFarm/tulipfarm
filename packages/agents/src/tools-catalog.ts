@@ -83,6 +83,12 @@ const tableProposalInput = z
     'JSON-encoded {plans:[...], label, revises?}: label names this version in 2–5 words; revises is the pending proposal it replaces. Read skills.read(table-authoring) for proposalInputSchema and constraints.',
   );
 const memoryPath = z.string().min(1).max(200);
+export const slackMemberNotifySchema = z.strictObject({
+  tool: z.literal('slack.member.notify'),
+  membershipId: z.uuid(),
+  text: z.string().trim().min(1).max(2000),
+});
+
 export const frameworkCallSchema = z.discriminatedUnion('tool', [
   z.strictObject({ tool: z.literal('packages.inspect'), url: z.url().max(2048) }),
   presentChoiceSchema,
@@ -94,6 +100,7 @@ export const frameworkCallSchema = z.discriminatedUnion('tool', [
   ...atlassianCallSchema.options,
   slackResolveSchema,
   slackThreadReactionSchema,
+  slackMemberNotifySchema,
   z.strictObject({ tool: z.literal('github.personal.execute'), batchId: z.uuid() }),
   z.strictObject({
     tool: z.literal('execution.run'),
@@ -718,6 +725,8 @@ const descriptions: Record<ToolName, string> = {
     'Add one reaction to a resolved Slack message, not a reply or new message. It checks access and audience, reacts without approval, and returns the action state. The call changes Slack; do not repeat it after an uncertain result because the reaction may already exist.',
   'slack.thread.react':
     'Add or remove (remove: true) one emoji reaction as the TulipFarm app on a message in the Slack thread this reply was started from; pass the message ts and the emoji name without colons. Needs no slack.resolve and works only in a reply started from Slack. Adding an existing reaction or removing a missing one succeeds without change.',
+  'slack.member.notify':
+    "Send one direct Slack message as the TulipFarm bot to a workspace member's TulipFarm App DM (not as the requester's personal Slack account). Resolve the recipient's membershipId with members.find first rather than guessing an ID. Automatically attributes the requester, checks workspace membership, active linked Slack identity, and notification mute preferences, and delivers immediately without approval. This changes Slack, so do not resend on an uncertain outcome.",
   ...atlassianDescriptions,
   'github.personal.account':
     'Show the private-chat GitHub account picker only after github.personal.read reports selection-required/conflict or when the human asks to switch. Returns the currently selected login or picker state, not account data; it cannot select an account. Otherwise read first and narrow an oversized query.',

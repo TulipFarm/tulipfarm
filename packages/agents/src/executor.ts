@@ -719,11 +719,13 @@ export function createAgentExecutor(options: Options) {
                   } else if (isMcpCall(row.call)) {
                     if (!definition.mcp?.length || delegationTools !== null) throw new AccessDenied();
                   } else if (
-                    !withBrowserGrant(
-                      withKnowledgeRetrieveGrant(
-                        definition.tools.filter(tool => delegationTools === null || delegationTools.includes(tool)),
+                    !new Set<string>(
+                      withBrowserGrant(
+                        withKnowledgeRetrieveGrant(
+                          definition.tools.filter(tool => delegationTools === null || delegationTools.includes(tool)),
+                        ),
                       ),
-                    ).includes(row.call.tool) &&
+                    ).has(row.call.tool) &&
                     !automaticSkillRead
                   )
                     throw new AccessDenied();

@@ -477,6 +477,7 @@ export async function resultSources(
     case 'google.status':
     case 'google.execute':
     case 'slack.resolve':
+    case 'slack.member.notify':
     case 'slack.message.send':
     case 'slack.thread.reply':
     case 'slack.reaction.add':

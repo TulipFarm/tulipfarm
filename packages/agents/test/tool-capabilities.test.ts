@@ -182,4 +182,14 @@ test('invokeAgentChatTool adapts chat-only UX tools for non-chat runtimes', asyn
     },
   });
   assert.equal(conversationRead.error, 'context-unavailable');
+
+  const memberNotify = await invokeAgentChatTool({
+    ...base,
+    call: {
+      tool: 'slack.member.notify',
+      membershipId: '55555555-5555-4555-8555-555555555555',
+      text: 'Checking in',
+    },
+  });
+  assert.equal(memberNotify.error, 'context-unavailable');
 });

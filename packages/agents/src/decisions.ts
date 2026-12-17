@@ -215,6 +215,18 @@ const toolGroups: Record<string, { purpose: string; tools: readonly string[] }> 
       'integrations_mcp_connect',
     ],
   },
+  slack: {
+    purpose:
+      'Send a direct Slack message to a workspace member as the TulipFarm bot, message or reply in a Slack channel, react to a Slack message, or resolve a Slack user or channel',
+    tools: [
+      'slack_member_notify',
+      'slack_resolve',
+      'slack_message_send',
+      'slack_thread_reply',
+      'slack_reaction_add',
+      'slack_thread_react',
+    ],
+  },
   'plans-run': {
     purpose: 'Read, update, start, claim or report on tasks in an existing saved plan in this chat',
     tools: ['plans_read', 'plans_update', 'plans_claim', 'plans_report', 'plans_start'],
@@ -813,6 +825,7 @@ const GATED_SIDE_EFFECT_TOOLS: ReadonlySet<string> = new Set([
   'slack.thread.reply',
   'slack.reaction.add',
   'slack.thread.react',
+  'slack.member.notify',
 ]);
 
 const EXTERNAL_READ_TOOLS: ReadonlySet<string> = new Set([

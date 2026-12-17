@@ -149,6 +149,7 @@ test('chat is offered Slack tools only when this deployment enables Slack action
   const slackTools = names => names.filter(name => name.startsWith('slack.'));
   assert.deepEqual(slackTools(discoverToolNames({ kind: 'chat', slack: false })), []);
   assert.deepEqual(slackTools(discoverToolNames({ kind: 'chat', slack: true })).sort(), [
+    'slack.member.notify',
     'slack.message.send',
     'slack.reaction.add',
     'slack.resolve',

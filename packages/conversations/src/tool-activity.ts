@@ -142,6 +142,7 @@ export const toolActivityLabels = {
   'slack.thread.reply': 'Replying to a Slack thread',
   'slack.reaction.add': 'Adding a Slack reaction',
   'slack.thread.react': 'Reacting in the Slack thread',
+  'slack.member.notify': 'Sending a Slack DM',
   'followups.schedule': 'Scheduling a follow-up',
   'followups.list': 'Listing follow-ups',
   'followups.cancel': 'Cancelling a follow-up',

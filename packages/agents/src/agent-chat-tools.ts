@@ -11,6 +11,7 @@ export type AgentChatToolsOptions = NonNullable<Parameters<typeof createChatTool
 
 const chatOriginRequiredTools = new Set<string>([
   'conversation.messages.read',
+  'slack.member.notify',
   'slack.thread.react',
   'tables.import.attachments',
   'tables.import.file',
