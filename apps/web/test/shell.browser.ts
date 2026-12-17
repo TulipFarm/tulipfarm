@@ -125,7 +125,7 @@ try {
       if (mobile) await toggle.click();
     };
     for (const [path, title, active] of [
-      ['/acme/files', 'Files / Browse', 'Files'],
+      ['/acme/files', 'Files / Browse', null],
       ['/acme/agents/new', 'Agents / New agent', 'New agent'],
       [`/acme/agents/${chatId}`, 'Agents / Agent details', null],
       ['/acme/tables/new', 'Tables / New table', null],
@@ -283,10 +283,11 @@ try {
     if (mobile) {
       await openNavigation();
       await page.getByRole('dialog', { name: 'Acme', exact: true }).waitFor();
-      await nav.getByRole('link', { name: 'Files', exact: true }).waitFor();
+      await nav.getByRole('button', { name: 'More pages', exact: true }).waitFor();
       if (process.env.SHELL_SCREENSHOT_DIR)
         await page.screenshot({ path: `${process.env.SHELL_SCREENSHOT_DIR}/shell-mobile-drawer.png` });
-      await nav.getByRole('link', { name: 'Files', exact: true }).click();
+      await nav.getByRole('button', { name: 'More pages', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Files', exact: true }).click();
       await page.waitForURL('**/acme/files');
       await nav.waitFor({ state: 'hidden' });
     } else {

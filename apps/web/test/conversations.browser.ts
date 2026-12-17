@@ -258,7 +258,7 @@ try {
   await page.emulateMedia({ colorScheme: 'light' });
   if (process.env.CONVERSATION_SCREENSHOT_DIR)
     await page.screenshot({ path: `${process.env.CONVERSATION_SCREENSHOT_DIR}/new-chat-desktop.png`, fullPage: true });
-  await page.getByRole('link', { name: 'Chats', exact: true }).click();
+  await openChatList(page);
   assert.equal(page.url(), `${origin}/acme/chat`);
   await page.getByRole('heading', { name: 'Could not load chats' }).waitFor();
   assert.equal(await page.getByRole('heading', { name: 'No chats yet' }).count(), 0);
@@ -298,7 +298,7 @@ try {
     .waitFor();
   assert.equal(await page.getByRole('button', { name: 'Send message', exact: true }).isDisabled(), true);
   await page.getByLabel('Message', { exact: true }).fill('Hello 🌱');
-  await page.getByRole('link', { name: 'Chats', exact: true }).click();
+  await openChatList(page);
   await page.getByRole('button', { name: 'Keep editing', exact: true }).click();
   assert.equal(await page.getByLabel('Message', { exact: true }).innerText(), 'Hello 🌱');
   dropWrite = true;
@@ -863,8 +863,7 @@ try {
   assert.equal(downloaded, false);
   await page.keyboard.press('Escape');
   await page.getByRole('dialog').waitFor({ state: 'detached' });
-  await page.getByRole('button', { name: 'New', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'New chat', exact: true }).click();
+  await page.getByRole('link', { name: 'New chat', exact: true }).click();
   await page.getByRole('region', { name: 'Conversation', exact: true }).getByRole('heading', { level: 2 }).waitFor();
   assert.equal(await page.getByLabel('Message', { exact: true }).textContent(), '');
   assert.equal(chats.length, beforeAttachment + 1);

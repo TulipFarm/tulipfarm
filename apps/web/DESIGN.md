@@ -692,8 +692,11 @@ points or imply that the main chat is public. Keep Bud's draft when its popup
 closes or moves to the full chat. Label Files and Skills on desktop; retain
 accessible names when those controls collapse to icons on phones.
 
-Group sidebar destinations into **Daily work**, **Agents & workflows**, and
-**Data & integrations**, with New chat and Chats above them. Keep authorization
+Keep the sidebar header compose control as a direct **New chat** link, with top
+navigation showing **Search**, **Tasks** (plus its quick-add **New task**
+action), and a **More** menu grouping **Data** (Files, Data tables, Knowledge,
+Integrations) and **Automate** (Agents, Workflows, Apps) with **Chats** below,
+followed by the workspace Agents panel. Keep authorization
 notices on neutral surfaces with warning-colored status text. Explain the impact
 and keep the repair action beside it on desktop, wrapping on phones.
 

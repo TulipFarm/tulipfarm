@@ -8,12 +8,14 @@ import {
   useSyncExternalStore,
   type ComponentProps,
   type CSSProperties,
+  type ReactNode,
 } from 'react';
 import {
   AddIcon,
   AgentIcon,
   AppsIcon,
   BellIcon,
+  BookIcon,
   BoxIcon,
   ChartBarIcon,
   ChatIcon,
@@ -33,6 +35,7 @@ import {
   LogoutIcon,
   MonitorIcon,
   MoonIcon,
+  MoreIcon,
   PlugIcon,
   SearchIcon,
   SettingsIcon,
@@ -84,6 +87,7 @@ import {
   SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
+  SidebarMenuAction,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarProvider,
@@ -347,6 +351,13 @@ const files: Page = {
   detail: 'Shared documents, folders, and knowledge files',
   keywords: ['documents', 'uploads', 'library', 'folders', 'drive'],
 };
+const knowledge: Page = {
+  label: 'Knowledge',
+  to: '/$workspaceSlug/knowledge',
+  icon: BookIcon,
+  detail: 'Connected sources and workspace knowledge base',
+  keywords: ['docs', 'wiki', 'sources', 'library', 'rag'],
+};
 const integrations: Page = {
   label: 'Integrations',
   to: '/$workspaceSlug/integrations',
@@ -361,7 +372,21 @@ const help: Page = {
   detail: 'Guides, documentation, and support options',
   keywords: ['docs', 'support', 'contact', 'faq'],
 };
-const workspacePages: Page[] = [agents, workflows, apps, tables, files, integrations];
+const workspacePages: Page[] = [agents, workflows, apps, tables, files, knowledge, integrations];
+const moreGroups: { label?: string; items: { page: Page; label?: string }[] }[] = [
+  {
+    label: 'Data',
+    items: [{ page: files }, { page: tables, label: 'Data tables' }, { page: knowledge }, { page: integrations }],
+  },
+  {
+    label: 'Automate',
+    items: [{ page: agents }, { page: workflows }, { page: apps }],
+  },
+  {
+    items: [{ page: chats }],
+  },
+];
+const morePages = moreGroups.flatMap(group => group.items);
 const preloadPageCode = (page: Page, slug: string) => preloadRouteCode(page.to.replace('$workspaceSlug', slug));
 function usePreloadSidebarCode(slug: string) {
   useEffect(() => {
@@ -463,7 +488,6 @@ const unlistedPages: Page[] = [
   agentTasks,
   { label: 'Skills', to: '/$workspaceSlug/skills' },
   { label: 'Packages', to: '/$workspaceSlug/packages' },
-  { label: 'Knowledge', to: '/$workspaceSlug/knowledge' },
 ];
 const pages = [
   newChat,
@@ -571,7 +595,23 @@ function NavItem({ page }: { page: Page }) {
   return <StandardNavItem page={page} />;
 }
 
-function StandardNavItem({ page }: { page: Page }) {
+function pageLink(page: Page, slug: string) {
+  const preload = () => void preloadPageCode(page, slug);
+  if (page.to === '/p/settings' || page.to === '/p/settings/appearance')
+    return <Link to={page.to} preload={false} onPointerEnter={preload} onFocus={preload} />;
+  return (
+    <Link
+      to={page.to}
+      params={{ workspaceSlug: slug }}
+      activeOptions={{ exact: page === newChat }}
+      preload={false}
+      onPointerEnter={preload}
+      onFocus={preload}
+    />
+  );
+}
+
+function StandardNavItem({ page, action }: { page: Page; action?: ReactNode }) {
   const { workspace } = workspaceRoute.useRouteContext();
   const { setOpenMobile } = useSidebar();
   const current = useCurrentPage().to;
@@ -585,29 +625,93 @@ function StandardNavItem({ page }: { page: Page }) {
         isActive={active}
         aria-current={active ? 'page' : undefined}
         nativeButton={false}
-        render={
-          page.to === '/p/settings' || page.to === '/p/settings/appearance' ? (
-            <Link
-              to={page.to}
-              preload={false}
-              onPointerEnter={() => void preloadPageCode(page, workspace.slug)}
-              onFocus={() => void preloadPageCode(page, workspace.slug)}
-            />
-          ) : (
-            <Link
-              to={page.to}
-              params={{ workspaceSlug: workspace.slug }}
-              activeOptions={{ exact: page === newChat }}
-              preload={false}
-              onPointerEnter={() => void preloadPageCode(page, workspace.slug)}
-              onFocus={() => void preloadPageCode(page, workspace.slug)}
-            />
-          )
-        }
+        render={pageLink(page, workspace.slug)}
         onClick={() => setOpenMobile(false)}
       >
         {page.label}
       </SidebarMenuButton>
+      {action}
+    </SidebarMenuItem>
+  );
+}
+
+function TasksNavItem() {
+  const { workspace, sessionId, membershipId } = workspaceRoute.useRouteContext();
+  const { setOpenMobile } = useSidebar();
+  const [composingTask, setComposingTask] = useState(false);
+  const closeTask = useCallback(() => setComposingTask(false), []);
+  return (
+    <>
+      <StandardNavItem
+        page={tasks}
+        action={
+          membershipId && (
+            <SidebarMenuAction
+              aria-label="New task"
+              title="New task"
+              onClick={() => {
+                setOpenMobile(false);
+                setComposingTask(true);
+              }}
+            >
+              <AddIcon size="sm" aria-hidden="true" />
+            </SidebarMenuAction>
+          )
+        }
+      />
+      {composingTask && (
+        <Suspense fallback={null}>
+          <QuickTask workspace={{ id: workspace.id, slug: workspace.slug, sessionId }} close={closeTask} />
+        </Suspense>
+      )}
+    </>
+  );
+}
+
+function MoreNavItem() {
+  const { workspace } = workspaceRoute.useRouteContext();
+  const { isMobile, setOpenMobile } = useSidebar();
+  const current = useCurrentPage().to;
+  const active = morePages.some(entry => entry.page.to === current);
+  const close = () => setOpenMobile(false);
+  return (
+    <SidebarMenuItem>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          aria-label="More pages"
+          render={
+            <SidebarMenuButton icon={<MoreIcon size="lg" aria-hidden="true" />} tooltip="More" isActive={active} />
+          }
+        >
+          More
+        </DropdownMenuTrigger>
+        <DropdownMenuContent size="menu" side={isMobile ? 'bottom' : 'right'} align="start">
+          {moreGroups.map((group, index) => (
+            <div key={group.label ?? index}>
+              {index > 0 && <DropdownMenuSeparator />}
+              <DropdownMenuGroup>
+                {group.label && <DropdownMenuLabel>{group.label}</DropdownMenuLabel>}
+                {group.items.map(({ page, label }) => {
+                  const Icon = page.icon;
+                  const itemActive = current === page.to;
+                  return (
+                    <DropdownMenuItem
+                      key={page.to}
+                      render={pageLink(page, workspace.slug)}
+                      aria-current={itemActive ? 'page' : undefined}
+                      onClick={close}
+                    >
+                      {Icon && <Icon size="sm" aria-hidden="true" />}
+                      <span className="min-w-0 flex-1 truncate">{label ?? page.label}</span>
+                      {itemActive && <CheckIcon size="sm" aria-hidden="true" />}
+                    </DropdownMenuItem>
+                  );
+                })}
+              </DropdownMenuGroup>
+            </div>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </SidebarMenuItem>
   );
 }
@@ -697,10 +801,8 @@ function WorkspacePeopleMenuItem({
 }
 
 function WorkspaceHeader() {
-  const { workspace, sessionId, membershipId } = workspaceRoute.useRouteContext();
+  const { workspace } = workspaceRoute.useRouteContext();
   const { setOpenMobile } = useSidebar();
-  const [composingTask, setComposingTask] = useState(false);
-  const closeTask = useCallback(() => setComposingTask(false), []);
   return (
     <div className="flex items-center gap-1">
       <div className="min-w-0 flex-1">
@@ -732,37 +834,18 @@ function WorkspaceHeader() {
         </DropdownMenu>
       </div>
       <div className="flex shrink-0 items-center [[data-sprout-sidebar][data-state=collapsed]_&]:hidden">
-        <DropdownMenu>
-          <DropdownMenuTrigger render={<Button variant="secondary" size="icon-sm" aria-label="New" title="New" />}>
-            <ComposeIcon size="md" aria-hidden="true" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent side="bottom" align="end">
-            <DropdownMenuItem
-              render={<Link to="/$workspaceSlug" params={{ workspaceSlug: workspace.slug }} />}
-              onClick={() => setOpenMobile(false)}
-            >
-              <ChatIcon size="sm" aria-hidden="true" />
-              New chat
-            </DropdownMenuItem>
-            {membershipId && workspace.status === 'ready' && (
-              <DropdownMenuItem
-                onClick={() => {
-                  setOpenMobile(false);
-                  setComposingTask(true);
-                }}
-              >
-                <TasksIcon size="sm" aria-hidden="true" />
-                New task
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <Button
+          variant="secondary"
+          size="icon-sm"
+          nativeButton={false}
+          render={<Link to="/$workspaceSlug" params={{ workspaceSlug: workspace.slug }} />}
+          aria-label="New chat"
+          title="New chat"
+          onClick={() => setOpenMobile(false)}
+        >
+          <ComposeIcon size="md" aria-hidden="true" />
+        </Button>
       </div>
-      {composingTask && (
-        <Suspense fallback={null}>
-          <QuickTask workspace={{ id: workspace.id, slug: workspace.slug, sessionId }} close={closeTask} />
-        </Suspense>
-      )}
     </div>
   );
 }
@@ -1020,9 +1103,8 @@ function WorkspaceNavigation({ onSearch, backHref }: { onSearch: () => void; bac
                 <nav aria-label="Workspace navigation" data-record-links>
                   <SidebarGroup>
                     <SidebarMenu>
-                      <StandardNavItem page={chats} />
-                      {workspace.status === 'ready' && <StandardNavItem page={tasks} />}
-                      <NavItem page={files} />
+                      {workspace.status === 'ready' && <TasksNavItem />}
+                      <MoreNavItem />
                     </SidebarMenu>
                   </SidebarGroup>
                   <WorkspaceSidebarContent
