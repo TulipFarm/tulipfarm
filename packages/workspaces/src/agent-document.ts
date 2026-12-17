@@ -181,6 +181,7 @@ export const agentDefinitionSchema = z.strictObject({
   formatVersion: z.literal(1),
   id: z.uuid().toLowerCase(),
   name: z.string().trim().min(1).max(200),
+  avatarSeed: z.string().trim().min(1).max(120).optional(),
   instructions: z.string().min(1).max(100_000),
   tools: z.array(agentToolNameSchema).max(200).optional(),
   modelFamilyId: z

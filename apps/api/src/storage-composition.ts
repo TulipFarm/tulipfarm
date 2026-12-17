@@ -366,6 +366,7 @@ export function registerStorageComposition(
     runtime,
     modelFamilyEligibility,
     work: services.agents,
+    temporal,
   });
   registerAgentEvals(app, {
     auth: dependencies.auth,

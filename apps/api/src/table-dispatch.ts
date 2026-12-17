@@ -11,6 +11,16 @@ import type { AgentWorkflowOptions } from '@tulipfarm/agents/agent-trigger-workf
 import { createAgentWorkflowCombine } from '@tulipfarm/agents/agent-workflow-combine';
 import { errorAttributes } from '@tulipfarm/observability';
 
+export function prepareAgentSaveOptions(workspaceId: string, commandId: string) {
+  return {
+    workflowId: `agent-save-v1-${workspaceId}-${commandId}`,
+    taskQueue: process.env.TEMPORAL_TASK_QUEUE ?? 'tulipfarm',
+    args: [workspaceId, commandId] as [string, string],
+    workflowIdConflictPolicy: 'USE_EXISTING' as const,
+    workflowIdReusePolicy: 'ALLOW_DUPLICATE' as const,
+  };
+}
+
 export function registerTableDispatch(
   app: FastifyInstance,
   dependencies: {
@@ -82,13 +92,7 @@ export function registerTableDispatch(
         );
         for (const command of commands) {
           await temporal.connection.withDeadline(Date.now() + 10000, () =>
-            temporal.client.workflow.start('prepareAgentSave', {
-              workflowId: `agent-save-v1-${row.workspace_id}-${command.id}`,
-              taskQueue: process.env.TEMPORAL_TASK_QUEUE ?? 'tulipfarm',
-              args: [row.workspace_id, command.id],
-              workflowIdConflictPolicy: 'USE_EXISTING',
-              workflowIdReusePolicy: 'ALLOW_DUPLICATE',
-            }),
+            temporal.client.workflow.start('prepareAgentSave', prepareAgentSaveOptions(row.workspace_id, command.id)),
           );
           await runtime.transaction(row.workspace_id, commonCompatibility, transaction =>
             transaction.client.query(

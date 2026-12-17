@@ -20,8 +20,10 @@ const reasons: Record<string, string> = {
   'schedule-invalid': `The schedule is not valid. ${review}`,
   'linked-workflow-changed': `This agent’s workflow changed after review. ${review}`,
   'linked-workflow-archived': `This agent’s workflow was archived. ${review}`,
-  'setup-operation-unavailable': 'Setup could not finish because of an unexpected problem. Retry setup.',
-  'definition-failed': 'The agent could not be saved. Nothing was changed.',
+  'setup-operation-unavailable':
+    'Setup could not finish because of an unexpected problem (error: setup-operation-unavailable). Retry setup.',
+  'definition-failed':
+    'Could not save the agent definition (error: definition-failed). Review your settings and try again, or share this error code with support if it persists.',
   'definition-conflict': `This agent changed before it could be saved. ${review}`,
 };
 

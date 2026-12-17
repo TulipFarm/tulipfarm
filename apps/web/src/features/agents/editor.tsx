@@ -5,11 +5,12 @@ import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { Textarea } from '@tulipfarm/sprout/textarea';
 import { ChoiceGroup, Field } from '@tulipfarm/sprout/field';
 import { Form, FormFooter, FormSection } from '@tulipfarm/sprout/form';
+import { Spinner } from '@tulipfarm/sprout/spinner';
 import { webAgentDefinitionSchema } from './definition';
 import { agentDraftErrors, agentDraftFooterError } from './draft';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import { useTableWrite } from '@/features/tables/use-table-write';
-import { useAgentCommand, useAgentPolicy } from './queries';
+import { useAgentChanges, useAgentCommand, useAgentPolicy } from './queries';
 import { WriteFeedback, UnsavedChanges } from '@/features/tables/feedback';
 import { AgentRead } from './feedback';
 import { AgentModelPicker } from '@/features/models/agent-model-picker';
@@ -52,7 +53,7 @@ const commandStatus: Record<AgentCommand['status'], string> = {
   accepted: 'Agent saved.',
   preparing: 'Save queued. It continues if you leave this page.',
   conflict: 'Another save finished first. Your input is retained. Refresh the definition before trying again.',
-  failed: 'Save was not accepted. Check your current permissions.',
+  failed: 'The agent could not be saved. Review your settings or permissions and try again.',
 };
 const instructionLimit = 32000;
 
@@ -183,6 +184,7 @@ export function AgentEditor({
     },
   );
   const handled = useRef<string | null>(null);
+  const changed = useAgentChanges();
   const write = useTableWrite(
     (input: AgentInput) => api.save(id, input),
     value => {
@@ -190,26 +192,25 @@ export function AgentEditor({
       setFinished(false);
     },
   );
-  const status = useAgentCommand(api, id, command, !concealed);
+  const needsPoll = !!command && command.status === 'preparing';
+  const status = useAgentCommand(api, id, command, needsPoll && !concealed);
+  const latestCommand = needsPoll ? (status.state.kind === 'ready' ? status.state.data : command) : command;
   const catalog = useModelCatalog(workspaceId);
   const familyName = (id: string) =>
     modelName(catalog.state.kind === 'ready' ? catalog.state.data.families : undefined, id);
   useEffect(() => {
-    if (
-      status.state.kind === 'ready' &&
-      status.state.data.status === 'accepted' &&
-      handled.current !== status.state.data.commandId
-    ) {
-      handled.current = status.state.data.commandId;
-      setBaseRevision(status.state.data.savedRevision);
+    if (latestCommand?.status === 'accepted' && handled.current !== latestCommand.commandId) {
+      handled.current = latestCommand.commandId;
+      if (!needsPoll) void changed(id);
+      setBaseRevision(latestCommand.savedRevision);
       setFinished(true);
       const intent = activateAfterSave.current;
       activateAfterSave.current = null;
-      if (intent && status.state.data.savedRevision)
-        void activation.submit({ ...intent, savedRevision: status.state.data.savedRevision });
-      if (onAccepted) onAccepted(status.state.data);
+      if (intent && latestCommand.savedRevision)
+        void activation.submit({ ...intent, savedRevision: latestCommand.savedRevision });
+      if (onAccepted) onAccepted(latestCommand);
     }
-  }, [status.state, refresh, onAccepted]);
+  }, [latestCommand, needsPoll, changed, id, refresh, onAccepted]);
   const update = (change: Partial<DefinitionDraft>) => setDraft(current => ({ ...current, ...change }));
   const continueEditing = () => {
     setCommand(null);
@@ -220,9 +221,9 @@ export function AgentEditor({
     void refresh();
   };
   const commandPending =
-    !!command &&
+    needsPoll &&
     (status.state.kind === 'loading' || (status.state.kind === 'ready' && status.state.data.status === 'preparing'));
-  const commandUnknown = !!command && (status.state.kind === 'error' || status.state.kind === 'unavailable');
+  const commandUnknown = needsPoll && (status.state.kind === 'error' || status.state.kind === 'unavailable');
   const changedElsewhere = !finished && baseRevision !== (detail?.savedRevision ?? null);
   const save: ButtonState =
     write.state.kind === 'sending' || commandPending || activation.state.kind === 'sending'
@@ -299,10 +300,10 @@ export function AgentEditor({
         ? 'Saving is taking longer than expected. Automatic checks have stopped.'
         : 'Saving…'
       : (activatedText ??
-        (command && status.state.kind === 'ready'
-          ? status.state.data.status === 'accepted' && detail
+        (latestCommand && latestCommand.status === 'accepted'
+          ? detail
             ? savedText
-            : commandStatus[status.state.data.status]
+            : commandStatus[latestCommand.status]
           : null));
   const showSavedActivation = () => {
     const next = activationContext();
@@ -692,21 +693,31 @@ export function AgentEditor({
         checkStatus={() => void refresh()}
         retry={input => void write.submit(input)}
       />
-      <p role="status" className="text-sm">
-        {progressText}
-      </p>
+      {saving || activating ? (
+        <div role="status" aria-live="polite" className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+          <Spinner size="sm" aria-hidden="true" />
+          <span>{progressText}</span>
+        </div>
+      ) : (
+        progressText && (
+          <p role="status" className="text-sm">
+            {progressText}
+          </p>
+        )
+      )}
       {commandUnknown && (
         <AgentRead state={status.state} refresh={status.refresh}>
           {() => null}
         </AgentRead>
       )}
-      {command &&
-        status.state.kind === 'ready' &&
-        (status.state.data.status === 'conflict' || status.state.data.status === 'failed') && (
+      {latestCommand && (latestCommand.status === 'conflict' || latestCommand.status === 'failed') && (
+        <Alert variant="destructive">
+          <AlertDescription>{commandStatus[latestCommand.status]}</AlertDescription>
           <Button variant="outline" onClick={continueEditing}>
             Continue editing
           </Button>
-        )}
+        </Alert>
+      )}
       {canActivate &&
         (policy.state.kind === 'error' ||
           policy.state.kind === 'unavailable' ||
@@ -718,7 +729,7 @@ export function AgentEditor({
             </Button>
           </Alert>
         )}
-      {command && (
+      {(needsPoll || commandUnknown) && (
         <div>
           <Button variant="outline" onClick={() => void status.refresh()}>
             Check save status
