@@ -942,6 +942,8 @@ export function createChatTools(
         const linked = agentWorkflows.find(workflow => workflow.id === linkedId);
         return {
           ...context,
+          tableAccessInstruction:
+            'Before drafting table access, use tableCapabilities: permissions are effective for you, and each team lists the permissions it can supply for that table. Enroll only listed teams covering every requested table permission. Scope and limits must not exceed the requested job or these capabilities. Owning team and access enrollment are separate. If the requested access is unavailable, explain the missing capability; never grant permissions or substitute broader access.',
           membershipId: actor.membershipId,
           sharing,
           policy,

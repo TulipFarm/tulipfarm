@@ -79,22 +79,35 @@ export async function requireTableEnrollment(
     )
   ).rows.map(row => scopeSchema.parse(row.scope));
   const teams = await tableAccessTeams(tx, actor);
+  const assignableTeams = teams.filter(team => team.canAssign).map(({ id, name }) => ({ id, name }));
   const adminEnrollment = (
     await tx.client.query(`SELECT 1 FROM ${relation(tx, 'tf_teams')} WHERE id=ANY($1::uuid[]) AND name='_admin'`, [
       enrollment,
     ])
   ).rowCount;
   if (adminEnrollment && (await currentMember(tx, actor)).role !== 'admin')
-    throw new AgentError('agent-team-assignment-required', 403);
+    throw new AgentError('agent-team-assignment-required', 403, {
+      reason: 'team-not-assignable',
+      compatibleTeams: assignableTeams,
+    });
   if (enrollment.some(id => !previousTeams.includes(id) && !teams.some(team => team.id === id && team.canAssign)))
-    throw new AgentError('agent-team-assignment-required', 403);
+    throw new AgentError('agent-team-assignment-required', 403, {
+      reason: 'team-not-assignable',
+      compatibleTeams: assignableTeams,
+    });
   for (const entry of scope)
     for (const permission of entry.permissions.filter(permission => permission.startsWith('table.row.'))) {
       const permits = (bound: Scope) =>
         bound.some(item => item.assetId === entry.assetId && item.permissions.includes(permission));
       if (permits(previousLimits) && previousActivations.some(permits)) continue;
+      if (!(await canAccessAsset(tx, actor, entry.assetId, permission)))
+        throw new AgentError('agent-table-access-unavailable', 403, {
+          reason: 'requester-access-denied',
+          assetId: entry.assetId,
+          permission,
+          compatibleTeams: [],
+        });
       if (
-        !(await canAccessAsset(tx, actor, entry.assetId, permission)) ||
         !(
           adminEnrollment ||
           (
@@ -107,8 +120,57 @@ export async function requireTableEnrollment(
           ).rowCount
         )
       )
-        throw new AgentError('agent-table-access-unavailable', 403);
+        throw new AgentError('agent-table-access-unavailable', 403, {
+          reason: 'enrolled-team-grant-incompatible',
+          assetId: entry.assetId,
+          permission,
+          compatibleTeams: teams
+            .filter(
+              team =>
+                team.canAssign &&
+                team.tableScope.some(
+                  bound => bound.assetId === entry.assetId && bound.permissions.includes(permission),
+                ),
+            )
+            .map(({ id, name }) => ({ id, name })),
+        });
     }
+}
+
+export async function tableAuthoringCapabilities(
+  tx: AgentTransaction,
+  actor: HumanActor,
+  teams: Awaited<ReturnType<typeof tableAccessTeams>>,
+) {
+  const capabilities: {
+    assetId: string;
+    permissions: Scope[number]['permissions'];
+    teams: { id: string; name: string; permissions: Scope[number]['permissions'] }[];
+  }[] = [];
+  const assignable = teams.filter(team => team.canAssign);
+  for (const assetId of new Set(assignable.flatMap(team => team.tableScope.map(entry => entry.assetId)))) {
+    const candidates = assignable.flatMap(team => {
+      const permissions = team.tableScope
+        .find(entry => entry.assetId === assetId)
+        ?.permissions.filter(permission => permission.startsWith('table.row.'));
+      return permissions?.length ? [{ id: team.id, name: team.name, permissions }] : [];
+    });
+    const permissions: Scope[number]['permissions'] = [];
+    for (const permission of new Set(candidates.flatMap(team => team.permissions)))
+      if (await canAccessAsset(tx, actor, assetId, permission)) permissions.push(permission);
+    if (permissions.length)
+      capabilities.push({
+        assetId,
+        permissions,
+        teams: candidates
+          .map(team => ({
+            ...team,
+            permissions: team.permissions.filter(permission => permissions.includes(permission)),
+          }))
+          .filter(team => team.permissions.length),
+      });
+  }
+  return capabilities;
 }
 
 export async function effectiveAgentScope(

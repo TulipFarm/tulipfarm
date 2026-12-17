@@ -724,6 +724,20 @@ export function createTurnToolExecutor(deps: {
       }, toolLockMode);
     } catch (error) {
       if (error instanceof ExternalActionWaiting) throw error;
+      const authoringFailure = z
+        .object({
+          name: z.literal('AgentError'),
+          code: z.enum(['agent-table-access-unavailable', 'draft-stale', 'agent-team-assignment-required']),
+          details: z
+            .object({
+              reason: z.enum(['requester-access-denied', 'enrolled-team-grant-incompatible', 'team-not-assignable']),
+              assetId: z.uuid().optional(),
+              permission: z.string().optional(),
+              compatibleTeams: z.array(z.object({ id: z.uuid(), name: z.string() })),
+            })
+            .optional(),
+        })
+        .safeParse(name === 'agents.draft' && error instanceof Error ? error : null);
       const planningFailure = planning?.failure?.(error);
       if (name === 'mcp.call' && durable && !planningFailure) {
         await guarded(async tx => {
@@ -739,7 +753,12 @@ export function createTurnToolExecutor(deps: {
         });
         throw new ExternalActionWaiting();
       }
-      const status = error instanceof AccessDenied || planningFailure ? 'blocked' : 'failed';
+      const status =
+        error instanceof AccessDenied ||
+        planningFailure ||
+        (authoringFailure.success && authoringFailure.data.code !== 'draft-stale')
+          ? 'blocked'
+          : 'failed';
       const recorded = await staged('tool-recovery', () =>
         guarded(async tx => {
           if (
@@ -797,6 +816,7 @@ export function createTurnToolExecutor(deps: {
           outcome: status === 'blocked' ? 'blocked' : 'error',
           'error.type': errorType(error),
           ...(egress || investigationBoundary ? { 'error.code': error.code } : {}),
+          ...(authoringFailure.success ? { 'error.code': authoringFailure.data.code } : {}),
           ...(error instanceof z.ZodError
             ? { 'error.issues': error.issues.map(issue => `${issue.path.join('.')}:${issue.code}`) }
             : {}),
@@ -827,6 +847,19 @@ export function createTurnToolExecutor(deps: {
                   issues: error.issues.map(({ path, code }) => ({ path, code })),
                   instruction:
                     'The draft was not created. Repair only these invalid fields and retry once. Do not repeat completed reads, delegate setup, or broaden permissions.',
+                }
+              : null) ??
+            (authoringFailure.success
+              ? {
+                  error: authoringFailure.data.code,
+                  repairable: authoringFailure.data.details?.reason !== 'requester-access-denied',
+                  ...(authoringFailure.data.details ? { details: authoringFailure.data.details } : {}),
+                  instruction:
+                    authoringFailure.data.details?.reason === 'requester-access-denied'
+                      ? 'The draft was not created because the requester cannot use the indicated table permission. Stop and explain the missing capability. Do not retry, change teams or grants, broaden access, or silently remove requested capabilities.'
+                      : authoringFailure.data.code === 'draft-stale'
+                        ? 'The draft was not created because its context changed. Refresh agents.context for the same agent, including any selected channels and triggers. For an existing agent, read its current saved revision with agents.read. Reconcile the requested changes with the current state and retry agents.draft once using the fresh version guards. Never overwrite newer changes without review.'
+                        : 'The draft was not created. Refresh agents.context for the same agent and repair enrollment or scope using only its effective tableCapabilities and assignable teams, then retry agents.draft once. Do not change grants, broaden permissions, silently drop requested capabilities, or bypass a requester-access-denied result. If no compatible selection satisfies the request, explain the missing capability and stop.',
                 }
               : null) ??
             skillFailure(name, error) ??
