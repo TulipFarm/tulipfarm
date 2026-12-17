@@ -57,7 +57,7 @@ import {
 import { bindCurrentMemberQuery, runRowsQuery, runSummaryQuery } from './query-execution.ts';
 import { workspaceMemberFields, workspaceMemberMutationSchema, WorkspaceMemberError } from './workspace-members.ts';
 import { tasksTable } from './task-mutations.ts';
-import { hiddenPrivateTaskIds, privateTasksInstalled, privateTaskVisible } from './task-privacy.ts';
+import { canWriteTask, hiddenPrivateTaskIds, privateTaskVisible, visibleTaskSqlPredicate } from './task-privacy.ts';
 
 export const listPageCountLimit = 10000;
 
@@ -351,7 +351,7 @@ export function createTableService(
     if (
       mutation.kind !== 'create' &&
       (await isTasksTable(tx, mutation.tableId)) &&
-      !(await privateTaskVisible(tx, await viewerMembershipId(tx, actor), mutation.tableId, mutation.recordId))
+      !(await canWriteTask(tx, await viewerMembershipId(tx, actor), mutation.tableId, mutation.recordId))
     )
       throw new AccessDenied();
     if (actor.kind === 'agent' && !hooks.admitMutation) throw new AccessDenied();
@@ -502,12 +502,13 @@ export function createTableService(
       if (generation.revision !== request.revision) throw new store.GenerationError('stale-generation');
       const predicates: string[] = [];
       const parameters: unknown[] = [];
-      if ((await isTasksTable(tx, request.tableId)) && (await privateTasksInstalled(tx))) {
-        const membershipId = await viewerMembershipId(tx, actor);
-        parameters.push(request.tableId, membershipId);
-        predicates.push(
-          `NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_private_tasks')} pt WHERE pt.table_id=$1 AND pt.row_id=id AND ($2::uuid IS NULL OR pt.owner_membership_id<>$2))`,
-        );
+      if (await isTasksTable(tx, request.tableId)) {
+        const predicate = await visibleTaskSqlPredicate(tx, '$1', '$2');
+        if (predicate) {
+          const membershipId = await viewerMembershipId(tx, actor);
+          parameters.push(request.tableId, membershipId);
+          predicates.push(predicate);
+        }
       }
       const page = await queryPage(tx, generation, request.query, {
         fields: generation.definition.fields,

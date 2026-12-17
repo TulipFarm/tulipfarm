@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { ChatIcon, TasksIcon } from '@tulipfarm/icons';
+import { ChatIcon, LockIcon, TasksIcon, UsersIcon } from '@tulipfarm/icons';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Board, type BoardColumn } from '@tulipfarm/sprout/board';
 import { Button } from '@tulipfarm/sprout/button';
@@ -23,7 +23,7 @@ import { useFlag } from '@/lib/feature-flags';
 import type { CodeSessionView } from '@tulipfarm/agents/code-session-contracts';
 import { lanes, taskCards, type Lane, type TaskCard } from './api';
 import { ago, currentStep, duration, useAssignmentRun, useNow, sentence } from './live';
-import { taskShows, type TaskBoardSearch, type TaskShow } from './search';
+import { taskScopes, taskShows, type TaskBoardSearch, type TaskScope, type TaskShow } from './search';
 import { applyTaskMove, moveHints, taskMove } from './moves';
 import { TaskFieldsMenu } from './fields-menu';
 import { canonicalTaskKey, useTaskKeys } from './task-api';
@@ -31,6 +31,7 @@ import { TaskComposer } from './task-composer';
 import { keysByRow, taskOptions, useRefreshOnReturn, useTaskActivity, useTaskRows, useTasksTable } from './task-data';
 
 const showLabels: Record<TaskShow, string> = { all: 'All', mine: 'Assigned to me', agents: 'Agents' };
+const scopeLabels: Record<TaskScope, string> = { all: 'All', 'only-me': 'Only me', shared: 'Shared' };
 
 export const laneStatus: Record<Lane, StatusState> = {
   todo: 'pending',
@@ -93,7 +94,7 @@ export function TaskBoard({
     void navigate({
       to: '/$workspaceSlug/tasks/$key',
       params: { workspaceSlug: workspace.slug, key },
-      search: { show: search.show, q: search.q },
+      search: { show: search.show, scope: search.scope, q: search.q },
     });
   const legacy = search.task ? keyOf.get(search.task) : undefined;
   useEffect(() => {
@@ -116,10 +117,14 @@ export function TaskBoard({
     if (keyless) void rereadKeys();
   }, [keyless, rereadKeys]);
   const show = search.show ?? 'all';
+  const scope = search.scope ?? 'all';
   const query = (search.q ?? '').trim().toLowerCase();
   const queryKey = canonicalTaskKey(query);
   const visible = cards.filter(
     card =>
+      (scope === 'all' ||
+        (scope === 'only-me' && card.access.scope === 'only-me') ||
+        (scope === 'shared' && card.access.scope !== 'only-me')) &&
       (show === 'all' ||
         (show === 'agents' && card.assignee?.type === 'agent') ||
         (show === 'mine' && card.assignee?.type === 'member' && card.assignee.id === progress?.me)) &&
@@ -127,9 +132,9 @@ export function TaskBoard({
         card.title.toLowerCase().includes(query) ||
         (queryKey ? keyOf.get(card.id) === queryKey : keyOf.get(card.id)?.toLowerCase().includes(query))),
   );
-  const filtered = show !== 'all' || query.length > 0;
+  const filtered = show !== 'all' || scope !== 'all' || query.length > 0;
   const working = visible.filter(card => card.lane === 'working').length;
-  const needsYou = visible.filter(card => card.lane === 'needs-you').length;
+  const needsYou = visible.filter(card => card.needsMe).length;
   const now = useNow(visible.some(card => card.lane === 'working' || card.lane === 'queued'));
   const agentRunsRead = useTasks(useTaskApi(workspace.id), undefined, '');
   const agentRunCount = agentRunsRead.state.kind === 'ready' ? agentRunsRead.state.data.tasks.length : 0;
@@ -229,6 +234,22 @@ export function TaskBoard({
         <ToggleGroup
           variant="outline"
           spacing={0}
+          value={[scope]}
+          onValueChange={value => {
+            const next = value[0] as TaskScope | undefined;
+            if (next) changeSearch({ scope: next === 'all' ? undefined : next });
+          }}
+          aria-label="Filter by visibility"
+        >
+          {taskScopes.map(item => (
+            <ToggleGroupItem key={item} value={item}>
+              {scopeLabels[item]}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+        <ToggleGroup
+          variant="outline"
+          spacing={0}
           value={[show]}
           onValueChange={value => {
             const next = value[0] as TaskShow | undefined;
@@ -289,7 +310,7 @@ export function TaskBoard({
             items={items}
             columnText={{ empty: 'No tasks' }}
             renamable={false}
-            canDrag={card => canUpdate && card.lane !== 'working'}
+            canDrag={card => canUpdate && card.access.canEdit && card.lane !== 'working'}
             canDrop={(card, to) => taskMove(card, to.columnId as Lane) !== null}
             dropText={(card, to) => {
               const move = taskMove(card, to.columnId as Lane);
@@ -310,9 +331,23 @@ export function TaskBoard({
             renderTitle={card => {
               const key = keyOf.get(card.id);
               return (
-                <span>
-                  {key && <span className="mr-1.5 text-xs font-normal text-muted-foreground tabular-nums">{key}</span>}
-                  {card.title}
+                <span className="inline-flex items-center gap-1.5">
+                  {card.access.scope === 'only-me' && (
+                    <span className="text-muted-foreground" title="Only me" aria-label="Only me">
+                      <LockIcon size="xs" aria-hidden="true" />
+                    </span>
+                  )}
+                  {card.access.scope === 'shared' && (
+                    <span
+                      className="text-muted-foreground"
+                      title="Shared with specific people or teams"
+                      aria-label="Shared"
+                    >
+                      <UsersIcon size="xs" aria-hidden="true" />
+                    </span>
+                  )}
+                  {key && <span className="text-xs font-normal text-muted-foreground tabular-nums">{key}</span>}
+                  <span>{card.title}</span>
                 </span>
               );
             }}
@@ -442,6 +477,9 @@ function TaskCardBody({
           {activity.wakeAt &&
             ` Checks again ${new Date(activity.wakeAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}.`}
         </p>
+      )}
+      {card.lane === 'needs-you' && !card.needsMe && (
+        <p className="text-xs text-muted-foreground">Waiting on another watcher</p>
       )}
       {card.lane === 'done' && activity?.note && <p className="line-clamp-2">{plain(activity.note.body)}</p>}
       {footer && (

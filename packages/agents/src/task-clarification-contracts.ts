@@ -81,6 +81,8 @@ export const taskClarificationViewSchema = z.strictObject({
   answeredAt: z.string().nullable(),
   answeredVia: z.enum(['web', 'slack']).nullable(),
   answers: z.record(z.string(), z.string()).nullable(),
+  canAnswer: z.boolean().default(true),
+  waitingOnMembershipIds: z.array(z.uuid()).default([]),
 });
 
 export type TaskClarificationView = z.infer<typeof taskClarificationViewSchema>;

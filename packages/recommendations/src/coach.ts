@@ -3006,6 +3006,7 @@ export async function readCoachState(
             SELECT wr.status, wr.error
             FROM ${table('tf_workflow_runs')} wr
             WHERE wr.workflow_id=w.id
+              AND ((wr.sponsorship_id IS NULL AND wr.membership_id=$1) OR (wr.sponsorship_id IS NOT NULL AND COALESCE(w.sponsor_membership_id, wr.membership_id)=$1))
             ORDER BY wr.created_at DESC
             LIMIT 1
           ) latest_run ON true
@@ -3013,6 +3014,7 @@ export async function readCoachState(
             SELECT count(*)::int AS failed_count
             FROM ${table('tf_workflow_runs')} wr
             WHERE wr.workflow_id=w.id
+              AND ((wr.sponsorship_id IS NULL AND wr.membership_id=$1) OR (wr.sponsorship_id IS NOT NULL AND COALESCE(w.sponsor_membership_id, wr.membership_id)=$1))
               AND wr.status IN ('failed','blocked')
               AND wr.created_at >= now() - interval '7 days'
           ) failed_runs ON true

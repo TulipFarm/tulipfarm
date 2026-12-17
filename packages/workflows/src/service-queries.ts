@@ -213,14 +213,14 @@ export function createWorkflowQueries(deps: {
               table(tx, 'tf_workflow_inbox_dismissals'),
             ])
           ).rows[0]?.ok === true;
-        const visibleRunsSql = `((r.membership_id=$1 AND r.sponsorship_id IS NULL) OR EXISTS (SELECT 1 FROM ${table(tx, 'tf_workflow_run_audience')} a WHERE a.run_id=r.id AND a.membership_id=$1))`;
+        const ownedRunsSql = `((r.sponsorship_id IS NULL AND r.membership_id=$1) OR (r.sponsorship_id IS NOT NULL AND COALESCE(w.sponsor_membership_id,r.membership_id)=$1))`;
         const waitingRuns = (
           await tx.client.query(
             `SELECT r.id,w.id AS "workflowId",rev.definition->>'name' AS "workflowName",${utcInstant('COALESCE(r.started_at,r.created_at)')} AS at
             FROM ${table(tx, 'tf_workflow_runs')} r
             JOIN ${table(tx, 'tf_workflows')} w ON w.id=r.workflow_id
             JOIN ${table(tx, 'tf_workflow_revisions')} rev ON rev.workflow_id=w.id AND rev.id=w.revision
-            WHERE r.status='waiting' AND ${unarchived(tx, 'w')} AND ${readableWorkflow(tx, 'w', '$1')} AND ${visibleRunsSql}
+            WHERE r.status='waiting' AND ${unarchived(tx, 'w')} AND ${readableWorkflow(tx, 'w', '$1')} AND ${ownedRunsSql}
             ORDER BY r.created_at DESC,r.id DESC LIMIT 100`,
             [actor.membershipId],
           )
@@ -324,7 +324,7 @@ export function createWorkflowQueries(deps: {
                 ${utcInstant('COALESCE(r.finished_at,r.started_at,r.created_at)')} AS at
               FROM ${table(tx, 'tf_workflows')} w
               JOIN ${table(tx, 'tf_workflow_revisions')} rev ON rev.workflow_id=w.id AND rev.id=w.revision
-              JOIN ${table(tx, 'tf_workflow_runs')} r ON r.workflow_id=w.id AND ${visibleRunsSql}
+              JOIN ${table(tx, 'tf_workflow_runs')} r ON r.workflow_id=w.id AND ${ownedRunsSql}
               WHERE ${unarchived(tx, 'w')} AND ${readableWorkflow(tx, 'w', '$1')}
               ORDER BY w.id,r.created_at DESC,r.id DESC
             ) latest

@@ -9,6 +9,7 @@ import { activeGeneration } from '@tulipfarm/tables/store';
 import { runStateOf, taskFields } from '@tulipfarm/tables/tasks-table';
 import { fixture, loadPlatformBaseline } from '../../workspace-storage/test/integration/fixture.ts';
 import { createInboxSlackNotifier } from '../src/inbox-slack.ts';
+import { invokeAgentChatTool } from '../src/agent-chat-tools.ts';
 import { createRowAssignments, deliverComment, deliverRowFiles } from '../src/row-assignments.ts';
 import { createRowWork } from '../src/row-work.ts';
 import { changeRowAttachments } from '../src/row-attachments.ts';
@@ -103,6 +104,16 @@ async function harness(t) {
       if (refuse) throw new AccessDenied('agent');
       started.push({ userId, ...input });
       const id = randomUUID();
+      const targetAgentId = input.agentId ?? agentId;
+      const activation =
+        targetAgentId === agentId
+          ? { id: activationId, definition_revision: definitionRevision }
+          : (
+              await query(
+                `SELECT id, definition_revision FROM ${s}.tf_agent_activations WHERE agent_id=$1 ORDER BY id LIMIT 1`,
+                [targetAgentId],
+              )
+            )[0];
       await query(
         `INSERT INTO ${s}.tf_agent_tasks(id,owner_user_id,owner_membership_id,agent_id,activation_id,definition_revision,skills,scope,limits,flow_id)
           VALUES($1,$2,$3,$4,$5,$6,'[]','[]',$7,gen_random_uuid())`,
@@ -110,9 +121,9 @@ async function harness(t) {
           id,
           userId,
           workspace.membershipId,
-          agentId,
-          activationId,
-          definitionRevision,
+          targetAgentId,
+          activation.id,
+          activation.definition_revision,
           JSON.stringify(input.limits ?? {}),
         ],
       );
@@ -589,3 +600,195 @@ test("an assigned agent is handed the row's description and comment files", { ti
   const outsider = { kind: 'human', userId: randomUUID(), membershipId: randomUUID() };
   assert.equal(await transaction(tx => readTaskRowFile(tx, outsider, objects, ws.id, { source: upload }, 20000)), null);
 });
+
+test(
+  'delegated subtask wakes parent agent on waiting and done, and parent agent replies via tasks.comment',
+  { timeout: 60000 },
+  async t => {
+    const {
+      workspace: ws,
+      s,
+      runtime,
+      query,
+      tableId,
+      agentId: chiefId,
+      create,
+      assignment,
+      started,
+      engine,
+    } = await harness(t);
+    const finish = async (taskId: string, text: string) => {
+      await query(
+        `INSERT INTO ${s}.tf_agent_task_messages(task_id,sequence,generation,role,text,sources) VALUES($1,1,0,'agent',$2,'[]')`,
+        [taskId, text],
+      );
+      await query(`UPDATE ${s}.tf_agent_tasks SET status='completed' WHERE id=$1`, [taskId]);
+    };
+    await query(`UPDATE ${s}.tf_agents SET display_name='Chief of Staff' WHERE id=$1`, [chiefId]);
+
+    const coderId = randomUUID();
+    const coderRevision = 'c'.repeat(40);
+    const coderDefRevision = 'd'.repeat(64);
+    await query(`INSERT INTO ${s}.tf_agents(id,enabled,display_name) VALUES($1,true,'Coding Agent')`, [coderId]);
+    await query(`INSERT INTO ${s}.tf_agent_definitions(agent_id,revision,definition) VALUES($1,$2,'{}')`, [
+      coderId,
+      coderDefRevision,
+    ]);
+    const coderCommand = randomUUID();
+    await query(
+      `INSERT INTO ${s}.tf_agent_commands(id,agent_id,membership_id,user_id,request_id,input) VALUES($1,$2,$3,$4,$5,'{}')`,
+      [coderCommand, coderId, ws.membershipId, ws.userId, randomUUID()],
+    );
+    await query(
+      `INSERT INTO ${s}.tf_soul_revisions(revision,agent_command_id,bundle_key,bundle_sha256) VALUES($1,$2,'k2','s2')`,
+      [coderRevision, coderCommand],
+    );
+    await query(
+      `INSERT INTO ${s}.tf_agent_saved_revisions(agent_id,soul_revision,definition_revision,projection) VALUES($1,$2,$3,'{}')`,
+      [coderId, coderRevision, coderDefRevision],
+    );
+    await query(`UPDATE ${s}.tf_agents SET saved_revision=$2 WHERE id=$1`, [coderId, coderRevision]);
+    await query(`INSERT INTO ${s}.tf_agent_activations(id,agent_id,definition_revision,scope) VALUES($1,$2,$3,'[]')`, [
+      randomUUID(),
+      coderId,
+      coderDefRevision,
+    ]);
+    await query(`INSERT INTO ${s}.tf_agent_assignment_limits(agent_id,concurrent) VALUES($1,1)`, [coderId]);
+    await query(`INSERT INTO ${s}.tf_agent_person_grants(agent_id,membership_id,permission) VALUES($1,$2,'invoke')`, [
+      coderId,
+      ws.membershipId,
+    ]);
+
+    const parent = await create('Ship OAuth2 feature');
+    await engine.step(ws.id);
+    const parentRun1 = (await assignment(parent.id)).current_task_id;
+    assert.ok(parentRun1);
+    assert.match(started[0].text, /task TUL-001/);
+
+    const actor = { kind: 'human' as const, userId: ws.userId, membershipId: ws.membershipId };
+    const created = (await invokeAgentChatTool({
+      runtime,
+      telemetryRuntime: 'task',
+      workspaceId: ws.id,
+      actor,
+      callId: randomUUID(),
+      agentId: chiefId,
+      taskId: parentRun1,
+      call: {
+        tool: 'tasks.create',
+        title: 'Implement OAuth2 callback',
+        parentKey: 'TUL-001',
+        assignee: `agent:${coderId}`,
+      },
+    })) as { key?: string; record?: { id: string } };
+    assert.equal(created.key, 'TUL-002');
+    const childRowId = (
+      await query(`SELECT row_id FROM ${s}.tf_task_keys WHERE table_id=$1 AND number=2`, [tableId])
+    )[0].row_id;
+    assert.ok(childRowId);
+
+    await finish(parentRun1, 'Delegated callback implementation to Coding Agent.\nSTATUS: waiting Waiting on TUL-002');
+    await engine.step(ws.id);
+    assert.equal((await assignment(parent.id)).run_state, 'waiting');
+    const childRun1 = (await assignment(childRowId)).current_task_id;
+    assert.ok(childRun1);
+
+    await finish(childRun1, 'Which OAuth2 grant type should I implement?\nSTATUS: waiting Need grant type');
+    await engine.step(ws.id);
+    assert.equal((await assignment(childRowId)).run_state, 'waiting');
+
+    assert.deepEqual(
+      await query(`SELECT kind FROM ${s}.tf_inbox_items WHERE row_id=$1 AND resolved_at IS NULL`, [childRowId]),
+      [],
+      'human inbox is not notified while parent agent is woken to answer',
+    );
+    const parentThreadAfterWait = await query(
+      `SELECT author_agent_id, body FROM ${s}.tf_row_thread_items WHERE row_id=$1 AND author_agent_id=$2 ORDER BY created_at DESC LIMIT 1`,
+      [parent.id, coderId],
+    );
+    assert.equal(parentThreadAfterWait.length, 1);
+    assert.match(parentThreadAfterWait[0].body, /Subtask TUL-002.*needs input.*Which OAuth2 grant type/s);
+
+    const parentRun2 = (await assignment(parent.id)).current_task_id;
+    assert.ok(parentRun2, 'parent agent was automatically woken and claimed');
+    assert.notEqual(parentRun2, parentRun1);
+    assert.match(started.at(-1).text, /Subtask TUL-002.*needs input.*Which OAuth2 grant type/s);
+
+    const commented = (await invokeAgentChatTool({
+      runtime,
+      telemetryRuntime: 'task',
+      workspaceId: ws.id,
+      actor,
+      callId: randomUUID(),
+      agentId: chiefId,
+      taskId: parentRun2,
+      call: {
+        tool: 'tasks.comment',
+        key: 'TUL-002',
+        body: 'Use Authorization Code with PKCE.',
+      },
+    })) as { posted?: boolean };
+    assert.equal(commented.posted, true);
+
+    const childComments = await query(
+      `SELECT author_membership_id, author_agent_id, body FROM ${s}.tf_row_thread_items WHERE row_id=$1 AND kind='comment'`,
+      [childRowId],
+    );
+    assert.equal(childComments.length, 1);
+    assert.equal(childComments[0].author_membership_id, null);
+    assert.equal(childComments[0].author_agent_id, chiefId);
+    assert.equal(childComments[0].body, 'Use Authorization Code with PKCE.');
+    assert.equal((await assignment(childRowId)).run_state, 'queued');
+
+    await finish(parentRun2, 'Answered Coding Agent on TUL-002.\nSTATUS: waiting Waiting on TUL-002');
+    await engine.step(ws.id);
+    const childRun2 = (await assignment(childRowId)).current_task_id;
+    assert.ok(childRun2, 'coding agent woke up after Chief of Staff replied');
+    assert.notEqual(childRun2, childRun1);
+    assert.match(started.at(-1).text, /Use Authorization Code with PKCE\./);
+
+    await finish(childRun2, 'Implemented OAuth2 PKCE callback.\nSTATUS: done');
+    await engine.step(ws.id);
+    assert.equal((await assignment(childRowId)).run_state, 'done');
+    assert.deepEqual(
+      await query(`SELECT kind FROM ${s}.tf_inbox_items WHERE row_id=$1 AND resolved_at IS NULL`, [childRowId]),
+      [],
+      'human inbox is not spammed for subtask completion when parent agent is woken',
+    );
+    const parentRun3 = (await assignment(parent.id)).current_task_id;
+    assert.ok(parentRun3, 'parent agent woke up when delegated subtask finished');
+    assert.notEqual(parentRun3, parentRun2);
+    assert.match(started.at(-1).text, /Subtask TUL-002.*finished: Implemented OAuth2 PKCE callback\./);
+
+    await query(`UPDATE ${s}.tf_agents SET enabled=false WHERE id=$1`, [chiefId]);
+    const fallbackChild = (await invokeAgentChatTool({
+      runtime,
+      telemetryRuntime: 'task',
+      workspaceId: ws.id,
+      actor,
+      callId: randomUUID(),
+      agentId: chiefId,
+      taskId: parentRun3,
+      call: {
+        tool: 'tasks.create',
+        title: 'Write OAuth2 tests',
+        parentKey: 'TUL-001',
+        assignee: `agent:${coderId}`,
+      },
+    })) as { key?: string };
+    assert.equal(fallbackChild.key, 'TUL-003');
+    const fallbackRowId = (
+      await query(`SELECT row_id FROM ${s}.tf_task_keys WHERE table_id=$1 AND number=3`, [tableId])
+    )[0].row_id;
+    await engine.step(ws.id);
+    const fallbackRun = (await assignment(fallbackRowId)).current_task_id;
+    assert.ok(fallbackRun);
+    await finish(fallbackRun, 'Need staging credentials\nSTATUS: waiting Need staging credentials');
+    await engine.step(ws.id);
+    assert.deepEqual(
+      await query(`SELECT kind FROM ${s}.tf_inbox_items WHERE row_id=$1 AND resolved_at IS NULL`, [fallbackRowId]),
+      [{ kind: 'waiting' }],
+      'falls back to human inbox when parent agent is disabled',
+    );
+  },
+);

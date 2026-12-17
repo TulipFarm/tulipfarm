@@ -2,8 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AccessDenied, definitionGrantPredicate, requireTablePermission } from '@tulipfarm/access';
 import { activeGeneration, readRecord, writeRunState } from '@tulipfarm/tables/store';
+import { formatTaskKey, taskKeysReady, taskNumberOf } from '@tulipfarm/tables/task-keys';
 import { taskFields, type RunState } from '@tulipfarm/tables/tasks-table';
-import { privateTasksInstalled } from '@tulipfarm/tables/task-privacy';
+import { canWriteTask, privateTasksInstalled, resolveTaskResponders } from '@tulipfarm/tables/task-privacy';
 import { enqueueTaskOriginUpdate } from '@tulipfarm/tables/task-origin';
 import type { TableDefinition, TableValues } from '@tulipfarm/tables/definition';
 import { agentCompatibility, relation, type AgentStorage, type AgentTransaction } from './store.ts';
@@ -11,7 +12,7 @@ import { lockTask } from './task-approval-gate.ts';
 import { recordsTaskFailure } from './task-pause.ts';
 import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 import { agentDefinitionSchema, defaultTaskLimits } from './contracts.ts';
-import { loadAgentEscalationPolicy, resolveEscalationRecipients } from './escalation-recipients.ts';
+import { resolveTaskWaitingRecipients } from './escalation-recipients.ts';
 import { listRowAttachments, type RowAttachment } from './row-attachments.ts';
 import { createRowClarification, parseClarificationBlock } from './task-clarifications.ts';
 import {
@@ -179,6 +180,8 @@ async function runBrief(tx: AgentTransaction, tableId: string, rowId: string, ag
   const generation = await activeGeneration(tx, tableId);
   const row = await readRecord(tx, generation, rowId);
   if (!row) return null;
+  const taskNumber = (await taskKeysReady(tx)) ? await taskNumberOf(tx, tableId, rowId) : null;
+  const taskKey = taskNumber !== null ? formatTaskKey(taskNumber) : null;
   const { definition } = generation;
   const fields = definition.fields
     .filter(field => field.id !== taskFields.runState)
@@ -234,7 +237,7 @@ async function runBrief(tx: AgentTransaction, tableId: string, rowId: string, ag
     );
   }
   const text = [
-    `You are ${agentName}, assigned to a row in the table "${definition.label}" (table ${tableId}, row ${rowId}). Work on it now, on behalf of the member who assigned it.`,
+    `You are ${agentName}, assigned to a row in the table "${definition.label}" (${taskKey ? `task ${taskKey}, ` : ''}table ${tableId}, row ${rowId}). Work on it now, on behalf of the member who assigned it.`,
     '',
     ...(defaultLines.length ? ['Agent defaults:', ...defaultLines, ''] : []),
     'Row fields:',
@@ -244,6 +247,11 @@ async function runBrief(tx: AgentTransaction, tableId: string, rowId: string, ag
     ...thread,
     '',
     'The row and its thread are your only memory between runs. Use your table tools to read or edit the row when you have access.',
+    ...(taskKey
+      ? [
+          `To delegate a subtask to another agent and be notified when it needs input or finishes, call tasks.create with parentKey "${taskKey}" and assignee "agent:<id>". To answer a subtask that is waiting for input, call tasks.comment with that subtask's key.`,
+        ]
+      : []),
     ...(sources.length
       ? [
           'Files on the row are attached to this message, so you can see screenshots and read documents directly. Read any other listed file with files.read and its id as the source.',
@@ -286,6 +294,62 @@ async function postNote(
   );
 }
 
+async function notifyDelegatorAgent(
+  tx: AgentTransaction,
+  assignment: { table_id: string; row_id: string; agent_id: string },
+  state: 'waiting' | 'done' | 'failed',
+  sourceId: string,
+  summary: string,
+): Promise<boolean> {
+  const generation = await activeGeneration(tx, assignment.table_id);
+  const record = await readRecord(tx, generation, assignment.row_id);
+  const parentField = record?.values[taskFields.parent];
+  const parentRowId = parentField?.kind === 'relationship' ? (parentField.recordIds[0] ?? null) : null;
+  if (!parentRowId || parentRowId === assignment.row_id) return false;
+  const parentAssignment = (
+    await tx.client.query<{ table_id: string; row_id: string; agent_id: string; sponsor_membership_id: string }>(
+      `SELECT table_id, row_id, agent_id, sponsor_membership_id FROM ${relation(tx, 'tf_row_assignments')}
+       WHERE table_id=$1 AND row_id=$2 AND run_state<>'stopped'`,
+      [assignment.table_id, parentRowId],
+    )
+  ).rows[0];
+  if (!parentAssignment || parentAssignment.agent_id === assignment.agent_id) return false;
+  if (await blocker(tx, parentAssignment)) return false;
+  const alreadySent = await tx.client.query(
+    `SELECT 1 FROM ${relation(tx, 'tf_row_thread_items')}
+     WHERE table_id=$1 AND row_id=$2 AND author_agent_id=$3 AND agent_task_id=$4
+     LIMIT 1`,
+    [assignment.table_id, parentRowId, assignment.agent_id, sourceId],
+  );
+  if (alreadySent.rowCount) return true;
+  const childNumber = (await taskKeysReady(tx)) ? await taskNumberOf(tx, assignment.table_id, assignment.row_id) : null;
+  const childKey = childNumber !== null ? formatTaskKey(childNumber) : assignment.row_id;
+  const titleField = record?.values[taskFields.title];
+  const childTitle = titleField?.kind === 'text' ? titleField.value.slice(0, 120) : null;
+  const childAgentName =
+    (
+      await tx.client.query<{ display_name: string }>(
+        `SELECT display_name FROM ${relation(tx, 'tf_agents')} WHERE id=$1`,
+        [assignment.agent_id],
+      )
+    ).rows[0]?.display_name ?? 'an agent';
+  const label = childTitle ? `${childKey} ("${childTitle}")` : childKey;
+  const trimmedSummary = summary.slice(0, 2000);
+  const body =
+    state === 'waiting'
+      ? `Subtask ${label} assigned to ${childAgentName} needs input: ${trimmedSummary}\nReply on ${childKey} using tasks.comment if you can answer, or end with STATUS: waiting if you need a person.`
+      : state === 'done'
+        ? `Subtask ${label} assigned to ${childAgentName} finished: ${trimmedSummary}`
+        : `Subtask ${label} assigned to ${childAgentName} failed: ${trimmedSummary}`;
+  await tx.client.query(
+    `INSERT INTO ${relation(tx, 'tf_row_thread_items')}(id,table_id,row_id,kind,author_agent_id,agent_task_id,body) VALUES($1,$2,$3,'progress',$4,$5,$6)`,
+    [randomUUID(), assignment.table_id, parentRowId, assignment.agent_id, sourceId, body.slice(0, 20000)],
+  );
+  const delivered = await sendToWorkingTask(tx, assignment.table_id, parentRowId, body, []);
+  if (delivered) return true;
+  return wakeRow(tx, assignment.table_id, parentRowId);
+}
+
 async function notifySponsor(
   tx: AgentTransaction,
   assignment: { table_id: string; row_id: string; sponsor_membership_id: string; agent_id?: string },
@@ -297,12 +361,26 @@ async function notifySponsor(
     kind === 'failed' && !(await relationInstalled(tx.client, relation(tx, 'tf_workflow_failure_notifications')))
       ? 'finished'
       : kind;
-  const policy =
-    kind === 'waiting' && assignment.agent_id ? await loadAgentEscalationPolicy(tx, assignment.agent_id) : undefined;
-  const recipients =
-    kind === 'waiting'
-      ? await resolveEscalationRecipients(tx, assignment.sponsor_membership_id, policy)
-      : [assignment.sponsor_membership_id];
+  let recipients: string[];
+  if (kind === 'waiting') {
+    recipients = (
+      await resolveTaskWaitingRecipients(tx, {
+        tableId: assignment.table_id,
+        rowId: assignment.row_id,
+        sponsorMembershipId: assignment.sponsor_membership_id,
+        ...(assignment.agent_id ? { agentId: assignment.agent_id } : {}),
+      })
+    ).recipients;
+  } else {
+    const { watchers, responders } = await resolveTaskResponders(tx, assignment.table_id, assignment.row_id);
+    if (watchers.length > 0) {
+      recipients = responders;
+    } else {
+      recipients = (await canWriteTask(tx, assignment.sponsor_membership_id, assignment.table_id, assignment.row_id))
+        ? [assignment.sponsor_membership_id]
+        : [];
+    }
+  }
   for (const membershipId of recipients) {
     await tx.client.query(
       `INSERT INTO ${relation(tx, 'tf_inbox_items')}(id,membership_id,kind,table_id,row_id,source_id,summary) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
@@ -567,7 +645,8 @@ export function createRowAssignments(options: {
         await syncRunState(tx, row.table_id, row.row_id, state);
         if (state === 'waiting') {
           const summary = visibleNote || reason || 'Waiting for a person';
-          await notifySponsor(tx, row, 'waiting', taskId, reason ?? 'Waiting for a person');
+          const wokeDelegator = await notifyDelegatorAgent(tx, row, 'waiting', taskId, summary);
+          if (!wokeDelegator) await notifySponsor(tx, row, 'waiting', taskId, reason ?? 'Waiting for a person');
           await enqueueTaskOriginUpdate(tx, {
             tableId: row.table_id,
             rowId: row.row_id,
@@ -578,13 +657,16 @@ export function createRowAssignments(options: {
         }
         if (state === 'done' || state === 'failed') {
           const summary = visibleNote || (state === 'done' ? 'Done' : (reason ?? 'Failed'));
-          await notifySponsor(
-            tx,
-            row,
-            state === 'failed' ? 'failed' : 'finished',
-            taskId,
-            state === 'done' ? 'Done' : (reason ?? 'The run failed'),
-          );
+          const wokeDelegator = await notifyDelegatorAgent(tx, row, state, taskId, summary);
+          if (!wokeDelegator) {
+            await notifySponsor(
+              tx,
+              row,
+              state === 'failed' ? 'failed' : 'finished',
+              taskId,
+              state === 'done' ? 'Done' : (reason ?? 'The run failed'),
+            );
+          }
           await enqueueTaskOriginUpdate(tx, {
             tableId: row.table_id,
             rowId: row.row_id,
@@ -804,13 +886,15 @@ export function createRowAssignments(options: {
         [claimed.tableId, claimed.rowId, failure ?? 'The run could not start'],
       );
       await syncRunState(tx, claimed.tableId, claimed.rowId, 'waiting');
-      await notifySponsor(tx, current, 'waiting', failureId, failure ?? 'The run could not start');
+      const failureSummary = failure ?? 'The run could not start';
+      const wokeDelegator = await notifyDelegatorAgent(tx, current, 'waiting', failureId, failureSummary);
+      if (!wokeDelegator) await notifySponsor(tx, current, 'waiting', failureId, failureSummary);
       await enqueueTaskOriginUpdate(tx, {
         tableId: claimed.tableId,
         rowId: claimed.rowId,
         milestone: 'waiting',
         sourceId: failureId,
-        summary: failure ?? 'The run could not start',
+        summary: failureSummary,
       });
     });
   }
@@ -872,8 +956,24 @@ export async function deliverComment(
   authorMembershipId: string,
   body: string,
   attachmentIds: readonly string[] = [],
+  authorAgentId?: string,
 ) {
-  const text = `New comment on the row from member ${authorMembershipId}:\n${body.slice(0, 20000)}${attachmentIds.length ? `\n[files: ${attachmentIds.join(', ')}, attached to this message]` : ''}`;
+  let authorLabel = `member ${authorMembershipId}`;
+  if (authorAgentId) {
+    const selfAssigned = await tx.client.query(
+      `SELECT 1 FROM ${relation(tx, 'tf_row_assignments')} WHERE table_id=$1 AND row_id=$2 AND agent_id=$3`,
+      [tableId, rowId, authorAgentId],
+    );
+    if (selfAssigned.rowCount) return false;
+    const name = (
+      await tx.client.query<{ display_name: string }>(
+        `SELECT display_name FROM ${relation(tx, 'tf_agents')} WHERE id=$1`,
+        [authorAgentId],
+      )
+    ).rows[0]?.display_name;
+    authorLabel = name ? `agent ${name}` : `agent ${authorAgentId}`;
+  }
+  const text = `New comment on the row from ${authorLabel}:\n${body.slice(0, 20000)}${attachmentIds.length ? `\n[files: ${attachmentIds.join(', ')}, attached to this message]` : ''}`;
   if (await sendToWorkingTask(tx, tableId, rowId, text, attachmentIds)) return true;
   return wakeRow(tx, tableId, rowId);
 }

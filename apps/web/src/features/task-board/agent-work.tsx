@@ -16,25 +16,31 @@ import { currentStep, duration, sentence, useAssignmentRun } from './live';
 export const stateLabels = {
   queued: 'Queued',
   working: 'Working',
-  waiting: 'Waiting for you',
+  waiting: 'Waiting for input',
   done: 'Done',
   failed: 'Failed',
 } as const;
 
+export function taskStateLabel(card: Pick<TaskCard, 'state' | 'needsMe'>): string {
+  if (!card.state) return 'To do';
+  if (card.state === 'waiting') return card.needsMe ? 'Waiting for you' : 'Waiting for input';
+  return stateLabels[card.state];
+}
+
 function agentStage(
-  state: TaskCard['state'],
+  card: Pick<TaskCard, 'state' | 'needsMe'>,
   run: TaskSummary | undefined,
 ): { label: string; badge: 'secondary' | 'warning' | 'destructive' | 'success' | 'outline'; status: StatusState } {
-  if (state === 'working') return { label: 'Working', badge: 'secondary', status: 'running' };
-  if (state === 'queued') return { label: 'Queued', badge: 'secondary', status: 'paused' };
-  if (state === 'waiting') {
+  if (card.state === 'working') return { label: 'Working', badge: 'secondary', status: 'running' };
+  if (card.state === 'queued') return { label: 'Queued', badge: 'secondary', status: 'paused' };
+  if (card.state === 'waiting') {
     if (run?.status === 'waiting-approval') return { label: 'Needs approval', badge: 'warning', status: 'warning' };
     if (run?.status === 'waiting-clarification') return { label: 'Needs answer', badge: 'warning', status: 'warning' };
     if (run?.status === 'paused') return { label: 'Paused', badge: 'warning', status: 'paused' };
-    return { label: 'Waiting for you', badge: 'warning', status: 'warning' };
+    return { label: card.needsMe ? 'Waiting for you' : 'Waiting for input', badge: 'warning', status: 'warning' };
   }
-  if (state === 'failed') return { label: 'Stopped', badge: 'destructive', status: 'error' };
-  if (state === 'done') return { label: 'Done', badge: 'success', status: 'success' };
+  if (card.state === 'failed') return { label: 'Stopped', badge: 'destructive', status: 'error' };
+  if (card.state === 'done') return { label: 'Done', badge: 'success', status: 'success' };
   return { label: 'Not started', badge: 'outline', status: 'pending' };
 }
 
@@ -83,7 +89,7 @@ export function AgentWork({
   const completedSteps = run ? run.activity.filter(item => item.status === 'completed').length : 0;
   const credits = run && run.cost.chargedCreditUnits !== '0' ? taskCredits(run.cost.chargedCreditUnits) : null;
   const runs = thread?.runs ?? [];
-  const stage = agentStage(card.state, run);
+  const stage = agentStage(card, run);
   const phase = executionPhaseFromCard(card.state, run?.status);
   const waitingApproval = card.state === 'waiting' && run?.status === 'waiting-approval';
   const showRunNow =
@@ -138,12 +144,17 @@ export function AgentWork({
       {card.state === 'waiting' && (
         <div className="space-y-2.5 rounded-lg border border-border border-l-2 border-l-warning bg-card p-4">
           <p className="text-sm font-medium">
-            {waitingApproval ? 'Approval needed to continue' : 'Waiting for your input'}
+            {waitingApproval
+              ? 'Approval needed to continue'
+              : card.needsMe
+                ? 'Waiting for your input'
+                : 'Waiting for input'}
           </p>
           <p className="text-sm text-muted-foreground">
-            {activity?.reason
-              ? sentence(activity.reason)
-              : 'Review the current step or reply in the thread to continue.'}
+            {activity?.reason ? `${sentence(activity.reason)} ` : ''}
+            {card.needsMe
+              ? 'Review the current step or reply in the thread to continue.'
+              : 'Waiting on a task watcher to respond.'}
           </p>
           {waitingApproval && latest && (
             <div className="pt-1">

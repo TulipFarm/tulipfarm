@@ -57,3 +57,25 @@ _Avoid_: Success message, toast
 **Output style**:
 A named voice preset a user picks for Bud's replies: Plain, Warm, Cool, Gen Z, ASD-STE100 or Custom.
 _Avoid_: Tone, persona, voice
+
+### Tasks, visibility & notifications
+
+**Task Owner**:
+The workspace member who created a task and controls its visibility and sharing settings.
+_Avoid_: sponsor, task admin
+
+**Task Visibility**:
+The Google Docs-style access mode of a task: **Restricted** (**Only me** when no other people or teams are added, or **Specific people & teams** with `Can view` or `Can edit` access) or **Everyone in workspace**. Restricted tasks are strictly private; Workspace Admins cannot bypass them.
+_Avoid_: public, personal-vs-private split
+
+**Task Watcher**:
+A workspace member subscribed to updates on a task. Members are auto-watched when they create, assign, or comment on a task, and can explicitly watch or unwatch at any time.
+_Avoid_: sponsor, follower, subscriber
+
+**Expected Responder**:
+A member who should receive a "Waiting for you" Inbox item and can answer an agent prompt or approval: **Task Watchers with `Can edit` access** for tasks, and the **Run Starter** (manual/event runs), **Workflow Owner** (scheduled/background runs), or explicit step approver for workflows.
+_Avoid_: sponsor, run audience
+
+**Execution Authority**:
+The internal workspace member whose permissions and credits an agent run executes under. Never exposed as a user-facing concept and never used as the notification router for task input.
+_Avoid_: task owner, expected responder

@@ -294,9 +294,13 @@ export function TaskClarificationCard({
             </div>
             {error && <p className="text-sm text-destructive">{error}</p>}
             <div className="flex items-center justify-end gap-2">
-              <Button size="sm" disabled={busy} onClick={() => void submit(item)}>
-                {busy ? 'Submitting…' : 'Submit & continue'}
-              </Button>
+              {item.canAnswer === false ? (
+                <span className="text-xs text-muted-foreground">Waiting on a task watcher to respond</span>
+              ) : (
+                <Button size="sm" disabled={busy} onClick={() => void submit(item)}>
+                  {busy ? 'Submitting…' : 'Submit & continue'}
+                </Button>
+              )}
             </div>
           </section>
         );
