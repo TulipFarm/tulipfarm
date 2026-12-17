@@ -29,11 +29,10 @@ export async function executeTableProposal(
   });
   for (let i = 0; i < 100; i++) {
     const status = await advanceTableProposal(workspaceId, proposalId);
-    if (status === 'completed') {
+    if (status === 'completed' || status === 'blocked') {
       await recordTableProposalCompleted(workspaceId, proposalId);
       return;
     }
-    if (status === 'blocked') return;
     if (status === 'publish') await publishTableProposal(workspaceId, proposalId);
     waits = status === 'wait' ? waits + 1 : 0;
     await sleep(waits ? tableProposalWaitMs(waits) : 100);

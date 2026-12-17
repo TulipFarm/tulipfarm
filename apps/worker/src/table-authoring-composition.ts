@@ -33,9 +33,7 @@ export function createTableAuthoringComposition() {
           throw retryError('table-publication-retry', error);
         }
       },
-      async recordTableProposalCompleted(workspaceId: string, proposalId: string) {
-        await recordTableProposalCompleted(workspaceId, proposalId);
-      },
+      recordTableProposalCompleted,
       async prepareAgentDefinition(workspaceId: string, commandId: string) {
         return (await agents.prepare(workspaceId, commandId)).status;
       },

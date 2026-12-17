@@ -2,6 +2,7 @@ import type { HumanActor } from '@tulipfarm/access';
 import { withHuman } from './saved-policy.ts';
 import { relation, type AgentStorage } from './store.ts';
 import type { createAgentRecordTools } from './record-tools.ts';
+import { unpublishedTableSignal } from './tools-observations.ts';
 
 export const tableWords = (text: string) =>
   text
@@ -269,6 +270,10 @@ export async function guessedChatTable(
     : latestNamed.length
       ? latestNamed
       : named(messages.map(message => message.text));
+  if (!target) {
+    const unpublished = await unpublishedTableSignal(runtime, workspaceId, actor, tableId);
+    if (unpublished) return { result: unpublished, sources: [] };
+  }
   if (found && !target && !requireNamed) return null;
   if (!requireNamed && target && !namesTable(latest, target.name) && !latestNamed.length) return null;
   if (target && (requireNamed ? matches.some(table => table.id === target.id) : namesTable(latest, target.name))) {

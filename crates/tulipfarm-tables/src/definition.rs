@@ -442,6 +442,13 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn assert_round_trip(raw: Value) {
+        let parsed: TableDefinition =
+            serde_json::from_value(raw.clone()).expect("deserialize TableDefinition");
+        let reserialized = serde_json::to_value(&parsed).expect("serialize TableDefinition");
+        assert_eq!(reserialized, raw);
+    }
+
     #[test]
     fn table_definition_round_trips_all_field_kinds_losslessly() {
         let raw = json!({
@@ -569,10 +576,7 @@ mod tests {
             ]
         });
 
-        let parsed: TableDefinition =
-            serde_json::from_value(raw.clone()).expect("deserialize TableDefinition");
-        let reserialized = serde_json::to_value(&parsed).expect("serialize TableDefinition");
-        assert_eq!(reserialized, raw);
+        assert_round_trip(raw);
     }
 
     #[test]
@@ -593,9 +597,6 @@ mod tests {
             "uniqueKeys": []
         });
 
-        let parsed: TableDefinition =
-            serde_json::from_value(raw.clone()).expect("deserialize legacy TableDefinition");
-        let reserialized = serde_json::to_value(&parsed).expect("serialize legacy TableDefinition");
-        assert_eq!(reserialized, raw);
+        assert_round_trip(raw);
     }
 }
