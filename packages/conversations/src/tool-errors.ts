@@ -5,6 +5,9 @@ import { retryableDatabaseConflict } from './runtime-helpers.ts';
 
 const retryableReads = new Set([
   'skills.read',
+  'schema.inspect',
+  'schema.status',
+  'schema.context',
   'tables.list',
   'tables.definitions',
   'tables.import.attachments',

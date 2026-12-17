@@ -76,7 +76,7 @@ export async function unpublishedTableSignal(
              (
                SELECT plan->'after'->>'label'
                FROM jsonb_array_elements(p.manifest->'plans') plan
-               WHERE plan->'input'->>'tableId' = $1::text
+               WHERE plan->'input'->>'tableId' = ($1::uuid)::text
                LIMIT 1
              ),
              'Untitled table'
@@ -84,7 +84,7 @@ export async function unpublishedTableSignal(
          FROM ${relation(tx, 'tf_table_executions')} e
          JOIN ${relation(tx, 'tf_table_proposals')} p ON p.id = e.proposal_id
          LEFT JOIN ${relation(tx, 'tf_table_catalog')} c ON c.id = e.table_id
-         WHERE e.table_id = $1
+         WHERE e.table_id = $1::uuid
            AND (c.id IS NULL OR c.applied_revision IS NULL)
            AND p.redacted_at IS NULL
            AND p.membership_id = $2
@@ -101,6 +101,13 @@ export async function unpublishedTableSignal(
       errorCode: row.error_code,
       displayName: row.display_name,
     };
-  }).catch(() => null);
+  }).catch((error: unknown) => {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
+        ? error.code
+        : undefined;
+    if (code?.startsWith('42')) throw error;
+    return null;
+  });
   return execution ? formatUnpublishedTableSignal(tableId, execution) : null;
 }

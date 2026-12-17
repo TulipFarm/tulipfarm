@@ -1,4 +1,5 @@
 import { API_CALL_LIMITS } from '@tulipfarm/api-calls/contracts';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { closeUnavailableDraft } from './activity.ts';
 import { createConversationRequests } from './requests.ts';
@@ -21,7 +22,7 @@ import {
   type AuthorizationTransaction,
 } from '@tulipfarm/access';
 
-import { afterCommit, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import { afterCommit, afterCommitMark, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { chatToolCallLimit } from './contracts.ts';
 import { notifyConversationTool } from './event-publisher.ts';
 import { conversationResultSchema, mergeSources, type SourceDependency } from './results.ts';
@@ -78,6 +79,8 @@ import {
 } from './runtime-helpers.ts';
 import type { TurnContext } from './runtime-context.ts';
 import { readOnlyTool, repairableToolFailure, retryToolRead } from './tool-errors.ts';
+
+const boundTransactionScope = new AsyncLocalStorage<{ tx: RuntimeTransaction; queue: Promise<unknown> }>();
 
 export function createTurnToolExecutor(deps: {
   runtime: ConversationRuntime;
@@ -275,13 +278,39 @@ export function createTurnToolExecutor(deps: {
           ).rowCount
         )
           throw new AccessDenied();
+        let savepointSeq = 0;
+        const topLevelScope = { tx, queue: Promise.resolve() as Promise<unknown> };
+        const runBound = async <R>(
+          workspace: string,
+          range: { minimum: number; maximum: number },
+          nested: (tx: RuntimeTransaction) => Promise<R>,
+        ): Promise<R> => {
+          if (workspace !== fence.workspaceId || tx.commonVersion < range.minimum || tx.commonVersion > range.maximum)
+            throw new AccessDenied();
+          if (chat.slack) await requireResultSources(tx, chat.requester, fence.conversationId, currentSources);
+          if (chat.context && externalContext) await externalContext(tx, fence, currentSources);
+          const savepoint = `tf_bound_tx_${++savepointSeq}`;
+          await tx.client.query(`SAVEPOINT ${savepoint}`);
+          const queued = afterCommitMark(tx.client);
+          try {
+            const childScope = { tx, queue: Promise.resolve() as Promise<unknown> };
+            const value = await boundTransactionScope.run(childScope, () => nested(tx));
+            await tx.client.query(`RELEASE SAVEPOINT ${savepoint}`);
+            return value;
+          } catch (error) {
+            await tx.client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`).catch(() => undefined);
+            await tx.client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => undefined);
+            queued.drop();
+            throw error;
+          }
+        };
         const bound: ConversationRuntime = {
-          transaction: async (workspace, range, action) => {
-            if (workspace !== fence.workspaceId || tx.commonVersion < range.minimum || tx.commonVersion > range.maximum)
-              throw new AccessDenied();
-            if (chat.slack) await requireResultSources(tx, chat.requester, fence.conversationId, currentSources);
-            if (chat.context && externalContext) await externalContext(tx, fence, currentSources);
-            return action(tx);
+          transaction: (workspace, range, nested) => {
+            const active = boundTransactionScope.getStore();
+            const parent = active?.tx === tx ? active : topLevelScope;
+            const next = parent.queue.then(() => runBound(workspace, range, nested));
+            parent.queue = next.catch(() => undefined);
+            return next;
           },
         };
         const result = await action(tx, {

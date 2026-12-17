@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { z } from 'zod';
 import { AccessDenied, McpEgressDenied, SourceAuthorizationUnavailable } from '@tulipfarm/access';
 import { observeTool } from '@tulipfarm/observability';
-import { commonCompatibility, StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
+import { afterCommit, commonCompatibility, StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import { createFiles } from '@tulipfarm/files';
 import { FileError } from '@tulipfarm/files/contracts';
 import { createTableService } from '../../../tables/dist/service.js';
@@ -747,6 +747,121 @@ test('an unavailable tool name ends the reply without a retry and logs its code'
     assert.equal(failure['error.code'], 'tool-unavailable');
   } finally {
     t.mock.restoreAll();
+    await f.close();
+  }
+});
+
+test('caught SQL errors inside bound runtime transactions roll back only their savepoint and keep the tool receipt healthy', async () => {
+  const f = await conversationFixture();
+  try {
+    const w = f.workspace,
+      chatId = randomUUID();
+    await f.store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+    const sent = await f.store.send(w.id, w.userId, chatId, {
+      commandId: randomUUID(),
+      messageId: randomUUID(),
+      parts: [{ kind: 'text', text: 'Inspect and update a table' }],
+    });
+    const committed: string[] = [];
+    const executor = createConversationExecutor(f.runtime, async ({ executeTool }) => {
+      const output = await executeTool('tables.propose', false, async context => {
+        const failed = await context.runtime
+          .transaction(w.id, commonCompatibility, async tx => {
+            afterCommit(tx.client, () => {
+              committed.push('rolled-back');
+            });
+            await tx.client.query('SELECT ($1::text), (gen_random_uuid() = $1)', [randomUUID()]);
+            return 'unexpected';
+          })
+          .catch(() => null);
+        assert.equal(failed, null);
+        const [first, second] = await Promise.all([
+          context.runtime.transaction(w.id, commonCompatibility, async tx => {
+            const [nestedFailed, nestedOk] = await Promise.all([
+              context.runtime
+                .transaction(w.id, commonCompatibility, async nestedTx => {
+                  afterCommit(nestedTx.client, () => {
+                    committed.push('nested-rolled-back');
+                  });
+                  await nestedTx.client.query('SELECT 1 / 0');
+                  return 'unexpected';
+                })
+                .catch(() => 'recovered-nested'),
+              context.runtime.transaction(w.id, commonCompatibility, async nestedTx => {
+                afterCommit(nestedTx.client, () => {
+                  committed.push('nested-ok');
+                });
+                const nestedRow = (await nestedTx.client.query('SELECT 3 AS ok')).rows[0];
+                return nestedRow.ok;
+              }),
+            ]);
+            const row = (await tx.client.query('SELECT 1 AS ok')).rows[0];
+            return { nestedFailed, nestedOk, ok: row.ok };
+          }),
+          context.runtime.transaction(w.id, commonCompatibility, async tx => {
+            afterCommit(tx.client, () => {
+              committed.push('sibling-ok');
+            });
+            const row = (await tx.client.query('SELECT 2 AS ok')).rows[0];
+            return row.ok;
+          }),
+        ]);
+        assert.deepEqual(first, { nestedFailed: 'recovered-nested', nestedOk: 3, ok: 1 });
+        assert.equal(second, 2);
+        return { result: { error: 'table-not-found', tables: [] }, sources: [] };
+      });
+      assert.equal(output.result.error, 'table-not-found');
+      return 'Recovered cleanly from missing table.';
+    });
+    assert.equal(
+      await executor.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 }),
+      'completed',
+    );
+    assert.deepEqual(committed, ['nested-ok', 'sibling-ok']);
+    const history = await f.store.history(w.id, w.userId, chatId);
+    assert.deepEqual(
+      history.messages[0].tools.map(tool => tool.status),
+      ['completed'],
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('schema.inspect, schema.status, and schema.context retry transient storage failures as read-only tools', async () => {
+  const f = await conversationFixture();
+  try {
+    const w = f.workspace,
+      chatId = randomUUID();
+    await f.store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+    const sent = await f.store.send(w.id, w.userId, chatId, {
+      commandId: randomUUID(),
+      messageId: randomUUID(),
+      parts: [{ kind: 'text', text: 'Inspect schema details' }],
+    });
+    const attempts = new Map<string, number>();
+    const executor = createConversationExecutor(f.runtime, async ({ executeTool }) => {
+      for (const tool of ['schema.inspect', 'schema.status', 'schema.context'] as const) {
+        const output = await executeTool(tool, false, async () => {
+          const count = (attempts.get(tool) ?? 0) + 1;
+          attempts.set(tool, count);
+          if (count < 2) throw new StorageUnavailableError('wait_timeout');
+          return { result: { tool, ok: true }, sources: [] };
+        });
+        assert.deepEqual(output.result, { tool, ok: true });
+      }
+      return 'Inspected all schema tools.';
+    });
+    assert.equal(
+      await executor.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 }),
+      'completed',
+    );
+    assert.deepEqual(Object.fromEntries(attempts), {
+      'schema.inspect': 2,
+      'schema.status': 2,
+      'schema.context': 2,
+    });
+  } finally {
     await f.close();
   }
 });

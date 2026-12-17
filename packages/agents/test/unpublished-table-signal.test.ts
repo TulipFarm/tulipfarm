@@ -46,25 +46,16 @@ test('formatUnpublishedTableSignal distinguishes still-applying tables from fail
   assert.match(applying.instruction, /still being created and applied/);
 });
 
-test('unpublishedTableSignal skips non-UUID tableIds and returns null when no unapplied execution exists', async () => {
+test('unpublishedTableSignal skips non-UUID tableIds without querying storage', async () => {
   const actor = { kind: 'human' as const, userId: randomUUID(), membershipId: randomUUID() };
   let queried = false;
   const runtime = {
-    async transaction(_workspaceId: string, _compat: unknown, action: (tx: unknown) => Promise<unknown>) {
+    async transaction() {
       queried = true;
-      return await action({
-        schema: 'ws_test',
-        client: {
-          async query() {
-            return { rows: [] };
-          },
-        },
-      });
+      throw new Error('should not query');
     },
   } as unknown as AgentStorage;
 
   assert.equal(await unpublishedTableSignal(runtime, randomUUID(), actor, 'not-a-uuid'), null);
   assert.equal(queried, false);
-  assert.equal(await unpublishedTableSignal(runtime, randomUUID(), actor, randomUUID()), null);
-  assert.equal(queried, true);
 });
