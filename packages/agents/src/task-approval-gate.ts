@@ -24,6 +24,7 @@ import { requireDraftSources } from './draft-sources.ts';
 import { taskAccessCheck, taskTransition } from './task-telemetry.ts';
 
 export const boundRuntime = (tx: AgentTransaction & { commonVersion: number }, workspaceId: string): AgentStorage => ({
+  transactionBound: true,
   transaction: async (id, range, operation) => {
     if (
       id.toLowerCase() !== workspaceId.toLowerCase() ||

@@ -2,7 +2,6 @@ import { z } from 'zod';
 import {
   AccessDenied,
   canAccessTable,
-  requireWorkflowAgentRead,
   requireWorkflowDefinitionSources,
   type AuthorizationTransaction,
   type HumanActor,
@@ -59,6 +58,7 @@ export function createWorkflowQueries(deps: {
     tx: AuthorizationTransaction,
     definition: z.infer<typeof definitionSchema>,
     membershipId: string,
+    mode?: 'execution' | 'definition',
   ) => Promise<void>;
 }) {
   const { options, providers, memberTransaction, read, authorizeSource, authorizeSources } = deps;
@@ -526,7 +526,6 @@ export function createWorkflowQueries(deps: {
     for (const step of parsed.steps) {
       if (isTableStep(step) && !(await canAccessTable(tx, actor, step.tableId, 'table.row.read')))
         throw new AccessDenied();
-      if (step.kind === 'agent') await requireWorkflowAgentRead(tx, actor, step.agentId);
       if (step.kind === 'http' && step.credential)
         await providers.authorize(
           tx,
@@ -569,7 +568,7 @@ export function createWorkflowQueries(deps: {
         ).rows[0];
         if (!row) throw new AccessDenied();
         const selected = definitionSchema.parse(row.definition);
-        await authorizeSources(tx, selected, actor.membershipId);
+        await authorizeSources(tx, selected, actor.membershipId, 'definition');
         await requireDefinitionProvenance(tx, actor, id, revision);
         return definitionViewSchema.parse({
           workflowId: id,

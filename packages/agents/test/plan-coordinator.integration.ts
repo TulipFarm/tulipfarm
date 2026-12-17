@@ -56,6 +56,9 @@ test(
     );
     const plans = createAgentPlans(runtime),
       coordinator = createPlanRuntime(runtime);
+    await runtime.transaction(w.id, coordinator.compatibility, async tx => {
+      assert.equal((await tx.client.query('SELECT current_user')).rows[0].current_user, w.names.runtime);
+    });
     let sequence = 0;
     async function receipt(tool, result) {
       const callId = randomUUID();
@@ -86,7 +89,13 @@ test(
           verificationTask: 'verify',
         },
         tasks: [
-          { key: 'setup', title: 'Set up agent', criteria: ['Agent is active'], assignee: { kind: 'coordinator' } },
+          {
+            key: 'setup',
+            title: 'Set up agent',
+            criteria: ['Agent is active'],
+            specs: [{ kind: 'agent', name: 'Support agent', role: 'Triage incoming requests' }],
+            assignee: { kind: 'coordinator' },
+          },
           {
             key: 'verify',
             title: 'Verify request',
@@ -103,6 +112,9 @@ test(
     const command = { planId: created.id, task: 'setup', expectedVersion: 0 };
     const claimed = await coordinator.claimCoordinator(w.id, w.userId, claimOrigin, command);
     assert.equal(claimed.task, 'setup');
+    assert.deepEqual((await plans.read(w.id, w.userId, created.id)).tasks.find(task => task.key === 'setup').specs, [
+      { kind: 'agent', name: 'Support agent', role: 'Triage incoming requests' },
+    ]);
     assert.deepEqual(await coordinator.claimCoordinator(w.id, w.userId, claimOrigin, command), claimed);
     await assert.rejects(
       coordinator.claimCoordinator(w.id, w.userId, { ...claimOrigin, epoch: 2 }, command),

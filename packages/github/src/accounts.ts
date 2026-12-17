@@ -558,35 +558,20 @@ export function createGitHubAccounts(options: {
             if (error instanceof GitHubCredentialRejected) return { kind: 'reject' as const, row };
             throw error;
           }
-          const who = await fetchIdentity(renewed.accessToken);
-          const renamed = Boolean(
-            who && row.identity && who.id === row.identity.id && who.login !== row.identity.login,
-          );
-          const nextIdentity = renamed ? who! : row.identity!;
           await tx.client.query(
-            `UPDATE ${relation(tx, 'accounts')} SET credential=$2,refresh_credential=$3,access_expires_at=clock_timestamp()+$4*interval '1 second',expires_at=clock_timestamp()+$5*interval '1 second',identity=$6 WHERE id=$1`,
+            `UPDATE ${relation(tx, 'accounts')} SET credential=$2,refresh_credential=$3,access_expires_at=clock_timestamp()+$4*interval '1 second',expires_at=clock_timestamp()+$5*interval '1 second' WHERE id=$1`,
             [
               row.id,
               cipher.encrypt(binding(workspaceId, row, 'token'), renewed.accessToken),
               cipher.encrypt(binding(workspaceId, row, 'refresh'), renewed.refreshToken),
               renewed.expiresIn,
               renewed.refreshExpiresIn,
-              nextIdentity,
             ],
           );
-          if (renamed && who && row.identity && hasMemberIdentities(tx)) {
-            await observeExternalHandle(tx, {
-              provider: 'github',
-              scope: identityProviders.github.defaultScope,
-              externalId: who.id,
-              handle: who.login,
-              priorHandle: row.identity.login,
-              source: 'oauth',
-            });
-          }
-          if (who) markSynced(workspaceId, row);
-          return { kind: 'renewed' as const };
+          return { kind: 'renewed' as const, identity: { row, accessToken: renewed.accessToken } };
         });
+        if (outcome.kind === 'renewed' && outcome.identity)
+          await syncIdentity(outcome.identity.row, outcome.identity.accessToken);
         return outcome.kind === 'reject' ? revoke(outcome.row) : outcome;
       };
       const syncIdentity = async (row: Row, accessToken: string) => {

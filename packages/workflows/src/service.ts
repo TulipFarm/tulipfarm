@@ -167,10 +167,11 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     tx: AuthorizationTransaction,
     definition: z.infer<typeof definitionSchema>,
     membershipId: string,
+    mode: 'execution' | 'definition' = 'execution',
   ) {
     for (const trigger of definition.triggers) await authorizeSource(tx, trigger, membershipId);
     await requireTableStepReader(tx, membershipId, definition);
-    await requireAgentStepReader(tx, membershipId, definition);
+    if (mode === 'execution') await requireAgentStepReader(tx, membershipId, definition);
     for (const step of definition.steps)
       if (step.kind === 'http' && step.credential)
         await providers.authorizeIntegration(tx, step.credential.integrationId, membershipId);

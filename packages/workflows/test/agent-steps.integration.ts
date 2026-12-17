@@ -4,10 +4,11 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
 import { workspaceTableMigrations } from '../../workspaces/src/table-migrations.ts';
-import { AccessDenied } from '@tulipfarm/access';
+import { AccessDenied, requireAgentGrant, requireWorkflowSource } from '@tulipfarm/access';
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { savedTaskAgent } from '../../agents/test/task-fixture.ts';
 import { createWorkflows } from '../src/service.ts';
+import { workflowCompatibility } from '../src/authorization.ts';
 import { activate } from './commands.fixture.ts';
 
 test(
@@ -340,7 +341,7 @@ test(
 );
 
 test(
-  'reading an agent workflow definition allows agent read without invoke and tolerates deleted agents',
+  'workflow readers can read embedded agent references without gaining agent or execution authority',
   { timeout: 60000 },
   async t => {
     const { db, runtime, workspace, agentId } = await agentWorkspace(t);
@@ -377,7 +378,25 @@ test(
       `INSERT INTO ${table('tf_workflow_grants')} (workflow_id,membership_id,permission) VALUES ($1,$2,'read')`,
       [id, reader.membershipId],
     );
-    await assert.rejects(service.definition(workspace.id, reader.userId, id), AccessDenied);
+    assert.equal((await service.definition(workspace.id, reader.userId, id)).definition.name, 'Agent triage');
+    const actor = { kind: 'human' as const, ...reader };
+    await runtime.transaction(workspace.id, workflowCompatibility, async tx => {
+      await requireWorkflowSource(tx, actor, { kind: 'workflow-definition', workflowId: id, revision });
+      await assert.rejects(requireAgentGrant(tx, actor, agentId, 'read'), AccessDenied);
+      await assert.rejects(requireAgentGrant(tx, actor, agentId, 'invoke'), AccessDenied);
+    });
+    await assert.rejects(
+      service.start(workspace.id, reader.userId, id, { requestId: randomUUID(), input: {} }),
+      AccessDenied,
+    );
+    await assert.rejects(
+      service.save(workspace.id, reader.userId, id, {
+        revision: randomUUID(),
+        expectedRevision: revision,
+        definition: (await service.definition(workspace.id, reader.userId, id)).definition,
+      }),
+      AccessDenied,
+    );
     await db.platform.query(
       `INSERT INTO ${table('tf_agent_person_grants')} (agent_id,membership_id,permission) VALUES ($1,$2,'read')`,
       [agentId, reader.membershipId],
@@ -386,5 +405,10 @@ test(
     await db.platform.query(`UPDATE ${table('tf_agents')} SET deleted_at=clock_timestamp() WHERE id=$1`, [agentId]);
     assert.equal((await service.definition(workspace.id, reader.userId, id)).definition.name, 'Agent triage');
     assert.equal((await service.definition(workspace.id, workspace.userId, id)).definition.name, 'Agent triage');
+    await db.platform.query(`DELETE FROM ${table('tf_workflow_grants')} WHERE workflow_id=$1 AND membership_id=$2`, [
+      id,
+      reader.membershipId,
+    ]);
+    await assert.rejects(service.definition(workspace.id, reader.userId, id), AccessDenied);
   },
 );

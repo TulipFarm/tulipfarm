@@ -271,9 +271,9 @@ export async function requireProtectedSource(
         if (source.readProof.operation.kind.startsWith('project.')) throw new AccessDenied();
         if (origin.kind === 'chat') {
           if (runId) throw new AccessDenied();
-          await requireOrdinaryGitHubChat(tx, actor, origin.conversationId);
+          await requireOrdinaryGitHubChat({ ...tx, readOnly: true }, actor, origin.conversationId);
         } else {
-          const task = await requireGitHubTask(tx, actor, origin.taskId);
+          const task = await requireGitHubTask({ ...tx, readOnly: true }, actor, origin.taskId);
           if (task.generation < origin.generation) throw new AccessDenied();
           if (
             runId &&
@@ -291,7 +291,7 @@ export async function requireProtectedSource(
         if (
           !(
             await tx.client.query(
-              `SELECT 1 FROM ${table(selectedTable)} WHERE ${column}=$1 AND integration_id=$2 AND integration_generation=$3 AND version=$4 AND investigation AND account_id IS NULL FOR SHARE`,
+              `SELECT 1 FROM ${table(selectedTable)} WHERE ${column}=$1 AND integration_id=$2 AND integration_generation=$3 AND version=$4 AND investigation AND account_id IS NULL`,
               [
                 origin.kind === 'chat' ? origin.conversationId : origin.taskId,
                 source.integrationId,

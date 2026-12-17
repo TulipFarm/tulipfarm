@@ -7,6 +7,7 @@ import { storedToolPresentation, storedToolStatus } from '@tulipfarm/conversatio
 import {
   AccessDenied,
   canAccessAsset,
+  deferRemoteSourceChecks,
   githubTaskContext,
   type HumanActor,
   lockAndResolveHuman,
@@ -142,6 +143,14 @@ export function createAgentTasks(
       );
     if (!row) throw new AccessDenied();
     return row;
+  }
+  async function reader<T>(
+    workspaceId: string,
+    user: string,
+    operation: (tx: AgentTransaction & { commonVersion: number }, actor: HumanActor) => Promise<T>,
+  ) {
+    const read = () => transaction(workspaceId, user, (tx, actor) => operation({ ...tx, readOnly: true }, actor));
+    return runtime.transactionBound ? read() : deferRemoteSourceChecks(read);
   }
   async function eligible(tx: AgentTransaction, actor: HumanActor, agentId: string, activationId?: string) {
     const bud = isBudAgent(agentId);
@@ -671,7 +680,7 @@ export function createAgentTasks(
   async function readResult(workspaceId: string, user: string, id: string, parentId?: string) {
     id = uuidSchema.parse(id);
     if (parentId) parentId = uuidSchema.parse(parentId);
-    return transaction(workspaceId, user, async (tx, actor) => {
+    return reader(workspaceId, user, async (tx, actor) => {
       const task = await owned(tx, actor, id);
       if (parentId) {
         const parent = await owned(tx, actor, parentId);
@@ -868,7 +877,7 @@ export function createAgentTasks(
   }
   async function read(workspaceId: string, user: string, id: string) {
     id = uuidSchema.parse(id);
-    return transaction(workspaceId, user, async (tx, actor) => {
+    return reader(workspaceId, user, async (tx, actor) => {
       const task = await owned(tx, actor, id);
       await retainedSources(tx, actor, id);
       const value = await summary(tx, task);
@@ -947,13 +956,13 @@ export function createAgentTasks(
       )
     )
       return;
-    await sourcesAllowed(tx, actor, [{ kind: 'task', taskId: id, throughSequence: row?.sequence }]);
+    await sourcesAllowed(tx, actor, [{ kind: 'task', taskId: id, throughSequence: row?.sequence }, ...retained]);
   }
   async function list(workspaceId: string, user: string, value: unknown = {}) {
     const query = taskListQuerySchema.parse(value);
     const position = query.after ? readTaskListCursor(query.after) : null;
     const scanLimit = query.search ? 1000 : query.limit + 1;
-    return transaction(workspaceId, user, async (tx, actor) => {
+    return reader(workspaceId, user, async (tx, actor) => {
       const rows = z
         .array(storedSchema.extend({ cursorCreatedAt: z.iso.datetime({ precision: 6 }) }))
         .parse(
@@ -1018,7 +1027,7 @@ export function createAgentTasks(
   async function history(workspaceId: string, user: string, id: string, value: unknown = {}) {
     id = uuidSchema.parse(id);
     const query = taskHistoryQuerySchema.parse(value);
-    return transaction(workspaceId, user, (tx, actor) => readHistory(tx, actor, id, query));
+    return reader(workspaceId, user, (tx, actor) => readHistory(tx, actor, id, query));
   }
   async function readHistory(
     tx: AgentTransaction,
@@ -1045,7 +1054,7 @@ export function createAgentTasks(
     return { messages, nextCursor: rows.length > query.limit ? (messages.at(-1)?.sequence ?? null) : null };
   }
   async function recent(workspaceId: string, user: string) {
-    return transaction(workspaceId, user, async (tx, actor) => {
+    return reader(workspaceId, user, async (tx, actor) => {
       const tasks = relation(tx, 'tf_agent_tasks');
       const titles = new Map<string, string>();
       const page = await visiblePage(
@@ -1077,7 +1086,7 @@ export function createAgentTasks(
   async function attachment(workspaceId: string, user: string, id: string, attachmentId: string) {
     id = uuidSchema.parse(id);
     attachmentId = uuidSchema.parse(attachmentId);
-    return transaction(workspaceId, user, async (tx, actor) => {
+    return reader(workspaceId, user, async (tx, actor) => {
       await owned(tx, actor, id);
       await retainedSources(tx, actor, id);
       const rows = z

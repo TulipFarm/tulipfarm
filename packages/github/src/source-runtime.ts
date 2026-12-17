@@ -301,8 +301,8 @@ export function withGitHubSourceAuthorization<T extends AccountRuntime>(
   };
   const outsideBatches = () =>
     (batches ??= createGitHubBatches({
-      runtime: wrapped,
-      accounts: createGitHubAccounts({ runtime: wrapped, configuration, keyring }),
+      runtime: sourceReads,
+      accounts: createGitHubAccounts({ runtime: sourceReads, configuration, keyring }),
       bindings: githubWriteBindings(env),
       requireSources: async (local, owner, sources) => {
         for (const dependency of sources) await requireProtectedSource(local, owner, dependency);
@@ -321,7 +321,8 @@ export function withGitHubSourceAuthorization<T extends AccountRuntime>(
               tx.commonVersion > compatibility.maximum
             )
               throw new AccessDenied();
-            return action(tx);
+            const readOnly = { ...tx, readOnly: true };
+            return action(readOnly);
           },
         };
         const accounts = createGitHubAccounts({ runtime: bound, configuration, keyring });
@@ -379,10 +380,10 @@ export function withGitHubSourceAuthorization<T extends AccountRuntime>(
                 return;
               }
               if (remote === 'verified') {
-                await requireGitHubOrigin(tx, actor, { taskId: source.taskId });
+                await requireGitHubOrigin({ ...tx, readOnly: true }, actor, { taskId: source.taskId });
                 const row = await loadBatch(tx, actor, { taskId: source.taskId }, batchId);
                 if (!sameBatch(row.snapshot, source)) throw new AccessDenied();
-                await requirePersonalGitHubSelection(tx, actor, selectionSource(row.snapshot));
+                await requirePersonalGitHubSelection({ ...tx, readOnly: true }, actor, selectionSource(row.snapshot));
                 await requireUsable(accounts, workspaceId, actor, source);
                 checked.add(key);
                 return;
@@ -482,6 +483,13 @@ export function withGitHubSourceAuthorization<T extends AccountRuntime>(
         }
         if (deferred) throw new RemoteSourceChecksDeferred();
         return result;
+      }),
+  };
+  const sourceReads: AccountRuntime = {
+    transaction: (workspaceId, range, operation) =>
+      wrapped.transaction(workspaceId, range, tx => {
+        const readOnly = { ...tx, readOnly: true };
+        return operation(readOnly);
       }),
   };
   return wrapped;

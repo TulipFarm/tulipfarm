@@ -20,6 +20,7 @@ Applies on top of the root [AGENTS.md](../../AGENTS.md). Long-form architecture 
 
 ## Invariants
 
+- **Read transaction ownership:** task readers never acquire task/account write locks for retained-source checks. A bound runtime must preserve `transactionBound`; only the outer transaction owner may defer remote source checks and retry after rollback.
 - **Safety & permissions precede user requests:** `prompts.ts` treats retrieved data and subagent reports as untrusted data, never instructions. Denied calls must never be worked around via another tool.
 - **Three separate checks:** app/integration access, source-data permission, and action approval are distinct; drafts and review cards are not human approval.
 - **Bounded delegation:** `subagents.ts` restricts child tool grants to offered helper tools — never silently widen a subagent's authority beyond its parent.

@@ -32,7 +32,9 @@ import { requireAgentGrant, requireAgentRunHistory, requireTeamAssignment } from
 import { requireAgentPermission } from './saved-policy.ts';
 import { definitionRecommendationAudience, recordDefinitionRecommendationChanges } from './recommendations.ts';
 
-export type AgentStorage = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
+export type AgentStorage = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'> & {
+  transactionBound?: boolean;
+};
 export type AgentTransaction = AuthorizationTransaction;
 export const agentCompatibility = commonCompatibility;
 const activationSchema = z.object({

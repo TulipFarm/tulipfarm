@@ -18,6 +18,12 @@ Applies on top of the root [AGENTS.md](../../AGENTS.md).
 2. Bump `commonCompatibility.maximum` in `src/runtime.ts` (or use `node tooling/bump-common-compatibility.ts`).
 3. Update stream-length assertions and any stale maximum pins across the repo — `tooling/check-compatibility-pins.test.ts` (run by `pnpm lint`) fails on any unallowlisted lower maximum. Do not alter explicitly allowlisted historical streams.
 4. Keep migrations idempotent/forward-only and compatible with rolling deployments across `apps/api` and `apps/worker`.
+5. Every new table or column used by runtime code needs explicit runtime-role GRANT coverage. Exercise the actual SELECT/INSERT/UPDATE path through a non-admin workspace runtime login; owner/admin fixtures cannot detect missing column grants.
+
+## Locking Invariants
+
+- GET/read paths and source revalidation must not acquire task mutation locks or conflicting account/row write locks. Keep mutation serialization at the owning command or execution boundary, not in recursive source reads.
+- Resolve remote source authorization outside database transactions, then revalidate current membership, selection and generation before exposing results. Never hold database locks across provider IO.
 
 ## Verification
 

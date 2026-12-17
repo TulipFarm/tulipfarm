@@ -31,9 +31,10 @@ import {
   SourceAuthorizationUnavailable,
   withRemoteSourceCheckMemo,
 } from '@tulipfarm/access';
-import { loadPlatformBaseline } from '../../workspace-storage/test/integration/fixture.ts';
+import { connect, loadPlatformBaseline } from '../../workspace-storage/test/integration/fixture.ts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { modelCatalogOf } from '../../../apps/worker/test/model-catalog-fixture.ts';
+import { taskOutputAllowed } from '../../agents/src/task-approval-gate.ts';
 
 const change = { kind: 'issue.create', owner: 'octocat', repo: 'private', title: 'Task issue', body: 'Reviewed body' };
 const repositoryRead = {
@@ -242,6 +243,57 @@ test('single connected GitHub account is auto-selected for task reads and github
   });
   assert.equal(await f.executor.execute(read), 'completed');
   assert.equal((await f.executor.readResult(read, f.actor)).result.data.data.name, 'private');
+});
+
+test('task approval source reads do not wait on task or account writers and still reject revoked selections', async t => {
+  const f = await setup(t);
+  await f.select();
+  const read = await f.queue(repositoryRead);
+  assert.equal(await f.executor.execute(read), 'completed');
+  const result = (await f.executor.readResult(read, f.actor)).result;
+  await f.db.platform.query(`UPDATE ${f.table('tf_agent_task_messages')} SET sources=$2 WHERE task_id=$1`, [
+    f.task.id,
+    JSON.stringify(result.sources),
+  ]);
+  async function checkWhileLocked() {
+    const holder = await connect(f.db.login(f.one));
+    await holder.query('BEGIN');
+    try {
+      await holder.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 648291))', [
+        `${f.one.names.schema}:${f.task.id}`,
+      ]);
+      await holder.query(`SELECT id FROM ${f.table('tf_github_accounts')} WHERE id=$1 FOR UPDATE`, [f.accountId]);
+      const owner = await deferRemoteSourceChecks(() =>
+        f.runtime.transaction(f.one.id, commonCompatibility, async tx => {
+          await tx.client.query(`SET LOCAL lock_timeout='100ms'`);
+          return taskOutputAllowed(tx, f.one.id, f.run.runId, false);
+        }),
+      );
+      assert.deepEqual(owner, f.actor);
+    } finally {
+      await holder.query('ROLLBACK');
+      await holder.end();
+    }
+  }
+  await checkWhileLocked();
+  const proposal = await f.queue({ tool: 'github.personal.propose', actions: [change] });
+  assert.equal(await f.executor.execute(proposal), 'waiting');
+  const batch = (await f.batches.list(f.one.id, f.actor.userId, { taskId: f.task.id })).batches[0];
+  await f.decide(f.one.id, f.actor.userId, { taskId: f.task.id }, batch.snapshot.id, {
+    digest: batch.digest,
+    decision: 'approve',
+  });
+  assert.equal(await f.executor.execute(proposal), 'completed');
+  await checkWhileLocked();
+  await f.db.platform.query(`UPDATE ${f.table('tf_github_task_selection')} SET version=version+1 WHERE task_id=$1`, [
+    f.task.id,
+  ]);
+  await assert.rejects(
+    deferRemoteSourceChecks(() =>
+      f.runtime.transaction(f.one.id, commonCompatibility, tx => taskOutputAllowed(tx, f.one.id, f.run.runId, false)),
+    ),
+    AccessDenied,
+  );
 });
 
 test('task account is explicitly selected and exact GitHub batch survives a resumed executor', async t => {

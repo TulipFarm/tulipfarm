@@ -53,7 +53,8 @@ export function withoutGitHubSourcesBefore(sources: unknown, taskId: string, gen
 }
 export async function requireGitHubTask(tx: AuthorizationTransaction, actor: HumanActor, taskId: string) {
   await currentMember(tx, actor);
-  await tx.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 648291))', [`${tx.schema}:${taskId}`]);
+  if (!tx.readOnly)
+    await tx.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 648291))', [`${tx.schema}:${taskId}`]);
   const task = z
     .object({ agent_id: z.uuid(), generation: z.number(), status: z.string() })
     .optional()
