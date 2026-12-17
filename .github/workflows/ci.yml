@@ -386,6 +386,8 @@ jobs:
           key: cargo-postgres-parity-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             cargo-postgres-parity-${{ runner.os }}-${{ runner.arch }}-
+      - name: Create the local database roles
+        run: psql "$TEST_ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f infra/postgres/init.sql
       - name: Run table PostgreSQL parity tests
         run: cargo test --test postgres_parity -p tulipfarm-tables
       - name: Run access PostgreSQL parity tests
