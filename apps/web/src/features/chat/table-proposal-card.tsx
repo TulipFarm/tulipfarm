@@ -772,7 +772,7 @@ function ValidTableProposalCard({ workspaceId, chatId, id, userId, membershipId,
                               : `${completed} of ${view.plans.length} table changes completed${view.status === 'approved' ? ' · Waiting to start' : ''}`}
                   </p>
                 </div>
-                {(read.delayed || uncertain) && checkStatus}
+                {checkStatus}
               </header>
               <div className="max-h-44 space-y-2.5 overflow-y-auto px-4 py-2">
                 {!requester && (

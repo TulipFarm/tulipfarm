@@ -996,7 +996,7 @@ function PlanReference({
   const current = latest ?? plan;
   const controlled = latest ?? (view || failed ? plan : null);
   const { status, tone } = planStatus({ ...current, pause: latest?.pause ?? null });
-  const viewingInCanvas = canvas.open && canvas.activeId === `plan:${plan.id}`;
+  const viewingInCanvas = canvas.open && canvas.activeId === `plan:${plan.id}` && view !== null;
   const activeTask = view?.tasks.find(task => task.state === 'running');
   useResultAttention(`plan:${plan.id}`, tone === 'attention', 'A plan needs your attention');
   const evidence = new Set(

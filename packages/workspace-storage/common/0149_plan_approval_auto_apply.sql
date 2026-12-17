@@ -1,6 +1,8 @@
 ALTER TABLE {{schema}}.tf_agent_plan_tasks
   ADD COLUMN IF NOT EXISTS specs jsonb NOT NULL DEFAULT '[]'::jsonb;
 
+GRANT SELECT ON {{schema}}.tf_agent_plans, {{schema}}.tf_agent_plan_approvals TO {{migration}}, {{customOwner}};
+
 DROP INDEX IF EXISTS {{schema}}.tf_action_review_authoring_turn;
 CREATE UNIQUE INDEX tf_action_review_authoring_turn
   ON {{schema}}.tf_action_review_receipts(turn_id, action)

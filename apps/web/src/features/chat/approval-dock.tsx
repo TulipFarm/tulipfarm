@@ -153,11 +153,7 @@ function entryName(entry: Entry) {
 export function ApprovalDock() {
   const dock = useContext(ApprovalDockContext);
   if (!dock) return null;
-  const entries = dock.entries.filter(
-    entry =>
-      entry.id === dock.activeId ||
-      (entry.status !== 'superseded' && entry.status !== 'completed' && entry.status !== 'rejected'),
-  );
+  const entries = dock.entries.filter(entry => entry.status !== 'superseded' || entry.id === dock.activeId);
   const docked = entries.find(entry => entry.id === dock.activeId);
   const settled = !!docked && !activeStatuses.has(docked.status) && docked.status !== 'loading';
   const running = !!docked && (docked.status === 'running' || docked.status === 'approved');
