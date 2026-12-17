@@ -12,6 +12,7 @@ import { toast } from '@tulipfarm/sprout/toast';
 import { useFeatureRead } from '@/lib/query';
 import { codeSessionApi } from './api';
 import { GitHubRepositoryPicker } from './GitHubRepositoryPicker';
+import { LiveTerminalCanvas } from './LiveTerminalCanvas';
 import { useFlag } from '@/lib/feature-flags';
 
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -35,6 +36,7 @@ export function CodeSessionTaskSection({
   rowId,
   title,
   description,
+  hideLauncherWhenEmpty = false,
 }: {
   workspaceId: string;
   workspaceSlug: string;
@@ -42,6 +44,7 @@ export function CodeSessionTaskSection({
   rowId: string;
   title: string;
   description: string | null | undefined;
+  hideLauncherWhenEmpty?: boolean;
 }) {
   const codeSessionsEnabled = useFlag('code-sessions');
   const api = useMemo(() => codeSessionApi(workspaceId), [workspaceId]);
@@ -75,8 +78,10 @@ export function CodeSessionTaskSection({
   const rowSessions = sessions.state.kind === 'ready' ? sessions.state.data.sessions : [];
   const activeSession = rowSessions.find(session => !['merged', 'stopped', 'failed'].includes(session.stage));
   const latestSession = activeSession ?? rowSessions[0] ?? null;
+  const isLatestActive = latestSession !== null && !['merged', 'stopped', 'failed'].includes(latestSession.stage);
 
   if (!codeSessionsEnabled || (avail && !avail.enabled)) return null;
+  if (hideLauncherWhenEmpty && !latestSession) return null;
 
   const effectiveRepo = repository.trim() || repoItems[0]?.fullName || '';
   const selectedAgent = avail?.agents.find(item => item.agent === agent);
@@ -126,18 +131,21 @@ export function CodeSessionTaskSection({
       </div>
 
       {latestSession ? (
-        <TaskSessionSummary
-          session={latestSession}
-          workspaceSlug={workspaceSlug}
-          onStop={
-            latestSession.isOwner && !['merged', 'stopped', 'failed'].includes(latestSession.stage)
-              ? async () => {
-                  await api.stop(latestSession.id);
-                  await sessions.refresh();
-                }
-              : undefined
-          }
-        />
+        <div className="space-y-3">
+          <TaskSessionSummary
+            session={latestSession}
+            workspaceSlug={workspaceSlug}
+            onStop={
+              latestSession.isOwner && isLatestActive
+                ? async () => {
+                    await api.stop(latestSession.id);
+                    await sessions.refresh();
+                  }
+                : undefined
+            }
+          />
+          {isLatestActive && <LiveTerminalCanvas workspaceId={workspaceId} sessionId={latestSession.id} />}
+        </div>
       ) : (
         <div className="space-y-2.5 text-sm">
           <p className="text-xs text-muted-foreground">

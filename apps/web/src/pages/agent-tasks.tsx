@@ -2,7 +2,6 @@ import { DataList, DataListCell, DataListRow, DataListSecondary } from '@/compon
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
 import { workspaceRoute, agentTaskRoute } from '@/router';
-import { Alert, AlertDescription, AlertTitle } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
 import { Field } from '@tulipfarm/sprout/field';
 import { Textarea } from '@tulipfarm/sprout/textarea';
@@ -16,6 +15,8 @@ import { SearchField } from '@tulipfarm/sprout/search-field';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { AgentTasksSample, StatePanel } from '@tulipfarm/sprout/state-panel';
 import { ReadFeedback, ReadError } from '@/components/read-feedback';
+import { duration } from '@/features/task-board/live';
+import { ExecutionStageBar, executionPhaseFromRun, GroupedExecutionSteps } from '@/features/tasks/execution-steps';
 import {
   useTaskApi,
   useTasks,
@@ -25,6 +26,7 @@ import {
   useTaskProposal,
   useTaskAttachment,
   useTaskSlackActions,
+  taskAcceptsMessage,
   taskPending as pending,
 } from '@/features/tasks/queries';
 import { useTableWrite } from '@/features/tables/use-table-write';
@@ -59,7 +61,6 @@ import { apiOrigin } from '@/lib/auth';
 import { isBrowserTool, LiveBrowserCanvas } from '@/features/browser/live-browser';
 import { writesAllowed } from '@/lib/http';
 import { GitHubChatResponse } from '@/features/chat/github-download';
-import { ActivityResultCard } from '@/features/chat/activity-result-card';
 
 function TaskRead<T>({
   state,
@@ -157,7 +158,9 @@ export function AgentTasksPage() {
                               ? 'success'
                               : task.status === 'pending'
                                 ? 'secondary'
-                                : 'warning'
+                                : task.status === 'failed'
+                                  ? 'destructive'
+                                  : 'warning'
                           }
                         >
                           <Status state={taskStatusStates[task.status]} size="sm" tooltip={false} aria-hidden="true" />
@@ -306,10 +309,10 @@ function TaskDetail({ workspace, taskId }: { workspace: { id: string; slug: stri
               task={task}
               actions={
                 task.agentLifecycle === 'active' &&
-                task.status !== 'completed' && (
+                task.status === 'pending' && (
                   <Button
                     variant="outline"
-                    disabled={pausing || task.status === 'paused'}
+                    disabled={pausing}
                     onClick={() => {
                       if (pausing) return;
                       setPausing(true);
@@ -332,22 +335,18 @@ function TaskDetail({ workspace, taskId }: { workspace: { id: string; slug: stri
                         .finally(() => setPausing(false));
                     }}
                   >
-                    {pausing ? 'Pausing task…' : 'Pause task'}
+                    {pausing ? 'Pausing run…' : 'Pause run'}
                   </Button>
                 )
               }
             />
             {pauseError && <p role="alert">Pause is unconfirmed. Check task status before continuing.</p>}
-            {task.status !== 'completed' &&
-              task.status !== 'failed' &&
-              task.activity.some(activity => isBrowserTool(activity.tool)) && (
-                <LiveBrowserCanvas workspaceId={workspace.id} target={{ kind: 'run', taskId }} />
-              )}
-            <TaskHistory
-              key={`history/${taskId}`}
+            <TaskStageAndActions
+              key={`stage/${taskId}`}
               api={api}
               taskId={taskId}
               workspaceId={workspace.id}
+              workspaceSlug={workspace.slug}
               task={task}
               refreshTask={read.refresh}
               details={
@@ -357,86 +356,86 @@ function TaskDetail({ workspace, taskId }: { workspace: { id: string; slug: stri
                     <section aria-label="Task accounting" className="space-y-3">
                       <dl className="grid gap-3 sm:grid-cols-2">
                         <div>
-                          <dt>Credits used</dt>
+                          <dt className="text-xs text-muted-foreground">Credits used</dt>
                           <dd>{taskCredits(task.cost.chargedCreditUnits)}</dd>
                         </div>
                         <div>
-                          <dt>Credits reserved</dt>
+                          <dt className="text-xs text-muted-foreground">Credits reserved</dt>
                           <dd>{taskCredits(task.cost.heldCreditUnits)}</dd>
                         </div>
                         <div>
-                          <dt>Tool calls</dt>
+                          <dt className="text-xs text-muted-foreground">Tool calls</dt>
                           <dd>
                             {task.toolCalls} of {task.limits.toolCalls}
                           </dd>
                         </div>
                         <div>
-                          <dt>Active time</dt>
+                          <dt className="text-xs text-muted-foreground">Active time</dt>
                           <dd>
-                            {Number(task.activeMilliseconds) / 1000} seconds of {task.limits.activeMilliseconds / 60000}{' '}
-                            minutes
+                            {duration(Number(task.activeMilliseconds))} of {task.limits.activeMilliseconds / 60000} min
                           </dd>
                         </div>
                       </dl>
-                      <p className="break-all text-sm text-muted-foreground">Task ID: {task.id}</p>
-                      <p className="break-all text-sm text-muted-foreground">
+                      <p className="break-all text-xs text-muted-foreground">Run ID: {task.id}</p>
+                      <p className="break-all text-xs text-muted-foreground">
                         Pinned definition {task.definitionRevision}
                       </p>
                     </section>
                   </AccordionContent>
                 </AccordionItem>
               }
-            />
-            {task.agentLifecycle !== 'active' && (
-              <p role="status">
-                The agent for this task was {task.agentLifecycle}. You can read this task but not continue it.
-              </p>
-            )}
-            {task.agentLifecycle === 'active' && (
-              <McpPrivateContext
-                workspaceId={workspace.id}
-                origin={{ kind: 'task', id: taskId, agentId: task.agentId }}
-              />
-            )}
-            {task.agentLifecycle === 'active' && (
-              <>
-                <GitHubTaskSourceCard
-                  workspaceId={workspace.id}
-                  chatId={taskId}
-                  slug={workspace.slug}
-                  requested={task.skills.some(skill => skill.id === 'github-investigation')}
-                  disabled={!['paused', 'waiting-clarification', 'failed'].includes(task.status)}
-                  working={task.status === 'pending'}
-                  picked={() => void read.refresh()}
-                />
+            >
+              {task.status !== 'completed' &&
+                task.status !== 'failed' &&
+                task.activity.some(activity => isBrowserTool(activity.tool)) && (
+                  <LiveBrowserCanvas workspaceId={workspace.id} target={{ kind: 'run', taskId }} />
+                )}
+              {task.agentLifecycle === 'active' && (
                 <GitHubBatches
                   workspaceId={workspace.id}
                   chatId={taskId}
                   task
                   revision={`${task.status}/${task.toolCalls}/${task.activeMilliseconds}`}
                 />
-              </>
-            )}
-            <TaskSecretRequests
-              workspaceId={workspace.id}
-              taskId={taskId}
-              revision={`${task.status}/${task.toolCalls}/${task.activeMilliseconds}`}
-              onSettled={read.refresh}
-            />
-            <TaskApiCalls
-              workspaceId={workspace.id}
-              taskId={taskId}
-              revision={`${task.status}/${task.toolCalls}/${task.activeMilliseconds}`}
-            />
-            <ActivityResultCard id={`task-activity:${taskId}`} items={task.activity} title="Task actions" />
-            <TaskProposals
-              key={`proposals/${taskId}`}
-              api={api}
-              taskId={taskId}
-              generation={task.generation}
-              running={pending(task)}
-            />
-            <TaskSlackActions workspaceId={workspace.id} taskId={taskId} refresh={read.refresh} />
+              )}
+              <TaskSecretRequests
+                workspaceId={workspace.id}
+                taskId={taskId}
+                revision={`${task.status}/${task.toolCalls}/${task.activeMilliseconds}`}
+                onSettled={read.refresh}
+              />
+              <TaskApiCalls
+                workspaceId={workspace.id}
+                taskId={taskId}
+                revision={`${task.status}/${task.toolCalls}/${task.activeMilliseconds}`}
+              />
+              <TaskProposals
+                key={`proposals/${taskId}`}
+                api={api}
+                taskId={taskId}
+                generation={task.generation}
+                running={pending(task)}
+              />
+              <TaskSlackActions workspaceId={workspace.id} taskId={taskId} refresh={read.refresh} />
+              <GroupedExecutionSteps items={task.activity} />
+              {task.agentLifecycle === 'active' && (
+                <div className="space-y-3">
+                  <GitHubTaskSourceCard
+                    workspaceId={workspace.id}
+                    chatId={taskId}
+                    slug={workspace.slug}
+                    requested={task.skills.some(skill => skill.id === 'github-investigation')}
+                    disabled={!['paused', 'waiting-clarification', 'failed'].includes(task.status)}
+                    working={task.status === 'pending'}
+                    picked={() => void read.refresh()}
+                  />
+                  <McpPrivateContext
+                    workspaceId={workspace.id}
+                    origin={{ kind: 'task', id: taskId, agentId: task.agentId }}
+                  />
+                </div>
+              )}
+            </TaskStageAndActions>
           </>
         )}
       </TaskRead>
@@ -495,104 +494,75 @@ function useTaskWait(workspaceId: string, task: TaskSummary) {
   return { label: taskStatusLabel(task), next: taskNextStep(task) };
 }
 
+function taskBadgeVariant(status: TaskSummary['status']): 'success' | 'secondary' | 'destructive' | 'warning' {
+  if (status === 'completed') return 'success';
+  if (status === 'pending') return 'secondary';
+  if (status === 'failed') return 'destructive';
+  return 'warning';
+}
+
 function TaskHeading({ workspaceId, task, actions }: { workspaceId: string; task: TaskSummary; actions: ReactNode }) {
-  const { workspaceSlug } = workspaceRoute.useParams();
   const identity = useTaskIdentity(workspaceId, task.id, task.agentId, task.agentLifecycle);
   const wait = useTaskWait(workspaceId, task);
   return (
-    <header className="space-y-3">
+    <header className="space-y-2">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <h1 className="min-w-0 flex-1 break-words text-2xl font-medium">
-          {identity.state.kind === 'ready' ? identity.state.data.title : 'Private agent task'}
+          {identity.state.kind === 'ready' ? identity.state.data.title : 'Agent run'}
         </h1>
         {actions && <div className="flex shrink-0 flex-wrap gap-2">{actions}</div>}
       </div>
-      {identity.state.kind === 'ready' && (
-        <dl className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
-          <div className="space-y-0.5">
-            <dt className="text-muted-foreground">Agent</dt>
-            <dd className="break-words">{identity.state.data.agent}</dd>
-          </div>
-          <div className="space-y-0.5">
-            <dt className="text-muted-foreground">Started</dt>
-            <dd>
-              <time dateTime={task.createdAt} className="tabular-nums">
-                {taskTime(task.createdAt)}
-              </time>
-            </dd>
-          </div>
-          <div className="space-y-0.5">
-            <dt className="text-muted-foreground">Who can see it</dt>
-            <dd>Only you</dd>
-          </div>
-        </dl>
-      )}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-muted-foreground">
+        <Badge variant={taskBadgeVariant(task.status)}>
+          <Status state={taskStatusStates[task.status]} size="sm" tooltip={false} aria-hidden="true" />
+          {wait.label}
+        </Badge>
+        {identity.state.kind === 'ready' && (
+          <>
+            <span className="font-medium text-foreground">{identity.state.data.agent}</span>
+            <span aria-hidden="true">·</span>
+            <time dateTime={task.createdAt} className="tabular-nums">
+              Started {taskTime(task.createdAt)}
+            </time>
+            <span aria-hidden="true">·</span>
+            <span>Only you</span>
+          </>
+        )}
+      </div>
       {identity.state.kind === 'error' && (
-        <div>
-          <p role="alert">The task subject could not load.</p>
-          <Button variant="outline" onClick={() => void identity.refresh()}>
-            Retry task identity
+        <div className="flex items-center gap-2 text-sm">
+          <p role="alert">The run subject could not load.</p>
+          <Button size="sm" variant="outline" onClick={() => void identity.refresh()}>
+            Retry
           </Button>
         </div>
-      )}
-      {task.status === 'failed' ? (
-        <Alert variant="destructive" role="alert">
-          <AlertTitle>{wait.label}</AlertTitle>
-          <AlertDescription>
-            <div className="space-y-2">
-              <p>
-                {task.failureReason === 'authority-revoked'
-                  ? 'Agent permissions or activation changed before the run could finish.'
-                  : wait.next}
-              </p>
-              <div>
-                <Button
-                  size="sm"
-                  variant="default"
-                  nativeButton={false}
-                  render={
-                    <Link
-                      to="/$workspaceSlug"
-                      params={{ workspaceSlug }}
-                      search={{ intent: 'fix-task', taskId: task.id }}
-                    />
-                  }
-                >
-                  Fix with Bud
-                </Button>
-              </div>
-            </div>
-          </AlertDescription>
-        </Alert>
-      ) : (
-        <>
-          <p role="status" className="font-medium">
-            {wait.label}
-          </p>
-          {task.agentLifecycle === 'active' && <p>{wait.next}</p>}
-        </>
       )}
     </header>
   );
 }
 
-function TaskHistory({
+function TaskStageAndActions({
   api,
   taskId,
   workspaceId,
+  workspaceSlug,
   task,
   refreshTask,
   details,
+  children,
 }: {
   api: ReturnType<typeof taskApi>;
   taskId: string;
   workspaceId: string;
+  workspaceSlug: string;
   task: TaskSummary;
   refreshTask: () => Promise<void>;
   details: ReactNode;
+  children: ReactNode;
 }) {
   const [fileError, setFileError] = useState('');
   const [downloading, setDownloading] = useState(false);
+  const wait = useTaskWait(workspaceId, task);
   async function download(id: string, filename: string) {
     if (downloading) return;
     setDownloading(true);
@@ -612,97 +582,174 @@ function TaskHistory({
     }
   }
   const read = useTaskHistory(api, taskId, task);
+  const completedSteps = task.activity.filter(item => item.status === 'completed').length;
+  const activeStep =
+    task.activity.find(item => item.status === 'running') ?? task.activity.find(item => item.status !== 'completed');
+  const activeMs = Number(task.activeMilliseconds);
+  const canReply = task.agentLifecycle === 'active' && taskAcceptsMessage(task.status);
+  const stageTone =
+    task.status === 'failed'
+      ? 'border-l-2 border-l-destructive bg-card'
+      : task.status === 'waiting-approval' || task.status === 'waiting-clarification' || task.status === 'paused'
+        ? 'border-l-2 border-l-warning bg-card'
+        : task.status === 'pending'
+          ? 'border-l-2 border-l-info bg-card'
+          : 'bg-card';
+  const stageDescription =
+    task.status === 'failed' && task.failureReason === 'authority-revoked'
+      ? 'Agent permissions or activation changed before the run could finish.'
+      : task.status === 'waiting-approval' && activeStep
+        ? `Waiting for approval before continuing with ${activeStep.presentation.label}.`
+        : wait.next;
   return (
-    <section aria-label="Task history" className="space-y-4">
+    <div className="space-y-6">
       <TaskRead state={read.state} refresh={read.refresh}>
-        {messages => (
-          <>
-            {messages.some(message => message.role === 'agent' && message.generation === task.generation) ? (
-              <section aria-label="Latest task update" className="space-y-2">
-                <h2 className="text-lg font-medium">{task.status === 'completed' ? 'Result' : 'Latest update'}</h2>
-                <GitHubChatResponse workspaceId={workspaceId} chatId={taskId} task>
-                  {messages.filter(message => message.role === 'agent' && message.generation === task.generation).at(-1)
-                    ?.text ?? ''}
-                </GitHubChatResponse>
+        {messages => {
+          const latestUpdate = messages
+            .filter(message => message.role === 'agent' && message.generation === task.generation)
+            .at(-1)?.text;
+          const files = [
+            ...new Map(
+              messages.flatMap(message =>
+                message.sources.flatMap(source =>
+                  source.kind === 'attachment' ? [[source.attachmentId, source] as const] : [],
+                ),
+              ),
+            ).values(),
+          ];
+          return (
+            <>
+              <section
+                aria-label="Current stage"
+                role={task.status === 'failed' ? 'alert' : undefined}
+                className={`space-y-3 rounded-lg border p-4 ${stageTone}`}
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 role={task.status === 'failed' ? undefined : 'status'} className="text-sm font-medium">
+                    {wait.label}
+                  </h2>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {task.activity.length > 0
+                      ? `${completedSteps} of ${task.activity.length} steps`
+                      : `${task.toolCalls} ${task.toolCalls === 1 ? 'step' : 'steps'}`}
+                    {activeMs > 0 ? ` · ${duration(activeMs)} active` : ''}
+                  </span>
+                </div>
+                <ExecutionStageBar phase={executionPhaseFromRun(task.status)} hasCompletedSteps={completedSteps > 0} />
+                {activeStep && task.status !== 'completed' && task.status !== 'failed' && (
+                  <p className="text-sm font-medium">
+                    {activeStep.status === 'running' ? 'Working on: ' : 'Paused on: '}
+                    {activeStep.presentation.label}
+                  </p>
+                )}
+                {task.agentLifecycle === 'active' && (
+                  <p className="text-sm text-muted-foreground">{stageDescription}</p>
+                )}
+                {task.agentLifecycle !== 'active' && (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    The agent for this run was {task.agentLifecycle}. You can read this run but not continue it.
+                  </p>
+                )}
+                {latestUpdate && (
+                  <div className="space-y-1 border-t pt-3">
+                    <p className="text-xs font-medium text-muted-foreground">
+                      {task.status === 'completed' ? 'Result' : 'Latest update'}
+                    </p>
+                    <GitHubChatResponse workspaceId={workspaceId} chatId={taskId} task>
+                      {latestUpdate}
+                    </GitHubChatResponse>
+                  </div>
+                )}
+                {task.status === 'failed' && (
+                  <div>
+                    <Button
+                      size="sm"
+                      variant="default"
+                      nativeButton={false}
+                      render={
+                        <Link
+                          to="/$workspaceSlug"
+                          params={{ workspaceSlug }}
+                          search={{ intent: 'fix-task', taskId: task.id }}
+                        />
+                      }
+                    >
+                      Fix with Bud
+                    </Button>
+                  </div>
+                )}
               </section>
-            ) : (
-              <p>No agent update for this request yet.</p>
-            )}
-            <Accordion multiple>
-              <AccordionItem value="history">
-                <AccordionTrigger>Request and history</AccordionTrigger>
-                <AccordionContent keepMounted>
-                  {messages.length ? (
-                    <ol className="space-y-4">
-                      {messages.map(message => (
-                        <li key={message.sequence} className="space-y-1 break-words">
-                          <h3 className="font-medium">{message.role === 'owner' ? 'You' : 'Agent'}</h3>
-                          <GitHubChatResponse workspaceId={workspaceId} chatId={taskId} task>
-                            {message.text}
-                          </GitHubChatResponse>
-                          {message.sources.length > 0 && (
-                            <p className="text-sm text-muted-foreground">
-                              {message.sources.length} explicit source references. Access is checked on each read.
-                            </p>
-                          )}
-                        </li>
-                      ))}
-                    </ol>
-                  ) : (
-                    <p>No messages yet.</p>
-                  )}
-                </AccordionContent>
-              </AccordionItem>
-              {details}
-            </Accordion>
-            <section aria-label="Retained files" className="space-y-2">
-              {[
-                ...new Map(
-                  messages.flatMap(message =>
-                    message.sources.flatMap(source =>
-                      source.kind === 'attachment' ? [[source.attachmentId, source] as const] : [],
-                    ),
-                  ),
-                ).values(),
-              ].map(source => (
-                <RetainedFile
-                  key={source.attachmentId}
+              {children}
+              {canReply && (
+                <TaskComposer
+                  api={api}
                   workspaceId={workspaceId}
-                  conversationId={source.conversationId}
-                  id={source.attachmentId}
-                  disabled={downloading}
-                  download={filename => void download(source.attachmentId, filename)}
+                  concealed={false}
+                  enabled={read.state.kind === 'ready' && !read.state.error && !read.state.refreshing}
+                  mode={{
+                    kind: 'reply',
+                    task,
+                    sequence: messages.at(-1)?.sequence ?? 0,
+                  }}
+                  accepted={() => {
+                    void refreshTask();
+                    void read.refresh();
+                  }}
                 />
-              ))}
-              {fileError && <p role="alert">{fileError}</p>}
-            </section>
-          </>
-        )}
+              )}
+              {(files.length > 0 || fileError) && (
+                <section aria-label="Retained files" className="space-y-2">
+                  {files.map(source => (
+                    <RetainedFile
+                      key={source.attachmentId}
+                      workspaceId={workspaceId}
+                      conversationId={source.conversationId}
+                      id={source.attachmentId}
+                      disabled={downloading}
+                      download={filename => void download(source.attachmentId, filename)}
+                    />
+                  ))}
+                  {fileError && <p role="alert">{fileError}</p>}
+                </section>
+              )}
+              <Accordion multiple>
+                <AccordionItem value="history">
+                  <AccordionTrigger>Request and history</AccordionTrigger>
+                  <AccordionContent keepMounted>
+                    {messages.length ? (
+                      <ol className="space-y-4">
+                        {messages.map(message => (
+                          <li key={message.sequence} className="space-y-1 break-words">
+                            <h3 className="font-medium">{message.role === 'owner' ? 'You' : 'Agent'}</h3>
+                            <GitHubChatResponse workspaceId={workspaceId} chatId={taskId} task>
+                              {message.text}
+                            </GitHubChatResponse>
+                            {message.sources.length > 0 && (
+                              <p className="text-sm text-muted-foreground">
+                                {message.sources.length} explicit source references. Access is checked on each read.
+                              </p>
+                            )}
+                          </li>
+                        ))}
+                      </ol>
+                    ) : (
+                      <p>No messages yet.</p>
+                    )}
+                  </AccordionContent>
+                </AccordionItem>
+                {details}
+              </Accordion>
+            </>
+          );
+        }}
       </TaskRead>
-      {read.state.kind !== 'ready' && <Accordion multiple>{details}</Accordion>}
-      {task.agentLifecycle === 'active' && (
-        <TaskComposer
-          api={api}
-          workspaceId={workspaceId}
-          concealed={read.state.kind !== 'ready'}
-          enabled={
-            read.state.kind === 'ready' &&
-            !read.state.error &&
-            !read.state.refreshing &&
-            ['waiting-clarification', 'paused', 'failed', 'completed'].includes(task.status)
-          }
-          mode={{
-            kind: 'reply',
-            task,
-            sequence: read.state.kind === 'ready' ? (read.state.data.at(-1)?.sequence ?? 0) : 0,
-          }}
-          accepted={() => {
-            void refreshTask();
-            void read.refresh();
-          }}
-        />
+      {read.state.kind !== 'ready' && (
+        <>
+          {children}
+          <Accordion multiple>{details}</Accordion>
+        </>
       )}
-    </section>
+    </div>
   );
 }
 

@@ -41,13 +41,28 @@ export const taskReads = {
 
 export const taskAcceptsMessage = (status: TaskSummary['status']) =>
   ['waiting-clarification', 'paused', 'failed', 'completed'].includes(status);
+const truncateTitle = (text: string) => (text.length > 160 ? `${text.slice(0, 157)}…` : text);
+
+function parseAssignedRowPrompt(
+  text: string,
+): { tableName: string; tableId: string; rowId: string; title: string } | null {
+  const header =
+    /^You are .+?, assigned to a row in the table "([^"]+)" \(table ([0-9a-f-]+), row ([0-9a-f-]+)\)\./i.exec(
+      text.trim(),
+    );
+  if (!header) return null;
+  const titleMatch = /^(?:-\s*)?Title:\s*(.+)$/m.exec(text);
+  const firstFieldMatch = /^Row fields:\s*\n-\s*[^:]+:\s*(.+)$/m.exec(text);
+  const rawTitle = (titleMatch?.[1] ?? firstFieldMatch?.[1] ?? `${header[1]} item`).replace(/\s+/g, ' ').trim();
+  return { tableName: header[1]!, tableId: header[2]!, rowId: header[3]!, title: truncateTitle(rawTitle) };
+}
+
 const requestTitle = (messages: readonly { role: string; text: string }[]) => {
-  const request =
-    messages
-      .find(message => message.role === 'owner')
-      ?.text.replace(/\s+/g, ' ')
-      .trim() ?? 'Private task';
-  return request.length > 160 ? `${request.slice(0, 157)}…` : request;
+  const raw = messages.find(message => message.role === 'owner')?.text ?? '';
+  const assigned = parseAssignedRowPrompt(raw);
+  if (assigned) return assigned.title;
+  const request = raw.replace(/\s+/g, ' ').trim() || 'Private task';
+  return truncateTitle(request);
 };
 
 export function useTaskDestinations(api: Api, search: string) {

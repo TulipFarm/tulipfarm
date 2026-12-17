@@ -152,7 +152,7 @@ export function TaskClarificationCard({
         return (
           <section
             key={item.id}
-            className="space-y-3 rounded-lg border border-warning/40 bg-warning-subtle/40 p-4"
+            className="space-y-3 rounded-lg border border-border border-l-2 border-l-warning bg-card p-4"
             aria-label={item.title}
           >
             <div className="space-y-1">

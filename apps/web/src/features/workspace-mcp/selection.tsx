@@ -83,6 +83,12 @@ function McpSelection({
     else if (state.kind !== 'loading') onSelection?.(savedBindings.current ? unresolved : none);
   }, [read.state, onSelection]);
   useEffect(() => () => onSelection?.(savedBindings.current ? unresolved : none), [onSelection]);
+  if (kind === 'task' && read.state.kind === 'loading')
+    return (
+      <p role="status" className="text-xs text-muted-foreground">
+        Checking MCP tools…
+      </p>
+    );
   if (
     kind === 'task' &&
     read.state.kind === 'ready' &&

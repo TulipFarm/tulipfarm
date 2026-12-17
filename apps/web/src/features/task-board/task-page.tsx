@@ -26,6 +26,7 @@ import { toast } from '@tulipfarm/sprout/toast';
 import { BareText } from '@/components/ui/bare-text';
 import { RefreshingIndicator } from '@/components/read-feedback';
 import { useFeatureChanges, useFeatureRead } from '@/lib/query';
+import { useFlag } from '@/lib/feature-flags';
 import { tableApi, type TableApi, type TableDataRow, type TableDefinition } from '@/features/tables/api';
 import { FieldInput } from '@/features/tables/field-input';
 import { RecordMutationFeedback, useRecordMutation } from '@/features/tables/record-mutation';
@@ -157,6 +158,7 @@ function TaskLoaded({
     void changed({ keys: [['tables', 'row-thread', workspace.id, task.tableId, task.rowId]] });
   }, [signature, refresh, changed, workspace.id, task.tableId, task.rowId]);
   const now = useNow(card.state === 'working' || card.state === 'queued');
+  const codeSessionsEnabled = useFlag('code-sessions');
   const [composing, setComposing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const refreshAll = async () => {
@@ -218,7 +220,7 @@ function TaskLoaded({
                 >
                   <MoreIcon size="md" aria-hidden="true" />
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
+                <DropdownMenuContent align="end" size="menu">
                   <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(true)}>
                     Delete task
                   </DropdownMenuItem>
@@ -228,8 +230,8 @@ function TaskLoaded({
           </div>
         }
       />
-      <div className="flex min-h-0 flex-1 flex-col gap-8 lg:flex-row">
-        <div className="min-w-0 flex-1 space-y-6">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-6 lg:grid-cols-12 lg:gap-8">
+        <div className="min-w-0 space-y-6 lg:col-span-7">
           <div className="space-y-4">
             <InlineText
               look="title"
@@ -255,22 +257,94 @@ function TaskLoaded({
             />
             <RecordMutationFeedback mutation={update} />
           </div>
-          <TaskClarificationCard
-            workspaceId={workspace.id}
-            tableId={task.tableId}
-            rowId={task.rowId}
-            onAnswered={refreshAll}
-          />
-          <CodeSessionTaskSection
-            workspaceId={workspace.id}
-            workspaceSlug={workspace.slug}
-            tableId={task.tableId}
-            rowId={task.rowId}
-            title={card.title}
-            description={card.description}
-          />
-          <section aria-label="Activity" className="space-y-2 border-t pt-4">
-            <h2 className="text-sm font-medium">Activity</h2>
+          <section aria-label="Properties" className="space-y-4 rounded-lg border bg-card p-4">
+            <div className="grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
+              <StatusProperty
+                workspaceId={workspace.id}
+                card={card}
+                tableId={task.tableId}
+                canEdit={task.canEdit}
+                refresh={refreshAll}
+              />
+              <PropertyRow label="Assignee">
+                <ActorMenu
+                  workspaceId={workspace.id}
+                  look="property"
+                  name="Assignee"
+                  value={card.assignee}
+                  disabled={!editable}
+                  change={actor => save({ [taskFields.assignee]: actor ? { kind: 'actor', actor } : null })}
+                />
+              </PropertyRow>
+              <PropertyRow label="Reporter">
+                <ActorMenu
+                  workspaceId={workspace.id}
+                  look="property"
+                  name="Reporter"
+                  value={card.reporter}
+                  disabled={!editable}
+                  change={actor => save({ [taskFields.reporter]: actor ? { kind: 'actor', actor } : null })}
+                />
+              </PropertyRow>
+              <PropertyRow label="Parent">
+                <ParentMenu
+                  look="property"
+                  tasks={options.filter(option => option.id !== task.rowId)}
+                  value={parentOf(task)}
+                  disabled={!editable}
+                  change={parent =>
+                    save({
+                      [taskFields.parent]: parent
+                        ? { kind: 'relationship', tableId: task.tableId, recordIds: [parent] }
+                        : null,
+                    })
+                  }
+                />
+              </PropertyRow>
+            </div>
+            {(subtasks.length > 0 || (canCreate && table)) && (
+              <Property label="Subtasks">
+                <div className="space-y-1">
+                  {subtasks.length === 0 && <p className="text-sm text-muted-foreground">No subtasks.</p>}
+                  {subtasks.map(subtask => (
+                    <SubtaskLink
+                      key={subtask.id}
+                      workspace={workspace}
+                      card={subtask}
+                      taskKey={keyOf.get(subtask.id)}
+                    />
+                  ))}
+                  {canCreate && table && (
+                    <Button size="sm" variant="ghost" onClick={() => setComposing(true)}>
+                      <AddIcon size="sm" aria-hidden="true" />
+                      Add subtask
+                    </Button>
+                  )}
+                </div>
+              </Property>
+            )}
+            <Property label="Reminders">
+              <TaskReminders
+                workspaceId={workspace.id}
+                tableId={task.tableId}
+                rowId={task.rowId}
+                reminders={task.reminders}
+                assignee={card.assignee?.type === 'member' ? card.assignee.id : null}
+                changed={refresh}
+              />
+            </Property>
+            {table && customTaskFields(table).length > 0 && (
+              <CustomFields
+                table={table}
+                api={api}
+                workspace={workspace}
+                values={task.record.values}
+                disabled={!editable}
+                save={save}
+              />
+            )}
+          </section>
+          <section aria-label="Comments and thread" className="border-t pt-4">
             <RowThreadPanel
               workspaceId={workspace.id}
               tableId={task.tableId}
@@ -281,65 +355,16 @@ function TaskLoaded({
             />
           </section>
         </div>
-        <aside aria-label="Properties" className="shrink-0 space-y-5 lg:w-72 lg:border-l lg:pl-5">
-          <div className="space-y-0.5">
-            <StatusProperty
-              workspaceId={workspace.id}
-              card={card}
-              tableId={task.tableId}
-              canEdit={task.canEdit}
-              refresh={refreshAll}
-            />
-            <PropertyRow label="Assignee">
-              <ActorMenu
-                workspaceId={workspace.id}
-                look="property"
-                name="Assignee"
-                value={card.assignee}
-                disabled={!editable}
-                change={actor => save({ [taskFields.assignee]: actor ? { kind: 'actor', actor } : null })}
-              />
-            </PropertyRow>
-            <PropertyRow label="Reporter">
-              <ActorMenu
-                workspaceId={workspace.id}
-                look="property"
-                name="Reporter"
-                value={card.reporter}
-                disabled={!editable}
-                change={actor => save({ [taskFields.reporter]: actor ? { kind: 'actor', actor } : null })}
-              />
-            </PropertyRow>
-            <PropertyRow label="Parent">
-              <ParentMenu
-                look="property"
-                tasks={options.filter(option => option.id !== task.rowId)}
-                value={parentOf(task)}
-                disabled={!editable}
-                change={parent =>
-                  save({
-                    [taskFields.parent]: parent
-                      ? { kind: 'relationship', tableId: task.tableId, recordIds: [parent] }
-                      : null,
-                  })
-                }
-              />
-            </PropertyRow>
+        <aside aria-label="Execution" className="min-w-0 space-y-4 lg:col-span-5 lg:border-l lg:pl-6">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-xs font-medium text-muted-foreground">Execution</h2>
           </div>
-          <Property label="Subtasks">
-            <div className="space-y-1">
-              {subtasks.length === 0 && <p className="text-sm text-muted-foreground">No subtasks.</p>}
-              {subtasks.map(subtask => (
-                <SubtaskLink key={subtask.id} workspace={workspace} card={subtask} taskKey={keyOf.get(subtask.id)} />
-              ))}
-              {canCreate && table && (
-                <Button size="sm" variant="ghost" onClick={() => setComposing(true)}>
-                  <AddIcon size="sm" aria-hidden="true" />
-                  Add subtask
-                </Button>
-              )}
-            </div>
-          </Property>
+          <TaskClarificationCard
+            workspaceId={workspace.id}
+            tableId={task.tableId}
+            rowId={task.rowId}
+            onAnswered={refreshAll}
+          />
           {card.assignee?.type === 'agent' && (
             <AgentWork
               card={card}
@@ -350,25 +375,19 @@ function TaskLoaded({
               refresh={refreshAll}
             />
           )}
-          <Property label="Reminders">
-            <TaskReminders
-              workspaceId={workspace.id}
-              tableId={task.tableId}
-              rowId={task.rowId}
-              reminders={task.reminders}
-              assignee={card.assignee?.type === 'member' ? card.assignee.id : null}
-              changed={refresh}
-            />
-          </Property>
-          {table && customTaskFields(table).length > 0 && (
-            <CustomFields
-              table={table}
-              api={api}
-              workspace={workspace}
-              values={task.record.values}
-              disabled={!editable}
-              save={save}
-            />
+          <CodeSessionTaskSection
+            workspaceId={workspace.id}
+            workspaceSlug={workspace.slug}
+            tableId={task.tableId}
+            rowId={task.rowId}
+            title={card.title}
+            description={card.description}
+            hideLauncherWhenEmpty={card.assignee?.type === 'agent'}
+          />
+          {!codeSessionsEnabled && card.assignee?.type !== 'agent' && (
+            <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+              Assign an agent to this task to watch live execution, approvals, and questions here.
+            </p>
           )}
         </aside>
       </div>

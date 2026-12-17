@@ -1,11 +1,37 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
+import { BrandIcon } from '@tulipfarm/sprout/brand-icon';
 import { Button } from '@tulipfarm/sprout/button';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { githubApi } from '@/lib/github';
 import { useGitHubAccounts, useGitHubSelection, useIntegrationChanges } from '@/features/integrations/queries';
 import { useFeatureContext } from '@/lib/query/provider';
+
+function CompactGitHubRow({
+  children,
+  actionLabel,
+  onAction,
+}: {
+  children: ReactNode;
+  actionLabel: string;
+  onAction: () => void;
+}) {
+  return (
+    <div
+      aria-label="GitHub account"
+      className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs text-muted-foreground"
+    >
+      <span className="inline-flex min-w-0 items-center gap-1.5">
+        <BrandIcon brand="github" size="inline" />
+        <span className="truncate">{children}</span>
+      </span>
+      <Button size="sm" variant="ghost" onClick={onAction}>
+        {actionLabel}
+      </Button>
+    </div>
+  );
+}
 
 export function GitHubAccountCard({
   workspaceId,
@@ -30,6 +56,7 @@ export function GitHubAccountCard({
   const { runtime, scope, current } = useFeatureContext();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const busy = useRef(false);
   const mounted = useRef(false);
   useEffect(() => {
@@ -74,7 +101,14 @@ export function GitHubAccountCard({
       setSaving(false);
     }
   }
-  if (accountsState.kind === 'unavailable' || selectionState.kind === 'unavailable')
+  if (accountsState.kind === 'unavailable' || selectionState.kind === 'unavailable') {
+    if (task) {
+      return (
+        <CompactGitHubRow actionLabel="Retry" onAction={() => void load()}>
+          GitHub accounts unavailable
+        </CompactGitHubRow>
+      );
+    }
     return (
       <StatePanel
         kind="unavailable"
@@ -86,7 +120,15 @@ export function GitHubAccountCard({
         </Button>
       </StatePanel>
     );
-  if (accountsState.kind === 'error' || selectionState.kind === 'error')
+  }
+  if (accountsState.kind === 'error' || selectionState.kind === 'error') {
+    if (task) {
+      return (
+        <CompactGitHubRow actionLabel="Retry" onAction={() => void load()}>
+          Could not load GitHub accounts
+        </CompactGitHubRow>
+      );
+    }
     return (
       <StatePanel kind="error" title="Could not load GitHub accounts" description="The account list is unknown.">
         <Button variant="outline" onClick={() => void load()}>
@@ -94,6 +136,7 @@ export function GitHubAccountCard({
         </Button>
       </StatePanel>
     );
+  }
   if (accountsState.kind !== 'ready' || selectionState.kind !== 'ready')
     return (
       <div role="status" aria-label="Loading GitHub accounts">
@@ -106,15 +149,32 @@ export function GitHubAccountCard({
   const usable = accounts.accounts.filter(account => account.state === 'active' && account.identity);
   const hidden = accounts.accounts.length - usable.length;
   if (task && !stale && !accounts.accounts.length && !selection.accountId) return null;
+  const selectedAccount = usable.find(
+    account => account.id === selection.accountId && account.generation === selection.generation,
+  );
+  if (task && selectedAccount && !expanded && !stale && !error && !saving) {
+    return (
+      <CompactGitHubRow actionLabel="Change" onAction={() => setExpanded(true)}>
+        GitHub: <strong className="font-medium text-foreground">{selectedAccount.identity?.login}</strong>
+      </CompactGitHubRow>
+    );
+  }
   return (
     <section aria-label="Choose a GitHub account" className="space-y-3 rounded-xl border p-4">
-      <div className="space-y-1">
-        <h3 className="text-sm font-medium">Choose a GitHub account</h3>
-        <p className="text-sm text-muted-foreground">
-          {task
-            ? 'Delegate this personal account only to this task. The saved agent receives no account credentials. Select an account while the task is paused or asking for your answer, then continue.'
-            : 'TulipFarm uses this account for GitHub in this chat. Changing to another account starts fresh context.'}
-        </p>
+      <div className="flex items-start justify-between gap-2">
+        <div className="space-y-1">
+          <h3 className="text-sm font-medium">Choose a GitHub account</h3>
+          <p className="text-sm text-muted-foreground">
+            {task
+              ? 'Delegate this personal account only to this task. Select an account while the task is paused or asking for your answer.'
+              : 'TulipFarm uses this account for GitHub in this chat. Changing to another account starts fresh context.'}
+          </p>
+        </div>
+        {task && selectedAccount && (
+          <Button size="sm" variant="ghost" onClick={() => setExpanded(false)}>
+            Done
+          </Button>
+        )}
       </div>
       {stale && (
         <div className="space-y-2">
