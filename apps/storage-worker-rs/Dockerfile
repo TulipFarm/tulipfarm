@@ -5,6 +5,7 @@ RUN apt-get update \
 WORKDIR /repo
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates/ crates/
+COPY apps/database-rs/ apps/database-rs/
 COPY apps/gateway-rs/ apps/gateway-rs/
 COPY apps/storage-worker-rs/ apps/storage-worker-rs/
 COPY packages/workspace-storage/common/ packages/workspace-storage/common/

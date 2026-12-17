@@ -12,6 +12,7 @@ members = [
   "crates/tulipfarm-error",
   "crates/tulipfarm-tables",
   "apps/gateway-rs",
+  "apps/database-rs",
   "apps/storage-worker-rs",
 ]
 

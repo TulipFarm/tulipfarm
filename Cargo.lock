@@ -3227,6 +3227,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tulipfarm-database"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tokio",
+ "tulipfarm-db",
+ "url",
+]
+
+[[package]]
 name = "tulipfarm-db"
 version = "0.1.0"
 dependencies = [
