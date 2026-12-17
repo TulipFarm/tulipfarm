@@ -442,15 +442,15 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn assert_round_trip(raw: Value) {
-        let parsed: TableDefinition =
-            serde_json::from_value(raw.clone()).expect("deserialize TableDefinition");
-        let reserialized = serde_json::to_value(&parsed).expect("serialize TableDefinition");
+    fn assert_round_trip(raw: Value) -> Result<(), serde_json::Error> {
+        let parsed: TableDefinition = serde_json::from_value(raw.clone())?;
+        let reserialized = serde_json::to_value(&parsed)?;
         assert_eq!(reserialized, raw);
+        Ok(())
     }
 
     #[test]
-    fn table_definition_round_trips_all_field_kinds_losslessly() {
+    fn table_definition_round_trips_all_field_kinds_losslessly() -> Result<(), serde_json::Error> {
         let raw = json!({
             "formatVersion": 2,
             "id": "11111111-1111-4111-8111-111111111111",
@@ -576,11 +576,11 @@ mod tests {
             ]
         });
 
-        assert_round_trip(raw);
+        assert_round_trip(raw)
     }
 
     #[test]
-    fn legacy_timestamp_without_timezone_still_deserializes() {
+    fn legacy_timestamp_without_timezone_still_deserializes() -> Result<(), serde_json::Error> {
         let raw = json!({
             "formatVersion": 2,
             "id": "11111111-1111-4111-8111-111111111111",
@@ -597,6 +597,6 @@ mod tests {
             "uniqueKeys": []
         });
 
-        assert_round_trip(raw);
+        assert_round_trip(raw)
     }
 }
