@@ -4,6 +4,7 @@ import { AccessDenied, type HumanActor, requireTablePermission } from '@tulipfar
 import { activeGeneration, ensureWelcomeTask, readRecord } from '@tulipfarm/tables/store';
 import { formatTaskKey, taskKeysReady, taskNumberOf } from '@tulipfarm/tables/task-keys';
 import { runStateOptions, taskFields } from '@tulipfarm/tables/tasks-table';
+import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 import { agentCompatibility, relation, type AgentStorage, type AgentTransaction } from './store.ts';
 
 export const maxActiveRemindersPerTask = 5;
@@ -390,8 +391,14 @@ export async function fireDueReminders(tx: AgentTransaction, limit = 50) {
       .join(' ')
       .slice(0, 200);
     const summary = label ? `Reminder: ${label}` : 'Reminder';
+    const hasPush = await relationInstalled(tx.client, relation(tx, 'tf_inbox_push_muted'));
     await tx.client.query(
-      `INSERT INTO ${relation(tx, 'tf_inbox_items')}(id,membership_id,kind,table_id,row_id,source_id,summary)
+      hasPush
+        ? `INSERT INTO ${relation(tx, 'tf_inbox_items')}(id,membership_id,kind,table_id,row_id,source_id,summary)
+       VALUES($1,$2,'reminder',$3,$4,$5,$6)
+       ON CONFLICT (membership_id,kind,source_id) DO UPDATE SET created_at=clock_timestamp(),notified_at=NULL,push_notified_at=NULL,done_at=NULL,
+         resolved_at=NULL,summary=EXCLUDED.summary`
+        : `INSERT INTO ${relation(tx, 'tf_inbox_items')}(id,membership_id,kind,table_id,row_id,source_id,summary)
        VALUES($1,$2,'reminder',$3,$4,$5,$6)
        ON CONFLICT (membership_id,kind,source_id) DO UPDATE SET created_at=clock_timestamp(),notified_at=NULL,done_at=NULL,
          resolved_at=NULL,summary=EXCLUDED.summary`,

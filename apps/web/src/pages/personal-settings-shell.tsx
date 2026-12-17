@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ComponentProps, type CSSProperties } from 'react';
 import {
+  BellIcon,
   BoxIcon,
   ChartBarIcon,
   ChevronLeftIcon,
@@ -273,6 +274,22 @@ function PersonalSettingsNavigation() {
                         onClick={() => setOpenMobile(false)}
                       >
                         Assistant & memory
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                    <SidebarMenuItem>
+                      <SidebarMenuButton
+                        icon={<BellIcon size="md" aria-hidden="true" />}
+                        tooltip="Notifications"
+                        nativeButton={false}
+                        render={
+                          <Link
+                            to="/$workspaceSlug/settings/notifications"
+                            params={{ workspaceSlug: activeWorkspace.slug }}
+                          />
+                        }
+                        onClick={() => setOpenMobile(false)}
+                      >
+                        Notifications
                       </SidebarMenuButton>
                     </SidebarMenuItem>
                     {codeSessionsVisible && (

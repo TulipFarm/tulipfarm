@@ -1820,6 +1820,34 @@ export const settings: readonly Setting[] = [
     default: 'false',
     description: '`true` enables direct messages. Requires link prompts.',
   },
+  {
+    name: 'WEB_PUSH_VAPID_PUBLIC_KEY',
+    group: 'Runtime',
+    services: apiWorker,
+    requirement: 'optional',
+    secret: false,
+    description:
+      'Base64url-encoded uncompressed P-256 VAPID public key returned to desktop browsers to subscribe to Inbox Web Push notifications.',
+  },
+  {
+    name: 'WEB_PUSH_VAPID_PRIVATE_KEY',
+    group: 'Runtime',
+    services: ['worker'],
+    requirement: 'optional',
+    secret: true,
+    description:
+      'Base64url-encoded 32-byte P-256 VAPID private key used by the worker to sign RFC 8292 Web Push requests.',
+  },
+  {
+    name: 'WEB_PUSH_VAPID_SUBJECT',
+    group: 'Runtime',
+    services: ['worker'],
+    requirement: 'optional',
+    secret: false,
+    default: 'mailto:notifications@tulipfarm.ai',
+    description:
+      'VAPID `sub` claim (`mailto:` or `https://` URI) identifying the push sender to browser push services.',
+  },
 
   {
     name: 'WORKSPACE_MCP_ADMISSION_ENABLED',

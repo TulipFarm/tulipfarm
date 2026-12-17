@@ -35,6 +35,7 @@ export const settings = () => import('@/pages/settings');
 export const personalSettingsShell = () => import('@/pages/personal-settings-shell');
 export const accountSettings = () => import('@/pages/account-settings');
 export const assistantSettings = () => import('@/pages/assistant-settings');
+export const notificationsSettings = () => import('@/pages/notifications-settings');
 export const appearanceSettings = () => import('@/pages/appearance-settings');
 export const credentialsSettings = () => import('@/pages/credentials-settings');
 export const sharingSettings = () => import('@/pages/sharing-settings');

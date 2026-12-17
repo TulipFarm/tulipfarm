@@ -13,6 +13,7 @@ import {
   AddIcon,
   AgentIcon,
   AppsIcon,
+  BellIcon,
   BoxIcon,
   ChartBarIcon,
   ChatIcon,
@@ -130,6 +131,7 @@ export type WorkspacePath =
   | '/p/settings'
   | '/p/settings/appearance'
   | '/$workspaceSlug/settings/assistant'
+  | '/$workspaceSlug/settings/notifications'
   | '/$workspaceSlug/settings/credentials'
   | '/$workspaceSlug/settings/sharing'
   | '/$workspaceSlug/settings/code'
@@ -258,6 +260,13 @@ const assistant: Page = {
   icon: SparklesIcon,
   detail: 'Private Bud output style and personal memory in this workspace',
   keywords: ['assistant', 'bud', 'output style', 'tone', 'memory', 'preferences', 'instructions'],
+};
+const notifications: Page = {
+  label: 'Notifications',
+  to: '/$workspaceSlug/settings/notifications',
+  icon: BellIcon,
+  detail: 'Choose how TulipFarm notifies you in your browser or Slack',
+  keywords: ['notifications', 'browser', 'push', 'alerts', 'slack', 'inbox', 'reminders'],
 };
 const credentials: Page = {
   label: 'Credentials',
@@ -464,6 +473,7 @@ const pages = [
   account,
   appearance,
   assistant,
+  notifications,
   credentials,
   sharingSettingsPage,
   codeSettingsPage,
@@ -495,6 +505,7 @@ export const searchPages = [
   account,
   appearance,
   assistant,
+  notifications,
   credentials,
   help,
 ];
@@ -848,6 +859,7 @@ function useSettingsMode() {
     current === account ||
     current === appearance ||
     current === assistant ||
+    current === notifications ||
     current === codeSettingsPage ||
     current === credentials ||
     current === teams ||
@@ -915,6 +927,7 @@ function SettingsNavigation({ backHref }: { backHref: string }) {
             </SidebarGroupLabel>
             <SidebarMenu>
               <NavItem page={assistant} />
+              <NavItem page={notifications} />
               {codeSessionsVisible && <NavItem page={codeSettingsPage} />}
               <NavItem page={credentials} />
             </SidebarMenu>

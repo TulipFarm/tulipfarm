@@ -81,6 +81,7 @@ import { createWorkflowCodingActivities, createWorkflowCodingDispatcher } from '
 import { slackActionsFromEnvironment } from '@tulipfarm/agents/slack-environment';
 import { createRecommendationComposition } from './recommendation-activities.ts';
 import { createRowAssignmentComposition } from './row-assignment-composition.ts';
+import { createInboxPushComposition } from './inbox-push-composition.ts';
 import { createMemberProfileComposition } from './member-profile-composition.ts';
 import { createAgentLessonComposition } from './agent-lesson-composition.ts';
 import { createSocialPublisherComposition } from './social-publisher-composition.ts';
@@ -183,6 +184,7 @@ async function run() {
   let memberProfiles: ReturnType<typeof createMemberProfileComposition> | undefined;
   let agentLessons: ReturnType<typeof createAgentLessonComposition> | undefined;
   let rowAssignments: ReturnType<typeof createRowAssignmentComposition> | undefined;
+  let inboxPush: ReturnType<typeof createInboxPushComposition> | undefined;
   let socialPublisher: ReturnType<typeof createSocialPublisherComposition> | undefined;
   try {
     email = emailEnabled && role !== 'knowledge' ? await createEmailDeliveryComposition() : undefined;
@@ -432,6 +434,13 @@ async function run() {
             wake: taskDispatch.wake,
           })
         : undefined;
+    inboxPush = coreResources
+      ? createInboxPushComposition({
+          runtime: coreResources.runtime,
+          discover: coreResources.readyTaskWorkspaces,
+          workspaceSlug: async workspaceId => (await coreResources.flagContext({ workspaceId })).workspace?.slug,
+        })
+      : undefined;
     const planFailure = (workspaceId: string, planId: string) =>
       Runtime.instance().logger.error('Plan dispatch will retry', { workspaceId, planId });
     planDispatch = coreResources ? createPlanDispatcher(planFailure) : undefined;
@@ -706,6 +715,7 @@ async function run() {
     const failure = outcomes.find(outcome => outcome.status === 'rejected');
     if (failure?.status === 'rejected') throw failure.reason;
   } finally {
+    await inboxPush?.close();
     await rowAssignments?.close();
     await memberProfiles?.close();
     await agentLessons?.close();

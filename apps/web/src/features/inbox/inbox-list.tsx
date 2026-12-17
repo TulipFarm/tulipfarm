@@ -11,6 +11,7 @@ import { codeSessionApi, type OpenCodeSessionRequestItem } from '@/features/code
 import { useFlag } from '@/lib/feature-flags';
 import { CodeSessionRequestCard } from '@/features/code-sessions/CodeSessionRequestCard';
 import { isWorkflowInboxItem, markDone, useInbox, type Inbox } from './inbox';
+import { InboxPushPrompt } from './inbox-push-prompt';
 
 const kindLabels: Record<Inbox['items'][number]['kind'], string> = {
   assigned: 'Assigned to you',
@@ -136,6 +137,7 @@ export function InboxItemsList({
   return (
     <div className="flex flex-col gap-3">
       {read.state.refreshing && <RefreshingIndicator label="Refreshing inbox…" />}
+      <InboxPushPrompt workspaceId={workspaceId} openCount={read.state.data.open} />
       {tables.map(table => (
         <RowTitles
           key={table.tableId}

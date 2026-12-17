@@ -1463,6 +1463,7 @@ export const backgroundJobs = [
   'table-cleanup',
   'email-dispatch',
   'slack-dispatch',
+  'inbox-web-push',
   'recommendation-spend-projection',
   'member-profile-dispatch',
   'member-profile-projection',

@@ -244,8 +244,31 @@ export async function recordWorkflowFailure(
     );
     return;
   }
+  const hasPush = Boolean(
+    (await tx.client.query('SELECT to_regclass($1) IS NOT NULL AS ok', [table(tx, 'tf_inbox_push_muted')])).rows[0]?.ok,
+  );
   await tx.client.query(
-    `INSERT INTO ${table(tx, 'tf_workflow_failure_notifications')}
+    hasPush
+      ? `INSERT INTO ${table(tx, 'tf_workflow_failure_notifications')}
+      (workflow_id,error_signature,error_code,step_id,summary,latest_run_id,failure_count,auto_paused,recipient_membership_id,notified_at,paused_notified_at,push_notified_at,push_paused_notified_at,resolved_at,created_at,updated_at)
+     VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8,NULL,NULL,NULL,NULL,NULL,clock_timestamp(),clock_timestamp())
+     ON CONFLICT (workflow_id) DO UPDATE SET
+      error_signature=EXCLUDED.error_signature,
+      error_code=EXCLUDED.error_code,
+      step_id=EXCLUDED.step_id,
+      summary=EXCLUDED.summary,
+      latest_run_id=EXCLUDED.latest_run_id,
+      failure_count=1,
+      auto_paused=EXCLUDED.auto_paused,
+      recipient_membership_id=EXCLUDED.recipient_membership_id,
+      notified_at=NULL,
+      paused_notified_at=NULL,
+      push_notified_at=NULL,
+      push_paused_notified_at=NULL,
+      resolved_at=NULL,
+      created_at=clock_timestamp(),
+      updated_at=clock_timestamp()`
+      : `INSERT INTO ${table(tx, 'tf_workflow_failure_notifications')}
       (workflow_id,error_signature,error_code,step_id,summary,latest_run_id,failure_count,auto_paused,recipient_membership_id,notified_at,paused_notified_at,resolved_at,created_at,updated_at)
      VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8,NULL,NULL,NULL,clock_timestamp(),clock_timestamp())
      ON CONFLICT (workflow_id) DO UPDATE SET

@@ -4,6 +4,11 @@ const shellUpdatedMessage = 'tulipfarm:shell-updated';
 const refreshShellMessage = 'tulipfarm:refresh-shell';
 const clearShellMessage = 'tulipfarm:clear-shell';
 
+function resolveNotificationUrl(rawUrl) {
+  const path = typeof rawUrl === 'string' && rawUrl.startsWith('/') ? rawUrl : '/';
+  return { path, url: new URL(path, self.location.origin) };
+}
+
 function isNetworkOnlyPath(pathname) {
   return pathname.startsWith('/assets/') || pathname.startsWith('/v1/') || pathname.startsWith('/.well-known/');
 }
@@ -72,3 +77,56 @@ async function refreshShell() {
     return null;
   }
 }
+
+self.addEventListener('push', event => {
+  event.waitUntil(
+    (async () => {
+      let data = {};
+      try {
+        data = event.data ? event.data.json() : {};
+      } catch {
+        data = { body: event.data ? event.data.text() : '' };
+      }
+      const title = typeof data.title === 'string' && data.title.trim() ? data.title.trim() : 'TulipFarm Inbox';
+      const body = typeof data.body === 'string' ? data.body.trim() : '';
+      const { path: rawUrl, url: targetUrl } = resolveNotificationUrl(data.url);
+      const tag = typeof data.tag === 'string' && data.tag ? data.tag : undefined;
+      const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      let suppressed = false;
+      for (const client of clients) {
+        try {
+          const clientUrl = new URL(client.url);
+          if (client.focused && clientUrl.origin === targetUrl.origin && clientUrl.pathname === targetUrl.pathname) {
+            suppressed = true;
+          }
+        } catch {}
+      }
+      if (suppressed) return;
+      await self.registration.showNotification(title, {
+        body,
+        tag,
+        data: { url: rawUrl },
+      });
+    })(),
+  );
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const targetUrl = resolveNotificationUrl(event.notification.data?.url).url.href;
+  event.waitUntil(
+    (async () => {
+      const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of clients) {
+        try {
+          if (new URL(client.url).origin === self.location.origin) {
+            if ('focus' in client) await client.focus();
+            if ('navigate' in client) await client.navigate(targetUrl);
+            return;
+          }
+        } catch {}
+      }
+      await self.clients.openWindow(targetUrl);
+    })(),
+  );
+});

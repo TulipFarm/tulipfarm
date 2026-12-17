@@ -124,7 +124,22 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
         if (path === '/v1/feature-flags') return send({ 'code-sessions': current.codeSessions });
         if (path === `${base}/inbox`) return send({ items: [], open: 0 });
         if (path === `${base}/inbox/slack`)
-          return send({ connected: false, kinds: { assigned: true, waiting: true, finished: true, mention: true } });
+          return send(
+            current.slack ?? {
+              connected: false,
+              kinds: { assigned: true, waiting: true, finished: true, failed: true, mention: true, reminder: true },
+            },
+          );
+        if (path === `${base}/inbox/push`)
+          return send(
+            current.push ?? {
+              configured: true,
+              vapidPublicKey: 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U',
+              subscribed: true,
+              subscriptionCount: 1,
+              kinds: { assigned: true, waiting: true, finished: true, failed: true, mention: true, reminder: true },
+            },
+          );
         if (path === `${base}/assignment-limits`)
           return send({ workspace: 10, timeZone: 'UTC', dailyCredits: null, agents: [] });
         if (path === '/v1/auth/options') return send({ turnstileSiteKey: null, google: true, magicLink: true });
@@ -326,6 +341,20 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
       if (request.method === 'PUT' || request.method === 'POST') {
         current.writes.push({ path, input });
         await current.writeGate?.promise;
+        if (path === `${base}/inbox/push` && request.method === 'PUT') {
+          current.push = {
+            configured: true,
+            vapidPublicKey: 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U',
+            subscribed: true,
+            subscriptionCount: 1,
+            kinds: input.kinds,
+          };
+          return send(current.push);
+        }
+        if (path === `${base}/inbox/slack` && request.method === 'PUT') {
+          current.slack = { connected: current.slack?.connected ?? false, kinds: input.kinds };
+          return send(current.slack);
+        }
         if (path === `${base}/governance/leave`) {
           if (!current.canLeave) return send({ error: 'final-admin' }, 409);
           current.deleted = true;
@@ -553,7 +582,7 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
       await page.goto(`${origin}/acme/settings`);
       await page.getByRole('status', { name: 'Loading workspace settings', exact: true }).waitFor();
       await nav(page).getByRole('link', { name: 'Code', exact: true }).waitFor();
-      assert.equal(await nav(page).getByRole('link').count(), 12);
+      assert.equal(await nav(page).getByRole('link').count(), 13);
       f.readGate.release();
       await page.getByLabel('Workspace name', { exact: true }).waitFor();
       assert.equal(
@@ -707,7 +736,7 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
       assert.equal(await page.getByLabel('Workspace name', { exact: true }).count(), 0);
       assert.equal(await page.getByLabel('Workspace ID', { exact: true }).count(), 0);
       assert.equal(await nav(page).getByRole('link', { name: 'Code', exact: true }).count(), 0);
-      assert.equal(await nav(page).getByRole('link').count(), 11);
+      assert.equal(await nav(page).getByRole('link').count(), 12);
       f.settingsStatus = 200;
       await page.getByRole('button', { name: 'Reload workspace settings' }).click();
       await page.getByLabel('Workspace name', { exact: true }).waitFor();
@@ -741,6 +770,33 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
         ),
         0,
       );
+    });
+    await scenario('notifications settings event matrix toggles browser and slack rules', async (page, f) => {
+      f.slack = {
+        connected: true,
+        kinds: { assigned: true, waiting: true, finished: true, failed: true, mention: true, reminder: true },
+      };
+      await general(page);
+      await nav(page).getByRole('link', { name: 'Notifications', exact: true }).click();
+      await page.waitForURL('**/acme/settings/notifications');
+      await page.getByRole('heading', { name: 'Delivery channels', exact: true }).waitFor();
+      await page.getByRole('heading', { name: 'Notification rules', exact: true }).waitFor();
+      const browserFinished = page.getByRole('switch', {
+        name: 'Browser notification for Agent finished',
+        exact: true,
+      });
+      await browserFinished.waitFor();
+      assert.equal(await browserFinished.getAttribute('aria-checked'), 'true');
+      await browserFinished.click();
+      await eventually(() => browserFinished.getAttribute('aria-checked'), 'false');
+      assert.equal(f.writes.at(-1)?.path, `${base}/inbox/push`);
+      assert.equal(f.writes.at(-1)?.input.kinds.finished, false);
+
+      const slackWaiting = page.getByRole('switch', { name: 'Slack notification for Waiting for you', exact: true });
+      await slackWaiting.click();
+      await eventually(() => slackWaiting.getAttribute('aria-checked'), 'false');
+      assert.equal(f.writes.at(-1)?.path, `${base}/inbox/slack`);
+      assert.equal(f.writes.at(-1)?.input.kinds.waiting, false);
     });
     await scenario('last admin cannot leave; member leave uses existing governance service', async (page, f) => {
       f.canLeave = false;

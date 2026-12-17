@@ -226,20 +226,41 @@ export const assignmentLimitsSchema = z.object({
   ),
 });
 const inboxKinds = ['assigned', 'waiting', 'finished', 'failed', 'mention', 'reminder'] as const;
+const inboxKindsSchema = z.object(
+  Object.fromEntries(inboxKinds.map(kind => [kind, z.boolean()])) as Record<(typeof inboxKinds)[number], z.ZodBoolean>,
+);
+const inboxKindsInputSchema = z.strictObject({
+  kinds: inboxKindsSchema.extend({ reminder: z.boolean().optional(), failed: z.boolean().optional() }).strict(),
+});
+
 export const inboxSlackSchema = z.object({
   connected: z.boolean(),
-  kinds: z.object(
-    Object.fromEntries(inboxKinds.map(kind => [kind, z.boolean()])) as Record<
-      (typeof inboxKinds)[number],
-      z.ZodBoolean
-    >,
-  ),
+  kinds: inboxKindsSchema,
 });
 export type InboxSlack = z.infer<typeof inboxSlackSchema>;
-export const inboxSlackInputSchema = z.strictObject({
-  kinds: inboxSlackSchema.shape.kinds
-    .extend({ reminder: z.boolean().optional(), failed: z.boolean().optional() })
-    .strict(),
+export const inboxSlackInputSchema = inboxKindsInputSchema;
+
+export const inboxPushSchema = z.object({
+  subscribed: z.boolean(),
+  subscriptionCount: z.number().int().nonnegative(),
+  endpoints: z.array(z.string()),
+  kinds: inboxKindsSchema,
+});
+export type InboxPush = z.infer<typeof inboxPushSchema>;
+export const inboxPushInputSchema = inboxKindsInputSchema;
+
+export const webPushSubscriptionInputSchema = z.strictObject({
+  endpoint: z
+    .url()
+    .max(2048)
+    .refine(value => new URL(value).protocol === 'https:', { message: 'Push endpoint must use HTTPS' }),
+  p256dh: z.string().min(1).max(512),
+  auth: z.string().min(1).max(256),
+  userAgent: z.string().max(500).optional(),
+});
+
+export const webPushUnsubscribeInputSchema = z.strictObject({
+  endpoint: z.url().max(2048),
 });
 
 export const assignmentLimitsInputSchema = z.strictObject({
@@ -872,6 +893,61 @@ export function createRowWork(
         return readSlackPreferences(tx, actor.membershipId);
       }),
 
+    pushPreferences: (workspaceId: string, userId: string) =>
+      as(workspaceId, userId, (tx, actor) => readPushPreferences(tx, actor.membershipId)),
+
+    setPushPreferences: (workspaceId: string, userId: string, value: unknown) =>
+      as(workspaceId, userId, async (tx, actor) => {
+        const { kinds } = inboxPushInputSchema.parse(value);
+        if (!(await relationInstalled(tx.client, relation(tx, 'tf_inbox_push_muted'))))
+          return readPushPreferences(tx, actor.membershipId);
+        const known = inboxKinds.filter(
+          kind =>
+            (kind !== 'reminder' || kinds.reminder !== undefined) && (kind !== 'failed' || kinds.failed !== undefined),
+        );
+        await tx.client.query(
+          `DELETE FROM ${relation(tx, 'tf_inbox_push_muted')} WHERE membership_id=$1 AND kind=ANY($2::text[])`,
+          [actor.membershipId, known],
+        );
+        const muted = known.filter(kind => kinds[kind] === false);
+        if (muted.length)
+          await tx.client.query(
+            `INSERT INTO ${relation(tx, 'tf_inbox_push_muted')}(membership_id,kind) SELECT $1,unnest($2::text[])`,
+            [actor.membershipId, muted],
+          );
+        return readPushPreferences(tx, actor.membershipId);
+      }),
+
+    upsertPushSubscription: (workspaceId: string, userId: string, value: unknown) =>
+      as(workspaceId, userId, async (tx, actor) => {
+        const input = webPushSubscriptionInputSchema.parse(value);
+        if (!(await relationInstalled(tx.client, relation(tx, 'tf_web_push_subscriptions'))))
+          return readPushPreferences(tx, actor.membershipId);
+        await tx.client.query(
+          `INSERT INTO ${relation(tx, 'tf_web_push_subscriptions')}(id,membership_id,endpoint,p256dh,auth,user_agent)
+           VALUES($1,$2,$3,$4,$5,$6)
+           ON CONFLICT (membership_id, endpoint) DO UPDATE SET
+             p256dh=EXCLUDED.p256dh,
+             auth=EXCLUDED.auth,
+             user_agent=EXCLUDED.user_agent,
+             updated_at=clock_timestamp()`,
+          [randomUUID(), actor.membershipId, input.endpoint, input.p256dh, input.auth, input.userAgent ?? null],
+        );
+        return readPushPreferences(tx, actor.membershipId);
+      }),
+
+    deletePushSubscription: (workspaceId: string, userId: string, value: unknown) =>
+      as(workspaceId, userId, async (tx, actor) => {
+        const input = webPushUnsubscribeInputSchema.parse(value);
+        if (await relationInstalled(tx.client, relation(tx, 'tf_web_push_subscriptions'))) {
+          await tx.client.query(
+            `DELETE FROM ${relation(tx, 'tf_web_push_subscriptions')} WHERE membership_id=$1 AND endpoint=$2`,
+            [actor.membershipId, input.endpoint],
+          );
+        }
+        return readPushPreferences(tx, actor.membershipId);
+      }),
+
     limits: (workspaceId: string, userId: string) =>
       as(workspaceId, userId, async (tx, actor) => {
         if ((await currentMember(tx, actor)).role !== 'admin') throw new AccessDenied();
@@ -1010,6 +1086,39 @@ async function readSlackPreferences(tx: AgentTransaction, membershipId: string):
   );
   return inboxSlackSchema.parse({
     connected,
+    kinds: Object.fromEntries(inboxKinds.map(kind => [kind, !muted.has(kind)])),
+  });
+}
+
+async function readPushPreferences(tx: AgentTransaction, membershipId: string): Promise<InboxPush> {
+  const hasPush =
+    (await relationInstalled(tx.client, relation(tx, 'tf_inbox_push_muted'))) &&
+    (await relationInstalled(tx.client, relation(tx, 'tf_web_push_subscriptions')));
+  if (!hasPush) {
+    return inboxPushSchema.parse({
+      subscribed: false,
+      subscriptionCount: 0,
+      endpoints: [],
+      kinds: Object.fromEntries(inboxKinds.map(kind => [kind, true])),
+    });
+  }
+  const muted = new Set(
+    (
+      await tx.client.query(`SELECT kind FROM ${relation(tx, 'tf_inbox_push_muted')} WHERE membership_id=$1`, [
+        membershipId,
+      ])
+    ).rows.map(row => String(row.kind)),
+  );
+  const endpoints = (
+    await tx.client.query(
+      `SELECT endpoint FROM ${relation(tx, 'tf_web_push_subscriptions')} WHERE membership_id=$1 ORDER BY updated_at DESC`,
+      [membershipId],
+    )
+  ).rows.map(row => String(row.endpoint));
+  return inboxPushSchema.parse({
+    subscribed: endpoints.length > 0,
+    subscriptionCount: endpoints.length,
+    endpoints,
     kinds: Object.fromEntries(inboxKinds.map(kind => [kind, !muted.has(kind)])),
   });
 }

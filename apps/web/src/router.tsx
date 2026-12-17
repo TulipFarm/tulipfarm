@@ -136,6 +136,7 @@ const SettingsPage = lazyRouteComponent(routePage('settings'), 'SettingsPage');
 const PersonalSettingsShell = lazyRouteComponent(routePage('personalSettingsShell'), 'PersonalSettingsShell');
 const AccountSettingsPage = lazyRouteComponent(routePage('accountSettings'), 'AccountSettingsPage');
 const AssistantSettingsPage = lazyRouteComponent(routePage('assistantSettings'), 'AssistantSettingsPage');
+const NotificationsSettingsPage = lazyRouteComponent(routePage('notificationsSettings'), 'NotificationsSettingsPage');
 const AppearanceSettingsPage = lazyRouteComponent(routePage('appearanceSettings'), 'AppearanceSettingsPage');
 const CredentialsSettingsPage = lazyRouteComponent(routePage('credentialsSettings'), 'CredentialsSettingsPage');
 const SharingSettingsPage = lazyRouteComponent(routePage('sharingSettings'), 'SharingSettingsPage');
@@ -1048,6 +1049,11 @@ const workspaceAssistantRoute = createRoute({
   path: 'settings/assistant',
   component: AssistantSettingsPage,
 });
+const workspaceNotificationsRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: 'settings/notifications',
+  component: NotificationsSettingsPage,
+});
 const workspaceAccountRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'settings/account',
@@ -1302,6 +1308,7 @@ export const router = createRouter({
       workspaceSettingsRoute,
       workspaceSoulRoute,
       workspaceAssistantRoute,
+      workspaceNotificationsRoute,
       workspaceAccountRoute,
       workspaceAppearanceRoute,
       workspaceCredentialsRoute,

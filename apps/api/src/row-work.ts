@@ -8,6 +8,8 @@ import {
   assignmentLimitsSchema,
   commentInputSchema,
   createRowWork,
+  inboxPushInputSchema,
+  inboxPushSchema,
   inboxSlackInputSchema,
   inboxSlackSchema,
   reminderInputSchema,
@@ -25,7 +27,10 @@ import {
   taskSharingSchema,
   tasksTableSchema,
   taskWatchSchema,
+  webPushSubscriptionInputSchema,
+  webPushUnsubscribeInputSchema,
 } from '@tulipfarm/agents/row-work';
+import { webPushPublicKeyFromEnvironment } from '@tulipfarm/agents/inbox-push';
 import { workflowInboxItemSchema, type WorkflowInboxItem } from '@tulipfarm/workflows/contracts';
 import { createRowAttachments, rowAttachmentSchema } from '@tulipfarm/agents/row-attachments';
 import { createTaskClarifications, TaskClarificationError } from '@tulipfarm/agents/task-clarifications';
@@ -525,6 +530,68 @@ export function registerRowWork(
       request => {
         const p = workspace.parse(request.params);
         return service.setSlackPreferences(p.workspaceId, user(request), request.body);
+      },
+    );
+    const pushResponseSchema = inboxPushSchema.extend({
+      configured: z.boolean(),
+      vapidPublicKey: z.string().nullable(),
+    });
+    const push = { 200: validation.json(pushResponseSchema), ...errors };
+    const withPushConfig = async (load: Promise<z.infer<typeof inboxPushSchema>>) => {
+      const vapidPublicKey = webPushPublicKeyFromEnvironment();
+      return { ...(await load), configured: vapidPublicKey !== null, vapidPublicKey };
+    };
+    routes.get(
+      '/workspaces/:workspaceId/inbox/push',
+      { schema: { operationId: 'inboxPush', params: validation.json(workspace), response: push } },
+      request => {
+        const p = workspace.parse(request.params);
+        return withPushConfig(service.pushPreferences(p.workspaceId, user(request)));
+      },
+    );
+    routes.put(
+      '/workspaces/:workspaceId/inbox/push',
+      {
+        schema: {
+          operationId: 'inboxPushUpdate',
+          params: validation.json(workspace),
+          body: validation.json(inboxPushInputSchema),
+          response: push,
+        },
+      },
+      request => {
+        const p = workspace.parse(request.params);
+        return withPushConfig(service.setPushPreferences(p.workspaceId, user(request), request.body));
+      },
+    );
+    routes.post(
+      '/workspaces/:workspaceId/inbox/push/subscriptions',
+      {
+        schema: {
+          operationId: 'inboxPushSubscribe',
+          params: validation.json(workspace),
+          body: validation.json(webPushSubscriptionInputSchema),
+          response: push,
+        },
+      },
+      request => {
+        const p = workspace.parse(request.params);
+        return withPushConfig(service.upsertPushSubscription(p.workspaceId, user(request), request.body));
+      },
+    );
+    routes.delete(
+      '/workspaces/:workspaceId/inbox/push/subscriptions',
+      {
+        schema: {
+          operationId: 'inboxPushUnsubscribe',
+          params: validation.json(workspace),
+          body: validation.json(webPushUnsubscribeInputSchema),
+          response: push,
+        },
+      },
+      request => {
+        const p = workspace.parse(request.params);
+        return withPushConfig(service.deletePushSubscription(p.workspaceId, user(request), request.body));
       },
     );
     const limits = { 200: validation.json(assignmentLimitsSchema), ...errors };
