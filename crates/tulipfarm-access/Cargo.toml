@@ -13,6 +13,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["time"] }
 tokio-postgres.workspace = true
+tulipfarm-error.workspace = true
 tulipfarm-workspace-storage.workspace = true
 uuid.workspace = true
 

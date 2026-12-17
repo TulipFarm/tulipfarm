@@ -53,6 +53,71 @@ test('agent draft validation returns only field paths and codes for repair', asy
   assert.doesNotMatch(JSON.stringify([result, logs]), /private-value|must never leave/);
 });
 
+test('agent draft domain errors retain safe repair details without exposing diagnostics or widening recovery', async t => {
+  const f = await conversationFixture();
+  t.after(() => f.close());
+  const w = f.workspace;
+  const chatId = randomUUID();
+  await f.store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+  const sent = await f.store.send(w.id, w.userId, chatId, {
+    commandId: randomUUID(),
+    messageId: randomUUID(),
+    parts: [{ kind: 'text', text: 'Prepare an agent for review.' }],
+  });
+  const details = {
+    reason: 'enrolled-team-grant-incompatible',
+    assetId: randomUUID(),
+    permission: 'table.row.read',
+    compatibleTeams: [{ id: randomUUID(), name: 'Operations' }],
+  };
+  const executor = createConversationExecutor(f.runtime, async ({ executeTool }) => {
+    for (const code of ['agent-table-access-unavailable', 'agent-team-assignment-required', 'draft-stale', 'unknown']) {
+      const output = await executeTool('agents.draft', false, async () => {
+        throw Object.assign(new Error('private diagnostic'), {
+          name: 'AgentError',
+          code,
+          details: { ...details, diagnostic: 'private-value' },
+        });
+      });
+      if (code === 'unknown') {
+        assert.equal(output.result.error, 'tool-failed');
+        assert.equal(output.result.repairable, undefined);
+      } else {
+        assert.equal(output.result.error, code);
+        assert.equal(output.result.repairable, true);
+        assert.deepEqual(output.result.details, details);
+        assert.match(output.result.instruction, /agents.context/);
+        assert.match(output.result.instruction, /once/);
+      }
+      assert.doesNotMatch(JSON.stringify(output), /private diagnostic|private-value/);
+    }
+    const unrelated = await executeTool('tables.propose', false, async () => {
+      throw Object.assign(new Error('private diagnostic'), { name: 'AgentError', code: 'draft-stale' });
+    });
+    assert.equal(unrelated.result.error, 'tool-failed');
+    assert.equal(unrelated.result.repairable, undefined);
+    const denied = await executeTool('agents.draft', false, async () => {
+      throw Object.assign(new Error('private diagnostic'), {
+        name: 'AgentError',
+        code: 'agent-table-access-unavailable',
+        details: { ...details, reason: 'requester-access-denied', compatibleTeams: [] },
+      });
+    });
+    assert.equal(denied.result.error, 'agent-table-access-unavailable');
+    assert.equal(denied.result.repairable, false);
+    assert.match(denied.result.instruction, /Do not retry/);
+    return 'The draft could not be prepared.';
+  });
+  assert.equal(
+    await executor.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 }),
+    'completed',
+  );
+  assert.deepEqual(
+    (await f.store.history(w.id, w.userId, chatId)).messages[0].tools.map(tool => tool.status),
+    ['blocked', 'blocked', 'failed', 'failed', 'failed', 'blocked'],
+  );
+});
+
 test('skill failures name safe causes, offer recovery, and retain failed activity', async () => {
   const f = await conversationFixture();
   try {
