@@ -510,7 +510,7 @@ try {
     await startRegion.getByRole('button', { name: 'Start task', exact: true }).click();
     await startRegion.getByText('Use 1 to 10,000 credits.', { exact: true }).waitFor();
     await shoot(startRegion, 'start-errors');
-    await view.getByRole('tab', { name: 'Triggers & Slack', exact: true }).click();
+    await view.getByRole('tab', { name: 'Slack', exact: true }).click();
     const slack = view.getByRole('region', { name: 'Slack channel attachment', exact: true });
     await slack.getByRole('button', { name: 'Use a channel ID instead', exact: true }).click();
     await slack.getByRole('button', { name: 'Check channel', exact: true }).click();

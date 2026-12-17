@@ -1216,6 +1216,11 @@
                     "minLength": 1,
                     "maxLength": 120
                   },
+                  "avatarSeed": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
                   "instructions": {
                     "type": "string",
                     "minLength": 1,

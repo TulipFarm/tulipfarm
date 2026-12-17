@@ -753,10 +753,12 @@ export function AgentEditor({
       )}
     </FormFooter>
   );
+  const formId = section === 'advanced' ? 'agent-advanced-form' : 'agent-definition-form';
   return (
     <section aria-label="Agent editor" className="space-y-6">
       <RevisionReview
         workspaceId={workspaceId}
+        formId={formId}
         definition={review?.kind === 'save' ? review.input.definition : review ? (detail?.definition ?? null) : null}
         scopes={
           detail?.activations.length
@@ -775,7 +777,7 @@ export function AgentEditor({
         }}
       />
       <UnsavedChanges dirty={dirty || write.state.kind === 'uncertain'} />
-      <Form id="agent-definition-form" disabled={locked} onSubmit={submit}>
+      <Form id={formId} disabled={locked} onSubmit={submit}>
         {detail ? (
           <div
             className={

@@ -750,7 +750,7 @@ try {
   actions = [];
   await page.setViewportSize({ width: 1440, height: 1000 });
   await go(`/agents/${agentId}/edit`);
-  await page.getByRole('tab', { name: 'Instructions', exact: true }).click();
+  await page.getByRole('button', { name: 'Advanced settings', exact: true }).click();
   await page.getByRole('button', { name: 'Custom MCP permissions', exact: true }).click();
   await page.getByRole('region', { name: 'Agent MCP allowlist' }).waitFor();
   const allowlist = page.getByRole('region', { name: 'Agent MCP allowlist' });
@@ -761,15 +761,16 @@ try {
   assert.deepEqual(permissions.slots, [slot]);
   assert.equal(JSON.stringify(writes.at(-1).body).includes(integration.id), false);
   await page.reload();
-  await page.getByRole('tab', { name: 'Instructions', exact: true }).click();
-  await page
+  const basicsForm = page.locator('#agent-definition-form');
+  await basicsForm
     .getByRole('textbox', { name: 'Instructions', exact: true })
     .fill('Inspect carefully without changing MCP permissions.');
-  await page.getByRole('button', { name: 'Save agent', exact: true }).click();
-  await page.getByText('Saved. Runs still use the active version.', { exact: true }).waitFor();
+  await basicsForm.getByRole('button', { name: 'Save agent', exact: true }).click();
+  await basicsForm.getByText('Saved. Runs still use the active version.', { exact: true }).waitFor();
   assert.deepEqual(writes.find(write => write.suffix === '/ordinary-agent-save').body.definition.mcp, [
     { id: slot.slotId, serverIdentity: slot.serverIdentity, tools: slot.tools },
   ]);
+  await page.getByRole('button', { name: 'Advanced settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Single-step request test', exact: true }).click();
   await page.getByRole('region', { name: 'Agent chat', exact: true }).waitFor();

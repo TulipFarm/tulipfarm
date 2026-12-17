@@ -212,6 +212,8 @@ test('people archive, restore, and delete a skill, and agents name an archived p
           });
         if (path === `${base}/agents/${agentId}` && method === 'GET') return reply(agent);
         if (path === `${base}/agents/${agentId}/chat`) return reply({ configured: true });
+        if (path === `${base}/agents/${agentId}/linked-workflow` && method === 'GET')
+          return reply({ workflow: null, legacyWorkflows: [] });
         if (path === `${base}/projects` && method === 'GET') return reply([]);
         if (path === `${base}/conversations` && method === 'GET') return reply([]);
         if (path === `${base}/conversations` && method === 'GET') return reply({ chats: [], nextCursor: null });
@@ -428,7 +430,7 @@ test('people archive, restore, and delete a skill, and agents name an archived p
         await agents.getByRole('link', { name: 'Sales assistant' }).click();
         await page.waitForURL(new RegExp(`/agents/${agentId}$`));
         await page.getByRole('link', { name: 'Edit agent', exact: true }).click();
-        await page.getByRole('tab', { name: 'Instructions', exact: true }).click();
+        await page.getByRole('button', { name: 'Advanced settings', exact: true }).click();
         const selected = page.getByRole('list', { name: 'Selected skills' }).getByRole('listitem');
         const flaky = selected.nth(2);
         await flaky.getByText('Loading skill name…', { exact: true }).waitFor();

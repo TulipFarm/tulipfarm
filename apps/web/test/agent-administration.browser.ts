@@ -339,7 +339,7 @@ test(
         await eventually(() => isFocused(enableExecution), true);
         assert.equal(await enableExecution.getAttribute('aria-checked'), 'false');
 
-        await openTab('Triggers & Slack');
+        await openTab('Slack');
         const destinationTeam = slack.getByRole('combobox', { name: 'Destination team', exact: true });
         await slack.getByText('Escalations', { exact: true }).waitFor();
         const revokeDestination = slack.getByRole('button', { name: 'Revoke destination', exact: true });
@@ -551,7 +551,7 @@ test(
         assert.equal(await ownership.getByText('Unsaved changes', { exact: true }).count(), 0);
         await eventually(() => saveOwnership.isDisabled(), false);
 
-        await openTab('Triggers & Slack');
+        await openTab('Slack');
         await slack.getByRole('combobox', { name: 'Destination team', exact: true }).click();
         await page.getByRole('option', { name: 'Support', exact: true }).click();
         await slack.getByLabel('Destination name', { exact: true }).fill('Sales alerts');
@@ -570,13 +570,10 @@ test(
         assert.equal(await addDestination.getAttribute('aria-describedby'), null);
         assert.equal(destinationWrites.length, 1);
 
-        await openTab('Triggers & Slack');
-        const triggerWorkflows = page.getByRole('region', { name: 'Agent triggers', exact: true });
-        const linked = triggerWorkflows.getByRole('list', { name: "This agent's workflow", exact: true });
-        await linked.getByRole('link', { name: 'Customer reviewer: Every hour', exact: true }).waitFor();
-        assert.equal(await linked.getByRole('link').count(), 1);
+        const triggerWorkflows = page.getByRole('region', { name: 'Triggers', exact: true }).first();
+        await triggerWorkflows.waitFor();
         assert.equal(await triggerWorkflows.getByRole('list', { name: 'Workflows to combine' }).count(), 0);
-        const hourly = triggerWorkflows.getByRole('list', { name: 'Triggers', exact: true }).getByRole('switch');
+        const hourly = triggerWorkflows.getByRole('switch');
         assert.equal(await hourly.count(), 1);
         assert.equal(await hourly.isChecked(), true, 'the linked workflow lists its trigger with its switch state');
         assert.equal(

@@ -127,12 +127,11 @@ test('personal agent creation and manager sharing retain inputs across failures'
     await page.getByLabel('Agent name', { exact: true }).fill('Personal helper');
     await page.getByRole('textbox', { name: 'Instructions', exact: true }).fill('Use only my permitted data.');
     await page.getByRole('button', { name: 'Save draft', exact: true }).click();
-    await page
-      .getByText('Draft saved. Slack channels and workflow triggers are not started.', { exact: true })
-      .waitFor();
+    await page.getByText('Draft saved. Triggers are not started yet.', { exact: true }).waitFor();
     assert.equal(writes.length, 1);
     assert.equal(writes[0].owningTeamId, null);
     await page.goto(`${origin}/${workspace.slug}/agents/${agentId}/edit`);
+    await page.getByRole('button', { name: 'Advanced settings', exact: true }).click();
     await page.getByRole('tab', { name: 'Access & data', exact: true }).click();
     const sharing = page.getByRole('region', { name: 'Definition sharing', exact: true });
     await sharing.getByRole('button', { name: 'Check access again', exact: true }).waitFor();

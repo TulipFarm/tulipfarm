@@ -83,7 +83,8 @@ try {
     return route.fulfill({ json });
   });
   await page.goto(`${origin}/slack-proof/agents/${agentId}/edit`);
-  await page.getByRole('tab', { name: 'Triggers & Slack', exact: true }).click();
+  await page.getByRole('button', { name: 'Advanced settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Slack', exact: true }).click();
   await page.getByRole('button', { name: 'Use a channel ID instead', exact: true }).click();
   await page.getByLabel('Slack channel ID', { exact: true }).fill('chr');
   await page.getByRole('button', { name: 'Check channel', exact: true }).click();

@@ -435,13 +435,14 @@ try {
       if (mobile) await page.evaluate(() => localStorage.setItem('tulipfarm:bud-corner', 'bottom-left'));
       await page.goto(`${origin}/acme/agents/${agentId}/edit`);
       await page.getByRole('heading', { name: 'Edit Customer reviewer', exact: true }).waitFor();
+      await page.getByRole('region', { name: 'Triggers', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Advanced settings', exact: true }).click();
       await page.getByRole('tab', { name: 'Access & data', exact: true }).click();
       await page.getByRole('button', { name: 'Save enrollment', exact: true }).click();
       await page.getByText('Administration saved.', { exact: true }).waitFor();
       assert.equal(executionWrites[0].enabled, true);
       assert.deepEqual(executionWrites[0].limits, policy.limits);
-      await page.getByRole('tab', { name: 'Triggers & Slack', exact: true }).click();
-      await page.getByRole('region', { name: 'Agent triggers', exact: true }).waitFor();
+      await page.getByRole('tab', { name: 'Slack', exact: true }).click();
       if (process.env.P1_SCREENSHOT_DIR)
         await page.screenshot({
           path: `${process.env.P1_SCREENSHOT_DIR}/p1-${mobile ? 'mobile' : 'desktop'}.png`,
