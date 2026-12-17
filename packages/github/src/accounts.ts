@@ -542,37 +542,50 @@ export function createGitHubAccounts(options: {
         return now() - last >= identitySyncIntervalMs;
       };
       const renew = async () => {
-        const outcome = await authorized(workspaceId, principal, async (tx, actor) => {
-          const row = await load(tx, actor, id);
+        const prepared = await authorized(workspaceId, principal, async (tx, actor) => {
+          const row = await load(tx, actor, id, false);
           if (!available(row) || !row.refresh_credential) throw new GitHubAccountError('account-reconnect-required');
-          if (!staleAccess(row, 30 * 60 * 1000)) return { kind: 'renewed' as const };
-          let renewed: Awaited<ReturnType<typeof refresh>>;
-          try {
-            renewed = await refresh(
-              configuration,
-              cipher.decrypt(binding(workspaceId, row, 'refresh'), row.refresh_credential),
-              fetcher,
-              remoteSourceCheckDeadline(),
-            );
-          } catch (error) {
-            if (error instanceof GitHubCredentialRejected) return { kind: 'reject' as const, row };
-            throw error;
+          if (!staleAccess(row, 30 * 60 * 1000)) return { kind: 'fresh' as const };
+          return {
+            kind: 'refresh' as const,
+            row,
+            refreshToken: cipher.decrypt(binding(workspaceId, row, 'refresh'), row.refresh_credential),
+          };
+        });
+        if (prepared.kind === 'fresh') return { kind: 'renewed' as const };
+        let renewed: Awaited<ReturnType<typeof refresh>>;
+        try {
+          renewed = await refresh(configuration, prepared.refreshToken, fetcher, remoteSourceCheckDeadline());
+        } catch (error) {
+          if (error instanceof GitHubCredentialRejected) return revoke(prepared.row);
+          throw error;
+        }
+        const outcome = await authorized(workspaceId, principal, async (tx, actor) => {
+          const current = await load(tx, actor, id);
+          if (!available(current) || !current.refresh_credential)
+            throw new GitHubAccountError('account-reconnect-required');
+          if (
+            current.generation !== prepared.row.generation ||
+            current.refresh_credential !== prepared.row.refresh_credential
+          ) {
+            if (!staleAccess(current, 30 * 60 * 1000)) return { kind: 'renewed' as const };
+            throw new GitHubAccountError('account-reconnect-required');
           }
           await tx.client.query(
             `UPDATE ${relation(tx, 'accounts')} SET credential=$2,refresh_credential=$3,access_expires_at=clock_timestamp()+$4*interval '1 second',expires_at=clock_timestamp()+$5*interval '1 second' WHERE id=$1`,
             [
-              row.id,
-              cipher.encrypt(binding(workspaceId, row, 'token'), renewed.accessToken),
-              cipher.encrypt(binding(workspaceId, row, 'refresh'), renewed.refreshToken),
+              current.id,
+              cipher.encrypt(binding(workspaceId, current, 'token'), renewed.accessToken),
+              cipher.encrypt(binding(workspaceId, current, 'refresh'), renewed.refreshToken),
               renewed.expiresIn,
               renewed.refreshExpiresIn,
             ],
           );
-          return { kind: 'renewed' as const, identity: { row, accessToken: renewed.accessToken } };
+          return { kind: 'renewed' as const, identity: { row: current, accessToken: renewed.accessToken } };
         });
         if (outcome.kind === 'renewed' && outcome.identity)
           await syncIdentity(outcome.identity.row, outcome.identity.accessToken);
-        return outcome.kind === 'reject' ? revoke(outcome.row) : outcome;
+        return outcome;
       };
       const syncIdentity = async (row: Row, accessToken: string) => {
         const who = await fetchIdentity(accessToken);

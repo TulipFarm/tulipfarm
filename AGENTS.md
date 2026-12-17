@@ -29,7 +29,7 @@ apps/
 
 packages/
   # Core platform
-  access/            Workspace/team/project authorization & access areas
+  access/            Workspace/team/project authorization & access areas (packages/access/AGENTS.md)
   agents/            Agent chat loop, tools, approvals, skills, subagents (packages/agents/AGENTS.md)
   apps/              Workspace app definitions & lifecycle
   config/            Model catalog (`catalog/models.json`) & env config
@@ -113,6 +113,7 @@ pnpm build                      # build all workspaces (build deps before DB tes
 
 | Area                          | Read                                                                         | Covers                                                                                      |
 | ----------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `packages/access/`            | [packages/access/AGENTS.md](packages/access/AGENTS.md)                       | Workspace/team/project authorization, source revalidation, workflow read boundaries         |
 | `packages/agents/`            | [packages/agents/AGENTS.md](packages/agents/AGENTS.md)                       | Chat loop, tool registration, action-review approvals, subagents, skills, compaction, tests |
 | `packages/workspace-storage/` | [packages/workspace-storage/AGENTS.md](packages/workspace-storage/AGENTS.md) | Common SQL migrations, `commonCompatibility` pins, workspace transactions                   |
 | `apps/api/`                   | [apps/api/AGENTS.md](apps/api/AGENTS.md)                                     | Fastify server composition, routes, auth & local dev sign-in, secret boundaries             |

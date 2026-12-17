@@ -23,6 +23,7 @@ Applies on top of the root [AGENTS.md](../../AGENTS.md).
 ## Locking Invariants
 
 - GET/read paths and source revalidation must not acquire task mutation locks or conflicting account/row write locks. Keep mutation serialization at the owning command or execution boundary, not in recursive source reads.
+- On write paths that touch multiple locked entities in one transaction, acquire locks in canonical order (`task → account → selection`) so concurrent mutations cannot invert lock acquisition and deadlock (`40P01`).
 - Resolve remote source authorization outside database transactions, then revalidate current membership, selection and generation before exposing results. Never hold database locks across provider IO.
 
 ## Verification
