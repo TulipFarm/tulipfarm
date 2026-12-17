@@ -279,6 +279,11 @@ const spanAttributes = new Set([
   ...mediaAttributeKeys,
 ]);
 const logOnlyAttributes = new Set([
+  'db.sqlstate',
+  'db.message',
+  'db.schema',
+  'db.table',
+  'db.column',
   'provider.error_code',
   'response.rejection',
   'response.finish_reason',
@@ -349,6 +354,15 @@ function safeFailureCode(value: unknown): value is string {
 
 function safeAttribute(key: string, value: unknown, logLine = false): boolean {
   if (logLine && logOnlyAttributes.has(key)) {
+    if (key === 'db.sqlstate') return typeof value === 'string' && /^[0-9A-Z]{5}$/.test(value);
+    if (key === 'db.message')
+      return (
+        typeof value === 'string' &&
+        value.length > 0 &&
+        value.length <= 1024 &&
+        [...value].every(character => character.charCodeAt(0) >= 32)
+      );
+    if (key.startsWith('db.')) return typeof value === 'string' && /^[a-zA-Z_][a-zA-Z0-9_$]{0,62}$/.test(value);
     if (key === 'provider.error_code' || key === 'response.finish_reason') return safeProviderCode(value) === value;
     if (key === 'response.rejection') return (responseRejections as readonly unknown[]).includes(value);
     if (key === 'usage.shape') return safeUsageShape(value);

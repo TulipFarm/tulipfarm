@@ -432,7 +432,7 @@ pub async fn destination_audience(
                 qualified(schema, "tf_memberships"),
                 qualified(schema, "tf_grants"),
                 qualified(schema, "tf_table_catalog"),
-                qualified(schema, "tf_team_memberships"),
+                qualified(schema, "tf_member_teams"),
             ),
             &[&table_id],
         )

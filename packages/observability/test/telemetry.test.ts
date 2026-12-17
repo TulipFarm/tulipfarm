@@ -80,6 +80,36 @@ const grafana = {
 };
 const enabled = { NODE_ENV: 'production', CLOUD_TELEMETRY_ENABLED: 'true' };
 
+test('internal logs retain bounded SQL diagnostics without accepting queries or invalid fields', t => {
+  const lines: string[] = [];
+  t.mock.method(process.stdout, 'write', line => {
+    lines.push(String(line));
+    return true;
+  });
+  const diagnostic = {
+    'db.sqlstate': '42P01',
+    'db.message': 'relation "tf_missing" does not exist',
+    'db.schema': 'ws_test',
+    'db.table': 'tf_missing',
+    'db.column': 'membership_id',
+  };
+  log('error', 'dependency', 'call_failed', { ...diagnostic, 'db.query': 'SELECT secret FROM records' });
+  const record = JSON.parse(lines[0]);
+  for (const [key, value] of Object.entries(diagnostic)) assert.equal(record[key], value);
+  assert.equal(record['db.query'], undefined);
+  log('error', 'dependency', 'call_failed', {
+    'db.sqlstate': 'not-a-state',
+    'db.message': 'x'.repeat(1025),
+    'db.schema': 'invalid schema',
+    'db.table': 'invalid.table',
+    'db.column': 'invalid\ncolumn',
+  });
+  assert.equal(
+    Object.keys(JSON.parse(lines[1])).some(key => key.startsWith('db.')),
+    false,
+  );
+});
+
 test('existing Grafana Cloud configuration exports to the same URLs with the same header', () => {
   assert.deepEqual(telemetryConfig(grafana), {
     ratio: 0.1,

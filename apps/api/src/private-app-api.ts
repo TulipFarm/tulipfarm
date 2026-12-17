@@ -7,6 +7,34 @@ import {
   type PrivateAppViewerClaim,
 } from '@tulipfarm/apps';
 import { requestBoundaryError } from './security.ts';
+import { appRole, readApp, type AppTransaction } from '@tulipfarm/apps/store';
+import { qualified } from '@tulipfarm/workspace-storage/runtime';
+import { lockAuthorization } from '@tulipfarm/access';
+
+export async function resolvePrivateAppViewer(
+  tx: AppTransaction,
+  claim: PrivateAppViewerClaim,
+): Promise<ResolvedPrivateAppViewer | null> {
+  await lockAuthorization(tx);
+  const { rows } = await tx.client.query<{ user_id: string; role: string }>(
+    `SELECT user_id,role FROM ${qualified(tx.schema, 'tf_memberships')} WHERE id=$1 AND removed_at IS NULL`,
+    [claim.membershipId],
+  );
+  const member = rows[0];
+  if (!member) return null;
+  const app = await readApp(tx, claim.appId);
+  if (!app || app.archivedAt) return null;
+  const role = member.role === 'admin' ? 'edit' : await appRole(tx, claim.appId, claim.membershipId);
+  if (!role) return null;
+  return {
+    userId: member.user_id,
+    membershipId: claim.membershipId,
+    workspaceId: claim.workspaceId,
+    appId: claim.appId,
+    appRole: role,
+    mode: claim.mode,
+  };
+}
 
 export type ResolvedPrivateAppViewer = {
   readonly userId: string;

@@ -869,9 +869,9 @@ fn encode_storage_param(
                     (SqlParam::OptUuidVec(None), "")
                 }
             }
-            TableField::Numeric { .. } => (SqlParam::OptText(None), "::numeric"),
-            TableField::Date { .. } => (SqlParam::OptText(None), "::date"),
-            TableField::Timestamp { .. } => (SqlParam::OptText(None), "::timestamptz"),
+            TableField::Numeric { .. } => (SqlParam::OptText(None), "::text::numeric"),
+            TableField::Date { .. } => (SqlParam::OptText(None), "::text::date"),
+            TableField::Timestamp { .. } => (SqlParam::OptText(None), "::text::timestamptz"),
             TableField::Text { .. } | TableField::Actor { .. } => (SqlParam::OptText(None), ""),
         });
     }
@@ -891,7 +891,7 @@ fn encode_storage_param(
                     .and_then(Value::as_str)
                     .map(ToOwned::to_owned),
             ),
-            "::numeric",
+            "::text::numeric",
         )),
         TableField::Date { .. } => Ok((
             SqlParam::OptText(
@@ -899,7 +899,7 @@ fn encode_storage_param(
                     .and_then(Value::as_str)
                     .map(ToOwned::to_owned),
             ),
-            "::date",
+            "::text::date",
         )),
         TableField::Timestamp { .. } => Ok((
             SqlParam::OptText(
@@ -907,7 +907,7 @@ fn encode_storage_param(
                     .and_then(Value::as_str)
                     .map(ToOwned::to_owned),
             ),
-            "::timestamptz",
+            "::text::timestamptz",
         )),
         TableField::Boolean { .. } => Ok((
             SqlParam::OptBool(val.get("value").and_then(Value::as_bool)),
@@ -1287,10 +1287,13 @@ pub async fn stage_transform_history(
     let mut keys: HashSet<&String> = HashSet::new();
     keys.extend(before.keys());
     keys.extend(values.keys());
-    let mut changed: Vec<String> = Vec::new();
+    let mut changed: Vec<Uuid> = Vec::new();
     for k in keys {
         if before.get(k) != values.get(k) {
-            changed.push(k.clone());
+            changed.push(
+                Uuid::parse_str(k)
+                    .map_err(|_| TableError::Invalid(format!("invalid field id {k}")))?,
+            );
         }
     }
     let rel = qualified(schema, "tf_table_row_history_data");
@@ -1474,7 +1477,7 @@ pub async fn persist_mutation(
     if let Some(v) = values {
         all_keys.extend(v.keys().cloned());
     }
-    let changed_fields: Vec<String> = all_keys
+    let changed_fields: Vec<Uuid> = all_keys
         .into_iter()
         .filter(|id| {
             before.is_none()
@@ -1484,7 +1487,10 @@ pub async fn persist_mutation(
                     values.and_then(|v| v.get(id)),
                 )
         })
-        .collect();
+        .map(|id| {
+            Uuid::parse_str(&id).map_err(|_| TableError::Invalid(format!("invalid field id {id}")))
+        })
+        .collect::<Result<_, _>>()?;
     let hid = history_id();
     let values_json = Value::Object(values.or(before).cloned().unwrap_or_default());
     let before_json = before.map(|b| Value::Object(b.clone()));
@@ -1618,7 +1624,7 @@ pub async fn record_table_recommendation_change(
                 qualified(schema, "tf_memberships"),
                 qualified(schema, "tf_grants"),
                 qualified(schema, "tf_table_catalog"),
-                qualified(schema, "tf_team_memberships"),
+                qualified(schema, "tf_member_teams"),
             ),
             &[&table_id],
         )

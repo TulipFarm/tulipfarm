@@ -13,6 +13,8 @@ TulipFarm lets people describe business operations in chat. Agents build and run
 - **TypeScript only, zero comments:** write all new code, scripts, and tests in `.ts`/`.tsx` (`tooling/check-no-new-js.ts` rejects new `.js`/`.mjs`, except `apps/web/public/sw.js`). Non-directive comments are banned by `tulipfarm/no-comments`; keep only compiler/linter directives and shebangs, and record non-obvious architectural decisions in `docs/adr/`.
 - **Pinned Sprout UI:** pin `@tulipfarm/sprout` to an exact npm version (never a tarball or git URL), check `npm view @tulipfarm/sprout@X.Y.Z version` before bumping, and keep its name-wide `minimumReleaseAgeExclude` entry in `pnpm-workspace.yaml`.
 - **Every tested workspace belongs to a CI group:** `tooling/test-groups.test.ts` fails `pnpm lint` if a new workspace is missing from `test:apps`, `test:integrations`, or `test:platform` in `package.json`.
+- **Rust/SQL behavioral parity:** table SQL changes require real-Postgres tests against the workspace migrations, covering create, publish, inspect, and row write/read for workspace admins and authorized team members. Keep Rust and TypeScript behavior aligned; mocked queries and name-only checks are not parity tests.
+- **Actionable SQL failures:** never classify PostgreSQL programming/schema defects (`42xxx`, including `42P01`, `42703`, and `42883`) as schema-pending or swallow them as opaque storage faults. Preserve structured SQLSTATE and diagnostics in internal logs/telemetry while keeping user-facing errors safe. `pnpm lint` checks literal `tf_*` relation references against migration-defined tables/views; the migration runner owns the bootstrap `tf_common_migrations` ledger.
 
 ## Repository Layout
 
@@ -96,7 +98,7 @@ pnpm install --frozen-lockfile
 pnpm dev                        # starts Compose infra (Postgres :5432, Temporal :7233, RustFS :9000, Keep :7357) + all apps
 pnpm infra:up | pnpm infra:down # manage local Compose dependencies
 pnpm check                      # lint + typecheck + tests for files changed since origin/main (`--base=<ref>`)
-pnpm lint                       # oxfmt --check + oxlint (--deny-warnings) + tooling/*.test.ts + no-new-js + doc-links + migration-numbers + table-schemas --check
+pnpm lint                       # oxfmt --check + oxlint (--deny-warnings) + tooling/*.test.ts + no-new-js + doc-links + migration-numbers + sql-relations + table-schemas --check
 pnpm format                     # format with Oxfmt (not Prettier)
 pnpm typecheck                  # Turborepo typecheck across all workspaces
 pnpm test                       # all unit tests (or narrow: `pnpm --filter @tulipfarm/<pkg> test`)

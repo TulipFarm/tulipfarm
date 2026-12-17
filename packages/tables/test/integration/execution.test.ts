@@ -28,6 +28,197 @@ import {
 import { tableProposalOptions } from '../../../agents/src/table-proposals.ts';
 import { savedTaskAgent } from '../../../agents/test/task-fixture.ts';
 
+test(
+  'real migrations support production table lifecycle for administrators and team members',
+  { timeout: 60000 },
+  async t => {
+    const db = await fixture();
+    let runtime;
+    t.after(async () => {
+      await runtime?.close();
+      await db.close();
+    });
+    await loadPlatformBaseline(db.platform);
+    const ws = await db.create(await workspaceTableMigrations());
+    const s = `"${ws.names.schema}"`;
+    runtime = createWorkspaceRuntime({
+      resolveCredential: async () => ({ workspaceId: ws.id, generation: 1, connectionString: db.login(ws) }),
+      replicaCount: 1,
+      reservedConnections: 2,
+      databaseConnectionBudget: 30,
+    });
+    const admin = { kind: 'human', userId: ws.userId, membershipId: ws.membershipId };
+    const member = { kind: 'human', userId: randomUUID(), membershipId: randomUUID() };
+    const teamId = randomUUID();
+    await db.platform.query(`INSERT INTO ${s}.tf_memberships(id,user_id,role) VALUES($1,$2,'member')`, [
+      member.membershipId,
+      member.userId,
+    ]);
+    await db.platform.query(`INSERT INTO ${s}.tf_teams(id,name) VALUES($1,'Support')`, [teamId]);
+    await db.platform.query(`INSERT INTO ${s}.tf_member_teams(membership_id,team_id) VALUES($1,$2)`, [
+      member.membershipId,
+      teamId,
+    ]);
+    await db.platform.query(`INSERT INTO ${s}.tf_grants(team_id,asset_id,permission) VALUES($1,$1,'table.create')`, [
+      teamId,
+    ]);
+    await db.platform.query(`UPDATE ${s}.tf_soul_head SET revision=$1 WHERE id=1`, ['a'.repeat(40)]);
+    const access = { requireSources: requireTableSources };
+    const proposals = createTableProposals({ runtime, ...access, data: generationProposalData });
+    const decisions = createTableProposalDecisions({
+      runtime,
+      ...access,
+      data: generationProposalData,
+      resolveConfirmationCredential: async () => db.login(ws, 'confirmation'),
+    });
+    const advance = createTableExecution({
+      ...access,
+      resolveMigrationCredential: async () => db.login(ws, 'migration'),
+      batchRows: 2,
+      cutoverRows: 1,
+    });
+    let publications = 0;
+    const publish = createTablePublication({
+      runtime,
+      ...access,
+      prepareRevision: async input => ({
+        commit: String(++publications).repeat(40),
+        parentCommit: input.expectedParentCommit,
+        bundle: { key: `test/${input.commandId}`, sha256: 'b'.repeat(64) },
+        projection: { definition: input.definition },
+      }),
+    });
+    const service = createTableService(runtime, { readableFiles: async () => new Set() }, executionCompatibility);
+    for (const [index, actor] of [admin, member].entries()) {
+      const conversationId = randomUUID(),
+        turnId = randomUUID(),
+        messageId = randomUUID(),
+        tableId = randomUUID(),
+        fieldId = randomUUID();
+      await db.platform.query(
+        `INSERT INTO ${s}.tf_conversations(id,owner_user_id,owner_membership_id) VALUES($1,$2,$3)`,
+        [conversationId, actor.userId, actor.membershipId],
+      );
+      await db.platform.query(
+        `INSERT INTO ${s}.tf_conversation_messages(id,conversation_id,sequence,author_kind,membership_id) VALUES($1,$2,1,'human',$3)`,
+        [messageId, conversationId, actor.membershipId],
+      );
+      await db.platform.query(
+        `INSERT INTO ${s}.tf_conversation_turns(id,conversation_id,source_message_id,accepted_sequence) VALUES($1,$2,$3,1)`,
+        [turnId, conversationId, messageId],
+      );
+      const definition = {
+        formatVersion: 2,
+        id: tableId,
+        owningTeamId: teamId,
+        label: `Tickets ${index}`,
+        fields: [{ id: fieldId, label: 'Title', kind: 'text', required: false, maxLength: 1000 }],
+        uniqueKeys: [],
+      };
+      const proposal = await proposals.propose(
+        ws.id,
+        actor,
+        randomUUID(),
+        { conversationId, turnId, sources: [{ kind: 'private-conversation', conversationId }] },
+        {
+          plans: [
+            {
+              kind: 'schema',
+              tableId,
+              dependsOn: [],
+              expectedRevision: null,
+              target: definition,
+              transforms: { outputs: [] },
+            },
+          ],
+        },
+      );
+      await decisions.decide(ws.id, actor.userId, conversationId, proposal.id, {
+        digest: proposal.digest,
+        commandId: randomUUID(),
+        decision: 'approve',
+      });
+      const [breakSql, restoreSql, sqlstate] =
+        index === 0
+          ? [
+              `ALTER TABLE ${s}.tf_table_proposal_effects RENAME COLUMN effect TO unavailable_effect`,
+              `ALTER TABLE ${s}.tf_table_proposal_effects RENAME COLUMN unavailable_effect TO effect`,
+              '42703',
+            ]
+          : [
+              `ALTER TABLE ${s}.tf_table_proposal_effects RENAME TO proposal_effects_unavailable`,
+              `ALTER TABLE ${s}.proposal_effects_unavailable RENAME TO tf_table_proposal_effects`,
+              '42P01',
+            ];
+      await db.platform.query(breakSql);
+      const lines: string[] = [];
+      const output = t.mock.method(process.stdout, 'write', chunk => {
+        lines.push(String(chunk));
+        return true;
+      });
+      let failed;
+      try {
+        failed = await advance(ws.id, proposal.id);
+      } finally {
+        output.mock.restore();
+        await db.platform.query(restoreSql);
+      }
+      assert.equal(failed, 'blocked');
+      const emitted = lines
+        .flatMap(chunk => chunk.split('\n'))
+        .filter(line => line.startsWith('{'))
+        .map(line => JSON.parse(line))
+        .find(line => line.operation === 'tables.execution' && line['db.sqlstate'] === sqlstate);
+      assert.ok(emitted, 'Execution must emit the original PostgreSQL diagnostics');
+      assert.match(emitted['db.message'], index === 0 ? /effect/ : /tf_table_proposal_effects/);
+      const failedReceipt = (
+        await db.platform.query(
+          `SELECT receipt FROM ${s}.tf_table_proposal_receipts WHERE proposal_id=$1 ORDER BY attempt DESC LIMIT 1`,
+          [proposal.id],
+        )
+      ).rows[0].receipt;
+      assert.equal(failedReceipt.code, 'storage-fault');
+      assert.deepEqual(Object.keys(failedReceipt).sort(), ['code', 'executionId', 'status']);
+      await decisions.control(ws.id, actor.userId, conversationId, proposal.id, {
+        digest: proposal.digest,
+        commandId: randomUUID(),
+        operation: 'resume',
+      });
+      let completed = false;
+      for (let attempt = 0; attempt < 30; attempt++) {
+        const outcome = await advance(ws.id, proposal.id);
+        assert.notEqual(outcome, 'blocked');
+        if (outcome === 'publish') await publish(ws.id, proposal.id);
+        if (outcome === 'completed') {
+          completed = true;
+          break;
+        }
+      }
+      assert.ok(completed, 'Production execution must converge');
+      assert.equal((await proposals.status(ws.id, actor.userId, conversationId, proposal.id)).status, 'completed');
+      const inspected = await service.describe(ws.id, actor.userId, { tableId });
+      assert.deepEqual(inspected.definition, definition);
+      const row = await service.mutate(ws.id, actor.userId, {
+        kind: 'create',
+        tableId,
+        revision: inspected.revision,
+        recordId: randomUUID(),
+        values: { [fieldId]: { kind: 'text', value: 'Production parity row' } },
+      });
+      for (const reader of [admin, member]) {
+        assert.deepEqual((await service.describe(ws.id, reader.userId, { tableId })).definition, definition);
+        const read = await service.read(ws.id, reader.userId, {
+          tableId,
+          revision: inspected.revision,
+          recordId: row.id,
+        });
+        assert.equal(read.token, row.token);
+        assert.deepEqual(read.values, row.values);
+      }
+    }
+  },
+);
+
 const renameField = (definition, label) => ({
   ...definition,
   fields: definition.fields.map((field, index) => (index === 0 ? { ...field, label } : field)),

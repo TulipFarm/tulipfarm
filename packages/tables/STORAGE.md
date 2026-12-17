@@ -120,6 +120,21 @@ Retired physical tables are not pruned here. Active-work references and physical
 
 ## Verification
 
+The Rust migration-parity test requires `TEST_ADMIN_DATABASE_URL` pointing to local PostgreSQL with pgvector available and database/role creation privileges. It creates its own randomized database and roles, applies the real platform baseline and complete common workspace migration stream, and removes only those resources afterward. It exercises approved table creation, publication handoff, activation, schema inspection, row writes/reads and history UUID columns for administrators and authorized team members. Missing-relation and missing-column faults must produce safe `storage-fault` receipts and remain resumable after repair.
+
+```sh
+cargo test -p tulipfarm-tables --test postgres_parity -- --test-threads=1
+```
+
+The focused TypeScript lifecycle test uses the same real migration stream and production proposal, approval, publication, execution, inspection and row-service APIs for both roles. Build the package first, then run with the same database environment:
+
+```sh
+pnpm --filter @tulipfarm/tables build
+node --test --test-name-pattern='real migrations support production table lifecycle' packages/tables/test/integration/execution.test.ts
+```
+
+Only explicit workspace compatibility gates are `schema-pending`; undefined SQL relations and columns are programming/storage faults. Execution telemetry retains SQLSTATE, message, schema, table and column internally. Public receipts contain only safe error codes, never database diagnostics.
+
 The real PostgreSQL integration proof passes on PostgreSQL 18.6 at port 55483 with 50 common migrations.
 It covers typed values, all four relationship cardinalities, reverse uniqueness, denied resource and file access, member create-versus-update permissions, missing targets, stale writes, long composite keys, history restore, expiry, holds, permanent metadata, and generation activation.
 It races duplicate identity creation, composite-key creation, overlapping relationship updates, and ten target-deletion attempts against new links.

@@ -4,6 +4,7 @@ import { AccessDenied, type AuthorizationTransaction } from '@tulipfarm/access';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 import { taskFields } from './tasks-table.ts';
+import { activeGeneration, readRecord } from './store.ts';
 
 type Tx = AuthorizationTransaction;
 const relation = (tx: Tx, name: string) => qualified(tx.schema, name);
@@ -415,12 +416,7 @@ async function syncTaskAssigneeAfterSharing(
   rowId: string,
   actorMembershipId: string,
 ): Promise<void> {
-  const row = (
-    await tx.client.query<{ values: Record<string, unknown> | null }>(
-      `SELECT values FROM ${relation(tx, 'tf_table_records')} WHERE table_id=$1 AND id=$2 AND deleted_at IS NULL`,
-      [tableId, rowId],
-    )
-  ).rows[0];
+  const row = await readRecord(tx, await activeGeneration(tx, tableId), rowId);
   const rawAssignee = row?.values?.[taskFields.assignee];
   if (!rawAssignee || typeof rawAssignee !== 'object') return;
   const candidate = rawAssignee as { kind?: unknown; actor?: { type?: unknown; id?: unknown } };

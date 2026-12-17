@@ -45,6 +45,6 @@ impl TableError {
         matches!(
             self,
             Self::WorkspaceStorage(WorkspaceStorageError::SchemaPending(_))
-        ) || matches!(self.pg_code(), Some("42P01" | "42703"))
+        )
     }
 }

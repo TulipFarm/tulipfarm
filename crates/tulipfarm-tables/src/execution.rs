@@ -200,6 +200,19 @@ fn attempt<'a>(
         };
 
         let recovery = recovery_slot.lock().await.clone();
+        if let Some(db) = err.pg_error().and_then(tokio_postgres::Error::as_db_error) {
+            tracing::warn!(
+                operation = "tables.execution",
+                %workspace_id,
+                %proposal_id,
+                pg_code = db.code().code(),
+                pg_message = db.message(),
+                pg_schema = db.schema(),
+                pg_table = db.table(),
+                pg_column = db.column(),
+                "table-execution-database-failed"
+            );
+        }
 
         if let Some(reason) = creation_guard_reason(&err) {
             tracing::warn!(

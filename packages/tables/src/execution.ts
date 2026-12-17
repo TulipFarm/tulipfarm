@@ -51,6 +51,7 @@ import { recordTableRecommendationChange } from './recommendations.ts';
 import { requireFixedTableTitle, reserveDefinitionNames } from './identities.ts';
 import type { TableNames } from './names.ts';
 import { WorkspaceMemberError } from './workspace-members.ts';
+import { executionDatabaseAttributes } from './execution-diagnostics.ts';
 
 export const executionCompatibility = commonCompatibility;
 const tableCreationAccessVersion = 55;
@@ -1046,6 +1047,14 @@ export function createTableExecution(
         },
       });
     } catch (cause) {
+      const databaseAttributes = executionDatabaseAttributes(cause);
+      if (databaseAttributes['db.sqlstate'])
+        log('warn', 'activity', 'call_failed', {
+          operation: 'tables.execution',
+          ...errorAttributes(cause),
+          'error.site': errorSite(cause),
+          ...databaseAttributes,
+        });
       const creationGuardReason =
         cause instanceof Error &&
         'code' in cause &&
@@ -1179,12 +1188,6 @@ export function createTableExecution(
           ['proposal-redacted', 'proposal-not-approved', 'dependency-unfinished'].includes(error.code)
         )
           return 'blocked';
-        if (storageFault)
-          log('warn', 'activity', 'call_failed', {
-            operation: 'tables.execution',
-            ...errorAttributes(error),
-            'error.site': errorSite(error),
-          });
         const blocked = await withMaintenanceTransaction({
           workspaceId,
           connectionString: await options.resolveMigrationCredential(workspaceId),
