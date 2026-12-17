@@ -349,6 +349,7 @@ function FileReferenceInput({
   const attach = (fileId: string) =>
     change({ kind: 'file', fileIds: field.cardinality === 'one' ? [fileId] : [...new Set([...ids, fileId])] });
   const detach = (fileId: string) => {
+    document.getElementById(`${id}-search`)?.focus({ preventScroll: true });
     const remaining = ids.filter(item => item !== fileId);
     change(remaining.length ? { kind: 'file', fileIds: remaining } : null);
   };

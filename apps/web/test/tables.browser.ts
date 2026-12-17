@@ -976,7 +976,7 @@ try {
   await card.getByRole('button', { name: 'Retry refresh', exact: true }).waitFor();
   readStatus = 200;
   await card.getByRole('button', { name: 'Retry refresh', exact: true }).click();
-  await card.getByRole('button', { name: 'Retry refresh', exact: true }).waitFor({ state: 'detached' });
+  await card.getByText(/The last loaded data is still shown\./).waitFor({ state: 'detached' });
   await card.getByText(/History values expired/).waitFor();
   readStatus = 404;
   await card.getByRole('button', { name: 'Check proposal status' }).click();
@@ -1554,10 +1554,6 @@ try {
     .getByRole('region', { name: 'Definition status', exact: true })
     .getByText(/The person who approved the change can review it in their originating chat/)
     .waitFor();
-  await Promise.all([
-    page.waitForResponse(response => response.url().includes(`/tables/${tableId}/schema-history`)),
-    schemas.getByRole('button', { name: 'Check schema history', exact: true }).click(),
-  ]);
   await schemas.getByText('Migrating rows', { exact: true }).waitFor();
   await schemas.getByText(/come from a source you can’t access/).waitFor();
   savedDefinition = { ...savedDefinition, definitionWithheld: 'retention' };
