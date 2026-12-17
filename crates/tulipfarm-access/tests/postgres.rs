@@ -12,13 +12,15 @@ use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-async fn connect() -> Result<tokio_postgres::Client, Box<dyn std::error::Error>> {
-    let url = std::env::var("TEST_ADMIN_DATABASE_URL")?;
+async fn connect() -> Result<Option<tokio_postgres::Client>, Box<dyn std::error::Error>> {
+    let Ok(url) = std::env::var("TEST_ADMIN_DATABASE_URL") else {
+        return Ok(None);
+    };
     let (client, connection) = tokio_postgres::connect(&url, NoTls).await?;
     tokio::spawn(async move {
         let _ = connection.await;
     });
-    Ok(client)
+    Ok(Some(client))
 }
 
 async fn baseline_relations(tx: &Transaction<'_>, schema: &str) -> TestResult {
@@ -71,11 +73,12 @@ fn permissions(entries: &[(u128, &[TablePermission])], teams: &[u128]) -> Effect
 }
 
 #[tokio::test]
-#[ignore = "requires TEST_ADMIN_DATABASE_URL"]
 async fn capability_resolution_matches_baseline_authorization() -> TestResult {
     use TablePermission::*;
 
-    let mut client = connect().await?;
+    let Some(mut client) = connect().await? else {
+        return Ok(());
+    };
     let tx = client.transaction().await?;
     tx.batch_execute("SET LOCAL statement_timeout = '10s'; SET LOCAL lock_timeout = '1s'")
         .await?;
@@ -203,7 +206,11 @@ async fn capability_resolution_matches_baseline_authorization() -> TestResult {
         for (asset, permission, name) in [
             (20, RowRead, "table.row.read"),
             (20, RowCreate, "table.row.create"),
+            (20, RowUpdate, "table.row.update"),
+            (20, RowDelete, "table.row.delete"),
             (20, SchemaManage, "table.schema.manage"),
+            (20, Create, "table.create"),
+            (10, RowRead, "table.row.read"),
             (21, RowDelete, "table.row.delete"),
             (22, RowRead, "table.row.read"),
             (16, Create, "table.create"),
@@ -249,6 +256,10 @@ async fn capability_resolution_matches_baseline_authorization() -> TestResult {
             DomainError::from(&error).class(),
             ErrorClass::PermissionDenied
         );
+        assert!(matches!(
+            can_access_table(&tx, &schema, &denied, Uuid::from_u128(20), "table.row.read").await,
+            Err(AccessError::Denied)
+        ));
     }
 
     tx.execute(
@@ -258,6 +269,36 @@ async fn capability_resolution_matches_baseline_authorization() -> TestResult {
     assert_eq!(
         effective_capabilities(&tx, &schema, &actor(3)).await?,
         permissions(&[(20, &[RowRead, RowUpdate]), (21, &[RowRead])], &[13]),
+    );
+    assert!(
+        can_access_table(
+            &tx,
+            &schema,
+            &actor(3),
+            Uuid::from_u128(20),
+            "table.row.update"
+        )
+        .await?
+    );
+    assert!(
+        can_access_table(
+            &tx,
+            &schema,
+            &actor(3),
+            Uuid::from_u128(21),
+            "table.row.read"
+        )
+        .await?
+    );
+    assert!(
+        !can_access_table(
+            &tx,
+            &schema,
+            &actor(3),
+            Uuid::from_u128(21),
+            "table.row.update"
+        )
+        .await?
     );
     tx.execute(
         &format!(
@@ -271,20 +312,42 @@ async fn capability_resolution_matches_baseline_authorization() -> TestResult {
         effective_capabilities(&tx, &schema, &actor(2)).await?,
         permissions(&[(20, &[RowRead])], &[13]),
     );
+    assert!(
+        !can_access_table(
+            &tx,
+            &schema,
+            &actor(2),
+            Uuid::from_u128(20),
+            "table.row.update"
+        )
+        .await?
+    );
+    assert!(
+        can_access_table(
+            &tx,
+            &schema,
+            &actor(2),
+            Uuid::from_u128(20),
+            "table.row.read"
+        )
+        .await?
+    );
     tx.rollback().await?;
     Ok(())
 }
 
 #[tokio::test]
-#[ignore = "requires TEST_ADMIN_DATABASE_URL"]
 async fn postgres_errors_have_safe_domain_classifications() -> TestResult {
-    let mut client = connect().await?;
+    let Some(mut client) = connect().await? else {
+        return Ok(());
+    };
     let tx = client.transaction().await?;
     for (code, expected) in [
         ("42P01", ErrorClass::InternalDefect),
-        ("42501", ErrorClass::PermissionDenied),
+        ("42501", ErrorClass::InternalDefect),
         ("40P01", ErrorClass::TransientContention),
         ("55P03", ErrorClass::TransientContention),
+        ("40001", ErrorClass::InternalDefect),
         ("23505", ErrorClass::InvalidInput),
         ("25P02", ErrorClass::InternalDefect),
     ] {

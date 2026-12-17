@@ -170,9 +170,11 @@ pub async fn can_access_table(
     asset_id: Uuid,
     permission: &str,
 ) -> Result<bool, AccessError> {
-    let capabilities = effective_capabilities(tx, schema, actor).await?;
-    Ok(TablePermission::parse(permission)
-        .is_some_and(|permission| capabilities.allows(asset_id, permission)))
+    let Some(permission) = TablePermission::parse(permission) else {
+        current_member(tx, schema, actor).await?;
+        return Ok(false);
+    };
+    capabilities::can_access_table_permission(tx, schema, actor, asset_id, permission).await
 }
 
 pub async fn require_table_permission(

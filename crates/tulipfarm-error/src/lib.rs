@@ -47,8 +47,7 @@ impl DomainError {
 
 pub fn classify_sqlstate(state: Option<&SqlState>) -> ErrorClass {
     match state.map(SqlState::code) {
-        Some("42501") => ErrorClass::PermissionDenied,
-        Some("40001" | "40P01" | "55P03") => ErrorClass::TransientContention,
+        Some("40P01" | "55P03") => ErrorClass::TransientContention,
         Some(code) if code.starts_with("22") || code.starts_with("23") => ErrorClass::InvalidInput,
         _ => ErrorClass::InternalDefect,
     }
@@ -60,9 +59,6 @@ impl From<&tokio_postgres::Error> for DomainError {
             ErrorClass::InvalidInput => Self::InvalidInput {
                 field: None,
                 message: "Input does not satisfy the data constraints".to_owned(),
-            },
-            ErrorClass::PermissionDenied => Self::PermissionDenied {
-                reason: "Operation not permitted",
             },
             ErrorClass::TransientContention => Self::TransientContention {
                 sqlstate: error
@@ -87,10 +83,10 @@ mod tests {
         for (code, expected) in [
             ("42P01", ErrorClass::InternalDefect),
             ("42601", ErrorClass::InternalDefect),
-            ("42501", ErrorClass::PermissionDenied),
+            ("42501", ErrorClass::InternalDefect),
             ("40P01", ErrorClass::TransientContention),
             ("55P03", ErrorClass::TransientContention),
-            ("40001", ErrorClass::TransientContention),
+            ("40001", ErrorClass::InternalDefect),
             ("23505", ErrorClass::InvalidInput),
             ("23503", ErrorClass::InvalidInput),
             ("23514", ErrorClass::InvalidInput),

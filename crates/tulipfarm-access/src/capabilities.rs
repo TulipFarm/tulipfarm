@@ -28,15 +28,10 @@ pub enum TablePermission {
 
 impl TablePermission {
     pub fn parse(permission: &str) -> Option<Self> {
-        match permission {
-            "table.create" => Some(Self::Create),
-            "table.schema.manage" => Some(Self::SchemaManage),
-            "table.row.create" => Some(Self::RowCreate),
-            "table.row.read" => Some(Self::RowRead),
-            "table.row.update" => Some(Self::RowUpdate),
-            "table.row.delete" => Some(Self::RowDelete),
-            _ => None,
-        }
+        Self::deserialize(
+            serde::de::value::StrDeserializer::<serde::de::value::Error>::new(permission),
+        )
+        .ok()
     }
 }
 
@@ -185,18 +180,7 @@ pub async fn effective_capabilities(
             })
         })
         .collect::<Result<Vec<_>, tokio_postgres::Error>>()?;
-    let mut sql = format!(
-        "SELECT g.asset_id, g.permission FROM {} g \
-         JOIN {} mt ON mt.team_id = g.team_id WHERE mt.membership_id = $1",
-        qualified(schema, "tf_grants"),
-        qualified(schema, "tf_member_teams"),
-    );
-    if table_person_grants_installed(tx, schema).await? {
-        sql.push_str(&format!(
-            " UNION ALL SELECT asset_id, permission FROM {} WHERE membership_id = $1",
-            qualified(schema, "tf_table_person_grants"),
-        ));
-    }
+    let sql = member_grants_sql(tx, schema).await?;
     let mut grants = Vec::new();
     for row in tx.query(&sql, &[&member.id]).await? {
         if let Some(permission) = TablePermission::parse(row.try_get("permission")?) {
@@ -209,6 +193,87 @@ pub async fn effective_capabilities(
     Ok(resolve_member_capabilities(
         &member, &teams, &tables, &grants,
     ))
+}
+
+async fn member_grants_sql(tx: &Transaction<'_>, schema: &str) -> Result<String, AccessError> {
+    let mut sql = format!(
+        "SELECT g.asset_id, g.permission FROM {} g \
+         JOIN {} mt ON mt.team_id = g.team_id WHERE mt.membership_id = $1",
+        qualified(schema, "tf_grants"),
+        qualified(schema, "tf_member_teams"),
+    );
+    if table_person_grants_installed(tx, schema).await? {
+        sql.push_str(&format!(
+            " UNION ALL SELECT asset_id, permission FROM {} WHERE membership_id = $1",
+            qualified(schema, "tf_table_person_grants"),
+        ));
+    }
+    Ok(sql)
+}
+
+pub(crate) async fn can_access_table_permission(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    asset_id: Uuid,
+    permission: TablePermission,
+) -> Result<bool, AccessError> {
+    let grants_sql = member_grants_sql(tx, schema).await?;
+    let rows = tx
+        .query(
+            &format!(
+                "SELECT m.id AS membership_id, m.user_id, m.role, \
+                    c.id AS table_id, c.owning_team_id, \
+                    t.id AS team_id, t.name AS team_name, mt.role AS member_role, \
+                    g.asset_id, g.permission \
+             FROM {} m \
+             LEFT JOIN {} c ON c.id = $3 \
+             LEFT JOIN {} t ON t.id = $3 \
+             LEFT JOIN {} mt ON mt.team_id = t.id AND mt.membership_id = m.id \
+             LEFT JOIN ({grants_sql}) g ON g.asset_id = $3 OR g.asset_id = c.owning_team_id \
+             WHERE m.id = $1 AND m.user_id = $2 AND m.removed_at IS NULL",
+                qualified(schema, "tf_memberships"),
+                qualified(schema, "tf_table_catalog"),
+                qualified(schema, "tf_teams"),
+                qualified(schema, "tf_member_teams"),
+            ),
+            &[&actor.membership_id, &actor.user_id, &asset_id],
+        )
+        .await?;
+    let row = rows.first().ok_or(AccessError::Denied)?;
+    let member = Member {
+        id: row.try_get("membership_id")?,
+        user_id: row.try_get("user_id")?,
+        role: row.try_get("role")?,
+    };
+    let teams = match row.try_get::<_, Option<Uuid>>("team_id")? {
+        Some(id) => vec![CapabilityTeam {
+            id,
+            name: row.try_get("team_name")?,
+            member_role: row.try_get("member_role")?,
+        }],
+        None => Vec::new(),
+    };
+    let tables = match row.try_get::<_, Option<Uuid>>("table_id")? {
+        Some(id) => vec![TableAsset {
+            id,
+            owning_team_id: row.try_get("owning_team_id")?,
+        }],
+        None => Vec::new(),
+    };
+    let mut grants = Vec::new();
+    for row in rows {
+        if let Some(permission) = row
+            .try_get::<_, Option<&str>>("permission")?
+            .and_then(TablePermission::parse)
+        {
+            grants.push(AssetGrant {
+                asset_id: row.try_get("asset_id")?,
+                permission,
+            });
+        }
+    }
+    Ok(resolve_member_capabilities(&member, &teams, &tables, &grants).allows(asset_id, permission))
 }
 
 #[cfg(test)]
