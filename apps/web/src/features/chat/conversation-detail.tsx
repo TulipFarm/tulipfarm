@@ -189,7 +189,8 @@ export function ConversationDetail({
   const navigate = useNavigate();
   const { workspaceSlug } = workspaceRoute.useParams();
   const [pages, setPages] = useState(1);
-  const stream = useConversationStream(api, chatId, !draft);
+  const persisted = !draft && !unsaved;
+  const stream = useConversationStream(api, chatId, persisted);
   useEffect(() => {
     for (const [messageId, calls] of stream.layoutCalls ?? []) queueRendererCalls(messageId, calls);
   }, [stream.layoutCalls]);
@@ -201,7 +202,7 @@ export function ConversationDetail({
   const packages = useChatPackages(
     workspace.id,
     chatId,
-    !draft && !unsaved,
+    persisted,
     savedData && !savedData.chat.projectId
       ? savedData.messages
           .filter(message => message.author === 'human')
