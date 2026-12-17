@@ -27,6 +27,7 @@ import {
 } from '../../../agents/src/table-sources.ts';
 import { tableProposalOptions } from '../../../agents/src/table-proposals.ts';
 import { savedTaskAgent } from '../../../agents/test/task-fixture.ts';
+import { readChatLatency } from '../../../conversations/src/latency.ts';
 
 test(
   'real migrations support production table lifecycle for administrators and team members',
@@ -164,6 +165,8 @@ test(
         await db.platform.query(restoreSql);
       }
       assert.equal(failed, 'blocked');
+      const publications = async () => (await readChatLatency(runtime, ws.id)).publication;
+      assert.equal((await publications()).count, index);
       const emitted = lines
         .flatMap(chunk => chunk.split('\n'))
         .filter(line => line.startsWith('{'))
@@ -195,6 +198,12 @@ test(
         }
       }
       assert.ok(completed, 'Production execution must converge');
+      const observed = await publications();
+      assert.equal(observed.count, index + 1);
+      assert.ok(observed.total > 0);
+      assert.equal(observed.buckets.at(-1), observed.count);
+      assert.deepEqual(await publications(), observed);
+      t.diagnostic(`table publication: ${observed.count} completed, ${observed.total}s total`);
       assert.equal((await proposals.status(ws.id, actor.userId, conversationId, proposal.id)).status, 'completed');
       const inspected = await service.describe(ws.id, actor.userId, { tableId });
       assert.deepEqual(inspected.definition, definition);
