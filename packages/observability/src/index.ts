@@ -1037,6 +1037,7 @@ const operationBuckets = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.5, 1, 2, 5, 10, 30,
 const operationOutcomes = {
   'agent.save': ['accepted', 'conflict', 'failed'],
   'agent.setup': ['active', 'saved', 'conflict', 'failed'],
+  'chat.reply': ['completed', 'blocked', 'failed', 'cancelled'],
 };
 
 export function recordOperationDuration(operation: keyof typeof operationOutcomes, outcome: string, seconds: number) {
@@ -1864,6 +1865,7 @@ type ChatReplyCategory = 'model' | 'tools' | 'db';
 type ChatReplySums = Record<ChatReplyCategory, number> & { tools_used: boolean };
 export type ChatReplyFinal = {
   status: 'completed' | 'failed' | 'blocked' | 'cancelled';
+  wallSeconds: number;
   totalSeconds: number;
   sendSeconds: number | null;
   queueSeconds: number;
@@ -1971,6 +1973,7 @@ function finishChatReply(clock: ChatReplyClock) {
   }
   if (clock.key !== undefined) chatReplyCarry.delete(clock.key);
   const { status, totalSeconds: total, sendSeconds, queueSeconds: queue, firstTextSeconds, attempts } = clock.final;
+  recordOperationDuration('chat.reply', status, clock.final.wallSeconds);
   const outcome = status === 'completed' ? 'success' : status === 'cancelled' ? 'cancelled' : 'failed';
   const tools = sums.tools_used ? 'yes' : 'no';
   const values: Partial<Record<(typeof chatReplySegments)[number], number>> = {
@@ -2166,6 +2169,7 @@ export function chatReplyFinal(timing: ChatReplyTiming): ChatReplyFinal {
   const queued = timing.claimedAt ? (timing.claimedAt.getTime() - started) / 1000 : afterSave;
   return {
     status: timing.status,
+    wallSeconds: wall,
     totalSeconds,
     sendSeconds: sendSeconds === null ? null : Math.min(totalSeconds, sendSeconds),
     queueSeconds: Math.min(afterSave, Math.max(0, queued)),
