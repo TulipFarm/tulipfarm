@@ -1,6 +1,7 @@
 import type { ReactNode, RefObject } from 'react';
 import { ReviewCard } from '@tulipfarm/sprout/review-card';
 import { Button } from '@tulipfarm/sprout/button';
+import { Spinner } from '@tulipfarm/sprout/spinner';
 import { Disclosure } from '@/components/disclosure';
 import { UnsavedChanges } from '@/features/tables/feedback';
 import type { DraftView } from '@tulipfarm/agents/draft-contracts';
@@ -86,7 +87,7 @@ export function DraftCardShell({
   badge,
   settled,
   shared,
-  showCheckStatus = true,
+  showCheckStatus = false,
   actions,
   saveLabel,
   saveVariant = 'default',
@@ -136,7 +137,7 @@ export function DraftCardShell({
       id={id}
       tabIndex={tabIndex}
       label={label}
-      icon={icon}
+      icon={draft.status === 'preparing' || sending ? <Spinner aria-hidden="true" /> : icon}
       title={title}
       badge={badge}
       settled={isSettled}

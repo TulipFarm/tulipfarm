@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chatDraftConfirmation, explicitCreation, explicitUpdate } from '../src/chat-action-review.ts';
+import {
+  chatDraftConfirmation,
+  explicitCreation,
+  explicitUpdate,
+  isPlanAutoApprovalAction,
+} from '../src/chat-action-review.ts';
 
 test('explicitCreation accepts direct creation requests with normal descriptions and punctuation', () => {
   assert.equal(explicitCreation('Create a table named Orders.', 'table'), true);
@@ -136,4 +141,14 @@ test('chatDraftConfirmation accepts dismissal and modification requests only for
   assert.equal(chatDraftConfirmation('Change the trigger to PRs only instead.', 'dismiss'), true);
   assert.equal(chatDraftConfirmation('Change the trigger to PRs only instead.', 'save'), false);
   assert.equal(chatDraftConfirmation('Yes, create it.', 'dismiss'), false);
+});
+
+test('isPlanAutoApprovalAction allows creation actions and excludes row mutations', () => {
+  assert.equal(isPlanAutoApprovalAction('create-table'), true);
+  assert.equal(isPlanAutoApprovalAction('create-workflow'), true);
+  assert.equal(isPlanAutoApprovalAction('create-agent'), true);
+  assert.equal(isPlanAutoApprovalAction('create-skill'), true);
+  assert.equal(isPlanAutoApprovalAction('create-row'), false);
+  assert.equal(isPlanAutoApprovalAction('update-row'), false);
+  assert.equal(isPlanAutoApprovalAction('delete-row'), false);
 });

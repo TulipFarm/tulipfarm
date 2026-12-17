@@ -221,6 +221,50 @@ export const planAssigneeSchema = z.discriminatedUnion('kind', [
 ]);
 export type PlanAssignee = z.infer<typeof planAssigneeSchema>;
 
+export const planTaskSpecColumnSchema = z.strictObject({
+  name: z.string().trim().min(1).max(80),
+  type: z.string().trim().min(1).max(40),
+  required: z.boolean().optional(),
+  description: z.string().trim().max(200).optional(),
+  references: z.string().trim().min(1).max(120).optional(),
+});
+
+export const planTaskSpecStepSchema = z.strictObject({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(240).optional(),
+});
+
+export const planTaskSpecSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('table'),
+    name: z.string().trim().min(1).max(120),
+    description: z.string().trim().max(400).optional(),
+    columns: z.array(planTaskSpecColumnSchema).min(1).max(40),
+  }),
+  z.strictObject({
+    kind: z.literal('workflow'),
+    name: z.string().trim().min(1).max(120),
+    trigger: z.string().trim().min(1).max(200),
+    description: z.string().trim().max(400).optional(),
+    steps: z.array(planTaskSpecStepSchema).min(1).max(24),
+  }),
+  z.strictObject({
+    kind: z.literal('agent'),
+    name: z.string().trim().min(1).max(120),
+    role: z.string().trim().min(1).max(400),
+    tools: z.array(z.string().trim().min(1).max(80)).max(24).optional(),
+    sources: z.array(z.string().trim().min(1).max(120)).max(16).optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('skill'),
+    name: z.string().trim().min(1).max(120),
+    summary: z.string().trim().min(1).max(400),
+    triggers: z.array(z.string().trim().min(1).max(120)).max(12).optional(),
+  }),
+]);
+export type PlanTaskSpec = z.infer<typeof planTaskSpecSchema>;
+const taskSpecs = z.array(planTaskSpecSchema).max(8);
+
 export const planTaskInputSchema = z.strictObject({
   key: planKeySchema,
   parent: planKeySchema.nullable().default(null),
@@ -229,6 +273,7 @@ export const planTaskInputSchema = z.strictObject({
   title,
   brief: brief.default(''),
   criteria: criteria.default([]),
+  specs: taskSpecs.default([]),
   dependsOn: z.array(planKeySchema).max(planLimits.dependencies).default([]),
   assignee: planAssigneeSchema.nullable().default(null),
 });
@@ -242,6 +287,7 @@ export const planMutationSchema = z.discriminatedUnion('op', [
     title: title.optional(),
     brief: brief.optional(),
     criteria: criteria.optional(),
+    specs: taskSpecs.optional(),
   }),
   z.strictObject({ op: z.literal('depend'), key: planKeySchema, on: planKeySchema }),
   z.strictObject({ op: z.literal('undepend'), key: planKeySchema, on: planKeySchema }),
@@ -423,6 +469,7 @@ export type PlanNode = {
   title?: string;
   brief?: string;
   criteria?: readonly string[];
+  specs?: readonly PlanTaskSpec[];
   reason?: string | null;
   prerequisiteBlock?: string | null;
 };
@@ -709,6 +756,7 @@ export function applyPlanMutations(
         title: task.title,
         brief: task.brief,
         criteria: task.criteria,
+        specs: task.specs,
         reason: null,
       });
       added.push(task.key);
@@ -722,6 +770,7 @@ export function applyPlanMutations(
         if (mutation.title !== undefined) node.title = mutation.title;
         if (mutation.brief !== undefined) node.brief = mutation.brief;
         if (mutation.criteria !== undefined) node.criteria = mutation.criteria;
+        if (mutation.specs !== undefined) node.specs = mutation.specs;
         break;
       case 'depend':
         if (!within(mutation.on, false)) throw new PlanGraphError('outside-scope', mutation.on);
@@ -1126,6 +1175,7 @@ export const planViewSchema = z.object({
       title: z.string(),
       brief: z.string(),
       criteria: z.array(z.string()),
+      specs: z.array(planTaskSpecSchema).default([]),
       dependsOn: z.array(planKeySchema),
       state: planTaskStateSchema,
       reason: z.string().nullable(),

@@ -67,6 +67,11 @@ Use `plans.create` with:
 - Checked prerequisites and explicit blockers.
 - Deliverable tasks with clear titles, bounded briefs, checkable acceptance
   criteria, requirement coverage, and owners.
+- Whenever a task creates a table, workflow, agent, or skill, populate its
+  `specs` array with the concrete schema or setup (table columns with types and
+  required flags; workflow trigger and ordered steps; agent role, tools, and
+  sources; skill summary and triggers) so the user can expand the task and
+  review every field before approving the plan.
 - Dependencies only where one task needs another's result. Group work when it
   improves the outline; avoid artificial parallelism.
 - A final coordinator-owned verification task that waits for every deliverable.

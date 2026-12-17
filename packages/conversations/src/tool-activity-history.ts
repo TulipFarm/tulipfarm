@@ -121,9 +121,26 @@ export const tableProposalSupersededCondition = (table: (name: string) => string
           OR (jsonb_typeof(np->'before')='null' AND jsonb_typeof(op->'before')='null'
             AND lower(btrim(np->'after'->>'label'))=lower(btrim(op->'after'->>'label')))))))`;
 
+export function tablePlanApprovalReceipt(table: (name: string) => string, version: number, current = false) {
+  if (version < 149) return 'false';
+  return `EXISTS (SELECT 1 FROM ${table('tf_action_review_receipts')} receipt
+    WHERE receipt.call_id=p.id AND receipt.conversation_id=p.conversation_id AND receipt.turn_id=p.turn_id
+    AND receipt.action='create-table' AND receipt.result->>'digest'=p.digest
+    AND receipt.result->>'decision'='plan-approval' AND jsonb_array_length(p.manifest->'plans')=1
+    AND p.manifest#>>'{plans,0,input,kind}' IN ('schema','import')
+    ${
+      current
+        ? `AND EXISTS (SELECT 1 FROM ${table('tf_agent_plans')} ap
+          JOIN ${table('tf_agent_plan_approvals')} apa ON apa.plan_id=ap.id AND apa.revision=ap.content_revision
+          WHERE ap.conversation_id=p.conversation_id AND ap.starter_user_id=p.user_id
+          AND ap.starter_membership_id=p.membership_id AND ap.lifecycle='active')`
+        : ''
+    })`;
+}
+
 export function tablePolicyReceipt(table: (name: string) => string, version: number, current = false) {
   if (version < 113) return 'false';
-  return `EXISTS (SELECT 1 FROM ${table('tf_action_review_receipts')} receipt
+  const workspacePolicy = `EXISTS (SELECT 1 FROM ${table('tf_action_review_receipts')} receipt
     ${
       current
         ? `JOIN ${table('tf_action_review')} policy ON policy.id=1 AND policy.revision=receipt.revision
@@ -133,6 +150,8 @@ export function tablePolicyReceipt(table: (name: string) => string, version: num
     WHERE receipt.call_id=p.id AND receipt.conversation_id=p.conversation_id AND receipt.turn_id=p.turn_id
     AND receipt.action='create-table' AND receipt.result->>'digest'=p.digest AND jsonb_array_length(p.manifest->'plans')=1
     AND p.manifest#>>'{plans,0,input,kind}' IN ('schema','import'))`;
+  if (version < 149) return workspacePolicy;
+  return `(${workspacePolicy} OR ${tablePlanApprovalReceipt(table, version, current)})`;
 }
 
 export function tablePolicyState(table: (name: string) => string, version: number) {
