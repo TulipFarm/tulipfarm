@@ -6,6 +6,7 @@ import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { SidebarGroup, SidebarInput, SidebarMenuButton, useSidebar } from '@tulipfarm/sprout/sidebar';
 import { agentApi } from '@/features/agents/api';
 import { agentReads } from '@/features/agents/queries';
+import { Bud } from '@/features/chat/bud';
 import type { Chat } from '@/features/chat/conversation-api';
 import { AgentHoverCard, AgentHoverTrigger } from '@/features/navigation/agent-hover-card';
 import { BudSidebarItem } from '@/features/navigation/bud-sidebar-item';
@@ -43,6 +44,12 @@ function writeTimestamp(workspaceId: string, key: string, at: number) {
 }
 
 type AgentSidebarTab = 'recent' | 'all';
+
+type RecentChatOwner = { kind: 'bud'; name: 'Bud' } | { kind: 'agent'; agentId: string; name: string };
+
+function segmentsAfter(pathname: string, prefix: string): string[] | null {
+  return pathname.startsWith(prefix) ? pathname.slice(prefix.length).split('/') : null;
+}
 
 export function OngoingAgentsSidebar({
   workspaceId,
@@ -83,12 +90,17 @@ export function OngoingAgentsSidebar({
   }, [workspaceId]);
 
   const activeRoute = useMemo(() => {
-    const prefix = `/${workspaceSlug}/agents/`;
-    if (!pathname.startsWith(prefix)) return { agentId: null, chatId: null };
-    const segments = pathname.slice(prefix.length).split('/');
-    const agentId = segments[0] && segments[0] !== 'new' ? segments[0] : null;
-    const chatId = segments[1] === 'chats' && segments[2] ? segments[2] : null;
-    return { agentId, chatId };
+    const agentSegments = segmentsAfter(pathname, `/${workspaceSlug}/agents/`);
+    if (agentSegments) {
+      const agentId = agentSegments[0] && agentSegments[0] !== 'new' ? agentSegments[0] : null;
+      const chatId = agentSegments[1] === 'chats' && agentSegments[2] ? agentSegments[2] : null;
+      return { agentId, chatId };
+    }
+    const chatSegments = segmentsAfter(pathname, `/${workspaceSlug}/chat/`);
+    if (chatSegments) {
+      return { agentId: null, chatId: chatSegments[0] || null };
+    }
+    return { agentId: null, chatId: null };
   }, [pathname, workspaceSlug]);
 
   useEffect(() => {
@@ -129,15 +141,17 @@ export function OngoingAgentsSidebar({
   const recentChats = useMemo(() => {
     const normalized = query.trim().toLowerCase();
     const rows = chats
-      .filter((chat): chat is Chat & { agentId: string } => Boolean(chat.agentId) && !chat.archived)
+      .filter(chat => !chat.archived)
       .map(chat => {
-        const agentName = agentsById.get(chat.agentId) ?? 'Agent';
+        const owner: RecentChatOwner = chat.agentId
+          ? { kind: 'agent', agentId: chat.agentId, name: agentsById.get(chat.agentId) ?? 'Agent' }
+          : { kind: 'bud', name: 'Bud' };
         const activityMs = Date.parse(chat.activityAt);
         const seenMs = readAt[chat.id] ?? 0;
         const unread = Number.isFinite(activityMs) && activityMs > seenMs && activeRoute.chatId !== chat.id;
         return {
           chat,
-          agentName,
+          owner,
           activityMs: Number.isFinite(activityMs) ? activityMs : 0,
           unread,
         };
@@ -145,7 +159,7 @@ export function OngoingAgentsSidebar({
     const filtered = normalized
       ? rows.filter(
           item =>
-            item.chat.title.toLowerCase().includes(normalized) || item.agentName.toLowerCase().includes(normalized),
+            item.chat.title.toLowerCase().includes(normalized) || item.owner.name.toLowerCase().includes(normalized),
         )
       : rows;
     return filtered.sort((a, b) => b.activityMs - a.activityMs);
@@ -291,53 +305,60 @@ export function OngoingAgentsSidebar({
           </div>
         ) : (
           <ul className="ongoing-agents-list" aria-label="Recent agent chats">
-            {recentChats.map(({ chat, agentName, unread }) => {
+            {recentChats.map(({ chat, owner, unread }) => {
               const active = activeRoute.chatId === chat.id;
-              const agentTriggers = triggersByAgent.get(chat.agentId) ?? [];
+              const agentTriggers = owner.kind === 'agent' ? (triggersByAgent.get(owner.agentId) ?? []) : [];
               const status = deriveChatStatus(chat, unread, agentTriggers);
+              const markReadAndClose = () => {
+                const now = Date.now();
+                writeTimestamp(workspaceId, chat.id, now);
+                setReadAt(current => ({ ...current, [chat.id]: now }));
+                setOpenMobile(false);
+              };
+              const avatar = (
+                <span className="ongoing-agent-avatar" aria-hidden="true">
+                  {owner.kind === 'agent' ? <MonsterAvatar agentId={owner.agentId} size={32} /> : <Bud size={32} />}
+                </span>
+              );
+              const subname = <span className="ongoing-agent-subname">{owner.name}</span>;
+              const link =
+                owner.kind === 'agent' ? (
+                  <Link
+                    to="/$workspaceSlug/agents/$agentId/chats/$chatId"
+                    params={{ workspaceSlug, agentId: owner.agentId, chatId: chat.id }}
+                  />
+                ) : (
+                  <Link to="/$workspaceSlug/chat/$chatId" params={{ workspaceSlug, chatId: chat.id }} />
+                );
+              const button = (
+                <SidebarMenuButton nativeButton={false} isActive={active} render={link} onClick={markReadAndClose}>
+                  <span className="ongoing-agent-inner">
+                    {owner.kind === 'agent' ? <AgentHoverTrigger render={avatar} /> : avatar}
+                    <span className="ongoing-agent-copy">
+                      <span className="ongoing-agent-chat-primary">{chat.title}</span>
+                      {owner.kind === 'agent' ? <AgentHoverTrigger render={subname} /> : subname}
+                    </span>
+                    <ChatStatusHoverCard status={status} chatTitle={chat.title} agentName={owner.name} />
+                  </span>
+                </SidebarMenuButton>
+              );
               return (
                 <li key={chat.id} className="ongoing-agent-row" data-active={active ? 'true' : 'false'}>
-                  <AgentHoverCard
-                    workspaceId={workspaceId}
-                    workspaceSlug={workspaceSlug}
-                    agentId={chat.agentId}
-                    agentName={agentName}
-                    chatCount={chatCountByAgent.get(chat.agentId) ?? 0}
-                    triggers={agentTriggers}
-                    onNavigate={() => setOpenMobile(false)}
-                  >
-                    <SidebarMenuButton
-                      nativeButton={false}
-                      isActive={active}
-                      render={
-                        <Link
-                          to="/$workspaceSlug/agents/$agentId/chats/$chatId"
-                          params={{ workspaceSlug, agentId: chat.agentId, chatId: chat.id }}
-                        />
-                      }
-                      onClick={() => {
-                        const now = Date.now();
-                        writeTimestamp(workspaceId, chat.id, now);
-                        setReadAt(current => ({ ...current, [chat.id]: now }));
-                        setOpenMobile(false);
-                      }}
+                  {owner.kind === 'agent' ? (
+                    <AgentHoverCard
+                      workspaceId={workspaceId}
+                      workspaceSlug={workspaceSlug}
+                      agentId={owner.agentId}
+                      agentName={owner.name}
+                      chatCount={chatCountByAgent.get(owner.agentId) ?? 0}
+                      triggers={agentTriggers}
+                      onNavigate={() => setOpenMobile(false)}
                     >
-                      <span className="ongoing-agent-inner">
-                        <AgentHoverTrigger
-                          render={
-                            <span className="ongoing-agent-avatar" aria-hidden="true">
-                              <MonsterAvatar agentId={chat.agentId} size={32} />
-                            </span>
-                          }
-                        />
-                        <span className="ongoing-agent-copy">
-                          <span className="ongoing-agent-chat-primary">{chat.title}</span>
-                          <AgentHoverTrigger render={<span className="ongoing-agent-subname">{agentName}</span>} />
-                        </span>
-                        <ChatStatusHoverCard status={status} chatTitle={chat.title} agentName={agentName} />
-                      </span>
-                    </SidebarMenuButton>
-                  </AgentHoverCard>
+                      {button}
+                    </AgentHoverCard>
+                  ) : (
+                    button
+                  )}
                 </li>
               );
             })}
