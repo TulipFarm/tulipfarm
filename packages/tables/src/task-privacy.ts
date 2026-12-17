@@ -4,7 +4,7 @@ import { AccessDenied, type AuthorizationTransaction } from '@tulipfarm/access';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 import { taskFields } from './tasks-table.ts';
-import { activeGeneration, readRecord } from './store.ts';
+import { activeGeneration, GenerationError, readRecord } from './store.ts';
 
 type Tx = AuthorizationTransaction;
 const relation = (tx: Tx, name: string) => qualified(tx.schema, name);
