@@ -416,7 +416,14 @@ async function syncTaskAssigneeAfterSharing(
   rowId: string,
   actorMembershipId: string,
 ): Promise<void> {
-  const row = await readRecord(tx, await activeGeneration(tx, tableId), rowId);
+  let generation;
+  try {
+    generation = await activeGeneration(tx, tableId);
+  } catch (error) {
+    if (error instanceof GenerationError && error.code === 'not-active') return;
+    throw error;
+  }
+  const row = await readRecord(tx, generation, rowId);
   const rawAssignee = row?.values?.[taskFields.assignee];
   if (!rawAssignee || typeof rawAssignee !== 'object') return;
   const candidate = rawAssignee as { kind?: unknown; actor?: { type?: unknown; id?: unknown } };

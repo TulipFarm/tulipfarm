@@ -4,7 +4,10 @@ export function executionDatabaseAttributes(error: unknown): Record<string, stri
     seen.add(error);
     if ('code' in error && typeof error.code === 'string' && /^[0-9A-Z]{5}$/.test(error.code)) {
       const attributes: Record<string, string> = { 'db.sqlstate': error.code };
-      for (const field of ['message', 'schema', 'table', 'column'] as const) {
+      const fields = error.code.startsWith('42')
+        ? (['message', 'schema', 'table', 'column'] as const)
+        : (['schema', 'table', 'column'] as const);
+      for (const field of fields) {
         if (field in error) {
           const value = (error as Record<string, unknown>)[field];
           if (typeof value === 'string')

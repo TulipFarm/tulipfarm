@@ -201,12 +201,14 @@ fn attempt<'a>(
 
         let recovery = recovery_slot.lock().await.clone();
         if let Some(db) = err.pg_error().and_then(tokio_postgres::Error::as_db_error) {
+            let pg_code = db.code().code();
+            let pg_message = pg_code.starts_with("42").then(|| db.message());
             tracing::warn!(
                 operation = "tables.execution",
                 %workspace_id,
                 %proposal_id,
-                pg_code = db.code().code(),
-                pg_message = db.message(),
+                pg_code,
+                pg_message,
                 pg_schema = db.schema(),
                 pg_table = db.table(),
                 pg_column = db.column(),

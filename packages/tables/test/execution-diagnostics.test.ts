@@ -22,6 +22,22 @@ test('execution diagnostics retain PostgreSQL identity separately from safe rece
     'db.sqlstate': '42501',
     'db.message': 'permission denied',
   });
+  assert.deepEqual(
+    executionDatabaseAttributes(
+      Object.assign(new Error('invalid input syntax for type numeric: "secret-cell"'), {
+        code: '22P02',
+        schema: 'workspace',
+        table: 'records',
+        column: 'amount',
+      }),
+    ),
+    {
+      'db.sqlstate': '22P02',
+      'db.schema': 'workspace',
+      'db.table': 'records',
+      'db.column': 'amount',
+    },
+  );
   for (const error of [null, '42P01', new Error('schema-pending'), { code: 'storage-fault' }, { code: 42703 }])
     assert.deepEqual(executionDatabaseAttributes(error), {});
 });
