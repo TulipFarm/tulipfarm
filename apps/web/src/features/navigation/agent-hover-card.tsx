@@ -50,6 +50,8 @@ export function AgentHoverCard({
   const toolCount = detail.state.kind === 'ready' ? detail.state.data.definition.tools.length : null;
   const modelFamily = detail.state.kind === 'ready' ? detail.state.data.definition.modelFamilyId : null;
 
+  const avatarSeed = detail.state.kind === 'ready' ? detail.state.data.definition.avatarSeed : undefined;
+
   return (
     <HoverCard open={open} onOpenChange={setOpen}>
       {children}
@@ -57,7 +59,7 @@ export function AgentHoverCard({
         <div className="agent-hover-card">
           <div className="agent-hover-card-head">
             <span className="agent-hover-card-avatar" aria-hidden="true">
-              <MonsterAvatar agentId={agentId} size={40} />
+              <MonsterAvatar agentId={avatarSeed ?? agentId} size={40} />
             </span>
             <div className="agent-hover-card-identity">
               <div className="agent-hover-card-name">{agentName}</div>

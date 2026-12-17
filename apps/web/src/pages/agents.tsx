@@ -389,7 +389,7 @@ function NewAgentBuilder({
       <PageContent>
         <PageHeader
           title={resuming ? 'Continue agent setup' : 'New agent'}
-          description="Give it a role. Choose its access. Review before it starts."
+          description="Name your agent, write its instructions, and optionally add triggers."
           back={{
             label: 'Back to agents',
             link: <Link to="/$workspaceSlug/agents" params={{ workspaceSlug: workspace.slug }} />,
@@ -839,15 +839,21 @@ function AgentEditWorkspace({
         : 'error';
   const status = detail && ready && !deleted ? agentStatus(detail, execution) : null;
 
+  const advancedTabRequested = tab !== 'instructions' && tab !== 'triggers';
+  const [advancedOpen, setAdvancedOpen] = useState(advancedTabRequested);
+  useEffect(() => {
+    if (advancedTabRequested) setAdvancedOpen(true);
+  }, [advancedTabRequested]);
   const panel = (value: AgentEditTab, children: ReactNode) => {
     const meta = agentEditTabs.find(item => item.value === value);
+    const heading = value === 'instructions' ? 'Model, skills & tools' : value === 'triggers' ? 'Slack' : meta?.label;
     return (
       <TabsContent key={value} value={value} keepMounted>
         <div className="grid max-w-3xl gap-6">
-          {meta && (
+          {heading && (
             <div className="grid gap-1 border-b pb-4">
-              <h2 className="text-base font-medium text-foreground">{meta.label}</h2>
-              <p className="text-sm text-muted-foreground">{meta.description}</p>
+              <h2 className="text-base font-medium text-foreground">{heading}</h2>
+              {meta && <p className="text-sm text-muted-foreground">{meta.description}</p>}
             </div>
           )}
           {children}
@@ -913,73 +919,101 @@ function AgentEditWorkspace({
               </StatePanel>
             )}
             {snapshot && detail && editable && (
-              <div hidden={!ready}>
-                <Tabs
-                  value={active}
-                  onValueChange={value => {
-                    const next = tabs.find(item => item.value === value);
-                    if (next) void onTab(next.value);
-                  }}
-                >
-                  <div className="grid gap-6">
-                    <div className="max-w-full overflow-x-auto pb-1">
-                      <TabsList variant="line" aria-label="Agent settings sections">
-                        {tabs.map(item => (
-                          <TabsTrigger key={item.value} value={item.value}>
-                            {item.label}
-                          </TabsTrigger>
-                        ))}
-                      </TabsList>
+              <div hidden={!ready} className="grid w-full min-w-0 gap-8">
+                <div className="grid min-w-0 items-start gap-6 lg:flex">
+                  {can('edit') && (
+                    <div className="min-w-0 flex-1">
+                      <AgentEditor
+                        api={api}
+                        workspaceId={workspaceId}
+                        slug={slug}
+                        id={id}
+                        context={snapshot.context}
+                        detail={detail}
+                        concealed={concealed}
+                        refresh={refresh}
+                        suggestedModel={suggestedModel}
+                        section="basics"
+                      />
                     </div>
-                    <div className="min-w-0">
-                      {can('manage') ? (
-                        <AgentPolicy
-                          api={api}
-                          id={id}
-                          workspaceId={workspaceId}
-                          slug={slug}
-                          teams={snapshot.context.teams}
-                          concealed={!ready}
-                          refresh={refresh}
-                        >
-                          {parts => (
-                            <>
-                              {parts.notice}
-                              {panel('access', parts.access)}
-                              {panel(
-                                'execution',
-                                <div className="grid gap-6">
-                                  {can('edit') && status?.kind !== 'active' && (
-                                    <ContinueAgentSetup api={api} id={id} slug={slug} />
-                                  )}
-                                  {ready && (
-                                    <AgentSetup
+                  )}
+                  <aside className="min-w-0 shrink-0 lg:sticky lg:top-6 lg:w-96 xl:w-1/3 xl:max-w-lg">
+                    <AgentTriggerWorkflows
+                      agentId={id}
+                      workspaceId={workspaceId}
+                      slug={slug}
+                      context={snapshot.context}
+                      detail={detail}
+                      canEdit={can('edit') && can('manage')}
+                    />
+                  </aside>
+                </div>
+                <Disclosure title="Advanced settings" defaultOpen={advancedOpen} key={advancedOpen ? 'open' : 'closed'}>
+                  <Tabs
+                    value={active}
+                    onValueChange={value => {
+                      const next = tabs.find(item => item.value === value);
+                      if (next) void onTab(next.value);
+                    }}
+                  >
+                    <div className="grid gap-6">
+                      <div className="max-w-full overflow-x-auto pb-1">
+                        <TabsList variant="line" aria-label="Advanced agent settings">
+                          {tabs.map(item => (
+                            <TabsTrigger key={item.value} value={item.value}>
+                              {item.value === 'instructions'
+                                ? 'Model & tools'
+                                : item.value === 'triggers'
+                                  ? 'Slack'
+                                  : item.label}
+                            </TabsTrigger>
+                          ))}
+                        </TabsList>
+                      </div>
+                      <div className="min-w-0">
+                        {can('manage') ? (
+                          <AgentPolicy
+                            api={api}
+                            id={id}
+                            workspaceId={workspaceId}
+                            slug={slug}
+                            teams={snapshot.context.teams}
+                            concealed={!ready}
+                            refresh={refresh}
+                          >
+                            {parts => (
+                              <>
+                                {parts.notice}
+                                {panel('access', parts.access)}
+                                {panel(
+                                  'execution',
+                                  <div className="grid gap-6">
+                                    {can('edit') && status?.kind !== 'active' && (
+                                      <ContinueAgentSetup api={api} id={id} slug={slug} />
+                                    )}
+                                    {ready && (
+                                      <AgentSetup
+                                        detail={detail}
+                                        execution={execution}
+                                        workspaceId={workspaceId}
+                                        slug={slug}
+                                        hideWhenReady
+                                        open={open}
+                                      />
+                                    )}
+                                    {parts.execution}
+                                    <AgentActivations
+                                      api={api}
                                       detail={detail}
-                                      execution={execution}
                                       workspaceId={workspaceId}
-                                      slug={slug}
-                                      hideWhenReady
-                                      open={open}
+                                      concealed={!ready}
+                                      refresh={refresh}
                                     />
-                                  )}
-                                  {parts.execution}
-                                  <AgentActivations
-                                    api={api}
-                                    detail={detail}
-                                    workspaceId={workspaceId}
-                                    concealed={!ready}
-                                    refresh={refresh}
-                                  />
-                                </div>,
-                              )}
-                              {panel(
-                                'triggers',
-                                <div className="grid gap-8">
-                                  <AgentTriggerWorkflows agentId={id} workspaceId={workspaceId} slug={slug} />
-                                  <section
-                                    aria-labelledby="agent-slack-section-title"
-                                    className="grid gap-4 border-t pt-6"
-                                  >
+                                  </div>,
+                                )}
+                                {panel(
+                                  'triggers',
+                                  <div className="grid gap-4">
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                       <div className="grid gap-1">
                                         <h3
@@ -1008,136 +1042,137 @@ function AgentEditWorkspace({
                                       <AgentSlackChannel workspaceId={workspaceId} agentId={id} />
                                     )}
                                     {parts.slack}
-                                  </section>
-                                </div>,
-                              )}
-                            </>
-                          )}
-                        </AgentPolicy>
-                      ) : (
-                        can('invoke') &&
-                        panel(
-                          'triggers',
-                          <div className="grid gap-4">
-                            {ready && <AgentSlackChannel workspaceId={workspaceId} agentId={id} />}
-                          </div>,
-                        )
-                      )}
-                      {panel(
-                        'instructions',
-                        <AgentEditor
-                          api={api}
-                          workspaceId={workspaceId}
-                          slug={slug}
-                          id={id}
-                          context={snapshot.context}
-                          detail={detail}
-                          concealed={concealed}
-                          refresh={refresh}
-                          suggestedModel={suggestedModel}
-                        />,
-                      )}
-                      {(can('invoke') || can('edit')) &&
-                        panel(
-                          'evals',
-                          <div className="grid gap-6">
-                            {can('invoke') && can('edit') && (
-                              <div>
-                                <ToggleGroup
-                                  aria-label="Quality section"
-                                  variant="outline"
-                                  spacing={0}
-                                  value={[evalsSub]}
-                                  onValueChange={value => {
-                                    const next = value[0];
-                                    if (next === 'evals' || next === 'lessons') void onTab('evals', next);
-                                  }}
-                                >
-                                  <ToggleGroupItem value="evals">Evals</ToggleGroupItem>
-                                  <ToggleGroupItem value="lessons">Lessons</ToggleGroupItem>
-                                </ToggleGroup>
-                              </div>
+                                  </div>,
+                                )}
+                              </>
                             )}
-                            {evalsSub === 'evals' && can('invoke') ? (
-                              <AgentEvals
-                                workspaceId={workspaceId}
-                                agentId={id}
-                                tools={detail.definition.tools}
-                                enabled={ready && active === 'evals' && evalsSub === 'evals'}
-                                onUseModel={model => {
-                                  setSuggestedModel({ id: model, at: Date.now() });
-                                  open('instructions', 'agent-model-family');
-                                }}
-                              />
-                            ) : (
-                              can('edit') && (
-                                <AgentLessons
+                          </AgentPolicy>
+                        ) : (
+                          can('invoke') &&
+                          panel(
+                            'triggers',
+                            <div className="grid gap-4">
+                              {ready && <AgentSlackChannel workspaceId={workspaceId} agentId={id} />}
+                            </div>,
+                          )
+                        )}
+                        {panel(
+                          'instructions',
+                          <AgentEditor
+                            api={api}
+                            workspaceId={workspaceId}
+                            slug={slug}
+                            id={id}
+                            context={snapshot.context}
+                            detail={detail}
+                            concealed={concealed}
+                            refresh={refresh}
+                            suggestedModel={suggestedModel}
+                            section="advanced"
+                          />,
+                        )}
+                        {(can('invoke') || can('edit')) &&
+                          panel(
+                            'evals',
+                            <div className="grid gap-6">
+                              {can('invoke') && can('edit') && (
+                                <div>
+                                  <ToggleGroup
+                                    aria-label="Quality section"
+                                    variant="outline"
+                                    spacing={0}
+                                    value={[evalsSub]}
+                                    onValueChange={value => {
+                                      const next = value[0];
+                                      if (next === 'evals' || next === 'lessons') void onTab('evals', next);
+                                    }}
+                                  >
+                                    <ToggleGroupItem value="evals">Evals</ToggleGroupItem>
+                                    <ToggleGroupItem value="lessons">Lessons</ToggleGroupItem>
+                                  </ToggleGroup>
+                                </div>
+                              )}
+                              {evalsSub === 'evals' && can('invoke') ? (
+                                <AgentEvals
                                   workspaceId={workspaceId}
-                                  workspaceSlug={slug}
                                   agentId={id}
-                                  enabled={ready && active === 'evals' && evalsSub === 'lessons'}
+                                  tools={detail.definition.tools}
+                                  enabled={ready && active === 'evals' && evalsSub === 'evals'}
+                                  onUseModel={model => {
+                                    setSuggestedModel({ id: model, at: Date.now() });
+                                    open('instructions', 'agent-model-family');
+                                  }}
                                 />
-                              )
+                              ) : (
+                                can('edit') && (
+                                  <AgentLessons
+                                    workspaceId={workspaceId}
+                                    workspaceSlug={slug}
+                                    agentId={id}
+                                    enabled={ready && active === 'evals' && evalsSub === 'lessons'}
+                                  />
+                                )
+                              )}
+                            </div>,
+                          )}
+                        {panel(
+                          'settings',
+                          <div className="grid gap-6">
+                            {ready && admin && <AssignmentLimitsSettings workspaceId={workspaceId} agentId={id} />}
+                            {can('invoke') && (
+                              <Disclosure title="Run as a one-off task">
+                                <TaskStart
+                                  workspaceId={workspaceId}
+                                  slug={slug}
+                                  detail={detail}
+                                  concealed={!ready || !can('invoke')}
+                                  addTableAccess={can('manage') ? () => open('access', 'agent-data-scope') : undefined}
+                                />
+                              </Disclosure>
+                            )}
+                            {can('invoke') && (
+                              <Disclosure title="Single-step request test">
+                                <AgentChat
+                                  api={api}
+                                  workspaceId={workspaceId}
+                                  detail={detail}
+                                  concealed={!ready || !can('invoke')}
+                                  canSaveEval={can('edit')}
+                                />
+                              </Disclosure>
+                            )}
+                            <Disclosure title="Revision details">
+                              <dl className="space-y-2 break-all text-sm">
+                                <dt className="text-muted-foreground">Saved revision</dt>
+                                <dd>{detail.savedRevision}</dd>
+                                <dt className="text-muted-foreground">Definition revision</dt>
+                                <dd>{detail.definitionRevision}</dd>
+                              </dl>
+                            </Disclosure>
+                            {can('delete') && (
+                              <div className="grid gap-6 border-t pt-6">
+                                <AgentArchive
+                                  api={api}
+                                  id={id}
+                                  concealed={!ready || !can('delete')}
+                                  onArchived={() => setRemoved('archived')}
+                                  refresh={refresh}
+                                />
+                                <AgentDelete
+                                  api={api}
+                                  id={id}
+                                  concealed={!ready || !can('delete')}
+                                  onDeleted={() => setRemoved('deleted')}
+                                  refresh={refresh}
+                                />
+                              </div>
                             )}
                           </div>,
                         )}
-                      {panel(
-                        'settings',
-                        <div className="grid gap-6">
-                          {ready && admin && <AssignmentLimitsSettings workspaceId={workspaceId} agentId={id} />}
-                          {can('invoke') && (
-                            <Disclosure title="Run as a one-off task">
-                              <TaskStart
-                                workspaceId={workspaceId}
-                                slug={slug}
-                                detail={detail}
-                                concealed={!ready || !can('invoke')}
-                                addTableAccess={can('manage') ? () => open('access', 'agent-data-scope') : undefined}
-                              />
-                            </Disclosure>
-                          )}
-                          {can('invoke') && (
-                            <Disclosure title="Single-step request test">
-                              <AgentChat
-                                api={api}
-                                workspaceId={workspaceId}
-                                detail={detail}
-                                concealed={!ready || !can('invoke')}
-                                canSaveEval={can('edit')}
-                              />
-                            </Disclosure>
-                          )}
-                          <Disclosure title="Revision details">
-                            <dl className="space-y-2 break-all text-sm">
-                              <dt className="text-muted-foreground">Saved revision</dt>
-                              <dd>{detail.savedRevision}</dd>
-                              <dt className="text-muted-foreground">Definition revision</dt>
-                              <dd>{detail.definitionRevision}</dd>
-                            </dl>
-                          </Disclosure>
-                          {can('delete') && (
-                            <div className="grid gap-6 border-t pt-6">
-                              <AgentArchive
-                                api={api}
-                                id={id}
-                                concealed={!ready || !can('delete')}
-                                onArchived={() => setRemoved('archived')}
-                                refresh={refresh}
-                              />
-                              <AgentDelete
-                                api={api}
-                                id={id}
-                                concealed={!ready || !can('delete')}
-                                onDeleted={() => setRemoved('deleted')}
-                                refresh={refresh}
-                              />
-                            </div>
-                          )}
-                        </div>,
-                      )}
+                      </div>
                     </div>
-                  </div>
-                </Tabs>
+                  </Tabs>
+                </Disclosure>
               </div>
             )}
           </>

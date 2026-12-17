@@ -83,9 +83,6 @@ export function InstructionImprovement({
             Cancel request
           </Button>
         )}
-        <p className="text-xs text-muted-foreground">
-          {defaultModelName ? `${defaultModelName}. ` : ''}Uses workspace credits. You review before applying.
-        </p>
       </div>
       {busy && (
         <p role="status" className="sr-only">

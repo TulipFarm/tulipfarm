@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Button, type ButtonState } from '@tulipfarm/sprout/button';
-import { Input } from '@tulipfarm/sprout/input';
 import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { Textarea } from '@tulipfarm/sprout/textarea';
 import { ChoiceGroup, Field } from '@tulipfarm/sprout/field';
@@ -34,6 +33,7 @@ import { usePeople } from '@/features/models/subscription-sharing';
 import { googleApi, type GoogleAccountSummary } from '@/lib/google-workspace';
 import { apiOrigin } from '@/lib/auth';
 import { AgentBrowserSettingsSection, browserSettings, parseBrowserSites } from './browser-settings';
+import { AgentAvatarNameRow } from './agent-avatar-field';
 import { Disclosure } from '@/components/disclosure';
 
 const responseRules = [
@@ -68,6 +68,7 @@ const googleAutonomousWriteLabels: Record<GoogleAutonomousWriteKind, string> = {
 
 type DefinitionDraft = {
   name: string;
+  avatarSeed: string | undefined;
   instructions: string;
   tools: ToolName[];
   skills: SkillSelections;
@@ -101,6 +102,7 @@ function savedDraft(detail: AgentDetail | null): DefinitionDraft {
       : 'owner';
   return {
     name: definition?.name ?? '',
+    avatarSeed: definition?.avatarSeed,
     instructions: definition?.instructions ?? '',
     tools: definition?.tools ?? [],
     skills: definition?.skills ?? [],
@@ -134,6 +136,7 @@ export function AgentEditor({
   refresh,
   onAccepted,
   suggestedModel,
+  section = 'all',
 }: {
   api: ReturnType<typeof agentApi>;
   workspaceId: string;
@@ -145,6 +148,7 @@ export function AgentEditor({
   refresh: () => Promise<void>;
   onAccepted?: ((receipt: AgentCommand) => void) | undefined;
   suggestedModel?: { id: string; at: number } | null | undefined;
+  section?: 'basics' | 'advanced' | 'all' | undefined;
 }) {
   const [draft, setDraft] = useState(() => savedDraft(detail));
   const browsing = draft.tools.includes('browser.act');
@@ -347,6 +351,7 @@ export function AgentEditor({
     }
     setShowErrors(false);
     const {
+      avatarSeed: _savedAvatarSeed,
       modelFamilyId: _savedFamily,
       browser: _savedBrowser,
       defaults: savedDefaults,
@@ -354,6 +359,7 @@ export function AgentEditor({
       ...savedDefinition
     } = detail?.definition ?? {};
     const {
+      avatarSeed,
       modelFamilyId,
       browserSites,
       browserLogins,
@@ -429,6 +435,7 @@ export function AgentEditor({
     const parsed = webAgentDefinitionSchema.safeParse({
       ...savedDefinition,
       ...definition,
+      ...(avatarSeed ? { avatarSeed } : {}),
       ...(modelFamilyId === undefined ? {} : { modelFamilyId }),
       ...(browser ? { browser } : {}),
       ...(defaults ? { defaults } : {}),
@@ -459,131 +466,153 @@ export function AgentEditor({
     void write.submit(input);
   }
 
-  const name = (
-    <Field id="agent-name" label="Agent name" required error={errors.name}>
-      <Input
-        value={draft.name}
-        maxLength={120}
-        placeholder="Invoice follow-up"
-        onChange={event => update({ name: event.target.value })}
-      />
-    </Field>
-  );
   const hasDefaults =
     !!draft.defaultContext.trim() ||
     !!draft.defaultGitHubRepository.trim() ||
     !!draft.defaultTeamGitHubId.trim() ||
     !!draft.defaultGoogleIntegrationId.trim();
   const hasEscalation = !!draft.escalationRules.trim();
-  const sections = (
+  const showBasics = section === 'basics' || section === 'all';
+  const showAdvanced = section === 'advanced' || section === 'all';
+  const basicsFields = (
     <>
-      <FormSection title="Role" description="Who this agent is and the job it does.">
-        {detail ? (
-          name
-        ) : (
-          <div className="grid gap-5 sm:grid-cols-2">
-            {name}
-            <Field
-              id="agent-owner"
-              label="Team placement"
-              optional
-              helper="Private to you when created. You can share it with people or teams later."
-            >
-              <Select
-                value={teamId}
-                onValueChange={value => {
-                  if (value) setTeamId(value);
-                }}
-              >
-                <SelectTrigger>
-                  <SelectValue>{team?.name ?? 'Personal agent'}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="personal">Personal agent</SelectItem>
-                  {context.teams.map(item => (
-                    <SelectItem key={item.id} value={item.id}>
-                      {item.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-          </div>
-        )}
-        <Field
-          id="agent-instructions"
-          label="Instructions"
-          required
-          counter={`${draft.instructions.length.toLocaleString()} / ${instructionLimit.toLocaleString()}`}
-          helper="Describe the job, what good work looks like, and when to ask a person."
-          error={errors.instructions}
-        >
-          <Textarea
-            value={draft.instructions}
-            maxLength={instructionLimit}
-            rows={8}
-            onChange={event => update({ instructions: event.target.value })}
-          />
-        </Field>
-      </FormSection>
-      <AgentModelPicker
-        workspaceId={workspaceId}
-        value={draft.modelFamilyId}
-        onChange={modelFamilyId => update({ modelFamilyId })}
-      />
-      <AgentSkillPicker
-        workspaceId={workspaceId}
-        value={draft.skills}
-        onChange={skills => update({ skills })}
+      <AgentAvatarNameRow
+        agentId={id}
+        avatarSeed={draft.avatarSeed}
+        name={draft.name}
+        error={errors.name}
         disabled={locked}
+        placeholder="Invoice follow-up"
+        onNameChange={name => update({ name })}
+        onShuffleAvatar={avatarSeed => update({ avatarSeed })}
       />
-      <FormSection
-        title="Permitted actions"
-        meta={`${draft.tools.length} selected`}
-        description="What this agent may do when it runs. Each app lists actions that only read first, then actions that change data."
-      >
-        <AgentToolPicker
-          value={draft.tools}
-          error={errors.tools}
-          disabled={locked}
-          onChange={tools => update({ tools })}
-        />
-      </FormSection>
-      {browsing && (
-        <AgentBrowserSettingsSection
+      {!detail && (
+        <Field
+          id="agent-owner"
+          label="Team placement"
+          optional
+          helper="Private to you when created. You can share it with people or teams later."
+        >
+          <Select
+            value={teamId}
+            onValueChange={value => {
+              if (value) setTeamId(value);
+            }}
+          >
+            <SelectTrigger>
+              <SelectValue>{team?.name ?? 'Personal agent'}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="personal">Personal agent</SelectItem>
+              {context.teams.map(item => (
+                <SelectItem key={item.id} value={item.id}>
+                  {item.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      )}
+      {section === 'basics' && (
+        <AgentModelPicker
           workspaceId={workspaceId}
-          sites={draft.browserSites}
-          logins={draft.browserLogins}
-          error={browserError}
+          value={draft.modelFamilyId}
+          onChange={modelFamilyId => update({ modelFamilyId })}
           disabled={locked}
-          onChange={update}
+          compact
         />
       )}
-      <div className="grid gap-3">
-        <Disclosure title="Default context & connections" defaultOpen={hasDefaults}>
-          <AgentDefaultsSection workspaceId={workspaceId} draft={draft} disabled={locked} onChange={update} />
-        </Disclosure>
-        <Disclosure title="Escalation & human check-ins" defaultOpen={hasEscalation}>
-          <AgentEscalationSection workspaceId={workspaceId} draft={draft} disabled={locked} onChange={update} />
-        </Disclosure>
-        <Disclosure title="Slack response rule" defaultOpen={draft.responseRule === 'every-message'}>
+      <Field
+        id="agent-instructions"
+        label="Instructions"
+        required
+        counter={`${draft.instructions.length.toLocaleString()} / ${instructionLimit.toLocaleString()}`}
+        helper="Describe the job, what good work looks like, and when to ask a person."
+        error={errors.instructions}
+      >
+        <Textarea
+          value={draft.instructions}
+          maxLength={instructionLimit}
+          rows={10}
+          onChange={event => update({ instructions: event.target.value })}
+        />
+      </Field>
+    </>
+  );
+  const sections = (
+    <>
+      {showBasics &&
+        (section === 'basics' ? (
+          basicsFields
+        ) : (
+          <FormSection title="Agent" description="Name, avatar, and instructions for this agent.">
+            {basicsFields}
+          </FormSection>
+        ))}
+      {showAdvanced && (
+        <>
+          {section === 'all' && (
+            <AgentModelPicker
+              workspaceId={workspaceId}
+              value={draft.modelFamilyId}
+              onChange={modelFamilyId => update({ modelFamilyId })}
+            />
+          )}
+          <AgentSkillPicker
+            workspaceId={workspaceId}
+            value={draft.skills}
+            onChange={skills => update({ skills })}
+            disabled={locked}
+          />
           <FormSection
-            title="Slack trigger"
-            description="Choose which messages in attached Slack channels start this agent."
+            title="Permitted actions"
+            meta={`${draft.tools.length} selected`}
+            description="What this agent may do when it runs. Each app lists actions that only read first, then actions that change data."
           >
-            <ChoiceGroup
-              id="agent-slack-response"
-              type="radio"
-              layout="columns"
-              required
-              legend="When should Slack start this agent?"
-              options={responseRules}
-              value={draft.responseRule}
-              onValueChange={responseRule => update({ responseRule })}
+            <AgentToolPicker
+              value={draft.tools}
+              error={errors.tools}
+              disabled={locked}
+              onChange={tools => update({ tools })}
             />
           </FormSection>
-        </Disclosure>
-      </div>
+          {browsing && (
+            <AgentBrowserSettingsSection
+              workspaceId={workspaceId}
+              sites={draft.browserSites}
+              logins={draft.browserLogins}
+              error={browserError}
+              disabled={locked}
+              onChange={update}
+            />
+          )}
+          <div className="grid gap-3">
+            <Disclosure title="Default context & connections" defaultOpen={hasDefaults}>
+              <AgentDefaultsSection workspaceId={workspaceId} draft={draft} disabled={locked} onChange={update} />
+            </Disclosure>
+            <Disclosure title="Escalation & human check-ins" defaultOpen={hasEscalation}>
+              <AgentEscalationSection workspaceId={workspaceId} draft={draft} disabled={locked} onChange={update} />
+            </Disclosure>
+            <Disclosure title="Slack response rule" defaultOpen={draft.responseRule === 'every-message'}>
+              <FormSection
+                title="Slack trigger"
+                description="Choose which messages in attached Slack channels start this agent."
+              >
+                <ChoiceGroup
+                  id="agent-slack-response"
+                  type="radio"
+                  layout="columns"
+                  required
+                  legend="When should Slack start this agent?"
+                  options={responseRules}
+                  value={draft.responseRule}
+                  onValueChange={responseRule => update({ responseRule })}
+                />
+              </FormSection>
+            </Disclosure>
+          </div>
+        </>
+      )}
     </>
   );
   const footer = (
@@ -748,7 +777,13 @@ export function AgentEditor({
       <UnsavedChanges dirty={dirty || write.state.kind === 'uncertain'} />
       <Form id="agent-definition-form" disabled={locked} onSubmit={submit}>
         {detail ? (
-          <div className="grid gap-6">
+          <div
+            className={
+              section === 'basics'
+                ? 'grid min-w-0 gap-5 rounded-xl border border-border bg-card p-5 sm:p-6'
+                : 'grid gap-6'
+            }
+          >
             {sections}
             {footer}
           </div>
@@ -829,7 +864,7 @@ export function AgentEditor({
           </Button>
         </section>
       )}
-      {detail && (
+      {detail && showAdvanced && (
         <Disclosure title="Custom MCP permissions">
           <McpAgentPermissions
             workspaceId={workspaceId}

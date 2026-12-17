@@ -618,6 +618,7 @@ function workflowNote(proposal: WorkflowProposal) {
 
 const agentFieldLabels: Record<AgentDefinitionField, string> = {
   name: 'Name',
+  avatarSeed: 'Avatar',
   instructions: 'Instructions',
   tools: 'Tools',
   modelFamilyId: 'Model family',

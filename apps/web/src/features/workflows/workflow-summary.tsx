@@ -15,6 +15,7 @@ import {
   WebhookIcon,
   ZapIcon,
 } from '@tulipfarm/icons';
+import { BrandIcon, type Brand } from '@tulipfarm/sprout/brand-icon';
 import { Status, type StatusState } from '@tulipfarm/sprout/status';
 import type { DisabledReason, TriggerKind, workflowSchema } from '@tulipfarm/workflows/contracts';
 import type { z } from 'zod';
@@ -24,6 +25,11 @@ export { triggerLine } from './triggers';
 
 type Workflow = z.infer<typeof workflowSchema>;
 export type WorkflowState = { mark: StatusState; label: string; detail?: string | undefined };
+
+const triggerBrands: Partial<Record<TriggerKind, Brand>> = {
+  github: 'github',
+  gmail: 'gmail',
+};
 
 export const triggerIcons: Record<TriggerKind, IconComponent> = {
   webhook: WebhookIcon,
@@ -47,6 +53,7 @@ export function TriggerIcon({
   triggers?: readonly { kind: string }[];
   size?: 'md' | 'lg';
 }) {
+  const brand = triggers.length === 1 ? triggerBrands[triggers[0]!.kind as TriggerKind] : undefined;
   const Icon =
     triggers.length > 1 ? LayersIcon : ((triggers[0] && triggerIcons[triggers[0].kind as TriggerKind]) ?? PlayIcon);
   return (
@@ -54,7 +61,11 @@ export function TriggerIcon({
       aria-hidden="true"
       className={`grid shrink-0 place-items-center rounded-lg border border-border bg-card text-foreground ${size === 'lg' ? 'size-12' : 'size-8'}`}
     >
-      <Icon size={size === 'lg' ? 20 : 16} />
+      {brand ? (
+        <BrandIcon brand={brand} size={size === 'lg' ? 'glyph' : 'inline'} />
+      ) : (
+        <Icon size={size === 'lg' ? 20 : 16} />
+      )}
     </span>
   );
 }

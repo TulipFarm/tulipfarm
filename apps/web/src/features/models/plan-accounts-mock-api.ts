@@ -419,11 +419,13 @@ async function withPlanFamilies(response: Response) {
       .map(item => item.provider),
   );
   const names: Record<Plan, string> = { claude: 'Claude Sonnet 5', chatgpt: 'GPT-5.5', copilot: 'GPT-5.5' };
+  const vendors: Record<Plan, string> = { claude: 'anthropic', chatgpt: 'openai', copilot: 'openai' };
   const added = base
     ? [...on].map(provider => ({
         ...base,
         id: `${provider}-mock-plan`,
         displayName: names[provider],
+        vendor: vendors[provider],
         provider,
         planUsage: { plan: 'own', status: 'available', limitedAt: null, premiumRequests: null },
       }))

@@ -7,6 +7,7 @@ const vendorBrands = {
   xai: 'grok',
   moonshot: 'kimi',
   google: 'google',
+  github: 'github',
 } as const satisfies Record<string, Brand>;
 export type ModelBrand = (typeof vendorBrands)[keyof typeof vendorBrands];
 
