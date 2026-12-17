@@ -147,5 +147,25 @@ test(
       selected.tables.map(table => table.id),
       [hidden.tableId],
     );
+    await f.db.platform.query(
+      `INSERT INTO ${f.table('tf_teams')}(id,name) SELECT gen_random_uuid(),'Capability team '||i FROM generate_series(1,101) i`,
+    );
+    await f.db.platform.query(
+      `INSERT INTO ${f.table('tf_member_teams')}(membership_id,team_id,role)
+       SELECT $1,id,'manager' FROM ${f.table('tf_teams')} WHERE name LIKE 'Capability team %'`,
+      [admin.membershipId],
+    );
+    await f.db.platform.query(
+      `INSERT INTO ${f.table('tf_grants')}(team_id,asset_id,permission)
+       SELECT t.id,asset.id,'table.row.read' FROM ${f.table('tf_teams')} t
+       CROSS JOIN unnest($1::uuid[]) AS asset(id) WHERE t.name LIKE 'Capability team %'`,
+      [[hidden.tableId, direct.tableId]],
+    );
+    const manyTeams = await f.runtime.transaction(w.id, commonCompatibility, tx =>
+      readEffectiveCapabilities(tx, admin, [hidden.tableId, direct.tableId]),
+    );
+    assert.equal(manyTeams.complete, false);
+    assert.equal(manyTeams.teams.length, 100);
+    assert.equal(manyTeams.tables.flatMap(table => table.teams).length, 100);
   },
 );

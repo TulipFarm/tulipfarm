@@ -206,6 +206,7 @@ export async function readEffectiveCapabilities(tx: AgentTransaction, actor: Hum
   const teams = await tableAccessTeams(tx, actor);
   const tables = [];
   let complete = catalog.length <= 100;
+  let remainingTeams = 100;
   for (const table of catalog.slice(0, 100)) {
     const allowed = await pipelinedAll(
       tx.client,
@@ -224,12 +225,14 @@ export async function readEffectiveCapabilities(tx: AgentTransaction, actor: Hum
         permissions: team.permissions.filter(permission => permissions.includes(permission)),
       }))
       .filter(team => team.permissions.length);
-    if (compatibleTeams.length > 100) complete = false;
+    if (compatibleTeams.length > remainingTeams) complete = false;
+    const grantingTeams = compatibleTeams.slice(0, remainingTeams);
+    remainingTeams -= grantingTeams.length;
     tables.push({
       id: table.id,
       name: readable || effective.includes('table.schema.manage') ? table.name : null,
       permissions,
-      teams: compatibleTeams.slice(0, 100),
+      teams: grantingTeams,
     });
   }
   const assignable = teams.filter(team => team.canAssign);
