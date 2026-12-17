@@ -20,6 +20,7 @@ const [
   { registerAccountDetails },
   { registerGoogleOperations },
   { registerSkills },
+  { registerSlack },
   { authConfig },
 ] = await Promise.all([
   import('../src/app.ts'),
@@ -28,6 +29,7 @@ const [
   import('../src/account-details.ts'),
   import('../src/google-operations.ts'),
   import('../src/skills.ts'),
+  import('../src/slack.ts'),
   import('../src/auth.ts'),
 ]);
 after(() => {
@@ -570,4 +572,34 @@ test('isolated buildApp documents success responses for all route groups while d
   } finally {
     await app.close();
   }
+});
+
+test('slack status reports unavailable with HTTP 200 when Slack release is disabled', async t => {
+  const app = Fastify();
+  registerSlack(app, { api: { getSession: async () => ({ user: { id: 'viewer' }, session: { id: 'sess' } }) } }, null);
+  t.after(() => app.close());
+  const workspaceId = randomUUID();
+  const status = await app.inject(`/workspaces/${workspaceId}/slack/status`);
+  assert.equal(status.statusCode, 200, status.body);
+  assert.deepEqual(status.json(), {
+    state: 'unavailable',
+    teamId: null,
+    canManage: false,
+    linked: false,
+    scopes: [],
+  });
+  const install = await app.inject({
+    method: 'POST',
+    url: `/workspaces/${workspaceId}/slack/install`,
+    headers: { origin: authConfig().webOrigin },
+  });
+  assert.equal(install.statusCode, 503, install.body);
+  assert.deepEqual(install.json(), { error: 'slack-release-disabled' });
+  const disconnect = await app.inject({
+    method: 'POST',
+    url: `/workspaces/${workspaceId}/slack/disconnect`,
+    headers: { origin: authConfig().webOrigin },
+  });
+  assert.equal(disconnect.statusCode, 503, disconnect.body);
+  assert.deepEqual(disconnect.json(), { error: 'slack-release-disabled' });
 });
