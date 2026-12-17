@@ -67,6 +67,56 @@ pub struct Member {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentPermission {
+    Read,
+    Edit,
+    Delete,
+    Invoke,
+    Manage,
+}
+
+impl AgentPermission {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Edit => "edit",
+            Self::Delete => "delete",
+            Self::Invoke => "invoke",
+            Self::Manage => "manage",
+        }
+    }
+}
+
+pub async fn require_agent_grant(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    agent_id: Uuid,
+    permission: AgentPermission,
+) -> Result<(), AccessError> {
+    current_member(tx, schema, actor).await?;
+    let granted = tx
+        .query_opt(
+            &format!(
+                "SELECT 1 FROM {} a \
+                 WHERE a.id = $1 AND a.saved_revision IS NOT NULL AND a.deleted_at IS NULL \
+                   AND (EXISTS (SELECT 1 FROM {} gp WHERE gp.agent_id = a.id AND gp.membership_id = $2 \
+                         AND (gp.permission = $3 OR ($3 = 'read' AND gp.permission = 'manage'))) \
+                     OR EXISTS (SELECT 1 FROM {} gt JOIN {} gm ON gm.team_id = gt.team_id \
+                         WHERE gt.agent_id = a.id AND gm.membership_id = $2 \
+                         AND (gt.permission = $3 OR ($3 = 'read' AND gt.permission = 'manage'))))",
+                qualified(schema, "tf_agents"),
+                qualified(schema, "tf_agent_person_grants"),
+                qualified(schema, "tf_agent_grants"),
+                qualified(schema, "tf_member_teams"),
+            ),
+            &[&agent_id, &actor.membership_id, &permission.as_str()],
+        )
+        .await?;
+    granted.map(|_| ()).ok_or(AccessError::Denied)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LockMode {
     Read,
     Write,

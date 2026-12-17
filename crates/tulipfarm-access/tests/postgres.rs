@@ -4,8 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use tokio_postgres::{NoTls, Transaction};
 use tulipfarm_access::{
-    AccessError, DomainError, EffectiveCapabilities, ErrorClass, HumanActor, TablePermission,
-    can_access_table, effective_capabilities, require_table_creation, require_table_permission,
+    AccessError, AgentPermission, DomainError, EffectiveCapabilities, ErrorClass, HumanActor,
+    TablePermission, can_access_table, effective_capabilities, require_agent_grant,
+    require_table_creation, require_table_permission,
 };
 use tulipfarm_workspace_storage::{escape_identifier, qualified};
 use uuid::Uuid;
@@ -51,6 +52,12 @@ async fn baseline_relations(tx: &Transaction<'_>, schema: &str) -> TestResult {
         "CREATE TABLE {{schema}}.tf_table_catalog (",
         "CREATE TABLE {{schema}}.tf_table_person_grants (",
         "ALTER TABLE {{schema}}.tf_member_teams\n  ADD COLUMN role",
+        "CREATE TABLE {{schema}}.tf_agents (",
+        "ALTER TABLE {{schema}}.tf_agents\n  ADD COLUMN owning_team_id",
+        "CREATE TABLE {{schema}}.tf_agent_grants (",
+        "ALTER TABLE {{schema}}.tf_agent_grants DROP CONSTRAINT",
+        "ALTER TABLE {{schema}}.tf_agent_grants ADD CHECK",
+        "CREATE TABLE {{schema}}.tf_agent_person_grants (",
     ] {
         let start = baseline.find(prefix).ok_or("baseline statement missing")?;
         let length = baseline[start..]
@@ -62,6 +69,190 @@ async fn baseline_relations(tx: &Transaction<'_>, schema: &str) -> TestResult {
         )
         .await?;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn agent_grants_require_explicit_permission_not_ownership_or_admin() -> TestResult {
+    let Some(mut client) = connect().await? else {
+        return Ok(());
+    };
+    let tx = client.transaction().await?;
+    tx.batch_execute("SET LOCAL statement_timeout = '10s'; SET LOCAL lock_timeout = '1s'")
+        .await?;
+    let schema = format!("ws_agent_grants_{}", Uuid::new_v4().simple());
+    baseline_relations(&tx, &schema).await?;
+    for id in 1..=7 {
+        tx.execute(
+            &format!(
+                "INSERT INTO {} (id, user_id, role) VALUES ($1, $2, $3)",
+                qualified(&schema, "tf_memberships")
+            ),
+            &[
+                &actor(id).membership_id,
+                &actor(id).user_id,
+                &if id == 1 { "admin" } else { "member" },
+            ],
+        )
+        .await?;
+    }
+    for id in 10..=14 {
+        tx.execute(
+            &format!(
+                "INSERT INTO {} (id, name) VALUES ($1, $2)",
+                qualified(&schema, "tf_teams")
+            ),
+            &[&Uuid::from_u128(id), &format!("team-{id}")],
+        )
+        .await?;
+    }
+    for (member, team) in [(2, 10), (3, 11), (4, 12), (5, 13), (6, 14)] {
+        tx.execute(
+            &format!(
+                "INSERT INTO {} (membership_id, team_id) VALUES ($1, $2)",
+                qualified(&schema, "tf_member_teams")
+            ),
+            &[&actor(member).membership_id, &Uuid::from_u128(team)],
+        )
+        .await?;
+    }
+    let agent_id = Uuid::new_v4();
+    tx.execute(
+        &format!("INSERT INTO {} (id, owning_team_id, display_name, saved_revision) VALUES ($1, $2, 'Agent', 'saved')", qualified(&schema, "tf_agents")),
+        &[&agent_id, &Uuid::from_u128(10)],
+    ).await?;
+    for (team, permission) in [(11, "read"), (12, "invoke"), (13, "manage")] {
+        tx.execute(
+            &format!(
+                "INSERT INTO {} (agent_id, team_id, permission) VALUES ($1, $2, $3)",
+                qualified(&schema, "tf_agent_grants")
+            ),
+            &[&agent_id, &Uuid::from_u128(team), &permission],
+        )
+        .await?;
+    }
+    for (member, read, invoke, manage) in [
+        (1, false, false, false),
+        (2, false, false, false),
+        (3, true, false, false),
+        (4, false, true, false),
+        (5, true, false, true),
+        (6, false, false, false),
+        (7, false, false, false),
+    ] {
+        for (permission, allowed) in [
+            (AgentPermission::Read, read),
+            (AgentPermission::Invoke, invoke),
+            (AgentPermission::Manage, manage),
+            (AgentPermission::Edit, false),
+            (AgentPermission::Delete, false),
+        ] {
+            let result =
+                require_agent_grant(&tx, &schema, &actor(member), agent_id, permission).await;
+            if allowed {
+                result?;
+            } else {
+                assert!(
+                    matches!(result, Err(AccessError::Denied)),
+                    "actor {member}: {permission:?}"
+                );
+            }
+        }
+    }
+    tx.execute(
+        &format!(
+            "INSERT INTO {} (agent_id, membership_id, permission) VALUES ($1, $2, 'invoke')",
+            qualified(&schema, "tf_agent_person_grants")
+        ),
+        &[&agent_id, &actor(7).membership_id],
+    )
+    .await?;
+    require_agent_grant(&tx, &schema, &actor(7), agent_id, AgentPermission::Invoke).await?;
+    assert!(matches!(
+        require_agent_grant(&tx, &schema, &actor(7), agent_id, AgentPermission::Read).await,
+        Err(AccessError::Denied)
+    ));
+    for denied in [
+        actor(999),
+        HumanActor {
+            user_id: "wrong-user".to_owned(),
+            ..actor(3)
+        },
+    ] {
+        assert!(matches!(
+            require_agent_grant(&tx, &schema, &denied, agent_id, AgentPermission::Read).await,
+            Err(AccessError::Denied)
+        ));
+    }
+    assert!(matches!(
+        require_agent_grant(
+            &tx,
+            &schema,
+            &actor(3),
+            Uuid::new_v4(),
+            AgentPermission::Read
+        )
+        .await,
+        Err(AccessError::Denied)
+    ));
+    for change in ["deleted_at = now()", "saved_revision = NULL"] {
+        tx.batch_execute("SAVEPOINT lifecycle").await?;
+        tx.execute(
+            &format!(
+                "UPDATE {} SET {change} WHERE id = $1",
+                qualified(&schema, "tf_agents")
+            ),
+            &[&agent_id],
+        )
+        .await?;
+        for (member, permission) in [
+            (3, AgentPermission::Read),
+            (4, AgentPermission::Invoke),
+            (5, AgentPermission::Read),
+            (7, AgentPermission::Invoke),
+        ] {
+            assert!(matches!(
+                require_agent_grant(&tx, &schema, &actor(member), agent_id, permission).await,
+                Err(AccessError::Denied)
+            ));
+        }
+        tx.batch_execute("ROLLBACK TO SAVEPOINT lifecycle; RELEASE SAVEPOINT lifecycle")
+            .await?;
+    }
+    tx.execute(
+        &format!(
+            "DELETE FROM {} WHERE membership_id = $1",
+            qualified(&schema, "tf_member_teams")
+        ),
+        &[&actor(3).membership_id],
+    )
+    .await?;
+    assert!(matches!(
+        require_agent_grant(&tx, &schema, &actor(3), agent_id, AgentPermission::Read).await,
+        Err(AccessError::Denied)
+    ));
+    tx.execute(
+        &format!(
+            "UPDATE {} SET removed_at = now() WHERE id IN ($1, $2)",
+            qualified(&schema, "tf_memberships")
+        ),
+        &[&actor(4).membership_id, &actor(7).membership_id],
+    )
+    .await?;
+    for member in [4, 7] {
+        assert!(matches!(
+            require_agent_grant(
+                &tx,
+                &schema,
+                &actor(member),
+                agent_id,
+                AgentPermission::Invoke
+            )
+            .await,
+            Err(AccessError::Denied)
+        ));
+    }
+    tx.rollback().await?;
     Ok(())
 }
 

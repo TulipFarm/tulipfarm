@@ -1,5 +1,12 @@
 #![forbid(unsafe_code)]
 
+mod tool_errors;
+
+pub use tool_errors::{
+    RepairableToolError, ToolErrorCategory, ToolInputIssue, ToolInputPathSegment,
+    classify_tool_error, read_only_tool, tool_failure,
+};
+
 use thiserror::Error;
 use tokio_postgres::error::SqlState;
 

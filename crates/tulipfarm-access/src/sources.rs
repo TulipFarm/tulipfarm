@@ -182,26 +182,15 @@ pub async fn require_table_sources(
             "agent-definition" => {
                 let agent_id = uuid_field(source, "agentId")?;
                 let revision = str_field(source, "revision")?;
-                current_member(tx, schema, actor).await?;
-                let agents = qualified(schema, "tf_agents");
-                let person_grants = qualified(schema, "tf_agent_person_grants");
-                let team_grants = qualified(schema, "tf_agent_grants");
-                let member_teams = qualified(schema, "tf_member_teams");
+                crate::require_agent_grant(
+                    tx,
+                    schema,
+                    actor,
+                    agent_id,
+                    crate::AgentPermission::Read,
+                )
+                .await?;
                 let saved_revisions = qualified(schema, "tf_agent_saved_revisions");
-                let granted = tx
-                    .query_opt(
-                        &format!(
-                            "SELECT 1 FROM {agents} a \
-                             WHERE a.id = $1 AND a.saved_revision IS NOT NULL AND a.deleted_at IS NULL \
-                               AND (EXISTS (SELECT 1 FROM {person_grants} gp WHERE gp.agent_id = a.id AND gp.membership_id = $2 AND gp.permission IN ('read', 'manage')) \
-                                 OR EXISTS (SELECT 1 FROM {team_grants} gt JOIN {member_teams} gm ON gm.team_id = gt.team_id WHERE gt.agent_id = a.id AND gm.membership_id = $2 AND gt.permission IN ('read', 'manage')))"
-                        ),
-                        &[&agent_id, &actor.membership_id],
-                    )
-                    .await?;
-                if granted.is_none() {
-                    return Err(AccessError::Denied);
-                }
                 let rev_exists = tx
                     .query_opt(
                         &format!(
