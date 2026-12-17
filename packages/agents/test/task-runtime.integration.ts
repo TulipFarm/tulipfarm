@@ -883,6 +883,82 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.equal(settled, true);
     assert.equal((await service.read(w.id, user, next.id)).status, 'pending');
   });
+  await t.test('coding.run keeps task pending and parks task progress until settled', async () => {
+    const codingAgent = await savedTaskAgent(db, w, runtime, user, member, [], ['coding.run']);
+    const executor = createAgentExecutor({ runtime }),
+      admin = { kind: 'human', userId: w.userId, membershipId: w.membershipId };
+    await db.platform.query(`INSERT INTO ${table('tf_agent_teams')} (agent_id,team_id) VALUES ($1,$2)`, [
+      codingAgent.agentId,
+      agent.teamId,
+    ]);
+    await executor.configure(w.id, admin, {
+      agentId: codingAgent.agentId,
+      version: 0,
+      enabled: true,
+      teamIds: [agent.teamId],
+      limits: [],
+    });
+    const next = await service.start(w.id, user, {
+      requestId: randomUUID(),
+      agentId: codingAgent.agentId,
+      scope: [],
+      text: 'Run the coding agent.',
+    });
+    let dispatched: { runId: string; callId: string } | null = null;
+    let calls = 0;
+    const engine = createTaskRuntime(
+      runtime,
+      {
+        ...model,
+        infer: async () => {
+          calls += 1;
+          if (calls === 1)
+            return success({
+              kind: 'tool',
+              text: 'Running coding agent.',
+              call: { tool: 'coding.run', repository: 'octocat/hello', task: 'Fix bug', agent: 'copilot' },
+            });
+          return success({ kind: 'answer', text: 'Coding run completed.' });
+        },
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        run: async input => {
+          dispatched = { runId: input.runId, callId: input.callId };
+          return { kind: 'waiting' as const };
+        },
+      },
+    );
+    await engine.process(w.id, next.id);
+    await engine.process(w.id, next.id);
+    assert.ok(dispatched);
+    assert.equal((await service.read(w.id, user, next.id)).status, 'pending');
+    assert.deepEqual(await createTaskProgress(runtime)(w.id, next.id), { kind: 'waiting' });
+    assert.equal((await engine.pending(w.id)).includes(next.id), false);
+    const settled = await settleTaskCodingRun(runtime, {
+      workspaceId: w.id,
+      taskId: next.id,
+      runId: dispatched.runId,
+      callId: dispatched.callId,
+      result: { status: 'completed', message: 'Done.', files: [], diff: '', diffTruncated: false },
+    });
+    assert.equal(settled, true);
+    assert.deepEqual(await createTaskProgress(runtime)(w.id, next.id), { kind: 'runnable' });
+    await engine.process(w.id, next.id);
+    await engine.process(w.id, next.id);
+    assert.equal((await service.read(w.id, user, next.id)).status, 'completed');
+  });
   await t.test(
     'prompts above 200000 characters succeed without hitting a fixed character cap when within the model window',
     async () => {

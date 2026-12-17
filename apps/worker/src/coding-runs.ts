@@ -6,6 +6,7 @@ import { createFileOutput, type FileOutputStore } from '@tulipfarm/conversations
 import type { ConversationRuntime, ResumeCodingRun } from '@tulipfarm/conversations/runtime';
 import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
 import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
+import { errorAttributes, log } from '@tulipfarm/observability';
 import {
   codingRunLimitMs,
   createCodingRuns,
@@ -163,6 +164,14 @@ export function createCodingRunActivities(
           );
           return { ...shown, diffFile: 'file' in saved ? saved.file : saved };
         });
+      } catch (error) {
+        log('error', 'activity', 'call_failed', {
+          operation: 'coding.run',
+          workspace_id: workspaceId,
+          run_id: runId,
+          ...errorAttributes(error),
+        });
+        throw error;
       } finally {
         clearInterval(heartbeat);
       }
@@ -307,6 +316,16 @@ export function createCodingRunActivities(
           return;
         }
         await settleTask(input, taskCodingRunResult(outcome));
+      } catch (error) {
+        log('error', 'activity', 'call_failed', {
+          operation: 'coding.task-run',
+          workspace_id: input.workspaceId,
+          task_id: input.taskId,
+          run_id: input.runId,
+          call_id: input.callId,
+          ...errorAttributes(error),
+        });
+        throw error;
       } finally {
         clearInterval(heartbeat);
       }
