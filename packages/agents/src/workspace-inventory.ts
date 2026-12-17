@@ -16,6 +16,7 @@ import { relation } from './store.ts';
 import { activeMembers } from './members.ts';
 import { memberModelInventory } from './model-availability.ts';
 import { directoryNameLimit } from './workspace-directory.ts';
+import { readEffectiveCapabilities } from './data-scope.ts';
 import { z } from 'zod';
 
 async function allPages<T>(read: (after?: string) => Promise<{ items: T[]; nextCursor: string | null }>): Promise<T[]> {
@@ -156,14 +157,20 @@ async function listWorkspaceInventory(runtime: AgentStorage, workspaceId: string
       return kept;
     }
     const availableModels = await memberModelInventory(tx, actor.membershipId);
+    const readableTables = await keep(tables, tableSource, itemSources.tables);
+    const capabilities = await readEffectiveCapabilities(tx, actor);
     return {
-      tables: await keep(tables, tableSource, itemSources.tables),
+      tables: readableTables,
       agents: await keep(agents, agentSource, itemSources.agents),
       skills: await keep(skills, skillSource, itemSources.skills),
       inherited,
       itemSources,
       directoryNames,
       availableModels,
+      capabilities: {
+        ...capabilities,
+        tables: capabilities.tables.filter(table => table.name === null || itemSources.tables.has(table.id)),
+      },
     };
   });
   return {
@@ -176,6 +183,7 @@ async function listWorkspaceInventory(runtime: AgentStorage, workspaceId: string
       skills: readable.skills,
       directoryNames: readable.directoryNames,
       availableModels: readable.availableModels,
+      capabilities: readable.capabilities,
     },
     sources: [
       ...readable.tables.map(tableSource),
@@ -188,7 +196,9 @@ async function listWorkspaceInventory(runtime: AgentStorage, workspaceId: string
 }
 
 export type WorkspaceInventoryRead = Awaited<ReturnType<typeof readWorkspaceInventory>>;
-export type WorkspaceInventory = NonNullable<WorkspaceInventoryRead['inventory']>;
+export type WorkspaceInventory = Omit<NonNullable<WorkspaceInventoryRead['inventory']>, 'capabilities'> & {
+  capabilities?: NonNullable<WorkspaceInventoryRead['inventory']>['capabilities'];
+};
 
 export function matchedInventorySources(
   read: Pick<WorkspaceInventoryRead, 'inventory' | 'itemSources' | 'sources'> | undefined,
@@ -198,9 +208,13 @@ export function matchedInventorySources(
   if (!read?.inventory) return [];
   if (!read.itemSources) return read.sources;
   const { matched } = matchInventory(read.inventory, request);
+  const tableIds = new Set([
+    ...(matched.tables?.map(table => table.id) ?? []),
+    ...(read.inventory.capabilities?.tables.filter(table => table.name !== null).map(table => table.id) ?? []),
+  ]);
   const skillIds = new Set([...(matched.skills?.map(skill => skill.id) ?? []), ...extraSkillIds]);
   return mergeSources([
-    ...(matched.tables ?? []).flatMap(table => read.itemSources?.tables.get(table.id) ?? []),
+    ...[...tableIds].flatMap(tableId => read.itemSources?.tables.get(tableId) ?? []),
     ...(matched.agents ?? []).flatMap(agent => read.itemSources?.agents.get(agent.id) ?? []),
     ...[...skillIds].flatMap(skillId => read.itemSources?.skills.get(skillId) ?? []),
   ]);

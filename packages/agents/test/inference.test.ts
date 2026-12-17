@@ -130,6 +130,27 @@ for (const format of formats)
       {
         readWorkspaceInventory: async () => ({
           ...emptyInventory,
+          capabilities: {
+            complete: true,
+            tables:
+              reads === 0
+                ? [
+                    {
+                      id: '22222222-2222-4222-8222-222222222222',
+                      name: 'UNMATCHED_FINANCE',
+                      permissions: ['table.row.read'],
+                      teams: [
+                        {
+                          id: '33333333-3333-4333-8333-333333333333',
+                          name: 'Finance',
+                          permissions: ['table.row.read'],
+                        },
+                      ],
+                    },
+                  ]
+                : [],
+            teams: [],
+          },
           tables:
             reads++ === 0
               ? [
@@ -150,8 +171,10 @@ for (const format of formats)
     const [first, second] = wire.received.map(request => JSON.stringify(request.body));
     const reminder = body => body.slice(body.indexOf('Runtime facts'), body.indexOf('/system-reminder>'));
     assert.match(reminder(first), /"tables\\":1.*matched.*TICKETS_OLD/);
+    assert.match(reminder(first), /UNMATCHED_FINANCE.*table\.row\.read.*Finance/);
     assert.doesNotMatch(first, /<\/system-reminder><system>/);
     assert.doesNotMatch(reminder(second), /TICKETS_OLD/);
+    assert.doesNotMatch(reminder(second), /UNMATCHED_FINANCE|Finance/);
     assert.match(reminder(second), /"tables\\":0/);
     assert.deepEqual(messages, [{ role: 'user', text: 'Read the TICKETS_OLD schema.' }]);
   });

@@ -79,6 +79,7 @@ export function matchInventory(inventory: WorkspaceInventory, request: string) {
       ...(workflows.length && { workflows }),
       ...(skills.length && { skills: skills.map(({ id, name, revision }) => ({ id, name, revision })) }),
     },
+    ...(inventory.capabilities ? { capabilities: inventory.capabilities } : {}),
     ...(inventory.availableModels &&
     (modelTalk.test(request) || mentionsAvailableModel(inventory.availableModels, request, requestWords))
       ? { availableModels: inventory.availableModels }
