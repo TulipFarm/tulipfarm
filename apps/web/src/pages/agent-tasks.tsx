@@ -376,7 +376,7 @@ function TaskDetail({ workspace, taskId }: { workspace: { id: string; slug: stri
                           </dd>
                         </div>
                       </dl>
-                      <p className="break-all text-xs text-muted-foreground">Run ID: {task.id}</p>
+                      <p className="break-all text-xs text-muted-foreground">Task ID: {task.id}</p>
                       <p className="break-all text-xs text-muted-foreground">
                         Pinned definition {task.definitionRevision}
                       </p>
@@ -619,13 +619,9 @@ function TaskStageAndActions({
           ];
           return (
             <>
-              <section
-                aria-label="Current stage"
-                role={task.status === 'failed' ? 'alert' : undefined}
-                className={`space-y-3 rounded-lg border p-4 ${stageTone}`}
-              >
+              <section aria-label="Latest task update" className={`space-y-3 rounded-lg border p-4 ${stageTone}`}>
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h2 role={task.status === 'failed' ? undefined : 'status'} className="text-sm font-medium">
+                  <h2 role={task.status === 'failed' ? 'alert' : 'status'} className="text-sm font-medium">
                     {wait.label}
                   </h2>
                   <span className="text-xs text-muted-foreground tabular-nums">
@@ -647,14 +643,14 @@ function TaskStageAndActions({
                 )}
                 {task.agentLifecycle !== 'active' && (
                   <p role="status" className="text-sm text-muted-foreground">
-                    The agent for this run was {task.agentLifecycle}. You can read this run but not continue it.
+                    The agent for this task was {task.agentLifecycle}. You can read this task but not continue it.
                   </p>
                 )}
                 {latestUpdate && (
                   <div className="space-y-1 border-t pt-3">
-                    <p className="text-xs font-medium text-muted-foreground">
+                    <h3 className="text-xs font-medium text-muted-foreground">
                       {task.status === 'completed' ? 'Result' : 'Latest update'}
-                    </p>
+                    </h3>
                     <GitHubChatResponse workspaceId={workspaceId} chatId={taskId} task>
                       {latestUpdate}
                     </GitHubChatResponse>

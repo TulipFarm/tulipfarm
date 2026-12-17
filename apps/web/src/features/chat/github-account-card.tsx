@@ -152,7 +152,7 @@ export function GitHubAccountCard({
   const selectedAccount = usable.find(
     account => account.id === selection.accountId && account.generation === selection.generation,
   );
-  if (task && selectedAccount && !expanded && !stale && !error && !saving) {
+  if (task && selectedAccount && disabled && !expanded && !stale && !error && !saving) {
     return (
       <CompactGitHubRow actionLabel="Change" onAction={() => setExpanded(true)}>
         GitHub: <strong className="font-medium text-foreground">{selectedAccount.identity?.login}</strong>
