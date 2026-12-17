@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { AccessDenied, type AuthorizationTransaction } from '@tulipfarm/access';
+import { AccessDenied, parseToolInput, type AuthorizationTransaction } from '@tulipfarm/access';
 import {
   workflowTransaction,
   type WorkflowTransaction,
@@ -592,7 +592,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     link: { forAgentId?: string } = {},
   ) {
     id = idSchema.parse(id);
-    const input = saveSchema.parse(value);
+    const input = parseToolInput(saveSchema, value);
     const forAgentId = link.forAgentId === undefined ? null : idSchema.parse(link.forAgentId);
     try {
       for (const trigger of input.definition.triggers) nextOccurrence(trigger, new Date());
@@ -763,7 +763,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     return new Set(rows.map(row => onceKey(z.string().parse(row.id), z.string().parse(row.at))));
   }
   async function activate(workspaceId: string, user: string, id: string, value: unknown) {
-    const input = activationSchema.parse(value);
+    const input = parseToolInput(activationSchema, value);
     const { revision, enabled } = input;
     return memberWakeAfter(workspaceId, user, async (tx, woken) => {
       const actor = await workflowMember(tx, user);
@@ -936,7 +936,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     });
   }
   async function archive(workspaceId: string, user: string, id: string, value: unknown) {
-    const input = commandSchema.parse(value);
+    const input = parseToolInput(commandSchema, value);
     return memberWakeAfter(workspaceId, user, async (tx, woken) => {
       const actor = await workflowMember(tx, user);
       await requireGrant(tx, actor.membershipId, id, 'manage');
@@ -1040,7 +1040,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     );
   }
   async function restore(workspaceId: string, user: string, id: string, value: unknown) {
-    const input = commandSchema.parse(value);
+    const input = parseToolInput(commandSchema, value);
     return memberTransaction(
       workspaceId,
       user,
@@ -1073,7 +1073,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     );
   }
   async function switchTrigger(workspaceId: string, user: string, id: string, value: unknown) {
-    const input = triggerSwitchSchema.parse(value);
+    const input = parseToolInput(triggerSwitchSchema, value);
     return memberWakeAfter(workspaceId, user, async tx => {
       const actor = await workflowMember(tx, user);
       await requireGrant(tx, actor.membershipId, id, 'manage');
@@ -1188,7 +1188,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     }
   }
   async function cancelRowEvents(workspaceId: string, user: string, id: string, value: unknown) {
-    const input = commandSchema.parse(value);
+    const input = parseToolInput(commandSchema, value);
     return memberTransaction(
       workspaceId,
       user,
@@ -1356,7 +1356,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
       );
   }
   async function start(workspaceId: string, user: string, id: string, value: unknown) {
-    const input = startSchema.parse(value);
+    const input = parseToolInput(startSchema, value);
     return memberWakeAfter(workspaceId, user, async (tx, woken) => {
       const actor = await workflowMember(tx, user);
       const { runId } = await admit(
@@ -1371,7 +1371,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     });
   }
   async function sponsorship(workspaceId: string, user: string, id: string, value: unknown) {
-    const input = sponsorshipSchema.parse(value);
+    const input = parseToolInput(sponsorshipSchema, value);
     return memberWakeAfter(workspaceId, user, async (tx, woken) => {
       const actor = await workflowMember(tx, user);
       await requireGrant(tx, actor.membershipId, id, 'manage');
@@ -1431,9 +1431,10 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     }
   }
   async function respond(workspaceId: string, user: string, workflowId: string, runId: string, value: unknown) {
-    const input = z
-      .strictObject({ stepId: z.string().max(48), responseId: idSchema, output: payloadSchema })
-      .parse(value);
+    const input = parseToolInput(
+      z.strictObject({ stepId: z.string().max(48), responseId: idSchema, output: payloadSchema }),
+      value,
+    );
     return memberWakeAfter(workspaceId, user, async (tx, woken) => {
       const actor = await workflowMember(tx, user);
       await requireRunAccess(tx, actor.membershipId, workflowId, runId, true);

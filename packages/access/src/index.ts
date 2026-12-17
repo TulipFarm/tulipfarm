@@ -34,6 +34,7 @@ export * from './workflow-source.ts';
 export * from './team-permissions.ts';
 export * from './manager-handoff.ts';
 export * from './remote-checks.ts';
+export * from './tool-errors.ts';
 export type AuthorizationTransaction = {
   client: Pick<Client, 'query'>;
   schema: string;

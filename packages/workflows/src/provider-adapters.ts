@@ -1,13 +1,23 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { ToolExecutionError, type ToolErrorCategory } from '@tulipfarm/access';
 import { payloadSchema } from './contracts.ts';
 import type { ProviderCursor, ProviderEvent, ProviderPage, ProviderSource } from './provider-contracts.ts';
 
-export class ProviderFailure extends Error {
-  readonly code: 'credentials' | 'permission' | 'rate-limited' | 'unavailable' | 'invalid-response' | 'source-invalid';
+const providerFailureCategories = {
+  credentials: 'Denied',
+  permission: 'Denied',
+  'rate-limited': 'Retryable',
+  unavailable: 'Retryable',
+  'invalid-response': undefined,
+  'source-invalid': 'Validation',
+} satisfies Record<string, ToolErrorCategory | undefined>;
+
+export class ProviderFailure extends ToolExecutionError {
+  readonly code: keyof typeof providerFailureCategories;
   readonly retrySeconds: number;
   constructor(code: ProviderFailure['code'], retrySeconds = 60) {
-    super(code);
+    super(providerFailureCategories[code], `workflow-provider-${code}`, code);
     this.code = code;
     this.retrySeconds = retrySeconds;
   }

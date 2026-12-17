@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ToolExecutionError } from '@tulipfarm/access';
 
 export const migrationStatusSchema = z.enum([
   'queued',
@@ -11,11 +12,21 @@ export const migrationStatusSchema = z.enum([
   'rejected',
   'superseded',
 ]);
-export class TableError extends Error {
+export class TableError extends ToolExecutionError {
   readonly code: string;
   readonly status: 400 | 404 | 409 | 503;
   constructor(code: string, status: 400 | 404 | 409 | 503 = 409) {
-    super(code);
+    super(
+      status === 400 ? 'Validation' : status === 404 ? 'NotFound' : status === 503 ? 'Retryable' : 'Conflict',
+      status === 400
+        ? 'table-input-invalid'
+        : status === 404
+          ? 'table-not-found'
+          : status === 503
+            ? 'table-unavailable'
+            : 'table-conflict',
+      code,
+    );
     this.code = code;
     this.status = status;
   }

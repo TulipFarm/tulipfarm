@@ -2,8 +2,51 @@ import { createHash } from 'node:crypto';
 import { canonical } from '@tulipfarm/workflow-snippets/canonical';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import type { AuthorizationTransaction } from '@tulipfarm/access';
+import { ToolExecutionError, type ToolErrorCategory } from '@tulipfarm/access';
 
-export class WorkflowConflict extends Error {}
+const workflowErrorCategories: Partial<Record<string, ToolErrorCategory>> = {
+  'table-step-access-denied': 'Denied',
+  'agent-step-access-denied': 'Denied',
+  'record-source-denied': 'Denied',
+  'sponsor-required': 'Denied',
+  'sponsor-must-be-self': 'Denied',
+  'sponsor-access-lost': 'Denied',
+  'manager-handoff-required': 'Denied',
+  'automation-receipt-missing': 'Denied',
+  'automation-sponsorship-stale': 'Denied',
+  'trigger-not-found': 'NotFound',
+  'invalid-schedule': 'Validation',
+  'schedule-in-past': 'Validation',
+  'record-field-unavailable': 'Validation',
+  'table-step-field-unavailable': 'Validation',
+  'trigger-not-webhook': 'Validation',
+  'command-conflict': 'Conflict',
+  'stale-generation': 'Conflict',
+  'revision-conflict': 'Conflict',
+  'stale-revision': 'Conflict',
+  'trigger-kind-changed': 'Conflict',
+  'request-conflict': 'Conflict',
+  'workflow-archived': 'Conflict',
+  'workflow-not-archived': 'Conflict',
+  'workflow-disabled': 'Denied',
+  'workflow-inactive': 'Conflict',
+  'trigger-disabled': 'Conflict',
+  'wait-closed': 'Conflict',
+  'run-not-retryable': 'Conflict',
+  'limit-reached': 'Conflict',
+  'automation-source-stale': 'Conflict',
+  'automation-destination-stale': 'Conflict',
+  'automation-revision-stale': 'Conflict',
+  'automation-draft-stale': 'Conflict',
+  'automation-digest-conflict': 'Conflict',
+  'automation-already-reviewed': 'Conflict',
+};
+
+export class WorkflowConflict extends ToolExecutionError {
+  constructor(code = 'workflow-conflict') {
+    super(Object.hasOwn(workflowErrorCategories, code) ? workflowErrorCategories[code] : undefined, code);
+  }
+}
 
 export const workflowLimits = { workspace: 100, member: 25, workflow: 10, parked: 100 } as const;
 export class WorkflowLimitReached extends WorkflowConflict {

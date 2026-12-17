@@ -4,9 +4,119 @@ import { test } from 'node:test';
 import { z } from 'zod';
 import { AccessDenied, McpEgressDenied, SourceAuthorizationUnavailable } from '@tulipfarm/access';
 import { observeTool } from '@tulipfarm/observability';
-import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
+import { commonCompatibility, StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
+import { createFiles } from '@tulipfarm/files';
+import { FileError } from '@tulipfarm/files/contracts';
+import { createTableService } from '../../../tables/dist/service.js';
+import { TableError } from '../../../tables/dist/service-contracts.js';
+import { WorkflowConflict, createWorkflows } from '../../../workflows/dist/service.js';
 import { createConversationExecutor } from '../../src/runtime.ts';
 import { conversationFixture } from '../fixture.ts';
+
+test('tool execution returns safe domain recovery, retries reads, and never repeats writes', async t => {
+  const f = await conversationFixture();
+  t.after(() => f.close());
+  const w = f.workspace;
+  const chatId = randomUUID();
+  await f.store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+  const sent = await f.store.send(w.id, w.userId, chatId, {
+    commandId: randomUUID(),
+    messageId: randomUUID(),
+    parts: [{ kind: 'text', text: 'Read and save a file.' }],
+  });
+  let reads = 0;
+  let externalReads = 0;
+  let writes = 0;
+  const files = createFiles(f.runtime, {
+    putIfAbsent: async () => assert.fail('Unexpected file write'),
+    read: async () => assert.fail('Unexpected file read'),
+    remove: async () => assert.fail('Unexpected file deletion'),
+  });
+  const tables = createTableService(f.runtime, {}, commonCompatibility);
+  const workflows = createWorkflows(f.runtime);
+  const executor = createConversationExecutor(f.runtime, async ({ executeTool }) => {
+    const read = await executeTool('files.read', false, async () => {
+      if (++reads < 3) throw new StorageUnavailableError('wait_timeout');
+      return { result: { content: 'ready' }, sources: [] };
+    });
+    assert.equal(read.result.content, 'ready');
+    const externalRead = await executeTool('workflows.read', true, async () => {
+      if (++externalReads < 3) throw new StorageUnavailableError('wait_timeout');
+      return { result: { status: 'ready' }, sources: [] };
+    });
+    assert.equal(externalRead.result.status, 'ready');
+    const write = await executeTool('files.create', false, async () => {
+      writes++;
+      throw new FileError('busy');
+    });
+    assert.equal(write.result.category, 'Retryable');
+    assert.match(write.result.instruction, /check whether it completed/);
+    for (const [code, category] of [
+      ['not-owner', 'Denied'],
+      ['invalid-cursor', 'Validation'],
+      ['conflict', 'Conflict'],
+    ]) {
+      const output = await executeTool('files.list', false, async () => {
+        throw new FileError(code);
+      });
+      assert.equal(output.result.category, category);
+      assert.ok(output.result.message);
+      assert.ok(output.result.instruction);
+    }
+    for (const [name, error, category] of [
+      ['rows.get', new TableError('table-not-found', 404), 'NotFound'],
+      ['workflows.draft', new WorkflowConflict('stale-revision'), 'Conflict'],
+      ['workflows.draft', new WorkflowConflict('sponsor-access-lost'), 'Denied'],
+    ]) {
+      const output = await executeTool(name, false, async () => {
+        throw error;
+      });
+      assert.equal(output.result.category, category);
+      assert.ok(output.result.instruction);
+    }
+    for (const [name, operation] of [
+      ['files.list', () => files.library(w.id, w.userId, {})],
+      ['rows.create', () => tables.mutate(w.id, w.userId, {})],
+      ['workflows.draft', () => workflows.save(w.id, w.userId, randomUUID(), {})],
+    ]) {
+      const output = await executeTool(name, false, operation);
+      assert.equal(output.result.error, 'invalid-arguments');
+      assert.equal(output.result.category, 'Validation');
+      assert.ok(output.result.issues.length);
+    }
+    const stored = await executeTool('rows.get', false, async () => {
+      throw new z.ZodError([{ code: 'custom', path: ['internal_blob'], message: 'private-value' }]);
+    });
+    assert.equal(stored.result.error, 'tool-failed');
+    assert.doesNotMatch(JSON.stringify(stored), /internal_blob|private-value/);
+    return 'The file was read. Saving is temporarily unavailable.';
+  });
+  assert.equal(
+    await executor.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 }),
+    'completed',
+  );
+  assert.equal(reads, 3);
+  assert.equal(externalReads, 3);
+  assert.equal(writes, 1);
+  assert.deepEqual(
+    (await f.store.history(w.id, w.userId, chatId)).messages[0].tools.map(tool => tool.status),
+    [
+      'completed',
+      'completed',
+      'failed',
+      'blocked',
+      'failed',
+      'failed',
+      'failed',
+      'failed',
+      'blocked',
+      'failed',
+      'failed',
+      'failed',
+      'failed',
+    ],
+  );
+});
 
 test('agent draft validation returns only field paths and codes for repair', async t => {
   const f = await conversationFixture();

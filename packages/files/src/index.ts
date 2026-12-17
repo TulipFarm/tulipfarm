@@ -8,6 +8,7 @@ import {
   type HumanActor,
   lockAndResolveHuman,
   lockAuthorization,
+  parseToolInput,
   uuidSchema,
 } from '@tulipfarm/access';
 import { qualified, type createWorkspaceRuntime, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
@@ -652,7 +653,7 @@ export function createFiles(
   async function createFolder(workspaceId: string, userId: string, id: string, value: unknown) {
     denyMcpEgress();
     id = uuidSchema.parse(id);
-    const input = newFolderSchema.parse(value);
+    const input = parseToolInput(newFolderSchema, value);
     return transaction(workspaceId, userId, true, async (tx, actor) => {
       await destination(tx, actor, input.parentId);
       const existing = itemSchema
@@ -710,7 +711,7 @@ export function createFiles(
     denyMcpEgress();
     workspaceId = uuidSchema.parse(workspaceId);
     id = uuidSchema.parse(id);
-    const target = newFolderSchema.parse(value);
+    const target = parseToolInput(newFolderSchema, value);
     const sameCopy = async (tx: AuthorizationTransaction, existing: FileItem, source: FileCopySource) => {
       const recorded = z
         .object({ provider: z.string(), account_id: z.string(), source_file_id: z.string(), format: z.string() })
@@ -839,7 +840,7 @@ export function createFiles(
     signal?: AbortSignal,
   ) {
     denyMcpEgress();
-    const input = newFileSchema.parse(value);
+    const input = parseToolInput(newFileSchema, value);
     return publish(
       workspaceId,
       userId,
@@ -856,7 +857,7 @@ export function createFiles(
     content: Uint8Array,
     guard?: (tx: AuthorizationTransaction) => Promise<void>,
   ) {
-    const input = newFileSchema.parse(value);
+    const input = parseToolInput(newFileSchema, value);
     return publish(
       workspaceId,
       userId,
@@ -956,14 +957,15 @@ export function createFiles(
     });
   }
   async function list(workspaceId: string, userId: string, value: unknown = {}) {
-    const input = z
-      .strictObject({
+    const input = parseToolInput(
+      z.strictObject({
         parentId: uuidSchema.nullable().optional(),
         query: z.string().max(255).default(''),
         trash: z.boolean().default(false),
         after: uuidSchema.optional(),
-      })
-      .parse(value);
+      }),
+      value,
+    );
     return transaction(workspaceId, userId, false, async (tx, actor) => {
       if (input.parentId) await access(tx, actor, input.parentId);
       const rows = z.array(itemSchema.extend({ level: z.number().int() })).parse(
@@ -1042,7 +1044,7 @@ export function createFiles(
     userId: string,
     value: unknown,
   ): Promise<Omit<LibraryPage, 'owners'> & { owners: FileMember[] }> {
-    const input = libraryQuerySchema.parse(value);
+    const input = parseToolInput(libraryQuerySchema, value);
     const folder = input.location.kind === 'folder' ? input.location.id : null;
     return transaction(workspaceId, userId, false, async (tx, actor) => {
       const breadcrumbs: FileSummary[] = [];
@@ -1158,7 +1160,7 @@ export function createFiles(
     value: unknown,
     recent = false,
   ): Promise<FileSuggestionsPage> {
-    const input = fileSuggestionsQuerySchema.parse(value);
+    const input = parseToolInput(fileSuggestionsQuerySchema, value);
     return transaction(workspaceId, userId, false, async (tx, actor) => {
       const limit = recent ? 3 : input.query === '' ? 5 : 8;
       const rows = z.array(itemSchema.extend({ level: z.number().int(), used_at: z.date().nullable() })).parse(
@@ -1215,7 +1217,7 @@ export function createFiles(
   }
   async function share(workspaceId: string, userId: string, id: string, value: unknown, role: FileRole | null) {
     id = uuidSchema.parse(id);
-    const subject = fileSubjectSchema.parse(value);
+    const subject = parseToolInput(fileSubjectSchema, value);
     role = fileRoleSchema.nullable().parse(role);
     return transaction(workspaceId, userId, true, async (tx, actor) => {
       await access(tx, actor, id, 'manager');
@@ -1267,7 +1269,7 @@ export function createFiles(
   async function previewShare(workspaceId: string, userId: string, id: string, value: unknown, role: FileRole) {
     workspaceId = uuidSchema.parse(workspaceId);
     id = uuidSchema.parse(id);
-    const subjects = shareSubjectsSchema.parse(value);
+    const subjects = parseToolInput(shareSubjectsSchema, value);
     role = fileRoleSchema.parse(role);
     return transaction(workspaceId, userId, false, (tx, actor) =>
       sharePreviewIn(tx, actor, workspaceId, id, subjects, role),
@@ -1283,7 +1285,7 @@ export function createFiles(
   ) {
     workspaceId = uuidSchema.parse(workspaceId);
     id = uuidSchema.parse(id);
-    const subjects = shareSubjectsSchema.parse(value);
+    const subjects = parseToolInput(shareSubjectsSchema, value);
     role = fileRoleSchema.parse(role);
     expectedFingerprint = shareFingerprintSchema.parse(expectedFingerprint);
     return transaction(workspaceId, userId, true, async (tx, actor) => {

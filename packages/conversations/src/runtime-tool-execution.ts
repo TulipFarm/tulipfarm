@@ -1,6 +1,5 @@
 import { API_CALL_LIMITS } from '@tulipfarm/api-calls/contracts';
 import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
 import { closeUnavailableDraft } from './activity.ts';
 import { createConversationRequests } from './requests.ts';
 import { presentChoiceSchema } from './request-contracts.ts';
@@ -18,10 +17,11 @@ import {
   flushDeferredRemoteSourceChecks,
   lockAuthorization,
   uuidSchema,
+  toolFailure,
   type AuthorizationTransaction,
 } from '@tulipfarm/access';
 
-import { afterCommit, commonCompatibility, transientStorageError } from '@tulipfarm/workspace-storage/runtime';
+import { afterCommit, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { chatToolCallLimit } from './contracts.ts';
 import { notifyConversationTool } from './event-publisher.ts';
 import { conversationResultSchema, mergeSources, type SourceDependency } from './results.ts';
@@ -58,7 +58,6 @@ import {
   protectedOutputSchema,
   readableDrafts,
   renewConversationReplyLease,
-  retryableDatabaseConflict,
   runAuthorizedTransaction,
   skillFailure,
   staged,
@@ -78,6 +77,7 @@ import {
   type RuntimeTransactionRunner,
 } from './runtime-helpers.ts';
 import type { TurnContext } from './runtime-context.ts';
+import { readOnlyTool, repairableToolFailure, retryToolRead } from './tool-errors.ts';
 
 export function createTurnToolExecutor(deps: {
   runtime: ConversationRuntime;
@@ -304,21 +304,7 @@ export function createTurnToolExecutor(deps: {
         );
         return result;
       };
-      const attempt = () => transaction(fence.workspaceId, execute, mode);
-      for (let retries = 0; ; retries++) {
-        try {
-          return await attempt();
-        } catch (error) {
-          if (
-            name !== 'skills.read' ||
-            retries >= 2 ||
-            retryableDatabaseConflict(error) ||
-            !transientStorageError(error)
-          )
-            throw error;
-          await delay(100 * (retries + 1));
-        }
-      }
+      return transaction(fence.workspaceId, execute, mode);
     }
     async function receipt(
       tx: AuthorizationTransaction & { commonVersion: number },
@@ -597,9 +583,9 @@ export function createTurnToolExecutor(deps: {
             });
         }, toolHeartbeatMs);
         heartbeat.unref?.();
-        const result = await observeChatTool(() => operation({ ...context, signal: live.signal })).finally(() =>
-          clearInterval(heartbeat),
-        );
+        const result = await retryToolRead(name, () =>
+          observeChatTool(() => operation({ ...context, signal: live.signal })),
+        ).finally(() => clearInterval(heartbeat));
         const mcp = mcpWaitSchema.safeParse(result);
         if (mcp.success) {
           if (!source.durable || mcp.data.result.actionId !== callId || name !== 'mcp.call') throw new AccessDenied();
@@ -674,6 +660,19 @@ export function createTurnToolExecutor(deps: {
         name === 'plan.save'
           ? 'write'
           : 'read';
+      if (readOnlyTool(name)) {
+        const result = await retryToolRead(name, () =>
+          guarded(async (tx, context) => {
+            await planning?.authorizeTool?.(tx, fence, name, callId);
+            return observeChatTool(() => operation(context));
+          }),
+        );
+        return await guarded(async tx => {
+          await receipt(tx, 'completed');
+          await saveOutput(tx, result);
+          return result;
+        });
+      }
       return await guarded(async (tx, context) => {
         await planning?.authorizeTool?.(tx, fence, name, callId);
         let result = await observeChatTool(() => operation(context));
@@ -739,6 +738,7 @@ export function createTurnToolExecutor(deps: {
         })
         .safeParse(name === 'agents.draft' && error instanceof Error ? error : null);
       const planningFailure = planning?.failure?.(error);
+      const repairableFailure = repairableToolFailure(error);
       if (name === 'mcp.call' && durable && !planningFailure) {
         await guarded(async tx => {
           await tx.client.query(
@@ -755,6 +755,7 @@ export function createTurnToolExecutor(deps: {
       }
       const status =
         error instanceof AccessDenied ||
+        repairableFailure?.category === 'Denied' ||
         planningFailure ||
         (authoringFailure.success && authoringFailure.data.code !== 'draft-stale')
           ? 'blocked'
@@ -817,6 +818,9 @@ export function createTurnToolExecutor(deps: {
           'error.type': errorType(error),
           ...(egress || investigationBoundary ? { 'error.code': error.code } : {}),
           ...(authoringFailure.success ? { 'error.code': authoringFailure.data.code } : {}),
+          ...(repairableFailure
+            ? { 'error.code': repairableFailure.error, 'error.category': repairableFailure.category }
+            : {}),
           ...(error instanceof z.ZodError
             ? { 'error.issues': error.issues.map(issue => `${issue.path.join('.')}:${issue.code}`) }
             : {}),
@@ -863,8 +867,10 @@ export function createTurnToolExecutor(deps: {
                 }
               : null) ??
             skillFailure(name, error) ??
+            repairableFailure ??
             (egress
               ? {
+                  ...toolFailure('Denied', 'mcp-egress-denied'),
                   error: 'mcp-egress-denied',
                   instruction:
                     'This step was not run. This reply includes data from a connected MCP integration, such as its tool descriptions or results, and TulipFarm does not pass that data to other tools or outside services. This is a data-protection rule, not missing access and not a fault. Tell the person plainly that this step is unavailable in this reply and that nothing changed. Do not mention permissions, roles or admins, and do not repeat this call in this reply. Answer with what you already have.',
@@ -872,6 +878,7 @@ export function createTurnToolExecutor(deps: {
               : null) ??
             (investigationBoundary
               ? {
+                  ...toolFailure('Denied', 'investigation-boundary-denied'),
                   error: 'investigation-boundary-denied',
                   instruction:
                     'This step was not run because this chat is in read-only GitHub investigation mode, which blocks non-investigation tools (including tables, workflows, apps, and other integrations). This is not missing access and not a fault. Tell the person plainly that this chat is in read-only GitHub investigation mode and that they can click "End investigation and clear context" or start a new chat to use other tools. Do not mention permissions, roles or admins, and do not repeat this call in this reply.',
@@ -879,11 +886,13 @@ export function createTurnToolExecutor(deps: {
               : null) ??
             (error instanceof SourceAuthorizationUnavailable
               ? {
+                  ...toolFailure('Retryable', 'source-unavailable'),
                   error: 'source-unavailable',
                   instruction:
                     'A source this request depends on could not be verified right now, for example GitHub rate-limited or was unavailable, so the request was refused. This is not a permission denial. Tell the human the source is temporarily unavailable and do not repeat the call in this reply.',
                 }
               : {
+                  ...(error instanceof AccessDenied && !admin ? toolFailure('Denied', 'access-denied') : {}),
                   error: error instanceof AccessDenied ? (admin ? 'internal-error' : 'access-denied') : 'tool-failed',
                   instruction:
                     admin && error instanceof AccessDenied

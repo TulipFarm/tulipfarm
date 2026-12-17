@@ -7,6 +7,7 @@ import {
   type HumanActor,
   humanActorSchema,
   lockAndResolvePrincipal,
+  parseToolInput,
   requireTablePermission,
   SkillUnavailable,
   sourceDependenciesSchema,
@@ -723,7 +724,7 @@ function operations(options: TableProposalOptions) {
     origin: Origin | InstallationOrigin | PageOrigin,
     value: unknown,
   ) {
-    const input = proposeTableSchema.parse(value);
+    const input = parseToolInput(proposeTableSchema, value);
     const sources = sourceDependenciesSchema.parse(origin.sources);
     const outcome = await transaction(workspaceId, actor, async (tx, requester) => {
       await requireNoMcpDerived(
@@ -1061,7 +1062,10 @@ function operations(options: TableProposalOptions) {
         input: z.infer<typeof proposalDecisionSchema> | z.infer<typeof proposalControlSchema>,
       ) => Promise<void>,
     ) {
-      const input = kind === 'decision' ? proposalDecisionSchema.parse(value) : proposalControlSchema.parse(value);
+      const input =
+        kind === 'decision'
+          ? parseToolInput(proposalDecisionSchema, value)
+          : parseToolInput(proposalControlSchema, value);
       return transaction(workspaceId, userId, async (tx, actor) => {
         const row = runnable(await load(tx, actor, chatId, id));
         if (input.digest !== row.digest) throw new TableProposalError('proposal-conflict');

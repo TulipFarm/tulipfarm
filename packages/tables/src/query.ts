@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ToolExecutionError } from '@tulipfarm/access';
 import { parse as parseRsqlText } from '@rsql/parser';
 import { emit } from '@rsql/emitter';
 import {
@@ -188,9 +189,9 @@ export type QueryIssue = {
   fieldId?: string;
   choices?: { id: string; label: string }[];
 };
-export class TableQueryError extends Error {
+export class TableQueryError extends ToolExecutionError {
   constructor(readonly issues: QueryIssue[]) {
-    super(issues.map(issue => issue.message).join(' '));
+    super('Validation', 'table-query-invalid', issues.map(issue => issue.message).join(' '));
     this.name = 'TableQueryError';
   }
 }
