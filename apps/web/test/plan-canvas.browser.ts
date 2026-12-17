@@ -350,8 +350,8 @@ test(
       );
       if (shots) await page.screenshot({ path: `${shots}/plan-desktop.png` });
 
-      await reference.getByRole('button', { name: 'Pause plan' }).click();
-      await reference.getByRole('button', { name: 'Resume plan' }).waitFor();
+      await canvas.getByRole('button', { name: 'Pause plan' }).click();
+      await canvas.getByRole('button', { name: 'Resume plan' }).waitFor();
       await page.getByRole('region', { name: 'Plan: Draft the launch email' }).waitFor();
       assert.equal(
         await panel.getByRole('tab', { name: 'Draft the launch email' }).count(),
@@ -361,15 +361,15 @@ test(
       assert.equal(await panel.getByRole('tab', { name: 'Build a waitlist' }).getAttribute('aria-selected'), 'true');
       await canvas.getByText('Paused', { exact: true }).first().waitFor();
 
-      await reference.getByRole('button', { name: 'Stop plan' }).click();
+      await canvas.getByRole('button', { name: 'Stop plan' }).click();
       const confirm = page.getByRole('alertdialog');
       await confirm.getByRole('button', { name: 'Keep running' }).click();
       await confirm.waitFor({ state: 'detached' });
-      await reference.getByRole('button', { name: 'Stop plan' }).click();
+      await canvas.getByRole('button', { name: 'Stop plan' }).click();
       await confirm.getByRole('button', { name: 'Stop plan' }).click();
       await canvas.getByText('Unfinished tasks were cancelled. Finished work is kept.').waitFor();
       assert.equal(
-        await reference.getByRole('button', { name: /Pause plan|Stop plan|Resume plan/ }).count(),
+        await canvas.getByRole('button', { name: /Pause plan|Stop plan|Resume plan/ }).count(),
         0,
         'a stopped plan has no controls',
       );
@@ -397,6 +397,8 @@ test(
       failRead = null;
       await canvas.getByRole('button', { name: 'Load plan again' }).click();
       await canvas.getByRole('heading', { name: 'Draft the launch email' }).waitFor();
+      await panel.getByRole('button', { name: 'Close canvas' }).click();
+      await panel.waitFor({ state: 'detached' });
 
       const later = page.getByRole('region', { name: 'Plan: Draft the launch email' });
       const laterVersion = plans.later.version;

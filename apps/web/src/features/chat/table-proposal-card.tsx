@@ -1,10 +1,19 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CheckIcon, DatabaseIcon, RefreshIcon, SidebarRightIcon } from '@tulipfarm/icons';
+import {
+  CheckCircleIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  DatabaseIcon,
+  RefreshIcon,
+  SidebarRightIcon,
+  WarningIcon,
+} from '@tulipfarm/icons';
 import { Link } from '@tanstack/react-router';
 import { workspaceRoute } from '@/router';
 import { Button } from '@tulipfarm/sprout/button';
 import { Badge } from '@tulipfarm/sprout/badge';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@tulipfarm/sprout/collapsible';
 import { ReviewCard } from '@tulipfarm/sprout/review-card';
 import { Spinner } from '@tulipfarm/sprout/spinner';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
@@ -89,11 +98,18 @@ const statusLabels = {
 const importedRecords = ({ applied, remaining }: ImportProgress) =>
   `${applied.toLocaleString()} of ${(applied + remaining).toLocaleString()} rows imported. ${remaining.toLocaleString()} not yet imported.`;
 
+const nonResumableCodes = new Set([
+  'proposal-stale',
+  'proposal-expired',
+  'proposal-superseded',
+  'table-title-immutable',
+]);
+
 function planOutcome({ receipt, importProgress }: ProposalView['plans'][number]) {
   if (receipt?.status === 'completed') return `Applied${receipt.revision ? ` at revision ${receipt.revision}` : ''}`;
   const imported = importProgress?.applied ? importedRecords(importProgress) : null;
   if (receipt?.status === 'failed')
-    return `Failed. ${proposalMessages[receipt.code] ?? memberMessages[receipt.code] ?? `Reference ${receipt.code}.`} ${importProgress ? (imported ?? 'No rows were imported.') : 'Completed tables are unchanged.'}`;
+    return `${proposalMessages[receipt.code] ?? memberMessages[receipt.code] ?? `Reference ${receipt.code}.`} ${importProgress ? (imported ?? 'No rows were imported.') : 'Completed tables are unchanged.'}`;
   return imported ?? 'Not yet completed';
 }
 
@@ -521,6 +537,9 @@ function ValidTableProposalCard({ workspaceId, chatId, id, userId, membershipId,
             (membershipId === undefined || view.manifest.requester.membershipId === membershipId);
           const current =
             view.freshness === 'current' && !view.expired && Date.parse(view.manifest.expiresAt) > Date.now();
+          const nonResumableFailure =
+            view.freshness === 'stale' ||
+            view.plans.some(item => item.receipt?.status === 'failed' && nonResumableCodes.has(item.receipt.code));
           const blockedBySkill = view.blockedReason === 'skill-unavailable';
           const disabled = locked || !!(read.state.kind === 'ready' && (read.state.error || read.state.refreshing));
           const effectsLoaded = view.manifest.plans.every(
@@ -539,11 +558,17 @@ function ValidTableProposalCard({ workspaceId, chatId, id, userId, membershipId,
                 : { ...common, operation: action };
             void write.submit(command);
           };
+          const requestFreshProposal = () => {
+            canvas?.requestComposer(
+              `Please create an updated proposal for "${title}" using the current workspace state.`,
+            );
+          };
           const label = (tableId: string) =>
             view.manifest.plans.find(item => item.input.tableId === tableId)?.after.label ?? 'another table';
           const hasSchema = view.manifest.plans.some(plan => plan.input.kind === 'schema');
           const completed = view.plans.filter(plan => plan.receipt?.status === 'completed').length;
           const done = view.status === 'completed';
+          const failed = view.status === 'failed';
           const onlyPlan = view.manifest.plans.length === 1 ? view.manifest.plans[0] : undefined;
           const createsTables = view.manifest.plans.every(plan => plan.input.kind === 'schema' && !plan.before);
           const sending =
@@ -573,11 +598,15 @@ function ValidTableProposalCard({ workspaceId, chatId, id, userId, membershipId,
                       : 'Changes applied'
                 : blockedBySkill
                   ? 'Skill unavailable'
-                  : view.status === 'pending'
-                    ? 'Ready for your approval'
-                    : view.status === 'approved'
-                      ? 'Approval recorded'
-                      : statusLabels[view.status];
+                  : failed && nonResumableFailure
+                    ? onlyPlan
+                      ? `${onlyPlan.after.label} proposal is out of date`
+                      : 'Proposal out of date'
+                    : view.status === 'pending'
+                      ? title
+                      : view.status === 'approved'
+                        ? 'Approval recorded'
+                        : statusLabels[view.status];
           const details = (
             <>
               <ul aria-label="Tables in this proposal" className="divide-y border-y">
@@ -704,40 +733,48 @@ function ValidTableProposalCard({ workspaceId, chatId, id, userId, membershipId,
               <header
                 className={
                   done
-                    ? 'flex items-start gap-3 bg-success-subtle px-4 py-3 text-success'
-                    : 'flex items-start gap-3 px-4 pt-4 pb-3'
+                    ? 'flex items-center gap-3 bg-success-subtle px-4 py-2.5 text-success'
+                    : 'flex items-start gap-3 px-4 pt-3 pb-2.5'
                 }
               >
                 <span className="mt-0.5 shrink-0">
                   {sending || (progressing(view) && !read.delayed) ? (
                     <Spinner aria-hidden="true" />
                   ) : done ? (
-                    <CheckIcon size="xl" aria-hidden="true" />
+                    <CheckIcon size="lg" aria-hidden="true" />
+                  ) : failed ? (
+                    <span className="text-destructive">
+                      <WarningIcon size="lg" aria-hidden="true" />
+                    </span>
                   ) : (
-                    <DatabaseIcon size="xl" aria-hidden="true" />
+                    <DatabaseIcon size="lg" aria-hidden="true" />
                   )}
                 </span>
                 <div className="min-w-0 flex-1" role="status">
-                  <h2 ref={heading} tabIndex={-1} className="text-base font-medium wrap-anywhere">
+                  <h2 ref={heading} tabIndex={-1} className="text-sm font-medium wrap-anywhere">
                     {stateTitle}
                   </h2>
-                  <p className={done ? 'mt-0.5 text-sm' : 'mt-0.5 text-sm text-muted-foreground'}>
+                  <p className={done ? 'text-xs' : 'text-xs text-muted-foreground'}>
                     {sending
-                      ? 'Sending your decision. Please wait.'
+                      ? 'Sending your decision…'
                       : uncertain
-                        ? 'Check the current status before retrying this operation.'
+                        ? 'Check status before retrying.'
                         : blockedBySkill
                           ? membership?.role === 'admin'
                             ? 'Enable the skill or give yourself access in Skills, then try again.'
-                            : 'This change uses a skill that is disabled or that you no longer have access to. Ask a workspace admin to enable it or give you access, then try again.'
-                          : view.status === 'pending'
-                            ? `${view.plans.length} ${view.plans.length === 1 ? 'change' : 'changes'} to review. Nothing has been applied yet.`
-                            : `${completed} of ${view.plans.length} table changes completed${view.status === 'approved' ? ' · Waiting for execution.' : '.'}`}
+                            : 'This change uses a skill that is disabled or inaccessible. Ask an admin to enable it.'
+                          : failed && nonResumableFailure
+                            ? 'Workspace data or permissions changed before this ran. Ask the assistant for a fresh proposal.'
+                            : view.status === 'pending'
+                              ? onlyPlan
+                                ? `${planSummary(onlyPlan)} · Nothing created yet`
+                                : `${view.plans.length} table changes to review · Nothing applied yet`
+                              : `${completed} of ${view.plans.length} table changes completed${view.status === 'approved' ? ' · Waiting to start' : ''}`}
                   </p>
                 </div>
                 {checkStatus}
               </header>
-              <div className="max-h-48 space-y-3 overflow-y-auto px-4 py-2">
+              <div className="max-h-44 space-y-2.5 overflow-y-auto px-4 py-2">
                 {!requester && (
                   <Alert>
                     <AlertDescription>
@@ -745,7 +782,7 @@ function ValidTableProposalCard({ workspaceId, chatId, id, userId, membershipId,
                     </AlertDescription>
                   </Alert>
                 )}
-                {view.freshness === 'stale' && (
+                {view.freshness === 'stale' && !failed && (
                   <Alert variant="destructive">
                     <AlertDescription>
                       Affected data or permissions changed. Ask the assistant in this chat for a new proposal. This
@@ -756,8 +793,7 @@ function ValidTableProposalCard({ workspaceId, chatId, id, userId, membershipId,
                 {view.status === 'superseded' && (
                   <Alert>
                     <AlertDescription>
-                      A newer version in this chat replaced these changes, so they can no longer be approved. Review the
-                      latest version instead.
+                      A newer version in this chat replaced these changes. Review the latest version instead.
                     </AlertDescription>
                   </Alert>
                 )}
@@ -776,19 +812,38 @@ function ValidTableProposalCard({ workspaceId, chatId, id, userId, membershipId,
                   </p>
                 )}
                 {feedback(view)}
-                <Disclosure title="Completed changes" hidden={!done}>
-                  {done && details}
-                </Disclosure>
-                {!done && details}
-                <Disclosure title="Approval details">
-                  <p className="text-sm text-muted-foreground">
-                    Review expires {new Date(view.manifest.expiresAt).toLocaleString()}.{' '}
-                    {applicationNote(view.manifest.plans)}
+                {done ? (
+                  <Collapsible>
+                    <CollapsibleTrigger render={<Button variant="ghost" size="sm" />}>
+                      <ChevronRightIcon size="sm" aria-hidden="true" />
+                      Completed changes
+                    </CollapsibleTrigger>
+                    <CollapsibleContent>
+                      <div className="pt-2">{details}</div>
+                    </CollapsibleContent>
+                  </Collapsible>
+                ) : view.status === 'pending' && onlyPlan && onlyPlan.input.kind === 'schema' && !onlyPlan.before ? (
+                  <p className="text-xs text-muted-foreground">
+                    Fields: {onlyPlan.after.fields.map(field => field.label).join(', ')}
                   </p>
-                </Disclosure>
+                ) : (
+                  details
+                )}
+                <Collapsible>
+                  <CollapsibleTrigger render={<Button variant="ghost" size="sm" />}>
+                    <ChevronRightIcon size="sm" aria-hidden="true" />
+                    Approval details
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <p className="pt-1.5 text-xs text-muted-foreground">
+                      Review expires {new Date(view.manifest.expiresAt).toLocaleString()}.{' '}
+                      {applicationNote(view.manifest.plans)}
+                    </p>
+                  </CollapsibleContent>
+                </Collapsible>
               </div>
               {requester && !effectsLoaded && ['pending', 'cancelled', 'failed', 'partial'].includes(view.status) && (
-                <p role="status" className="px-4 text-sm text-muted-foreground">
+                <p role="status" className="px-4 text-xs text-muted-foreground">
                   Row effects are not ready. Open Row effects to check or retry before approving or resuming.
                 </p>
               )}
@@ -797,7 +852,7 @@ function ValidTableProposalCard({ workspaceId, chatId, id, userId, membershipId,
                   Work continues if you leave this chat. Cancellation stops unfinished work at a safe checkpoint.
                 </p>
               )}
-              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 px-4 py-2.5">
                 {hasSchema && canvas && (
                   <Button
                     variant="ghost"
@@ -808,46 +863,56 @@ function ValidTableProposalCard({ workspaceId, chatId, id, userId, membershipId,
                     Open schema
                   </Button>
                 )}
-                <div className="ml-auto flex flex-wrap gap-2">
+                <div className="ml-auto flex flex-wrap items-center gap-2">
                   {requester && view.status === 'pending' && (
                     <>
                       <Button
                         variant="ghost"
+                        size="sm"
                         disabled={disabled || view.expired}
                         aria-busy={sending === 'reject'}
                         onClick={() => submit('reject')}
                       >
-                        {sending === 'reject' ? 'Rejecting...' : 'Reject proposal'}
+                        {sending === 'reject' ? 'Declining…' : 'Decline'}
                       </Button>
                       <Button
-                        size="lg"
+                        size="sm"
                         disabled={disabled || !current || blockedBySkill || !effectsLoaded}
                         aria-busy={sending === 'approve'}
                         onClick={() => submit('approve')}
                       >
                         {sending === 'approve'
-                          ? 'Approving...'
+                          ? 'Applying…'
                           : createsTables
-                            ? 'Approve & create'
+                            ? onlyPlan
+                              ? 'Create table'
+                              : 'Create tables'
                             : view.manifest.plans.every(plan => plan.input.kind === 'archive')
-                              ? 'Approve & archive'
+                              ? 'Archive table'
                               : view.manifest.plans.every(plan => plan.input.kind === 'restore')
-                                ? 'Approve & restore'
-                                : 'Approve exact changes'}
+                                ? 'Restore table'
+                                : 'Apply changes'}
                       </Button>
                     </>
                   )}
                   {requester &&
                     view.decision === 'approve' &&
                     !['completed', 'rejected', 'cancelled', 'expired'].includes(view.status) && (
-                      <Button variant="outline" disabled={disabled} onClick={() => submit('cancel')}>
-                        {sending === 'cancel' ? 'Cancelling…' : 'Cancel unfinished work'}
+                      <Button variant="ghost" size="sm" disabled={disabled} onClick={() => submit('cancel')}>
+                        {sending === 'cancel' ? 'Cancelling…' : 'Cancel'}
                       </Button>
                     )}
+                  {requester && failed && nonResumableFailure && canvas && (
+                    <Button size="sm" onClick={requestFreshProposal}>
+                      Ask for fresh proposal
+                    </Button>
+                  )}
                   {requester &&
                     view.decision === 'approve' &&
-                    ['cancelled', 'failed', 'partial'].includes(view.status) && (
+                    ['cancelled', 'failed', 'partial'].includes(view.status) &&
+                    !nonResumableFailure && (
                       <Button
+                        size="sm"
                         disabled={disabled || !current || blockedBySkill || !effectsLoaded}
                         aria-busy={sending === 'resume'}
                         onClick={() => submit('resume')}
@@ -857,6 +922,7 @@ function ValidTableProposalCard({ workspaceId, chatId, id, userId, membershipId,
                     )}
                   {done && onlyPlan && (
                     <Button
+                      size="sm"
                       nativeButton={false}
                       render={
                         <Link
@@ -870,6 +936,7 @@ function ValidTableProposalCard({ workspaceId, chatId, id, userId, membershipId,
                   )}
                   {done && !onlyPlan && (
                     <Button
+                      size="sm"
                       nativeButton={false}
                       render={<Link to="/$workspaceSlug/tables" params={{ workspaceSlug }} />}
                     >
@@ -890,21 +957,40 @@ function ValidTableProposalCard({ workspaceId, chatId, id, userId, membershipId,
     if (loaded?.content === 'available' && loaded.manifest.plans.some(plan => plan.input.kind === 'schema'))
       canvas?.show(schemaCanvasItem(workspaceId, chatId, id, title));
   };
+  const inlineBusy = loaded ? progressing(loaded) : true;
+  const inlineDone = loaded?.status === 'completed';
+  const inlineFailed = loaded?.status === 'failed';
   return (
     <>
-      <div className="my-3 flex items-center gap-3 py-2">
+      <div className="my-2 flex items-center gap-3 rounded-lg border border-border/70 bg-card/60 px-3 py-2">
         <span className="shrink-0 text-muted-foreground">
-          <DatabaseIcon size="lg" aria-hidden="true" />
+          {inlineBusy ? (
+            <Spinner aria-hidden="true" />
+          ) : inlineDone ? (
+            <span className="text-success">
+              <CheckCircleIcon size="md" aria-hidden="true" />
+            </span>
+          ) : inlineFailed ? (
+            <span className="text-destructive">
+              <WarningIcon size="md" aria-hidden="true" />
+            </span>
+          ) : (
+            <DatabaseIcon size="md" aria-hidden="true" />
+          )}
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium wrap-anywhere">{title}</p>
+          <p className="truncate text-sm font-medium">{title}</p>
           <p className="text-xs text-muted-foreground">
             {loaded ? statusLabels[loaded.status] : 'Loading table changes…'}
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={review}>
-          Review changes
-        </Button>
+        {dock.active && !dock.collapsed ? (
+          <Badge variant={loaded ? badgeVariant(loaded.status) : 'secondary'}>Reviewing below</Badge>
+        ) : (
+          <Button variant="outline" size="sm" onClick={review}>
+            {inlineDone ? 'View summary' : 'Review'}
+          </Button>
+        )}
       </div>
       {dock.active && dock.target && createPortal(expanded, dock.target)}
     </>

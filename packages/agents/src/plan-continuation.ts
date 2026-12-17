@@ -53,7 +53,11 @@ export const coordinatorContext: NonNullable<ConversationPlanning['context']> = 
         [plan.id, fence.turnId],
       )
     ).rows[0] ?? null;
-  return `Existing saved plan and main-agent claim. Continue the same plan when this request asks to act on it; a changed user request takes priority. Plan-only mode never permits execution. Claim ready work with plans.claim, use normal tools, and submit plans.report with fresh receipt evidence. Do not say the request is complete until final verification passes.\n${JSON.stringify({ plan: view, attempt })}`;
+  const autoApplyNote =
+    plan.lifecycle === 'active' && view.approval && view.approval.revision === view.contentRevision
+      ? ' This plan is approved and active: table, workflow, agent, and skill creations apply automatically without asking for per-step approval. Propose one table per tables.propose call so each applies immediately.'
+      : '';
+  return `Existing saved plan and main-agent claim. Continue the same plan when this request asks to act on it; a changed user request takes priority. Plan-only mode never permits execution. Claim ready work with plans.claim, use normal tools, and submit plans.report with fresh receipt evidence. Do not say the request is complete until final verification passes.${autoApplyNote}\n${JSON.stringify({ plan: view, attempt })}`;
 };
 
 export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = async (tx, fence) => {

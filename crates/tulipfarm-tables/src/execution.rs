@@ -1224,11 +1224,32 @@ async fn select_plan(
     Ok(None)
 }
 
+fn table_plan_approval_receipt_sql(schema: &str, common_version: i32) -> String {
+    if common_version < 149 {
+        return "false".to_owned();
+    }
+    format!(
+        "EXISTS (SELECT 1 FROM {} receipt \
+         WHERE receipt.call_id=p.id AND receipt.conversation_id=p.conversation_id AND receipt.turn_id=p.turn_id \
+           AND receipt.action='create-table' AND receipt.result->>'digest'=p.digest \
+           AND receipt.result->>'decision'='plan-approval' \
+           AND jsonb_array_length(p.manifest->'plans')=1 \
+           AND p.manifest#>>'{{plans,0,input,kind}}' IN ('schema','import') \
+           AND EXISTS (SELECT 1 FROM {} ap \
+             JOIN {} apa ON apa.plan_id=ap.id AND apa.revision=ap.content_revision \
+             WHERE ap.conversation_id=p.conversation_id AND ap.starter_user_id=p.user_id \
+               AND ap.starter_membership_id=p.membership_id AND ap.lifecycle='active'))",
+        qualified(schema, "tf_action_review_receipts"),
+        qualified(schema, "tf_agent_plans"),
+        qualified(schema, "tf_agent_plan_approvals"),
+    )
+}
+
 fn table_policy_receipt_sql(schema: &str, common_version: i32) -> String {
     if common_version < 113 {
         return "false".to_owned();
     }
-    format!(
+    let workspace_policy = format!(
         "EXISTS (SELECT 1 FROM {} receipt \
          JOIN {} policy ON policy.id=1 AND policy.revision=receipt.revision \
            AND (policy.mode='auto' OR (policy.mode='ask' AND NOT ('create-table'=ANY(policy.actions)))) \
@@ -1238,7 +1259,12 @@ fn table_policy_receipt_sql(schema: &str, common_version: i32) -> String {
            AND p.manifest#>>'{{plans,0,input,kind}}' IN ('schema','import'))",
         qualified(schema, "tf_action_review_receipts"),
         qualified(schema, "tf_action_review"),
-    )
+    );
+    if common_version < 149 {
+        return workspace_policy;
+    }
+    let plan_approval = table_plan_approval_receipt_sql(schema, common_version);
+    format!("({workspace_policy} OR {plan_approval})")
 }
 
 async fn admit(
@@ -1286,10 +1312,11 @@ async fn admit(
     }
 
     let policy_sql = table_policy_receipt_sql(schema, common_version);
+    let plan_sql = table_plan_approval_receipt_sql(schema, common_version);
     let admission = tx
         .query_opt(
             &format!(
-                "SELECT d.decision IS NULL AS policy FROM {} p \
+                "SELECT d.decision IS NULL AND NOT {plan_sql} AS policy FROM {} p \
                  LEFT JOIN {} d ON d.proposal_id=p.id AND d.digest=p.digest AND d.membership_id=p.membership_id \
                  WHERE p.id=$1 AND p.expires_at>clock_timestamp() \
                    AND (d.decision='approve' OR (d.decision IS NULL AND {policy_sql}))",

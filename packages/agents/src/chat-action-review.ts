@@ -221,6 +221,40 @@ async function activeAuthoringTurn(
   ).rows[0];
 }
 
+export const planApprovalAutoApplyVersion = 149;
+
+const planAutoApprovalActions = new Set<ReviewAction>([
+  'create-table',
+  'create-agent',
+  'create-skill',
+  'create-workflow',
+]);
+
+export function isPlanAutoApprovalAction(action: ReviewAction) {
+  return planAutoApprovalActions.has(action);
+}
+
+async function hasApprovedActivePlan(
+  tx: AgentTransaction & { commonVersion: number },
+  conversationId: string,
+  actor: HumanActor,
+) {
+  if (tx.commonVersion < planApprovalAutoApplyVersion) return false;
+  return !!(
+    await tx.client.query(
+      `SELECT 1 FROM ${relation(tx, 'tf_agent_plans')} p
+      JOIN ${relation(tx, 'tf_agent_plan_approvals')} a
+        ON a.plan_id = p.id AND a.revision = p.content_revision
+      WHERE p.conversation_id = $1
+        AND p.starter_user_id = $2
+        AND p.starter_membership_id = $3
+        AND p.lifecycle = 'active'
+      LIMIT 1`,
+      [conversationId, actor.userId, actor.membershipId],
+    )
+  ).rowCount;
+}
+
 export async function policyWrite(
   runtime: AgentStorage,
   privateBud: PrivateBudReview | undefined,
@@ -236,7 +270,9 @@ export async function policyWrite(
   return withHuman(runtime, workspaceId, actor, 'write', async tx => {
     if (tx.commonVersion < 113) return null;
     const policy = await readReviewPolicy(tx);
-    if (policy.mode === 'legacy') return null;
+    const approvedPlan =
+      isPlanAutoApprovalAction(action) && (await hasApprovedActivePlan(tx, origin.conversationId, actor));
+    if (!approvedPlan && policy.mode === 'legacy') return null;
     const name = (s: string) => relation(tx, s);
     const allowProjectChat = action !== 'create-table' || tx.commonVersion >= 145;
     const turn = await activeAuthoringTurn(tx, origin.conversationId, origin.turnId, actor, allowProjectChat);
@@ -246,7 +282,7 @@ export async function policyWrite(
     const old = (
       await tx.client.query(
         `SELECT call_id,input_digest,result FROM ${receipts} WHERE turn_id=$1 AND action=$2 AND (call_id=$3 OR NOT $4)`,
-        [origin.turnId, action, callId, row],
+        [origin.turnId, action, callId, row || approvedPlan],
       )
     ).rows[0];
     if (old) {
@@ -254,7 +290,7 @@ export async function policyWrite(
       if (old.call_id === callId) return { result: { error: 'idempotency-conflict' } };
       return { review: true };
     }
-    if (shouldAsk(policy, action)) return { review: true };
+    if (!approvedPlan && shouldAsk(policy, action)) return { review: true };
     if (!row && explicitPreviewOptOut.test(turn.text)) {
       logPolicyFallback(action, 'explicit-review-request');
       return { review: true };
@@ -272,6 +308,8 @@ export async function policyWrite(
       logPolicyFallback(action, 'write-declined');
       return null;
     }
+    const decision = approvedPlan ? 'plan-approval' : 'workspace-policy';
+    const returnedResult = approvedPlan ? { ...result, decision } : result;
     await tx.client.query(
       `INSERT INTO ${receipts} (call_id,turn_id,conversation_id,action,revision,result,input_digest) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
       [
@@ -280,11 +318,11 @@ export async function policyWrite(
         origin.conversationId,
         action,
         policy.revision,
-        row ? { status: 'applied', decision: 'workspace-policy' } : result,
+        row ? { status: 'applied', decision } : returnedResult,
         inputDigest,
       ],
     );
-    return { result };
+    return { result: returnedResult };
   });
 }
 

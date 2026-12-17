@@ -188,17 +188,17 @@ test(
       const conversation = page.getByRole('region', { name: 'Conversation', exact: true });
       const waiting = conversation.getByRole('button', { name: /Waiting for input/ });
       await load();
-      await card.getByRole('button', { name: 'Approve & create', exact: true }).waitFor();
+      await card.getByRole('button', { name: 'Create table', exact: true }).waitFor();
       await conversation
         .getByText('Reply text missing. The table change proposal from this reply is still valid.', { exact: true })
         .waitFor();
       assert.equal(await conversation.getByText('Reply failed', { exact: true }).count(), 0);
       await waiting.waitFor();
-      assert.equal(await dock.getByRole('button', { name: 'Approve & create', exact: true }).count(), 1);
+      assert.equal(await dock.getByRole('button', { name: 'Create table', exact: true }).count(), 1);
       assert.equal(
         await page
           .getByRole('region', { name: 'Conversation', exact: true })
-          .getByRole('button', { name: /Approve/ })
+          .getByRole('button', { name: /Approve|Create table/ })
           .count(),
         0,
       );
@@ -209,9 +209,9 @@ test(
         .getByText('Email', { exact: true })
         .waitFor();
       await capture('approval-ready');
-      await card.getByRole('button', { name: 'Approve & create', exact: true }).dblclick();
-      await card.getByRole('button', { name: 'Approving...', exact: true }).waitFor();
-      assert.ok(await card.getByRole('button', { name: 'Approving...', exact: true }).isDisabled());
+      await card.getByRole('button', { name: 'Create table', exact: true }).dblclick();
+      await card.getByRole('button', { name: 'Applying…', exact: true }).waitFor();
+      assert.ok(await card.getByRole('button', { name: 'Applying…', exact: true }).isDisabled());
       await capture('approval-sending');
       await card.getByRole('heading', { name: 'Approval recorded', exact: true }).waitFor();
       assert.equal(decisions.length, 1);
@@ -238,26 +238,30 @@ test(
       assert.deepEqual(sent, [], "approval sends no message in the person's name");
       await capture('approval-completed');
       await load();
-      await page.getByRole('button', { name: 'Review changes', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'View summary', exact: true }).waitFor();
       assert.equal(await card.count(), 0, 'a settled proposal stays inline instead of taking footer room');
-      await page.getByRole('button', { name: 'Review changes', exact: true }).click();
+      await page.getByRole('button', { name: 'View summary', exact: true }).click();
       await card.getByRole('heading', { name: 'Customers table created', exact: true }).waitFor();
-      await page.getByRole('button', { name: 'Hide', exact: true }).click();
+      await page.getByRole('button', { name: 'Hide proposal', exact: true }).click();
       await card.waitFor({ state: 'detached' });
 
       count = 2;
       await load();
-      await card.getByText('Contacts', { exact: true }).waitFor();
-      await page.getByRole('combobox', { name: 'Choose proposal' }).click();
-      await page.getByRole('option', { name: /Create Customers table/ }).click();
+      await card.getByRole('heading', { name: 'Create Contacts table', exact: true }).waitFor();
+      await page
+        .getByRole('tablist', { name: 'Table proposals' })
+        .getByRole('button', { name: /Create Customers table/ })
+        .click();
       await card.getByRole('heading', { name: 'Customers table created', exact: true }).waitFor();
-      await page.getByRole('combobox', { name: 'Choose proposal' }).click();
-      await page.getByRole('option', { name: /Create Contacts table/ }).click();
+      await page
+        .getByRole('tablist', { name: 'Table proposals' })
+        .getByRole('button', { name: /Create Contacts table/ })
+        .click();
 
       for (const width of [320, 375, 414, 768, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         await load();
-        await card.getByRole('button', { name: 'Approve & create', exact: true }).waitFor();
+        await card.getByRole('button', { name: 'Create table', exact: true }).waitFor();
         const before = await dock.boundingBox();
         assert.ok(before, `dock is visible at ${width}`);
         await page.getByRole('region', { name: 'Conversation', exact: true }).evaluate(element => {
@@ -268,7 +272,7 @@ test(
           element.scrollTop = element.scrollHeight;
         });
         assert.equal((await dock.boundingBox()).y, before.y, `dock does not scroll at ${width}`);
-        const button = await card.getByRole('button', { name: 'Approve & create', exact: true }).boundingBox();
+        const button = await card.getByRole('button', { name: 'Create table', exact: true }).boundingBox();
         assert.ok(button && button.y >= 0 && button.y + button.height < 900, `approval is reachable at ${width}`);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await page.getByRole('region', { name: 'Conversation', exact: true }).evaluate(element => {
@@ -281,7 +285,7 @@ test(
       await check();
       await card.getByText(/Only the person who requested/).waitFor();
       assert.equal(
-        await card.getByRole('button', { name: 'Approve & create', exact: true }).count(),
+        await card.getByRole('button', { name: 'Create table', exact: true }).count(),
         0,
         'a new membership does not inherit earlier approval authority',
       );
