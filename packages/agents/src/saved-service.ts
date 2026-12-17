@@ -31,7 +31,7 @@ import { visiblePage } from './visible-page.ts';
 import { definitionRecommendationAudience, recordDefinitionRecommendationChanges } from './recommendations.ts';
 import { listSkills } from './skills.ts';
 import { createWorkflows } from '@tulipfarm/workflows';
-import { effectiveAgentScope, tableAccessTeams } from './data-scope.ts';
+import { effectiveAgentScope, tableAccessTeams, tableAuthoringCapabilities } from './data-scope.ts';
 
 const linkedWorkflows = (transaction: AgentTransaction & { commonVersion: number }, workspaceId: string) =>
   createWorkflows({
@@ -207,7 +207,12 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
         () => transaction.client.query(`SELECT revision FROM ${relation(transaction, 'tf_soul_head')} WHERE id = 1`),
       ]);
       const currentSoulRevision = z.string().parse(head.rows[0]?.revision);
-      return { currentSoulRevision, teams, builtinSkills: listSkills().skills };
+      return {
+        currentSoulRevision,
+        teams,
+        tableCapabilities: await tableAuthoringCapabilities(transaction, actor, teams),
+        builtinSkills: listSkills().skills,
+      };
     });
   }
 

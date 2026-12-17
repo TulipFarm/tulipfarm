@@ -670,11 +670,13 @@ mod tests {
                     removed_at timestamptz
                 );
                 CREATE TABLE "{schema}".tf_teams (
-                    id uuid PRIMARY KEY
+                    id uuid PRIMARY KEY,
+                    name text NOT NULL DEFAULT 'team'
                 );
                 CREATE TABLE "{schema}".tf_member_teams (
                     membership_id uuid NOT NULL,
-                    team_id uuid NOT NULL
+                    team_id uuid NOT NULL,
+                    role text NOT NULL DEFAULT 'member'
                 );
                 CREATE TABLE "{schema}".tf_grants (
                     team_id uuid NOT NULL,
