@@ -49,6 +49,11 @@ An unresolved check blocks its tasks. Mark a check `optional` only when those
 tasks can still be done without it, such as an agent that can start with an
 empty channel list; it then shows as a warning instead. A check saved as
 required cannot later become optional.
+If a required permission or capability check is already blocked for the entire
+request (for example, `schema.context` returns `creation.allowed: false` because
+no eligible owning team has table creation enabled), do not create an executable
+plan full of blocked tasks — explain the missing permission and what an admin
+needs to grant plainly in chat, and stop.
 Use the runtime's `toolReceipt.callId` for evidence references, or the recorded
 receipt ID when resuming; never invent a receipt ID.
 Do not cite the plan itself, another model's confidence, a pending operation, or
@@ -143,6 +148,12 @@ Read the latest plan version before changing it. Use `plans.claim` with the plan
 ID, ready task key, and current version. Keep its attempt ID. Use normal chat
 tools as the same requester, then call `plans.report` for that attempt.
 Report each acceptance criterion by its zero-based index, outcome, and evidence.
+When a tool creates a pending approval card or returns awaiting review (such as
+`tables.propose` with `status: "pending"`, `files.share`, or agent activation),
+call `plans.report` with `outcome: "waiting-approval"` (never `"failed"`),
+summarize what is waiting for approval, and ask the person to approve the card
+in chat. After they approve it, re-claim the task with `plans.claim`, verify the
+applied result, and report `outcome: "passed"`.
 Use fresh receipt IDs from this claim's work in the same turn, not old receipts
 from prerequisite research. A paused task resumes by checking existing actions
 before making a new write.

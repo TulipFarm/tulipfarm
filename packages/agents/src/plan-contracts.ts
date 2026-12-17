@@ -98,6 +98,7 @@ export const planSpecificationSchema = z
   .refine(value => withinJsonBytes(value, 262144), 'Planning evidence must fit within 256 KiB of formatted JSON.');
 export type PlanSpecification = z.infer<typeof planSpecificationSchema>;
 const reportOutcome = z.enum(['passed', 'blocked', 'failed', 'unknown']);
+const coordinatorReportOutcome = z.enum(['passed', 'waiting-approval', 'blocked', 'failed', 'unknown']);
 export const planWorkerReportSchema = z.strictObject({
   outcome: reportOutcome,
   summary: brief.min(1),
@@ -141,7 +142,7 @@ export function parsePlanWorkerReport(text: string, criterionCount: number): Pla
 }
 export const planReportSchema = z
   .strictObject({
-    outcome: reportOutcome,
+    outcome: coordinatorReportOutcome,
     summary: brief.min(1),
     checks: z
       .array(
@@ -151,13 +152,13 @@ export const planReportSchema = z
             .int()
             .min(0)
             .max(planLimits.criteria - 1),
-          outcome: reportOutcome,
+          outcome: coordinatorReportOutcome,
           evidence,
         }),
       )
       .max(planLimits.criteria),
     requirements: z
-      .array(z.strictObject({ key: planKeySchema, outcome: reportOutcome, evidence }))
+      .array(z.strictObject({ key: planKeySchema, outcome: coordinatorReportOutcome, evidence }))
       .max(planLimits.tasks)
       .default([]),
   })
@@ -669,8 +670,9 @@ function count(states: readonly PlanTaskState[]): PlanCounts {
 }
 function outcomeOf(counts: PlanCounts): PlanOutcome {
   if (counts.total === 0) return 'empty';
-  if (counts.running + counts.ready + counts.pending > 0) return 'active';
+  if (counts.running + counts.ready > 0) return 'active';
   if (counts.verifying + counts['waiting-input'] + counts['waiting-approval'] > 0) return 'waiting';
+  if (counts.pending > 0) return 'active';
   return counts.failed + counts.blocked > 0 ? 'failed' : 'completed';
 }
 export function summarizePlan(nodes: readonly PlanNode[], specification?: PlanSpecification) {

@@ -14,6 +14,7 @@ import {
   recordCoordinatorModelTime,
   reserveCoordinatorModel,
 } from '../src/plan-runtime.ts';
+import { continueCoordinator } from '../src/plan-continuation.ts';
 import { registerExtension } from '@tulipfarm/extensions';
 import { hostedCreditPricingExtension } from '../../workspace-storage/test/hosted-credit-pricing.ts';
 
@@ -213,12 +214,47 @@ test(
       }),
       /planning-evidence/,
     );
+    const pendingProposal = await receipt('tables.propose', { status: 'pending' });
+    await coordinator.reportCoordinator(w.id, w.userId, await origin('plans.report'), {
+      planId: created.id,
+      attemptId: claimed.attemptId,
+      report: {
+        outcome: 'waiting-approval',
+        summary: 'Schema proposal is waiting for approval.',
+        checks: [{ criterion: 0, outcome: 'waiting-approval', evidence: [pendingProposal] }],
+      },
+    });
+    let view = await plans.read(w.id, w.userId, created.id);
+    assert.equal(view.tasks.find(task => task.key === 'setup').state, 'waiting-approval');
+    assert.equal(view.outcome, 'waiting');
+    assert.equal(
+      (
+        await db.platform.query(`SELECT status FROM ${table('tf_agent_plan_attempts')} WHERE id=$1`, [
+          claimed.attemptId,
+        ])
+      ).rows[0].status,
+      'yielded',
+    );
+    const continuation = await runtime.transaction(w.id, coordinator.compatibility, tx =>
+      continueCoordinator(tx, fence),
+    );
+    assert.deepEqual(continuation, { kind: 'complete' });
+    await coordinator.step(w.id, created.id);
+    view = await plans.read(w.id, w.userId, created.id);
+    assert.equal(view.lifecycle, 'active');
+    assert.equal(view.tasks.find(task => task.key === 'setup').state, 'waiting-approval');
+    assert.equal(view.outcome, 'waiting');
+    const resumedClaim = await coordinator.claimCoordinator(w.id, w.userId, await origin('plans.claim'), {
+      planId: created.id,
+      task: 'setup',
+      expectedVersion: view.version,
+    });
     const checked = await receipt('agents.read', { active: true });
     const reportOrigin = await origin('plans.report');
-    const submitted = { planId: created.id, attemptId: claimed.attemptId, report: report(checked) };
+    const submitted = { planId: created.id, attemptId: resumedClaim.attemptId, report: report(checked) };
     const accepted = await coordinator.reportCoordinator(w.id, w.userId, reportOrigin, submitted);
     assert.deepEqual(await coordinator.reportCoordinator(w.id, w.userId, reportOrigin, submitted), accepted);
-    let view = await plans.read(w.id, w.userId, created.id);
+    view = await plans.read(w.id, w.userId, created.id);
     assert.equal(view.tasks.find(task => task.key === 'setup').state, 'completed');
     assert.equal(view.lifecycle, 'active', 'a deliverable is not final verification');
     const verify = await coordinator.claimCoordinator(w.id, w.userId, await origin('plans.claim'), {

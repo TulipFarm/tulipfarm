@@ -257,6 +257,24 @@ test('a successful report needs every criterion and supporting receipts', () => 
 test('a limitation report is not success and final verification cannot skip unfinished work', () => {
   const plan = input();
   const { nodes } = buildInitialPlan(plan);
+  const waitingApproval = planReportSchema.parse({
+    outcome: 'waiting-approval',
+    summary: 'Schema proposal is waiting for approval in chat.',
+    checks: [],
+  });
+  assert.doesNotThrow(() => validatePlanReport(nodes[0], plan.planning, waitingApproval, nodes));
+  assert.throws(
+    () =>
+      parsePlanWorkerReport(
+        JSON.stringify({
+          outcome: 'waiting-approval',
+          summary: 'Workers cannot use coordinator waiting-approval.',
+          checks: [],
+        }),
+        1,
+      ),
+    /model-invalid-decision/,
+  );
   const blocked = planReportSchema.parse({
     outcome: 'blocked',
     summary: 'I could not inspect any accessible table.',

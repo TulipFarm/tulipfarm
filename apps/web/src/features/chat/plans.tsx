@@ -67,6 +67,7 @@ import { workspaceRoute } from '@/router';
 import { useApprovalDockNeedsAttention } from './approval-dock';
 import { useCanvas, useResultAttention, type CanvasItem } from './canvas-state';
 import { conversationKeys } from './queries';
+import { blockedPrerequisiteChecks } from './plan-prerequisites';
 import { PlanDocument } from './plan-document';
 import type { ConversationMessage } from './conversation-api';
 import { toolPresentation } from '@tulipfarm/conversations/tool-activity';
@@ -639,6 +640,8 @@ export function planProgress(counts: PlanView['counts']) {
 
 function PlanNotice({ view }: { view: PlanView }) {
   const waiting = view.tasks.filter(task => task.waitingTaskId).length;
+  const waitingApprovals = view.tasks.filter(task => task.state === 'waiting-approval' && !task.waitingTaskId).length;
+  const blockedPrereqs = blockedPrerequisiteChecks(view);
   const notice =
     view.lifecycle === 'paused'
       ? view.pause === 'awaiting-approval'
@@ -657,10 +660,15 @@ function PlanNotice({ view }: { view: PlanView }) {
                 body: 'The person who started this plan can no longer use this chat, so no new work starts.',
               }
             : view.pause === 'progress'
-              ? {
-                  title: 'Needs attention',
-                  body: 'Work stopped before all requirements were verified. Check the task details and existing action results before resuming.',
-                }
+              ? blockedPrereqs.length > 0
+                ? {
+                    title: 'Blocked by a missing prerequisite',
+                    body: blockedPrereqs.map(check => check.reason ?? check.title).join(' '),
+                  }
+                : {
+                    title: 'Needs attention',
+                    body: 'Work stopped before all requirements were verified. Check the task details and existing action results before resuming.',
+                  }
               : view.pause === 'sources-unavailable'
                 ? {
                     title: 'Needs attention',
@@ -684,7 +692,12 @@ function PlanNotice({ view }: { view: PlanView }) {
                   title: waiting === 1 ? 'A task needs your input' : `${waiting} tasks need your input`,
                   body: 'Open the task from the list to answer or review it. Other tasks keep running.',
                 }
-              : null;
+              : waitingApprovals > 0 && view.lifecycle === 'active'
+                ? {
+                    title: 'Waiting for your approval',
+                    body: 'Review and approve the pending card in chat to continue this plan.',
+                  }
+                : null;
   if (!notice) return null;
   return (
     <Alert variant={view.lifecycle === 'failed' ? 'destructive' : 'default'}>
@@ -1113,7 +1126,17 @@ function PlanControls({
   chatId: string;
   view: Pick<PlanView, 'id' | 'lifecycle' | 'version'> &
     Partial<
-      Pick<PlanView, 'pause' | 'budget' | 'contentRevision' | 'approval' | 'awaitingApproval' | 'changesSinceApproval'>
+      Pick<
+        PlanView,
+        | 'pause'
+        | 'budget'
+        | 'contentRevision'
+        | 'approval'
+        | 'awaitingApproval'
+        | 'changesSinceApproval'
+        | 'planning'
+        | 'tasks'
+      >
     >;
   demotePrimary?: boolean;
 }) {
@@ -1160,6 +1183,7 @@ function PlanControls({
     }
   };
   const paused = view.lifecycle === 'paused';
+  const blockedByPrerequisite = blockedPrerequisiteChecks(view).length > 0;
   return (
     <div className="flex flex-col gap-2 border-t pt-3">
       {paused && budget && (
@@ -1207,16 +1231,18 @@ function PlanControls({
                 : 'Resume plan'}
           </Button>
         ) : paused ? (
-          <Button
-            size="sm"
-            variant={demotePrimary ? 'outline' : 'default'}
-            disabled={!!busy || atMaximum || view.pause === 'starter-access'}
-            aria-busy={busy === 'resume'}
-            onClick={() => void run(budget ? { action: 'resume', budget } : { action: 'resume' })}
-          >
-            <PlayIcon size="sm" aria-hidden="true" />
-            {busy === 'resume' ? 'Resuming…' : budget ? 'Add budget and resume' : 'Resume plan'}
-          </Button>
+          blockedByPrerequisite ? null : (
+            <Button
+              size="sm"
+              variant={demotePrimary ? 'outline' : 'default'}
+              disabled={!!busy || atMaximum || view.pause === 'starter-access'}
+              aria-busy={busy === 'resume'}
+              onClick={() => void run(budget ? { action: 'resume', budget } : { action: 'resume' })}
+            >
+              <PlayIcon size="sm" aria-hidden="true" />
+              {busy === 'resume' ? 'Resuming…' : budget ? 'Add budget and resume' : 'Resume plan'}
+            </Button>
+          )
         ) : (
           <Button
             size="sm"
