@@ -110,6 +110,9 @@ pub fn read_only_tool(name: &str) -> bool {
     matches!(
         name,
         "skills.read"
+            | "schema.inspect"
+            | "schema.status"
+            | "schema.context"
             | "tables.list"
             | "tables.definitions"
             | "tables.import.attachments"
