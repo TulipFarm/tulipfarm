@@ -248,6 +248,83 @@ export const rowReviewUnavailable = {
     'No row has been changed. This chat used content that cannot be shown for review, such as MCP tools or agent task results, so row changes are unavailable here. Ask the member to make the change in the table.',
 };
 
+export type UnpublishedTableExecution = {
+  proposalId: string;
+  phase: string;
+  errorCode: string | null;
+  displayName: string;
+};
+
+export function formatUnpublishedTableSignal(tableId: string, execution: UnpublishedTableExecution) {
+  if (execution.phase === 'blocked') {
+    const instruction =
+      execution.errorCode === 'table-activation-unavailable'
+        ? `Table "${execution.displayName}" failed to activate because of a temporary conflict (error: table-activation-unavailable) and is not live yet. Do not treat it as missing or wire dependent workflows or rows to it; tell the person they can select Resume unfinished work on the proposal or approve a retry.`
+        : execution.errorCode === 'table-creation-definition-changed'
+          ? `Table "${execution.displayName}" failed to activate because its stored schema definition did not match the approved proposal (error: table-creation-definition-changed). The table is not live yet. Do not wire dependent workflows or rows to it; explain the failure clearly and offer to create a fresh proposal.`
+          : execution.errorCode === 'proposal-stale' || execution.errorCode === 'proposal-conflict'
+            ? `Table "${execution.displayName}" failed to apply (error: ${execution.errorCode}) and is not live yet. Do not wire dependent workflows or rows to it; inspect current tables and propose a fresh table creation if needed, or explain the failure clearly to the person.`
+            : `Table "${execution.displayName}" failed to apply${execution.errorCode ? ` (error: ${execution.errorCode})` : ''} and is not live yet. Do not treat it as missing or wire dependent workflows or rows to it; explain the failure clearly and offer to retry or propose a fresh table.`;
+    return {
+      error: 'table-creation-failed' as const,
+      tableId,
+      tableName: execution.displayName,
+      proposalId: execution.proposalId,
+      phase: 'blocked' as const,
+      executionErrorCode: execution.errorCode,
+      instruction,
+    };
+  }
+  return {
+    error: 'table-still-applying' as const,
+    tableId,
+    tableName: execution.displayName,
+    proposalId: execution.proposalId,
+    phase: execution.phase,
+    instruction: `Table "${execution.displayName}" is still being created and applied (phase: ${execution.phase}). Wait briefly and check schema.status again before wiring dependent workflows or writing rows.`,
+  };
+}
+
+export async function unpublishedTableSignal(
+  runtime: AgentStorage,
+  workspaceId: string,
+  actor: HumanActor,
+  tableId: string,
+) {
+  if (!z.uuid().safeParse(tableId).success) return null;
+  const execution = await withHuman(runtime, workspaceId, actor, 'read', async tx => {
+    const row = (
+      await tx.client.query<{
+        proposal_id: string;
+        phase: string;
+        error_code: string | null;
+        display_name: string;
+      }>(
+        `SELECT e.proposal_id, e.phase, e.error_code, c.display_name
+         FROM ${relation(tx, 'tf_table_catalog')} c
+         JOIN ${relation(tx, 'tf_table_executions')} e ON e.table_id = c.id
+         JOIN ${relation(tx, 'tf_table_proposals')} p ON p.id = e.proposal_id
+         WHERE c.id = $1
+           AND c.applied_revision IS NULL
+           AND p.redacted_at IS NULL
+           AND p.membership_id = $2
+           AND p.user_id = $3
+         ORDER BY e.created_at DESC
+         LIMIT 1`,
+        [tableId, actor.membershipId, actor.userId],
+      )
+    ).rows[0];
+    if (!row) return null;
+    return {
+      proposalId: row.proposal_id,
+      phase: row.phase,
+      errorCode: row.error_code,
+      displayName: row.display_name,
+    };
+  }).catch(() => null);
+  return execution ? formatUnpublishedTableSignal(tableId, execution) : null;
+}
+
 export const rowWriteTools = new Set([
   'rows.create',
   'rows.create.batch',

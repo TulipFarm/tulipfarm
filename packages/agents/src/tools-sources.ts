@@ -35,6 +35,7 @@ import {
   tableIdTools,
   taskRowCalls,
   tasksRefusedTools,
+  unpublishedTableSignal,
 } from './tools-observations.ts';
 import type { ChatToolInvokeContext, createChatToolSubsystems } from './tools-subsystems.ts';
 import type { ChatToolsOptions, SubagentDelegation } from './tools.ts';
@@ -328,6 +329,10 @@ export function createInvokeWithSources(deps: {
       if (error instanceof PersonalMemoryDenied && /^(workflows|skills)\./.test(call.tool))
         return { result: privateMemoryDefinition, sources: [] };
       if (error instanceof TableError && error.code === 'table-not-found' && 'tableId' in call) {
+        if (typeof call.tableId === 'string') {
+          const unpublished = await unpublishedTableSignal(runtime, context.workspaceId, context.actor, call.tableId);
+          if (unpublished) return { result: unpublished, sources: [] };
+        }
         const listed = await tableService
           .definitions(context.workspaceId, context.actor, { limit: 50 })
           .catch(() => ({ tables: [] }));

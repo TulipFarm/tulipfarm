@@ -13,6 +13,8 @@ import {
 export const proposalMessages: Readonly<Record<string, string>> = {
   'table-activation-unavailable':
     "This table change couldn't be applied, and your table hasn't changed. Select Resume unfinished work to try again.",
+  'table-creation-definition-changed':
+    'This table could not be activated because its saved schema did not match the approved proposal. Ask the assistant for a new proposal.',
   'skill-unavailable':
     'This change uses a skill that is disabled or that you no longer have access to. Ask a workspace admin to enable it or give you access, then try again.',
   'proposal-stale':

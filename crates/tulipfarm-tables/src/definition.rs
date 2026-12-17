@@ -58,6 +58,8 @@ pub enum TableField {
         required: bool,
         #[serde(rename = "maxLength")]
         max_length: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        markdown: Option<bool>,
     },
     Numeric {
         id: Uuid,
@@ -80,6 +82,8 @@ pub enum TableField {
         id: Uuid,
         label: String,
         required: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timezone: Option<String>,
     },
     SingleSelect {
         id: Uuid,
@@ -431,4 +435,167 @@ pub fn validate_record(
         }
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn table_definition_round_trips_all_field_kinds_losslessly() {
+        let raw = json!({
+            "formatVersion": 2,
+            "id": "11111111-1111-4111-8111-111111111111",
+            "owningTeamId": "22222222-2222-4222-8222-222222222222",
+            "label": "All Field Kinds",
+            "fields": [
+                {
+                    "id": "00000000-0000-4000-8000-000000000001",
+                    "kind": "text",
+                    "label": "Plain Text",
+                    "required": true,
+                    "maxLength": 200
+                },
+                {
+                    "id": "00000000-0000-4000-8000-000000000002",
+                    "kind": "text",
+                    "label": "Markdown Text",
+                    "required": false,
+                    "maxLength": 5000,
+                    "markdown": true
+                },
+                {
+                    "id": "00000000-0000-4000-8000-000000000003",
+                    "kind": "text",
+                    "label": "Explicit Non-Markdown",
+                    "required": false,
+                    "maxLength": 100,
+                    "markdown": false
+                },
+                {
+                    "id": "00000000-0000-4000-8000-000000000004",
+                    "kind": "numeric",
+                    "label": "Amount",
+                    "required": false,
+                    "precision": 12,
+                    "scale": 2
+                },
+                {
+                    "id": "00000000-0000-4000-8000-000000000005",
+                    "kind": "boolean",
+                    "label": "Active",
+                    "required": true
+                },
+                {
+                    "id": "00000000-0000-4000-8000-000000000006",
+                    "kind": "date",
+                    "label": "Start Date",
+                    "required": false
+                },
+                {
+                    "id": "00000000-0000-4000-8000-000000000007",
+                    "kind": "timestamp",
+                    "label": "Created At",
+                    "required": true,
+                    "timezone": "UTC"
+                },
+                {
+                    "id": "00000000-0000-4000-8000-000000000008",
+                    "kind": "single-select",
+                    "label": "Status",
+                    "required": true,
+                    "options": [
+                        { "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", "label": "Open", "retired": false },
+                        { "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2", "label": "Archived", "retired": true }
+                    ]
+                },
+                {
+                    "id": "00000000-0000-4000-8000-000000000009",
+                    "kind": "multi-select",
+                    "label": "Tags",
+                    "required": false,
+                    "options": [
+                        { "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1", "label": "Urgent", "retired": false }
+                    ]
+                },
+                {
+                    "id": "00000000-0000-4000-8000-000000000010",
+                    "kind": "relationship",
+                    "label": "Owner Org",
+                    "required": false,
+                    "targetTableId": "33333333-3333-4333-8333-333333333333",
+                    "cardinality": "one",
+                    "inverseCardinality": "many",
+                    "reverse": {
+                        "fieldId": "44444444-4444-4444-8444-444444444444",
+                        "label": "Records"
+                    },
+                    "onDelete": "restrict"
+                },
+                {
+                    "id": "00000000-0000-4000-8000-000000000011",
+                    "kind": "relationship",
+                    "label": "Related Items",
+                    "required": false,
+                    "targetTableId": "55555555-5555-4555-8555-555555555555",
+                    "cardinality": "many",
+                    "inverseCardinality": "many",
+                    "reverse": null,
+                    "onDelete": "clear"
+                },
+                {
+                    "id": "00000000-0000-4000-8000-000000000012",
+                    "kind": "file",
+                    "label": "Attachments",
+                    "required": false,
+                    "cardinality": "many",
+                    "access": "private"
+                },
+                {
+                    "id": "00000000-0000-4000-8000-000000000013",
+                    "kind": "actor",
+                    "label": "Assignee",
+                    "required": false,
+                    "assignee": true
+                }
+            ],
+            "uniqueKeys": [
+                {
+                    "id": "66666666-6666-4666-8666-666666666666",
+                    "fieldIds": ["00000000-0000-4000-8000-000000000001"],
+                    "nulls": "distinct"
+                }
+            ]
+        });
+
+        let parsed: TableDefinition =
+            serde_json::from_value(raw.clone()).expect("deserialize TableDefinition");
+        let reserialized = serde_json::to_value(&parsed).expect("serialize TableDefinition");
+        assert_eq!(reserialized, raw);
+    }
+
+    #[test]
+    fn legacy_timestamp_without_timezone_still_deserializes() {
+        let raw = json!({
+            "formatVersion": 2,
+            "id": "11111111-1111-4111-8111-111111111111",
+            "owningTeamId": "22222222-2222-4222-8222-222222222222",
+            "label": "Legacy",
+            "fields": [
+                {
+                    "id": "00000000-0000-4000-8000-000000000007",
+                    "kind": "timestamp",
+                    "label": "Created At",
+                    "required": false
+                }
+            ],
+            "uniqueKeys": []
+        });
+
+        let parsed: TableDefinition =
+            serde_json::from_value(raw.clone()).expect("deserialize legacy TableDefinition");
+        let reserialized = serde_json::to_value(&parsed).expect("serialize legacy TableDefinition");
+        assert_eq!(reserialized, raw);
+    }
 }

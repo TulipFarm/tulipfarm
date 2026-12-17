@@ -13,7 +13,6 @@ import {
 } from '@tulipfarm/access';
 import { errorAttributes, errorSite, log, trackEvent } from '@tulipfarm/observability';
 import { withMaintenanceTransaction } from '@tulipfarm/workspace-storage/provisioning';
-import { afterCommit } from '@tulipfarm/workspace-storage/runtime';
 import { canonicalJson } from './canonical.ts';
 import {
   proposalManifestSchema,
@@ -341,12 +340,44 @@ export function createTablePublication(
         job.table_id,
         prepared.commit,
       ]);
-      if (!plan.before)
-        afterCommit(tx.client, () =>
-          trackEvent('table_created', { userId: manifest.requester.userId, workspaceId }, { table_id: job.table_id }),
-        );
       return 'ready' as const;
     });
+  };
+}
+
+export function createTableProposalCompletionTelemetry(options: { runtime: TableRuntime; track?: typeof trackEvent }) {
+  const emit = options.track ?? trackEvent;
+  const transaction = <T>(workspaceId: string, action: (tx: TableTransaction) => Promise<T>) =>
+    options.runtime.transaction(workspaceId, executionCompatibility, action);
+  return async (workspaceId: string, proposalId: string) => {
+    const created = await transaction(workspaceId, async tx => {
+      const proposal = await tx.client.query<{ manifest: unknown }>(
+        `SELECT manifest FROM ${table(tx, 'tf_table_proposals')} WHERE id=$1 AND redacted_at IS NULL`,
+        [proposalId],
+      );
+      if (!proposal.rowCount) return null;
+      const manifest = proposalManifestSchema.parse(proposal.rows[0]!.manifest);
+      const newTableIds = manifest.plans.filter(plan => !plan.before).map(plan => plan.input.tableId);
+      if (!newTableIds.length) return null;
+      const applied = await tx.client.query<{ table_id: string }>(
+        `SELECT e.table_id
+         FROM ${table(tx, 'tf_table_executions')} e
+         JOIN ${table(tx, 'tf_table_catalog')} c ON c.id=e.table_id
+         WHERE e.proposal_id=$1
+           AND e.phase='completed'
+           AND e.table_id=ANY($2::uuid[])
+           AND c.applied_revision IS NOT NULL`,
+        [proposalId, newTableIds],
+      );
+      return {
+        userId: manifest.requester.userId,
+        tableIds: applied.rows.map(row => row.table_id),
+      };
+    });
+    if (!created) return;
+    for (const tableId of created.tableIds) {
+      emit('table_created', { userId: created.userId, workspaceId }, { table_id: tableId });
+    }
   };
 }
 
@@ -1052,7 +1083,9 @@ export function createTableExecution(
               ? 'table-activation-unavailable'
               : creationGuardReason === 'receipt-unattributed'
                 ? 'proposal-conflict'
-                : 'proposal-stale',
+                : creationGuardReason === 'definition-changed'
+                  ? 'table-creation-definition-changed'
+                  : 'proposal-stale',
           )
         : cause instanceof Error &&
             'code' in cause &&

@@ -224,6 +224,9 @@ fn attempt<'a>(
             let mapped = match reason {
                 "xmin-mismatch" => TableError::Proposal("table-activation-unavailable".to_owned()),
                 "receipt-unattributed" => TableError::Proposal("proposal-conflict".to_owned()),
+                "definition-changed" => {
+                    TableError::Proposal("table-creation-definition-changed".to_owned())
+                }
                 _ => TableError::Proposal("proposal-stale".to_owned()),
             };
             return handle_failure(

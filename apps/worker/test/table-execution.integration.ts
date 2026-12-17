@@ -13,7 +13,11 @@ import { commonCompatibility, createWorkspaceRuntime } from '@tulipfarm/workspac
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { requireTableSources, requireTableFiles, requireTableImportReference } from '@tulipfarm/agents/table-sources';
 import { tableProposalOptions } from '@tulipfarm/agents/table-proposals';
-import { createTableExecution, createTablePublication } from '@tulipfarm/tables/execution';
+import {
+  createTableExecution,
+  createTableProposalCompletionTelemetry,
+  createTablePublication,
+} from '@tulipfarm/tables/execution';
 import { initializeSoul } from '@tulipfarm/workspaces/soul';
 import { prepareSoulRevision, readVerifiedProjection } from '@tulipfarm/workspaces/soul-revisions';
 import { createAuth } from '../../api/dist/auth.js';
@@ -190,11 +194,12 @@ test(
       storageQueue = `${queue}-storage`;
     process.env.TEMPORAL_TASK_QUEUE = queue;
     process.env.TEMPORAL_STORAGE_TASK_QUEUE = storageQueue;
+    const recordTableProposalCompleted = createTableProposalCompletionTelemetry({ runtime });
     const ordinary = await Worker.create({
       connection,
       taskQueue: queue,
       workflowsPath: fileURLToPath(new URL('../dist/table-execution-workflows.js', import.meta.url)),
-      activities: { publishTableProposal },
+      activities: { publishTableProposal, recordTableProposalCompleted },
     });
     const activityGates = new Map();
     const storageOptions = {

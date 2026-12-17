@@ -40,6 +40,8 @@ const proposalFailures = {
     'The table changed while the proposal was prepared. Call schema.inspect again and propose against its current revision.',
   'proposal-storage-unavailable':
     'The proposal could not be saved. Call tables.propose once more in this reply; if it fails again, tell the person to try later.',
+  'table-creation-definition-changed':
+    'The table failed to activate because its stored schema definition did not match the approved proposal. Tell the person what failed and offer to create a fresh proposal.',
 } as const;
 const importNotPrepared =
   'No proposal was created. This is not a permission denial: the import plan does not name a source prepared in this reply. Call tables.import.attachments, then tables.import.file for the chosen attachment in this same reply, and copy the attachmentId and contentDigest it returns into the plan unchanged. For an integration import, use the resultId of a completed read in this chat. Never invent or reuse references from earlier replies.';

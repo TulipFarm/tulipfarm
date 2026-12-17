@@ -293,6 +293,7 @@ export class TableProposalError extends Error {
     | 'import-reference-unknown'
     | 'proposal-storage-unavailable'
     | 'table-activation-unavailable'
+    | 'table-creation-definition-changed'
     | 'proposal-too-large'
     | 'unsupported-definition'
     | 'table-linked'
