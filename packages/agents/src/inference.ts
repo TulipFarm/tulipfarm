@@ -1120,8 +1120,7 @@ export async function inferWithTools(
   let authoringRepairAttempted = false;
   let authoringDraftInvalid = false;
   let authoringDraftBlocker: string | undefined;
-  let authoringRepairPending: 'context' | 'read' | 'draft' | undefined;
-  let authoringRepairReadRequired = false;
+  const authoringRepairTools: string[] = [];
   const authoringRecoveryLog = (outcome: string) =>
     log('info', 'inference', 'call_completed', {
       operation: 'chat.agent-authoring-recovery',
@@ -1133,7 +1132,7 @@ export async function inferWithTools(
       authoringFailure === 'context'
         ? "I couldn't read the setup details this agent needs, so I couldn't draft it."
         : authoringDraftInvalid
-          ? "I couldn't draft this agent in chat. The setup I prepared had missing or invalid details twice, so nothing was changed."
+          ? "I couldn't draft this agent in chat. The setup still had missing or invalid details, so nothing was changed."
           : rejectionsSpent
             ? `I couldn't finish setting up this agent. I stopped after three tries because ${rejectionCauses[lastRejection ?? 'invalid-arguments']}, so nothing was changed.`
             : (authoringDraftBlocker ?? "I couldn't draft this agent in chat.");
@@ -1500,22 +1499,9 @@ export async function inferWithTools(
     let authoringTool: string | undefined;
     if (activeBuiltinSkills.has('agent-authoring') && (authoringFailure || (!authoringDraftMade && finalizing)))
       return finish(authoringStoppedReply(), true);
-    if (authoringRepairPending) {
+    if (authoringRepairTools.length) {
       if (finalizing) return finish(authoringStoppedReply(), true);
-      authoringTool =
-        authoringRepairPending === 'context'
-          ? 'agents_context'
-          : authoringRepairPending === 'read'
-            ? 'agents_read'
-            : 'agents_draft';
-      authoringRepairPending =
-        authoringRepairPending === 'context'
-          ? authoringRepairReadRequired
-            ? 'read'
-            : 'draft'
-          : authoringRepairPending === 'read'
-            ? 'draft'
-            : undefined;
+      authoringTool = authoringRepairTools.shift()!;
       forceTool = authoringTool;
       lastUsed.set(authoringTool, step);
     } else if (authoringRecovering) {
@@ -2829,11 +2815,11 @@ export async function inferWithTools(
           if (snapshot.success) authoringContexts.set(call.agentId ?? 'new', snapshot.data);
         }
       }
-      if (call.tool === 'agents.read' && authoringRepairReadRequired) {
-        authoringRepairReadRequired = false;
-        if (!value || typeof value !== 'object' || 'error' in value) authoringFailure = 'draft';
+      if (call.tool === 'agents.read' && authoringTool === 'agents_read') {
+        if (!value || typeof value !== 'object' || 'error' in value) authoringFailure = 'context';
       }
       if (call.tool === 'agents.draft') {
+        authoringDraftBlocker = undefined;
         if (cardReceipt) authoringDraftMade = true;
         else {
           const invalid = z
@@ -2860,14 +2846,19 @@ export async function inferWithTools(
                     : "I couldn't draft this agent because the selected teams do not supply all required table permissions. Nothing was changed.";
           if ((invalid.success || (recoverable.success && recoverable.data.repairable)) && !authoringRepairAttempted) {
             authoringRepairAttempted = true;
-            authoringRepairPending = recoverable.success ? 'context' : 'draft';
             authoringRecovering = false;
             if (recoverable.success) {
-              authoringRepairReadRequired = recoverable.data.error === 'draft-stale' && call.agent !== 'new';
+              authoringRepairTools.push('agents_context');
+              if (recoverable.data.error === 'draft-stale' && call.agent !== 'new')
+                authoringRepairTools.push('agents_read');
               authoringContextRead = false;
               authoringContexts.delete(call.agent === 'new' ? 'new' : call.agent.id);
             }
-          } else authoringFailure = 'draft';
+            authoringRepairTools.push('agents_draft');
+          } else {
+            authoringDraftInvalid = invalid.success;
+            authoringFailure = 'draft';
+          }
         }
       }
       const reviewCard = reviewCardReference(call.tool, value);
@@ -3004,6 +2995,7 @@ export async function inferWithTools(
     if (resolved.some(entry => !entry.resolved.ok)) {
       const invalidDraft = resolved.find(entry => entry.native.name === 'agents_draft' && !entry.resolved.ok);
       if (invalidDraft && !invalidDraft.resolved.ok && activeBuiltinSkills.has('agent-authoring')) {
+        authoringDraftBlocker = undefined;
         if (!invalidDraft.resolved.issues?.length) return finish(authoringStoppedReply(), true);
         log('warn', 'activity', 'call_failed', {
           operation: 'chat.tool-rejected',
@@ -3017,7 +3009,7 @@ export async function inferWithTools(
           return finish(authoringStoppedReply(), true);
         }
         authoringRepairAttempted = true;
-        authoringRepairPending = 'draft';
+        authoringRepairTools.push('agents_draft');
         authoringRecovering = false;
         answer(
           resolved.map(({ native, resolved }) =>

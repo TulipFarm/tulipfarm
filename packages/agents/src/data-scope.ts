@@ -155,9 +155,12 @@ export async function tableAuthoringCapabilities(
         ?.permissions.filter(permission => permission.startsWith('table.row.'));
       return permissions?.length ? [{ id: team.id, name: team.name, permissions }] : [];
     });
-    const permissions: Scope[number]['permissions'] = [];
-    for (const permission of new Set(candidates.flatMap(team => team.permissions)))
-      if (await canAccessAsset(tx, actor, assetId, permission)) permissions.push(permission);
+    const requested = [...new Set(candidates.flatMap(team => team.permissions))];
+    const allowed = await pipelinedAll(
+      tx.client,
+      requested.map(permission => () => canAccessAsset(tx, actor, assetId, permission)),
+    );
+    const permissions = requested.filter((_, index) => allowed[index]);
     if (permissions.length)
       capabilities.push({
         assetId,

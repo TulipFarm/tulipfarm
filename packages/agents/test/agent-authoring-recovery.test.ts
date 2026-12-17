@@ -43,7 +43,7 @@ const domainStopped = {
     "I couldn't draft this agent because its setup changed again. Nothing was changed. Try again with the current setup.",
 };
 const invalidStopped =
-  "I couldn't draft this agent in chat. The setup I prepared had missing or invalid details twice, so nothing was changed. [Create it in the agent builder](/sample/agents/new) instead.";
+  "I couldn't draft this agent in chat. The setup still had missing or invalid details, so nothing was changed. [Create it in the agent builder](/sample/agents/new) instead.";
 const options = { builtinSkills: ['agent-authoring'], agentBuilderUrl: '/sample/agents/new' };
 
 async function replay(t, replies, execute, { model = 'grok-4.3', capabilities, messages, completion, ...extra } = {}) {
@@ -249,6 +249,38 @@ for (const error of ['agent-table-access-unavailable', 'agent-team-assignment-re
       assert.deepEqual(executed, ['agents.context', 'agents.draft', 'agents.context', 'agents.draft']);
     });
 
+for (const failure of ['access-denied', 'tool-failed', 'invalid-arguments', 'native-invalid'])
+  test(`a repair retry ending in ${failure} replaces the original domain blocker`, async t => {
+    let attempts = 0;
+    let reads = 0;
+    const input = draftInput();
+    input.expectedSoulRevision = 'b'.repeat(40);
+    if (failure === 'native-invalid') input.definition.name = null;
+    const { result } = await replay(
+      t,
+      [
+        { calls: [use('agents.context')] },
+        { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] },
+        { calls: [use('agents.context')] },
+        { calls: [use('agents.draft', { agent: 'new', input })] },
+      ],
+      async call => {
+        if (call.tool === 'agents.context')
+          return { ...context, currentSoulRevision: reads++ ? input.expectedSoulRevision : revision };
+        if (++attempts === 1) return { error: 'agent-team-assignment-required', repairable: true };
+        return {
+          error: failure,
+          ...(failure === 'invalid-arguments' ? { issues: [{ path: ['setup', 'enrollment'], code: 'custom' }] } : {}),
+        };
+      },
+    );
+    assert.equal(
+      result.text,
+      failure.endsWith('invalid') || failure === 'invalid-arguments' ? invalidStopped : stopped,
+    );
+    assert.equal(attempts, failure === 'native-invalid' ? 1 : 2);
+  });
+
 test('a stale existing agent refreshes context and reads the saved revision before one draft retry', async t => {
   const savedRevision = 'c'.repeat(40);
   const executed = [];
@@ -281,6 +313,30 @@ test('a stale existing agent refreshes context and reads the saved revision befo
   );
   assert.equal(result.text, ready);
   assert.deepEqual(executed, ['agents.context', 'agents.draft', 'agents.context', 'agents.read', 'agents.draft']);
+});
+
+test('a failed saved-revision read stops stale recovery with the current read failure', async t => {
+  const executed = [];
+  const { result } = await replay(
+    t,
+    [
+      { calls: [use('agents.context', { agentId })] },
+      { calls: [use('agents.draft', { agent: { id: agentId, savedRevision: revision }, input: draftInput() })] },
+      { calls: [use('agents.context', { agentId })] },
+      { calls: [use('agents.read', { agentId })] },
+    ],
+    async call => {
+      executed.push(call.tool);
+      if (call.tool === 'agents.context') return context;
+      if (call.tool === 'agents.read') return { error: 'access-denied' };
+      return { error: 'draft-stale', repairable: true };
+    },
+  );
+  assert.equal(
+    result.text,
+    "I couldn't read the setup details this agent needs, so I couldn't draft it. [Create it in the agent builder](/sample/agents/new) instead.",
+  );
+  assert.deepEqual(executed, ['agents.context', 'agents.draft', 'agents.context', 'agents.read']);
 });
 
 test('a second invalid draft stops with the approved builder link and logs no input values', async t => {

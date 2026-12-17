@@ -19,6 +19,7 @@ import { currentActivation, relation, type AgentStorage, type AgentTransaction }
 import { createAgentAuthoring } from './authoring.ts';
 import { resolveProcedures } from './workspace-skills.ts';
 import { requireAgentCreation, requireAgentPermission } from './saved-policy.ts';
+import { requireTableEnrollment } from './data-scope.ts';
 import { AgentError } from './saved-contracts.ts';
 import type { ModelFamilyEligibility } from './model-policy-contracts.ts';
 import { agentDefinitionSchema } from './contracts.ts';
@@ -266,6 +267,14 @@ export function createAuthoringDrafts(
       if (proposal.input.expectedSavedRevision === null)
         await requireAgentCreation(tx, actor, proposal.input.owningTeamId);
       else await requireAgentPermission(tx, actor, proposal.targetId, 'edit');
+      if (proposal.input.setup)
+        await requireTableEnrollment(
+          tx,
+          actor,
+          proposal.input.setup.enrollment,
+          proposal.input.setup.scope,
+          proposal.targetId,
+        );
     } else {
       const current = (
         await tx.client.query(`SELECT creator_id FROM ${relation(tx, 'tf_workspace_skills')} WHERE id=$1`, [
