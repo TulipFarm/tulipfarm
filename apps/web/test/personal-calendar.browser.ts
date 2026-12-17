@@ -332,7 +332,8 @@ test(
         'true',
         'calendar compact mode does not overwrite the shared preference',
       );
-      await sidebar.getByRole('link', { name: 'Files', exact: true }).click();
+      await sidebar.getByRole('button', { name: 'More pages', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Files', exact: true }).click();
       await page.waitForFunction(
         () => document.querySelector('aside[aria-label="Acme Studio"]')?.getBoundingClientRect().width > 200,
       );

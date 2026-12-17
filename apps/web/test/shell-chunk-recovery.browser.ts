@@ -83,7 +83,8 @@ try {
 
     if (failure === 'chats-prefetch') {
       await help.waitFor();
-      await page.getByRole('link', { name: 'Chats', exact: true }).hover();
+      await page.getByRole('button', { name: 'More pages', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Chats', exact: true }).hover();
       await page.waitForResponse(response => response.url().includes('/assets/workspace-chats-'));
       await page.waitForTimeout(1500);
       assert.equal(documents, 1, 'A failed background prefetch does not reload the page');

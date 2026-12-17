@@ -94,8 +94,7 @@ try {
   assert.equal(await page.getByRole('textbox', { name: 'Title' }).inputValue(), 'Order new labels');
 
   const before = page.url();
-  await page.getByRole('button', { name: 'New', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'New task', exact: true }).click();
+  await page.getByRole('button', { name: 'New task', exact: true }).click();
   await page.getByRole('dialog', { name: 'New task' }).waitFor();
   assert.equal(page.url(), before, 'New task stays on the current page');
   assert.deepEqual(errors, [], 'No browser runtime errors');

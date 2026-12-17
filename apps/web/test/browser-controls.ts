@@ -90,13 +90,14 @@ export function modelOption(page, name) {
 }
 
 export async function openChatList(page) {
-  const link = page.getByRole('link', { name: 'Chats', exact: true }).first();
-  if (!(await link.isVisible()))
+  const more = page.getByRole('button', { name: 'More pages', exact: true }).first();
+  if (!(await more.isVisible()))
     await page
       .getByRole('button', { name: /^toggle sidebar$/i })
       .first()
       .click();
-  await link.click();
+  await more.click();
+  await page.getByRole('menuitem', { name: 'Chats', exact: true }).click();
 }
 
 export async function clearEditor(editor) {
