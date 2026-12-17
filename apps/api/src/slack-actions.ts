@@ -76,6 +76,7 @@ function registerDestinationsRoute(
     routes.route({
       method,
       url: '/workspaces/:workspaceId/slack/destinations',
+      schema: { hide: true },
       handler: async (request, reply) => {
         if (method === 'PUT' && request.headers.origin !== authConfig().webOrigin)
           return reply.code(403).send({ error: 'untrusted-origin' });
