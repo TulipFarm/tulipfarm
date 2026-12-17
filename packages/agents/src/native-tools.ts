@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { googleAgentOperationSchema, googleOperationCatalog } from '@tulipfarm/google-workspace/operation-contracts';
 import { chatCallSchema, discoverTools, frameworkCallSchema, type FrameworkCall, type ToolName } from './tools.ts';
 import type { AppKind } from '@tulipfarm/apps';
 import { compactSchema } from './compact-schema.ts';
@@ -158,6 +159,174 @@ function codingRunArguments(value: unknown) {
   return match ? { ...value, repository: `${match[1]}/${match[2]}` } : value;
 }
 
+const googleKindAliases = new Map<string, string>([
+  ['gmail.message.send', 'gmail.messages.send'],
+  ['gmail.draft.create', 'gmail.drafts.create'],
+  ['gmail.draft.update', 'gmail.drafts.update'],
+  ['gmail.draft.delete', 'gmail.drafts.delete'],
+  ['gmail.draft.send', 'gmail.drafts.send'],
+  ['gmail.message.get', 'gmail.messages.get'],
+  ['gmail.message.list', 'gmail.messages.list'],
+  ['gmail.message.trash', 'gmail.messages.trash'],
+  ['gmail.message.untrash', 'gmail.messages.untrash'],
+  ['gmail.message.modify', 'gmail.messages.modify'],
+]);
+const gmailMessageKinds = new Set([
+  'gmail.messages.send',
+  'gmail.drafts.create',
+  'gmail.drafts.update',
+  'gmail.drafts.send',
+]);
+const gmailMessageKeys = ['to', 'cc', 'bcc', 'subject', 'body', 'contentType', 'threadId', 'inReplyTo'] as const;
+const gmailMessageRecipientKeys = ['to', 'cc', 'bcc'] as const;
+const gmailMessageNullableKeys = ['cc', 'bcc', 'contentType', 'threadId', 'inReplyTo'] as const;
+
+function googleArguments(tool: 'google.propose' | 'google.read', value: unknown) {
+  if (!object(value) || !object(value.operation)) return value;
+  const operation = { ...value.operation };
+  if (typeof operation.kind === 'string') {
+    const alias = googleKindAliases.get(operation.kind);
+    if (alias) operation.kind = alias;
+  }
+  if (tool === 'google.propose' && typeof operation.kind === 'string' && gmailMessageKinds.has(operation.kind)) {
+    if (!object(operation.message) && gmailMessageKeys.some(key => key in operation)) {
+      const moved: Record<string, unknown> = {};
+      for (const key of gmailMessageKeys) {
+        if (key in operation) {
+          moved[key] = operation[key];
+          delete operation[key];
+        }
+      }
+      operation.message = moved;
+    }
+    if (object(operation.message)) {
+      const message = { ...operation.message };
+      for (const key of gmailMessageRecipientKeys) {
+        if (typeof message[key] === 'string') {
+          const trimmed = message[key].trim();
+          if (trimmed) message[key] = [trimmed];
+        }
+      }
+      for (const key of gmailMessageNullableKeys) {
+        if (message[key] === null) delete message[key];
+      }
+      operation.message = message;
+    }
+  }
+  return { ...value, operation };
+}
+
+type GoogleOperationSummary = {
+  kind: string;
+  service: string;
+  effect: 'read' | 'write';
+  required: string[];
+  optional: string[];
+};
+
+function describeJsonSchema(schema: Record<string, unknown>, depth = 0): string {
+  if (Array.isArray(schema.enum)) return schema.enum.map(entry => JSON.stringify(entry)).join('|');
+  if (schema.const !== undefined) return JSON.stringify(schema.const);
+  if (schema.type === 'array') {
+    const item = object(schema.items) ? describeJsonSchema(schema.items, depth + 1) : 'unknown';
+    return (item.includes('|') || item.includes(' ')) && !item.endsWith('[]') ? `(${item})[]` : `${item}[]`;
+  }
+  if (schema.type === 'object' && object(schema.properties) && depth < 1) {
+    const required = new Set(
+      Array.isArray(schema.required) ? schema.required.filter((key): key is string => typeof key === 'string') : [],
+    );
+    const entries = Object.entries(schema.properties);
+    const ordered = [...entries.filter(([key]) => required.has(key)), ...entries.filter(([key]) => !required.has(key))];
+    return `{${ordered
+      .map(([key, prop]) => {
+        const type = object(prop) ? describeJsonSchema(prop, depth + 1) : 'unknown';
+        return `${key}${required.has(key) ? '' : '?'}: ${type}`;
+      })
+      .join(', ')}}`;
+  }
+  if (schema.type === 'integer') return 'number';
+  if (typeof schema.type === 'string') return schema.type;
+  const variants = Array.isArray(schema.anyOf) ? schema.anyOf : Array.isArray(schema.oneOf) ? schema.oneOf : null;
+  if (variants) {
+    const described = [...new Set(variants.filter(object).map(variant => describeJsonSchema(variant, depth + 1)))];
+    return described.length ? described.join('|') : 'unknown';
+  }
+  return 'unknown';
+}
+
+let cachedGoogleOperationHints: {
+  byKind: Map<string, GoogleOperationSummary>;
+  services: Set<string>;
+} | null = null;
+
+function googleOperationHints() {
+  if (cachedGoogleOperationHints) return cachedGoogleOperationHints;
+  const catalogByKind = new Map<string, (typeof googleOperationCatalog)[number]>(
+    googleOperationCatalog.map(entry => [entry.kind, entry]),
+  );
+  const byKind = new Map<string, GoogleOperationSummary>();
+  const services = new Set<string>();
+  for (const option of googleAgentOperationSchema.options) {
+    const json = z.toJSONSchema(option, { io: 'input' });
+    const props = object(json.properties) ? json.properties : {};
+    const kindProp = object(props.kind) ? props.kind : null;
+    const kind = typeof kindProp?.const === 'string' ? kindProp.const : null;
+    if (!kind) continue;
+    const meta = catalogByKind.get(kind);
+    if (!meta) continue;
+    services.add(meta.service);
+    const requiredSet = new Set(
+      Array.isArray(json.required) ? json.required.filter((key): key is string => typeof key === 'string') : [],
+    );
+    const required: string[] = [];
+    const optional: string[] = [];
+    for (const [key, prop] of Object.entries(props)) {
+      if (key === 'kind') continue;
+      const type = object(prop) ? describeJsonSchema(prop, 0) : 'unknown';
+      if (requiredSet.has(key)) required.push(`${key}: ${type}`);
+      else optional.push(`${key}?: ${type}`);
+    }
+    byKind.set(kind, { kind, service: meta.service, effect: meta.effect, required, optional });
+  }
+  cachedGoogleOperationHints = { byKind, services };
+  return cachedGoogleOperationHints;
+}
+
+function googleValidationHint(tool: 'google.propose' | 'google.read', input: unknown): string {
+  if (tool === 'google.propose' && object(input) && input.operation === undefined && input.document !== undefined)
+    return 'Pass document as {name, format ("docx"|"xlsx"|"pptx"), content, folderId?} or pass operation with a valid operation.kind.';
+  const effect = tool === 'google.read' ? 'read' : 'write';
+  const { byKind, services } = googleOperationHints();
+  const kind =
+    object(input) && object(input.operation) && typeof input.operation.kind === 'string' ? input.operation.kind : null;
+  const summary = kind ? byKind.get(kind) : undefined;
+  if (summary && summary.effect === effect) {
+    if (!summary.required.length && !summary.optional.length)
+      return `For ${summary.kind}, pass operation as {"kind":${JSON.stringify(summary.kind)}} with no extra fields.`;
+    const parts = [
+      `For ${summary.kind}, pass operation with kind: ${JSON.stringify(summary.kind)}`,
+      ...(summary.required.length ? [`required: ${summary.required.join(', ')}`] : []),
+      ...(summary.optional.length ? [`optional: ${summary.optional.join(', ')}`] : []),
+    ];
+    return `${parts.join(', ')}.`;
+  }
+  const matchingKinds = (service?: string) =>
+    [...byKind.values()]
+      .filter(entry => entry.effect === effect && (!service || entry.service === service))
+      .map(entry => entry.kind);
+  if (summary && summary.effect !== effect) {
+    const otherTool = summary.effect === 'read' ? 'google_read' : 'google_propose';
+    const valid = matchingKinds(summary.service);
+    return `${JSON.stringify(summary.kind)} is a ${summary.effect} operation; use ${otherTool}. Valid ${summary.service} ${effect} kinds: ${valid.join(', ')}.`;
+  }
+  const prefix = kind ? kind.split('.')[0]?.toLowerCase() : undefined;
+  if (prefix && services.has(prefix)) {
+    const valid = matchingKinds(prefix);
+    return `Pass operation.kind from valid ${prefix} ${effect} kinds: ${valid.join(', ')}.`;
+  }
+  return `Pass operation.kind from valid ${effect} kinds: ${matchingKinds().join(', ')}.`;
+}
+
 const toolValidationHints: Readonly<Record<string, string>> = {
   'browser.act':
     'Use {"activity":"...","action":{"action":"navigate","url":"https://..."}} (or snapshot/click/type/press/select/scroll/back/wait).',
@@ -212,6 +381,7 @@ function nativeTools(
       if (tool === 'browser.act') input = browserActArguments(input);
       if (tool === 'browser.handoff') input = browserHandoffArguments(input);
       if (tool === 'coding.run') input = codingRunArguments(input);
+      if (tool === 'google.propose' || tool === 'google.read') input = googleArguments(tool, input);
       const fields = activityFieldsSchema.safeParse(input);
       if (!fields.success)
         return {
@@ -222,10 +392,12 @@ function nativeTools(
       const { activity, ...rest } = fields.data;
       const call = callSchema.safeParse({ ...rest, tool });
       if (!call.success) {
-        const hint = toolValidationHints[tool];
+        const google = tool === 'google.propose' || tool === 'google.read';
+        const hint = google ? googleValidationHint(tool, rest) : toolValidationHints[tool];
+        const summary = issues(call.error, google);
         return {
           ok: false,
-          error: hint ? `${issues(call.error)} ${hint}` : issues(call.error),
+          error: hint ? `${summary} ${hint}` : summary,
           issues: call.error.issues.map(({ path, code }) => ({ path, code })),
         };
       }
@@ -554,6 +726,19 @@ export function nativeAgentTools(tools: readonly ToolName[], mcp?: McpModelCatal
   );
 }
 
-function issues(error: z.ZodError) {
-  return `Invalid arguments: ${JSON.stringify(error.issues.map(({ path, code, message }) => ({ path, code, message })))}`;
+function issues(error: z.ZodError, compactGoogleKind = false) {
+  return `Invalid arguments: ${JSON.stringify(
+    error.issues.map(({ path, code, message }) => ({
+      path,
+      code,
+      message:
+        compactGoogleKind &&
+        code === 'invalid_union' &&
+        path.length === 2 &&
+        path[0] === 'operation' &&
+        path[1] === 'kind'
+          ? 'Unknown operation.kind'
+          : message,
+    })),
+  )}`;
 }

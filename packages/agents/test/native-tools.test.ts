@@ -650,3 +650,166 @@ test('browser_handoff fills missing reason from signIn or message', () => {
       signIn: 'github.com',
     });
 });
+
+test('google_propose and google_read normalize singular Gmail aliases and flat message fields', () => {
+  const catalog = nativeChatTools(undefined, false, new Set(['google_propose', 'google_read']));
+  const resolve = (name: string, input: unknown) => catalog.resolve({ id: 'g1', name, input, providerId: true });
+
+  const singularSend = resolve('google_propose', {
+    activity: 'Sending email',
+    operation: {
+      kind: 'gmail.message.send',
+      message: { to: ['ada@example.com'], subject: 'Hello', body: 'Hi Ada' },
+    },
+  });
+  assert.equal(singularSend.ok, true);
+  if (singularSend.ok)
+    assert.deepEqual(singularSend.call, {
+      tool: 'google.propose',
+      operation: {
+        kind: 'gmail.messages.send',
+        message: { to: ['ada@example.com'], subject: 'Hello', body: 'Hi Ada' },
+      },
+    });
+
+  const flatDraftUpdate = resolve('google_propose', {
+    activity: 'Updating draft',
+    operation: {
+      kind: 'gmail.draft.update',
+      draftId: 'draft_123',
+      to: ' ada@example.com ',
+      cc: 'bo@example.com',
+      bcc: null,
+      subject: 'Status',
+      body: 'All good',
+      threadId: null,
+    },
+  });
+  assert.equal(flatDraftUpdate.ok, true);
+  if (flatDraftUpdate.ok)
+    assert.deepEqual(flatDraftUpdate.call, {
+      tool: 'google.propose',
+      operation: {
+        kind: 'gmail.drafts.update',
+        draftId: 'draft_123',
+        message: {
+          to: ['ada@example.com'],
+          cc: ['bo@example.com'],
+          subject: 'Status',
+          body: 'All good',
+        },
+      },
+    });
+
+  const singularRead = resolve('google_read', {
+    activity: 'Listing messages',
+    operation: { kind: 'gmail.message.list', q: 'from:ada@example.com' },
+  });
+  assert.equal(singularRead.ok, true);
+  if (singularRead.ok)
+    assert.deepEqual(singularRead.call, {
+      tool: 'google.read',
+      operation: { kind: 'gmail.messages.list', q: 'from:ada@example.com' },
+    });
+
+  const calendarRead = resolve('google_read', {
+    activity: 'Listing calendar events',
+    operation: { kind: 'calendar.events.list', calendarId: 'primary' },
+  });
+  assert.equal(calendarRead.ok, true);
+  if (calendarRead.ok)
+    assert.deepEqual(calendarRead.call, {
+      tool: 'google.read',
+      operation: { kind: 'calendar.events.list', calendarId: 'primary' },
+    });
+
+  const unknownKey = resolve('google_propose', {
+    activity: 'Sending email',
+    operation: {
+      kind: 'gmail.messages.send',
+      to: 'ada@example.com',
+      subject: 'Hello',
+      body: 'Hi',
+      priority: 'high',
+    },
+  });
+  assert.equal(unknownKey.ok, false);
+});
+
+test('google_propose and google_read return schema-derived validation hints', () => {
+  const catalog = nativeChatTools(undefined, false, new Set(['google_propose', 'google_read']));
+  const resolve = (name: string, input: unknown) => catalog.resolve({ id: 'g2', name, input, providerId: true });
+
+  const unknownKind = resolve('google_propose', {
+    activity: 'Replying to message',
+    operation: { kind: 'gmail.messages.reply', messageId: 'msg_1' },
+  });
+  assert.equal(unknownKind.ok, false);
+  if (!unknownKind.ok) {
+    assert.match(unknownKind.error, /Unknown operation\.kind/);
+    assert.match(unknownKind.error, /valid gmail write kinds:/);
+    assert.match(unknownKind.error, /gmail\.messages\.send/);
+    assert.match(unknownKind.error, /gmail\.drafts\.create/);
+    assert.doesNotMatch(unknownKind.error, /gmail\.messages\.list/);
+  }
+
+  const missingMessage = resolve('google_propose', {
+    activity: 'Sending email',
+    operation: { kind: 'gmail.messages.send' },
+  });
+  assert.equal(missingMessage.ok, false);
+  if (!missingMessage.ok) {
+    assert.match(missingMessage.error, /For gmail\.messages\.send,/);
+    assert.match(missingMessage.error, /message: \{to: string\[\], subject: string, body: string/);
+  }
+
+  const missingReadKind = resolve('google_read', {
+    activity: 'Reading Google',
+    operation: {},
+  });
+  assert.equal(missingReadKind.ok, false);
+  if (!missingReadKind.ok) {
+    assert.match(missingReadKind.error, /valid read kinds:/);
+    assert.match(missingReadKind.error, /gmail\.messages\.list/);
+    assert.doesNotMatch(missingReadKind.error, /gmail\.messages\.send/);
+  }
+
+  const wrongTool = resolve('google_read', {
+    activity: 'Sending email',
+    operation: { kind: 'gmail.messages.send' },
+  });
+  assert.equal(wrongTool.ok, false);
+  if (!wrongTool.ok) {
+    assert.match(wrongTool.error, /is a write operation; use google_propose/);
+    assert.doesNotMatch(wrongTool.error, /gmail\.drafts\.create/);
+  }
+
+  const sheetsAppend = resolve('google_propose', {
+    activity: 'Appending rows',
+    operation: { kind: 'sheets.values.append' },
+  });
+  assert.equal(sheetsAppend.ok, false);
+  if (!sheetsAppend.ok) {
+    assert.match(sheetsAppend.error, /values: \(string\|number\|boolean\|null\)\[\]\[\]/);
+    assert.match(sheetsAppend.error, /insertDataOption\?: "INSERT_ROWS"/);
+    assert.doesNotMatch(sheetsAppend.error, /OVERWRITE/);
+  }
+
+  const sheetsUpdate = resolve('google_propose', {
+    activity: 'Updating rows',
+    operation: { kind: 'sheets.values.update' },
+  });
+  assert.equal(sheetsUpdate.ok, false);
+  if (!sheetsUpdate.ok) {
+    assert.doesNotMatch(sheetsUpdate.error, /requiredVersion/);
+  }
+
+  const badDocument = resolve('google_propose', {
+    activity: 'Uploading document',
+    document: { name: 'Notes' },
+  });
+  assert.equal(badDocument.ok, false);
+  if (!badDocument.ok) {
+    assert.match(badDocument.error, /Pass document as \{name, format/);
+  }
+});
