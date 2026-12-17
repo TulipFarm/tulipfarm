@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { NodeSDK } from '@opentelemetry/sdk-node';
+import {
+  AggregationTemporality,
+  InMemoryMetricExporter,
+  PeriodicExportingMetricReader,
+} from '@opentelemetry/sdk-metrics';
 import { commonCompatibility, createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { serializeAgentDocument } from '@tulipfarm/workspaces/agent-document';
@@ -793,6 +799,16 @@ test('table enrollment keeps existing teams when a different manager or admin sa
 test('draft choices persist inactive; publication has one Soul write and one activation across retries', async t => {
   const f = await environment(t),
     service = createAgentSetup(f.runtime);
+  const exporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+  const reader = new PeriodicExportingMetricReader({ exporter, exportIntervalMillis: 60000 });
+  const sdk = new NodeSDK({
+    autoDetectResources: false,
+    metricReaders: [reader],
+    spanProcessors: [],
+    logRecordProcessors: [],
+  });
+  sdk.start();
+  t.after(() => sdk.shutdown());
   const weekdays = () => ({
     id: randomUUID(),
     trigger: { kind: 'cron', expression: '0 9 * * 1-5', timezone: 'Asia/Kolkata' },
@@ -830,6 +846,25 @@ test('draft choices persist inactive; publication has one Soul write and one act
   assert.equal(done.status, 'active');
   assert.deepEqual(await service.advance(f.w.id, f.user, command.commandId), done);
   assert.equal((await service.publish(f.w.id, f.user, f.agentId, activationInput)).commandId, command.commandId);
+  await reader.forceFlush();
+  const points = exporter
+    .getMetrics()
+    .at(-1)
+    .scopeMetrics.flatMap(scope => scope.metrics)
+    .filter(metric => metric.descriptor.name === 'operation.duration')
+    .flatMap(metric => metric.dataPoints);
+  assert.deepEqual(
+    points.map(({ attributes, value }) => [attributes.operation, attributes.outcome, value.count]).sort(),
+    [
+      ['agent.save', 'accepted', 1],
+      ['agent.setup', 'active', 1],
+      ['agent.setup', 'saved', 1],
+    ],
+  );
+  for (const point of points) {
+    assert.ok(point.value.sum > 0);
+    t.diagnostic(`${point.attributes.operation} ${point.attributes.outcome}: ${point.value.sum}s`);
+  }
   const active = await f.state();
   assert.equal(active.agent.enabled, true);
   assert.deepEqual(active.activations, [done.activationId]);

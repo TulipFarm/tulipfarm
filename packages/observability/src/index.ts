@@ -829,6 +829,13 @@ export function startTelemetry(build: BuildInfo, options: { serviceName?: string
         },
       })),
       {
+        instrumentName: 'operation.duration',
+        aggregation: {
+          type: AggregationType.EXPLICIT_BUCKET_HISTOGRAM,
+          options: { boundaries: [...operationBuckets] },
+        },
+      },
+      {
         instrumentName: 'cloud_chat_reply_duration',
         aggregation: {
           type: AggregationType.EXPLICIT_BUCKET_HISTOGRAM,
@@ -1024,6 +1031,26 @@ export function recordKnowledgeImport(
       ...(diagnostics.error === undefined ? {} : errorAttributes(diagnostics.error)),
       ...details,
     });
+}
+
+const operationBuckets = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600, 1800];
+const operationOutcomes = {
+  'agent.save': ['accepted', 'conflict', 'failed'],
+  'agent.setup': ['active', 'saved', 'conflict', 'failed'],
+};
+
+export function recordOperationDuration(operation: keyof typeof operationOutcomes, outcome: string, seconds: number) {
+  if (!Number.isFinite(seconds) || seconds < 0 || !operationOutcomes[operation]?.includes(outcome)) return;
+  try {
+    metrics
+      .getMeter(scope)
+      .createHistogram('operation.duration', {
+        unit: 's',
+        description: 'Server wall time from durable request to terminal result, including queuing and retries',
+        advice: { explicitBucketBoundaries: [...operationBuckets] },
+      })
+      .record(seconds, { operation, outcome });
+  } catch {}
 }
 
 const agentSetupStatuses: readonly string[] = ['saved', 'active', 'blocked', 'conflict', 'failed'];
