@@ -13,9 +13,23 @@ use uuid::Uuid;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 async fn connect() -> Result<Option<tokio_postgres::Client>, Box<dyn std::error::Error>> {
-    let Ok(url) = std::env::var("TEST_ADMIN_DATABASE_URL") else {
-        return Ok(None);
+    let url = match std::env::var("TEST_ADMIN_DATABASE_URL") {
+        Ok(url) => url,
+        Err(std::env::VarError::NotPresent)
+            if std::env::var("REQUIRE_POSTGRES_PARITY").as_deref() != Ok("1") =>
+        {
+            return Ok(None);
+        }
+        Err(error) => {
+            return Err(format!(
+                "TEST_ADMIN_DATABASE_URL is required for PostgreSQL parity tests: {error}"
+            )
+            .into());
+        }
     };
+    if url.trim().is_empty() {
+        return Err("TEST_ADMIN_DATABASE_URL must not be empty".into());
+    }
     let (client, connection) = tokio_postgres::connect(&url, NoTls).await?;
     tokio::spawn(async move {
         let _ = connection.await;
@@ -222,19 +236,24 @@ async fn capability_resolution_matches_baseline_authorization() -> TestResult {
                 allowed,
                 "actor {id}: {name} on {asset}"
             );
-            assert_eq!(
+            let result =
                 require_table_permission(&tx, &schema, &actor(id), Uuid::from_u128(asset), name)
-                    .await
-                    .is_ok(),
-                allowed
-            );
+                    .await;
+            if allowed {
+                result?;
+            } else {
+                assert!(matches!(result, Err(AccessError::Denied)));
+            }
         }
-        assert_eq!(
-            require_table_creation(&tx, &schema, &actor(id), Uuid::from_u128(16))
-                .await
-                .is_ok(),
-            id == 1 || id == 2
-        );
+        for team in [10, 12, 16, 20, 99] {
+            let result =
+                require_table_creation(&tx, &schema, &actor(id), Uuid::from_u128(team)).await;
+            if expected.allows(Uuid::from_u128(team), Create) {
+                result?;
+            } else {
+                assert!(matches!(result, Err(AccessError::Denied)));
+            }
+        }
         assert!(
             !can_access_table(&tx, &schema, &actor(id), Uuid::from_u128(20), "table.admin").await?
         );
@@ -245,6 +264,10 @@ async fn capability_resolution_matches_baseline_authorization() -> TestResult {
         HumanActor {
             user_id: "different-user".to_owned(),
             ..actor(1)
+        },
+        HumanActor {
+            user_id: actor(1).user_id,
+            ..actor(2)
         },
     ] {
         let error = effective_capabilities(&tx, &schema, &denied)
@@ -258,6 +281,10 @@ async fn capability_resolution_matches_baseline_authorization() -> TestResult {
         );
         assert!(matches!(
             can_access_table(&tx, &schema, &denied, Uuid::from_u128(20), "table.row.read").await,
+            Err(AccessError::Denied)
+        ));
+        assert!(matches!(
+            require_table_creation(&tx, &schema, &denied, Uuid::from_u128(16)).await,
             Err(AccessError::Denied)
         ));
     }
@@ -332,6 +359,67 @@ async fn capability_resolution_matches_baseline_authorization() -> TestResult {
         )
         .await?
     );
+    assert!(matches!(
+        require_table_creation(&tx, &schema, &actor(2), Uuid::from_u128(16)).await,
+        Err(AccessError::Denied)
+    ));
+    require_table_creation(&tx, &schema, &actor(1), Uuid::from_u128(16)).await?;
+    require_table_permission(
+        &tx,
+        &schema,
+        &actor(1),
+        Uuid::from_u128(20),
+        "table.row.update",
+    )
+    .await?;
+    tx.execute(
+        &format!(
+            "DELETE FROM {} WHERE membership_id = $1 AND asset_id = $2",
+            qualified(&schema, "tf_table_person_grants")
+        ),
+        &[&actor(3).membership_id, &Uuid::from_u128(20)],
+    )
+    .await?;
+    assert_eq!(
+        effective_capabilities(&tx, &schema, &actor(3)).await?,
+        permissions(&[(20, &[RowRead]), (21, &[RowRead])], &[13]),
+    );
+    assert!(matches!(
+        require_table_permission(
+            &tx,
+            &schema,
+            &actor(3),
+            Uuid::from_u128(20),
+            "table.row.update",
+        )
+        .await,
+        Err(AccessError::Denied)
+    ));
+    tx.execute(
+        &format!(
+            "UPDATE {} SET removed_at = now() WHERE id = $1",
+            qualified(&schema, "tf_memberships")
+        ),
+        &[&actor(3).membership_id],
+    )
+    .await?;
+    assert!(matches!(
+        effective_capabilities(&tx, &schema, &actor(3)).await,
+        Err(AccessError::Denied)
+    ));
+    for table in [20, 21] {
+        assert!(matches!(
+            require_table_permission(
+                &tx,
+                &schema,
+                &actor(3),
+                Uuid::from_u128(table),
+                "table.row.read",
+            )
+            .await,
+            Err(AccessError::Denied)
+        ));
+    }
     tx.rollback().await?;
     Ok(())
 }

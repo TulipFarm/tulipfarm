@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio_postgres::{Client, Config, NoTls, config::Host};
-use tulipfarm_access::{AccessError, HumanActor, require_table_permission};
+use tulipfarm_access::{AccessError, HumanActor, require_table_creation, require_table_permission};
 use tulipfarm_tables::definition::{TableDefinition, TableValues};
 use tulipfarm_tables::proposal_data::destination_audience;
 use tulipfarm_tables::store::{
@@ -33,9 +33,23 @@ async fn connect(config: &Config) -> TestResult<Client> {
 
 #[tokio::test]
 async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult {
-    let Ok(url) = std::env::var("TEST_ADMIN_DATABASE_URL") else {
-        return Ok(());
+    let url = match std::env::var("TEST_ADMIN_DATABASE_URL") {
+        Ok(url) => url,
+        Err(std::env::VarError::NotPresent)
+            if std::env::var("REQUIRE_POSTGRES_PARITY").as_deref() != Ok("1") =>
+        {
+            return Ok(());
+        }
+        Err(error) => {
+            return Err(format!(
+                "TEST_ADMIN_DATABASE_URL is required for PostgreSQL parity tests: {error}"
+            )
+            .into());
+        }
     };
+    if url.trim().is_empty() {
+        return Err("TEST_ADMIN_DATABASE_URL must not be empty".into());
+    }
     let mut config: Config = url.parse()?;
     assert_eq!(config.get_hosts().len(), 1);
     let host = match &config.get_hosts()[0] {
@@ -160,7 +174,10 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
             user_id: Uuid::new_v4().to_string(),
             membership_id: Uuid::new_v4(),
         };
-        let removed = Uuid::new_v4();
+        let removed = HumanActor {
+            user_id: Uuid::new_v4().to_string(),
+            membership_id: Uuid::new_v4(),
+        };
         let schema = &names.schema;
         platform
             .execute(
@@ -184,9 +201,9 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
         }
         platform.execute(
             &format!("INSERT INTO {}(id,user_id,role,removed_at) VALUES($1,$2,'member',clock_timestamp())", qualified(schema, "tf_memberships")),
-            &[&removed, &Uuid::new_v4().to_string()],
+            &[&removed.membership_id, &removed.user_id],
         ).await?;
-        for membership_id in [member.membership_id, removed] {
+        for membership_id in [member.membership_id, removed.membership_id] {
             platform
                 .execute(
                     &format!(
@@ -366,10 +383,35 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
             expected.sort();
             assert_eq!(audience["members"], json!(expected));
             assert_eq!(audience["teams"], json!([team_id]));
-            assert!(matches!(
-                require_table_permission(&tx, schema, &outsider, table_id, "table.row.read").await,
-                Err(AccessError::Denied)
-            ));
+            for authorized in [&admin_actor, &member] {
+                require_table_creation(&tx, schema, authorized, team_id).await?;
+                assert!(matches!(
+                    require_table_creation(&tx, schema, authorized, Uuid::new_v4()).await,
+                    Err(AccessError::Denied)
+                ));
+            }
+            let mismatched = HumanActor {
+                user_id: outsider.user_id.clone(),
+                ..admin_actor.clone()
+            };
+            for denied in [&outsider, &removed, &mismatched] {
+                assert!(matches!(
+                    require_table_creation(&tx, schema, denied, team_id).await,
+                    Err(AccessError::Denied)
+                ));
+                for permission in [
+                    "table.schema.manage",
+                    "table.row.create",
+                    "table.row.read",
+                    "table.row.update",
+                    "table.row.delete",
+                ] {
+                    assert!(matches!(
+                        require_table_permission(&tx, schema, denied, table_id, permission).await,
+                        Err(AccessError::Denied)
+                    ));
+                }
+            }
             tx.commit().await?;
             for (writer_index, writer) in [&admin_actor, &member].into_iter().enumerate() {
                 let record_id = Uuid::new_v4();
@@ -466,6 +508,45 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
                 expected.sort();
                 assert_eq!(actual, expected);
             }
+            let mut denied_definition = definition.clone();
+            denied_definition.id = Uuid::new_v4();
+            let denied_proposal = seed_creation(
+                &mut platform,
+                schema,
+                names.uuid,
+                &outsider,
+                &denied_definition,
+            )
+            .await?;
+            assert_eq!(
+                advance_table_proposal(&migration_url, &setup_workspace, denied_proposal, &config)
+                    .await?,
+                AdvanceOutcome::Blocked,
+            );
+            let denied_receipt: Value = platform
+                .query_one(
+                    &format!(
+                        "SELECT receipt FROM {} WHERE proposal_id=$1 ORDER BY attempt DESC LIMIT 1",
+                        qualified(schema, "tf_table_proposal_receipts")
+                    ),
+                    &[&denied_proposal],
+                )
+                .await?
+                .try_get("receipt")?;
+            assert_eq!(denied_receipt["status"], "failed");
+            assert_eq!(denied_receipt["code"], "access-denied");
+            assert!(
+                platform
+                    .query_opt(
+                        &format!(
+                            "SELECT 1 FROM {} WHERE id=$1",
+                            qualified(schema, "tf_table_catalog")
+                        ),
+                        &[&denied_definition.id],
+                    )
+                    .await?
+                    .is_none()
+            );
         }
         database_diagnostics(&mut platform, schema).await?;
         Ok::<(), Box<dyn Error + Send + Sync>>(())
