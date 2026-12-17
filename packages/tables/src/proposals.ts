@@ -20,7 +20,7 @@ import { valueSchema, type TableDefinition } from './definition.ts';
 import { effectiveProposalSources } from './proposal-sources.ts';
 import { requireNoMcpDerived } from '@tulipfarm/access';
 import { blockedTableProposalSchema, redactedManifestSchema, type ImportAdjustment } from './proposal-contracts.ts';
-import { table, type TableRuntime, type TableTransaction } from './service-store.ts';
+import { table, tableDatabaseError, type TableRuntime, type TableTransaction } from './service-store.ts';
 import {
   addedFileIds,
   archiveBlockers,
@@ -125,14 +125,18 @@ function operations(options: TableProposalOptions) {
     principal: string | HumanActor,
     operation: (tx: TableTransaction, actor: HumanActor) => Promise<T>,
   ) {
-    return options.runtime.transaction(z.uuid().parse(workspaceId), range, async tx => {
-      const actor = await lockAndResolvePrincipal(
-        tx,
-        typeof principal === 'string' ? principal : humanActorSchema.parse(principal),
-      );
-      await currentMember(tx, actor);
-      return operation(tx, actor);
-    });
+    return options.runtime
+      .transaction(z.uuid().parse(workspaceId), range, async tx => {
+        const actor = await lockAndResolvePrincipal(
+          tx,
+          typeof principal === 'string' ? principal : humanActorSchema.parse(principal),
+        );
+        await currentMember(tx, actor);
+        return operation(tx, actor);
+      })
+      .catch(error => {
+        throw tableDatabaseError(error);
+      });
   }
   async function owned(tx: TableTransaction, actor: HumanActor, conversationId: string) {
     if (

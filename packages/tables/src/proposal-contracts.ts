@@ -304,6 +304,10 @@ const proposalErrorCategories = {
   'workflow-active': 'Conflict',
   'table-title-immutable': 'Validation',
   'table-name-unavailable': 'Conflict',
+  'table-unique-conflict': 'Conflict',
+  'table-reference-conflict': 'Conflict',
+  'table-input-invalid': 'Validation',
+  'table-schema-unavailable': 'Retryable',
 } satisfies Record<string, ToolErrorCategory>;
 
 export class TableProposalError extends ToolExecutionError {
@@ -311,6 +315,10 @@ export class TableProposalError extends ToolExecutionError {
   constructor(code: TableProposalError['code']) {
     super(proposalErrorCategories[code], code);
     this.code = code;
+  }
+
+  get status(): 400 | 409 | 503 {
+    return this.code === 'table-input-invalid' ? 400 : this.failure?.category === 'Retryable' ? 503 : 409;
   }
 }
 

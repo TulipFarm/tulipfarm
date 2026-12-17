@@ -177,7 +177,7 @@ test(
           [proposal.id],
         )
       ).rows[0].receipt;
-      assert.equal(failedReceipt.code, 'storage-fault');
+      assert.equal(failedReceipt.code, 'table-schema-unavailable');
       assert.deepEqual(Object.keys(failedReceipt).sort(), ['code', 'executionId', 'status']);
       await decisions.control(ws.id, actor.userId, conversationId, proposal.id, {
         digest: proposal.digest,
@@ -370,7 +370,7 @@ test(
         (await proposals.status(ws.id, ws.userId, chat, create.id)).status,
         (await proposals.status(ws.id, ws.userId, chat, create.id)).plans[0].receipt.code,
       ],
-      ['failed', 'storage-fault'],
+      ['failed', 'table-schema-unavailable'],
     );
     assert.equal(await advance(ws.id, create.id), 'blocked');
     const resume = proposal =>
@@ -395,8 +395,8 @@ test(
         )
       ).rows,
       [
-        { status: 'failed', code: 'storage-fault' },
-        { status: 'failed', code: 'storage-fault' },
+        { status: 'failed', code: 'table-schema-unavailable' },
+        { status: 'failed', code: 'table-schema-unavailable' },
       ],
     );
     await db.platform.query(`GRANT ${provenanceGrant} TO ${executors}`);
@@ -866,6 +866,10 @@ test(
     await publish(ws.id, revoked.id);
     await advance(ws.id, revoked.id);
     await db.platform.query(`UPDATE ${s}.tf_memberships SET role='member' WHERE id=$1`, [ws.membershipId]);
+    await db.platform.query(
+      `DELETE FROM ${s}.tf_table_person_grants WHERE membership_id=$1 AND asset_id=$2 AND permission='table.schema.manage'`,
+      [ws.membershipId, table],
+    );
     assert.equal(await advance(ws.id, revoked.id), 'blocked');
     assert.equal(
       (

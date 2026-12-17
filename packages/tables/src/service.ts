@@ -16,7 +16,7 @@ import {
 } from '@tulipfarm/access';
 import { pipelinedAll } from '@tulipfarm/workspace-storage/runtime';
 import type { TableRuntime, TableTransaction } from './service-store.ts';
-import { table } from './service-store.ts';
+import { table, tableDatabaseError } from './service-store.ts';
 import {
   tableIdSchema,
   recordIdSchema,
@@ -343,7 +343,9 @@ export function createTableService(
 
   async function mutate(workspaceId: string, principal: string | Actor, input: unknown) {
     const mutation = parseToolInput(mutationSchema, input);
-    return authorized(workspaceId, principal, (tx, actor) => applyMutation(tx, actor, mutation));
+    return authorized(workspaceId, principal, (tx, actor) => applyMutation(tx, actor, mutation)).catch(error => {
+      throw tableDatabaseError(error);
+    });
   }
 
   async function applyMutation(tx: TableTransaction, actor: Actor, mutation: RecordMutation, reservedToken?: string) {

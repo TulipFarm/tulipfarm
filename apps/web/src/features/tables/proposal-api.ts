@@ -27,6 +27,14 @@ export const proposalMessages: Readonly<Record<string, string>> = {
   'table-title-immutable':
     'Table names and titles are fixed. Ask the assistant for a new proposal that changes only the fields or records.',
   'table-name-unavailable': 'A linked table is not ready. Wait for its setup to finish, then retry.',
+  'table-unique-conflict':
+    'This change conflicts with an existing unique value or identity. Ask the assistant to check the current schema and values, then prepare a corrected proposal.',
+  'table-reference-conflict':
+    'A team, table, or record referenced by this change is no longer available. Ask the assistant to refresh those references and prepare a new proposal.',
+  'table-input-invalid':
+    'A value does not fit the current table schema. Ask the assistant to check the fields and correct the proposal.',
+  'table-schema-unavailable':
+    'Table storage needs an administrator to investigate. No further changes will be applied until the problem is resolved; check the proposal status before resuming.',
 };
 
 export function proposalApi(workspaceId: string, chatId: string, proposalId: string, admin = false) {
