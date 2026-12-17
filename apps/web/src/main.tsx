@@ -49,10 +49,7 @@ router.subscribe('onResolved', ({ toLocation }) => {
 trackAssetLoadErrors();
 applyAppearance(readAppearance());
 reportBuild();
-if (
-  'serviceWorker' in navigator &&
-  (import.meta.env.PROD || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
-)
+if (import.meta.env.PROD && 'serviceWorker' in navigator)
   void navigator.serviceWorker.register('/sw.js').catch(() => {});
 
 const rootElement = document.getElementById('root');
