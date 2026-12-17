@@ -9,6 +9,7 @@ import { createFiles } from '@tulipfarm/files';
 import { FileError } from '@tulipfarm/files/contracts';
 import { createTableService } from '../../../tables/dist/service.js';
 import { TableError } from '../../../tables/dist/service-contracts.js';
+import { TableValidationError } from '../../../tables/dist/definition.js';
 import { WorkflowConflict, createWorkflows } from '../../../workflows/dist/service.js';
 import { createConversationExecutor } from '../../src/runtime.ts';
 import { conversationFixture } from '../fixture.ts';
@@ -65,6 +66,7 @@ test('tool execution returns safe domain recovery, retries reads, and never repe
     }
     for (const [name, error, category] of [
       ['rows.get', new TableError('table-not-found', 404), 'NotFound'],
+      ['rows.create', new TableValidationError('private-value'), 'Validation'],
       ['workflows.draft', new WorkflowConflict('stale-revision'), 'Conflict'],
       ['workflows.draft', new WorkflowConflict('sponsor-access-lost'), 'Denied'],
     ]) {
@@ -73,6 +75,7 @@ test('tool execution returns safe domain recovery, retries reads, and never repe
       });
       assert.equal(output.result.category, category);
       assert.ok(output.result.instruction);
+      assert.doesNotMatch(JSON.stringify(output), /private-value/);
     }
     for (const [name, operation] of [
       ['files.list', () => files.library(w.id, w.userId, {})],
@@ -105,6 +108,7 @@ test('tool execution returns safe domain recovery, retries reads, and never repe
       'completed',
       'failed',
       'blocked',
+      'failed',
       'failed',
       'failed',
       'failed',

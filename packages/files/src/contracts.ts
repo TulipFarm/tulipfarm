@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ToolExecutionError, type ToolErrorCategory } from '@tulipfarm/access';
+import { ToolExecutionError, type ToolErrorCategory } from '@tulipfarm/access/tool-errors';
 import { uuidSchema } from '@tulipfarm/access/contracts';
 import {
   fileTypeSchema,

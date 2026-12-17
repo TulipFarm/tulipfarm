@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ToolExecutionError } from '@tulipfarm/access';
+import { ToolExecutionError } from '@tulipfarm/access/tool-errors';
 
 export const migrationStatusSchema = z.enum([
   'queued',

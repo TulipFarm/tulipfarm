@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ToolExecutionError } from '@tulipfarm/access';
+import { ToolExecutionError } from '@tulipfarm/access/tool-errors';
 import { parse as parseRsqlText } from '@rsql/parser';
 import { emit } from '@rsql/emitter';
 import {

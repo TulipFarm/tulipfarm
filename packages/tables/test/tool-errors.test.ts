@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { TableError } from '@tulipfarm/tables/service-contracts';
-import { TableValidationError } from '@tulipfarm/tables/definition';
 import { TableQueryError } from '@tulipfarm/tables/query';
 import { GenerationError } from '@tulipfarm/tables/store';
 import { TableProposalError } from '@tulipfarm/tables/proposal-contracts';
@@ -11,7 +10,6 @@ test('table execution failures retain domain codes and expose safe recovery cate
   for (const [error, category] of [
     [new TableError('private-value', 404), 'NotFound'],
     [new TableError('private-value', 503), 'Retryable'],
-    [new TableValidationError('private-value'), 'Validation'],
     [new TableQueryError([{ message: 'private-value' }]), 'Validation'],
     [new GenerationError('stale-record'), 'Conflict'],
     [new GenerationError('not-found'), 'NotFound'],

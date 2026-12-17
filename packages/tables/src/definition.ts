@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { ToolExecutionError } from '@tulipfarm/access';
 import { recordIdSchema } from './record-id.ts';
 
 export { recordIdSchema };
@@ -18,10 +17,10 @@ export const revisionSchema = z
   .string()
   .regex(/^[a-f0-9]{40}$/)
   .brand<'TableRevision'>();
-export class TableValidationError extends ToolExecutionError {
+export class TableValidationError extends Error {
   readonly fieldId: string | undefined;
   constructor(message: string, fieldId?: string) {
-    super('Validation', 'table-input-invalid', message);
+    super(message);
     this.name = 'TableValidationError';
     this.fieldId = fieldId;
   }

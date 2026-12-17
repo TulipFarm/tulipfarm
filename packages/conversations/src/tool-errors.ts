@@ -25,6 +25,8 @@ const retryableReads = new Set([
 export function repairableToolFailure(error: unknown) {
   if (error instanceof AccessDenied) return undefined;
   if (error instanceof ToolExecutionError) return error.failure;
+  if (error instanceof Error && error.name === 'TableValidationError')
+    return toolFailure('Validation', 'table-input-invalid');
   if (isToolInputValidationError(error))
     return {
       ...toolFailure('Validation', 'invalid-arguments'),
