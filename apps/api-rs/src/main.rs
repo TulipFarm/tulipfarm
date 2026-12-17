@@ -1,10 +1,16 @@
+mod health;
 mod identity;
+mod proxy;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::{Router, body::Bytes, http::header, routing::get};
 use identity::Identity;
 use serde::Serialize;
-use std::{env, path::PathBuf};
+use std::{
+    env,
+    net::{IpAddr, SocketAddr},
+    path::PathBuf,
+};
 use tokio::{net::TcpListener, signal};
 
 #[derive(Serialize)]
@@ -24,7 +30,7 @@ fn router(identity: &Identity) -> Result<Router> {
         docs: "/v1/docs",
         health: "/v1/health",
     })?);
-    Ok(Router::new().route(
+    let root = Router::new().route(
         "/",
         get(move || async move {
             (
@@ -35,31 +41,72 @@ fn router(identity: &Identity) -> Result<Router> {
                 body,
             )
         }),
-    ))
+    );
+    Ok(root.merge(health::routes(&identity.version, &identity.commit)))
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let path = env::var_os("TULIPFARM_API_VERSION_FILE").map(PathBuf::from);
-    let app = router(&Identity::load(
+    let identity = Identity::load(
         path.as_deref(),
         env::var("NODE_ENV").as_deref() == Ok("production"),
-    )?)?;
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    )?;
+    let app = router(&identity)?;
+    let build = tulipfarm_config::BuildInfo {
+        service: "api-front".into(),
+        version: identity.version,
+        commit: identity.commit,
+    };
+    let port = env::var_os("TULIPFARM_API_PORT")
+        .map(|value| value.to_string_lossy().parse::<u16>())
+        .transpose()
+        .context("invalid TULIPFARM_API_PORT")?
+        .unwrap_or(0);
+    let bind = env::var("TULIPFARM_API_BIND")
+        .unwrap_or_else(|_| "127.0.0.1".into())
+        .parse::<IpAddr>()
+        .context("invalid TULIPFARM_API_BIND")?;
+    if !bind.is_loopback() {
+        anyhow::ensure!(
+            env::var_os("TULIPFARM_API_FALLBACK").is_some()
+                && env::var("TULIPFARM_API_ORIGIN").is_ok_and(|v| !v.is_empty())
+                && env::var("API_PROXY_MODE").as_deref() == Ok("reverse-proxy"),
+            "external listener requires origin, fallback and reverse proxy mode"
+        );
+    }
+    let listener = TcpListener::bind((bind, port)).await?;
+    let app = proxy::configure(app, listener.local_addr()?)?;
     #[cfg(unix)]
     let mut terminate = signal::unix::signal(signal::unix::SignalKind::terminate())?;
     println!("http://{}", listener.local_addr()?);
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            #[cfg(unix)]
-            tokio::select! {
-                _ = signal::ctrl_c() => {},
-                _ = terminate.recv() => {},
-            }
-            #[cfg(not(unix))]
-            let _ = signal::ctrl_c().await;
-        })
-        .await?;
+    tulipfarm_telemetry::init_telemetry(&build);
+    let metrics = tulipfarm_telemetry::start_otlp_metrics(
+        &build,
+        &tulipfarm_config::env_map_with_secret_files(&[])?,
+    );
+    let app = if let Some(metrics) = &metrics {
+        app.layer(axum::Extension(metrics.clone()))
+    } else {
+        app
+    };
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async move {
+        #[cfg(unix)]
+        tokio::select! {
+            _ = signal::ctrl_c() => {},
+            _ = terminate.recv() => {},
+        }
+        #[cfg(not(unix))]
+        let _ = signal::ctrl_c().await;
+    })
+    .await?;
+    if let Some(metrics) = metrics {
+        metrics.flush().await;
+    }
     Ok(())
 }
 
