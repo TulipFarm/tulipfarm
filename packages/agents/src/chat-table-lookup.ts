@@ -2,7 +2,7 @@ import type { HumanActor } from '@tulipfarm/access';
 import { withHuman } from './saved-policy.ts';
 import { relation, type AgentStorage } from './store.ts';
 import type { createAgentRecordTools } from './record-tools.ts';
-import { unpublishedTableSignal } from './tools-observations.ts';
+import { unpublishedTableSignal } from './unpublished-table-signal.ts';
 
 export const tableWords = (text: string) =>
   text

@@ -598,9 +598,11 @@ test('chat table approvals recheck workspace skill access under storage roles', 
           const code =
             reason === 'xmin-mismatch'
               ? 'table-activation-unavailable'
-              : ['receipt-unattributed', 'grant-collision'].includes(reason)
-                ? 'proposal-conflict'
-                : 'proposal-stale';
+              : reason === 'definition-changed'
+                ? 'table-creation-definition-changed'
+                : ['receipt-unattributed', 'grant-collision'].includes(reason)
+                  ? 'proposal-conflict'
+                  : 'proposal-stale';
           for (let attempt = 0; attempt < 2; attempt++) {
             if (attempt && reason === 'receipt-unattributed') {
               await db.platform.query(

@@ -35,8 +35,8 @@ import {
   tableIdTools,
   taskRowCalls,
   tasksRefusedTools,
-  unpublishedTableSignal,
 } from './tools-observations.ts';
+import { unpublishedTableSignal } from './unpublished-table-signal.ts';
 import type { ChatToolInvokeContext, createChatToolSubsystems } from './tools-subsystems.ts';
 import type { ChatToolsOptions, SubagentDelegation } from './tools.ts';
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { formatUnpublishedTableSignal, unpublishedTableSignal } from '../src/tools-observations.ts';
+import { formatUnpublishedTableSignal, unpublishedTableSignal } from '../src/unpublished-table-signal.ts';
 import type { AgentStorage } from '../src/store.ts';
 
 test('formatUnpublishedTableSignal reports blocked creation failures with actionable guidance', () => {
