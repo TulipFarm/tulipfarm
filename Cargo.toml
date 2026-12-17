@@ -9,6 +9,7 @@ members = [
   "crates/tulipfarm-apps",
   "crates/tulipfarm-workspace-storage",
   "crates/tulipfarm-access",
+  "crates/tulipfarm-error",
   "crates/tulipfarm-tables",
   "apps/gateway-rs",
   "apps/storage-worker-rs",
@@ -83,6 +84,7 @@ tulipfarm-object-storage = { path = "crates/tulipfarm-object-storage" }
 tulipfarm-apps = { path = "crates/tulipfarm-apps" }
 tulipfarm-workspace-storage = { path = "crates/tulipfarm-workspace-storage" }
 tulipfarm-access = { path = "crates/tulipfarm-access" }
+tulipfarm-error = { path = "crates/tulipfarm-error" }
 tulipfarm-tables = { path = "crates/tulipfarm-tables" }
 
 [profile.dev]
