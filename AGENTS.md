@@ -35,7 +35,7 @@ packages/
   agents/            Agent chat loop, tools, approvals, skills, subagents (packages/agents/AGENTS.md)
   apps/              Workspace app definitions & lifecycle
   config/            Model catalog (`catalog/models.json`) & env config
-  conversations/     Private conversation persistence
+  conversations/     Conversation runtime & tool-error boundaries (packages/conversations/AGENTS.md)
   execution/         Code/sandbox execution state, jobs & output
   execution-contract/ Shared execution protocol types
   extensions/        Runtime & web extension slot contracts (packages/extensions/README.md)
@@ -98,7 +98,7 @@ pnpm install --frozen-lockfile
 pnpm dev                        # starts Compose infra (Postgres :5432, Temporal :7233, RustFS :9000, Keep :7357) + all apps
 pnpm infra:up | pnpm infra:down # manage local Compose dependencies
 pnpm check                      # lint + typecheck + tests for files changed since origin/main (`--base=<ref>`)
-pnpm lint                       # oxfmt --check + oxlint (--deny-warnings) + tooling/*.test.ts + no-new-js + doc-links + migration-numbers + sql-relations + table-schemas --check
+pnpm lint                       # oxfmt --check + oxlint (--deny-warnings) + tooling/*.test.ts + no-new-js + doc-links + migration-numbers + sql-relations + tool-error-boundary + table-schemas --check
 pnpm format                     # format with Oxfmt (not Prettier)
 pnpm typecheck                  # Turborepo typecheck across all workspaces
 pnpm test                       # all unit tests (or narrow: `pnpm --filter @tulipfarm/<pkg> test`)
@@ -117,6 +117,7 @@ pnpm build                      # build all workspaces (build deps before DB tes
 | ----------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `packages/access/`            | [packages/access/AGENTS.md](packages/access/AGENTS.md)                       | Workspace/team/project authorization, source revalidation, workflow read boundaries         |
 | `packages/agents/`            | [packages/agents/AGENTS.md](packages/agents/AGENTS.md)                       | Chat loop, tool registration, action-review approvals, subagents, skills, compaction, tests |
+| `packages/conversations/`     | [packages/conversations/AGENTS.md](packages/conversations/AGENTS.md)         | Tool-error boundaries, capability discovery, lock-free reads and SQL relation safety        |
 | `packages/workspace-storage/` | [packages/workspace-storage/AGENTS.md](packages/workspace-storage/AGENTS.md) | Common SQL migrations, `commonCompatibility` pins, workspace transactions                   |
 | `apps/api/`                   | [apps/api/AGENTS.md](apps/api/AGENTS.md)                                     | Fastify server composition, routes, auth & local dev sign-in, secret boundaries             |
 | `apps/web/`                   | [apps/web/AGENTS.md](apps/web/AGENTS.md)                                     | Vite/React structure, Sprout design-system lint rules, extensions, browser tests            |

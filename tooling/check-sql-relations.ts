@@ -7,7 +7,7 @@ const migrationGlobs = [
   'apps/database/migrations/*.sql',
   'packages/conversations/provenance/*.sql',
 ];
-const sourceGlobs = ['crates/**/*.rs', 'packages/**/*.ts', 'apps/**/*.ts'];
+const sourceGlobs = ['crates/**/*.rs', 'packages/**/*.{ts,tsx,mts,cts}', 'apps/**/*.{ts,tsx,mts,cts}'];
 const identifier = String.raw`(?:(?:"[^"]+"|[\w{}$%]+)\s*\.\s*)?"?(tf_[a-z0-9_]+)"?`;
 const declarations = String.raw`\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:MATERIALIZED|UNLOGGED|TEMPORARY|TEMP)\s+)?(?:TABLE|VIEW)\s+(?:IF\s+NOT\s+EXISTS\s+)?${identifier}`;
 const renames = String.raw`\bALTER\s+(?:TABLE|VIEW)\s+(?:IF\s+EXISTS\s+)?${identifier}\s+RENAME\s+TO\s+"?(tf_[a-z0-9_]+)`;

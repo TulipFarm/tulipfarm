@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { checkSqlRelations, definedRelations, relationProblems } from './check-sql-relations.ts';
+import { readWorkspaces } from './check.ts';
 
 test('migration tables, views and relation renames define names, not columns or constraints', () => {
   const defined = definedRelations(`
@@ -16,6 +17,22 @@ test('migration tables, views and relation renames define names, not columns or 
     -- CREATE TABLE tf_commented (id int);
   `);
   assert.deepEqual([...defined].sort(), ['tf_cached', 'tf_members', 'tf_memberships', 'tf_visible']);
+});
+
+test('SQL relation discovery covers every workspace and TypeScript extension', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'sql-relation-workspaces-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const expected: string[] = [];
+  for (const workspace of await readWorkspaces()) {
+    for (const extension of ['ts', 'tsx', 'mts', 'cts']) {
+      const path = `${workspace.directory}/src/nested/store.${extension}`;
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), 'SELECT * FROM tf_missing_relation');
+      expected.push(`${path}:1: undefined SQL relation tf_missing_relation`);
+    }
+  }
+  assert.ok(expected.length > 0);
+  assert.deepEqual(checkSqlRelations(root).sort(), expected.sort());
 });
 
 test('Rust and TypeScript SQL references cannot use the nonexistent team membership relation', () => {
