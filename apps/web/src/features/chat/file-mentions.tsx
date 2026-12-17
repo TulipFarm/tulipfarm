@@ -332,6 +332,7 @@ export function useFileMentions(
     clear: () => {
       setReferences([]);
       setNotice(null);
+      writeDraftFiles({ workspaceId, membershipId }, draft, []);
     },
     moveGoogleToNewChat: () => {
       const moving = references.filter(reference => reference.source === 'google');
@@ -689,9 +690,11 @@ export function useRichFileMentions(
       setNotice(null);
     },
     clear: () => {
+      referencesRef.current = [];
       setReferences([]);
       setNotice(null);
       initialized.current = true;
+      writeDraftFiles({ workspaceId, membershipId }, draft, []);
     },
     typeTrigger: () => {
       const editor = input.current?.editor();

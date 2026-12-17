@@ -1161,6 +1161,10 @@ export function ConversationDetail({
             write.state.kind === 'uncertain')
         }
         allowNavigation={sendNavigation}
+        onDiscard={() => {
+          mentions.clear();
+          uploads.clear();
+        }}
       />
       {!compact &&
         headerElement &&

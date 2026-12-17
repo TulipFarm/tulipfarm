@@ -253,11 +253,11 @@ export function TaskComposer({
         },
       });
   }
-  if (concealed) return <UnsavedChanges dirty={dirty} />;
+  if (concealed) return <UnsavedChanges dirty={dirty} onDiscard={files.clear} />;
   if (mode.kind === 'reply' && !['waiting-clarification', 'paused', 'failed', 'completed'].includes(mode.task.status))
     return (
       <>
-        <UnsavedChanges dirty={dirty} />
+        <UnsavedChanges dirty={dirty} onDiscard={files.clear} />
         <WriteFeedback
           state={write.state}
           retry={command => void write.submit(command)}
@@ -268,7 +268,7 @@ export function TaskComposer({
   return (
     <Form label="Task message" disabled={!enabled || busy} onSubmit={submit}>
       <div className="grid gap-5">
-        <UnsavedChanges dirty={dirty} />
+        <UnsavedChanges dirty={dirty} onDiscard={files.clear} />
         {mode.kind === 'start' && (
           <div className="grid gap-4">
             <Field
