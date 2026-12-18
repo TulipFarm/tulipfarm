@@ -1042,7 +1042,11 @@ export function createConversationExecutor(
             (creditFailure
               ? 'credits-exhausted'
               : (modelFailure ??
-                (denied ? 'access-denied' : (cause ?? (exhausted ? 'attempts-exhausted' : 'transient-failure'))))),
+                (denied
+                  ? cause === 'source-changed'
+                    ? cause
+                    : 'access-denied'
+                  : (cause ?? (exhausted ? 'attempts-exhausted' : 'transient-failure'))))),
           Math.min(30, 2 ** turn.attempts),
         ],
       );

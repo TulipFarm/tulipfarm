@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { turnRequester } from '@tulipfarm/conversations/turn-requester';
+import { GitHubSourceDenied } from '@tulipfarm/github/source-runtime';
 import type { ConversationPlanning, ReplyFence } from '@tulipfarm/conversations/runtime';
 import { relation, type AgentTransaction } from './store.ts';
 import {
@@ -16,7 +17,7 @@ import { boundRuntime } from './task-approval-gate.ts';
 
 type Transaction = AgentTransaction & { commonVersion: number };
 
-async function activePlan(tx: Transaction, fence: ReplyFence, linked: boolean) {
+async function activePlan(tx: Transaction, fence: ReplyFence, linked: boolean, lock = linked) {
   if (tx.commonVersion < planCompatibility.minimum) return null;
   const actor = await turnRequester(tx, fence.conversationId, fence.turnId);
   return z
@@ -29,7 +30,7 @@ async function activePlan(tx: Transaction, fence: ReplyFence, linked: boolean) {
       WHERE conversation_id=$1 AND starter_membership_id=$2 AND planning IS NOT NULL
         AND (NOT $4 OR source_turn_id=$3 OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_conversation_turns')} t WHERE t.id=$3 AND t.plan_id=p.id)
           OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_attempts')} a WHERE a.plan_id=p.id AND a.turn_id=$3 AND a.coordinator))
-      ORDER BY created_at DESC,id DESC LIMIT 1 ${linked ? 'FOR UPDATE' : ''}`,
+      ORDER BY created_at DESC,id DESC LIMIT 1 ${lock ? 'FOR UPDATE' : ''}`,
           [fence.conversationId, actor.membershipId, fence.turnId, linked],
         )
       ).rows[0] ?? null,
@@ -40,11 +41,14 @@ export const coordinatorContext: NonNullable<ConversationPlanning['context']> = 
   const plan = await activePlan(tx, fence, false);
   if (!plan || !['draft', 'active', 'paused'].includes(plan.lifecycle)) return null;
   const actor = await turnRequester(tx, fence.conversationId, fence.turnId);
-  const view = await createAgentPlans(boundRuntime(tx, fence.workspaceId)).read(
-    fence.workspaceId,
-    actor.userId,
-    plan.id,
-  );
+  const view = await createAgentPlans(boundRuntime(tx, fence.workspaceId))
+    .read(fence.workspaceId, actor.userId, plan.id)
+    .catch(async (error: unknown) => {
+      if (!(error instanceof GitHubSourceDenied) || error.code !== 'source-changed') throw error;
+      if (await activePlan(tx, fence, true, false)) throw error;
+      return null;
+    });
+  if (!view) return null;
   const attempt =
     (
       await tx.client.query(

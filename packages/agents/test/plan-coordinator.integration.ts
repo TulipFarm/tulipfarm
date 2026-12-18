@@ -14,7 +14,8 @@ import {
   recordCoordinatorModelTime,
   reserveCoordinatorModel,
 } from '../src/plan-runtime.ts';
-import { continueCoordinator } from '../src/plan-continuation.ts';
+import { continueCoordinator, coordinatorContext } from '../src/plan-continuation.ts';
+import { GitHubSourceDenied } from '@tulipfarm/github/source-runtime';
 import { registerExtension } from '@tulipfarm/extensions';
 import { hostedCreditPricingExtension } from '../../workspace-storage/test/hosted-credit-pricing.ts';
 
@@ -84,6 +85,7 @@ test(
       randomUUID(),
       {
         title: 'Verified agent setup',
+        budget: { toolCalls: 600, activeMilliseconds: 3600000, credits: 300 },
         planning: {
           requirements: [{ key: 'active', description: 'An active agent', tasks: ['setup'] }],
           prerequisites: [],
@@ -127,7 +129,7 @@ test(
     assert.equal(
       await admission(2_000_000_000_000n),
       claimed.attemptId,
-      '300 credits exactly fits the default allowance',
+      '300 credits exactly fits the configured coordinator allowance',
     );
     await assert.rejects(
       admission(2_000_000_000_001n),
@@ -257,6 +259,45 @@ test(
     view = await plans.read(w.id, w.userId, created.id);
     assert.equal(view.tasks.find(task => task.key === 'setup').state, 'completed');
     assert.equal(view.lifecycle, 'active', 'a deliverable is not final verification');
+    await t.test('changed GitHub evidence is omitted only for an independent turn', async () => {
+      const next = { ...fence, turnId: randomUUID() };
+      const nextMessage = randomUUID();
+      await db.platform.query(
+        `INSERT INTO ${table('tf_conversation_messages')} (id,conversation_id,sequence,author_kind,membership_id) VALUES ($1,$2,2,'human',$3)`,
+        [nextMessage, chatId, w.membershipId],
+      );
+      await db.platform.query(
+        `INSERT INTO ${table('tf_conversation_turns')} (id,conversation_id,source_message_id,accepted_sequence,responder,status)
+         VALUES ($1,$2,$3,2,'reverse-text-v1','queued')`,
+        [next.turnId, chatId, nextMessage],
+      );
+      const context = (turn, failure) =>
+        runtime.transaction(w.id, coordinator.compatibility, tx =>
+          coordinatorContext(
+            {
+              ...tx,
+              client: {
+                query: (sql, args) => {
+                  if (failure && sql.includes('SELECT c.id,c.tool,c.status,s.sources,s.output')) throw failure;
+                  return tx.client.query(sql, args);
+                },
+              },
+            },
+            turn,
+          ),
+        );
+      try {
+        assert.match(await context(next), /Existing saved plan/);
+        const changed = new GitHubSourceDenied('source-changed');
+        assert.equal(await context(next, changed), null);
+        await assert.rejects(context(fence, changed), error => error === changed);
+        const revoked = new GitHubSourceDenied('source-access-revoked');
+        await assert.rejects(context(next, revoked), error => error === revoked);
+      } finally {
+        await db.platform.query(`DELETE FROM ${table('tf_conversation_turns')} WHERE id=$1`, [next.turnId]);
+        await db.platform.query(`DELETE FROM ${table('tf_conversation_messages')} WHERE id=$1`, [nextMessage]);
+      }
+    });
     const verify = await coordinator.claimCoordinator(w.id, w.userId, await origin('plans.claim'), {
       planId: created.id,
       task: 'verify',
