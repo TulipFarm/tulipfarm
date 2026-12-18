@@ -301,6 +301,10 @@ export type ToolResult = {
   ref?: string;
   compacted?: 'summary' | 'stub';
   readonly cardReceipt?: CardReceipt;
+  readonly readOnly?: boolean;
+  readonly executionStatus?:
+    | ReturnType<typeof import('@tulipfarm/conversations/tool-activity').toolOutcomeStatus>
+    | 'skipped';
   reviewCard?: ReviewCardReference;
   reviewPending?: boolean;
 };

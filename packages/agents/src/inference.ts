@@ -95,6 +95,7 @@ import {
 } from './slack-render.ts';
 import { layoutAwaitsInput, type ReplyRenderInput } from '@tulipfarm/conversations/layout-contracts';
 import { isWorkTool } from './non-work-tools.ts';
+import { readOnlyCall } from './tools-catalog.ts';
 import {
   cappedOutput,
   parseToolNotes,
@@ -110,7 +111,7 @@ import {
   toolResultReadTool,
 } from './reply-context.ts';
 import type { ReplyStatus } from '@tulipfarm/conversations/events';
-import { toolDisplayName } from '@tulipfarm/conversations/tool-activity';
+import { toolDisplayName, toolOutcomeStatus } from '@tulipfarm/conversations/tool-activity';
 import { modelFallbackReason, type ModelFallbackReason } from '@tulipfarm/config/model-fallback';
 export { serverSentEvents } from './inference-stream.ts';
 
@@ -197,6 +198,7 @@ import {
   reviewCardReceipt,
   cardResult,
   madeCard,
+  isWriteResult,
   wroteInReply,
   appToolsRan,
   cardInReply,
@@ -1251,7 +1253,9 @@ export async function inferWithTools(
   const preserveReceipt = (entry: ToolResult, shortened: string) =>
     entry.cardReceipt || entry.reviewCard
       ? `Review receipt at call time (not approval): ${JSON.stringify({ card: entry.reviewCard, receipt: entry.cardReceipt })}\n${shortened}`
-      : shortened;
+      : entry.executionStatus && isWriteResult(entry)
+        ? `Tool status at call time: ${entry.executionStatus}\n${shortened}`
+        : shortened;
   const cap = (results: ToolResult[], step: number) => {
     for (const entry of results) {
       const reference = entry.reviewCard;
@@ -2874,6 +2878,11 @@ export async function inferWithTools(
       const reviewCard = reviewCardReference(call.tool, value);
       return {
         ...result(native, toolOutput(call, value), false),
+        readOnly: readOnlyCall(call),
+        executionStatus:
+          value && typeof value === 'object' && 'executed' in value && value.executed === false
+            ? 'skipped'
+            : toolOutcomeStatus(value, call.tool),
         ...(cardReceipt ? { cardReceipt } : {}),
         ...(reviewCard ? { reviewCard } : {}),
       };

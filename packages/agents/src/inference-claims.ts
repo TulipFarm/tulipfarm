@@ -85,7 +85,7 @@ export function unfinishedReplyFor(items: readonly LoopItem[]): string {
           if (code === 'table-not-found') missingLookup = true;
           else if (code !== 'repeated-tool-failure' || !missingLookup) onlyLookup = false;
         } else if (isWorkTool(result.name) || code || result.error) onlyLookup = false;
-        if (!result.error && !code && isWorkTool(result.name) && !readOnlyNativeTools.has(result.name)) changed = true;
+        if (confirmedWrite(result)) changed = true;
         const label = activityByNativeName.get(result.name);
         if (!label) continue;
         outcomes.delete(label);
@@ -653,27 +653,30 @@ export const cardResult = (result: ToolResult) =>
 export const madeCard = (result: ToolResult) => cardResult(result) !== undefined;
 
 const pendingCard = (result: ToolResult) => /^[^{]*\{"error":"approval-pending"/.test(result.output);
+function isCompletedResult(result: ToolResult) {
+  if (result.error || result.cardReceipt || result.reviewCard || result.reviewPending) return false;
+  return result.executionStatus !== undefined
+    ? result.executionStatus === 'completed'
+    : !result.compacted && toolResultValue(result.output) !== undefined && !toolErrorCode(result.output);
+}
+
+export function isWriteResult(result: ToolResult) {
+  return !result.readOnly && isWorkTool(result.name) && !readOnlyNativeTools.has(result.name);
+}
+
+function confirmedWrite(result: ToolResult) {
+  return isWriteResult(result) && isCompletedResult(result);
+}
+
 export const wroteInReply = (items: readonly LoopItem[]) =>
-  items.some(
-    item =>
-      item.kind === 'results' &&
-      item.results.some(
-        result =>
-          !result.error &&
-          !/^[^{]*\{"error":/.test(result.output) &&
-          isWorkTool(result.name) &&
-          !readOnlyNativeTools.has(result.name),
-      ),
-  );
+  items.some(item => item.kind === 'results' && item.results.some(confirmedWrite));
 
 export const appToolsRan = (items: readonly LoopItem[]) =>
   new Set(
     items.flatMap(item =>
       item.kind === 'results'
         ? item.results
-            .filter(
-              result => !result.error && !/^[^{]*\{"error":/.test(result.output) && result.name.startsWith('apps_'),
-            )
+            .filter(result => result.name.startsWith('apps_') && isCompletedResult(result))
             .map(result => result.name.replaceAll('_', '.'))
         : [],
     ),
