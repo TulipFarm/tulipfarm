@@ -1,0 +1,32 @@
+[package]
+name = "tulipfarm-workspaces"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+deadpool-postgres.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+hmac.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tulipfarm-error.workspace = true
+sha2.workspace = true
+tokio-postgres.workspace = true
+tracing.workspace = true
+tulipfarm-access.workspace = true
+tulipfarm-config.workspace = true
+tulipfarm-db.workspace = true
+tulipfarm-keyring.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }

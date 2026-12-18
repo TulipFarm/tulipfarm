@@ -121,6 +121,11 @@ impl Policy {
         {
             return false;
         }
+        self.matches_host(request, has_fallback)
+    }
+
+    pub(super) fn matches_host(&self, request: &Request, has_fallback: bool) -> bool {
+        let path = request.uri().path();
         let Some(api) = self.api_host.as_ref().filter(|_| has_fallback) else {
             return true;
         };

@@ -439,6 +439,10 @@ test(
       await migrate(owner, directory);
       const api = await connect(`postgresql://tulipfarm:${passwords.application}@${server}/tulipfarm`);
       clients.push(api);
+      await api.query('SELECT app.workspace_candidates(gen_random_uuid())');
+      for (const table of ['discovery_candidates', 'discovery_coverage']) {
+        await assert.rejects(api.query(`SELECT * FROM app.${table}`), { code: '42501' });
+      }
       await assertOnboardingAccess(owner, api);
       for (const rerun of [() => migrate(owner, directory), () => bootstrap(adminUrl, passwords)]) {
         await rerun();

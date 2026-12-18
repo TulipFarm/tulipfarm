@@ -258,6 +258,7 @@ export async function grantWorkspaceSettingsAuthority(client: SqlClient, workspa
   await client.query(
     `GRANT SELECT ON ${qualified(names.schema, commonTables.memberships)}, ${qualified(names.schema, commonTables.authorizationLock)} TO ${role}`,
   );
+  await client.query(`GRANT TRIGGER ON ${qualified(names.schema, commonTables.memberships)} TO ${role}`);
   await client.query(
     `GRANT UPDATE(lock_version) ON ${qualified(names.schema, commonTables.authorizationLock)} TO ${role}`,
   );

@@ -1,6 +1,7 @@
 import { APIError } from 'better-auth/api';
 import { createBackgroundJob, log } from '@tulipfarm/observability';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { workspaceAdapter } from './workspace-adapter.ts';
 import { z } from 'zod';
 import {
   createWorkspaceSchema,
@@ -64,7 +65,8 @@ export function registerWorkspaces(
   temporal: ReturnType<typeof createTemporalClient>,
 ) {
   const { auth, pool } = dependencies;
-  const verifyChallenge = createTurnstileVerifier(turnstileConfig(), authConfig().webOrigin, 'create_workspace');
+  const challenge = turnstileConfig();
+  const verifyChallenge = createTurnstileVerifier(challenge, authConfig().webOrigin, 'create_workspace');
   const creationRequest = createWorkspaceSchema
     .extend({
       slug: createWorkspaceSchema.shape.slug.optional(),
@@ -122,6 +124,68 @@ export function registerWorkspaces(
     routes.addHook('onRequest', async (_request, reply) => {
       if (!store) return reply.code(503).send({ error: 'Workspace storage is unavailable' });
     });
+    const body = {
+      type: 'object',
+      additionalProperties: false,
+      required: ['requestId', 'name'],
+      properties: {
+        requestId: { type: 'string', format: 'uuid' },
+        name: { type: 'string', minLength: 1, maxLength: 80 },
+        slug: { type: 'string', minLength: 3, maxLength: 48, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' },
+        challengeToken: { type: 'string', maxLength: 2048 },
+        icon: { type: 'string', maxLength: 45000 },
+      },
+    };
+    const internal = {
+      schema: { hide: true },
+      onRequest: async (request: FastifyRequest, reply: import('fastify').FastifyReply) => {
+        if (!workspaceAdapter(request)) return reply.code(404).send();
+      },
+    };
+    routes.get('/internal/workspace-policy', internal, async (request, reply) => {
+      const session = await requestSession(request, auth);
+      if (!session) return reply.code(401).send({ error: 'Sign in to list workspaces' });
+      return { user: session.user.id };
+    });
+    routes.post(
+      '/internal/workspace-policy',
+      { ...internal, schema: { hide: true, operationId: 'createWorkspaceV1', body } },
+      async (request, reply) => {
+        const session = await requestSession(request, auth);
+        if (!session) return reply.code(401).send({ error: 'Sign in to create a workspace' });
+        const parsed = creationRequest.safeParse(request.body);
+        if (!parsed.success)
+          return reply.code(400).send({ error: 'Enter a workspace name and a valid, unreserved URL' });
+        const input = parsed.data;
+        return {
+          user: session.user.id,
+          input,
+          requiresChallenge: challenge !== null,
+          slug: input.slug ?? (await pickWorkspaceSlug(pool, input.name)),
+          ...workspaceLimitOptions(session.user.email),
+        };
+      },
+    );
+    const action = z.discriminatedUnion('action', [
+      z.object({ action: z.literal('verify'), token: z.string().max(2048).nullable() }),
+      z.object({ action: z.literal('slug'), name: z.string().max(80) }),
+      z.object({ action: z.literal('dispatch'), id: z.uuid() }),
+    ]);
+    routes.post('/internal/workspace-action', internal, async (request, reply) => {
+      const command = action.parse(request.body);
+      if (command.action === 'slug') return { slug: await pickWorkspaceSlug(pool, command.name) };
+      if (command.action === 'dispatch') await dispatch(command.id);
+      else {
+        try {
+          await verifyChallenge(command.token);
+        } catch (error) {
+          if (error instanceof APIError)
+            return reply.code(error.statusCode === 503 ? 503 : 403).send({ error: error.message });
+          throw error;
+        }
+      }
+      return { ok: true };
+    });
     routes.post(
       '/workspaces',
       {
@@ -129,18 +193,7 @@ export function registerWorkspaces(
           operationId: 'createWorkspaceV1',
           summary: 'Create a workspace and initialize its Soul',
           tags: ['Workspaces'],
-          body: {
-            type: 'object',
-            additionalProperties: false,
-            required: ['requestId', 'name'],
-            properties: {
-              requestId: { type: 'string', format: 'uuid' },
-              name: { type: 'string', minLength: 1, maxLength: 80 },
-              slug: { type: 'string', minLength: 3, maxLength: 48, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' },
-              challengeToken: { type: 'string', maxLength: 2048 },
-              icon: { type: 'string', maxLength: 45000 },
-            },
-          },
+          body,
           response: {
             200: jsonWorkspace,
             202: jsonWorkspace,

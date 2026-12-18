@@ -29,6 +29,7 @@ tracing.workspace = true
 tulipfarm-config.workspace = true
 tulipfarm-telemetry.workspace = true
 tulipfarm-db.workspace = true
+tulipfarm-workspaces.workspace = true
 url.workspace = true
 uuid.workspace = true
 

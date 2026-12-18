@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { databaseProvider, DatabaseError, hasStatus } from './config.ts';
 import { readSecret, rolePasswords, saveSecret } from './secrets.ts';
 import { bootstrap, connect, loginConnectionUrl } from './postgres.ts';
+import { reconcileWorkspaceDiscovery } from './workspace-discovery.ts';
 import { loadDatabaseExtensions, migrate } from './migrations.ts';
 import { installExtensions } from './extensions.ts';
 import { workspaceStoragePreflight } from './workspace-preflight.ts';
@@ -168,6 +169,7 @@ async function main() {
           ).rows.map(row => String(row.workspace_id)),
       });
       const failed = results.filter(result => result.status !== 'applied');
+      if (!failed.length) await reconcileWorkspaceDiscovery(listClient);
       process.stdout.write(
         `${JSON.stringify({ migrations: migrations.length, applied: results.length - failed.length, failed })}\n`,
       );

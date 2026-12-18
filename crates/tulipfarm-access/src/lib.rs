@@ -178,6 +178,22 @@ pub async fn lock_authorization(
     }
 }
 
+pub async fn has_active_membership(
+    tx: &Transaction<'_>,
+    schema: &str,
+    user: &str,
+) -> Result<bool, tokio_postgres::Error> {
+    tx.query_opt(
+        &format!(
+            "SELECT 1 FROM {} WHERE user_id=$1 AND removed_at IS NULL LIMIT 1",
+            qualified(schema, "tf_memberships")
+        ),
+        &[&user],
+    )
+    .await
+    .map(|row| row.is_some())
+}
+
 pub async fn current_member(
     tx: &Transaction<'_>,
     schema: &str,

@@ -3,20 +3,37 @@ import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { fixture, connect } from '../../../../packages/workspace-storage/test/integration/fixture.ts';
+import {
+  fixture,
+  connect,
+  markWorkspaceReady,
+} from '../../../../packages/workspace-storage/test/integration/fixture.ts';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
+import { reconcileWorkspaceDiscovery } from '../../src/workspace-discovery.ts';
 
-async function registerWorkspace(db, id, stage = 'ready') {
+test('discovery backfills existing memberships, handles missing coverage and tracks removal', async t => {
+  const db = await fixture();
+  t.after(() => db.close());
+  await db.platform.query(`SET search_path TO app; DROP TABLE IF EXISTS app.accounts;
+${await readFile(new URL('../../migrations/0001_baseline.sql', import.meta.url), 'utf8')}`);
+  const w = await db.create();
+  await markWorkspaceReady(db.platform, w.id);
   await db.platform.query(
-    `WITH u AS (INSERT INTO app.users (name, email, email_verified) VALUES ('Test', replace($1::uuid::text, '-', '') || '@example.test', true) RETURNING id)
-    INSERT INTO app.workspaces (id, request_id, created_by, name, slug) SELECT $1::uuid, gen_random_uuid(), id, 'Test', 'ws-' || replace($1::uuid::text, '-', '') FROM u`,
-    [id],
+    await readFile(new URL('../../migrations/0024_workspace_discovery.sql', import.meta.url), 'utf8'),
   );
-  await db.platform.query(
-    `INSERT INTO app.workspace_storage (workspace_id, stage, runtime_credential, migration_credential, confirmation_credential) VALUES ($1, $2, '{}', '{}', '{}')`,
-    [id, stage],
-  );
-}
+  const candidates = async () =>
+    (await db.platform.query('SELECT app.workspace_candidates($1) AS ids', [w.userId])).rows[0].ids;
+  const table = `"${w.names.schema}".tf_memberships`;
+  assert.deepEqual(await candidates(), [w.id]);
+  await db.platform.query(`UPDATE ${table} SET removed_at=now() WHERE user_id=$1`, [w.userId]);
+  assert.deepEqual(await candidates(), []);
+  await db.platform.query(`DROP TRIGGER discovery_member ON ${table}`);
+  assert.deepEqual(await candidates(), [w.id]);
+  await reconcileWorkspaceDiscovery(db.platform);
+  assert.deepEqual(await candidates(), []);
+  await db.platform.query(`UPDATE ${table} SET removed_at=NULL WHERE user_id=$1`, [w.userId]);
+  assert.deepEqual(await candidates(), [w.id]);
+});
 
 async function rollout(connectionString) {
   const child = spawn(process.execPath, ['src/cli.ts', 'workspace-rollout', '--env', 'local'], {
@@ -46,7 +63,7 @@ test('workspace rollout CLI preserves existing rows and receipts across partial 
 ${await readFile(new URL('../../migrations/0001_baseline.sql', import.meta.url), 'utf8')}`);
   const stream = await workspaceTableMigrations();
   const workspaces = [await db.create(stream), await db.create(stream)];
-  for (const workspace of workspaces) await registerWorkspace(db, workspace.id);
+  for (const workspace of workspaces) await markWorkspaceReady(db.platform, workspace.id);
   const receipts = async workspace =>
     (
       await db.platform.query(
@@ -120,7 +137,7 @@ test('workspace rollout CLI reports target history drift without changing receip
   await db.platform.query(`SET search_path TO app; DROP TABLE IF EXISTS app.accounts;
 ${await readFile(new URL('../../migrations/0001_baseline.sql', import.meta.url), 'utf8')}`);
   const workspace = await db.create();
-  await registerWorkspace(db, workspace.id);
+  await markWorkspaceReady(db.platform, workspace.id);
   assert.equal((await rollout(db.connectionString)).code, 0);
   await db.platform.query(
     "UPDATE database_management.common_target SET target='stale', stream=jsonb_set(stream,'{0,checksum}',to_jsonb(repeat('0',64)))",

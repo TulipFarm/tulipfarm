@@ -1,5 +1,6 @@
 import helmet from '@fastify/helmet';
 import cors from '@fastify/cors';
+import { workspaceAdapter } from './workspace-adapter.ts';
 import rateLimit, { normalizeIP } from '@fastify/rate-limit';
 import type { FastifyInstance, FastifyReply, FastifyRequest, FastifyServerOptions } from 'fastify';
 import { requestSession } from './request-session.ts';
@@ -187,6 +188,7 @@ export function registerSecurity(app: FastifyInstance, webOrigin: string) {
           return;
         }
       }
+      if (request.routeOptions.url === '/v1/internal/workspace-action' && workspaceAdapter(request)) return;
       if (await exceeded(request, reply, general, 'address')) return reply;
       if (operation === 'getHealthV1' && (await exceeded(request, reply, diagnostics, 'diagnostics'))) return reply;
       if (request.method === 'OPTIONS' && request.headers.origin && request.headers['access-control-request-method'])

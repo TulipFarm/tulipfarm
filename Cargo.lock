@@ -3547,6 +3547,7 @@ dependencies = [
  "tulipfarm-config",
  "tulipfarm-db",
  "tulipfarm-telemetry",
+ "tulipfarm-workspaces",
  "url",
  "uuid",
 ]
@@ -3805,6 +3806,31 @@ dependencies = [
  "tulipfarm-keyring",
  "tulipfarm-object-storage",
  "url",
+ "uuid",
+]
+
+[[package]]
+name = "tulipfarm-workspaces"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "deadpool-postgres",
+ "futures-util",
+ "hex",
+ "hmac 0.12.1",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+ "tokio",
+ "tokio-postgres",
+ "tracing",
+ "tulipfarm-access",
+ "tulipfarm-config",
+ "tulipfarm-db",
+ "tulipfarm-error",
+ "tulipfarm-keyring",
  "uuid",
 ]
 

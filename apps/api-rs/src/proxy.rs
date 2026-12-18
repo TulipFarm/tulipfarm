@@ -1,5 +1,6 @@
 mod policy;
 mod snapshot;
+mod workspaces;
 use anyhow::{Context, Result, ensure};
 use axum::{
     Router,
@@ -58,7 +59,17 @@ pub async fn configure(app: Router, local: SocketAddr) -> Result<Router> {
         app = snapshot::register(app, snapshot::AUTH, auth);
         app = snapshot::register(app, snapshot::GUIDE, guide);
     }
-    Ok(router(app, fallback, policy))
+    let router = router(app, fallback, policy);
+    if let Some(address) = fallback
+        && tulipfarm_config::isolated_storage_enabled(&env::vars().collect())?
+    {
+        return Ok(
+            router.layer(axum::Extension(Arc::new(workspaces::Collection::new(
+                address,
+            )?))),
+        );
+    }
+    Ok(router)
 }
 
 fn router(app: Router, fallback: Option<SocketAddr>, policy: Policy) -> Router {
@@ -94,8 +105,19 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         .get::<Arc<tulipfarm_telemetry::TelemetryReporter>>()
         .cloned();
     let method = request.method().clone();
+    request.headers_mut().remove(workspaces::HEADER);
+    let collection = request
+        .extensions()
+        .get::<Arc<workspaces::Collection>>()
+        .filter(|_| {
+            request.uri().path() == workspaces::PATH
+                && matches!(method, Method::GET | Method::POST)
+                && policy.matches_host(&request, true)
+        })
+        .cloned();
     let native = policy.native(&request, front.fallback.is_some());
     let route = match (native, request.uri().path()) {
+        _ if collection.is_some() => workspaces::PATH,
         (true, "/") => "/",
         (true, "/v1/health") => "/v1/health",
         (true, "/v1/health/live") => "/v1/health/live",
@@ -111,6 +133,12 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         if native {
             (policy.respond(request, ip, next).await, "rust")
         } else if let Some((address, client)) = &front.fallback {
+            if let Some(collection) = collection {
+                let response = collection
+                    .handle(client.clone(), request, ip, context.as_ref())
+                    .await;
+                return (response, "rust");
+            }
             match forward(client.clone(), *address, request, ip, context.as_ref()).await {
                 Ok(response) => (response, "typescript"),
                 Err(status) => {

@@ -195,6 +195,14 @@ pub async fn grant_workspace_settings_authority(
     .await?;
     tx.execute(
         &format!(
+            "GRANT TRIGGER ON {} TO {role}",
+            qualified(&names.schema, common_tables::MEMBERSHIPS)
+        ),
+        &[],
+    )
+    .await?;
+    tx.execute(
+        &format!(
             "GRANT UPDATE(lock_version) ON {} TO {role}",
             qualified(&names.schema, common_tables::AUTHORIZATION_LOCK),
         ),
