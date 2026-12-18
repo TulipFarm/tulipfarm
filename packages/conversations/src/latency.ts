@@ -11,6 +11,7 @@ import type { ConversationRuntime } from './runtime.ts';
 
 const number = z.number().finite().nonnegative();
 const snapshotSchema = z.object({
+  publication: z.object({ buckets: z.array(number).length(chatLatencyBounds.length), count: number, total: number }),
   durations: z.array(
     z.object({
       phase: z.enum(chatLatencyPhases),
@@ -27,6 +28,7 @@ const snapshotSchema = z.object({
 
 export function emptyChatLatency(): ChatLatencySnapshot {
   return {
+    publication: { buckets: chatLatencyBounds.map(() => 0), count: 0, total: 0 },
     durations: chatLatencyPhases.map(phase => ({ phase, buckets: chatLatencyBounds.map(() => 0), count: 0, total: 0 })),
     states: chatLatencyStates.map(state => ({ state, count: 0 })),
     oldest: chatLatencyAlerts.map(phase => ({ phase, seconds: 0 })),
@@ -36,6 +38,9 @@ export function emptyChatLatency(): ChatLatencySnapshot {
 }
 
 export function mergeChatLatency(target: ChatLatencySnapshot, source: ChatLatencySnapshot) {
+  target.publication.count += source.publication.count;
+  target.publication.total += source.publication.total;
+  for (const [index, count] of source.publication.buckets.entries()) target.publication.buckets[index]! += count;
   for (const item of source.durations) {
     const combined = target.durations.find(value => value.phase === item.phase)!;
     combined.count += item.count;
@@ -85,11 +90,25 @@ export async function readChatLatency(runtime: ConversationRuntime, workspaceId:
         ('dispatch',CASE WHEN timing_dispatched_at IS NOT NULL THEN greatest(0,extract(epoch FROM timing_dispatched_at-timing_started_at)::double precision) END),
         ('worker-start',CASE WHEN timing_claimed_at>=timing_dispatched_at THEN extract(epoch FROM timing_claimed_at-timing_dispatched_at)::double precision END)
       ) AS durations(phase,seconds) WHERE seconds IS NOT NULL
+    ), publications AS (
+      SELECT extract(epoch FROM max(r.created_at)-d.created_at)::double precision AS seconds
+      FROM ${qualified(tx.schema, 'tf_table_proposal_receipts')} r
+      JOIN ${qualified(tx.schema, 'tf_table_proposal_decisions')} d ON d.proposal_id=r.proposal_id
+      JOIN ${qualified(tx.schema, 'tf_table_proposals')} p ON p.id=r.proposal_id
+      WHERE r.receipt->>'status'='completed' AND d.decision='approve' AND p.redacted_at IS NULL
+      GROUP BY p.id,d.created_at
+      HAVING max(r.created_at)>=statement_timestamp()-interval '24 hours'
+        AND count(*)=jsonb_array_length(p.manifest->'plans')
     ), distributions AS (
       SELECT p.phase,count(s.seconds)::integer AS count,COALESCE(sum(s.seconds),0) AS total
       FROM unnest($1::text[]) p(phase) LEFT JOIN samples s ON s.phase=p.phase GROUP BY p.phase
     )
     SELECT jsonb_build_object(
+      'publication',jsonb_build_object(
+        'count',(SELECT count(*) FROM publications),
+        'total',(SELECT COALESCE(sum(seconds),0) FROM publications),
+        'buckets',(SELECT jsonb_agg((SELECT count(*) FROM publications WHERE seconds<=bound) ORDER BY ordinal)
+          FROM unnest($2::double precision[]) WITH ORDINALITY b(bound,ordinal))),
       'durations',(SELECT jsonb_agg(jsonb_build_object('phase',d.phase,'count',d.count,'total',d.total,
         'buckets',(SELECT jsonb_agg(n ORDER BY ordinal) FROM (
           SELECT b.ordinal,count(s.seconds)::integer AS n FROM unnest($2::double precision[]) WITH ORDINALITY b(bound,ordinal)

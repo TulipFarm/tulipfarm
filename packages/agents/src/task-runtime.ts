@@ -674,7 +674,7 @@ export function createTaskRuntime(
           .parse(
             (
               await tx.client.query(
-                `SELECT id, call->>'tool' IN ('api.request','secrets.request','browser.handoff','coding.run') AS api FROM ${relation(tx, 'tf_agent_tool_calls')} WHERE run_id=$1 AND id=ANY($2::uuid[]) AND status NOT IN ('completed','failed','blocked') ORDER BY sequence`,
+                `SELECT id, call->>'tool' IN ('api.request','secrets.request','browser.handoff') AS api FROM ${relation(tx, 'tf_agent_tool_calls')} WHERE run_id=$1 AND id=ANY($2::uuid[]) AND status NOT IN ('completed','failed','blocked') ORDER BY sequence`,
                 [runId, callIds],
               )
             ).rows,
@@ -1176,7 +1176,7 @@ export function createTaskRuntime(
                 [tool.runId, tool.step],
               );
             await tx.client.query(
-              `UPDATE ${relation(tx, 'tf_agent_tasks')} t SET status=$3 WHERE t.id=$1 AND t.status IN ('pending','waiting-approval') AND EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_task_runs')} b JOIN ${relation(tx, 'tf_agent_tool_calls')} c ON c.run_id=b.run_id WHERE b.task_id=t.id AND b.generation=t.generation AND b.run_id=$2 AND c.id=$4 AND (c.call->>'tool' LIKE 'slack.%' OR c.call->>'tool' LIKE 'mcp.%' OR c.call->>'tool' LIKE 'github.personal.%' OR c.call->>'tool' IN ('api.request','secrets.request','browser.handoff','coding.run')))`,
+              `UPDATE ${relation(tx, 'tf_agent_tasks')} t SET status=$3 WHERE t.id=$1 AND t.status IN ('pending','waiting-approval') AND EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_task_runs')} b JOIN ${relation(tx, 'tf_agent_tool_calls')} c ON c.run_id=b.run_id WHERE b.task_id=t.id AND b.generation=t.generation AND b.run_id=$2 AND c.id=$4 AND (c.call->>'tool' LIKE 'slack.%' OR c.call->>'tool' LIKE 'mcp.%' OR c.call->>'tool' LIKE 'github.personal.%' OR c.call->>'tool' IN ('api.request','secrets.request','browser.handoff')))`,
               [taskId, tool.runId, result === 'waiting' ? 'waiting-approval' : 'pending', tool.callId],
             );
           });
@@ -1876,7 +1876,21 @@ export function createTaskRuntime(
           await tx.client.query(
             `SELECT t.id FROM ${relation(tx, 'tf_agent_tasks')} t
             WHERE (
-              t.status='pending'
+              (
+                t.status='pending'
+                AND NOT (
+                  EXISTS (
+                    SELECT 1 FROM ${relation(tx, 'tf_agent_task_runs')} b
+                    JOIN ${relation(tx, 'tf_agent_tool_calls')} c ON c.run_id=b.run_id
+                    WHERE b.task_id=t.id AND b.generation=t.generation AND c.status='waiting' AND c.call->>'tool'='coding.run'
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM ${relation(tx, 'tf_agent_task_runs')} b2
+                    JOIN ${relation(tx, 'tf_agent_tool_calls')} c2 ON c2.run_id=b2.run_id
+                    WHERE b2.task_id=t.id AND b2.generation=t.generation AND c2.status='pending'
+                  )
+                )
+              )
               OR EXISTS (
                 SELECT 1 FROM ${relation(tx, 'tf_agent_task_model_accounting')} c
                 JOIN ${relation(tx, 'tf_model_attempts')} a ON a.id=c.attempt_id

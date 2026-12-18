@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { afterCommitMark, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import { afterCommit, afterCommitMark, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import {
   AccessDenied,
   canAccessAsset,
@@ -12,7 +12,7 @@ import {
 } from '@tulipfarm/access';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { WorkflowConflict } from '@tulipfarm/workflows';
-import { errorAttributes, recordAgentSetup } from '@tulipfarm/observability';
+import { errorAttributes, recordAgentSetup, recordOperationDuration } from '@tulipfarm/observability';
 import { createAgentAuthoring } from './authoring.ts';
 import { createSavedAgentService } from './saved-service.ts';
 import {
@@ -478,8 +478,7 @@ export function createAgentSetup(
     }
   }
   async function advance(workspaceId: string, user: string | HumanActor, commandId: string) {
-    let settled: { status: string; error: string | null; cause?: unknown } | undefined;
-    const result = await withHuman(runtime, workspaceId, user, 'write', async (tx, actor) => {
+    return withHuman(runtime, workspaceId, user, 'write', async (tx, actor) => {
       installed(tx);
       let command = await loadCommand(tx, actor, commandId);
       const draft = await loadDraft(tx, actor, command.agent_id, command.version);
@@ -527,15 +526,18 @@ export function createAgentSetup(
           cause = error;
         }
       }
-      await tx.client.query(
-        `UPDATE ${relation(tx, 'tf_agent_setup_commands')} SET status=$2,saved_revision=$3,error=$4,updated_at=clock_timestamp() WHERE id=$1`,
+      const settled = await tx.client.query<{ seconds: number }>(
+        `UPDATE ${relation(tx, 'tf_agent_setup_commands')} SET status=$2,saved_revision=$3,error=$4,updated_at=clock_timestamp() WHERE id=$1
+         RETURNING EXTRACT(EPOCH FROM (updated_at - created_at))::float8 AS seconds`,
         [command.id, command.status, command.saved_revision, command.error],
       );
-      settled = { status: command.status, error: command.error, ...(cause === undefined ? {} : { cause }) };
+      const seconds = settled.rows[0]?.seconds;
+      afterCommit(tx.client, () => {
+        recordAgentSetup(command.status, command.error, cause);
+        if (seconds !== undefined) recordOperationDuration('agent.setup', command.status, seconds);
+      });
       return receipt(command, await linkedWorkflowFor(tx, command));
     });
-    if (settled) recordAgentSetup(settled.status, settled.error, settled.cause);
-    return result;
   }
   async function readCommand(workspaceId: string, user: string | HumanActor, commandId: string) {
     return withHuman(runtime, workspaceId, user, 'read', async (tx, actor) => {

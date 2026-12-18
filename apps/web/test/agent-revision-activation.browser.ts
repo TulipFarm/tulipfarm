@@ -94,6 +94,18 @@ test('existing-agent instructions save and activation in the real app', { timeou
     });
     let activeContext;
     async function open(state, tab = 'instructions') {
+      function acceptSave(command, input) {
+        command.status = 'accepted';
+        state.detail = {
+          ...state.detail,
+          name: input.definition.name,
+          definition: input.definition,
+          savedRevision: command.savedRevision,
+          definitionRevision: 'd'.repeat(64),
+        };
+        state.accepted = true;
+      }
+
       await activeContext?.close();
       const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
       activeContext = context;
@@ -118,21 +130,13 @@ test('existing-agent instructions save and activation in the real app', { timeou
             savedRevision: state.saveStatus === 'accepted' ? 'c'.repeat(40) : null,
           };
           state.commands.set(command.commandId, { command, input });
+          if (command.status === 'accepted') acceptSave(command, input);
           json = command;
         } else if (method === 'GET' && path.includes('/agents/commands/')) {
           const { command, input } = state.commands.get(path.split('/').at(-1));
           state.polls++;
-          const accepted = state.saveStatus === 'accepted' && (!state.queued || state.polls > 1);
-          if (accepted) {
-            command.status = 'accepted';
-            state.detail = {
-              ...state.detail,
-              name: input.definition.name,
-              definition: input.definition,
-              savedRevision: command.savedRevision,
-              definitionRevision: 'd'.repeat(64),
-            };
-            state.accepted = true;
+          if (command.status === 'preparing' && state.saveStatus === 'accepted' && state.polls > 1) {
+            acceptSave(command, input);
           }
           json = command;
         } else if (method === 'POST' && path.endsWith(`/agents/${id}/activations/replace`)) {
@@ -232,6 +236,7 @@ test('existing-agent instructions save and activation in the real app', { timeou
       await instructions(page).fill('Answer with the latest handbook instructions.');
       await save(page).click();
       await live(page).waitFor();
+      assert.equal(state.polls, 0);
       assert.deepEqual(
         state.writes.map(write => write.kind),
         ['save', 'activate'],

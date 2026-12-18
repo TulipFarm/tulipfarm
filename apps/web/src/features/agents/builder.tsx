@@ -6,6 +6,7 @@ import { Button } from '@tulipfarm/sprout/button';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Field } from '@tulipfarm/sprout/field';
 import { Form, FormFooter } from '@tulipfarm/sprout/form';
+import { Spinner } from '@tulipfarm/sprout/spinner';
 import { Textarea } from '@tulipfarm/sprout/textarea';
 import { useFeatureRead } from '@/lib/query';
 import { useTableWrite } from '@/features/tables/use-table-write';
@@ -97,9 +98,10 @@ export function AgentBuilder({
       setCommandId(receipt.commandId);
     },
   );
+  const needsPoll = !!commandId && (!latest || latest.status === 'preparing');
   const status = useFeatureRead({
     key: ['agents', 'setup-command', id, commandId],
-    enabled: !!commandId && !concealed,
+    enabled: needsPoll && !concealed,
     load: (signal: AbortSignal) => {
       if (!commandId) throw new Error('No setup command selected');
       return api.setupCommand(commandId, signal);
@@ -108,7 +110,7 @@ export function AgentBuilder({
     interval: 1000,
     maxChecks: 60,
   });
-  const receipt = commandId && status.state.kind === 'ready' ? status.state.data : latest;
+  const receipt = needsPoll && status.state.kind === 'ready' ? status.state.data : latest;
   useEffect(() => {
     if (receipt?.status === 'saved' || receipt?.status === 'active') {
       setSavedKey(JSON.stringify(draft));
@@ -131,7 +133,7 @@ export function AgentBuilder({
   const sending = write.state.kind === 'sending' || (!!commandId && (!receipt || receipt.status === 'preparing'));
   const uncertain =
     write.state.kind === 'uncertain' ||
-    (!!commandId && (status.state.kind === 'error' || status.state.kind === 'unavailable'));
+    (needsPoll && (status.state.kind === 'error' || status.state.kind === 'unavailable'));
   const terminal = receipt && receipt.status !== 'preparing';
   const locked = sending || uncertain || !!terminal || concealed;
   const dirty = JSON.stringify(draft) !== savedKey;
@@ -308,31 +310,48 @@ export function AgentBuilder({
                 }
               >
                 <WriteFeedback
-                  state={write.state}
+                  state={write.state.kind === 'sending' ? { kind: 'idle' } : write.state}
                   checkStatus={() => {
                     if (commandId) void status.refresh();
                     else if ('input' in write.state) void write.submit(write.state.input);
                   }}
                   retry={input => void write.submit(input)}
                 />
-                {commandId && (
+                {sending && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="inline-flex items-center gap-2 text-sm text-muted-foreground"
+                  >
+                    <Spinner size="sm" aria-hidden="true" />
+                    <span>
+                      {write.state.kind === 'sending'
+                        ? submitIntent.current === 'save'
+                          ? 'Saving agent draft…'
+                          : 'Creating and activating agent…'
+                        : resultText.preparing}
+                    </span>
+                  </div>
+                )}
+                {!sending && needsPoll && (
                   <AgentRead state={status.state} refresh={status.refresh}>
-                    {value => (
-                      <p role="status" className="text-sm">
-                        {resultText[value.status]}
-                      </p>
-                    )}
+                    {() => null}
                   </AgentRead>
+                )}
+                {!sending && receipt && receipt.status !== 'failed' && !receipt.error && (
+                  <p role="status" className="text-sm">
+                    {resultText[receipt.status]}
+                  </p>
                 )}
                 {status.delayed && (
                   <p role="status" className="text-sm">
                     Automatic status checks stopped. The save may still be running.
                   </p>
                 )}
-                {receipt?.error && (
+                {receipt && (receipt.error || receipt.status === 'failed') && (
                   <Alert variant="destructive">
                     <AlertDescription>
-                      {setupErrorText(receipt.error)}
+                      {setupErrorText(receipt.error ?? 'definition-failed')}
                       {base?.expectedSavedRevision ? ' The earlier active setup was not replaced.' : ''}
                     </AlertDescription>
                   </Alert>
@@ -342,15 +361,17 @@ export function AgentBuilder({
                     <AlertDescription>{statusError}</AlertDescription>
                   </Alert>
                 )}
-                {commandId && (
+                {commandId && (needsPoll || uncertain || terminal) && (
                   <div className="flex flex-wrap gap-2">
-                    <Button
-                      variant="outline"
-                      disabled={write.state.kind === 'sending'}
-                      onClick={() => void status.refresh()}
-                    >
-                      Check setup status
-                    </Button>
+                    {(needsPoll || uncertain) && (
+                      <Button
+                        variant="outline"
+                        disabled={write.state.kind === 'sending'}
+                        onClick={() => void status.refresh()}
+                      >
+                        Check setup status
+                      </Button>
+                    )}
                     {terminal && (
                       <Button variant="outline" onClick={() => void continueEditing()}>
                         Continue editing
@@ -364,7 +385,7 @@ export function AgentBuilder({
                           void api.retrySetupCommand(receipt.commandId).then(
                             value => {
                               setLatest(value);
-                              void status.refresh();
+                              if (value.status === 'preparing') void status.refresh();
                             },
                             error => {
                               setStatusError(

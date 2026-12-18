@@ -26,7 +26,14 @@ export function createTaskProgress(runtime: AgentStorage) {
       if ((await recoverableTaskModels(tx, taskId)).length) return { kind: 'accounting' };
       if (task.status === 'completed' || task.status === 'failed') return { kind: 'terminal' };
       if (task.status === 'paused' || task.status === 'waiting-clarification') return { kind: 'waiting' };
-      if (task.status === 'pending') return { kind: 'runnable' };
+      if (task.status === 'pending') {
+        const coding = await tx.client.query(
+          `SELECT 1 FROM ${relation(tx, 'tf_agent_task_runs')} b JOIN ${relation(tx, 'tf_agent_tool_calls')} c ON c.run_id=b.run_id WHERE b.task_id=$1 AND b.generation=$2 AND c.status='waiting' AND c.call->>'tool'='coding.run' AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_task_runs')} b2 JOIN ${relation(tx, 'tf_agent_tool_calls')} c2 ON c2.run_id=b2.run_id WHERE b2.task_id=$1 AND b2.generation=$2 AND c2.status='pending')`,
+          [taskId, task.generation],
+        );
+        if (coding.rowCount) return { kind: 'waiting' };
+        return { kind: 'runnable' };
+      }
       const github = z
         .object({ call_id: z.uuid() })
         .optional()

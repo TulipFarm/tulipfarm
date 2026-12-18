@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AccessDenied, humanActorSchema, requireNoMcpDerived, uuidSchema, type HumanActor } from '@tulipfarm/access';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
-import { trackEvent } from '@tulipfarm/observability';
+import { errorAttributes, log, recordOperationDuration, trackEvent } from '@tulipfarm/observability';
 import { afterCommit } from '@tulipfarm/workspace-storage/runtime';
 import { relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { AgentError, agentProjectionSchema, saveAgentSchema, soulRevisionSchema } from './saved-contracts.ts';
@@ -21,10 +21,16 @@ const commandSchema = z.object({
   user_id: z.string(),
   input: saveAgentSchema,
   status: z.enum(['preparing', 'accepted', 'conflict', 'failed']),
+  attempts: z.number().int(),
   created_at: z.date(),
   accepted_revision: soulRevisionSchema.nullable(),
 });
 type Command = z.infer<typeof commandSchema>;
+const saveTiming = `RETURNING status, EXTRACT(EPOCH FROM (clock_timestamp() - created_at))::float8 AS seconds`;
+function observeSave(tx: AgentTransaction, row?: { status: string; seconds: number }) {
+  if (row && row.status !== 'preparing')
+    afterCommit(tx.client, () => recordOperationDuration('agent.save', row.status, row.seconds));
+}
 export type PrepareAgentRevision = (input: {
   workspaceId: string;
   commandId: string;
@@ -176,10 +182,11 @@ export function createAgentAuthoring(runtime: AgentStorage, eligible: ModelFamil
     workspaceId = uuidSchema.parse(workspaceId);
     commandId = uuidSchema.parse(commandId);
     const loaded = await runtime.transaction(workspaceId, savedAgentCompatibility, async transaction => {
-      await transaction.client.query(
-        `UPDATE ${relation(transaction, 'tf_agent_commands')} SET attempts = attempts + 1, status = CASE WHEN attempts >= 5 THEN 'failed' ELSE status END WHERE id = $1 AND status = 'preparing'`,
+      const attempt = await transaction.client.query(
+        `UPDATE ${relation(transaction, 'tf_agent_commands')} SET attempts = attempts + 1, status = CASE WHEN attempts >= 5 THEN 'failed' ELSE status END WHERE id = $1 AND status = 'preparing' ${saveTiming}`,
         [commandId],
       );
+      observeSave(transaction, attempt.rows[0]);
       const command = commandSchema.parse(
         (
           await transaction.client.query(`SELECT * FROM ${relation(transaction, 'tf_agent_commands')} WHERE id = $1`, [
@@ -202,12 +209,13 @@ export function createAgentAuthoring(runtime: AgentStorage, eligible: ModelFamil
     });
     const { command } = loaded;
     if (command.status !== 'preparing') return result(command);
-    async function failRevoked() {
+    async function failCommand() {
       return runtime.transaction(workspaceId, savedAgentCompatibility, async transaction => {
-        await transaction.client.query(
-          `UPDATE ${relation(transaction, 'tf_agent_commands')} SET status = 'failed' WHERE id = $1 AND status = 'preparing'`,
+        const failed = await transaction.client.query(
+          `UPDATE ${relation(transaction, 'tf_agent_commands')} SET status = 'failed' WHERE id = $1 AND status = 'preparing' ${saveTiming}`,
           [commandId],
         );
+        observeSave(transaction, failed.rows[0]);
         return result(
           commandSchema.parse(
             (
@@ -227,30 +235,44 @@ export function createAgentAuthoring(runtime: AgentStorage, eligible: ModelFamil
         await requireCommandDraftSources(transaction, actorOf(command), command.id);
       });
     } catch (error) {
-      if (error instanceof AccessDenied) return failRevoked();
+      if (error instanceof AccessDenied) return failCommand();
       throw error;
     }
-    const prepared = await writer({
-      workspaceId,
-      commandId,
-      expectedParentCommit: command.input.expectedSoulRevision,
-      createdAt: command.created_at.toISOString(),
-      definition: { formatVersion: 1, id: command.agent_id, ...command.input.definition },
-      parent: loaded.parent ? { key: loaded.parent.bundle_key, sha256: loaded.parent.bundle_sha256 } : null,
-    });
-    const projection = agentProjectionSchema.parse(prepared.projection);
-    const expectedDigest = createHash('sha256')
-      .update(serializeAgentDocument({ formatVersion: 1, id: command.agent_id, ...command.input.definition }))
-      .digest('hex');
-    if (projection.sha256 !== expectedDigest) throw new AgentError('prepared-definition-mismatch');
-    soulRevisionSchema.parse(prepared.commit);
-    if (
-      prepared.parentCommit !== command.input.expectedSoulRevision ||
-      projection.id !== command.agent_id ||
-      projection.workspaceId !== workspaceId ||
-      projection.commit !== prepared.commit
-    )
-      throw new AgentError('prepared-revision-mismatch');
+    let prepared: Awaited<ReturnType<PrepareAgentRevision>>;
+    let projection: z.infer<typeof agentProjectionSchema>;
+    try {
+      prepared = await writer({
+        workspaceId,
+        commandId,
+        expectedParentCommit: command.input.expectedSoulRevision,
+        createdAt: command.created_at.toISOString(),
+        definition: { formatVersion: 1, id: command.agent_id, ...command.input.definition },
+        parent: loaded.parent ? { key: loaded.parent.bundle_key, sha256: loaded.parent.bundle_sha256 } : null,
+      });
+      projection = agentProjectionSchema.parse(prepared.projection);
+      const expectedDigest = createHash('sha256')
+        .update(serializeAgentDocument({ formatVersion: 1, id: command.agent_id, ...command.input.definition }))
+        .digest('hex');
+      if (projection.sha256 !== expectedDigest) throw new AgentError('prepared-definition-mismatch');
+      soulRevisionSchema.parse(prepared.commit);
+      if (
+        prepared.parentCommit !== command.input.expectedSoulRevision ||
+        projection.id !== command.agent_id ||
+        projection.workspaceId !== workspaceId ||
+        projection.commit !== prepared.commit
+      )
+        throw new AgentError('prepared-revision-mismatch');
+    } catch (error) {
+      log('error', 'activity', 'call_failed', {
+        operation: 'agent.prepare-definition',
+        workspaceId,
+        commandId,
+        attempts: command.attempts,
+        ...errorAttributes(error),
+      });
+      if (error instanceof AgentError || command.attempts >= 5) return failCommand();
+      throw error;
+    }
     try {
       return await withHuman(runtime, workspaceId, actorOf(command), 'read', async (transaction, actor) => {
         await authorize(transaction, actor, command);
@@ -286,10 +308,11 @@ export function createAgentAuthoring(runtime: AgentStorage, eligible: ModelFamil
               item.owning_team_id !== command.input.owningTeamId ||
               item.deleted_at)
         ) {
-          await transaction.client.query(
-            `UPDATE ${relation(transaction, 'tf_agent_commands')} SET status = 'conflict' WHERE id = $1`,
+          const conflict = await transaction.client.query(
+            `UPDATE ${relation(transaction, 'tf_agent_commands')} SET status = 'conflict' WHERE id = $1 ${saveTiming}`,
             [commandId],
           );
+          observeSave(transaction, conflict.rows[0]);
           return { ...result(command), status: 'conflict' as const };
         }
         const familyId = command.input.definition.modelFamilyId;
@@ -331,10 +354,11 @@ export function createAgentAuthoring(runtime: AgentStorage, eligible: ModelFamil
           `UPDATE ${relation(transaction, 'tf_soul_head')} SET revision = $1, updated_at = now() WHERE id = 1`,
           [prepared.commit],
         );
-        await transaction.client.query(
-          `UPDATE ${relation(transaction, 'tf_agent_commands')} SET status = 'accepted', accepted_revision = $2 WHERE id = $1`,
+        const accepted = await transaction.client.query(
+          `UPDATE ${relation(transaction, 'tf_agent_commands')} SET status = 'accepted', accepted_revision = $2 WHERE id = $1 ${saveTiming}`,
           [commandId, prepared.commit],
         );
+        observeSave(transaction, accepted.rows[0]);
         await transaction.client.query(
           `INSERT INTO ${relation(transaction, 'tf_audit_events')} (id, actor_id, operation, subject_id) VALUES ($1,$2,'agent.definition.accepted',$3)`,
           [randomUUID(), actor.membershipId, command.agent_id],
@@ -342,7 +366,7 @@ export function createAgentAuthoring(runtime: AgentStorage, eligible: ModelFamil
         return { ...result(command), status: 'accepted' as const, savedRevision: prepared.commit };
       });
     } catch (error) {
-      if (error instanceof AccessDenied) return failRevoked();
+      if (error instanceof AccessDenied) return failCommand();
       throw error;
     }
   }

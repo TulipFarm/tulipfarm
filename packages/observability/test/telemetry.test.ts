@@ -507,6 +507,7 @@ test('HTTP, nested work and inference export counts, seconds, status and correla
     const aborted = startHttp('GET', 'unmatched');
     aborted.finish(499, true, 'internal-error', storageFailure);
     const chatSnapshot = {
+      publication: { buckets: [0, 0, 1, 1, 1, 1, 1, 1, 1, 1], count: 1, total: 4 },
       durations: [{ phase: 'active', buckets: [0, 0, 0, 0, 0, 1, 1, 1, 1, 1], count: 1, total: 45 }],
       states: [{ state: 'completed', count: 1 }],
       oldest: [{ phase: 'active', seconds: 0 }],
@@ -877,6 +878,8 @@ test('HTTP, nested work and inference export counts, seconds, status and correla
       'rescanning must not double count turns',
     );
     const chatBuckets = data.find(metric => metric.descriptor.name === 'cloud_chat_latency_window_bucket');
+    const publications = data.find(metric => metric.descriptor.name === 'table_publication_window_bucket');
+    assert.equal(publications.dataPoints.find(p => p.attributes.le === '+Inf').value, 1);
     assert.equal(chatBuckets.dataPoints.find(p => p.attributes.le === '+Inf').value, 1);
     assert.equal(data.find(metric => metric.descriptor.name === 'cloud_chat_attempts_window').dataPoints[0].value, 2);
     const stages = data.find(metric => metric.descriptor.name === 'cloud_chat_stage_duration');

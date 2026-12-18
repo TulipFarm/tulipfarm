@@ -829,6 +829,13 @@ export function startTelemetry(build: BuildInfo, options: { serviceName?: string
         },
       })),
       {
+        instrumentName: 'operation.duration',
+        aggregation: {
+          type: AggregationType.EXPLICIT_BUCKET_HISTOGRAM,
+          options: { boundaries: [...operationBuckets] },
+        },
+      },
+      {
         instrumentName: 'cloud_chat_reply_duration',
         aggregation: {
           type: AggregationType.EXPLICIT_BUCKET_HISTOGRAM,
@@ -1024,6 +1031,27 @@ export function recordKnowledgeImport(
       ...(diagnostics.error === undefined ? {} : errorAttributes(diagnostics.error)),
       ...details,
     });
+}
+
+const operationBuckets = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600, 1800];
+const operationOutcomes = {
+  'agent.save': ['accepted', 'conflict', 'failed'],
+  'agent.setup': ['active', 'saved', 'conflict', 'failed'],
+  'chat.reply': ['completed', 'blocked', 'failed', 'cancelled'],
+};
+
+export function recordOperationDuration(operation: keyof typeof operationOutcomes, outcome: string, seconds: number) {
+  if (!Number.isFinite(seconds) || seconds < 0 || !operationOutcomes[operation]?.includes(outcome)) return;
+  try {
+    metrics
+      .getMeter(scope)
+      .createHistogram('operation.duration', {
+        unit: 's',
+        description: 'Server wall time from durable request to terminal result, including queuing and retries',
+        advice: { explicitBucketBoundaries: [...operationBuckets] },
+      })
+      .record(seconds, { operation, outcome });
+  } catch {}
 }
 
 const agentSetupStatuses: readonly string[] = ['saved', 'active', 'blocked', 'conflict', 'failed'];
@@ -1837,6 +1865,7 @@ type ChatReplyCategory = 'model' | 'tools' | 'db';
 type ChatReplySums = Record<ChatReplyCategory, number> & { tools_used: boolean };
 export type ChatReplyFinal = {
   status: 'completed' | 'failed' | 'blocked' | 'cancelled';
+  wallSeconds: number;
   totalSeconds: number;
   sendSeconds: number | null;
   queueSeconds: number;
@@ -1944,6 +1973,7 @@ function finishChatReply(clock: ChatReplyClock) {
   }
   if (clock.key !== undefined) chatReplyCarry.delete(clock.key);
   const { status, totalSeconds: total, sendSeconds, queueSeconds: queue, firstTextSeconds, attempts } = clock.final;
+  recordOperationDuration('chat.reply', status, clock.final.wallSeconds);
   const outcome = status === 'completed' ? 'success' : status === 'cancelled' ? 'cancelled' : 'failed';
   const tools = sums.tools_used ? 'yes' : 'no';
   const values: Partial<Record<(typeof chatReplySegments)[number], number>> = {
@@ -2139,6 +2169,7 @@ export function chatReplyFinal(timing: ChatReplyTiming): ChatReplyFinal {
   const queued = timing.claimedAt ? (timing.claimedAt.getTime() - started) / 1000 : afterSave;
   return {
     status: timing.status,
+    wallSeconds: wall,
     totalSeconds,
     sendSeconds: sendSeconds === null ? null : Math.min(totalSeconds, sendSeconds),
     queueSeconds: Math.min(afterSave, Math.max(0, queued)),
@@ -2483,6 +2514,7 @@ export const chatLatencyStates = [
 ] as const;
 export const chatLatencyAlerts = ['queue', 'first-text', 'active'] as const;
 export type ChatLatencySnapshot = {
+  publication: { buckets: number[]; count: number; total: number };
   durations: { phase: (typeof chatLatencyPhases)[number]; buckets: number[]; count: number; total: number }[];
   states: { state: (typeof chatLatencyStates)[number]; count: number }[];
   oldest: { phase: (typeof chatLatencyAlerts)[number]; seconds: number }[];
@@ -2503,11 +2535,36 @@ export function createChatLatencyMetrics() {
   const slow = meter.createObservableGauge('cloud_chat_slow_last_seen', { unit: 's' });
   const attempts = meter.createObservableGauge('cloud_chat_attempts_window');
   const freshness = meter.createObservableGauge('cloud_chat_scan_completed', { unit: 's' });
-  const instruments = [buckets, counts, totals, states, oldest, slow, attempts, freshness];
+  const publicationBuckets = meter.createObservableGauge('table_publication_window_bucket', {
+    description:
+      'Approval to last completed table in seconds, proposals completed in the last 24 hours; query without rate',
+  });
+  const publicationCount = meter.createObservableGauge('table_publication_window_count');
+  const publicationTotal = meter.createObservableGauge('table_publication_window_sum', { unit: 's' });
+  const instruments = [
+    buckets,
+    counts,
+    totals,
+    states,
+    oldest,
+    slow,
+    attempts,
+    freshness,
+    publicationBuckets,
+    publicationCount,
+    publicationTotal,
+  ];
   const callback: Parameters<typeof meter.addBatchObservableCallback>[0] = result => {
     if (!latest) return;
     const { snapshot, at } = latest;
     result.observe(freshness, at, dimensions);
+    for (const [index, bound] of chatLatencyBounds.entries())
+      result.observe(publicationBuckets, snapshot.publication.buckets[index]!, {
+        ...dimensions,
+        le: Number.isFinite(bound) ? String(bound) : '+Inf',
+      });
+    result.observe(publicationCount, snapshot.publication.count, dimensions);
+    result.observe(publicationTotal, snapshot.publication.total, dimensions);
     for (const item of snapshot.durations) {
       for (const [index, bound] of chatLatencyBounds.entries())
         result.observe(buckets, item.buckets[index]!, {
