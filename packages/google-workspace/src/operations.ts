@@ -56,7 +56,7 @@ import {
 } from './operation-store.ts';
 import type { AuthorizationTransaction, HumanActor } from '@tulipfarm/access';
 
-import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
 export * from './lifecycle-contracts.ts';
 export const googleFileReadLimits = { perIntegration: 3, total: 12 } as const;
 type Fence = Parameters<ReturnType<typeof createGoogleWorkspaceService>['withCredential']>[0];
@@ -492,7 +492,7 @@ export function createGoogleOperations(options: {
         proposalView(tx, await loadProposal(tx, actor, proposalId)),
       );
     },
-    async proposalCreatedAt(workspaceId: string, userId: string, proposalId: string) {
+    async proposalCreatedAt(workspaceId: string, userId: string, proposalId: string, conversationId: string) {
       return access(workspaceId, userId, async (tx, actor) => {
         const row = z
           .object({ createdAt: z.string() })
@@ -500,9 +500,12 @@ export function createGoogleOperations(options: {
           .parse(
             (
               await tx.client.query(
-                `SELECT to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"
-           FROM ${table(tx, 'proposals')} WHERE id=$1 AND membership_id=$2 AND user_id=$3`,
-                [uuidSchema.parse(proposalId), actor.membershipId, actor.userId],
+                `SELECT to_char(p.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"
+           FROM ${table(tx, 'proposals')} p
+           JOIN ${qualified(tx.schema, 'tf_conversation_tool_calls')} tc
+             ON tc.id = p.command_id AND tc.conversation_id = $4
+           WHERE p.id=$1 AND p.membership_id=$2 AND p.user_id=$3`,
+                [uuidSchema.parse(proposalId), actor.membershipId, actor.userId, uuidSchema.parse(conversationId)],
               )
             ).rows[0],
           );
