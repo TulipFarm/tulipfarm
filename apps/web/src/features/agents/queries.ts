@@ -57,7 +57,10 @@ export function combineAgentReads<A, B, T>(a: ReadState<A>, b: ReadState<B>, com
   };
 }
 export function useAgents(api: Api, after?: string, search = '', archived = false) {
-  const page = useFeatureRead(agentReads.list(api, after, search, archived));
+  const page = useFeatureRead({
+    key: [...agentKeys.list(after, search, archived), 'summaries'],
+    load: (signal: AbortSignal) => api.list(signal, after, search, archived, true),
+  });
   const context = useFeatureRead(agentReads.context(api));
   return {
     state: combineAgentReads(page.state, context.state, (page, context) => ({ page, context })),

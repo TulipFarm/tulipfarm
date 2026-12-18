@@ -558,6 +558,7 @@ export function logStoppedTurn(code: string, stage: ReplyStage) {
 }
 
 export type ConversationPlanning = {
+  readOnlyCall?: (call: { tool: string; method?: unknown }) => boolean;
   allowsResearch(name: string, call: unknown): boolean;
   authorizeTool?: (tx: RuntimeTransaction, fence: ReplyFence, name: string, callId: string) => Promise<void>;
   recordToolTime?: (tx: RuntimeTransaction, callId: string, elapsedMilliseconds: number) => Promise<void>;
@@ -758,6 +759,7 @@ export type RuntimeTransactionRunner = <T>(
   workspaceId: string,
   operation: (tx: RuntimeTransaction) => Promise<T>,
   mode?: 'read' | 'write',
+  maxConflictRetries?: number,
 ) => Promise<T>;
 export type GuardedTurnRunner = <T>(
   fence: ReplyFence,

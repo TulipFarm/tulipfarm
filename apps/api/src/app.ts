@@ -86,7 +86,7 @@ export function buildApp(
   const previewDomain = appHosting && process.env.TULIPFARM_APP_PREVIEW_DOMAIN?.trim();
   const preview = previewDomain ? previewHosts(previewDomain, process.env.TULIPFARM_APP_SITES_DOMAIN) : undefined;
   registerObservability(app);
-  registerSecurity(app, authConfig().webOrigin);
+  const configureAdmission = registerSecurity(app, authConfig().webOrigin);
   const temporal = createTemporalClient();
   app.addHook('onClose', async () => {
     await temporal.connection.close();
@@ -131,6 +131,7 @@ export function buildApp(
     async v1 => {
       registerHealth(v1, temporal);
       const auth = registerAuth(v1);
+      configureAdmission(auth.auth);
       protectExpectedSession(v1, auth.auth);
       registerFlagSubjectResolver(apiFlagSubjects(auth.pool));
       let workspaceStorage: ReturnType<typeof registerWorkspaces>;

@@ -177,6 +177,7 @@ export function createConversationExecutor(
     workspaceId: string,
     operation: (tx: RuntimeTransaction) => Promise<T>,
     mode: 'read' | 'write' = 'read',
+    maxConflictRetries?: number,
   ) {
     return guardChatReplyFinal(() =>
       runAuthorizedTransaction(
@@ -188,6 +189,7 @@ export function createConversationExecutor(
             }),
           ),
         mode,
+        maxConflictRetries,
       ),
     );
   }

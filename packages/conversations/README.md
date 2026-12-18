@@ -2,6 +2,14 @@
 
 This package persists private chats and processes durable model replies in an isolated workspace schema. Authenticated HTTP routes and the persistent browser UI use it. See the [HTTP contract](../../docs/conversation-http-contract.md) and [aggregate acceptance](../../docs/conversation-delivery-evidence.md).
 
+Completed schema lookups with no visible match remain completed in activity history. A miss establishes neither workspace-wide absence nor a permission denial.
+
+Closing an unreadable prior row review is not a row mutation. A subsequent submission must pass current authorization and review checks again.
+
+The worker supplies the agent catalog’s read policy. Unknown operations are treated as effects. On continuation a completed or blocked receipt without arguments prevents another submission of that tool, not unrelated work. An unresolved effect stops further effects; a confirmed transaction conflict allows correction without automatic replay.
+
+`test/integration/tool-recovery.test.ts` injects PostgreSQL contention and interrupts transactions immediately before commit or after commit returns. It checks row counts and proposal or draft counts across duplicate delivery and explicit continuation. Creating a review is not approval or publication.
+
 ## Implementation map
 
 Entry points inspected on 2 October 2026 at `937f21eb`:
@@ -98,6 +106,8 @@ The executor persists at most five attempts, including abandoned leases. A trans
 Each streamed text publication also saves the attempt's text and the sources the model could read on `tf_conversation_turns.streamed` (common migration `0047_stopped_reply_text.sql`). Cancelling a processing turn turns that text into a partial assistant message, linked to the cancelled turn by its `tf_conversation_results` row, unless nothing streamed or the text is a tool call's narration. History marks the message with `stoppedTurnId`, and the chat shows "You stopped this reply" after it, or in its place when nothing streamed. Later replies read the partial message after the stopped request, which tells the model to treat it as partial.
 
 An automatic retry never reruns the model after tools have run, because the lost answer may already have acted on their results. Unless the turn can resume from durable execution steps, it ends `failed` with the error code of the failed attempt, such as `database-conflict`, `model-timeout` or `transient-failure`. A crashed attempt with no stored code ends with `reply-interrupted`. History keeps the completed tool receipts. The web chat maps each code to a plain-language cause and offers **Continue**. That explicit retry resumes the model with each recorded receipt marked as already done. Calls with stored steps are replayed with their results and guarded against repeated writes. Calls without stored steps are listed by receipt only.
+
+Within a turn, dispatch fingerprints structured calls and rebuilds recovery decisions from execution steps. Identical deterministic failures return guidance, not cached data. Suppressed requests return `status: "skipped"` and `executed: false` and do not count as executions. Publication checks remain live. A validation or revision failure allows one refresh per identical context read and one corrected submission. Unconfirmed row, table, agent or workflow effects block further such actions for the turn. Only allowlisted reads retry the whole operation, at most twice after 100 and 200 ms.
 
 History rechecks the sources a web or knowledge receipt retained. Each receipt keeps the whole reply context it ran in, so provenance markers (`unknown`, `unavailable`, another member's `personal-memory`, `shared-slack-turn`) conceal the receipt's URLs, query and passages but never change its outcome. A concrete retained source that is no longer readable still conceals the receipt as before.
 

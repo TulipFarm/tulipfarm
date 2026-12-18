@@ -617,6 +617,7 @@ export function readOnlyCall(call: { tool: string; method?: unknown }) {
   );
 }
 export const conversationPlanning: ConversationPlanning = {
+  readOnlyCall,
   allowsResearch(name: string, input: unknown) {
     const parsed = frameworkCallSchema.safeParse(input);
     if (!parsed.success || parsed.data.tool !== name) return false;

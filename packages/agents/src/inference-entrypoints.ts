@@ -190,7 +190,8 @@ export async function inferDecision(
             });
             if (!response.ok) {
               errorBody = body;
-              if (config.data.provider === 'google') retryAfterMs = googleRetryAfterMs(body, retryAfterMs);
+              if (config.data.provider === 'google' || config.data.provider === 'byok-google')
+                retryAfterMs = googleRetryAfterMs(body, retryAfterMs);
               return failure(
                 httpFailure(response.status, body, config.data.provider, retryAfterMs),
                 status,
@@ -440,7 +441,7 @@ export async function inferSpecialist(
       let diagnostics = modelCallDiagnostics(error);
       if (!diagnostics || fallbackUsed) throw error;
       const fallback = live?.fallback && inferenceRouteSchema.parse(live.fallback.route);
-      if (fallback && diagnostics.errorClass === 'rate_limited' && retryRateLimitedModel(diagnostics.retryAfterMs)) {
+      if (diagnostics.errorClass === 'rate_limited' && retryRateLimitedModel(diagnostics.retryAfterMs)) {
         await sleep(diagnostics.retryAfterMs ?? 0, undefined, live?.signal ? { signal: live.signal } : undefined);
         extraRequests++;
         try {

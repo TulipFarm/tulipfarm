@@ -101,13 +101,6 @@ export async function unpublishedTableSignal(
       errorCode: row.error_code,
       displayName: row.display_name,
     };
-  }).catch((error: unknown) => {
-    const code =
-      typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
-        ? error.code
-        : undefined;
-    if (code?.startsWith('42')) throw error;
-    return null;
   });
   return execution ? formatUnpublishedTableSignal(tableId, execution) : null;
 }

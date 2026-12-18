@@ -6,6 +6,7 @@ export function requestSignal(signal?: AbortSignal) {
 const transientStatuses = new Set([502, 503, 504]);
 const readRetryDelayMs = 300;
 const contentionRetries = 3;
+const maxRetryWaitMs = 5250;
 
 function waitForRetry(signal: AbortSignal, delayMs: number) {
   return new Promise<void>((resolve, reject) => {
@@ -35,10 +36,11 @@ async function contended(response: Response) {
   );
 }
 
-function contentionDelayMs(response: Response) {
-  const seconds = Number(response.headers.get('Retry-After'));
-  const base = Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, 5) * 1000 : 1000;
-  return base * (0.75 + Math.random() * 0.5);
+function retryDelayMs(response: Response) {
+  const value = response.headers.get('Retry-After')?.trim();
+  const hint = !value ? 1000 : /^\d+(?:\.\d+)?$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
+  const base = Number.isNaN(hint) ? 1000 : Math.max(readRetryDelayMs, hint);
+  return base + Math.random() * 250;
 }
 
 let writeHold: Promise<void> | null = null;
@@ -93,10 +95,20 @@ export async function jsonResponse(
       await waitForRetry(options.signal, readRetryDelayMs);
       continue;
     }
+    if (response.status === 429) {
+      const delay = retryDelayMs(response);
+      if (gatewayRetried || contention || delay > maxRetryWaitMs) return response;
+      gatewayRetried = true;
+      await response.body?.cancel().catch(() => {});
+      await waitForRetry(options.signal, delay);
+      continue;
+    }
     if (contention < contentionRetries && (await contended(response))) {
+      const delay = retryDelayMs(response);
+      if (delay > maxRetryWaitMs) return response;
       contention++;
       await response.body?.cancel().catch(() => {});
-      await waitForRetry(options.signal, contentionDelayMs(response));
+      await waitForRetry(options.signal, delay);
       continue;
     }
     if (gatewayRetried || !transientStatuses.has(response.status)) return response;

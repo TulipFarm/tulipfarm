@@ -334,14 +334,8 @@ export { inferDecision, inferSpecialist } from './inference-entrypoints.ts';
 
 const narrationLimit = 2000;
 
-const transientModelErrors: ReadonlySet<ModelErrorClass> = new Set([
-  'network',
-  'server_error',
-  'timeout',
-  'rate_limited',
-]);
+const transientModelErrors: ReadonlySet<ModelErrorClass> = new Set(['network', 'server_error', 'timeout']);
 const transientRetryPauseMs = 1_500;
-const planRetryClasses: ReadonlySet<ModelErrorClass> = new Set(['timeout', 'server_error', 'network']);
 
 export const completionStatusObserver = new AsyncLocalStorage<
   (status: 'completed' | 'waiting' | 'refused' | 'blocked' | 'continue') => void
@@ -832,6 +826,15 @@ export async function inferWithTools(
       return outcome;
     }
   };
+  const unavailable: (typeof config)[] = [];
+  const available = (target: typeof config) => !unavailable.some(previous => sameRoute(previous, target));
+  const holdRoute = (
+    target: typeof config,
+    detail: { errorClass: ModelErrorClass; retryAfterMs?: number | undefined },
+  ) => {
+    if (detail.errorClass === 'rate_limited' || (detail.retryAfterMs ?? 0) > transientRetryPauseMs)
+      unavailable.push(target);
+  };
   async function withFallback<T>(
     call: (target: typeof config) => Promise<T>,
     invalid?: (value: T) => boolean,
@@ -885,11 +888,8 @@ export async function inferWithTools(
       }
     }
     if (
-      tools?.fallback &&
       diagnostics.errorClass === 'rate_limited' &&
       !diagnostics.outputStarted &&
-      !outputProduced &&
-      answeredBy === undefined &&
       retryRateLimitedModel(diagnostics.retryAfterMs)
     ) {
       await sleep(diagnostics.retryAfterMs ?? 0, undefined, signal ? { signal } : undefined);
@@ -911,6 +911,7 @@ export async function inferWithTools(
     };
     let failed = first;
     let failure = diagnostics;
+    holdRoute(config, failure);
     let primary = { provider: config.provider, model: config.model, errorClass: diagnostics.errorClass };
     let reason = 'error' in failed ? modelFallbackReason(modelCallReason(failed.error)) : undefined;
     if (!tools?.fallback) {
@@ -924,13 +925,14 @@ export async function inferWithTools(
       (!outputProduced || switchable(fallback)) &&
       !failure.outputStarted &&
       fallbackEligibleClasses.has(failure.errorClass) &&
+      available(fallback) &&
       !sameRoute(fallback, config) &&
       (turnImages(loopTurns(items)).length === 0 || routeCapabilities(fallback).imageInput);
     if (!eligible()) {
       recordModelFallback('not_eligible', primary, target, reason);
       return recoverInTurn(call, failed, failure, giveUp, invalid);
     }
-    if ('error' in failed && isPlanRoute(config) && planRetryClasses.has(failure.errorClass)) {
+    if ('error' in failed && available(config) && isPlanRoute(config) && transientModelErrors.has(failure.errorClass)) {
       const retried = await retryPlan(call, failure.errorClass, invalid);
       if ('value' in retried && (outputProduced || !invalid?.(retried.value))) return retried.value;
       first = retried;
@@ -940,6 +942,7 @@ export async function inferWithTools(
           ? modelCallDiagnostics(retried.error)!
           : { errorClass: 'invalid_response', outputStarted: false };
       primary = { ...primary, errorClass: failure.errorClass };
+      holdRoute(config, failure);
       reason = 'error' in retried ? modelFallbackReason(modelCallReason(retried.error)) : undefined;
       if (!eligible()) {
         recordModelFallback('not_eligible', primary, target, reason);
@@ -953,6 +956,7 @@ export async function inferWithTools(
       recordModelFallback('failed', primary, target, reason);
       const secondFailure = modelCallDiagnostics(second);
       if (!secondFailure) throw second;
+      holdRoute(fallback, secondFailure);
       if (transientModelErrors.has(secondFailure.errorClass))
         return recoverInTurn(call, { error: second }, secondFailure, giveUp, invalid, [config, fallback]);
       return giveUp();
@@ -1025,8 +1029,8 @@ export async function inferWithTools(
     const images = turnImages(loopTurns(items)).length > 0;
     const usable = (target: typeof config) =>
       sameRoute(target, config) || (switchable(target) && (!images || routeCapabilities(target).imageInput));
-    const order = (routes ?? [config, ...(other && !sameRoute(other, config) ? [other] : [])]).filter(target =>
-      usable(target),
+    const order = (routes ?? [config, ...(other && !sameRoute(other, config) ? [other] : [])]).filter(
+      target => available(target) && usable(target),
     );
     let errorClass = failure.errorClass;
     for (const [index, target] of order.entries()) {
@@ -1051,6 +1055,7 @@ export async function inferWithTools(
       } catch (error) {
         const again = modelCallDiagnostics(error);
         if (!again || !transientModelErrors.has(again.errorClass)) throw error;
+        holdRoute(target, again);
         clearPreview(again.outputStarted);
         errorClass = again.errorClass;
         failed = { error };
@@ -1243,6 +1248,10 @@ export async function inferWithTools(
     entry.ref = ref;
     return ref;
   };
+  const preserveReceipt = (entry: ToolResult, shortened: string) =>
+    entry.cardReceipt || entry.reviewCard
+      ? `Review receipt at call time (not approval): ${JSON.stringify({ card: entry.reviewCard, receipt: entry.cardReceipt })}\n${shortened}`
+      : shortened;
   const cap = (results: ToolResult[], step: number) => {
     for (const entry of results) {
       const reference = entry.reviewCard;
@@ -1253,7 +1262,7 @@ export async function inferWithTools(
       if (Buffer.byteLength(entry.output) <= capBytes) continue;
       const ref = referTo(entry, step);
       stored.set(ref, entry.output);
-      entry.output = cappedOutput(entry.output, ref, capBytes);
+      entry.output = preserveReceipt(entry, cappedOutput(entry.output, ref, capBytes));
       rereadOffered = true;
     }
     return results;
@@ -1354,13 +1363,13 @@ export async function inferWithTools(
     let summarised = 0;
     let stubbed = 0;
     const stub = (entry: ToolResult) => {
-      entry.output = stubOutput(entry.name, stored.get(entry.ref!)!, entry.ref!);
+      entry.output = preserveReceipt(entry, stubOutput(entry.name, stored.get(entry.ref!)!, entry.ref!));
       entry.compacted = 'stub';
     };
     for (const entry of older) {
       const note = notes.get(entry.ref!);
       if (note) {
-        entry.output = summaryOutput(entry.name, note, stored.get(entry.ref!)!, entry.ref!);
+        entry.output = preserveReceipt(entry, summaryOutput(entry.name, note, stored.get(entry.ref!)!, entry.ref!));
         entry.compacted = 'summary';
         summarised++;
       } else {
@@ -1442,6 +1451,7 @@ export async function inferWithTools(
       );
     if (
       changed ||
+      !available(fallback) ||
       (fallback.provider === config.provider && fallback.model === config.model) ||
       (turnImages(loopTurns(items)).length > 0 && !routeCapabilities(fallback).imageInput)
     ) {

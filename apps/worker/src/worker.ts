@@ -582,7 +582,13 @@ async function run() {
         repeatFromStart(async () => {
           let cursor: string | null = null;
           while (!appAbort.signal.aborted) {
-            const batch = await coreResources.readyTaskWorkspaces(cursor);
+            const batch: readonly string[] = await coreResources.readyTaskWorkspaces(cursor).catch(error => {
+              Runtime.instance().logger.error(
+                'Workflow Gmail trigger workspace discovery failed',
+                errorAttributes(error),
+              );
+              return [];
+            });
             if (!batch.length) break;
             for (const workspaceId of batch) {
               if (appAbort.signal.aborted) break;

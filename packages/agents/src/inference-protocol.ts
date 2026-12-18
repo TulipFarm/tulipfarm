@@ -684,7 +684,9 @@ export function modelHttpError(
   stream?: StreamTrace,
 ) {
   const detail = providerErrorDetail(body);
-  const retryAfterMs = headerRetryAfterMs(response.headers);
+  const headerMs = headerRetryAfterMs(response.headers);
+  const retryAfterMs =
+    provider === 'google' || provider === 'byok-google' ? googleRetryAfterMs(body, headerMs) : headerMs;
   return new ModelCallError(httpFailure(response.status, body, provider, retryAfterMs), {
     status: response.status,
     retryAfterMs: retryAfterMs ?? undefined,

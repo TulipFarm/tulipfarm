@@ -4,6 +4,86 @@ import { z } from 'zod';
 import { AccessDenied, ToolExecutionError, SourceAuthorizationUnavailable, parseToolInput } from '@tulipfarm/access';
 import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import { repairableToolFailure, retryToolRead } from '../src/tool-errors.ts';
+import { turnToolRecovery } from '../src/tool-recovery.ts';
+
+test('validation keeps the field path and stops after one changed submission', async () => {
+  const recovery = turnToolRecovery();
+  let attempts = 0;
+  const submit = name =>
+    recovery.run('agents.draft', false, { name }, async stop => {
+      if (stop) return stop;
+      attempts++;
+      try {
+        parseToolInput(z.object({ name: z.string().min(3) }), { name });
+      } catch (error) {
+        return { result: repairableToolFailure(error) };
+      }
+      return { result: { status: 'review-required' } };
+    });
+  assert.deepEqual((await submit('')).result.issues[0].path, ['name']);
+  assert.equal((await submit('')).executed, false);
+  assert.equal((await submit('x')).result.category, 'Validation');
+  assert.equal((await submit('New name')).executed, false);
+  assert.equal(attempts, 2);
+});
+
+test('recovery coalesces equivalent misses without replaying discovery data and leaves publication checks live', async () => {
+  const guard = turnToolRecovery();
+  let runs = 0;
+  const inspect = call =>
+    guard.run('schema.inspect', false, call, async stop => {
+      if (stop) return stop;
+      runs++;
+      return { result: { error: 'table-not-found', tables: ['private-name'] }, sources: [] };
+    });
+  const results = await Promise.all(
+    Array.from({ length: 5 }, (_, i) =>
+      inspect(i % 2 ? { tool: 'schema.inspect', tableId: 'missing' } : { tableId: 'missing', tool: 'schema.inspect' }),
+    ),
+  );
+  assert.equal(runs, 1);
+  for (const result of results.slice(1)) {
+    assert.equal(result.executed, false);
+    assert.equal(result.status, 'skipped');
+    assert.doesNotMatch(JSON.stringify(result), /private-name/);
+  }
+  const call = { tool: 'schema.status', tableId: 'pending' };
+  guard.restore(call.tool, 'completed', call, { result: { error: 'table-still-applying' } });
+  assert.equal(await guard.run(call.tool, false, call, async stop => stop ?? 'published'), 'published');
+});
+
+test('restored receipts distinguish terminal actions from unresolved external effects', async () => {
+  for (const tool of [
+    'tables.import.file',
+    'agents.task.start',
+    'agents.delegate',
+    'workflows.retry',
+    'workflows.start',
+    'workflows.cancel',
+    'workflows.archive',
+    'workflows.restore',
+  ]) {
+    const guard = turnToolRecovery();
+    guard.restore(tool, 'completed', undefined, null);
+    assert.equal((await guard.run(tool, false, { tool }, async stop => stop)).error, 'operation-recorded');
+    assert.equal(
+      await guard.run('rows.create', false, { tool: 'rows.create' }, async stop => stop ?? 'allowed'),
+      'allowed',
+    );
+  }
+  const guard = turnToolRecovery();
+  guard.restore(
+    'agents.delegate',
+    'completed',
+    { tool: 'agents.delegate' },
+    { result: { data: { status: 'outcome-unknown' } } },
+  );
+  assert.equal(
+    (await guard.run('agents.delegate', true, { task: 'changed' }, async stop => stop)).error,
+    'outcome-unconfirmed',
+  );
+  assert.equal(await guard.run('tables.list', false, {}, async stop => stop ?? 'read'), 'read');
+});
 
 test('repairable failures expose safe guidance, never validation messages or unknown diagnostics', () => {
   let validation;

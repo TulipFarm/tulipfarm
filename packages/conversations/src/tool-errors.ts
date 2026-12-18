@@ -43,19 +43,20 @@ export function readOnlyTool(name: string) {
   return retryableReads.has(name);
 }
 
-export async function retryToolRead<T>(name: string, operation: () => Promise<T>) {
+export async function retryToolRead<T>(name: string, operation: () => Promise<T>, ownsTransaction = false) {
   for (let retries = 0; ; retries++) {
     try {
       return await operation();
     } catch (error) {
+      const conflict = retryableDatabaseConflict(error);
       if (
         retries >= 2 ||
-        retryableDatabaseConflict(error) ||
         !readOnlyTool(name) ||
-        repairableToolFailure(error)?.category !== 'Retryable'
+        error instanceof AccessDenied ||
+        (conflict ? !ownsTransaction : repairableToolFailure(error)?.category !== 'Retryable')
       )
         throw error;
-      await delay(100 * (retries + 1));
+      await delay(100 * 2 ** retries);
     }
   }
 }

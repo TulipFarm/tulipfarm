@@ -295,15 +295,17 @@ export function registerAgents(
       limit: z.coerce.number().int().min(1).max(100).optional(),
       search: z.string().trim().max(120).optional(),
       archived: z.enum(['true', 'false']).optional(),
+      summaries: z.literal('true').optional(),
     });
     routes.get(
       base,
       { schema: { ...schema('listAgentsV1', workspace, agentListSchema), querystring: json(page) } },
       request => {
-        const { archived, ...query } = page.parse(request.query);
+        const { archived, summaries, ...query } = page.parse(request.query);
         return service.list(workspace.parse(request.params).workspaceId, user(request), {
           ...query,
           archived: archived === 'true',
+          summaries: summaries === 'true',
         });
       },
     );

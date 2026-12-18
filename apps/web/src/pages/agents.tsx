@@ -203,7 +203,15 @@ export function AgentsPage() {
                         {agent.name}
                       </DataListLink>
                     </DataListCell>
-                    <AgentSummary api={api} id={agent.id} />
+                    {agent.summary ? (
+                      <SummaryCells
+                        instructions={agent.summary.instructions}
+                        active={agent.summary.active}
+                        canInvoke={agent.summary.canInvoke}
+                      />
+                    ) : (
+                      <AgentSummary api={api} id={agent.id} failed={agent.summary === null} />
+                    )}
                   </DataListRow>
                 ))}
               </DataList>
@@ -285,21 +293,23 @@ function ArchivedAgentRow({
   );
 }
 
-function AgentSummary({ api, id }: { api: ReturnType<typeof agentApi>; id: string }) {
-  const read = useAgentDetail(api, id);
-  if (read.state.kind === 'loading')
+function AgentSummary({ api, id, failed }: { api: ReturnType<typeof agentApi>; id: string; failed: boolean }) {
+  const [retry, setRetry] = useState(false);
+  const enabled = !failed || retry;
+  const read = useAgentDetail(api, id, enabled);
+  if (enabled && read.state.kind === 'loading')
     return (
       <>
         <DataListSecondary>Loading purpose and activation…</DataListSecondary>
         <DataListCell />
       </>
     );
-  if (read.state.kind !== 'ready')
+  if (!enabled || read.state.kind !== 'ready')
     return (
       <>
         <DataListCell />
         <DataListActions>
-          <Button size="sm" variant="ghost" onClick={() => void read.refresh()}>
+          <Button size="sm" variant="ghost" onClick={() => (enabled ? void read.refresh() : setRetry(true))}>
             Retry agent summary
           </Button>
         </DataListActions>
@@ -307,12 +317,30 @@ function AgentSummary({ api, id }: { api: ReturnType<typeof agentApi>; id: strin
     );
   const { definition, activations, capabilities } = read.state.data;
   return (
+    <SummaryCells
+      instructions={definition.instructions}
+      active={activations.length > 0}
+      canInvoke={capabilities.includes('invoke')}
+    />
+  );
+}
+
+function SummaryCells({
+  instructions,
+  active,
+  canInvoke,
+}: {
+  instructions: string;
+  active: boolean;
+  canInvoke: boolean;
+}) {
+  return (
     <>
-      <DataListSecondary>{definition.instructions}</DataListSecondary>
+      <DataListSecondary>{instructions}</DataListSecondary>
       <DataListCell>
-        {!activations.length ? (
+        {!active ? (
           <Badge variant="secondary">Draft</Badge>
-        ) : !capabilities.includes('invoke') ? (
+        ) : !canInvoke ? (
           <Badge variant="outline">Run access required</Badge>
         ) : (
           <Badge variant="success">Active</Badge>

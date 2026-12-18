@@ -1,7 +1,13 @@
 import { createBudAssistant } from '@tulipfarm/conversations/bud-assistant';
 import { z } from 'zod';
 import { type ToolRuntime } from '@tulipfarm/observability';
-import { AccessDenied, PersonalMemoryDenied, type HumanActor, type SourceDependency } from '@tulipfarm/access';
+import {
+  AccessDenied,
+  PersonalMemoryDenied,
+  toolFailure,
+  type HumanActor,
+  type SourceDependency,
+} from '@tulipfarm/access';
 import { createAgentRecordTools } from './record-tools.ts';
 import { withHuman } from './saved-policy.ts';
 import { type AgentStorage } from './store.ts';
@@ -18,7 +24,7 @@ import {
 } from '@tulipfarm/github/source-runtime';
 import { GitHubAccountError } from '@tulipfarm/github';
 import { requireInvestigationToolBoundary } from './investigation-boundary.ts';
-import { chatTableDefinitions, guessedChatTable } from './chat-table-lookup.ts';
+import { chatTableDefinitions, guessedChatTable, tableMissScope } from './chat-table-lookup.ts';
 import { createTableService } from '@tulipfarm/tables/service';
 import { TableError } from '@tulipfarm/tables/service-contracts';
 import { createTableImports } from '@tulipfarm/tables/imports';
@@ -315,7 +321,12 @@ export function createInvokeWithSources(deps: {
         call.tableId,
         rowWriteTools.has(call.tool),
       );
-      if (guessed) return guessed;
+      if (guessed) {
+        const { error } = guessed.result;
+        if (error === 'table-not-found' || error === 'table-ambiguous')
+          return { ...guessed, result: { ...toolFailure('NotFound', error), ...guessed.result } };
+        return guessed;
+      }
     }
     let sources = await withHuman(runtime, context.workspaceId, context.actor, 'read', tx =>
       providerSources(tx, context.actor, call),
@@ -333,17 +344,18 @@ export function createInvokeWithSources(deps: {
           const unpublished = await unpublishedTableSignal(runtime, context.workspaceId, context.actor, call.tableId);
           if (unpublished) return { result: unpublished, sources: [] };
         }
-        const listed = await tableService
-          .definitions(context.workspaceId, context.actor, { limit: 50 })
-          .catch(() => ({ tables: [] }));
+        const listed = await tableService.definitions(context.workspaceId, context.actor, { limit: 50 });
         return {
           result: {
-            error: 'table-not-found',
-            instruction:
-              'No table has this ID. This is not a permission problem. Use a tableId from tables below or from tables.definitions, never an invented or newly generated ID, and call the tool again. If the person named a table that is not listed, ask them which table they mean.',
+            ...toolFailure('NotFound', 'table-not-found'),
+            instruction: `${tableMissScope} This is a lookup result, not a permission problem diagnosis. Use only a corrected ID from authorized discovery. Otherwise ask the person to confirm the name or team, never an ID.`,
             tables: listed.tables.map(item => ({ id: item.id, label: item.definition.label, revision: item.revision })),
           },
-          sources: [],
+          sources: listed.tables.map(item => ({
+            kind: 'table-schema' as const,
+            tableId: item.id,
+            revision: item.revision,
+          })),
         };
       }
       throw error;
@@ -372,6 +384,7 @@ export function createInvokeWithSources(deps: {
           })
           .loose()
           .parse(result),
+        sources,
       );
     if (
       call.tool.startsWith('google.') &&

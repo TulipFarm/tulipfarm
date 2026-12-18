@@ -409,7 +409,7 @@ async function savedToolStatus(
   const result = z
     .object({ provider: z.never().optional(), result: z.unknown(), sources: z.array(z.unknown()) })
     .safeParse(row.output);
-  if (row.status === 'completed') return toolOutcomeStatus(result.success ? result.data.result : row.output);
+  if (row.status === 'completed') return toolOutcomeStatus(result.success ? result.data.result : row.output, row.tool);
   if (row.status === 'blocked' || row.status === 'failed') return row.status;
   if (
     row.tool === 'mcp.call' &&

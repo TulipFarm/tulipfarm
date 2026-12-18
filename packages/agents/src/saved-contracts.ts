@@ -92,7 +92,14 @@ export const replaceAgentActivationSchema = z.strictObject({
   expectedActivationIds: z.array(uuidSchema).max(100),
 });
 export const agentListSchema = z.object({
-  agents: z.array(savedAgentSchema),
+  agents: z.array(
+    savedAgentSchema.extend({
+      summary: z
+        .object({ instructions: z.string(), active: z.boolean(), canInvoke: z.boolean() })
+        .nullable()
+        .optional(),
+    }),
+  ),
   count: z.number().optional(),
   nextCursor: z.uuid().nullable(),
 });

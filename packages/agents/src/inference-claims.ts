@@ -75,16 +75,24 @@ const toolErrorCode = (output: string) => {
 export function unfinishedReplyFor(items: readonly LoopItem[]): string {
   const outcomes = new Map<string, string | undefined>();
   let changed = false;
+  let missingLookup = false;
+  let onlyLookup = true;
   for (const item of items)
     if (item.kind === 'results')
       for (const result of item.results) {
         const code = toolErrorCode(result.output);
+        if (result.name === nativeToolName('schema.inspect')) {
+          if (code === 'table-not-found') missingLookup = true;
+          else if (code !== 'repeated-tool-failure' || !missingLookup) onlyLookup = false;
+        } else if (isWorkTool(result.name) || code || result.error) onlyLookup = false;
         if (!result.error && !code && isWorkTool(result.name) && !readOnlyNativeTools.has(result.name)) changed = true;
         const label = activityByNativeName.get(result.name);
         if (!label) continue;
         outcomes.delete(label);
         outcomes.set(label, code === 'rows-already-added' ? undefined : code);
       }
+  if (onlyLookup && missingLookup && !changed)
+    return 'I found no visible table matching the lookup. Check the table ID or share its name so I can look again.';
   const failed = [...outcomes].filter((entry): entry is [string, string] => entry[1] !== undefined);
   const codes = new Set(failed.map(([, code]) => code));
   const cause = (code: string) =>

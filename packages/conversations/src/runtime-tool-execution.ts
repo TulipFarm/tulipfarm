@@ -59,6 +59,7 @@ import {
   protectedOutputSchema,
   readableDrafts,
   renewConversationReplyLease,
+  retryableDatabaseConflict,
   runAuthorizedTransaction,
   skillFailure,
   staged,
@@ -79,6 +80,7 @@ import {
 } from './runtime-helpers.ts';
 import type { TurnContext } from './runtime-context.ts';
 import { readOnlyTool, repairableToolFailure, retryToolRead } from './tool-errors.ts';
+import { turnToolRecovery } from './tool-recovery.ts';
 
 const boundTransactionScope = new AsyncLocalStorage<{ tx: RuntimeTransaction; queue: Promise<unknown> }>();
 
@@ -180,15 +182,14 @@ export function createTurnToolExecutor(deps: {
         return memory;
       }),
     );
-  const runTool: Parameters<ConversationReply>[0]['executeTool'] = async (
-    name,
-    external,
-    operation,
-    dependencies = [],
-    call,
-    activity,
-    narration,
-  ) => {
+  const recovery = turnToolRecovery(planning?.readOnlyCall);
+  for (const receipt of source.priorTools) {
+    const step = source.executionSteps.find(step => step.call_id === receipt.id);
+    recovery.restore(receipt.tool, receipt.status, step?.call, step?.output);
+  }
+  const runTool = async (stop: unknown, ...args: Parameters<Parameters<ConversationReply>[0]['executeTool']>) => {
+    const [name, external, operation, dependencies = [], call, activity, narration] = args;
+    let insideWrite = false;
     if (name === 'api.request' && apiCalls++ >= API_CALL_LIMITS.callsPerScope)
       return {
         result: {
@@ -233,6 +234,7 @@ export function createTurnToolExecutor(deps: {
     async function guarded<T>(
       action: (tx: RuntimeTransaction, context: ConversationToolContext) => Promise<T>,
       mode: 'read' | 'write' = 'read',
+      maxConflictRetries?: number,
     ) {
       const execute = async (tx: RuntimeTransaction) => {
         const chat = await root(tx, fence);
@@ -333,7 +335,7 @@ export function createTurnToolExecutor(deps: {
         );
         return result;
       };
-      return transaction(fence.workspaceId, execute, mode);
+      return transaction(fence.workspaceId, execute, mode, maxConflictRetries);
     }
     async function receipt(
       tx: AuthorizationTransaction & { commonVersion: number },
@@ -395,7 +397,7 @@ export function createTurnToolExecutor(deps: {
           ],
         );
     }
-    async function saveOutput(tx: AuthorizationTransaction, output: unknown) {
+    async function saveOutput(tx: AuthorizationTransaction, output: unknown, rolledBack = false) {
       const protectedOutput = protectedOutputSchema.safeParse(output);
       const knowledgeChange =
         name.startsWith('knowledge.') &&
@@ -428,10 +430,11 @@ export function createTurnToolExecutor(deps: {
       }
       if ((captureOutput || (interactiveChat && protectedOutput.success)) && call !== undefined) {
         const parsed = protectedOutputSchema.parse(output);
-        if (Buffer.byteLength(JSON.stringify(parsed)) > 2 * 1024 * 1024) throw new Error('tool-result-limit');
+        const stored = JSON.stringify(rolledBack ? { ...parsed, rolledBack: true } : parsed);
+        if (Buffer.byteLength(stored) > 2 * 1024 * 1024) throw new Error('tool-result-limit');
         await tx.client.query(
           `UPDATE ${table(tx, 'tf_conversation_execution_steps')} SET output=$2 WHERE call_id=$1 AND output IS NULL`,
-          [callId, JSON.stringify(parsed)],
+          [callId, stored],
         );
       }
     }
@@ -451,6 +454,11 @@ export function createTurnToolExecutor(deps: {
         });
         return output;
       }
+      if (stop)
+        return await guarded(async tx => {
+          await planning?.authorizeTool?.(tx, fence, name, callId);
+          return { result: stop, sources: [] };
+        }, 'read');
       if (name === 'present.choice') {
         if (!interactiveChat || external) throw new AccessDenied();
         const choice = presentChoiceSchema.parse(call);
@@ -564,35 +572,38 @@ export function createTurnToolExecutor(deps: {
           await planning?.authorizeTool?.(tx, fence, name, callId);
           const guardedRuntime: ConversationRuntime = {
             transaction: async (workspace, range, action) =>
-              runAuthorizedTransaction(lockMode =>
-                deferRemoteSourceChecks(() =>
-                  runtime.transaction(workspace, range, async current => {
-                    if (workspace !== fence.workspaceId) throw new AccessDenied();
-                    await lockAuthorization(current, lockMode);
-                    const chat = await root(current, fence);
-                    if (!chat) throw new AccessDenied();
-                    await renewConversationReplyLease(current, fence, leaseMs);
-                    if (chat.slack)
-                      await requireResultSources(current, chat.requester, fence.conversationId, currentSources);
-                    if (name !== 'github.personal.execute')
-                      await requireGitHubSources(current, chat.requester, [...inheritedSources, ...currentSources]);
-                    await requireGoogleSources(current, chat.requester, [...inheritedSources, ...currentSources]);
-                    await requireKnowledgeSources(
-                      current,
-                      chat.requester,
-                      unchangedKnowledge([...inheritedSources, ...currentSources]),
-                    );
-                    await requireGoogleFileSources(current, chat.requester, [...inheritedSources, ...fileSources]);
-                    await requireReplyMcpSources(current, chat.requester, fence.conversationId, [
-                      ...inheritedSources,
-                      ...currentSources,
-                    ]);
-                    if (chat.context && externalContext) await externalContext(current, fence, currentSources);
-                    await planning?.authorizeTool?.(current, fence, name, callId);
-                    flushDeferredRemoteSourceChecks();
-                    return action(current);
-                  }),
-                ),
+              runAuthorizedTransaction(
+                lockMode =>
+                  deferRemoteSourceChecks(() =>
+                    runtime.transaction(workspace, range, async current => {
+                      if (workspace !== fence.workspaceId) throw new AccessDenied();
+                      await lockAuthorization(current, lockMode);
+                      const chat = await root(current, fence);
+                      if (!chat) throw new AccessDenied();
+                      await renewConversationReplyLease(current, fence, leaseMs);
+                      if (chat.slack)
+                        await requireResultSources(current, chat.requester, fence.conversationId, currentSources);
+                      if (name !== 'github.personal.execute')
+                        await requireGitHubSources(current, chat.requester, [...inheritedSources, ...currentSources]);
+                      await requireGoogleSources(current, chat.requester, [...inheritedSources, ...currentSources]);
+                      await requireKnowledgeSources(
+                        current,
+                        chat.requester,
+                        unchangedKnowledge([...inheritedSources, ...currentSources]),
+                      );
+                      await requireGoogleFileSources(current, chat.requester, [...inheritedSources, ...fileSources]);
+                      await requireReplyMcpSources(current, chat.requester, fence.conversationId, [
+                        ...inheritedSources,
+                        ...currentSources,
+                      ]);
+                      if (chat.context && externalContext) await externalContext(current, fence, currentSources);
+                      await planning?.authorizeTool?.(current, fence, name, callId);
+                      flushDeferredRemoteSourceChecks();
+                      return action(current);
+                    }),
+                  ),
+                'read',
+                0,
               ),
           };
           return { ...context, runtime: guardedRuntime };
@@ -612,8 +623,13 @@ export function createTurnToolExecutor(deps: {
             });
         }, toolHeartbeatMs);
         heartbeat.unref?.();
-        const result = await retryToolRead(name, () =>
-          observeChatTool(() => operation({ ...context, signal: live.signal })),
+        const result = await retryToolRead(
+          name,
+          async () => {
+            live.signal.throwIfAborted();
+            return observeChatTool(() => operation({ ...context, signal: live.signal }));
+          },
+          true,
         ).finally(() => clearInterval(heartbeat));
         const mcp = mcpWaitSchema.safeParse(result);
         if (mcp.success) {
@@ -690,11 +706,18 @@ export function createTurnToolExecutor(deps: {
           ? 'write'
           : 'read';
       if (readOnlyTool(name)) {
-        const result = await retryToolRead(name, () =>
-          guarded(async (tx, context) => {
-            await planning?.authorizeTool?.(tx, fence, name, callId);
-            return observeChatTool(() => operation(context));
-          }),
+        const result = await retryToolRead(
+          name,
+          () =>
+            guarded(
+              async (tx, context) => {
+                await planning?.authorizeTool?.(tx, fence, name, callId);
+                return observeChatTool(() => operation(context));
+              },
+              'read',
+              0,
+            ),
+          true,
         );
         return await guarded(async tx => {
           await receipt(tx, 'completed');
@@ -703,6 +726,7 @@ export function createTurnToolExecutor(deps: {
         });
       }
       return await guarded(async (tx, context) => {
+        insideWrite = true;
         await planning?.authorizeTool?.(tx, fence, name, callId);
         let result = await observeChatTool(() => operation(context));
         const review = z
@@ -739,6 +763,12 @@ export function createTurnToolExecutor(deps: {
             result = {
               result: {
                 error: 'review-unavailable',
+                ...(draft?.kind === 'row' &&
+                draft.turn_id !== fence.turnId &&
+                review.success &&
+                review.data.result.waitingDraftId === draftId
+                  ? { priorReviewClosed: true }
+                  : {}),
                 instruction:
                   'The review card could not be opened and is not waiting for approval. Do not point the person to it. Explain that the review failed and ask for a fresh request.',
               },
@@ -748,6 +778,7 @@ export function createTurnToolExecutor(deps: {
         }
         await receipt(tx, 'completed');
         await saveOutput(tx, result);
+        insideWrite = false;
         return result;
       }, toolLockMode);
     } catch (error) {
@@ -767,7 +798,21 @@ export function createTurnToolExecutor(deps: {
         })
         .safeParse(name === 'agents.draft' && error instanceof Error ? error : null);
       const planningFailure = planning?.failure?.(error);
-      const repairableFailure = repairableToolFailure(error);
+      const failure = repairableToolFailure(error);
+      const repairableFailure =
+        !(error instanceof AccessDenied) &&
+        (!failure || failure.category === 'Retryable') &&
+        retryableDatabaseConflict(error)
+          ? readOnlyTool(name)
+            ? {
+                ...toolFailure('Retryable', 'tool-temporarily-unavailable'),
+                retryable: false,
+                instruction: 'Read retries are exhausted. Stop and explain that this step is temporarily unavailable.',
+              }
+            : !external
+              ? toolFailure('Conflict', 'transaction-conflict')
+              : failure
+          : failure;
       if (name === 'mcp.call' && durable && !planningFailure) {
         await guarded(async tx => {
           await tx.client.query(
@@ -872,6 +917,7 @@ export function createTurnToolExecutor(deps: {
           'error.type': errorType(error),
         });
       const output = {
+        ...(insideWrite && recorded ? { rolledBack: true } : {}),
         result: planningFailure
           ? { error: planningFailure.code, instruction: planningFailure.instruction }
           : ((name === 'agents.draft' && error instanceof z.ZodError
@@ -934,7 +980,8 @@ export function createTurnToolExecutor(deps: {
                 })),
         sources: mergeSources([...inheritedSources, ...currentSources]),
       };
-      if (captureOutput && recorded) await staged('tool-recovery', () => guarded(tx => saveOutput(tx, output)));
+      if ((captureOutput || interactiveChat) && recorded)
+        await staged('tool-recovery', () => guarded(tx => saveOutput(tx, output, insideWrite)));
       return output;
     } finally {
       if (planning?.recordToolTime)
@@ -946,7 +993,7 @@ export function createTurnToolExecutor(deps: {
   const executeTool: Parameters<ConversationReply>[0]['executeTool'] = (...args) =>
     staged(
       'tool',
-      () => runTool(...args),
+      () => recovery.run(args[0], args[1], args[4], stop => runTool(stop, ...args)),
       error => ({
         tool: args[0],
         'source.kinds': sourceKinds([...inheritedSources, ...(args[3] ?? [])]),

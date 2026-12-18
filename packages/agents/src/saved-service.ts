@@ -59,6 +59,7 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
       limit?: number | undefined;
       search?: string | undefined;
       archived?: boolean | undefined;
+      summaries?: boolean | undefined;
     } = {},
   ) {
     const input = z
@@ -67,9 +68,10 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
         limit: z.number().int().min(1).max(100).default(25),
         search: z.string().trim().max(120).default(''),
         archived: z.boolean().default(false),
+        summaries: z.boolean().default(false),
       })
       .parse(query);
-    return withHuman(runtime, workspaceId, user, 'read', async (transaction, actor) => {
+    const result = await withHuman(runtime, workspaceId, user, 'read', async (transaction, actor) => {
       const lifecycle = input.archived ? 'a.archived_at IS NOT NULL' : 'a.deleted_at IS NULL';
       const predicate = `a.saved_revision IS NOT NULL AND ${lifecycle} AND ${definitionGrantPredicate(transaction, 'agent', 'a.id', '$2', '$1')}`;
       const page = await visiblePage(
@@ -89,6 +91,28 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
         nextCursor: page.nextCursor,
       };
     });
+    if (!input.summaries || input.archived || typeof user !== 'string') return result;
+    const agents = [];
+    for (let offset = 0; offset < result.agents.length; offset += 4) {
+      const batch = result.agents.slice(offset, offset + 4);
+      const details = await Promise.allSettled(batch.map(item => detail(workspaceId, user, item.id)));
+      for (const [index, item] of batch.entries()) {
+        const read = details[index];
+        const current =
+          read?.status === 'fulfilled' && read.value.savedRevision === item.savedRevision ? read.value : null;
+        agents.push({
+          ...item,
+          summary: current
+            ? {
+                instructions: current.definition.instructions,
+                active: current.activations.length > 0,
+                canInvoke: current.capabilities.includes('invoke'),
+              }
+            : null,
+        });
+      }
+    }
+    return { ...result, agents };
   }
 
   async function recent(workspaceId: string, user: string) {

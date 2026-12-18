@@ -599,6 +599,7 @@ export function apiCallProblem(code: string | undefined) {
 }
 
 const outputSchema = z.object({
+  category: z.unknown().optional(),
   error: z.unknown().optional(),
   code: z.string().optional(),
   status: z.string().optional(),
@@ -606,13 +607,17 @@ const outputSchema = z.object({
   data: z.object({ status: z.string().optional() }).nullish(),
   actions: z.array(z.object({ status: z.string() })).optional(),
 });
-export function toolOutcomeStatus(output: unknown): z.infer<typeof activityStatusSchema> {
+export function toolOutcomeStatus(output: unknown, tool?: string): z.infer<typeof activityStatusSchema> {
   const parsed = outputSchema.safeParse(output);
   if (!parsed.success) return 'completed';
   const value = parsed.data;
   if (value.status === 'pending') return value.error === 'execution-outcome-unknown' ? 'unknown' : 'waiting';
   if (value.error === 'rows-already-added') return 'completed';
-  if (value.error != null || value.code === 'access-denied' || value.code === 'tool-failed')
+  const schemaMiss =
+    (tool === 'schema.inspect' || tool === 'schema.status') &&
+    value.error === 'table-not-found' &&
+    (value.category === undefined || value.category === 'NotFound');
+  if ((!schemaMiss && value.error != null) || value.code === 'access-denied' || value.code === 'tool-failed')
     return value.error === 'access-denied' || value.code === 'access-denied' ? 'blocked' : 'failed';
   const statuses = [
     value.status,
