@@ -427,7 +427,7 @@ export function BuilderTriggers({
                             type="button"
                             variant="ghost"
                             size="sm"
-                            disabled={disabled || full}
+                            disabled={disabled}
                             aria-label={`Add ${option.title} trigger`}
                             onClick={() => add(option.kind)}
                           >

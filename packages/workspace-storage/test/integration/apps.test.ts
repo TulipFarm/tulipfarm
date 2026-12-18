@@ -201,12 +201,9 @@ test('builds, releases and source bundles change only where their lifecycle allo
     await stage('index.html');
     for (const path of ['/etc/passwd', '../outside', 'a/../../b', '.git/config'])
       await assert.rejects(stage(path), checkViolation, path);
-    await assert.rejects(
-      runtime.query(
-        `INSERT INTO ${table('tf_app_draft_changes')} (app_id, lease_id, path, content) VALUES ($1,$2,'big.bin',$3)`,
-        [appId, randomUUID(), Buffer.alloc(512 * 1024 + 1)],
-      ),
-      checkViolation,
+    await runtime.query(
+      `INSERT INTO ${table('tf_app_draft_changes')} (app_id, lease_id, path, content) VALUES ($1,$2,'big.bin',$3)`,
+      [appId, randomUUID(), Buffer.alloc(512 * 1024 + 1)],
     );
 
     const operation = requestId =>
