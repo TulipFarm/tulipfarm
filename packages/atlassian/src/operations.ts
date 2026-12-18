@@ -38,7 +38,7 @@ import {
 } from './operation-provider.ts';
 import { recordRecommendationChange } from '@tulipfarm/workspace-storage/recommendations';
 
-import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
 export * from './operation-contracts.ts';
 export { trustedOperationBindings } from './operation-provider.ts';
 export function createAtlassianOperations(options: {
@@ -299,7 +299,12 @@ export function createAtlassianOperations(options: {
         return proposalView(tx, row, source);
       });
     },
-    async proposalCreatedAt(workspaceId: string, userId: string | HumanActor, proposalId: string) {
+    async proposalCreatedAt(
+      workspaceId: string,
+      userId: string | HumanActor,
+      proposalId: string,
+      conversationId: string,
+    ) {
       return access(workspaceId, userId, async (tx, actor) => {
         const row = z
           .object({ createdAt: z.string() })
@@ -307,9 +312,12 @@ export function createAtlassianOperations(options: {
           .parse(
             (
               await tx.client.query(
-                `SELECT to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"
-           FROM ${table(tx, 'proposals')} WHERE id=$1 AND membership_id=$2 AND user_id=$3`,
-                [z.uuid().parse(proposalId), actor.membershipId, actor.userId],
+                `SELECT to_char(p.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"
+           FROM ${table(tx, 'proposals')} p
+           JOIN ${qualified(tx.schema, 'tf_conversation_tool_calls')} tc
+             ON tc.id = p.command_id AND tc.conversation_id = $4
+          WHERE p.id = $1 AND p.membership_id = $2 AND p.user_id = $3`,
+                [z.uuid().parse(proposalId), actor.membershipId, actor.userId, z.uuid().parse(conversationId)],
               )
             ).rows[0],
           );

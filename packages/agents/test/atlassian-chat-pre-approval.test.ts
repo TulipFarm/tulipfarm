@@ -140,8 +140,9 @@ test('atlassian.execute runs via executeConfirmed when a later human turn confir
   assert.equal((result as { receipt?: { status: string } }).receipt?.status, 'succeeded');
 });
 
-test('atlassian.execute rejects chat confirmation when proposal was created after the turn or without chat origin', async () => {
+test('atlassian.execute rejects chat confirmation when proposal is from another conversation, created after the turn, or without chat origin', async () => {
   const calls: string[] = [];
+  const seenConversationIds: string[] = [];
   const service = {
     sources: async () => [],
     read: async () => ({}),
@@ -151,7 +152,10 @@ test('atlassian.execute rejects chat confirmation when proposal was created afte
       calls.push('execute');
       throw new OperationError('operation-approval-required');
     },
-    proposalCreatedAt: async () => '2026-04-01T12:05:00.000Z',
+    proposalCreatedAt: async (_wsId: string, _actor: unknown, _proposalId: string, convId: string) => {
+      seenConversationIds.push(convId);
+      return seenConversationIds.length === 1 ? null : '2026-04-01T12:05:00.000Z';
+    },
     executeConfirmed: async () => {
       calls.push('executeConfirmed');
       return { id: proposalId, receipt: { status: 'succeeded' } };
@@ -170,10 +174,20 @@ test('atlassian.execute rejects chat confirmation when proposal was created afte
     invokeAtlassianTool(
       runtimeForTurn({ prompt: 'Yes, go ahead and create it.', createdAt: '2026-04-01T12:00:00.000Z' }) as never,
       service as never,
+      { workspaceId, actor, callId, origin },
+      { tool: 'atlassian.execute', proposalId },
+    ),
+    (error: unknown) => error instanceof OperationError && error.code === 'operation-approval-required',
+  );
+  await assert.rejects(
+    invokeAtlassianTool(
+      runtimeForTurn({ prompt: 'Yes, go ahead and create it.', createdAt: '2026-04-01T12:00:00.000Z' }) as never,
+      service as never,
       { workspaceId, actor, callId },
       { tool: 'atlassian.execute', proposalId },
     ),
     (error: unknown) => error instanceof OperationError && error.code === 'operation-approval-required',
   );
-  assert.deepEqual(calls, ['execute', 'execute']);
+  assert.deepEqual(seenConversationIds, [conversationId, conversationId]);
+  assert.deepEqual(calls, ['execute', 'execute', 'execute']);
 });

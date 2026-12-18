@@ -22,11 +22,15 @@ export const atlassianCallSchema = z.discriminatedUnion('tool', [
 type AtlassianCall = z.infer<typeof atlassianCallSchema>;
 export type AtlassianTools = Pick<
   ReturnType<typeof createAtlassianOperations>,
-  'sources' | 'read' | 'propose' | 'proposal' | 'execute'
-> &
-  Partial<
-    Pick<ReturnType<typeof createAtlassianOperations>, 'proposalCreatedAt' | 'executeConfirmed' | 'executePreApproved'>
-  >;
+  | 'sources'
+  | 'read'
+  | 'propose'
+  | 'proposal'
+  | 'execute'
+  | 'proposalCreatedAt'
+  | 'executeConfirmed'
+  | 'executePreApproved'
+>;
 export const atlassianDescriptions: Record<AtlassianCall['tool'], string> = {
   'atlassian.sources':
     'List selected Jira, Confluence, and Trello sources before an Atlassian read or proposal. Results contain source IDs that pin account and site/board, not provider content or access to unlisted sources; the list is not paginated. Disabled MCP requires operator configuration.',
@@ -64,7 +68,7 @@ export async function invokeAtlassianTool(
     case 'atlassian.read':
       return service.read(workspaceId, actor, { sourceId: call.sourceId, operation: call.operation });
     case 'atlassian.propose': {
-      if (service.executePreApproved && (await verifyChatPreApproval(runtime, workspaceId, actor, context.origin))) {
+      if (await verifyChatPreApproval(runtime, workspaceId, actor, context.origin)) {
         const executed = await service.executePreApproved(workspaceId, actor, {
           commandId: callId,
           sourceId: call.sourceId,
@@ -84,14 +88,17 @@ export async function invokeAtlassianTool(
       try {
         return await service.execute(workspaceId, actor, call.proposalId);
       } catch (error) {
-        if (
-          error instanceof OperationError &&
-          error.code === 'operation-approval-required' &&
-          context.origin &&
-          service.executeConfirmed
-        ) {
-          const createdAt = await service.proposalCreatedAt?.(workspaceId, actor, call.proposalId);
-          if (await verifyChatActionConfirmation(runtime, workspaceId, actor, context.origin, createdAt ?? undefined)) {
+        if (error instanceof OperationError && error.code === 'operation-approval-required' && context.origin) {
+          const createdAt = await service.proposalCreatedAt(
+            workspaceId,
+            actor,
+            call.proposalId,
+            context.origin.conversationId,
+          );
+          if (
+            createdAt &&
+            (await verifyChatActionConfirmation(runtime, workspaceId, actor, context.origin, createdAt))
+          ) {
             return service.executeConfirmed(workspaceId, actor, call.proposalId);
           }
         }

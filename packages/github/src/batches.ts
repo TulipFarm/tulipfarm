@@ -186,6 +186,190 @@ export function createGitHubBatches(options: BatchOptions) {
       }
     };
   }
+  async function runBatch(
+    workspaceId: string,
+    principal: string | HumanActor,
+    conversationId: GitHubContext,
+    id: string,
+    executionTurnId: string | undefined,
+    requireRecordedApproval: boolean,
+  ) {
+    const initial = await read(workspaceId, principal, conversationId, id);
+    for (let ordinal = 0; ordinal < initial.snapshot.actions.length; ordinal++) {
+      const claimed = await access(workspaceId, principal, conversationId, async (tx, actor) => {
+        await batchLock(tx, actor.membershipId);
+        const row = await loadBatch(tx, actor, conversationId, id);
+        const view = await batchView(tx, row);
+        const current = view.actions[ordinal];
+        if (current?.status === 'succeeded') return { kind: 'completed' as const };
+        if (!current || current.status !== 'unattempted') return { kind: 'stop' as const };
+        if (view.actions.slice(0, ordinal).some(action => action.status !== 'succeeded'))
+          return { kind: 'stop' as const };
+        await freshBatch(tx, actor, row);
+        await check(tx, actor, row.snapshot);
+        if (row.snapshot.configurationDigest !== writeConfiguration(bindings))
+          throw new GitHubBatchError('batch-conflict');
+        if (requireRecordedApproval && view.decision !== 'approve')
+          throw new GitHubBatchError('batch-approval-required');
+        if (!requireRecordedApproval && view.decision === 'reject') throw new GitHubBatchError('batch-conflict');
+        if (view.author === 'bot' && !view.bot) throw new GitHubBatchError('batch-conflict');
+        if (row.snapshot.origin.kind === 'task') {
+          const taskId = row.snapshot.origin.taskId;
+          const budget = await tx.client.query(
+            `UPDATE ${qualified(tx.schema, 'tf_agent_tasks')} SET tool_calls=tool_calls+1 WHERE id=$1 AND tool_calls<(limits->>'toolCalls')::integer RETURNING id`,
+            [taskId],
+          );
+          if (!budget.rowCount) throw new GitHubBatchError('batch-tool-limit');
+        }
+        if (
+          (
+            await tx.client.query(
+              `SELECT 1 FROM ${batchTable(tx, 'action_receipts')} r JOIN ${batchTable(tx, 'batches')} b ON b.id=r.batch_id WHERE b.membership_id=$1 AND r.status='unknown'`,
+              [actor.membershipId],
+            )
+          ).rowCount
+        )
+          throw new GitHubBatchError('batch-unresolved');
+        const approved = row.snapshot.actions[ordinal];
+        if (!approved) throw new GitHubBatchError('batch-conflict');
+        const operation = receiptWrite(approved, view);
+        await tx.client.query(`INSERT INTO ${batchTable(tx, 'action_receipts')} (batch_id,ordinal) VALUES ($1,$2)`, [
+          id,
+          ordinal,
+        ]);
+        if (!operation)
+          await tx.client.query(
+            `UPDATE ${batchTable(tx, 'action_receipts')} SET status='rejected' WHERE batch_id=$1 AND ordinal=$2 AND status='unknown'`,
+            [id, ordinal],
+          );
+        return operation
+          ? { kind: 'claimed' as const, actor, row, operation, author: view.author }
+          : { kind: 'stop' as const };
+      });
+      if (claimed.kind === 'completed') continue;
+      if (claimed.kind === 'stop') break;
+      const operation = claimed.operation;
+      let outcome: WriteOutcome = { status: 'unknown', result: null };
+      let attempted = false;
+      try {
+        const preparedFile =
+          operation.kind === 'files.commit'
+            ? await options.accounts.withCredential(
+                workspaceId,
+                claimed.actor,
+                claimed.row.snapshot.accountId,
+                async (credential, tx) => {
+                  const fetcher = executionFetch(tx, claimed.actor, claimed.row.snapshot);
+                  await freshBatch(tx, claimed.actor, await loadBatch(tx, claimed.actor, conversationId, id));
+                  await check(tx, claimed.actor, claimed.row.snapshot);
+                  flushDeferredRemoteSourceChecks();
+                  return prepareFileCommit({
+                    operation,
+                    credential,
+                    fetcher,
+                    authorize: async () => {
+                      await freshBatch(tx, claimed.actor, await loadBatch(tx, claimed.actor, conversationId, id));
+                      return true;
+                    },
+                  });
+                },
+                claimed.row.snapshot.generation,
+                (tx, actor) => requireGitHubOrigin(tx, actor, conversationId),
+              )
+            : undefined;
+        if (preparedFile)
+          await options.runtime.transaction(workspaceId, batchRange, async tx => {
+            const saved = await tx.client.query(
+              `UPDATE ${batchTable(tx, 'action_receipts')} SET reconciliation=$3 WHERE batch_id=$1 AND ordinal=$2 AND status='unknown' AND reconciliation IS NULL`,
+              [id, ordinal, preparedFile],
+            );
+            if (saved.rowCount !== 1) throw new GitHubBatchError('batch-conflict');
+          });
+        outcome = await options.accounts.withCredential(
+          workspaceId,
+          claimed.actor,
+          claimed.row.snapshot.accountId,
+          async (credential, tx) => {
+            const fetcher = executionFetch(tx, claimed.actor, claimed.row.snapshot);
+            await freshBatch(tx, claimed.actor, await loadBatch(tx, claimed.actor, conversationId, id));
+            if (
+              executionTurnId &&
+              !(
+                await tx.client.query(
+                  `SELECT 1 FROM ${qualified(tx.schema, 'tf_conversation_turns')} WHERE id=$1 AND conversation_id=$2 AND status='processing' FOR SHARE`,
+                  [executionTurnId, conversationId],
+                )
+              ).rowCount
+            )
+              throw new GitHubBatchError('batch-conflict');
+            await check(tx, claimed.actor, claimed.row.snapshot);
+            flushDeferredRemoteSourceChecks();
+            try {
+              await requireWriteTarget(operation, credential, fetcher, true);
+            } catch (error) {
+              if (error instanceof GitHubBatchError && error.code === 'batch-conflict')
+                return { status: 'rejected', result: null };
+              throw error;
+            }
+            if (
+              !(
+                await tx.client.query(
+                  `SELECT 1 FROM ${batchTable(tx, 'action_receipts')} WHERE batch_id=$1 AND ordinal=$2 AND status='unknown' AND reconciliation IS NOT DISTINCT FROM $3::jsonb`,
+                  [id, ordinal, preparedFile ?? null],
+                )
+              ).rowCount
+            )
+              throw new GitHubBatchError('batch-conflict');
+            const writer = await author(credential, claimed.author, operation);
+            attempted = !isFileWrite(operation);
+            return dispatchGitHubWrite({
+              operation,
+              credential: writer,
+              bindings,
+              fetcher,
+              ...(preparedFile ? { preparedFile } : {}),
+              beforeVisibleWrite: async () => {
+                attempted = true;
+              },
+              authorize: async () => {
+                await freshBatch(tx, claimed.actor, await loadBatch(tx, claimed.actor, conversationId, id));
+                return true;
+              },
+            });
+          },
+          claimed.row.snapshot.generation,
+          (tx, actor) => requireGitHubOrigin(tx, actor, conversationId),
+        );
+        await options.runtime.transaction(workspaceId, batchRange, async tx => {
+          await tx.client.query(
+            `UPDATE ${batchTable(tx, 'action_receipts')} SET status=$3,result=$4 WHERE batch_id=$1 AND ordinal=$2 AND status='unknown'`,
+            [id, ordinal, outcome.status, outcome.result],
+          );
+        });
+      } catch {
+        if (
+          !attempted &&
+          (claimed.author === 'bot' ||
+            isProjectWrite(operation) ||
+            isDiscussionWrite(operation) ||
+            isActionsWrite(operation) ||
+            isReleaseWrite(operation) ||
+            isRepositoryWrite(operation) ||
+            isFileWrite(operation) ||
+            operation.kind === 'pull.create-fork')
+        )
+          await options.runtime.transaction(workspaceId, batchRange, async tx => {
+            await tx.client.query(
+              `UPDATE ${batchTable(tx, 'action_receipts')} SET status='rejected',result=NULL WHERE batch_id=$1 AND ordinal=$2 AND status='unknown'`,
+              [id, ordinal],
+            );
+          });
+        break;
+      }
+      if (outcome.status !== 'succeeded') break;
+    }
+    return read(workspaceId, principal, conversationId, id);
+  }
   return {
     read,
     async verify(workspaceId: string, actor: HumanActor, conversationId: GitHubContext, id: string) {
@@ -451,7 +635,7 @@ export function createGitHubBatches(options: BatchOptions) {
       id: string,
       executionTurnId?: string,
     ) {
-      return this.runBatch(workspaceId, principal, conversationId, id, executionTurnId, true);
+      return runBatch(workspaceId, principal, conversationId, id, executionTurnId, true);
     },
     async executeConfirmed(
       workspaceId: string,
@@ -460,7 +644,7 @@ export function createGitHubBatches(options: BatchOptions) {
       id: string,
       executionTurnId?: string,
     ) {
-      return this.runBatch(workspaceId, principal, conversationId, id, executionTurnId, false);
+      return runBatch(workspaceId, principal, conversationId, id, executionTurnId, false);
     },
     async executePreApproved(
       workspaceId: string,
@@ -472,191 +656,7 @@ export function createGitHubBatches(options: BatchOptions) {
       const proposed = await this.propose(workspaceId, principal, commandId, origin, input);
       const context: GitHubContext = 'conversationId' in origin ? origin.conversationId : { taskId: origin.taskId };
       const executionTurnId = 'turnId' in origin ? origin.turnId : undefined;
-      return this.runBatch(workspaceId, principal, context, proposed.snapshot.id, executionTurnId, false);
-    },
-    async runBatch(
-      workspaceId: string,
-      principal: string | HumanActor,
-      conversationId: GitHubContext,
-      id: string,
-      executionTurnId: string | undefined,
-      requireRecordedApproval: boolean,
-    ) {
-      const initial = await read(workspaceId, principal, conversationId, id);
-      for (let ordinal = 0; ordinal < initial.snapshot.actions.length; ordinal++) {
-        const claimed = await access(workspaceId, principal, conversationId, async (tx, actor) => {
-          await batchLock(tx, actor.membershipId);
-          const row = await loadBatch(tx, actor, conversationId, id);
-          const view = await batchView(tx, row);
-          const current = view.actions[ordinal];
-          if (current?.status === 'succeeded') return { kind: 'completed' as const };
-          if (!current || current.status !== 'unattempted') return { kind: 'stop' as const };
-          if (view.actions.slice(0, ordinal).some(action => action.status !== 'succeeded'))
-            return { kind: 'stop' as const };
-          await freshBatch(tx, actor, row);
-          await check(tx, actor, row.snapshot);
-          if (row.snapshot.configurationDigest !== writeConfiguration(bindings))
-            throw new GitHubBatchError('batch-conflict');
-          if (requireRecordedApproval && view.decision !== 'approve')
-            throw new GitHubBatchError('batch-approval-required');
-          if (!requireRecordedApproval && view.decision === 'reject') throw new GitHubBatchError('batch-conflict');
-          if (view.author === 'bot' && !view.bot) throw new GitHubBatchError('batch-conflict');
-          if (row.snapshot.origin.kind === 'task') {
-            const taskId = row.snapshot.origin.taskId;
-            const budget = await tx.client.query(
-              `UPDATE ${qualified(tx.schema, 'tf_agent_tasks')} SET tool_calls=tool_calls+1 WHERE id=$1 AND tool_calls<(limits->>'toolCalls')::integer RETURNING id`,
-              [taskId],
-            );
-            if (!budget.rowCount) throw new GitHubBatchError('batch-tool-limit');
-          }
-          if (
-            (
-              await tx.client.query(
-                `SELECT 1 FROM ${batchTable(tx, 'action_receipts')} r JOIN ${batchTable(tx, 'batches')} b ON b.id=r.batch_id WHERE b.membership_id=$1 AND r.status='unknown'`,
-                [actor.membershipId],
-              )
-            ).rowCount
-          )
-            throw new GitHubBatchError('batch-unresolved');
-          const approved = row.snapshot.actions[ordinal];
-          if (!approved) throw new GitHubBatchError('batch-conflict');
-          const operation = receiptWrite(approved, view);
-          await tx.client.query(`INSERT INTO ${batchTable(tx, 'action_receipts')} (batch_id,ordinal) VALUES ($1,$2)`, [
-            id,
-            ordinal,
-          ]);
-          if (!operation)
-            await tx.client.query(
-              `UPDATE ${batchTable(tx, 'action_receipts')} SET status='rejected' WHERE batch_id=$1 AND ordinal=$2 AND status='unknown'`,
-              [id, ordinal],
-            );
-          return operation
-            ? { kind: 'claimed' as const, actor, row, operation, author: view.author }
-            : { kind: 'stop' as const };
-        });
-        if (claimed.kind === 'completed') continue;
-        if (claimed.kind === 'stop') break;
-        const operation = claimed.operation;
-        let outcome: WriteOutcome = { status: 'unknown', result: null };
-        let attempted = false;
-        try {
-          const preparedFile =
-            operation.kind === 'files.commit'
-              ? await options.accounts.withCredential(
-                  workspaceId,
-                  claimed.actor,
-                  claimed.row.snapshot.accountId,
-                  async (credential, tx) => {
-                    const fetcher = executionFetch(tx, claimed.actor, claimed.row.snapshot);
-                    await freshBatch(tx, claimed.actor, await loadBatch(tx, claimed.actor, conversationId, id));
-                    await check(tx, claimed.actor, claimed.row.snapshot);
-                    flushDeferredRemoteSourceChecks();
-                    return prepareFileCommit({
-                      operation,
-                      credential,
-                      fetcher,
-                      authorize: async () => {
-                        await freshBatch(tx, claimed.actor, await loadBatch(tx, claimed.actor, conversationId, id));
-                        return true;
-                      },
-                    });
-                  },
-                  claimed.row.snapshot.generation,
-                  (tx, actor) => requireGitHubOrigin(tx, actor, conversationId),
-                )
-              : undefined;
-          if (preparedFile)
-            await options.runtime.transaction(workspaceId, batchRange, async tx => {
-              const saved = await tx.client.query(
-                `UPDATE ${batchTable(tx, 'action_receipts')} SET reconciliation=$3 WHERE batch_id=$1 AND ordinal=$2 AND status='unknown' AND reconciliation IS NULL`,
-                [id, ordinal, preparedFile],
-              );
-              if (saved.rowCount !== 1) throw new GitHubBatchError('batch-conflict');
-            });
-          outcome = await options.accounts.withCredential(
-            workspaceId,
-            claimed.actor,
-            claimed.row.snapshot.accountId,
-            async (credential, tx) => {
-              const fetcher = executionFetch(tx, claimed.actor, claimed.row.snapshot);
-              await freshBatch(tx, claimed.actor, await loadBatch(tx, claimed.actor, conversationId, id));
-              if (
-                executionTurnId &&
-                !(
-                  await tx.client.query(
-                    `SELECT 1 FROM ${qualified(tx.schema, 'tf_conversation_turns')} WHERE id=$1 AND conversation_id=$2 AND status='processing' FOR SHARE`,
-                    [executionTurnId, conversationId],
-                  )
-                ).rowCount
-              )
-                throw new GitHubBatchError('batch-conflict');
-              await check(tx, claimed.actor, claimed.row.snapshot);
-              flushDeferredRemoteSourceChecks();
-              try {
-                await requireWriteTarget(operation, credential, fetcher, true);
-              } catch (error) {
-                if (error instanceof GitHubBatchError && error.code === 'batch-conflict')
-                  return { status: 'rejected', result: null };
-                throw error;
-              }
-              if (
-                !(
-                  await tx.client.query(
-                    `SELECT 1 FROM ${batchTable(tx, 'action_receipts')} WHERE batch_id=$1 AND ordinal=$2 AND status='unknown' AND reconciliation IS NOT DISTINCT FROM $3::jsonb`,
-                    [id, ordinal, preparedFile ?? null],
-                  )
-                ).rowCount
-              )
-                throw new GitHubBatchError('batch-conflict');
-              const writer = await author(credential, claimed.author, operation);
-              attempted = !isFileWrite(operation);
-              return dispatchGitHubWrite({
-                operation,
-                credential: writer,
-                bindings,
-                fetcher,
-                ...(preparedFile ? { preparedFile } : {}),
-                beforeVisibleWrite: async () => {
-                  attempted = true;
-                },
-                authorize: async () => {
-                  await freshBatch(tx, claimed.actor, await loadBatch(tx, claimed.actor, conversationId, id));
-                  return true;
-                },
-              });
-            },
-            claimed.row.snapshot.generation,
-            (tx, actor) => requireGitHubOrigin(tx, actor, conversationId),
-          );
-          await options.runtime.transaction(workspaceId, batchRange, async tx => {
-            await tx.client.query(
-              `UPDATE ${batchTable(tx, 'action_receipts')} SET status=$3,result=$4 WHERE batch_id=$1 AND ordinal=$2 AND status='unknown'`,
-              [id, ordinal, outcome.status, outcome.result],
-            );
-          });
-        } catch {
-          if (
-            !attempted &&
-            (claimed.author === 'bot' ||
-              isProjectWrite(operation) ||
-              isDiscussionWrite(operation) ||
-              isActionsWrite(operation) ||
-              isReleaseWrite(operation) ||
-              isRepositoryWrite(operation) ||
-              isFileWrite(operation) ||
-              operation.kind === 'pull.create-fork')
-          )
-            await options.runtime.transaction(workspaceId, batchRange, async tx => {
-              await tx.client.query(
-                `UPDATE ${batchTable(tx, 'action_receipts')} SET status='rejected',result=NULL WHERE batch_id=$1 AND ordinal=$2 AND status='unknown'`,
-                [id, ordinal],
-              );
-            });
-          break;
-        }
-        if (outcome.status !== 'succeeded') break;
-      }
-      return read(workspaceId, principal, conversationId, id);
+      return runBatch(workspaceId, principal, context, proposed.snapshot.id, executionTurnId, false);
     },
     async reconcile(workspaceId: string, userId: string, conversationId: GitHubContext, id: string) {
       const view = await read(workspaceId, userId, conversationId, id);
