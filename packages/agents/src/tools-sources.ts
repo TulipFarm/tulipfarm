@@ -408,8 +408,11 @@ export function createInvokeWithSources(deps: {
       return { result, sources: [] };
     return withHuman(runtime, context.workspaceId, context.actor, 'read', async tx => {
       if (call.tool === 'google.propose') {
-        const id = z.object({ data: z.object({ id: z.uuid() }) }).parse(result).data.id;
-        sources.push(...(await providerSources(tx, context.actor, { tool: 'google.status', proposalId: id })));
+        const parsed = z
+          .object({ data: z.object({ id: z.uuid().optional(), proposalId: z.uuid().optional() }) })
+          .parse(result);
+        const id = parsed.data.id ?? parsed.data.proposalId;
+        if (id) sources.push(...(await providerSources(tx, context.actor, { tool: 'google.status', proposalId: id })));
       }
       if (call.tool === 'atlassian.propose') {
         const id = z.object({ id: z.uuid() }).parse(result).id;

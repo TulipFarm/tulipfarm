@@ -179,7 +179,113 @@ export function createGoogleOperations(options: {
     if (reviewed !== undefined && current !== reviewed) throw new GoogleLifecycleError('operation-target-stale');
     return current;
   }
-  return {
+  async function runProposal(
+    workspaceId: string,
+    userId: string,
+    proposalId: string,
+    requireRecordedApproval: boolean,
+  ) {
+    denyMcpEgress();
+    const admit = (claim: boolean) =>
+      access(workspaceId, userId, async (tx, actor) => {
+        await proposalLock(tx, uuidSchema.parse(proposalId));
+        const row = await loadProposal(tx, actor, proposalId);
+        const existing = await receipt(tx, row.id);
+        if (existing) return { kind: 'existing' as const, receipt: existing };
+        const integration = await freshProposal(tx, actor, row);
+        const recorded = await decision(tx, row.id);
+        if (requireRecordedApproval) {
+          if (recorded !== 'approve') throw new GoogleLifecycleError('operation-approval-required');
+        } else {
+          if (recorded === 'reject') throw new GoogleLifecycleError('operation-conflict');
+          if (googleWriteTarget(row.operation).kind === 'unguarded')
+            throw new GoogleLifecycleError('operation-unguarded-update');
+        }
+        const target = reviewedTarget(row.operation);
+        if (target?.kind === 'created-spreadsheet') {
+          await requireCreatedSpreadsheet(tx, target.id);
+          if (target.requiredVersion === undefined) throw new GoogleLifecycleError('operation-revision-required');
+        }
+        if (claim) await tx.client.query(`INSERT INTO ${table(tx, 'receipts')} (proposal_id) VALUES ($1)`, [row.id]);
+        return {
+          kind: 'admitted' as const,
+          row,
+          target,
+          fence: { workspaceId: uuidSchema.parse(workspaceId), actor, ...integration },
+        };
+      });
+    const checked = await admit(false);
+    if (checked.kind === 'existing') return checked.receipt;
+    if (checked.target) await requireCurrentRevision(checked.fence, checked.target);
+    const claimed = await admit(true);
+    if (claimed.kind === 'existing') return claimed.receipt;
+    let stale = false;
+    let result: ReturnType<typeof boundedResult> | null = null;
+    let status: 'succeeded' | 'failed' | 'outcome-unknown' = 'outcome-unknown';
+    const settle = async (tx: AuthorizationTransaction) => {
+      await tx.client.query(
+        `UPDATE ${table(tx, 'receipts')} SET status=$2,result=$3,error=$4 WHERE proposal_id=$1 AND status='executing'`,
+        [
+          claimed.row.id,
+          status,
+          result,
+          status === 'succeeded' ? null : status === 'failed' ? 'provider-request-failed' : 'provider-outcome-unknown',
+        ],
+      );
+    };
+    const sheet = claimed.target?.kind === 'created-spreadsheet' ? claimed.target : null;
+    let dispatched = false;
+    try {
+      await options.integrations.withCredential(claimed.fence, async ({ accessToken, signal }, tx) => {
+        if (claimed.row.expires_at.getTime() <= Date.now()) throw new GoogleLifecycleError('operation-expired');
+        if (
+          sheet &&
+          (await readGoogleRevision({ target: sheet, accessToken, signal, fetcher })) !== sheet.requiredVersion
+        )
+          throw new GoogleOperationError('target-stale');
+        dispatched = true;
+        const written = boundedResult(
+          await dispatchGoogleOperation({ operation: claimed.row.operation, accessToken, signal, fetcher }),
+          accessToken,
+        );
+        result = !sheet?.requiredVersion
+          ? written
+          : {
+              ...written,
+              versionGuard: googleVersionGuardSchema.parse({
+                requiredVersion: sheet.requiredVersion,
+                versionAfterWrite: await readGoogleRevision({ target: sheet, accessToken, signal, fetcher }).catch(
+                  () => null,
+                ),
+                residualRace:
+                  'An edit saved between the final Drive version read and this write is not detected and may have been overwritten.',
+              }),
+            };
+        status = 'succeeded';
+        await settle(tx);
+        return result;
+      });
+    } catch (error) {
+      status = 'outcome-unknown';
+      result = null;
+      stale = error instanceof GoogleOperationError && error.code === 'target-stale';
+      if (!dispatched && sheet) status = 'failed';
+      if (
+        error instanceof GoogleOperationError &&
+        ['target-stale', 'provider-rejected', 'reconnect-required', 'insufficient-scope', 'rate-limited'].includes(
+          error.code,
+        )
+      )
+        status = 'failed';
+    }
+    await options.runtime.transaction(claimed.fence.workspaceId, commonCompatibility, settle);
+    if (stale) throw new GoogleLifecycleError('operation-target-stale');
+    return access(workspaceId, userId, async (tx, actor) => {
+      await loadProposal(tx, actor, claimed.row.id);
+      return receipt(tx, claimed.row.id);
+    });
+  }
+  const operations = {
     async listFiles(workspaceId: string, userId: string, input: unknown, signal?: AbortSignal) {
       const value = googleFileListRequestSchema.parse(input);
       return fileRead(
@@ -386,6 +492,23 @@ export function createGoogleOperations(options: {
         proposalView(tx, await loadProposal(tx, actor, proposalId)),
       );
     },
+    async proposalCreatedAt(workspaceId: string, userId: string, proposalId: string) {
+      return access(workspaceId, userId, async (tx, actor) => {
+        const row = z
+          .object({ createdAt: z.string() })
+          .optional()
+          .parse(
+            (
+              await tx.client.query(
+                `SELECT to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"
+           FROM ${table(tx, 'proposals')} WHERE id=$1 AND membership_id=$2 AND user_id=$3`,
+                [uuidSchema.parse(proposalId), actor.membershipId, actor.userId],
+              )
+            ).rows[0],
+          );
+        return row?.createdAt ?? null;
+      });
+    },
     async proposals(workspaceId: string, userId: string, input: unknown = {}) {
       const query = googleProposalListQuerySchema.parse(input);
       const [createdAt, id] = query.cursor?.split('~') ?? [];
@@ -414,102 +537,20 @@ export function createGoogleOperations(options: {
       });
     },
     async execute(workspaceId: string, userId: string, proposalId: string) {
+      return runProposal(workspaceId, userId, proposalId, true);
+    },
+    async executeConfirmed(workspaceId: string, userId: string, proposalId: string) {
+      return runProposal(workspaceId, userId, proposalId, false);
+    },
+    async executePreApproved(workspaceId: string, userId: string, input: unknown) {
       denyMcpEgress();
-      const admit = (claim: boolean) =>
-        access(workspaceId, userId, async (tx, actor) => {
-          await proposalLock(tx, uuidSchema.parse(proposalId));
-          const row = await loadProposal(tx, actor, proposalId);
-          const existing = await receipt(tx, row.id);
-          if (existing) return { kind: 'existing' as const, receipt: existing };
-          const integration = await freshProposal(tx, actor, row);
-          if ((await decision(tx, row.id)) !== 'approve') throw new GoogleLifecycleError('operation-approval-required');
-          const target = reviewedTarget(row.operation);
-          if (target?.kind === 'created-spreadsheet') {
-            await requireCreatedSpreadsheet(tx, target.id);
-            if (target.requiredVersion === undefined) throw new GoogleLifecycleError('operation-revision-required');
-          }
-          if (claim) await tx.client.query(`INSERT INTO ${table(tx, 'receipts')} (proposal_id) VALUES ($1)`, [row.id]);
-          return {
-            kind: 'admitted' as const,
-            row,
-            target,
-            fence: { workspaceId: uuidSchema.parse(workspaceId), actor, ...integration },
-          };
-        });
-      const checked = await admit(false);
-      if (checked.kind === 'existing') return checked.receipt;
-      if (checked.target) await requireCurrentRevision(checked.fence, checked.target);
-      const claimed = await admit(true);
-      if (claimed.kind === 'existing') return claimed.receipt;
-      let stale = false;
-      let result: ReturnType<typeof boundedResult> | null = null;
-      let status: 'succeeded' | 'failed' | 'outcome-unknown' = 'outcome-unknown';
-      const settle = async (tx: AuthorizationTransaction) => {
-        await tx.client.query(
-          `UPDATE ${table(tx, 'receipts')} SET status=$2,result=$3,error=$4 WHERE proposal_id=$1 AND status='executing'`,
-          [
-            claimed.row.id,
-            status,
-            result,
-            status === 'succeeded'
-              ? null
-              : status === 'failed'
-                ? 'provider-request-failed'
-                : 'provider-outcome-unknown',
-          ],
-        );
-      };
-      const sheet = claimed.target?.kind === 'created-spreadsheet' ? claimed.target : null;
-      let dispatched = false;
-      try {
-        await options.integrations.withCredential(claimed.fence, async ({ accessToken, signal }, tx) => {
-          if (claimed.row.expires_at.getTime() <= Date.now()) throw new GoogleLifecycleError('operation-expired');
-          if (
-            sheet &&
-            (await readGoogleRevision({ target: sheet, accessToken, signal, fetcher })) !== sheet.requiredVersion
-          )
-            throw new GoogleOperationError('target-stale');
-          dispatched = true;
-          const written = boundedResult(
-            await dispatchGoogleOperation({ operation: claimed.row.operation, accessToken, signal, fetcher }),
-            accessToken,
-          );
-          result = !sheet?.requiredVersion
-            ? written
-            : {
-                ...written,
-                versionGuard: googleVersionGuardSchema.parse({
-                  requiredVersion: sheet.requiredVersion,
-                  versionAfterWrite: await readGoogleRevision({ target: sheet, accessToken, signal, fetcher }).catch(
-                    () => null,
-                  ),
-                  residualRace:
-                    'An edit saved between the final Drive version read and this write is not detected and may have been overwritten.',
-                }),
-              };
-          status = 'succeeded';
-          await settle(tx);
-          return result;
-        });
-      } catch (error) {
-        status = 'outcome-unknown';
-        result = null;
-        stale = error instanceof GoogleOperationError && error.code === 'target-stale';
-        if (!dispatched && sheet) status = 'failed';
-        if (
-          error instanceof GoogleOperationError &&
-          ['target-stale', 'provider-rejected', 'reconnect-required', 'insufficient-scope', 'rate-limited'].includes(
-            error.code,
-          )
-        )
-          status = 'failed';
-      }
-      await options.runtime.transaction(claimed.fence.workspaceId, commonCompatibility, settle);
-      if (stale) throw new GoogleLifecycleError('operation-target-stale');
-      return access(workspaceId, userId, async (tx, actor) => {
-        await loadProposal(tx, actor, claimed.row.id);
-        return receipt(tx, claimed.row.id);
-      });
+      const value = proposalRequestSchema.parse(input);
+      if (!isGoogleWrite(value.operation)) throw new GoogleLifecycleError('operation-write-required');
+      if (googleWriteTarget(value.operation).kind === 'unguarded')
+        throw new GoogleLifecycleError('operation-unguarded-update');
+      const created = await operations.propose(workspaceId, userId, value);
+      await runProposal(workspaceId, userId, created.id, false);
+      return operations.proposal(workspaceId, userId, created.id);
     },
     async executeAutonomous(workspaceId: string, userId: string, input: unknown) {
       denyMcpEgress();
@@ -637,4 +678,5 @@ export function createGoogleOperations(options: {
       });
     },
   };
+  return operations;
 }

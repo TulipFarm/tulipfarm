@@ -27,6 +27,7 @@ import { readOfficeImages } from '@tulipfarm/conversations/file-outputs';
 
 import { agentDefinitionSchema, type AgentDefaults } from './contracts.ts';
 import type { AgentStorage } from './store.ts';
+import { verifyChatActionConfirmation, verifyChatPreApproval } from './chat-action-review.ts';
 import {
   googleToolResultSchema,
   googleToolErrorSchema,
@@ -233,6 +234,7 @@ export async function invokeGoogleTool(
     workspaceId: string;
     actor: HumanActor;
     callId: string;
+    origin?: { conversationId: string; turnId: string };
     googleConnection?: AgentDefaults['googleConnection'];
   },
   call: GoogleToolCall,
@@ -310,6 +312,15 @@ export async function invokeGoogleTool(
             });
           }
         }
+        if (operation && (await verifyChatPreApproval(runtime, workspaceId, actor, context.origin))) {
+          const executed = await service.executePreApproved(workspaceId, actor.userId, {
+            commandId: callId,
+            operation,
+            ...(integrationId ? { integrationId } : {}),
+          });
+          data = { ...executed, preApproved: true };
+          break;
+        }
         data = await service.propose(workspaceId, actor.userId, {
           commandId: callId,
           operation,
@@ -321,7 +332,20 @@ export async function invokeGoogleTool(
         data = await service.proposal(workspaceId, actor.userId, call.proposalId);
         break;
       case 'google.execute':
-        data = await service.execute(workspaceId, actor.userId, call.proposalId);
+        try {
+          data = await service.execute(workspaceId, actor.userId, call.proposalId);
+        } catch (error) {
+          if (error instanceof GoogleLifecycleError && error.code === 'operation-approval-required' && context.origin) {
+            const createdAt = await service.proposalCreatedAt?.(workspaceId, actor.userId, call.proposalId);
+            if (
+              await verifyChatActionConfirmation(runtime, workspaceId, actor, context.origin, createdAt ?? undefined)
+            ) {
+              data = await service.executeConfirmed(workspaceId, actor.userId, call.proposalId);
+              break;
+            }
+          }
+          throw error;
+        }
         break;
     }
     return googleToolResultSchema.parse({

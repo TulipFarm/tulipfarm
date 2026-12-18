@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  chatActionConfirmation,
   chatDraftConfirmation,
+  explicitChatPreApproval,
   explicitCreation,
   explicitUpdate,
   isPlanAutoApprovalAction,
@@ -151,4 +153,45 @@ test('isPlanAutoApprovalAction allows creation actions and excludes row mutation
   assert.equal(isPlanAutoApprovalAction('create-row'), false);
   assert.equal(isPlanAutoApprovalAction('update-row'), false);
   assert.equal(isPlanAutoApprovalAction('delete-row'), false);
+});
+
+test('explicitChatPreApproval accepts explicit pre-approval statements and rejects ordinary, questioning, or draft requests', () => {
+  assert.equal(
+    explicitChatPreApproval(
+      'Please send a test email to alice@example.com right away it is approved from my side I wanted to test if you can work without my approval or not',
+    ),
+    true,
+  );
+  assert.equal(explicitChatPreApproval('Send this email without asking for approval.'), true);
+  assert.equal(explicitChatPreApproval('This is already approved, create the table and add the rows.'), true);
+  assert.equal(explicitChatPreApproval('Pre-approved: run the MCP call now.'), true);
+  assert.equal(explicitChatPreApproval('You have my approval to update the workflow.'), true);
+  assert.equal(explicitChatPreApproval("Don't ask for approval, just send the invite."), true);
+  assert.equal(explicitChatPreApproval('No approval needed — save the file directly.'), true);
+  assert.equal(explicitChatPreApproval('I approve this, skip the approval step.'), true);
+
+  assert.equal(explicitChatPreApproval('Please send a test email to alice@example.com.'), false);
+  assert.equal(explicitChatPreApproval('Can you send it without my approval?'), false);
+  assert.equal(explicitChatPreApproval('It is already approved?'), false);
+  assert.equal(explicitChatPreApproval('Draft an email for my review, it is already approved.'), false);
+  assert.equal(explicitChatPreApproval('Prepare a draft only without approval.'), false);
+  assert.equal(explicitChatPreApproval("Don't send it, even though it is approved."), false);
+  assert.equal(explicitChatPreApproval('Cancel that, it was pre-approved earlier.'), false);
+  assert.equal(explicitChatPreApproval('I already approved the budget yesterday. Summarize my inbox.'), false);
+});
+
+test('chatActionConfirmation accepts explicit later-turn confirmations and rejects questions or declines', () => {
+  assert.equal(chatActionConfirmation('Approved.'), true);
+  assert.equal(chatActionConfirmation('Yes, go ahead and send it.'), true);
+  assert.equal(chatActionConfirmation('Run it.'), true);
+  assert.equal(chatActionConfirmation('Approve and execute the email.'), true);
+  assert.equal(chatActionConfirmation('Send this email.'), true);
+  assert.equal(chatActionConfirmation('Looks good, proceed.'), true);
+
+  assert.equal(chatActionConfirmation('Should I send it?'), false);
+  assert.equal(chatActionConfirmation('Approved?'), false);
+  assert.equal(chatActionConfirmation("No, don't send it."), false);
+  assert.equal(chatActionConfirmation('Wait, let me review it first.'), false);
+  assert.equal(chatActionConfirmation('Cancel that.'), false);
+  assert.equal(chatActionConfirmation('Okay, now summarize my inbox.'), false);
 });

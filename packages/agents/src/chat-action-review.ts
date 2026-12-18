@@ -105,6 +105,72 @@ const bulkConfirmPhrase =
 const draftDismissPhrase =
   /\b(?:cancel|dismiss|reject|scrap|abort|drop\s+it|never\s*mind|nevermind|no\b|nope|nah|(?:don't|don’t|do\s+not)\s+(?:create|save|activate|apply|do|make|build|add|update|delete|move|rename|share|archive|restore)|change\b|modify\b|instead\b)\b/i;
 
+const chatPreApprovalDeclinePhrase =
+  /\b(?:(?:don't|don’t|do\s+not|never)\s+(?:send|run|execute|create|save|update|delete|post|apply|publish|call|do|proceed|write|make|build|add|move|rename|share|archive|restore|activate)|cancel|reject|abort|stop|hold\s+off|not\s+yet|wait\s+for\s+me)\b/i;
+
+const explicitChatPreApprovalPhrase =
+  /\b(?:pre[\s-]?approved|already\s+an?\s+approved\b|(?:it\s+is|it['’]s|this\s+is|that\s+is|request\s+is|action\s+is)\s+(?:already\s+)?approved\b|approved\s+(?:from\s+my\s+side|by\s+me|on\s+my\s+end|already)\b|you\s+have\s+my\s+(?:approval|permission)|i\s+(?:pre[\s-]?)?approve\s+(?:this|it|that)\b|without\s+(?:my\s+|requiring\s+|asking\s+for\s+|needing\s+|waiting\s+for\s+)?(?:approval|confirmation|review)\b|no\s+(?:approval|confirmation|review)\s+(?:needed|required|necessary)\b|(?:don't|don’t|do\s+not)\s+(?:ask|wait)(?:\s+me)?\s+for\s+(?:approval|confirmation|review)\b|skip\s+(?:the\s+)?(?:approval|confirmation|review)(?:\s+step)?\b)/i;
+
+const explicitActionExecuteConfirmPhrase =
+  /\b(?:send\s+it|run\s+it|execute\s+it|post\s+it|call\s+it|go\s+ahead(?:\s+and\s+(?:send|run|execute|post|call|apply|do))?|approve\s+and\s+(?:send|run|execute|post|call|apply)|(?:send|run|execute|post|approve)\s+(?:this|that|the)\s+(?:email|message|event|action|proposal|request|call|batch|change|changes|one)\b|(?:send|run|execute|post|approve)\s+(?:this|that|both|all|them)\b)\b/i;
+
+export function explicitChatPreApproval(text: string): boolean {
+  const normalized = text.trim();
+  if (!normalized || hasQuestionMark(normalized) || chatPreApprovalDeclinePhrase.test(normalized)) return false;
+  if (!explicitChatPreApprovalPhrase.test(normalized)) return false;
+  const remainder = normalized.replace(new RegExp(explicitChatPreApprovalPhrase.source, 'gi'), ' ');
+  return (
+    !explicitPreviewOptOut.test(remainder) && !previewOnlyPhrase.test(remainder) && !saveDraftOnlyPhrase.test(remainder)
+  );
+}
+
+export function chatActionConfirmation(text: string): boolean {
+  const normalized = text.trim();
+  if (!normalized || hasQuestionMark(normalized)) return false;
+  const remainder = normalized.replace(new RegExp(explicitChatPreApprovalPhrase.source, 'gi'), ' ');
+  if (explicitPreviewOptOut.test(remainder) || previewOnlyPhrase.test(remainder)) return false;
+  if (draftDeclinePhrase.test(remainder)) return false;
+  return (
+    standaloneConfirmPhrase.test(normalized) ||
+    explicitActionConfirmPhrase.test(normalized) ||
+    explicitActionExecuteConfirmPhrase.test(normalized) ||
+    explicitChatPreApprovalPhrase.test(normalized)
+  );
+}
+
+export async function verifyChatPreApproval(
+  runtime: AgentStorage,
+  workspaceId: string,
+  actor: HumanActor,
+  origin: Pick<NonNullable<Context['origin']>, 'conversationId' | 'turnId'> | undefined,
+): Promise<boolean> {
+  if (!origin || typeof runtime.transaction !== 'function') return false;
+  return withHuman(runtime, workspaceId, actor, 'read', async tx => {
+    const turn = await activeAuthoringTurn(tx, origin.conversationId, origin.turnId, actor, true);
+    return Boolean(turn?.text && explicitChatPreApproval(turn.text));
+  });
+}
+
+export async function verifyChatActionConfirmation(
+  runtime: AgentStorage,
+  workspaceId: string,
+  actor: HumanActor,
+  origin: Pick<NonNullable<Context['origin']>, 'conversationId' | 'turnId'> | undefined,
+  createdBeforeIso?: string,
+): Promise<boolean> {
+  if (!origin || typeof runtime.transaction !== 'function') return false;
+  return withHuman(runtime, workspaceId, actor, 'read', async tx => {
+    const turn = await activeAuthoringTurn(tx, origin.conversationId, origin.turnId, actor, true);
+    if (!turn?.text || !chatActionConfirmation(turn.text)) return false;
+    if (createdBeforeIso) {
+      const proposalMs = Date.parse(createdBeforeIso);
+      const turnMs = Date.parse(turn.createdAt);
+      if (Number.isFinite(proposalMs) && Number.isFinite(turnMs) && proposalMs >= turnMs) return false;
+    }
+    return true;
+  });
+}
+
 export function chatDraftConfirmation(text: string, decision: ChatDraftDecisionChoice): boolean {
   const normalized = text.trim();
   if (!normalized || hasQuestionMark(normalized)) return false;
@@ -198,8 +264,9 @@ async function activeAuthoringTurn(
 ) {
   const name = (s: string) => relation(tx, s);
   return (
-    await tx.client.query<{ text: string; sequence: number }>(
-      `SELECT string_agg(p.text,' ' ORDER BY p.ordinal) AS text, m.sequence
+    await tx.client.query<{ text: string; sequence: number; createdAt: string }>(
+      `SELECT string_agg(p.text,' ' ORDER BY p.ordinal) AS text, m.sequence,
+      to_char(t.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"
       FROM ${name('tf_conversations')} c JOIN ${name('tf_conversation_turns')} t ON t.conversation_id=c.id
       JOIN ${name('tf_conversation_messages')} m ON m.id=t.source_message_id AND m.conversation_id=c.id AND m.sequence=t.accepted_sequence
       JOIN ${name('tf_conversation_parts')} p ON p.message_id=m.id AND p.kind='text'
@@ -215,7 +282,7 @@ async function activeAuthoringTurn(
       AND t.id=$2 AND t.status NOT IN ('completed','blocked','cancelled','failed') AND NOT COALESCE((to_jsonb(t)->>'planning_mode')::boolean,false)
       AND m.author_kind='human' AND m.membership_id=$3 AND NOT EXISTS (SELECT 1 FROM ${name('tf_slack_dm_roots')} WHERE conversation_id=c.id)
       AND NOT EXISTS (SELECT 1 FROM ${name('tf_slack_default_turns')} WHERE conversation_id=c.id)
-      GROUP BY t.id, m.sequence`,
+      GROUP BY t.id, m.sequence, t.created_at`,
       [conversationId, turnId, actor.membershipId, actor.userId, allowProjectChat],
     )
   ).rows[0];
@@ -272,17 +339,18 @@ export async function policyWrite(
     const policy = await readReviewPolicy(tx);
     const approvedPlan =
       isPlanAutoApprovalAction(action) && (await hasApprovedActivePlan(tx, origin.conversationId, actor));
-    if (!approvedPlan && policy.mode === 'legacy') return null;
     const name = (s: string) => relation(tx, s);
     const allowProjectChat = action !== 'create-table' || tx.commonVersion >= 145;
     const turn = await activeAuthoringTurn(tx, origin.conversationId, origin.turnId, actor, allowProjectChat);
     if (!turn?.text) return null;
+    const chatPreApproved = explicitChatPreApproval(turn.text);
+    if (!approvedPlan && !chatPreApproved && policy.mode === 'legacy') return null;
     const receipts = name('tf_action_review_receipts');
     const inputDigest = await digestJson(input);
     const old = (
       await tx.client.query(
         `SELECT call_id,input_digest,result FROM ${receipts} WHERE turn_id=$1 AND action=$2 AND (call_id=$3 OR NOT $4)`,
-        [origin.turnId, action, callId, row || approvedPlan],
+        [origin.turnId, action, callId, row || approvedPlan || chatPreApproved],
       )
     ).rows[0];
     if (old) {
@@ -290,7 +358,7 @@ export async function policyWrite(
       if (old.call_id === callId) return { result: { error: 'idempotency-conflict' } };
       return { review: true };
     }
-    if (!approvedPlan && shouldAsk(policy, action)) return { review: true };
+    if (!approvedPlan && !chatPreApproved && shouldAsk(policy, action)) return { review: true };
     if (!row && explicitPreviewOptOut.test(turn.text)) {
       logPolicyFallback(action, 'explicit-review-request');
       return { review: true };
@@ -308,8 +376,8 @@ export async function policyWrite(
       logPolicyFallback(action, 'write-declined');
       return null;
     }
-    const decision = approvedPlan ? 'plan-approval' : 'workspace-policy';
-    const returnedResult = approvedPlan ? { ...result, decision } : result;
+    const decision = approvedPlan ? 'plan-approval' : chatPreApproved ? 'chat-pre-approval' : 'workspace-policy';
+    const returnedResult = approvedPlan || chatPreApproved ? { ...result, decision } : result;
     await tx.client.query(
       `INSERT INTO ${receipts} (call_id,turn_id,conversation_id,action,revision,result,input_digest) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
       [
@@ -337,9 +405,9 @@ export async function autoPolicyWrite<T extends Record<string, unknown>>(
   return withHuman(runtime, workspaceId, actor, 'write', async tx => {
     if (tx.commonVersion < 113) return null;
     const policy = await readReviewPolicy(tx);
-    if (policy.mode !== 'auto') return null;
     const turn = await activeAuthoringTurn(tx, origin.conversationId, origin.turnId, actor, true);
     if (!turn?.text || explicitPreviewOptOut.test(turn.text)) return null;
+    if (policy.mode !== 'auto' && !explicitChatPreApproval(turn.text)) return null;
     const bound: AgentStorage = {
       transaction: async (ws, range, fn) => {
         if (ws !== workspaceId || tx.commonVersion < range.minimum || tx.commonVersion > range.maximum)
