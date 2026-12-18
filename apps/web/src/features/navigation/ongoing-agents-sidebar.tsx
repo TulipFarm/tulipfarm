@@ -77,7 +77,7 @@ export function OngoingAgentsSidebar({
 
   const agents = useMemo(() => agentApi(workspaceId), [workspaceId]);
   const agentsRead = useFeatureRead({
-    ...agentReads.list(agents),
+    ...agentReads.sidebar(agents),
     enabled,
   });
   const workflowsRead = useFeatureRead({
