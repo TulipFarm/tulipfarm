@@ -31,7 +31,7 @@ test(
             calls === 1
               ? JSON.stringify({ goal: 'Launch next week', openWork: ['Invite customers'] })
               : calls === 3
-                ? '{"content":"","evidence":[]}'
+                ? '{"entries":[]}'
                 : '## Goal\nLaunch next week\n## Open work\nInvite customers',
           ),
         );
@@ -176,8 +176,8 @@ test('maintenance retains returned model answers across bounded save retries', {
       const body = JSON.parse(request.body);
       calls.push(body.model);
       if (respond) return respond();
-      const text = request.body.includes('personal preferences')
-        ? '{"content":"","evidence":[]}'
+      const text = request.body.includes('Save durable business facts')
+        ? '{"entries":[]}'
         : request.body.includes('Transcript chunk')
           ? summary
           : recap;
@@ -210,7 +210,7 @@ test('maintenance retains returned model answers across bounded save retries', {
                   )
                     return tx.client.query(sql, args);
                   saving = true;
-                  responses.push(JSON.parse(args[4]));
+                  responses.push({ purpose: args[1], ...JSON.parse(args[4]) });
                   const result = await tx.client.query(sql, args);
                   if (args[1] === purpose && ++attempts <= failures) {
                     if (code === null) throw new Error('synthetic-step-persistence-failed');
@@ -258,10 +258,15 @@ test('maintenance retains returned model answers across bounded save retries', {
           });
           assert.deepEqual(calls, ['claude-haiku-4-5', 'claude-haiku-4-5', 'claude-haiku-4-5']);
           assert.deepEqual(fault.responses, [
-            { text: summary, familyId: 'claude-haiku', fallbackFrom: null },
-            { text: recovery.purpose === 'summary' ? summary : recap, familyId: 'claude-haiku', fallbackFrom: null },
-            { text: recap, familyId: 'claude-haiku', fallbackFrom: null },
-            { text: '{"content":"","evidence":[]}', familyId: 'claude-haiku', fallbackFrom: null },
+            { purpose: 'summary', text: summary, familyId: 'claude-haiku', fallbackFrom: null },
+            {
+              purpose: recovery.purpose,
+              text: recovery.purpose === 'summary' ? summary : recap,
+              familyId: 'claude-haiku',
+              fallbackFrom: null,
+            },
+            { purpose: 'handoff', text: recap, familyId: 'claude-haiku', fallbackFrom: null },
+            { purpose: 'knowledge', text: '{"entries":[]}', familyId: 'claude-haiku', fallbackFrom: null },
           ]);
           assert.deepEqual(
             (

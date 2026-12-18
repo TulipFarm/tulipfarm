@@ -12,7 +12,7 @@ import {
 import { withGitHubSourceAuthorization } from '@tulipfarm/github/source-runtime';
 import { worthLearning } from '@tulipfarm/agents/decisions';
 import { conversationCompactor } from './conversation-compactor.ts';
-import { conversationModel } from './conversation-model.ts';
+import { auxiliaryModel, conversationModel } from './conversation-model.ts';
 
 export function createConversationMaintenanceActivities(
   storage: ConversationRuntime,
@@ -23,7 +23,8 @@ export function createConversationMaintenanceActivities(
 ) {
   const runtime = withFileSources(withKnowledgeSourceAuthorization(withGitHubSourceAuthorization(storage)));
   const maintenance = createConversationMaintenance(runtime);
-  const compactor = options.compactor ?? conversationCompactor(runtime, family => conversationModel(family));
+  const compactor =
+    options.compactor ?? conversationCompactor(runtime, family => auxiliaryModel(conversationModel(family)));
   const publish: ConversationRecapPublisher =
     options.publish ?? (input => createConversationKnowledge({ runtime }).publish(input));
   const learned = learnedKnowledge(runtime);

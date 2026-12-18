@@ -40,7 +40,10 @@ export function conversationCompactor(
   inventoryReads?: ConversationInventoryReads,
 ): ConversationCompactor {
   return {
-    policy: tx => effectiveCompactionPolicy(tx as Parameters<typeof effectiveCompactionPolicy>[0]),
+    async policy(tx) {
+      const policy = await effectiveCompactionPolicy(tx as Parameters<typeof effectiveCompactionPolicy>[0]);
+      return { ...policy, families: policy.families.filter(family => resolve(family) !== null) };
+    },
     async measure({ fence, model, messages, project, generateTitle, timeZone }) {
       const resolved = resolve(model);
       if (!resolved) return null;

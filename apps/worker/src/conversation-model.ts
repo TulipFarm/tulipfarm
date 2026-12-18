@@ -41,10 +41,14 @@ export function chatReplyModel(family: string, env: NodeJS.ProcessEnv = process.
   return conversationModel(family, env) ?? conversationModel(loadModelCatalog(env).defaultModel.id, env);
 }
 
+export function auxiliaryModel(model: ConversationModel | null): ConversationModel | null {
+  return model && !isPlanProvider(model.route.provider) ? model : null;
+}
+
 export function roleModel(role: ModelCatalogRole, env: NodeJS.ProcessEnv = process.env): ConversationModel | null {
   const catalog = loadModelCatalog(env);
   const model = catalog.role(role) ?? (role === 'title' || role === 'completion-check' ? null : catalog.defaultModel);
-  return model ? conversationModel(model.id, env) : null;
+  return model && !model.paused ? auxiliaryModel(conversationModel(model.id, env)) : null;
 }
 
 export function fastRouteModel(
@@ -77,7 +81,7 @@ export function chatFallbackModel(
 ): ConversationModel | undefined {
   for (const model of loadModelCatalog(env).fallbacks(chatFamily)) {
     if (conversationFamilyPaused(model.id, env)) continue;
-    const resolved = conversationModel(model.id, env);
+    const resolved = auxiliaryModel(conversationModel(model.id, env));
     if (resolved) return resolved;
   }
   return undefined;

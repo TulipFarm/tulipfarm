@@ -592,6 +592,45 @@ test(
   },
 );
 
+test('maintenance waits without inference until an eligible family returns', { timeout: 60000 }, async () => {
+  const f = await conversationFixture();
+  try {
+    const id = await chat(f);
+    const maintenance = createConversationMaintenance(f.runtime);
+    await exchange(f, id);
+    await due(f, id);
+    await maintenance.sweep(f.workspace.id);
+    const [job] = await work(f, maintenance);
+    const unavailable = compactor();
+    const policy = unavailable.policy;
+    unavailable.policy = async () => ({ ...(await policy()), families: [] });
+    assert.equal(await maintenance.process(job, unavailable, async () => assert.fail()), 'queued');
+    assert.deepEqual(unavailable.calls, []);
+    const { rows } = await f.db.platform.query(
+      `SELECT state,error_code,lease_until,dispatched_at,compaction_policy,next_attempt_at>clock_timestamp() AS deferred
+      FROM ${f.table('tf_conversation_maintenance')} WHERE id=$1`,
+      [job.jobId],
+    );
+    assert.deepEqual(rows, [
+      {
+        state: 'queued',
+        error_code: 'compaction-families-unavailable',
+        lease_until: null,
+        dispatched_at: null,
+        compaction_policy: null,
+        deferred: true,
+      },
+    ]);
+    await f.db.platform.query(
+      `UPDATE ${f.table('tf_conversation_maintenance')} SET next_attempt_at=clock_timestamp() WHERE id=$1`,
+      [job.jobId],
+    );
+    assert.equal(await maintenance.process(job, compactor(), async () => published()), 'ready');
+  } finally {
+    await f.close();
+  }
+});
+
 test('a pinned policy whose models left the catalog is replaced on retry', { timeout: 60000 }, async () => {
   const f = await conversationFixture();
   try {

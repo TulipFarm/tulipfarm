@@ -14,7 +14,12 @@ import { recordUsage } from '@tulipfarm/extensions';
 import { recordTitleGeneration, withChatMeasurements, type TitleGenerationOutcome } from '@tulipfarm/observability';
 import { CreditsExhausted, reserveCredits, settleCredits } from '@tulipfarm/workspace-storage/credits';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
-import { conversationFamilyPaused, conversationModel, type ConversationModel } from './conversation-model.ts';
+import {
+  auxiliaryModel,
+  conversationFamilyPaused,
+  conversationModel,
+  type ConversationModel,
+} from './conversation-model.ts';
 import { chatTitleModel } from './conversation-activities.ts';
 
 export const conversationTitleTimeoutMs = 20_000;
@@ -65,7 +70,10 @@ export function conversationTitleActivity(
       try {
         const request = await titles.request(work);
         if (!request) return finish('skipped');
-        const model = titleModel() ?? (await chatModel(runtime, resolve, work.workspaceId, request.model));
+        const model = auxiliaryModel(
+          titleModel() ?? (await chatModel(runtime, resolve, work.workspaceId, request.model)),
+        );
+        if (!model) return finish('failed', 'model-unavailable');
         const route = inferenceRouteSchema.parse({
           ...model.route,
           timeoutMs: Math.min(model.route.timeoutMs ?? conversationTitleTimeoutMs, conversationTitleTimeoutMs),

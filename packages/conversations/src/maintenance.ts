@@ -451,8 +451,17 @@ export function createConversationMaintenance(runtime: ConversationRuntime) {
           ],
         );
         current = await requireMaintenanceFence(tx, fence);
-        await requireCredits(tx);
         const policy: EffectiveCompactionPolicy = current.job.compaction_policy ?? (await compactor.policy(tx));
+        if (!policy.families.length) {
+          await tx.client.query(
+            `UPDATE ${table(tx, 'tf_conversation_maintenance')} SET state='queued',lease_until=NULL,
+            dispatched_at=NULL,compaction_policy=NULL,error_code='compaction-families-unavailable',
+            next_attempt_at=clock_timestamp()+interval '30 minutes',updated_at=clock_timestamp() WHERE id=$1`,
+            [work.jobId],
+          );
+          return null;
+        }
+        await requireCredits(tx);
         await tx.client.query(
           `UPDATE ${table(tx, 'tf_conversation_maintenance')} SET compaction_policy=$2 WHERE id=$1 AND compaction_policy IS NULL`,
           [work.jobId, JSON.stringify(policy)],
@@ -469,6 +478,7 @@ export function createConversationMaintenance(runtime: ConversationRuntime) {
           },
         };
       });
+      if (!source) return 'queued';
       if (source.snapshot) {
         const { snapshot } = source;
         const progress = source.current.job.summary_progress;
