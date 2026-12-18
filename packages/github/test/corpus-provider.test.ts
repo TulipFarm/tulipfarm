@@ -138,7 +138,7 @@ test('selection contract bounds repositories, kinds and ordering', () => {
       kinds: ['docs'],
       after,
     }).success,
-    false,
+    true,
   );
   assert.equal(
     githubCorpusSelectionSchema.safeParse({

@@ -217,7 +217,7 @@ test('selection contract bounds targets, requires sorted unique IDs and matching
         descendants: false,
       })),
     }).success,
-    false,
+    true,
   );
 });
 

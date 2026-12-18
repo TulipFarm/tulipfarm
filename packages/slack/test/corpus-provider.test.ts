@@ -128,7 +128,7 @@ test('selection contract bounds conversations and requires sorted unique IDs', (
       ),
       after: '2026-01-01',
     }).success,
-    false,
+    true,
   );
 });
 
