@@ -98,7 +98,9 @@ export function codingRunServices(
       options.github ??
       ((workspaceId, actor, origin, login) =>
         (reads ??= githubChatReads(runtime)).cloneToken(workspaceId, actor, origin, login)),
-    propose: (workspaceId, run) => proposeCodingRun(runtime, workspaceId, run),
+    propose: async (workspaceId, run, preApproved) => {
+      await proposeCodingRun(runtime, workspaceId, run, preApproved);
+    },
     resolveMemoryMiB: workspaceId =>
       loadWorkspaceMachineSizes(runtime, workspaceId).then(settings => settings.codingMemoryMiB),
     resolveCpuMillis: workspaceId =>
@@ -111,15 +113,24 @@ export function codingRunsFactory(
   configuration: Exclude<ExecutionConfiguration, { mode: 'off' }>,
   start: CodingRunStart,
 ): CodingRunsFactory {
-  return runtime => ({
-    ...createCodingRuns(backend, configuration, codingRunServices(runtime)),
-    async resume(context) {
-      const resumed = await resumeCodingRun(context.runtime, context.workspaceId, context.callId, () =>
-        start(context.workspaceId, context.callId).catch(() => undefined),
-      );
-      return resumed.state === 'waiting' ? resumed : { ...resumed, sources: [] };
-    },
-  });
+  return runtime => {
+    const services = codingRunServices(runtime);
+    return {
+      ...createCodingRuns(backend, configuration, {
+        ...services,
+        async propose(workspaceId, run, preApproved) {
+          await services.propose(workspaceId, run, preApproved);
+          if (preApproved) await start(workspaceId, run.id).catch(() => undefined);
+        },
+      }),
+      async resume(context) {
+        const resumed = await resumeCodingRun(context.runtime, context.workspaceId, context.callId, () =>
+          start(context.workspaceId, context.callId).catch(() => undefined),
+        );
+        return resumed.state === 'waiting' ? resumed : { ...resumed, sources: [] };
+      },
+    };
+  };
 }
 
 export function createCodingRunActivities(

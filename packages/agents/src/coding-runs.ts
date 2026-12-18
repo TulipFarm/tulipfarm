@@ -68,7 +68,7 @@ export type CodingRunServices = {
       | { taskId: string; runId: string; callId: string },
     login?: string | null,
   ): Promise<{ token: string; login: string } | null>;
-  propose(workspaceId: string, run: CodingRunRecord): Promise<void>;
+  propose(workspaceId: string, run: CodingRunRecord, preApproved?: boolean): Promise<void>;
 };
 
 export type CodingRunContext = {
@@ -78,6 +78,7 @@ export type CodingRunContext = {
   turnId: string;
   generation: number;
   callId: string;
+  preApproved?: boolean;
 };
 export type CodingRunWaiting = { provider: 'coding-run'; kind: 'waiting'; runId: string };
 export type CodingRunResult =
@@ -394,21 +395,25 @@ export function createCodingRuns(
       if (!plan) return { status: 'plan-required', message: planRequiredMessage(call.agent) };
       const github = await services.github(workspaceId, actor, { conversationId, turnId }, call.githubAccount);
       if (!github) return call.githubAccount ? namedGitHubRequired(call.githubAccount) : githubRequired;
-      await services.propose(workspaceId, {
-        id: context.callId,
-        actor,
-        conversationId,
-        turnId,
-        generation: context.generation,
-        repository: call.repository,
-        branch: call.branch ?? null,
-        agent: call.agent,
-        model: call.model ?? null,
-        task: call.task,
-        planOwnerMembershipId: plan.ownerMembershipId,
-        githubLogin: github.login,
-        digest: codingRunDigest(call, plan.ownerMembershipId),
-      });
+      await services.propose(
+        workspaceId,
+        {
+          id: context.callId,
+          actor,
+          conversationId,
+          turnId,
+          generation: context.generation,
+          repository: call.repository,
+          branch: call.branch ?? null,
+          agent: call.agent,
+          model: call.model ?? null,
+          task: call.task,
+          planOwnerMembershipId: plan.ownerMembershipId,
+          githubLogin: github.login,
+          digest: codingRunDigest(call, plan.ownerMembershipId),
+        },
+        context.preApproved,
+      );
       return { provider: 'coding-run', kind: 'waiting', runId: context.callId };
     },
     async execute(workspaceId: string, run: CodingRunRecord, signal?: AbortSignal): Promise<CodingRunResult> {

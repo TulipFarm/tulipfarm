@@ -13,6 +13,7 @@ import {
   type SendApiCallOptions,
 } from '@tulipfarm/api-calls';
 import { isOwnServiceUrl, ownServiceRefusal } from './own-service.ts';
+import { verifyChatPreApproval } from './chat-action-review.ts';
 import { withHuman } from './saved-policy.ts';
 import { createAuthoringDrafts } from './drafts.ts';
 import { createFollowUps } from './follow-ups.ts';
@@ -557,7 +558,12 @@ export function createChatToolSubsystems(deps: {
     const privateResults = origin
       ? () => privateChatResults(runtime, context.workspaceId, context.actor, origin.conversationId)
       : undefined;
-    if (chat && apiApprovals && !readMethods.has(call.method))
+    if (
+      chat &&
+      apiApprovals &&
+      !readMethods.has(call.method) &&
+      !(await verifyChatPreApproval(runtime, context.workspaceId, context.actor, origin))
+    )
       return proposeApiCall(runtime, {
         workspaceId: context.workspaceId,
         membershipId: context.actor.membershipId,

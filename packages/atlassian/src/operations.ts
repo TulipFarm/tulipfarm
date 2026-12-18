@@ -61,7 +61,7 @@ export function createAtlassianOperations(options: {
     const token = await credential(workspaceId, userId, source.account_id);
     return { source, token };
   }
-  return {
+  const operations = {
     async createSource(workspaceId: string, userId: string, input: unknown) {
       const value = createSourceSchema.parse(input);
       await credential(workspaceId, userId, value.accountId);
@@ -299,96 +299,130 @@ export function createAtlassianOperations(options: {
         return proposalView(tx, row, source);
       });
     },
-    async execute(workspaceId: string, userId: string | HumanActor, proposalId: string) {
-      denyMcpEgress();
-      const prepared = await access(workspaceId, userId, async (tx, actor) => {
-        const row = await loadProposal(tx, actor, proposalId);
-        const { source } = await loadSource(tx, actor, row.source_id);
-        const existing = await receipt(tx, row.id);
-        if (!existing) await freshProposal(tx, actor, row);
-        return { row, source, existing };
-      });
-      if (prepared.existing) return prepared.existing;
-      const token = await credential(workspaceId, userId, prepared.source.account_id);
-      const claimed = await access(workspaceId, userId, async (tx, actor) => {
-        await proposalLock(tx, proposalId);
-        const row = await loadProposal(tx, actor, proposalId);
-        const { source, account } = await freshProposal(tx, actor, row);
-        const existing = await receipt(tx, row.id);
-        if (existing) return { kind: 'existing' as const, receipt: existing };
-        if (
-          operationConfiguration(bindings, row.operation) !== row.configuration_digest ||
-          account.generation !== token.generation ||
-          token.membershipId !== actor.membershipId
-        )
-          throw new OperationError('operation-conflict');
-        if ((await decision(tx, row.id)) !== 'approve') throw new OperationError('operation-approval-required');
-        await tx.client.query(`INSERT INTO ${table(tx, 'receipts')} (proposal_id) VALUES ($1)`, [row.id]);
-        return { kind: 'claimed' as const, row, source };
-      });
-      if (claimed.kind === 'existing') return claimed.receipt;
-      const authorize = () =>
-        access(workspaceId, userId, async (tx, actor) => {
-          const row = await loadProposal(tx, actor, proposalId);
-          const { account } = await freshProposal(tx, actor, row);
-          if (
-            account.generation !== token.generation ||
-            account.grants_version !== token.grantsVersion ||
-            token.membershipId !== actor.membershipId ||
-            (await receipt(tx, row.id))?.status !== 'executing' ||
-            (await decision(tx, row.id)) !== 'approve'
-          )
-            throw new OperationError('operation-conflict');
-          return true;
-        });
-      let status: 'succeeded' | 'failed' | 'outcome-unknown' = 'outcome-unknown';
-      let result: ReturnType<typeof boundedResult> | null = null;
-      try {
-        const output = await dispatchOperation({
-          workspaceId,
-          userId: typeof userId === 'string' ? userId : userId.userId,
-          binding: claimed.source.binding,
-          operation: claimed.row.operation,
-          token: token.accessToken,
-          bindings,
-          authorize,
-          fetcher,
-        });
-        await authorize();
-        rejectReflectedCredentials(output, [token.accessToken]);
-        result = boundedResult(output);
-        status = 'succeeded';
-      } catch (error) {
-        status =
-          (error instanceof ProviderError || error instanceof AtlassianMcpError) && error.code !== 'outcome-unknown'
-            ? 'failed'
-            : 'outcome-unknown';
-      }
-      await options.runtime.transaction(workspaceId, commonCompatibility, async tx => {
-        await tx.client.query(
-          `UPDATE ${table(tx, 'receipts')} SET status=$2,result=$3,error=$4 WHERE proposal_id=$1 AND status='executing'`,
-          [
-            proposalId,
-            status,
-            result,
-            status === 'succeeded'
-              ? null
-              : status === 'failed'
-                ? 'provider-request-failed'
-                : 'provider-outcome-unknown',
-          ],
-        );
-      });
+    async proposalCreatedAt(workspaceId: string, userId: string | HumanActor, proposalId: string) {
       return access(workspaceId, userId, async (tx, actor) => {
-        const { account } = await loadSource(tx, actor, claimed.source.id);
+        const row = z
+          .object({ createdAt: z.string() })
+          .optional()
+          .parse(
+            (
+              await tx.client.query(
+                `SELECT to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"
+           FROM ${table(tx, 'proposals')} WHERE id=$1 AND membership_id=$2 AND user_id=$3`,
+                [z.uuid().parse(proposalId), actor.membershipId, actor.userId],
+              )
+            ).rows[0],
+          );
+        return row?.createdAt ?? null;
+      });
+    },
+    async execute(workspaceId: string, userId: string | HumanActor, proposalId: string) {
+      return runProposal(workspaceId, userId, proposalId, true);
+    },
+    async executeConfirmed(workspaceId: string, userId: string | HumanActor, proposalId: string) {
+      return runProposal(workspaceId, userId, proposalId, false);
+    },
+    async executePreApproved(workspaceId: string, userId: string | HumanActor, input: unknown) {
+      const proposed = await operations.propose(workspaceId, userId, input);
+      await runProposal(workspaceId, userId, proposed.id, false);
+      return operations.proposal(workspaceId, userId, proposed.id);
+    },
+  };
+  async function runProposal(
+    workspaceId: string,
+    userId: string | HumanActor,
+    proposalId: string,
+    requireRecordedApproval: boolean,
+  ) {
+    denyMcpEgress();
+    const prepared = await access(workspaceId, userId, async (tx, actor) => {
+      const row = await loadProposal(tx, actor, proposalId);
+      const { source } = await loadSource(tx, actor, row.source_id);
+      const existing = await receipt(tx, row.id);
+      if (!existing) await freshProposal(tx, actor, row);
+      return { row, source, existing };
+    });
+    if (prepared.existing) return prepared.existing;
+    const token = await credential(workspaceId, userId, prepared.source.account_id);
+    const claimed = await access(workspaceId, userId, async (tx, actor) => {
+      await proposalLock(tx, proposalId);
+      const row = await loadProposal(tx, actor, proposalId);
+      const { source, account } = await freshProposal(tx, actor, row);
+      const existing = await receipt(tx, row.id);
+      if (existing) return { kind: 'existing' as const, receipt: existing };
+      if (
+        operationConfiguration(bindings, row.operation) !== row.configuration_digest ||
+        account.generation !== token.generation ||
+        token.membershipId !== actor.membershipId
+      )
+        throw new OperationError('operation-conflict');
+      if (requireRecordedApproval && (await decision(tx, row.id)) !== 'approve')
+        throw new OperationError('operation-approval-required');
+      if (!requireRecordedApproval && (await decision(tx, row.id)) === 'reject')
+        throw new OperationError('operation-conflict');
+      await tx.client.query(`INSERT INTO ${table(tx, 'receipts')} (proposal_id) VALUES ($1)`, [row.id]);
+      return { kind: 'claimed' as const, row, source };
+    });
+    if (claimed.kind === 'existing') return claimed.receipt;
+    const authorize = () =>
+      access(workspaceId, userId, async (tx, actor) => {
+        const row = await loadProposal(tx, actor, proposalId);
+        const { account } = await freshProposal(tx, actor, row);
+        const recordedDecision = await decision(tx, row.id);
         if (
           account.generation !== token.generation ||
           account.grants_version !== token.grantsVersion ||
-          actor.membershipId !== token.membershipId
+          token.membershipId !== actor.membershipId ||
+          (await receipt(tx, row.id))?.status !== 'executing' ||
+          (requireRecordedApproval ? recordedDecision !== 'approve' : recordedDecision === 'reject')
         )
           throw new OperationError('operation-conflict');
-        return receipt(tx, proposalId);
+        return true;
       });
-    },
-  };
+    let status: 'succeeded' | 'failed' | 'outcome-unknown' = 'outcome-unknown';
+    let result: ReturnType<typeof boundedResult> | null = null;
+    try {
+      const output = await dispatchOperation({
+        workspaceId,
+        userId: typeof userId === 'string' ? userId : userId.userId,
+        binding: claimed.source.binding,
+        operation: claimed.row.operation,
+        token: token.accessToken,
+        bindings,
+        authorize,
+        fetcher,
+      });
+      await authorize();
+      rejectReflectedCredentials(output, [token.accessToken]);
+      result = boundedResult(output);
+      status = 'succeeded';
+    } catch (error) {
+      status =
+        (error instanceof ProviderError || error instanceof AtlassianMcpError) && error.code !== 'outcome-unknown'
+          ? 'failed'
+          : 'outcome-unknown';
+    }
+    await options.runtime.transaction(workspaceId, commonCompatibility, async tx => {
+      await tx.client.query(
+        `UPDATE ${table(tx, 'receipts')} SET status=$2,result=$3,error=$4 WHERE proposal_id=$1 AND status='executing'`,
+        [
+          proposalId,
+          status,
+          result,
+          status === 'succeeded' ? null : status === 'failed' ? 'provider-request-failed' : 'provider-outcome-unknown',
+        ],
+      );
+    });
+    return access(workspaceId, userId, async (tx, actor) => {
+      const { account } = await loadSource(tx, actor, claimed.source.id);
+      if (
+        account.generation !== token.generation ||
+        account.grants_version !== token.grantsVersion ||
+        actor.membershipId !== token.membershipId
+      )
+        throw new OperationError('operation-conflict');
+      return receipt(tx, proposalId);
+    });
+  }
+  return operations;
 }

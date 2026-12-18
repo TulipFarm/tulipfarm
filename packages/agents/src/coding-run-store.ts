@@ -130,7 +130,12 @@ function viewOf(row: Row): CodingRunView {
   };
 }
 
-export async function proposeCodingRun(storage: CodingRunStorage, workspaceId: string, run: CodingRunRecord) {
+export async function proposeCodingRun(
+  storage: CodingRunStorage,
+  workspaceId: string,
+  run: CodingRunRecord,
+  preApproved = false,
+) {
   await storage.transaction(workspaceId, commonCompatibility, tx => {
     const version = (tx as { commonVersion?: number }).commonVersion ?? 0;
     const login = version >= githubLoginVersion;
@@ -151,6 +156,7 @@ export async function proposeCodingRun(storage: CodingRunStorage, workspaceId: s
       'expires_at',
       ...(login ? ['github_login'] : []),
       ...(hasModel ? ['model'] : []),
+      ...(preApproved ? ['decision', 'decision_command_id', 'decided_at'] : []),
     ];
     const values: unknown[] = [
       run.id,
@@ -168,10 +174,12 @@ export async function proposeCodingRun(storage: CodingRunStorage, workspaceId: s
       CODING_RUN_APPROVAL_MS,
       ...(login ? [run.githubLogin] : []),
       ...(hasModel ? [run.model ?? null] : []),
+      ...(preApproved ? ['approved', run.id] : []),
     ];
     const placeholders = values.map((_, index) =>
       index === 12 ? `clock_timestamp() + $${index + 1} * interval '1 millisecond'` : `$${index + 1}`,
     );
+    if (preApproved) placeholders.push('clock_timestamp()');
     return tx.client.query(
       `INSERT INTO ${runTable(tx)} (${columns.join(', ')})
        VALUES (${placeholders.join(', ')})

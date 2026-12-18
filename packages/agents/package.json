@@ -83,6 +83,10 @@
       "types": "./dist/mcp-authority.d.ts",
       "default": "./dist/mcp-authority.js"
     },
+    "./chat-action-review": {
+      "types": "./dist/chat-action-review.d.ts",
+      "default": "./dist/chat-action-review.js"
+    },
     "./mcp-runtime": {
       "types": "./dist/mcp-runtime.d.ts",
       "default": "./dist/mcp-runtime.js"

@@ -1115,7 +1115,13 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
     async propose(workspaceId: string, principal: McpPrincipal, input: unknown) {
       dispatchEnabled();
       const value = z
-        .strictObject({ id: z.uuid(), origin: mcpOriginSchema, handle: z.string(), arguments: jsonObjectSchema })
+        .strictObject({
+          id: z.uuid(),
+          origin: mcpOriginSchema,
+          handle: z.string(),
+          arguments: jsonObjectSchema,
+          preApproved: z.boolean().optional(),
+        })
         .parse(input);
       const catalog = await service.catalog(workspaceId, principal, value.origin);
       const selected = catalog.tools.find(tool => tool.handle === value.handle);
@@ -1204,7 +1210,7 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
             JSON.stringify(secrets),
           ],
         );
-        if (!requiresConsent && policy.standing_exception)
+        if (!requiresConsent && (policy.standing_exception || value.preApproved))
           await tx.client.query(
             `INSERT INTO ${table(tx, 'policy_evaluations')} (action_id,policy_version,digest) VALUES ($1,$2,$3)`,
             [value.id, policy.policy_version, hash],
@@ -1397,7 +1403,18 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
           (await tx.client.query(`SELECT 1 FROM ${table(tx, 'cancellations')} WHERE action_id=$1`, [id])).rowCount
         )
           throw new McpError('conflict');
-        if (decision?.decision !== 'approve' && (action.requires_consent || !policy.standing_exception))
+        const policyEvaluated = Boolean(
+          (
+            await tx.client.query(
+              `SELECT 1 FROM ${table(tx, 'policy_evaluations')} WHERE action_id=$1 AND policy_version=$2 AND digest=$3`,
+              [action.id, policy.policy_version, action.digest],
+            )
+          ).rowCount,
+        );
+        if (
+          decision?.decision !== 'approve' &&
+          (action.requires_consent || (!policy.standing_exception && !policyEvaluated))
+        )
           throw new McpError('approval-required');
         const { credential, values } = await material(
           tx,

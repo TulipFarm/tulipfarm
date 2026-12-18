@@ -20,7 +20,9 @@ import {
   autoAuthoringDecision,
   autoPolicyWrite,
   policyWrite,
+  verifyChatActionConfirmation,
   verifyChatDraftDecision,
+  verifyChatPreApproval,
   type PrivateBudReview,
 } from './chat-action-review.ts';
 import type { ModelFamilyEligibility } from './model-policy-contracts.ts';
@@ -411,22 +413,68 @@ export function createChatTools(
       case 'github.personal.execute': {
         if (!github || !context.origin) throw new AccessDenied();
         try {
-          const view =
-            call.tool === 'github.personal.propose'
-              ? await github.batches.propose(workspaceId, actor, callId, context.origin, { actions: call.actions })
-              : await github.batches.execute(
+          let view;
+          let preApproved = false;
+          if (call.tool === 'github.personal.propose') {
+            if (await verifyChatPreApproval(runtime, workspaceId, actor, context.origin)) {
+              preApproved = true;
+              view = await github.batches.executePreApproved(workspaceId, actor, callId, context.origin, {
+                actions: call.actions,
+              });
+            } else {
+              view = await github.batches.propose(workspaceId, actor, callId, context.origin, {
+                actions: call.actions,
+              });
+            }
+          } else {
+            try {
+              view = await github.batches.execute(
+                workspaceId,
+                actor,
+                context.origin.conversationId,
+                call.batchId,
+                context.origin.turnId,
+              );
+            } catch (error) {
+              if (error instanceof GitHubBatchError && error.code === 'batch-approval-required') {
+                const createdAt = await github.batches.batchCreatedAt?.(
                   workspaceId,
                   actor,
                   context.origin.conversationId,
                   call.batchId,
-                  context.origin.turnId,
                 );
+                if (
+                  await verifyChatActionConfirmation(
+                    runtime,
+                    workspaceId,
+                    actor,
+                    context.origin,
+                    createdAt ?? undefined,
+                  )
+                ) {
+                  view = await github.batches.executeConfirmed(
+                    workspaceId,
+                    actor,
+                    context.origin.conversationId,
+                    call.batchId,
+                    context.origin.turnId,
+                  );
+                } else {
+                  throw error;
+                }
+              } else {
+                throw error;
+              }
+            }
+          }
           return {
             batchId: view.snapshot.id,
             decision: view.decision,
             statuses: view.actions.map(action => action.status),
-            instruction:
-              'The exact batch and provider receipts are on the private chat review card. Only the human can approve. Never invent success or retry an uncertain action.',
+            ...(preApproved ? { preApproved: true } : {}),
+            instruction: preApproved
+              ? 'The pre-approved batch was executed. Report only the observed statuses from the receipts.'
+              : 'The exact batch and provider receipts are on the private chat review card. Never invent success or retry an uncertain action.',
           };
         } catch (error) {
           if (!(error instanceof GitHubBatchError)) throw error;
@@ -886,7 +934,7 @@ export function createChatTools(
       case 'atlassian.propose':
       case 'atlassian.proposal':
       case 'atlassian.execute':
-        return invokeAtlassianTool(atlassian, context, call);
+        return invokeAtlassianTool(runtime, atlassian, context, call);
       case 'google.read':
       case 'google.propose':
       case 'google.status':
@@ -1304,6 +1352,7 @@ export function createChatTools(
         const origin = context.origin;
         if (!codingRuns || !origin || origin.generation === undefined || outputs?.autonomous !== false)
           throw new AccessDenied();
+        const preApproved = await verifyChatPreApproval(runtime, workspaceId, actor, origin);
         return codingRuns.run(
           {
             workspaceId,
@@ -1312,6 +1361,7 @@ export function createChatTools(
             turnId: origin.turnId,
             generation: origin.generation,
             callId,
+            ...(preApproved ? { preApproved: true } : {}),
           },
           call,
         );

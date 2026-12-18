@@ -10,6 +10,7 @@ import {
 import { createWorkspaceMcpTransport, createOAuthOperations } from '@tulipfarm/workspace-mcp-transport';
 import { integrationCredentialKeyring } from '@tulipfarm/integrations';
 import { authorizeMcpOrigin, authorizeMcpSources, authorizeMcpSelection } from '@tulipfarm/agents/mcp-authority';
+import { verifyChatPreApproval } from '@tulipfarm/agents/chat-action-review';
 import { createMcpCatalog, validateMcpCall } from '@tulipfarm/agents/mcp-catalog';
 import { mcpExecutionResultSchema } from '@tulipfarm/agents/mcp-contracts';
 import type { McpExecutionContext, McpExecutionFactory, McpExecutionPort } from '@tulipfarm/agents/mcp-runtime';
@@ -24,6 +25,7 @@ export function createMcpExecution(
   service: WorkspaceMcpService,
   oauth = createOAuthOperations(),
   dispatchEnabled = false,
+  runtime?: WorkspaceMcpOptions['runtime'],
 ): McpExecutionPort {
   async function refresh(context: McpExecutionContext, integrationId: string) {
     const metadata = await service.status(context.workspaceId, context.actor, integrationId);
@@ -153,11 +155,19 @@ export function createMcpExecution(
       if (call.tool === 'mcp.describe')
         return { result: selected.catalog.describe(call.handle), sources: selected.sources };
       validateMcpCall(call, selected.catalog.model([call.handle]));
+      const preApproved =
+        runtime && context.actor.kind === 'human' && context.origin.kind === 'private-chat'
+          ? await verifyChatPreApproval(runtime, context.workspaceId, context.actor, {
+              conversationId: context.origin.conversationId,
+              turnId: context.origin.turnId,
+            })
+          : false;
       const view = await service.propose(context.workspaceId, context.actor, {
         id: callId,
         origin: context.origin,
         handle: call.handle,
         arguments: call.arguments,
+        ...(preApproved ? { preApproved: true } : {}),
       });
       return view.status === 'ready' ? resume(context, callId) : result(view);
     },
@@ -207,7 +217,8 @@ export function workspaceMcpService(options: McpServiceOptions, runtime: Workspa
 }
 
 export function workspaceMcpFactory(options: McpServiceOptions, oauth = createOAuthOperations()): McpExecutionFactory {
-  return runtime => createMcpExecution(workspaceMcpService(options, runtime), oauth, options.dispatchEnabled === true);
+  return runtime =>
+    createMcpExecution(workspaceMcpService(options, runtime), oauth, options.dispatchEnabled === true, runtime);
 }
 
 function mcpOptionsFromEnvironment(env: NodeJS.ProcessEnv): McpServiceOptions | undefined {

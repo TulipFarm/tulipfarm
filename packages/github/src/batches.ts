@@ -422,12 +422,65 @@ export function createGitHubBatches(options: BatchOptions) {
         return batchView(tx, await loadBatch(tx, actor, context, id));
       });
     },
+    async batchCreatedAt(
+      workspaceId: string,
+      principal: string | HumanActor,
+      conversationId: GitHubContext,
+      id: string,
+    ) {
+      return access(workspaceId, principal, conversationId, async (tx, actor) => {
+        const row = z
+          .object({ createdAt: z.string() })
+          .optional()
+          .parse(
+            (
+              await tx.client.query(
+                `SELECT to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"
+           FROM ${batchTable(tx, 'batches')} WHERE id=$1 AND membership_id=$2 AND ${contextColumn(conversationId)}=$3`,
+                [z.uuid().parse(id), actor.membershipId, contextId(conversationId)],
+              )
+            ).rows[0],
+          );
+        return row?.createdAt ?? null;
+      });
+    },
     async execute(
       workspaceId: string,
       principal: string | HumanActor,
       conversationId: GitHubContext,
       id: string,
       executionTurnId?: string,
+    ) {
+      return this.runBatch(workspaceId, principal, conversationId, id, executionTurnId, true);
+    },
+    async executeConfirmed(
+      workspaceId: string,
+      principal: string | HumanActor,
+      conversationId: GitHubContext,
+      id: string,
+      executionTurnId?: string,
+    ) {
+      return this.runBatch(workspaceId, principal, conversationId, id, executionTurnId, false);
+    },
+    async executePreApproved(
+      workspaceId: string,
+      principal: HumanActor,
+      commandId: string,
+      origin: Parameters<typeof this.propose>[3],
+      input: unknown,
+    ) {
+      const proposed = await this.propose(workspaceId, principal, commandId, origin, input);
+      const context: GitHubContext = 'conversationId' in origin ? origin.conversationId : { taskId: origin.taskId };
+      const executionTurnId = 'turnId' in origin ? origin.turnId : undefined;
+      return this.runBatch(workspaceId, principal, context, proposed.snapshot.id, executionTurnId, false);
+    },
+    async runBatch(
+      workspaceId: string,
+      principal: string | HumanActor,
+      conversationId: GitHubContext,
+      id: string,
+      executionTurnId: string | undefined,
+      requireRecordedApproval: boolean,
     ) {
       const initial = await read(workspaceId, principal, conversationId, id);
       for (let ordinal = 0; ordinal < initial.snapshot.actions.length; ordinal++) {
@@ -444,7 +497,9 @@ export function createGitHubBatches(options: BatchOptions) {
           await check(tx, actor, row.snapshot);
           if (row.snapshot.configurationDigest !== writeConfiguration(bindings))
             throw new GitHubBatchError('batch-conflict');
-          if (view.decision !== 'approve') throw new GitHubBatchError('batch-approval-required');
+          if (requireRecordedApproval && view.decision !== 'approve')
+            throw new GitHubBatchError('batch-approval-required');
+          if (!requireRecordedApproval && view.decision === 'reject') throw new GitHubBatchError('batch-conflict');
           if (view.author === 'bot' && !view.bot) throw new GitHubBatchError('batch-conflict');
           if (row.snapshot.origin.kind === 'task') {
             const taskId = row.snapshot.origin.taskId;
