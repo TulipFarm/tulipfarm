@@ -1,10 +1,18 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, HelpCircleIcon } from '@tulipfarm/icons';
+import {
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ChevronUpIcon,
+  CloseIcon,
+  HelpCircleIcon,
+} from '@tulipfarm/icons';
 import { Button } from '@tulipfarm/sprout/button';
 
 export type QuestionDockEntry = {
   id: string;
   prompt: string;
+  dismissible?: boolean | undefined;
 };
 
 export type QuestionDockControls = {
@@ -14,10 +22,12 @@ export type QuestionDockControls = {
   focusRequest: number;
   step: (delta: -1 | 1) => void;
   collapse: () => void;
+  dismiss?: (() => void) | undefined;
 };
 
 type QuestionDockState = {
   entries: QuestionDockEntry[];
+  dismissed: ReadonlySet<string>;
   activeId: string | null;
   collapsed: boolean;
   target: HTMLDivElement | null;
@@ -28,14 +38,27 @@ type QuestionDockState = {
   step: (delta: -1 | 1) => void;
   collapse: () => void;
   expand: () => void;
+  dismiss: (id: string) => void;
   setTarget: (target: HTMLDivElement | null) => void;
   setReturnFocus: (handler: (() => void) | null) => void;
 };
 
 const PendingQuestionsContext = createContext<QuestionDockState | null>(null);
+const dismissedKey = 'tulipfarm:question-dock-dismissed';
+const dismissedLimit = 200;
+
+function storedDismissed() {
+  try {
+    const saved: unknown = JSON.parse(window.sessionStorage.getItem(dismissedKey) ?? '[]');
+    return new Set(Array.isArray(saved) ? saved.filter(item => typeof item === 'string') : []);
+  } catch {
+    return new Set<string>();
+  }
+}
 
 export function PendingQuestionsProvider({ children }: { children: ReactNode }) {
   const [entries, setEntries] = useState<QuestionDockEntry[]>([]);
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(storedDismissed);
   const [selected, setSelected] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
@@ -55,7 +78,7 @@ export function PendingQuestionsProvider({ children }: { children: ReactNode }) 
     setEntries(current => {
       const existing = current.find(item => item.id === entry.id);
       if (existing) {
-        if (existing.prompt === entry.prompt) return current;
+        if (existing.prompt === entry.prompt && existing.dismissible === entry.dismissible) return current;
         return current.map(item => (item.id === entry.id ? entry : item));
       }
       setCollapsed(false);
@@ -99,14 +122,34 @@ export function PendingQuestionsProvider({ children }: { children: ReactNode }) 
     [entries, activeId, cancelReturnFocus],
   );
 
-  const collapse = useCallback(() => {
+  const returnFocus = useCallback(() => {
     cancelReturnFocus();
-    setCollapsed(true);
     returnFocusFrameRef.current = requestAnimationFrame(() => {
       returnFocusFrameRef.current = null;
       returnFocusRef.current?.();
     });
   }, [cancelReturnFocus]);
+
+  const collapse = useCallback(() => {
+    setCollapsed(true);
+    returnFocus();
+  }, [returnFocus]);
+
+  const dismiss = useCallback(
+    (id: string) => {
+      setDismissed(current => {
+        if (current.has(id)) return current;
+        const next = new Set([...current, id].slice(-dismissedLimit));
+        try {
+          window.sessionStorage.setItem(dismissedKey, JSON.stringify([...next]));
+        } catch {}
+        return next;
+      });
+      remove(id);
+      returnFocus();
+    },
+    [remove, returnFocus],
+  );
 
   const expand = useCallback(() => {
     cancelReturnFocus();
@@ -121,6 +164,7 @@ export function PendingQuestionsProvider({ children }: { children: ReactNode }) 
   const value = useMemo<QuestionDockState>(
     () => ({
       entries,
+      dismissed,
       activeId,
       collapsed,
       target,
@@ -131,11 +175,13 @@ export function PendingQuestionsProvider({ children }: { children: ReactNode }) 
       step,
       collapse,
       expand,
+      dismiss,
       setTarget,
       setReturnFocus,
     }),
     [
       entries,
+      dismissed,
       activeId,
       collapsed,
       target,
@@ -146,6 +192,7 @@ export function PendingQuestionsProvider({ children }: { children: ReactNode }) 
       step,
       collapse,
       expand,
+      dismiss,
       setReturnFocus,
     ],
   );
@@ -164,18 +211,20 @@ export function useQuestionDockEntry(active: boolean, entry: QuestionDockEntry |
   const remove = dock?.remove;
   const id = entry?.id ?? null;
   const prompt = entry?.prompt ?? '';
+  const dismissible = !!entry?.dismissible;
+  const docked = active && !!id && !dock?.dismissed.has(id);
 
   useEffect(() => {
-    if (!active || !id) return;
-    register?.({ id, prompt });
-  }, [active, id, prompt, register]);
+    if (!docked || !id) return;
+    register?.({ id, prompt, dismissible });
+  }, [docked, id, prompt, dismissible, register]);
 
   useEffect(() => {
-    if (!active || !id) return;
+    if (!docked || !id) return;
     return () => remove?.(id);
-  }, [active, id, remove]);
+  }, [docked, id, remove]);
 
-  if (!dock || !active || !id) return null;
+  if (!dock || !docked || !id) return null;
   const index = dock.entries.findIndex(item => item.id === id);
   return {
     target: dock.target,
@@ -187,6 +236,7 @@ export function useQuestionDockEntry(active: boolean, entry: QuestionDockEntry |
     step: dock.step,
     collapse: dock.collapse,
     expand: dock.expand,
+    dismiss: dismissible ? () => dock.dismiss(id) : undefined,
   };
 }
 
@@ -227,6 +277,17 @@ export function QuestionDock({ onReturnFocus }: { onReturnFocus?: (() => void) |
             <ChevronUpIcon size="sm" aria-hidden="true" />
             Answer
           </Button>
+          {activeEntry.dismissible && (
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Dismiss question"
+              title="Dismiss"
+              onClick={() => dock.dismiss(activeEntry.id)}
+            >
+              <CloseIcon size="sm" aria-hidden="true" />
+            </Button>
+          )}
         </div>
       )}
       <div ref={dock.setTarget} hidden={!activeEntry || dock.collapsed} />
@@ -241,16 +302,29 @@ export function QuestionDockHeader({
   minimizeTitle = 'Minimize (Esc)',
   trailing,
 }: {
-  dock: Pick<QuestionDockControls, 'index' | 'count' | 'step' | 'collapse'>;
+  dock: Pick<QuestionDockControls, 'index' | 'count' | 'step' | 'collapse' | 'dismiss'>;
   label?: string;
   titleId?: string | undefined;
   minimizeTitle?: string;
   trailing?: ReactNode;
 }) {
   const minimizeButton = (
-    <Button size="icon-sm" variant="ghost" aria-label="Minimize question" title={minimizeTitle} onClick={dock.collapse}>
-      <ChevronDownIcon size="sm" aria-hidden="true" />
-    </Button>
+    <div className="flex items-center gap-0.5">
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        aria-label="Minimize question"
+        title={minimizeTitle}
+        onClick={dock.collapse}
+      >
+        <ChevronDownIcon size="sm" aria-hidden="true" />
+      </Button>
+      {dock.dismiss && (
+        <Button size="icon-sm" variant="ghost" aria-label="Dismiss question" title="Dismiss" onClick={dock.dismiss}>
+          <CloseIcon size="sm" aria-hidden="true" />
+        </Button>
+      )}
+    </div>
   );
   return (
     <div className="flex items-center justify-between gap-2">

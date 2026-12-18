@@ -71,6 +71,7 @@
   "test/provisional-workspace.browser.ts": 16,
   "test/query-authority.browser.ts": 16,
   "test/query-foundation.browser.ts": 14,
+  "test/question-dock-dismiss.browser.ts": 6,
   "test/reauthorization-banner.browser.ts": 63,
   "test/recommendations.browser.ts": 30,
   "test/secrets.browser.ts": 6,

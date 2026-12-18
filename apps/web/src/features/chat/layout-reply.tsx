@@ -410,7 +410,8 @@ export function LayoutReply({
   const live = useRendererCalls(messageId);
   const dockable = !!layout && isInteractiveFormLayout(layout) && !!host && !host.readOnly(messageId);
   const dockEntry = useMemo(
-    () => (dockable && layout ? { id: `layout:${messageId}`, prompt: layoutFormPrompt(layout) } : null),
+    () =>
+      dockable && layout ? { id: `layout:${messageId}`, prompt: layoutFormPrompt(layout), dismissible: true } : null,
     [dockable, layout, messageId],
   );
   const dock = useQuestionDockEntry(dockable, dockEntry);
