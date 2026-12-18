@@ -480,6 +480,42 @@ async fn capability_resolution_matches_baseline_authorization() -> TestResult {
         ));
     }
 
+    let system = qualified(&schema, "tf_system_tables");
+    tx.batch_execute(&format!(
+        "CREATE TABLE {system} (table_id uuid PRIMARY KEY, kind text NOT NULL)"
+    ))
+    .await?;
+    tx.execute(
+        &format!("INSERT INTO {system} VALUES ($1, 'workspace-members'), ($2, 'tasks')"),
+        &[&Uuid::from_u128(20), &Uuid::from_u128(21)],
+    )
+    .await?;
+    let member = actor(3);
+    let capabilities = effective_capabilities(&tx, &schema, &member).await?;
+    assert_eq!(
+        capabilities,
+        permissions(
+            &[
+                (20, &[RowRead]),
+                (21, &[RowRead, RowCreate, RowUpdate, RowDelete])
+            ],
+            &[13]
+        )
+    );
+    for (asset, permission, expected) in [
+        (20, "table.row.read", true),
+        (20, "table.row.update", false),
+        (21, "table.row.read", true),
+        (21, "table.row.create", true),
+        (21, "table.schema.manage", false),
+        (21, "table.create", false),
+    ] {
+        assert_eq!(
+            can_access_table(&tx, &schema, &member, Uuid::from_u128(asset), permission).await?,
+            expected
+        );
+    }
+    tx.batch_execute(&format!("DROP TABLE {system}")).await?;
     tx.execute(
         &format!("INSERT INTO {} (membership_id, asset_id, permission) VALUES ($1, $2, 'table.row.read'), ($1, $3, 'table.row.update')", qualified(&schema, "tf_table_person_grants")),
         &[&actor(3).membership_id, &Uuid::from_u128(12), &Uuid::from_u128(20)],

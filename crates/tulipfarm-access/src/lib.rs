@@ -200,11 +200,12 @@ pub async fn current_member(
     })
 }
 
-async fn table_person_grants_installed(
+async fn relation_installed(
     tx: &Transaction<'_>,
     schema: &str,
+    name: &str,
 ) -> Result<bool, AccessError> {
-    let rel = qualified(schema, "tf_table_person_grants");
+    let rel = qualified(schema, name);
     let present = tx
         .query_one("SELECT to_regclass($1)::text AS relation", &[&rel])
         .await?

@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::{
     AccessError, HumanActor, LockMode, Member, current_member, lock_authorization,
-    table_person_grants_installed,
+    relation_installed,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -202,10 +202,19 @@ async fn member_grants_sql(tx: &Transaction<'_>, schema: &str) -> Result<String,
         qualified(schema, "tf_grants"),
         qualified(schema, "tf_member_teams"),
     );
-    if table_person_grants_installed(tx, schema).await? {
+    if relation_installed(tx, schema, "tf_table_person_grants").await? {
         sql.push_str(&format!(
             " UNION ALL SELECT asset_id, permission FROM {} WHERE membership_id = $1",
             qualified(schema, "tf_table_person_grants"),
+        ));
+    }
+    if relation_installed(tx, schema, "tf_system_tables").await? {
+        sql.push_str(&format!(
+            " UNION ALL SELECT s.table_id, p.permission FROM {} s \
+             CROSS JOIN (VALUES ('table.row.read'), ('table.row.create'), \
+                 ('table.row.update'), ('table.row.delete')) p(permission) \
+             WHERE s.kind = 'tasks' OR (s.kind = 'workspace-members' AND p.permission = 'table.row.read')",
+            qualified(schema, "tf_system_tables"),
         ));
     }
     Ok(sql)
