@@ -24,7 +24,7 @@ export function deliveryRequestId(trigger: Trigger | null, body: unknown, header
         ? bodyAt(body, dedupe.path)
         : undefined;
   const text = typeof value === 'string' ? value : typeof value === 'number' ? String(value) : '';
-  return text ? text.slice(0, 200) : null;
+  return text || null;
 }
 
 export function webhookSample(trigger: WebhookTrigger, requestId: string): { body: unknown; headers: WebhookHeaders } {

@@ -14,9 +14,9 @@ export const beginAccountSchema = z.strictObject({
 });
 export const accountGrantsSchema = z.strictObject({
   expectedVersion: z.number().int().positive(),
-  memberIds: z.array(z.uuid()).max(100),
-  teamIds: z.array(z.uuid()).max(100),
-  managers: z.strictObject({ memberIds: z.array(z.uuid()).max(1000), teamIds: z.array(z.uuid()).max(1000) }).optional(),
+  memberIds: z.array(z.uuid()),
+  teamIds: z.array(z.uuid()),
+  managers: z.strictObject({ memberIds: z.array(z.uuid()), teamIds: z.array(z.uuid()) }).optional(),
 });
 const secret = z
   .string()

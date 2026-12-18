@@ -47,7 +47,7 @@ export type PullRequestResult = { ok: true; number: number; url: string } | ({ o
 
 async function readGitHubError(response: Response): Promise<GitHubFailure> {
   const parsed = githubErrorSchema.safeParse(await response.json().catch(() => null));
-  const message = parsed.success ? parsed.data.message.trim().slice(0, 300) : '';
+  const message = parsed.success ? parsed.data.message.trim() : '';
   return { status: response.status, message };
 }
 
@@ -302,8 +302,8 @@ export function failedCodingStepResult(outcome: CodingJobOutcome): CodingStepRes
   return {
     kind: 'failed',
     error,
-    message: truncateCodingMessage(outcome.message, 4000),
-    ...(outcome.log ? { log: Array.from(outcome.log).slice(-4096).join('') } : {}),
+    message: outcome.message,
+    ...(outcome.log ? { log: outcome.log } : {}),
   };
 }
 
@@ -320,8 +320,8 @@ export function completedCodingStepResult(
       agent: job.agent,
       repository: job.repository,
       base: outcome.base,
-      message: truncateCodingMessage(outcome.message, 4000),
-      files: outcome.files.slice(0, 100),
+      message: outcome.message,
+      files: outcome.files,
       diffTruncated: outcome.diffTruncated,
       branch: outcome.pushed ? branch : null,
       pullRequest,

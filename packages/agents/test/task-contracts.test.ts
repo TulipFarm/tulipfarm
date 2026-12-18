@@ -72,7 +72,7 @@ test('task commands normalize identifiers and reject execution authority, new bu
     requestId,
     agentId,
     text: 'Work',
-    limits: { toolCalls: 100, activeMilliseconds: 3600000, credits: 100 },
+    limits: { toolCalls: 200, activeMilliseconds: 7200000, credits: 200 },
     sources: [],
   });
 
@@ -152,7 +152,7 @@ test('task commands normalize identifiers and reject execution authority, new bu
 });
 
 test('task limits reject values beyond the per-task maximums', () => {
-  assert.throws(() => taskLimitsSchema.parse({ toolCalls: 1001, activeMilliseconds: 14400001, credits: 10001 }));
+  assert.throws(() => taskLimitsSchema.parse({ toolCalls: 20001, activeMilliseconds: 86400001, credits: 200001 }));
 });
 
 test('delegated task inputs are bounded and reject caller-supplied ownership or lineage', () => {
@@ -160,7 +160,7 @@ test('delegated task inputs are bounded and reject caller-supplied ownership or 
   assert.deepEqual(delegatedTaskInputSchema.parse({ agentId, text: '  Review this  ' }), {
     agentId,
     text: 'Review this',
-    limits: { toolCalls: 100, activeMilliseconds: 3600000, credits: 100 },
+    limits: { toolCalls: 200, activeMilliseconds: 7200000, credits: 200 },
   });
   for (const field of ['ownerUserId', 'parentTaskId', 'flowId', 'delegationDepth']) {
     assert.throws(() => delegatedTaskInputSchema.parse({ agentId, text: 'Review this', [field]: randomUUID() }));

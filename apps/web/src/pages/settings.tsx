@@ -27,6 +27,7 @@ import { AvatarImagePicker } from '@/features/avatar/image-picker';
 import { EntityAvatar } from '@tulipfarm/sprout/avatar';
 import { KnowledgeSettings } from '@/features/files/knowledge-settings';
 import { AssignmentLimitsSettings } from '@/features/tables/assignment-limits';
+import { ExecutionBudgetsSettings } from '@/features/settings/execution-budgets';
 import { ActionReviewSettings } from '@/features/settings/action-review';
 
 export function SettingsPage() {
@@ -368,6 +369,7 @@ function GeneralSettings({ workspaceId, slug, userId }: { workspaceId: string; s
             )}
             {admin && <KnowledgeSettings workspaceId={workspaceId} />}
             {admin && <AssignmentLimitsSettings workspaceId={workspaceId} />}
+            {admin && <ExecutionBudgetsSettings workspaceId={workspaceId} />}
             {admin && (
               <SettingsGroup title="Close workspace" titleId="delete-heading">
                 <SettingsRow

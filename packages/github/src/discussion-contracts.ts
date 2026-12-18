@@ -21,20 +21,20 @@ const discussion = {
   discussionNumber: z.number().int().positive().max(2147483647),
 };
 const comment = { ...discussion, commentId: githubNodeId };
-const body = z.string().min(1).max(16000);
+const body = z.string().min(1);
 export const discussionWriteSchemas = [
   z.strictObject({
     kind: z.literal('discussion.create'),
     ...repository,
     categoryId: githubNodeId,
-    title: z.string().min(1).max(256),
+    title: z.string().min(1),
     body,
   }),
   z.strictObject({
     kind: z.literal('discussion.update'),
     ...discussion,
     categoryId: githubNodeId,
-    title: z.string().min(1).max(256),
+    title: z.string().min(1),
     body,
   }),
   z.strictObject({ kind: z.literal('discussion.delete'), ...discussion }),

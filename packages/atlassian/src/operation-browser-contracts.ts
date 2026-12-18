@@ -5,8 +5,8 @@ const id = z.uuid();
 const pageId = z.string().regex(/^[1-9][0-9]{0,30}$/);
 const trelloId = z.string().regex(/^[a-f0-9]{24}$/);
 const issueId = z.string().regex(/^(?:[1-9][0-9]{0,30}|[A-Z][A-Z0-9_]{0,63}-[1-9][0-9]{0,15})$/);
-const title = z.string().trim().min(1).max(1024);
-const text = z.string().max(32768);
+const title = z.string().trim().min(1);
+const text = z.string();
 export const sourceBindingSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('jira'), cloudId: id }),
   z.strictObject({ kind: z.literal('confluence'), cloudId: id }),
@@ -14,7 +14,7 @@ export const sourceBindingSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('trello'), boardId: trelloId }),
 ]);
 export const createSourceSchema = z.strictObject({
-  name: z.string().trim().min(1).max(100),
+  name: z.string().trim().min(1),
   accountId: id,
   binding: sourceBindingSchema,
 });
@@ -22,15 +22,15 @@ export const sourceSchema = createSourceSchema.extend({ id, enabled: z.boolean()
 export const providerOperationSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('jira.search'),
-    jql: z.string().trim().min(1).max(4096),
+    jql: z.string().trim().min(1),
     maxResults: z.number().int().min(1).max(50).default(20),
-    nextPageToken: z.string().max(2048).optional(),
+    nextPageToken: z.string().optional(),
   }),
   z.strictObject({ kind: z.literal('jira.read'), issueIdOrKey: issueId }),
   z.strictObject({
     kind: z.literal('jira.create'),
     projectKey: z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/),
-    issueTypeName: z.string().min(1).max(100),
+    issueTypeName: z.string().min(1),
     summary: title,
     description: text.optional(),
   }),
@@ -44,7 +44,7 @@ export const providerOperationSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('jira.delete'), issueIdOrKey: issueId }),
   z.strictObject({
     kind: z.literal('confluence.search'),
-    cql: z.string().trim().min(1).max(4096),
+    cql: z.string().trim().min(1),
     limit: z.number().int().min(1).max(50).default(20),
   }),
   z.strictObject({ kind: z.literal('confluence.read'), id: pageId }),

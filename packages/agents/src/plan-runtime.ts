@@ -18,7 +18,7 @@ import { turnRequester } from '@tulipfarm/conversations/turn-requester';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { knowledgeTaskSpend } from '@tulipfarm/workspace-storage/knowledge-credits';
 import { creditUnitsForProviderCost, reserveCredits } from '@tulipfarm/workspace-storage/credits';
-import { maximumTaskLimits } from './contracts.ts';
+import { readExecutionBudgetSettings } from '@tulipfarm/workspace-storage/execution-budgets';
 import {
   advancePlan,
   applyPlanningPrerequisites,
@@ -60,7 +60,7 @@ import { requireDraftSources } from './draft-sources.ts';
 const creditUnit = 1000000000000n;
 class AttemptClosed extends Error {}
 export const specialistLeaseMilliseconds = 120000;
-export const specialistAttemptLimits = { toolCalls: 16, activeMilliseconds: 600000 } as const;
+export const specialistAttemptLimits = { toolCalls: 32, activeMilliseconds: 1200000 } as const;
 export const planTaskAttempts = 3;
 export const sourceCheckBackoff = { minimumSeconds: 30, maximumSeconds: 1800, pauseSeconds: 3600 } as const;
 const minimumAllowance = { toolCalls: 1, activeMilliseconds: 1000, credits: 1 } as const;
@@ -701,6 +701,7 @@ export function createPlanRuntime(
           node =>
             node.kind === 'work' && node.state === 'ready' && node.assignee && node.assignee.kind !== 'coordinator',
         );
+        const workspaceBudgets = await readExecutionBudgetSettings(tx);
         let claimed = 0;
         for (const node of ready) {
           if (claimed >= slots) break;
@@ -708,15 +709,17 @@ export function createPlanRuntime(
           const allowance = {
             toolCalls: Math.min(
               share(headroom.toolCalls, parts),
-              node.assignee?.kind === 'specialist' ? specialistAttemptLimits.toolCalls : maximumTaskLimits.toolCalls,
+              node.assignee?.kind === 'specialist'
+                ? workspaceBudgets.planSliceToolCalls
+                : workspaceBudgets.taskToolCalls,
             ),
             activeMilliseconds: Math.min(
               share(headroom.activeMilliseconds, parts),
               node.assignee?.kind === 'specialist'
                 ? specialistAttemptLimits.activeMilliseconds
-                : maximumTaskLimits.activeMilliseconds,
+                : workspaceBudgets.taskActiveMilliseconds,
             ),
-            credits: Math.min(share(headroom.credits, parts), maximumTaskLimits.credits),
+            credits: Math.min(share(headroom.credits, parts), workspaceBudgets.taskCredits),
           };
           if (
             allowance.toolCalls < minimumAllowance.toolCalls ||

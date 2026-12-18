@@ -10,12 +10,10 @@ import {
   type HumanActor,
 } from '@tulipfarm/access';
 import {
-  agentDefinitionSchema,
-  executionPolicySchema,
-  maximumTaskLimits,
-  scopeSchema,
-  taskLimitsSchema,
-} from './contracts.ts';
+  readExecutionBudgetSettings,
+  taskLimitsFromExecutionBudgets,
+} from '@tulipfarm/workspace-storage/execution-budgets';
+import { agentDefinitionSchema, executionPolicySchema, scopeSchema, taskLimitsSchema } from './contracts.ts';
 import {
   AgentError,
   agentDataScopeSchema,
@@ -330,7 +328,9 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
         )
       ).rows[0];
       const limits = scopeSchema.parse(configured?.scope ?? []);
-      const taskLimits = taskLimitsSchema.parse(configured?.task_limits ?? maximumTaskLimits);
+      const taskLimits = configured?.task_limits
+        ? taskLimitsSchema.parse(configured.task_limits)
+        : taskLimitsFromExecutionBudgets(await readExecutionBudgetSettings(transaction));
       const slackSender =
         transaction.commonVersion >= 1
           ? z

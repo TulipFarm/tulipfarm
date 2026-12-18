@@ -18,7 +18,11 @@ import {
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { isBudAgent } from '@tulipfarm/tables/tasks-table';
 import { privateTasksInstalled } from '@tulipfarm/tables/task-privacy';
-import { agentDefinitionSchema, maximumTaskLimits, scopeSchema, toolNameSchema } from './contracts.ts';
+import {
+  readExecutionBudgetSettings,
+  taskLimitsFromExecutionBudgets,
+} from '@tulipfarm/workspace-storage/execution-budgets';
+import { agentDefinitionSchema, scopeSchema, toolNameSchema } from './contracts.ts';
 import {
   protectedSourceClosure,
   requireProtectedSource,
@@ -373,10 +377,12 @@ export function createAgentTasks(
     return eligible(tx, actor, agentId, activationId ? await resolveActivationId(tx, activationId) : undefined);
   }
   async function clampLimits(tx: AgentTransaction, agentId: string, limits: TaskLimits) {
-    const configured = taskLimitsSchema.parse(
-      (await tx.client.query(`SELECT task_limits FROM ${relation(tx, 'tf_agent_limits')} WHERE agent_id=$1`, [agentId]))
-        .rows[0]?.task_limits ?? maximumTaskLimits,
-    );
+    const rowLimits = (
+      await tx.client.query(`SELECT task_limits FROM ${relation(tx, 'tf_agent_limits')} WHERE agent_id=$1`, [agentId])
+    ).rows[0]?.task_limits;
+    const configured = rowLimits
+      ? taskLimitsSchema.parse(rowLimits)
+      : taskLimitsFromExecutionBudgets(await readExecutionBudgetSettings(tx));
     return {
       toolCalls: Math.min(limits.toolCalls, configured.toolCalls),
       activeMilliseconds: Math.min(limits.activeMilliseconds, configured.activeMilliseconds),

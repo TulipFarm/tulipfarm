@@ -47,7 +47,7 @@ export const toolResultPinSchema = z.strictObject({
 export type ToolResultPin = z.infer<typeof toolResultPinSchema>;
 
 export const evalCaseInputSchema = z.strictObject({
-  name: z.string().trim().min(1).max(120),
+  name: z.string().trim().min(1),
   message: z.string().trim().min(1),
   priorTurns: z.array(evalTurnSchema).max(evalLimits.priorTurns).default([]),
   checks: z.array(evalCheckSchema).min(1).max(evalLimits.checksPerCase),
@@ -57,7 +57,7 @@ export const evalCaseInputSchema = z.strictObject({
 export type EvalCaseInput = z.input<typeof evalCaseInputSchema>;
 
 export const draftEvalCaseSchema = z.strictObject({
-  name: z.string().trim().min(1).max(120),
+  name: z.string().trim().min(1),
   message: z.string().trim().min(1),
   checks: z
     .array(

@@ -24,6 +24,7 @@ import { recordUsage } from '@tulipfarm/extensions';
 import { mergeSources, type SourceDependency } from '@tulipfarm/conversations/results';
 import { errorAttributes, log, retryError } from '@tulipfarm/observability';
 import { CreditsExhausted, reserveCredits, settleCredits } from '@tulipfarm/workspace-storage/credits';
+import { readExecutionBudgetSettings } from '@tulipfarm/workspace-storage/execution-budgets';
 import { commonCompatibility, qualified, workspaceSchemaPending } from '@tulipfarm/workspace-storage/runtime';
 import type { WorkspaceRuntime } from '@tulipfarm/workspaces/storage';
 import { conversationFamilyPaused, conversationModel, roleModel } from './conversation-model.ts';
@@ -231,7 +232,9 @@ export function createPlanComposition(options: {
               await agentTasks.requireSources(tx, actor, output.sources);
               return output;
             }
-            if (index >= Math.min(assignment.allowance.toolCalls, 16)) throw new Error('tool-limit');
+            const workspaceBudgets = await readExecutionBudgetSettings(tx);
+            if (index >= Math.min(assignment.allowance.toolCalls, workspaceBudgets.planSliceToolCalls))
+              throw new Error('tool-limit');
             const origin = (
               await tx.client.query(
                 `SELECT p.source_turn_id,t.conversation_id FROM ${qualified(tx.schema, 'tf_agent_plans')} p JOIN ${qualified(tx.schema, 'tf_conversation_turns')} t ON t.id=p.source_turn_id WHERE p.id=$1 FOR UPDATE OF t`,

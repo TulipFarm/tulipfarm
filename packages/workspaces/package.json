@@ -19,6 +19,14 @@
       "types": "./dist/machine-sizes-contracts.d.ts",
       "default": "./dist/machine-sizes-contracts.js"
     },
+    "./execution-budgets": {
+      "types": "./dist/execution-budgets.d.ts",
+      "default": "./dist/execution-budgets.js"
+    },
+    "./execution-budgets-contracts": {
+      "types": "./dist/execution-budgets-contracts.d.ts",
+      "default": "./dist/execution-budgets-contracts.js"
+    },
     "./soul-explorer": {
       "types": "./dist/soul-explorer.d.ts",
       "default": "./dist/soul-explorer.js"

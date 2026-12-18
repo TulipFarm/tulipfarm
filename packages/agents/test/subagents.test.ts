@@ -116,7 +116,7 @@ test('delegation refuses past the depth limit and the concurrent child limit', a
   assert.equal(pool.active, 0);
 
   assert.equal(delegateCallSchema.safeParse(call(Array.from({ length: 6 }, (_, i) => helper(`H${i}`)))).success, false);
-  assert.equal(delegateCallSchema.safeParse(call([helper('Alpha')], 301)).success, false);
+  assert.equal(delegateCallSchema.safeParse(call([helper('Alpha')], subagentLimits.maximumSeconds + 1)).success, false);
   assert.equal(subagentLimits.children, 5);
   assert.equal(subagentLimits.depth, 3);
 });

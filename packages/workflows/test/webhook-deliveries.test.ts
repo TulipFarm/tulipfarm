@@ -22,7 +22,7 @@ test('a test sample carries its request ID where each trigger reads the sender i
 
 test('the logged request ID is the sender identifier, trimmed, and never a body hash', () => {
   assert.equal(deliveryRequestId({ kind: 'webhook' }, { requestId: 'not-a-uuid', input: {} }, {}), 'not-a-uuid');
-  assert.equal(deliveryRequestId({ kind: 'webhook' }, { requestId: 'x'.repeat(300) }, {}), 'x'.repeat(200));
+  assert.equal(deliveryRequestId({ kind: 'webhook' }, { requestId: 'x'.repeat(300) }, {}), 'x'.repeat(300));
   assert.equal(deliveryRequestId({ kind: 'webhook' }, '{"requestId"', {}), null);
   assert.equal(deliveryRequestId(null, { requestId: 'sent-before-activation' }, {}), 'sent-before-activation');
   assert.equal(

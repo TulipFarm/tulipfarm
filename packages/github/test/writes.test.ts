@@ -103,11 +103,11 @@ test('qualified MCP writes use reviewed names and never fall back after dispatch
   assert.deepEqual(await dispatchGitHubWrite(input), { status: 'unknown', result: null });
   assert.equal(calls.length, 1);
 });
-test('batch contracts reject empty, oversized, authority, placeholders and pull request targets', async () => {
+test('batch contracts reject empty, authority, placeholders and pull request targets', async () => {
   assert.deepEqual(githubBatchInputSchema.parse({ actions: [create] }).actions, [create]);
+  assert.equal(githubBatchInputSchema.safeParse({ actions: Array(11).fill(create) }).success, true);
   for (const value of [
     { actions: [] },
-    { actions: Array(11).fill(create) },
     { actions: [create], approve: true },
     { actions: [{ ...create, accountId: 'other' }] },
     { actions: [{ kind: 'issue.close', ...repository, issueNumber: '$previous' }] },

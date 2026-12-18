@@ -435,7 +435,6 @@ test('unsupported Trello inputs fail before approval or provider dispatch', asyn
     { kind: 'card.search', query: 'x', page: -1 },
     { kind: 'card.search', query: 'x', page: 101 },
     { kind: 'card.search', query: 'x', page: 0.5 },
-    { kind: 'card.search', query: 'x'.repeat(513) },
     { kind: 'card.create', listId, name: ' ' },
     { kind: 'card.create', listId, name: 'x', idBoard: foreignId },
     { kind: 'card.update', cardId, changes: {} },

@@ -153,18 +153,23 @@ for (const operation of actionsOperations)
     assert.equal((await recover()).result, null);
     assert.equal(f.effects.length, 1);
   });
-test('closed schemas reject administration URLs account overrides and unbounded inputs', () => {
+test('closed schemas reject administration URLs account overrides and invalid inputs', () => {
   const dispatch = actionsOperations[0];
   for (const change of [
     { url: 'https://evil.test' },
     { method: 'POST' },
     { accountId: 'other' },
     { workflowId: 'ci.yml' },
-    { inputs: Object.fromEntries(Array.from({ length: 26 }, (_, i) => [`key${i}`, 'x'])) },
     { inputs: { nested: {} } },
     { ref: '../main' },
   ])
     assert.equal(githubBatchInputSchema.safeParse({ actions: [{ ...dispatch, ...change }] }).success, false);
+  assert.equal(
+    githubBatchInputSchema.safeParse({
+      actions: [{ ...dispatch, inputs: Object.fromEntries(Array.from({ length: 26 }, (_, i) => [`key${i}`, 'x'])) }],
+    }).success,
+    true,
+  );
   for (const kind of [
     'actions.force-cancel',
     'actions.secret',

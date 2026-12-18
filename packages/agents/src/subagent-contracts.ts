@@ -4,11 +4,11 @@ import { z } from 'zod';
 export const subagentLimits = {
   children: 5,
   depth: 3,
-  defaultSeconds: 180,
+  defaultSeconds: 7200,
   minimumSeconds: 30,
-  maximumSeconds: 300,
-  helperToolCalls: 16,
-  savedAgentCredits: 25,
+  maximumSeconds: 86400,
+  helperToolCalls: 2000,
+  savedAgentCredits: 20000,
 } as const;
 
 export const helperToolNames = [
@@ -39,7 +39,7 @@ const savedSubagentSchema = z.strictObject({
   activationId: z.uuid().optional(),
   role: z.string().trim().min(1).max(80).describe('A short role shown to the user, such as "Market researcher".'),
   task: z.string().trim().min(1).describe('A self-contained task with every detail the agent needs.'),
-  credits: z.number().int().min(1).max(100).optional().describe('Most credits this agent may spend.'),
+  credits: z.number().int().min(1).max(200000).optional().describe('Most credits this agent may spend.'),
 });
 const helperSubagentSchema = z.strictObject({
   kind: z.literal('helper'),

@@ -5,6 +5,11 @@ import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import { createWorkspaceSettingsService, WorkspaceSettingsError } from '@tulipfarm/workspaces/settings';
 import { ActionReviewError, createActionReviewService } from '@tulipfarm/workspaces/action-review';
 import { createMachineSizesService, MachineSizesError } from '@tulipfarm/workspaces/machine-sizes';
+import { createExecutionBudgetsService, ExecutionBudgetsError } from '@tulipfarm/workspaces/execution-budgets';
+import {
+  saveWorkspaceExecutionBudgetsSchema,
+  workspaceExecutionBudgetsSchema,
+} from '@tulipfarm/workspaces/execution-budgets-contracts';
 import {
   saveWorkspaceMachineSizesSchema,
   workspaceMachineSizesSchema,
@@ -50,6 +55,7 @@ export function registerWorkspaceSettings(
   const service = createWorkspaceSettingsService(dependencies);
   const review = createActionReviewService(dependencies);
   const machineSizes = createMachineSizesService(dependencies);
+  const executionBudgets = createExecutionBudgetsService(dependencies);
   app.register(async routes => {
     const user = authenticateRoutes(routes, dependencies.auth, {
       origin: () => authConfig().webOrigin,
@@ -60,6 +66,7 @@ export function registerWorkspaceSettings(
       if (error instanceof ActionReviewError)
         return reply.code(error.code === 'action-review-admin-required' ? 403 : 400).send({ error: error.code });
       if (error instanceof MachineSizesError) return reply.code(403).send({ error: error.code });
+      if (error instanceof ExecutionBudgetsError) return reply.code(403).send({ error: error.code });
       if (error instanceof WorkspaceSettingsError)
         return reply.code(error.code === 'workspace-settings-not-found' ? 404 : 409).send({ error: error.code });
       if (error instanceof StorageUnavailableError) return reply.code(503).send({ error: 'workspace-unavailable' });
@@ -88,6 +95,20 @@ export function registerWorkspaceSettings(
     const base = '/workspaces/:workspaceId/settings';
     const reviewPath = `${base}/action-review`;
     const machineSizesPath = `${base}/machine-sizes`;
+    const executionBudgetsPath = `${base}/execution-budgets`;
+    routes.get(
+      executionBudgetsPath,
+      { schema: schema('getExecutionBudgetsV1', workspaceExecutionBudgetsSchema) },
+      request => executionBudgets.snapshot(params.parse(request.params).workspaceId, user(request)),
+    );
+    routes.put(
+      executionBudgetsPath,
+      {
+        schema: schema('saveExecutionBudgetsV1', workspaceExecutionBudgetsSchema, saveWorkspaceExecutionBudgetsSchema),
+        validatorCompiler: reviewValidator(saveWorkspaceExecutionBudgetsSchema),
+      },
+      request => executionBudgets.save(params.parse(request.params).workspaceId, user(request), request.body),
+    );
     routes.get(machineSizesPath, { schema: schema('getMachineSizesV1', workspaceMachineSizesSchema) }, request =>
       machineSizes.snapshot(params.parse(request.params).workspaceId, user(request)),
     );

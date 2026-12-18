@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { githubNodeId } from './discussion-contracts.ts';
 
-const name = z.string().min(1).max(256);
-const optionId = z.string().min(1).max(256);
+const name = z.string().min(1);
+const optionId = z.string().min(1);
 const date = z.iso.date();
 const owner = {
   owner: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/),
@@ -14,11 +14,10 @@ const option = z.strictObject({
   id: optionId.optional(),
   name,
   color: z.enum(['GRAY', 'BLUE', 'GREEN', 'YELLOW', 'ORANGE', 'RED', 'PINK', 'PURPLE']),
-  description: z.string().max(1024),
+  description: z.string(),
 });
 const options = z
   .array(option)
-  .max(50)
   .refine(
     values =>
       new Set(values.map(value => value.name)).size === values.length &&
@@ -28,16 +27,14 @@ const options = z
 const iterationConfiguration = z.strictObject({
   duration: z.number().int().positive().max(365),
   startDate: date,
-  iterations: z
-    .array(
-      z.strictObject({
-        id: optionId.optional(),
-        title: name,
-        startDate: date,
-        duration: z.number().int().positive().max(365),
-      }),
-    )
-    .max(50),
+  iterations: z.array(
+    z.strictObject({
+      id: optionId.optional(),
+      title: name,
+      startDate: date,
+      duration: z.number().int().positive().max(365),
+    }),
+  ),
 });
 export const projectFieldDefinition = z.discriminatedUnion('dataType', [
   z.strictObject({ dataType: z.enum(['TEXT', 'NUMBER', 'DATE']), name }),
@@ -60,16 +57,13 @@ const repositoryContent = z.strictObject({
 export const projectContent = z.discriminatedUnion('type', [draftContent, repositoryContent]);
 const item = { ...project, itemId: githubNodeId, content: projectContent };
 const value = z.discriminatedUnion('dataType', [
-  z.strictObject({ dataType: z.literal('TEXT'), text: z.string().max(16000) }),
+  z.strictObject({ dataType: z.literal('TEXT'), text: z.string() }),
   z.strictObject({ dataType: z.literal('NUMBER'), number: z.number().finite() }),
   z.strictObject({ dataType: z.literal('DATE'), date }),
   z.strictObject({ dataType: z.literal('SINGLE_SELECT'), singleSelectOptionId: optionId }),
   z.strictObject({
     dataType: z.literal('MULTI_SELECT'),
-    multiSelectOptionIds: z
-      .array(optionId)
-      .max(50)
-      .refine(ids => new Set(ids).size === ids.length),
+    multiSelectOptionIds: z.array(optionId).refine(ids => new Set(ids).size === ids.length),
   }),
   z.strictObject({ dataType: z.literal('ITERATION'), iterationId: optionId }),
 ]);
@@ -79,8 +73,8 @@ export const projectWriteSchemas = [
     kind: z.literal('project.update'),
     ...project,
     title: name,
-    shortDescription: z.string().max(1024),
-    readme: z.string().max(16000),
+    shortDescription: z.string(),
+    readme: z.string(),
     public: z.boolean(),
   }),
   z.strictObject({ kind: z.enum(['project.close', 'project.reopen', 'project.delete']), ...project }),
@@ -104,13 +98,13 @@ export const projectWriteSchemas = [
   }),
   z.strictObject({ kind: z.literal('project.field-delete'), ...project, fieldId: githubNodeId }),
   z.strictObject({ kind: z.literal('project.item-add'), ...project, content: repositoryContent }),
-  z.strictObject({ kind: z.literal('project.draft-create'), ...project, title: name, body: z.string().max(16000) }),
+  z.strictObject({ kind: z.literal('project.draft-create'), ...project, title: name, body: z.string() }),
   z.strictObject({
     kind: z.literal('project.draft-update'),
     ...item,
     content: draftContent,
     title: name,
-    body: z.string().max(16000),
+    body: z.string(),
   }),
   z.strictObject({ kind: z.enum(['project.item-archive', 'project.item-unarchive', 'project.item-delete']), ...item }),
   z.strictObject({ kind: z.literal('project.value-set'), ...item, fieldId: githubNodeId, value }),

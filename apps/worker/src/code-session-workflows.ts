@@ -77,8 +77,8 @@ export type CodeSessionActivities = {
   ): Promise<{ status: 'merged' | 'conflict' | 'blocked'; message: string }>;
 };
 
-const MAX_FIX_ATTEMPTS = 3;
-const MAX_REVIEW_ROUNDS = 3;
+const MAX_FIX_ATTEMPTS = 5;
+const MAX_REVIEW_ROUNDS = 5;
 
 const acts = proxyActivities<CodeSessionActivities>({
   startToCloseTimeout: '45 minutes',

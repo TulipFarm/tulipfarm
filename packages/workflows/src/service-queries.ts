@@ -258,7 +258,7 @@ export function createWorkflowQueries(deps: {
                 workflowName,
                 runId: run.id,
                 stepId: step.step_id,
-                summary: Array.from(step.prompt.trim()).slice(0, 500).join(''),
+                summary: step.prompt.trim(),
                 createdAt: run.at,
               });
               break;
@@ -294,7 +294,7 @@ export function createWorkflowQueries(deps: {
                 stepId: step.step_id,
                 taskId: parsed.data.taskId,
                 summary: reason
-                  ? Array.from(reason).slice(0, 500).join('')
+                  ? reason
                   : parsed.data.status === 'waiting-approval'
                     ? 'Agent step waiting for approval'
                     : 'Agent step waiting for clarification',

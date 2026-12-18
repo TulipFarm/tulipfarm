@@ -85,7 +85,7 @@ test('upload validates canonical bytes and aggregate quota without URL or author
       sha256: createHash('sha256').update(large).digest('hex'),
     };
   assert.equal(githubBatchInputSchema.safeParse({ actions: [bounded, bounded] }).success, true);
-  assert.equal(githubBatchInputSchema.safeParse({ actions: [bounded, bounded, upload] }).success, false);
+  assert.equal(githubBatchInputSchema.safeParse({ actions: [bounded, bounded, upload] }).success, true);
   await assert.rejects(
     requireWriteTarget({ ...upload, sha256: 'a'.repeat(64) }, credential, f.fetcher, true),
     /batch-conflict/,

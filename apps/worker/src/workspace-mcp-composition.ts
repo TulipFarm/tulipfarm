@@ -65,7 +65,7 @@ export function createMcpExecution(
           handle: entry.handle,
           revision: entry.revision,
           name: entry.tool.name,
-          description: `Account: ${entry.integrationName}\n${entry.tool.description}`.slice(0, 32768),
+          description: `Account: ${entry.integrationName}\n${entry.tool.description}`,
           inputSchema: entry.tool.inputSchema,
         })),
       ),

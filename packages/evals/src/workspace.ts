@@ -316,15 +316,6 @@ export function createWorkspaceEvals(dependencies: {
       return withHuman(runtime, workspaceId, user, 'write', async (tx, actor) => {
         await require(tx, actor, agentId, 'edit');
         await ensureSet(tx, agentId);
-        const count = Number(
-          (
-            await tx.client.query(
-              `SELECT count(*)::integer AS count FROM ${relation(tx, 'tf_agent_eval_cases')} WHERE agent_id=$1`,
-              [agentId],
-            )
-          ).rows[0]?.count ?? 0,
-        );
-        if (count >= evalLimits.casesPerSet) throw new WorkspaceEvalError('case-limit');
         const { name, ...body } = parsed;
         const row = caseRowSchema.parse(
           (

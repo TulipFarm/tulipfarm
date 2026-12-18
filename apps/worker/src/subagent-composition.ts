@@ -10,9 +10,13 @@ import {
   type SubagentPool,
   type SubagentRunner,
 } from '@tulipfarm/agents/subagents';
-import { delegatedRequestId, subagentLimits, type SubagentSpec } from '@tulipfarm/agents/subagent-contracts';
+import { delegatedRequestId, type SubagentSpec } from '@tulipfarm/agents/subagent-contracts';
 import type { SubagentCard } from '@tulipfarm/conversations/events';
 import { mergeSources } from '@tulipfarm/conversations/results';
+import {
+  loadWorkspaceExecutionBudgets,
+  type ExecutionBudgetSettings,
+} from '@tulipfarm/workspace-storage/execution-budgets';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import type { SubagentStops } from './subagent-stops.ts';
 
@@ -82,15 +86,18 @@ export function createSubagentDelegation(options: SubagentDelegationOptions): Su
         .catch(() => reply.abort(new AccessDenied()));
     }, options.heartbeatMs ?? heartbeatMilliseconds);
     heartbeat.unref?.();
+    const budgets = await loadWorkspaceExecutionBudgets(options.runtime, context.workspaceId);
+    const defaultSeconds = Math.max(1, Math.round(budgets.taskActiveMilliseconds / 1000));
+    const effectiveCall = call.timeLimitSeconds === undefined ? { ...call, timeLimitSeconds: defaultSeconds } : call;
     const run: SubagentRunner = (spec, live) => {
       const index = Number(live.key.slice(1));
       return spec.kind === 'helper'
-        ? runHelper(spec, live, index, context, merged => (sources = mergeSources([...sources, ...merged])))
-        : runSaved(spec, live, index, context, call.timeLimitSeconds ?? subagentLimits.defaultSeconds);
+        ? runHelper(spec, live, index, context, budgets, merged => (sources = mergeSources([...sources, ...merged])))
+        : runSaved(spec, live, index, context, effectiveCall.timeLimitSeconds ?? defaultSeconds, budgets);
     };
     try {
       const result = await runSubagents({
-        call,
+        call: effectiveCall,
         depth: 0,
         pool: options.pool,
         signal: reply.signal,
@@ -123,6 +130,7 @@ export function createSubagentDelegation(options: SubagentDelegationOptions): Su
     live: Parameters<SubagentRunner>[1],
     index: number,
     context: SubagentToolContext,
+    budgets: ExecutionBudgetSettings,
     record: (sources: SourceDependency[]) => void,
   ) {
     const tools = helperToolGrant(spec.tools, options.offered);
@@ -167,7 +175,7 @@ export function createSubagentDelegation(options: SubagentDelegationOptions): Su
       tools,
       execute,
       attempt => meter({ ...attempt, step: base + attempt.step }),
-      subagentLimits.helperToolCalls,
+      budgets.taskToolCalls,
       undefined,
       {
         signal: live.signal,
@@ -185,6 +193,7 @@ export function createSubagentDelegation(options: SubagentDelegationOptions): Su
     index: number,
     context: SubagentToolContext,
     seconds: number,
+    budgets: ExecutionBudgetSettings,
   ) {
     const tasks = createAgentTasks(options.runtime);
     const user = context.actor.userId;
@@ -196,9 +205,10 @@ export function createSubagentDelegation(options: SubagentDelegationOptions): Su
         agentId: spec.agentId,
         ...(spec.activationId ? { activationId: spec.activationId } : {}),
         limits: {
-          toolCalls: 100,
-          activeMilliseconds: seconds * 1000,
-          credits: childCreditBudget(spec.credits, null),
+          toolCalls: budgets.taskToolCalls,
+          activeMilliseconds: Math.min(seconds * 1000, budgets.taskActiveMilliseconds),
+          credits:
+            spec.credits === undefined ? budgets.taskCredits : childCreditBudget(spec.credits, budgets.taskCredits),
         },
         text: spec.task,
       },

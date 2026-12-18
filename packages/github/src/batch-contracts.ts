@@ -21,7 +21,7 @@ const repository = {
 const target = { ...repository, issueNumber: z.number().int().positive().max(2147483647) };
 export const GITHUB_BATCH_BODY_MAX = 15900;
 export const GITHUB_BATCH_MESSAGE_MAX = 900;
-const body = z.string().max(GITHUB_BATCH_BODY_MAX);
+const body = z.string();
 const identity = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const pullRepository = { ...repository, repositoryId: identity };
 const pullTarget = { ...pullRepository, pullNumber: target.issueNumber, pullRequestId: identity };
@@ -29,7 +29,6 @@ const sha = z.string().regex(/^[a-f0-9]{40}$/);
 const ref = z
   .string()
   .min(1)
-  .max(255)
   .regex(/^[a-zA-Z0-9_][a-zA-Z0-9_./-]*$/)
   .refine(
     value =>
@@ -42,13 +41,13 @@ const fileTarget = {
   ...pullRepository,
   branch: ref,
   headSha: sha,
-  message: z.string().min(1).max(GITHUB_BATCH_MESSAGE_MAX),
+  message: z.string().min(1),
 };
 const releaseTarget = { ...pullRepository, releaseId: identity };
 const releaseFields = {
   tagName: ref,
   targetCommitish: ref,
-  name: z.string().min(1).max(256),
+  name: z.string().min(1),
   body,
   prerelease: z.boolean(),
 };
@@ -62,12 +61,7 @@ export const githubWriteSchema = z.discriminatedUnion('kind', [
     ...pullRepository,
     workflowId: identity,
     ref,
-    inputs: z
-      .record(z.string().min(1).max(100), z.union([z.string().max(4096), z.boolean(), z.number().finite()]))
-      .refine(
-        value => Object.keys(value).length <= 25 && new TextEncoder().encode(JSON.stringify(value)).length <= 16384,
-        'At most 25 inputs and 16 KiB',
-      ),
+    inputs: z.record(z.string().min(1), z.union([z.string(), z.boolean(), z.number().finite()])),
   }),
   z.strictObject({
     kind: z.literal('actions.rerun'),
@@ -87,9 +81,9 @@ export const githubWriteSchema = z.discriminatedUnion('kind', [
     kind: z.literal('release.publish'),
     ...existingRelease,
     ...releaseFields,
-    assetIds: z.array(identity).max(30),
+    assetIds: z.array(identity),
   }),
-  z.strictObject({ kind: z.literal('release.delete'), ...existingRelease, assetIds: z.array(identity).max(30) }),
+  z.strictObject({ kind: z.literal('release.delete'), ...existingRelease, assetIds: z.array(identity) }),
   z
     .strictObject({ kind: z.literal('release.asset-upload'), ...releaseTarget, ...releaseUploadFields })
     .refine(boundedReleaseUpload, 'Expected canonical base64 matching the exact byte size'),
@@ -114,7 +108,7 @@ export const githubWriteSchema = z.discriminatedUnion('kind', [
     .refine(boundedFileContent, 'Expected bounded UTF-8 text'),
   z.strictObject({ kind: z.literal('file.delete'), ...fileTarget, path: filePathSchema, blobSha: sha }),
   z
-    .strictObject({ kind: z.literal('files.commit'), ...fileTarget, files: z.array(fileChangeSchema).min(1).max(8) })
+    .strictObject({ kind: z.literal('files.commit'), ...fileTarget, files: z.array(fileChangeSchema).min(1) })
     .refine(
       value =>
         value.files.every(
@@ -129,7 +123,7 @@ export const githubWriteSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('pull.create-fork'),
     ...pullRepository,
-    title: z.string().min(1).max(256),
+    title: z.string().min(1),
     body,
     headOwner: repository.owner,
     headRepo: repository.repo,
@@ -144,14 +138,14 @@ export const githubWriteSchema = z.discriminatedUnion('kind', [
     ...repository,
     ownerType: z.enum(['user', 'organization']),
     ownerId: identity,
-    description: z.string().max(350),
+    description: z.string(),
     private: z.boolean(),
     autoInit: z.boolean(),
   }),
   z.strictObject({
     kind: z.literal('repository.settings'),
     ...pullRepository,
-    description: z.string().max(350),
+    description: z.string(),
     private: z.boolean(),
     hasIssues: z.boolean(),
     hasWiki: z.boolean(),
@@ -161,20 +155,20 @@ export const githubWriteSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('repository.archive'), ...pullRepository, archived: z.boolean() }),
   z.strictObject({ kind: z.literal('repository.delete'), ...pullRepository }),
   z.strictObject({ kind: z.enum(['branch.create', 'branch.delete']), ...pullRepository, branch: ref, headSha: sha }),
-  z.strictObject({ kind: z.literal('issue.create'), ...repository, title: z.string().min(1).max(256), body }),
-  z.strictObject({ kind: z.literal('issue.update'), ...target, title: z.string().min(1).max(256), body }),
+  z.strictObject({ kind: z.literal('issue.create'), ...repository, title: z.string().min(1), body }),
+  z.strictObject({ kind: z.literal('issue.update'), ...target, title: z.string().min(1), body }),
   z.strictObject({ kind: z.literal('issue.comment'), ...target, body: body.min(1) }),
   z.strictObject({ kind: z.enum(['issue.close', 'issue.reopen']), ...target }),
   z.strictObject({
     kind: z.literal('pull.create'),
     ...pullRepository,
-    title: z.string().min(1).max(256),
+    title: z.string().min(1),
     body,
     head: ref,
     base: ref,
     draft: z.boolean(),
   }),
-  z.strictObject({ kind: z.literal('pull.update'), ...pullTarget, title: z.string().min(1).max(256), body, base: ref }),
+  z.strictObject({ kind: z.literal('pull.update'), ...pullTarget, title: z.string().min(1), body, base: ref }),
   z.strictObject({ kind: z.literal('pull.comment'), ...pullTarget, body: body.min(1) }),
   z.strictObject({
     kind: z.literal('pull.review'),
@@ -187,8 +181,8 @@ export const githubWriteSchema = z.discriminatedUnion('kind', [
     .strictObject({
       kind: z.literal('pull.request-reviewers'),
       ...pullTarget,
-      reviewers: z.array(login).max(15),
-      teamReviewers: z.array(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9-]{0,99}$/)).max(15),
+      reviewers: z.array(login),
+      teamReviewers: z.array(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9-]{0,99}$/)),
     })
     .refine(value => value.reviewers.length + value.teamReviewers.length > 0, 'Reviewers required'),
   z.strictObject({ kind: z.enum(['pull.close', 'pull.reopen']), ...pullTarget }),
@@ -198,7 +192,7 @@ export const githubWriteSchema = z.discriminatedUnion('kind', [
     headSha: sha,
     base: ref,
     mergeMethod: z.enum(['merge', 'squash', 'rebase']),
-    commitTitle: z.string().min(1).max(256),
+    commitTitle: z.string().min(1),
     commitMessage: body,
   }),
 ]);
@@ -206,7 +200,6 @@ export type GitHubWrite = z.infer<typeof githubWriteSchema>;
 export const githubBatchInputSchema = z.strictObject({
   actions: z
     .tuple([githubWriteSchema], githubWriteSchema)
-    .refine(actions => actions.length <= 10, 'At most ten actions')
     .refine(
       actions =>
         actions.every(
@@ -223,30 +216,22 @@ export const githubBatchInputSchema = z.strictObject({
       'Repository creation requires a separate proposal for dependent writes',
     )
     .refine(actions => {
-      let count = 0,
-        bytes = 0;
-      for (const action of actions)
-        if (action.kind === 'release.asset-upload') {
-          count++;
-          bytes += action.size;
-        }
       for (const action of actions)
         for (const file of action.kind === 'files.commit'
           ? action.files
           : action.kind.startsWith('file.')
             ? [action]
             : []) {
-          count++;
           if ('content' in file && 'encoding' in file) {
             try {
-              bytes += new TextEncoder().encode(decodeFileContent(file)).length;
+              decodeFileContent(file);
             } catch {
               return false;
             }
           }
         }
-      return count <= 8 && bytes <= 16384;
-    }, 'At most eight file changes or uploads and 16 KiB of content per batch'),
+      return true;
+    }, 'Expected valid file content'),
 });
 export const batchOriginSchema = z.discriminatedUnion('kind', [
   z.strictObject({

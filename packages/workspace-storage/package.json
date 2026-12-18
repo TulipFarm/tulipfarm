@@ -19,6 +19,14 @@
       "types": "./dist/machine-sizes.d.ts",
       "default": "./dist/machine-sizes.js"
     },
+    "./execution-budgets-contracts": {
+      "types": "./dist/execution-budgets-contracts.d.ts",
+      "default": "./dist/execution-budgets-contracts.js"
+    },
+    "./execution-budgets": {
+      "types": "./dist/execution-budgets.d.ts",
+      "default": "./dist/execution-budgets.js"
+    },
     "./knowledge-retrieval": {
       "types": "./dist/knowledge-retrieval.d.ts",
       "default": "./dist/knowledge-retrieval.js"

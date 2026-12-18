@@ -177,7 +177,7 @@ test('ensureFork creates a fork, waits until its branches exist, and returns nul
   assert.equal(await canPushRepository('t', 'private/blocked'), false);
 });
 
-test('coding step results preserve opening text and trailing RESULT_JSON footer for >4000-char messages', () => {
+test('coding step results preserve full >4000-char messages without truncation', () => {
   const opening = 'Investigated the failing workflow step and updated the handler.\n';
   const footer = '\nRESULT_JSON: {"outcome":"fixed","filesChanged":2}';
   const longMessage = `${opening}${'m'.repeat(5500)}${footer}`;
@@ -195,17 +195,11 @@ test('coding step results preserve opening text and trailing RESULT_JSON footer 
 
   const completed = completedCodingStepResult(job, baseOutcome, null, null);
   assert.equal(completed.kind, 'completed');
-  assert.equal(Array.from(completed.output.message).length, 4000);
-  assert.ok(completed.output.message.startsWith(opening));
-  assert.ok(completed.output.message.includes('\n…[truncated]…\n'));
-  assert.ok(completed.output.message.endsWith(footer));
+  assert.equal(completed.output.message, longMessage);
 
   const failed = failedCodingStepResult({ ...baseOutcome, status: 'failed', exitCode: 1 });
   assert.ok(failed && failed.kind === 'failed');
-  assert.equal(Array.from(failed.message).length, 4000);
-  assert.ok(failed.message.startsWith(opening));
-  assert.ok(failed.message.includes('\n…[truncated]…\n'));
-  assert.ok(failed.message.endsWith(footer));
+  assert.equal(failed.message, longMessage);
 });
 
 test('fork and pull request failure results include GitHub status, message, and githubSecret guidance on 403 integration errors', async t => {

@@ -422,7 +422,7 @@ test('input schemas bound text, keys, batches and specialist tools', () => {
     false,
   );
   assert.equal(
-    createPlanSchema.safeParse({ title: 'x', tasks: [{ key: 'a', title: 'x' }], budget: { credits: 10001 } }).success,
+    createPlanSchema.safeParse({ title: 'x', tasks: [{ key: 'a', title: 'x' }], budget: { credits: 200001 } }).success,
     false,
   );
   const mutation = { op: 'retry', key: 'a' };
