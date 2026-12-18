@@ -1,0 +1,566 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use regex::Regex;
+use tempfile::TempDir;
+use tulipfarm_cli::discovery::discover_host_credentials;
+use tulipfarm_cli::env_file::{
+    build_local_model_catalog, format_env_file, mask_secret, parse_env_file,
+};
+use tulipfarm_cli::run_cli;
+use tulipfarm_cli::types::{
+    BoxFuture, CliRuntime, DetectedLocalServer, ExecResult, ExecStdio, Executor, HttpClient,
+    HttpResponse, LocalServerKind, Output, Platform, PortProber, Prompter,
+};
+
+struct SilentPrompter;
+
+impl Prompter for SilentPrompter {
+    fn confirm(&self, _question: &str, default_yes: bool) -> bool {
+        default_yes
+    }
+    fn input(&self, _question: &str, default_value: Option<&str>) -> String {
+        default_value.unwrap_or_default().to_string()
+    }
+    fn secret(&self, _question: &str) -> String {
+        String::new()
+    }
+}
+
+struct RecordingOutput {
+    lines: Mutex<Vec<String>>,
+}
+
+impl RecordingOutput {
+    fn new() -> Self {
+        Self {
+            lines: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn snapshot(&self) -> Vec<String> {
+        self.lines.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+}
+
+impl Output for RecordingOutput {
+    fn out(&self, line: &str) {
+        if let Ok(mut guard) = self.lines.lock() {
+            guard.push(line.to_string());
+        }
+    }
+    fn err(&self, line: &str) {
+        if let Ok(mut guard) = self.lines.lock() {
+            guard.push(line.to_string());
+        }
+    }
+}
+
+struct FnExecutor<F>
+where
+    F: Fn(&str, &[String], ExecStdio) -> ExecResult + Send + Sync,
+{
+    f: F,
+}
+
+impl<F> Executor for FnExecutor<F>
+where
+    F: Fn(&str, &[String], ExecStdio) -> ExecResult + Send + Sync,
+{
+    fn exec<'a>(
+        &'a self,
+        command: &'a str,
+        args: &'a [String],
+        stdio: ExecStdio,
+    ) -> BoxFuture<'a, ExecResult> {
+        let res = (self.f)(command, args, stdio);
+        Box::pin(async move { res })
+    }
+}
+
+struct FnHttp<F>
+where
+    F: Fn(&str) -> Option<HttpResponse> + Send + Sync,
+{
+    f: F,
+}
+
+impl<F> HttpClient for FnHttp<F>
+where
+    F: Fn(&str) -> Option<HttpResponse> + Send + Sync,
+{
+    fn get<'a>(&'a self, url: &'a str, _timeout_ms: u64) -> BoxFuture<'a, Option<HttpResponse>> {
+        let res = (self.f)(url);
+        Box::pin(async move { res })
+    }
+}
+
+struct FnPortProber<F>
+where
+    F: Fn(u16) -> u16 + Send + Sync,
+{
+    f: F,
+}
+
+impl<F> PortProber for FnPortProber<F>
+where
+    F: Fn(u16) -> u16 + Send + Sync,
+{
+    fn find_available_port(&self, preferred: u16) -> u16 {
+        (self.f)(preferred)
+    }
+}
+
+fn s(slice: &[&str]) -> Vec<String> {
+    slice.iter().map(|v| (*v).to_string()).collect()
+}
+
+#[test]
+fn mask_secret_and_env_file_round_trip_preserve_values() {
+    assert_eq!(mask_secret("sk-ant-api03-abcdefgh1234"), "sk-ant...1234");
+    assert_eq!(mask_secret("short"), "****");
+
+    let mut entries = BTreeMap::new();
+    entries.insert("SIMPLE".to_string(), Some("abc123".to_string()));
+    entries.insert(
+        "JSON_VAL".to_string(),
+        Some("{\"version\":1,\"models\":[]}".to_string()),
+    );
+    entries.insert("EMPTY".to_string(), Some(String::new()));
+    entries.insert("MISSING".to_string(), None);
+
+    let formatted = format_env_file(&entries);
+    let parsed = parse_env_file(&formatted);
+    assert_eq!(parsed.get("SIMPLE").map(String::as_str), Some("abc123"));
+    assert_eq!(
+        parsed.get("JSON_VAL").map(String::as_str),
+        Some("{\"version\":1,\"models\":[]}")
+    );
+    assert!(!parsed.contains_key("EMPTY"));
+    assert!(!parsed.contains_key("MISSING"));
+}
+
+#[test]
+fn build_local_model_catalog_emits_valid_unmetered_catalog() {
+    let built = build_local_model_catalog(&[DetectedLocalServer {
+        kind: LocalServerKind::Ollama,
+        label: "Ollama",
+        port: 11434,
+        endpoint_host: "host.docker.internal".to_string(),
+        models: vec![
+            "llama3.2:latest".to_string(),
+            "qwen2.5-coder:7b".to_string(),
+        ],
+    }]);
+
+    let parsed: serde_json::Value =
+        serde_json::from_str(&built.model_catalog_json).unwrap_or(serde_json::Value::Null);
+    assert_eq!(parsed["version"], 1);
+    assert_eq!(
+        parsed["providers"]["local-ollama"]["endpoint"],
+        "http://host.docker.internal:11434/v1/"
+    );
+    let models = parsed["models"].as_array().cloned().unwrap_or_default();
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[0]["default"], true);
+    assert_eq!(models[0]["pricing"], "unmetered");
+    assert_eq!(
+        built.model_endpoint_hosts,
+        "host.docker.internal:11434;http"
+    );
+    assert_eq!(
+        built
+            .dummy_key_env
+            .get("LOCAL_OLLAMA_API_KEY")
+            .map(String::as_str),
+        Some("local-no-key-required")
+    );
+}
+
+#[tokio::test]
+async fn discover_host_credentials_detects_keys_gh_without_token_codex_and_ollama() {
+    let Ok(fake_home) = TempDir::new() else {
+        return;
+    };
+    let codex_dir = fake_home.path().join(".codex");
+    assert!(fs::create_dir_all(&codex_dir).is_ok());
+    assert!(
+        fs::write(
+            codex_dir.join("auth.json"),
+            r#"{"refresh_token":"never-read"}"#
+        )
+        .is_ok()
+    );
+
+    let exec_calls = Arc::new(Mutex::new(Vec::<String>::new()));
+    let exec_calls_clone = Arc::clone(&exec_calls);
+    let exec = FnExecutor {
+        f: move |cmd, args, _stdio| {
+            if let Ok(mut guard) = exec_calls_clone.lock() {
+                guard.push(format!("{cmd} {}", args.join(" ")));
+            }
+            if cmd == "gh"
+                && args.first().map(String::as_str) == Some("auth")
+                && args.get(1).map(String::as_str) == Some("status")
+            {
+                return ExecResult {
+                    code: 0,
+                    stdout: "Logged in to github.com account octocat (keyring)".to_string(),
+                    stderr: String::new(),
+                };
+            }
+            ExecResult {
+                code: 1,
+                stdout: String::new(),
+                stderr: String::new(),
+            }
+        },
+    };
+    let http = FnHttp {
+        f: |url| {
+            if url.ends_with(":11434/api/version") {
+                return Some(HttpResponse {
+                    status: 200,
+                    body: r#"{"version":"0.6.0"}"#.to_string(),
+                });
+            }
+            if url.ends_with(":11434/api/tags") {
+                return Some(HttpResponse {
+                    status: 200,
+                    body: r#"{"models":[{"name":"llama3.2:latest"}]}"#.to_string(),
+                });
+            }
+            None
+        },
+    };
+
+    let mut env = BTreeMap::new();
+    env.insert(
+        "ANTHROPIC_API_KEY".to_string(),
+        "sk-ant-api03-secret9999".to_string(),
+    );
+
+    let report = discover_host_credentials(&env, fake_home.path(), &exec, &http).await;
+    assert_eq!(report.api_keys.len(), 1);
+    assert_eq!(report.api_keys[0].masked, "sk-ant...9999");
+    assert!(report.copilot.available);
+    assert_eq!(report.copilot.account.as_deref(), Some("octocat"));
+    let recorded = exec_calls.lock().map(|g| g.clone()).unwrap_or_default();
+    assert!(!recorded.iter().any(|c| c == "gh auth token"));
+    assert!(report.codex_hint);
+    assert_eq!(report.local_servers.len(), 1);
+    assert_eq!(report.local_servers[0].models, vec!["llama3.2:latest"]);
+}
+
+#[tokio::test]
+async fn web_promote_and_reset_manage_home_with_0600_secrets_and_preserve_volumes() {
+    let Ok(fake_home) = TempDir::new() else {
+        return;
+    };
+    let docker_commands = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+    let docker_commands_clone = Arc::clone(&docker_commands);
+    let output = Arc::new(RecordingOutput::new());
+
+    let mut env = BTreeMap::new();
+    env.insert(
+        "ANTHROPIC_API_KEY".to_string(),
+        "sk-ant-api03-testkey1234".to_string(),
+    );
+
+    let runtime = CliRuntime {
+        env,
+        home_dir: fake_home.path().to_path_buf(),
+        platform: Platform::Linux,
+        cwd: PathBuf::from("."),
+        is_tty: false,
+        exec: Arc::new(FnExecutor {
+            f: move |cmd, args, _stdio| {
+                if cmd == "docker" {
+                    if let Ok(mut guard) = docker_commands_clone.lock() {
+                        guard.push(args.to_vec());
+                    }
+                    return ExecResult {
+                        code: 0,
+                        stdout: "27.0.0".to_string(),
+                        stderr: String::new(),
+                    };
+                }
+                ExecResult {
+                    code: 1,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                }
+            },
+        }),
+        http: Arc::new(FnHttp {
+            f: |url| {
+                if url.ends_with("/v1/health") {
+                    return Some(HttpResponse {
+                        status: 200,
+                        body: "ok".to_string(),
+                    });
+                }
+                None
+            },
+        }),
+        prompt: Arc::new(SilentPrompter),
+        ports: Arc::new(FnPortProber { f: |p| p }),
+        output: output.clone(),
+        health_timeout_ms: 5_000,
+        health_poll_interval_ms: 10,
+    };
+
+    let up_code = run_cli(
+        &s(&["web", "--yes", "--no-open", "--port", "3099"]),
+        &runtime,
+    )
+    .await;
+    assert_eq!(up_code, 0);
+
+    let tf_home = fake_home.path().join(".tulipfarm");
+    let env_path = tf_home.join(".env");
+    assert!(env_path.exists());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&env_path)
+            .map(|m| m.permissions().mode() & 0o777)
+            .unwrap_or(0);
+        assert_eq!(mode, 0o600);
+    }
+
+    let initial_env_raw = fs::read_to_string(&env_path).unwrap_or_default();
+    let initial_env = parse_env_file(&initial_env_raw);
+    assert_eq!(
+        initial_env.get("TULIPFARM_LOCAL_MODE").map(String::as_str),
+        Some("true")
+    );
+    assert_eq!(
+        initial_env
+            .get("TULIPFARM_SITE_ADDRESS")
+            .map(String::as_str),
+        Some(":80")
+    );
+    assert_eq!(
+        initial_env.get("TULIPFARM_PUBLIC_URL").map(String::as_str),
+        Some("http://127.0.0.1:3099")
+    );
+    assert_eq!(
+        initial_env.get("ANTHROPIC_API_KEY").map(String::as_str),
+        Some("sk-ant-api03-testkey1234")
+    );
+    assert!(initial_env.contains_key("POSTGRES_PASSWORD"));
+
+    let compose_source = fs::read_to_string(tf_home.join("compose.yaml")).unwrap_or_default();
+    if let Ok(re) = Regex::new(r"\$\{([A-Z0-9_]+):\?") {
+        for cap in re.captures_iter(&compose_source) {
+            if let Some(m) = cap.get(1) {
+                let key = m.as_str();
+                assert!(
+                    initial_env.get(key).is_some_and(|v| !v.is_empty()),
+                    "Missing required compose env var: {key}"
+                );
+            }
+        }
+    }
+
+    let local_override =
+        fs::read_to_string(tf_home.join("compose.override.yaml")).unwrap_or_default();
+    assert!(local_override.contains("127.0.0.1:3099:80"));
+    assert!(local_override.contains("127.0.0.1:1455:1455"));
+
+    let promote_code = run_cli(
+        &s(&["promote", "--domain", "app.acme.com", "--yes"]),
+        &runtime,
+    )
+    .await;
+    assert_eq!(promote_code, 0);
+
+    let promoted_env_raw = fs::read_to_string(&env_path).unwrap_or_default();
+    let promoted_env = parse_env_file(&promoted_env_raw);
+    assert_eq!(
+        promoted_env.get("TULIPFARM_LOCAL_MODE").map(String::as_str),
+        Some("false")
+    );
+    assert_eq!(
+        promoted_env
+            .get("TULIPFARM_SITE_ADDRESS")
+            .map(String::as_str),
+        Some("app.acme.com")
+    );
+    assert_eq!(
+        promoted_env.get("TULIPFARM_PUBLIC_URL").map(String::as_str),
+        Some("https://app.acme.com")
+    );
+    assert_eq!(
+        promoted_env.get("POSTGRES_PASSWORD"),
+        initial_env.get("POSTGRES_PASSWORD")
+    );
+    assert_eq!(
+        promoted_env.get("BETTER_AUTH_SECRET"),
+        initial_env.get("BETTER_AUTH_SECRET")
+    );
+
+    let team_override =
+        fs::read_to_string(tf_home.join("compose.override.yaml")).unwrap_or_default();
+    assert!(team_override.contains("80:80"));
+    assert!(team_override.contains("443:443"));
+
+    let status_code = run_cli(&s(&["status"]), &runtime).await;
+    assert_eq!(status_code, 0);
+
+    let doctor_code = run_cli(&s(&["doctor"]), &runtime).await;
+    assert_eq!(doctor_code, 0);
+
+    let blocked_reset = run_cli(&s(&["reset"]), &runtime).await;
+    assert_eq!(blocked_reset, 1);
+    assert!(tf_home.exists());
+
+    let confirmed_reset = run_cli(&s(&["reset", "--confirm"]), &runtime).await;
+    assert_eq!(confirmed_reset, 0);
+    assert!(!tf_home.exists());
+
+    let cmds = docker_commands
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    assert!(
+        cmds.iter()
+            .any(|args| args.iter().any(|a| a == "down") && args.iter().any(|a| a == "-v"))
+    );
+}
+
+#[tokio::test]
+async fn web_auto_selects_free_ports_when_3080_or_8233_in_use() {
+    let Ok(fake_home) = TempDir::new() else {
+        return;
+    };
+    let output = Arc::new(RecordingOutput::new());
+
+    let runtime = CliRuntime {
+        env: BTreeMap::new(),
+        home_dir: fake_home.path().to_path_buf(),
+        platform: Platform::Linux,
+        cwd: PathBuf::from("."),
+        is_tty: false,
+        exec: Arc::new(FnExecutor {
+            f: |cmd, args, _stdio| {
+                if cmd == "docker" {
+                    if args.iter().any(|a| a == "ps") {
+                        return ExecResult {
+                            code: 0,
+                            stdout: String::new(),
+                            stderr: String::new(),
+                        };
+                    }
+                    return ExecResult {
+                        code: 0,
+                        stdout: "27.0.0".to_string(),
+                        stderr: String::new(),
+                    };
+                }
+                ExecResult {
+                    code: 1,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                }
+            },
+        }),
+        http: Arc::new(FnHttp {
+            f: |url| {
+                if url == "http://127.0.0.1:3081/v1/health" {
+                    return Some(HttpResponse {
+                        status: 200,
+                        body: "ok".to_string(),
+                    });
+                }
+                None
+            },
+        }),
+        prompt: Arc::new(SilentPrompter),
+        ports: Arc::new(FnPortProber {
+            f: |preferred| match preferred {
+                3080 => 3081,
+                8233 => 8234,
+                other => other,
+            },
+        }),
+        output: output.clone(),
+        health_timeout_ms: 5_000,
+        health_poll_interval_ms: 10,
+    };
+
+    let code = run_cli(&s(&["web", "--yes", "--no-open"]), &runtime).await;
+    assert_eq!(code, 0);
+
+    let tf_home = fake_home.path().join(".tulipfarm");
+    let env_raw = fs::read_to_string(tf_home.join(".env")).unwrap_or_default();
+    let env_parsed = parse_env_file(&env_raw);
+    assert_eq!(
+        env_parsed.get("TULIPFARM_PUBLIC_URL").map(String::as_str),
+        Some("http://127.0.0.1:3081")
+    );
+    assert_eq!(
+        env_parsed.get("TEMPORAL_UI_PORT").map(String::as_str),
+        Some("8234")
+    );
+
+    let override_yaml =
+        fs::read_to_string(tf_home.join("compose.override.yaml")).unwrap_or_default();
+    assert!(override_yaml.contains("127.0.0.1:3081:80"));
+
+    let logs = output.snapshot();
+    assert!(
+        logs.iter()
+            .any(|line| line.contains("Port 3080 is in use; using 3081."))
+    );
+    assert!(
+        logs.iter()
+            .any(|line| line.contains("Temporal UI port 8233 is in use; using 8234."))
+    );
+}
+
+#[tokio::test]
+async fn help_version_invalid_port_and_unknown_command() {
+    let Ok(fake_home) = TempDir::new() else {
+        return;
+    };
+    let output = Arc::new(RecordingOutput::new());
+    let runtime = CliRuntime {
+        env: BTreeMap::new(),
+        home_dir: fake_home.path().to_path_buf(),
+        platform: Platform::Linux,
+        cwd: PathBuf::from("."),
+        is_tty: false,
+        exec: Arc::new(FnExecutor {
+            f: |_, _, _| ExecResult {
+                code: 1,
+                stdout: String::new(),
+                stderr: String::new(),
+            },
+        }),
+        http: Arc::new(FnHttp { f: |_| None }),
+        prompt: Arc::new(SilentPrompter),
+        ports: Arc::new(FnPortProber { f: |p| p }),
+        output: output.clone(),
+        health_timeout_ms: 100,
+        health_poll_interval_ms: 10,
+    };
+
+    assert_eq!(run_cli(&s(&["--help"]), &runtime).await, 0);
+    assert_eq!(run_cli(&s(&["--version"]), &runtime).await, 0);
+    assert_eq!(run_cli(&s(&["--port", "0"]), &runtime).await, 1);
+    assert_eq!(run_cli(&s(&["--port", "abc"]), &runtime).await, 1);
+    assert_eq!(run_cli(&s(&["nope"]), &runtime).await, 1);
+
+    let logs = output.snapshot();
+    assert!(logs.iter().any(|l| l.contains("TulipFarm CLI v")));
+    assert!(
+        logs.iter()
+            .any(|l| l.contains("Invalid --port value \"0\"."))
+    );
+    assert!(logs.iter().any(|l| l.contains("Unknown command \"nope\".")));
+}

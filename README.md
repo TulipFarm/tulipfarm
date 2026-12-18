@@ -8,7 +8,6 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-188038?labelColor=202326" alt="License: AGPL-3.0-only"></a>
   <a href="https://tulipfarm.ai"><img src="https://img.shields.io/badge/status-research%20preview-e8456b?labelColor=202326" alt="Status: research preview"></a>
   <a href="https://tulipfarm.ai/docs/"><img src="https://img.shields.io/badge/docs-tulipfarm.ai%2Fdocs-188038?labelColor=202326" alt="Docs"></a>
-  <a href="https://github.com/NipunaRanasinghe/awesome-ai-agents/blob/main/EMERGING.md"><img src="https://img.shields.io/badge/Emerging_in-Awesome_AI_Agents-0969da" alt="Emerging in Awesome AI Agents" /></a>
 </p>
 
 **[Try Cloud free: $50 in credits, no card](https://tulipfarm.ai)** · [Self-host](https://tulipfarm.ai/docs/self-hosting/) · [Docs](https://tulipfarm.ai/docs/) · [Community](https://www.reddit.com/r/TulipFarmAI/)
@@ -31,15 +30,38 @@ Build one operation, then connect the next to the same information. Agents propo
 
 ## Run
 
-### Run from `npm`
+Install Docker, then install the `tulipfarm` CLI with any of the options below and run `tulipfarm web`.
 
-Install `Node.js` and `Docker`, then run:
+### macOS & Linux (`curl`)
+
+```sh
+curl -fsSL https://tulipfarm.ai/install.sh | sh
+tulipfarm web
+```
+
+### macOS & Linux (Homebrew)
+
+```sh
+brew install tulipfarm/tap/tulipfarm
+tulipfarm web
+```
+
+### Ubuntu / Debian (`apt-get`)
+
+```sh
+curl -fsSL https://tulipfarm.ai/apt/gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/tulipfarm.gpg
+echo "deb [signed-by=/usr/share/keyrings/tulipfarm.gpg] https://tulipfarm.ai/apt stable main" | sudo tee /etc/apt/sources.list.d/tulipfarm.list
+sudo apt-get update && sudo apt-get install -y tulipfarm
+tulipfarm web
+```
+
+### Run from `npm`
 
 ```sh
 npx @tulipfarm/cli web
 ```
 
-The command starts TulipFarm at `http://127.0.0.1:3080` by default, signs you in locally, and opens it in your default browser. On first run it can detect local provider API keys, GitHub Copilot (`gh`), and local model servers (Ollama / LM Studio) with your confirmation. Pass `--no-open` to start without opening a browser, or run `npx @tulipfarm/cli promote` later to switch to a team HTTPS domain. See [self-host/README.md](self-host/README.md).
+`tulipfarm web` starts TulipFarm at `http://127.0.0.1:3080` by default, signs you in locally, and opens it in your default browser. On first run it can detect local provider API keys, GitHub Copilot (`gh`), and local model servers (Ollama / LM Studio) with your confirmation. Pass `--no-open` to start without opening a browser, or run `tulipfarm promote` later to switch to a team HTTPS domain. See [self-host/README.md](self-host/README.md).
 
 ### Run from source
 

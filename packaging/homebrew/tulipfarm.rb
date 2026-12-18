@@ -1,15 +1,31 @@
 class Tulipfarm < Formula
   desc "One-command local and self-hosted launcher for TulipFarm"
   homepage "https://tulipfarm.ai"
-  url "https://registry.npmjs.org/@tulipfarm/cli/-/cli-0.1.0.tgz"
-  sha256 "REPLACE_ON_RELEASE"
+  version "0.1.3"
   license "AGPL-3.0-only"
 
-  depends_on "node"
+  on_macos do
+    if Hardware::CPU.arm?
+      url "https://github.com/TulipFarm/tulipfarm/releases/download/cli-v0.1.3/tulipfarm-aarch64-apple-darwin.tar.gz"
+      sha256 "REPLACE_ON_RELEASE"
+    else
+      url "https://github.com/TulipFarm/tulipfarm/releases/download/cli-v0.1.3/tulipfarm-x86_64-apple-darwin.tar.gz"
+      sha256 "REPLACE_ON_RELEASE"
+    end
+  end
+
+  on_linux do
+    if Hardware::CPU.arm?
+      url "https://github.com/TulipFarm/tulipfarm/releases/download/cli-v0.1.3/tulipfarm-aarch64-unknown-linux-musl.tar.gz"
+      sha256 "REPLACE_ON_RELEASE"
+    else
+      url "https://github.com/TulipFarm/tulipfarm/releases/download/cli-v0.1.3/tulipfarm-x86_64-unknown-linux-musl.tar.gz"
+      sha256 "REPLACE_ON_RELEASE"
+    end
+  end
 
   def install
-    system "npm", "install", *std_npm_args
-    bin.install_symlink libexec.glob("bin/*")
+    bin.install "tulipfarm"
   end
 
   test do

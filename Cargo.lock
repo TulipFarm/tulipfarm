@@ -3574,6 +3574,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "tulipfarm-cli"
+version = "0.1.3"
+dependencies = [
+ "base64 0.22.1",
+ "hex",
+ "rand 0.8.8",
+ "regex",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "tulipfarm-config"
 version = "0.1.0"
 dependencies = [

@@ -1,29 +1,44 @@
 #!/bin/sh
 set -eu
 
-PACKAGE="@tulipfarm/cli"
-PREFIX="${TULIPFARM_INSTALL_PREFIX:-$HOME/.local/lib/tulipfarm-cli}"
+REPO="TulipFarm/tulipfarm"
+VERSION="${TULIPFARM_VERSION:-latest}"
 BIN_DIR="${TULIPFARM_BIN_DIR:-$HOME/.local/bin}"
 
-if ! command -v node >/dev/null 2>&1; then
-  echo "Error: Node.js 22 or newer is required. Install Node.js (https://nodejs.org) or use Homebrew: brew install tulipfarm/tap/tulipfarm" >&2
+OS=$(uname -s)
+ARCH=$(uname -m)
+
+case "$OS/$ARCH" in
+  Darwin/arm64|Darwin/aarch64) TARGET="aarch64-apple-darwin" ;;
+  Darwin/x86_64)               TARGET="x86_64-apple-darwin" ;;
+  Linux/x86_64|Linux/amd64)    TARGET="x86_64-unknown-linux-musl" ;;
+  Linux/aarch64|Linux/arm64)   TARGET="aarch64-unknown-linux-musl" ;;
+  *)
+    echo "Error: Unsupported platform $OS/$ARCH." >&2
+    exit 1
+    ;;
+esac
+
+if ! command -v curl >/dev/null 2>&1; then
+  echo "Error: curl is required to install tulipfarm." >&2
   exit 1
 fi
 
-NODE_MAJOR=$(node -p "process.versions.node.split('.')[0]")
-if [ "$NODE_MAJOR" -lt 22 ]; then
-  echo "Error: Node.js $NODE_MAJOR detected; Node.js 22+ is required." >&2
-  exit 1
+if [ "$VERSION" = "latest" ]; then
+  URL="https://github.com/$REPO/releases/latest/download/tulipfarm-$TARGET.tar.gz"
+else
+  URL="https://github.com/$REPO/releases/download/cli-v$VERSION/tulipfarm-$TARGET.tar.gz"
 fi
 
-if ! command -v npm >/dev/null 2>&1; then
-  echo "Error: npm is required to install $PACKAGE." >&2
-  exit 1
-fi
+TMP_DIR=$(mktemp -d)
+trap 'rm -rf "$TMP_DIR"' EXIT
 
-mkdir -p "$PREFIX" "$BIN_DIR"
-npm install --prefix "$PREFIX" --no-audit --no-fund "$PACKAGE@latest"
-ln -sf "$PREFIX/node_modules/.bin/tulipfarm" "$BIN_DIR/tulipfarm"
+echo "Downloading tulipfarm ($TARGET)..."
+curl -fsSL "$URL" -o "$TMP_DIR/tulipfarm.tar.gz"
+tar -xzf "$TMP_DIR/tulipfarm.tar.gz" -C "$TMP_DIR"
+
+mkdir -p "$BIN_DIR"
+install -m 755 "$TMP_DIR/tulipfarm" "$BIN_DIR/tulipfarm"
 
 echo ""
 echo "Installed tulipfarm to $BIN_DIR/tulipfarm"

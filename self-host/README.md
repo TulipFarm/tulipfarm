@@ -1,5 +1,14 @@
 # Self-hosted stack
 
+For one-command setup (recommended), install the `tulipfarm` CLI and run `tulipfarm web`:
+
+```sh
+curl -fsSL https://tulipfarm.ai/install.sh | sh
+tulipfarm web
+```
+
+See the [root README](../README.md#run) for Homebrew, Ubuntu/Debian `apt-get`, and `npx` install options.
+
 [`compose.yaml`](compose.yaml) runs TulipFarm on one machine with Docker Compose 2.20
 or later. Full guides live at [tulipfarm.ai/docs](https://tulipfarm.ai/docs/).
 

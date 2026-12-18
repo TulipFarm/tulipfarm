@@ -1,0 +1,181 @@
+name: CLI Release
+
+on:
+  push:
+    tags:
+      - 'cli-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version without leading v (defaults to apps/cli/Cargo.toml version)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-14
+            deb_arch: ''
+          - target: x86_64-apple-darwin
+            os: macos-14
+            deb_arch: ''
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            deb_arch: amd64
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            deb_arch: arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install musl tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Setup Rust toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add ${{ matrix.target }}
+
+      - name: Resolve version
+        id: meta
+        shell: bash
+        run: |
+          if [ -n "${{ github.event.inputs.version }}" ]; then
+            VERSION="${{ github.event.inputs.version }}"
+          elif [[ "${{ github.ref }}" == refs/tags/cli-v* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/cli-v}"
+          else
+            VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' apps/cli/Cargo.toml | head -n 1)
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build release binary
+        run: cargo build --release --locked -p tulipfarm-cli --target ${{ matrix.target }}
+
+      - name: Package tarball
+        shell: bash
+        run: |
+          mkdir -p dist
+          tar -C target/${{ matrix.target }}/release -czf "dist/tulipfarm-${{ matrix.target }}.tar.gz" tulipfarm
+
+      - name: Build .deb package
+        if: matrix.deb_arch != ''
+        shell: bash
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          ARCH="${{ matrix.deb_arch }}"
+          PKG_DIR="deb-stage/tulipfarm_${VERSION}_${ARCH}"
+          mkdir -p "$PKG_DIR/DEBIAN" "$PKG_DIR/usr/local/bin"
+          install -m 755 "target/${{ matrix.target }}/release/tulipfarm" "$PKG_DIR/usr/local/bin/tulipfarm"
+          cat > "$PKG_DIR/DEBIAN/control" <<EOF
+          Package: tulipfarm
+          Version: ${VERSION}
+          Section: utils
+          Priority: optional
+          Architecture: ${ARCH}
+          Maintainer: TulipFarm <hello@tulipfarm.ai>
+          Description: One-command local and self-hosted launcher for TulipFarm
+          EOF
+          dpkg-deb --build --root-owner-group "$PKG_DIR" "dist/tulipfarm_${VERSION}_${ARCH}.deb"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.target }}
+          path: dist/*
+
+  publish:
+    name: publish release & apt repo
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cli-*
+          merge-multiple: true
+          path: dist
+
+      - name: Resolve version
+        id: meta
+        run: |
+          if [ -n "${{ github.event.inputs.version }}" ]; then
+            VERSION="${{ github.event.inputs.version }}"
+          elif [[ "${{ github.ref }}" == refs/tags/cli-v* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/cli-v}"
+          else
+            VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' apps/cli/Cargo.toml | head -n 1)
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=cli-v$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Generate checksums
+        run: |
+          cd dist
+          sha256sum tulipfarm-*.tar.gz tulipfarm_*.deb > SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "TulipFarm CLI v${{ steps.meta.outputs.version }}" --generate-notes
+          fi
+
+      - name: Build and publish APT repository
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y dpkg-dev apt-utils gnupg
+          mkdir -p apt-out/pool/main/t/tulipfarm
+          git fetch origin apt-repo 2>/dev/null && git archive origin/apt-repo | tar -x -C apt-out || true
+          cp dist/tulipfarm_*.deb apt-out/pool/main/t/tulipfarm/
+
+          cd apt-out
+          for ARCH in amd64 arm64; do
+            BIN_DIR="dists/stable/main/binary-${ARCH}"
+            mkdir -p "$BIN_DIR"
+            dpkg-scanpackages --arch "$ARCH" --multiversion pool/ > "$BIN_DIR/Packages"
+            gzip -9c "$BIN_DIR/Packages" > "$BIN_DIR/Packages.gz"
+          done
+
+          apt-ftparchive \
+            -o APT::FTPArchive::Release::Origin="TulipFarm" \
+            -o APT::FTPArchive::Release::Label="TulipFarm" \
+            -o APT::FTPArchive::Release::Suite="stable" \
+            -o APT::FTPArchive::Release::Codename="stable" \
+            -o APT::FTPArchive::Release::Architectures="amd64 arm64" \
+            -o APT::FTPArchive::Release::Components="main" \
+            release dists/stable > dists/stable/Release
+
+          if [ -n "$APT_GPG_PRIVATE_KEY" ]; then
+            printf '%s' "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+            KEY_ID=$(gpg --list-secret-keys --with-colons | awk -F: '/^sec/ {print $5; exit}')
+            gpg --armor --export "$KEY_ID" > gpg.key
+            gpg --batch --yes --pinentry-mode loopback --passphrase "${APT_GPG_PASSPHRASE:-}" \
+              --default-key "$KEY_ID" -abs -o dists/stable/Release.gpg dists/stable/Release
+            gpg --batch --yes --pinentry-mode loopback --passphrase "${APT_GPG_PASSPHRASE:-}" \
+              --default-key "$KEY_ID" --clearsign -o dists/stable/InRelease dists/stable/Release
+          fi
+
+          git init -b apt-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -m "chore(apt): publish tulipfarm ${{ steps.meta.outputs.version }}"
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git push --force origin apt-repo

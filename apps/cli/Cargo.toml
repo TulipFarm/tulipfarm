@@ -1,0 +1,30 @@
+[package]
+name = "tulipfarm-cli"
+version = "0.1.3"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "tulipfarm_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tulipfarm"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+hex.workspace = true
+rand.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "process", "rt", "time"] }
+
+[dev-dependencies]
+tempfile.workspace = true
