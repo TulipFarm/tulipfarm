@@ -18,6 +18,7 @@ const LIVE: &str = "/v1/health/live";
 const READY: &str = "/v1/health";
 
 pub(super) struct Policy {
+    pub(super) auth_options: bool,
     proxied: bool,
     api_host: Option<String>,
     web_origin: HeaderValue,
@@ -63,6 +64,7 @@ impl Policy {
             .context("invalid TULIPFARM_API_ORIGIN")?
             .and_then(|url| url.host_str().map(|s| s.trim_end_matches('.').to_owned()));
         Ok(Self {
+            auth_options: false,
             proxied,
             api_host,
             web_origin: HeaderValue::from_str(
@@ -101,7 +103,9 @@ impl Policy {
 
     pub(super) fn native(&self, request: &Request, has_fallback: bool) -> bool {
         let path = request.uri().path();
-        if !matches!(path, "/" | LIVE | READY)
+        let auth =
+            self.auth_options && path == super::snapshot::AUTH && request.method() == Method::GET;
+        if !(matches!(path, "/" | LIVE | READY) || auth)
             || !matches!(
                 *request.method(),
                 Method::GET | Method::HEAD | Method::OPTIONS

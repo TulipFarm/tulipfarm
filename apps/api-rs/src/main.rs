@@ -76,7 +76,7 @@ async fn main() -> Result<()> {
         );
     }
     let listener = TcpListener::bind((bind, port)).await?;
-    let app = proxy::configure(app, listener.local_addr()?)?;
+    let app = proxy::configure(app, listener.local_addr()?).await?;
     #[cfg(unix)]
     let mut terminate = signal::unix::signal(signal::unix::SignalKind::terminate())?;
     println!("http://{}", listener.local_addr()?);

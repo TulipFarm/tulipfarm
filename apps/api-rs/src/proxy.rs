@@ -1,4 +1,5 @@
 mod policy;
+mod snapshot;
 use anyhow::{Context, Result, ensure};
 use axum::{
     Router,
@@ -23,7 +24,7 @@ struct Front {
     policy: Policy,
 }
 
-pub fn configure(app: Router, local: SocketAddr) -> Result<Router> {
+pub async fn configure(app: Router, local: SocketAddr) -> Result<Router> {
     let fallback = if let Some(value) = env::var_os("TULIPFARM_API_FALLBACK") {
         let address = value
             .to_str()
@@ -41,7 +42,15 @@ pub fn configure(app: Router, local: SocketAddr) -> Result<Router> {
     } else {
         None
     };
-    Ok(router(app, fallback, Policy::configured()?))
+    let mut policy = Policy::configured()?;
+    let mut app = app;
+    if env::var("TULIPFARM_RUST_AUTH_OPTIONS").as_deref() == Ok("true") {
+        let address = fallback.context("Rust auth options require a loopback fallback")?;
+        let body = snapshot::load(address, snapshot::AUTH, None, snapshot::auth).await?;
+        app = snapshot::register(app, snapshot::AUTH, body);
+        policy.auth_options = true;
+    }
+    Ok(router(app, fallback, policy))
 }
 
 fn router(app: Router, fallback: Option<SocketAddr>, policy: Policy) -> Router {
@@ -80,6 +89,7 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         (true, "/") => "/",
         (true, "/v1/health") => "/v1/health",
         (true, "/v1/health/live") => "/v1/health/live",
+        (true, snapshot::AUTH) => snapshot::AUTH,
         _ => "fallback",
     };
     let (mut response, owner) = if native {
