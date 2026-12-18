@@ -7,7 +7,6 @@ export const gmailReadScopes = [
   'https://mail.google.com/',
 ] as const;
 
-export const maxGmailBodyLength = 16_000;
 const maxSeenMessageIds = 500;
 const defaultPollLimit = 25;
 
@@ -155,11 +154,6 @@ export function extractEmailAddress(headerValue: string): string | null {
   return bareMatch?.[1] ? bareMatch[1].trim().toLowerCase() : null;
 }
 
-function truncateBody(text: string): string {
-  if (text.length <= maxGmailBodyLength) return text;
-  return text.slice(0, maxGmailBodyLength);
-}
-
 export function parseGmailMessage(rawMessage: unknown): GmailTriggerEvent {
   const message = rawGmailMessageSchema.parse(rawMessage);
   const headers = new Map<string, string>();
@@ -194,7 +188,7 @@ export function parseGmailMessage(rawMessage: unknown): GmailTriggerEvent {
     cc: splitAddressHeader(headers.get('cc')),
     subject: (headers.get('subject') ?? '').trim(),
     snippet: message.snippet,
-    bodyText: truncateBody(bodyText),
+    bodyText,
     receivedAt: new Date(receivedMs).toISOString(),
     inReplyTo,
     references,

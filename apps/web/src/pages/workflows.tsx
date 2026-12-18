@@ -1464,7 +1464,6 @@ function commandError(error: RequestError) {
     'workflow-inactive': 'Activate the webhook revision before sending a test event.',
     'trigger-disabled': 'Switch this trigger on before sending a test event.',
     'trigger-not-found': 'The active revision has no such trigger. Refresh workflows.',
-    'too-many-triggers': 'A workflow can have at most 20 triggers.',
     'trigger-kind-changed': 'A trigger cannot change kind. Remove it and add a new one.',
     'sponsor-required': 'This trigger runs on its own. Turn the workflow on first.',
     'sponsor-must-be-self': 'Scheduled runs always use the access of the person who turns the workflow on.',

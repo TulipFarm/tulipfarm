@@ -99,16 +99,16 @@ const run = z.strictObject({
   color: color.optional(),
   link: z.url().optional(),
 });
-const text = z.union([z.string(), z.array(z.union([z.string(), run])).max(200)]);
+const text = z.union([z.string(), z.array(z.union([z.string(), run]))]);
 type Text = z.infer<typeof text>;
 type ListItem = Text | { text: Text; items?: ListItem[] | undefined };
 const listItem: z.ZodType<ListItem> = z.lazy(() =>
-  z.union([text, z.strictObject({ text, items: z.array(listItem).max(200).optional() })]),
+  z.union([text, z.strictObject({ text, items: z.array(listItem).optional() })]),
 );
 const list = z.strictObject({
   type: z.literal('list'),
   ordered: z.boolean().optional(),
-  items: z.array(listItem).min(1).max(500),
+  items: z.array(listItem).min(1),
 });
 const paragraph = z.strictObject({
   type: z.literal('paragraph'),
@@ -118,8 +118,8 @@ const paragraph = z.strictObject({
 const table = z
   .strictObject({
     type: z.literal('table'),
-    header: z.array(text).max(30).optional(),
-    rows: z.array(z.array(text).max(30)).max(2000),
+    header: z.array(text).optional(),
+    rows: z.array(z.array(text)),
   })
   .refine(value => value.header?.length || value.rows.length, 'A table needs a header or at least one row');
 const image = z.strictObject({
@@ -159,8 +159,7 @@ export const documentSpecSchema = z.strictObject({
         image,
       ]),
     )
-    .min(1)
-    .max(5000),
+    .min(1),
 });
 
 const range = z
@@ -206,13 +205,12 @@ export const workbookSpecSchema = z.strictObject({
               format: z.string().max(100).optional(),
             }),
           )
-          .max(200)
           .optional(),
-        rows: z.array(z.array(cell).max(200)).max(20000).default([]),
+        rows: z.array(z.array(cell)).default([]),
         freezeHeader: z.boolean().default(true),
         filter: z.boolean().default(false),
         bandedRows: z.boolean().default(false),
-        merges: z.array(range).max(500).default([]),
+        merges: z.array(range).default([]),
         dropdowns: z
           .array(
             z.strictObject({
@@ -225,16 +223,13 @@ export const workbookSpecSchema = z.strictObject({
                     .max(100)
                     .regex(/^[^,"]+$/, 'Dropdown options cannot contain commas or quotes'),
                 )
-                .min(1)
-                .max(50),
+                .min(1),
             }),
           )
-          .max(100)
           .default([]),
       }),
     )
-    .min(1)
-    .max(50),
+    .min(1),
 });
 
 const chart = z
@@ -242,11 +237,8 @@ const chart = z
     type: z.literal('chart'),
     kind: z.enum(['bar', 'column', 'line', 'pie', 'doughnut']),
     title: z.string().max(200).optional(),
-    categories: z.array(z.string().max(100)).min(1).max(100),
-    series: z
-      .array(z.strictObject({ name: z.string().max(100), values: z.array(z.number()).min(1).max(100) }))
-      .min(1)
-      .max(12),
+    categories: z.array(z.string().max(100)).min(1),
+    series: z.array(z.strictObject({ name: z.string().max(100), values: z.array(z.number()).min(1) })).min(1),
   })
   .refine(
     value => value.series.every(entry => entry.values.length === value.categories.length),
@@ -264,15 +256,14 @@ export const presentationSpecSchema = z.strictObject({
         layout: z.enum(['title', 'section', 'content', 'two-column']).default('content'),
         title: z.string().max(300).optional(),
         subtitle: z.string().max(500).optional(),
-        content: z.array(slideBlock).max(20).optional(),
-        left: z.array(slideBlock).max(20).optional(),
-        right: z.array(slideBlock).max(20).optional(),
+        content: z.array(slideBlock).optional(),
+        left: z.array(slideBlock).optional(),
+        right: z.array(slideBlock).optional(),
         notes: z.string().optional(),
         background: color.optional(),
       }),
     )
-    .min(1)
-    .max(200),
+    .min(1),
 });
 
 export const officeSpecSchemas = {

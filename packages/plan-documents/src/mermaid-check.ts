@@ -1,7 +1,5 @@
 export type MermaidCheck = { ok: true } | { ok: false; reason: string };
 
-export const mermaidSourceLimit = 4000;
-
 const declaration = /^(?:(?:flowchart|graph)\s+(?:TB|TD|BT|RL|LR)|sequenceDiagram|stateDiagram-v2|timeline)(?:\s|;|$)/;
 
 const denied: readonly { pattern: RegExp; reason: string }[] = [
@@ -16,8 +14,6 @@ const denied: readonly { pattern: RegExp; reason: string }[] = [
 
 export function checkMermaid(source: string): MermaidCheck {
   if (typeof source !== 'string' || !source.trim()) return { ok: false, reason: 'The diagram is empty.' };
-  if (source.length > mermaidSourceLimit)
-    return { ok: false, reason: `The diagram must be at most ${mermaidSourceLimit} characters.` };
   for (const { pattern, reason } of denied) if (pattern.test(source)) return { ok: false, reason };
   const first = source
     .split(/\r?\n/)

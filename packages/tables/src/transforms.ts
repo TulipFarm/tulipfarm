@@ -14,7 +14,7 @@ import {
   type TableValues,
 } from './definition.ts';
 
-export const transformLimits = Object.freeze({ depth: 16, expressions: 256, outputs: 64, cases: 256, rows: 1000 });
+export const transformLimits = Object.freeze({ depth: 32, expressions: 1000, outputs: 256, cases: 1000, rows: 10000 });
 const separatorSchema = z.string().max(100);
 const boundedInputSchema = z.unknown().superRefine((input, context) => {
   const pending = [{ value: input, depth: 0, expressionDepth: 0 }];
@@ -24,7 +24,7 @@ const boundedInputSchema = z.unknown().superRefine((input, context) => {
     const item = pending.pop();
     if (!item) break;
     const { value, depth } = item;
-    if (++visited > 100000 || depth > 64) {
+    if (++visited > 1_000_000 || depth > 64) {
       context.addIssue({ code: 'custom', message: 'Input exceeds structural bounds' });
       return;
     }
@@ -36,7 +36,7 @@ const boundedInputSchema = z.unknown().superRefine((input, context) => {
       return;
     }
     const children: unknown[] = Object.values(value);
-    if (children.length + pending.length > 100000) {
+    if (children.length + pending.length > 1_000_000) {
       context.addIssue({ code: 'custom', message: 'Input exceeds structural bounds' });
       return;
     }

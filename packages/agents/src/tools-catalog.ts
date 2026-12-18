@@ -830,7 +830,7 @@ const descriptions: Record<ToolName, string> = {
   'skills.workspace.read':
     'Read a saved skill before editing. Use the exact management.version for changes. No permission is granted.',
   'skills.files.read':
-    'Read a text resource from an exact reviewed skill version, 16000 characters per page. Binary assets are not sent as model text.',
+    'Read a text resource from an exact reviewed skill version. Binary assets are not sent as model text.',
   'skills.execute':
     'Run a Bash, Python, or Node file from an exact reviewed package. No network, secrets, or installs. Outputs support text, JSON, CSV, Markdown, PNG, and JPEG. If pending, reuse its invocationId with the exact same arguments; never rerun an unknown outcome with a new ID. Tests run only when requested.',
   'execution.run':

@@ -63,8 +63,8 @@ export function useConversationAttachments(api: ConversationApi, chatId: string)
     }
   }
   function add(picked: File[]) {
-    if (files.length + picked.length > 5) {
-      setError('Attach at most five files per message.');
+    if (files.length + picked.length > 20) {
+      setError('Attach at most 20 files per message.');
       return;
     }
     if (picked.some(file => file.size === 0 || file.size > 100 * 1024 * 1024)) {

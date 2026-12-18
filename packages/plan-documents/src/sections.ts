@@ -1,47 +1,32 @@
 import { z } from 'zod';
-import { checkMermaid, mermaidSourceLimit } from './mermaid-check.ts';
-
-export const planDocumentLimits = {
-  summary: 1500,
-  approach: 6000,
-  risks: 8,
-  riskText: 400,
-  diagrams: 4,
-  diagramTitle: 120,
-  caption: 400,
-  mermaid: mermaidSourceLimit,
-} as const;
+import { checkMermaid } from './mermaid-check.ts';
 
 export const planDiagramKeySchema = z
   .string()
   .regex(/^[a-z0-9][a-z0-9-]{0,47}$/, 'Use 1-48 lowercase letters, digits or hyphens.')
   .refine(key => key !== 'plan', 'The key "plan" is reserved for the plan graph.');
 
-const summary = z.string().trim().min(1).max(planDocumentLimits.summary);
-const approach = z.string().trim().max(planDocumentLimits.approach);
-const riskText = z.string().trim().min(1).max(planDocumentLimits.riskText);
+const summary = z.string().trim().min(1);
+const approach = z.string().trim();
+const riskText = z.string().trim().min(1);
 
 export const planRiskSchema = z.strictObject({ risk: riskText, mitigation: riskText });
 export type PlanRisk = z.infer<typeof planRiskSchema>;
 
 export const planDiagramSchema = z.strictObject({
   key: planDiagramKeySchema,
-  title: z.string().trim().min(1).max(planDocumentLimits.diagramTitle),
-  caption: z.string().trim().max(planDocumentLimits.caption).optional(),
-  mermaid: z
-    .string()
-    .max(planDocumentLimits.mermaid)
-    .superRefine((source, context) => {
-      const check = checkMermaid(source);
-      if (!check.ok) context.addIssue({ code: 'custom', message: check.reason });
-    }),
+  title: z.string().trim().min(1),
+  caption: z.string().trim().optional(),
+  mermaid: z.string().superRefine((source, context) => {
+    const check = checkMermaid(source);
+    if (!check.ok) context.addIssue({ code: 'custom', message: check.reason });
+  }),
 });
 export type PlanDiagram = z.infer<typeof planDiagramSchema>;
 
-const risks = z.array(planRiskSchema).max(planDocumentLimits.risks);
+const risks = z.array(planRiskSchema);
 const diagrams = z
   .array(planDiagramSchema)
-  .max(planDocumentLimits.diagrams)
   .refine(list => new Set(list.map(diagram => diagram.key)).size === list.length, 'Diagram keys must be unique.');
 
 export const planDocumentSectionsSchema = z.strictObject({

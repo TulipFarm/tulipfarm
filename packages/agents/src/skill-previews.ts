@@ -26,8 +26,8 @@ export function createSkillPreviews(runtime: AgentStorage, bytes: FileBytes) {
       path: query.path,
       kind: text === null ? 'binary' : 'text',
       size: content.byteLength,
-      text: text?.slice(query.offset, query.offset + 16000) ?? null,
-      nextOffset: text !== null && query.offset + 16000 < text.length ? query.offset + 16000 : null,
+      text: text?.slice(query.offset) ?? null,
+      nextOffset: null,
     });
   }
   return {

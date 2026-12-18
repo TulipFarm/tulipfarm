@@ -53,14 +53,14 @@ const approvals = bullets('Approvals', [
   'Saved, active and completed are different states; report the exact state the tool result returned.',
 ]);
 
-const failuresAndLimits = (mode: PromptMode) =>
+const failuresAndLimits = (mode: PromptMode, toolCallLimit: number = chatToolCallLimit) =>
   bullets('Failures and limits', [
     'If a call fails, read the error and change something before you try again.',
     'If the same write fails twice, stop it. Say what did not save and give one next step.',
     'If a write result is unknown, read its status. Never repeat a write that has a receipt, even a pending one.',
     'If three calls in a row make no progress, stop and report what you have.',
     mode === 'tools'
-      ? `You can make at most ${chatToolCallLimit} tool calls in one turn. This is a ceiling, not a target.`
+      ? `You can make at most ${toolCallLimit} tool calls in one turn. This is a ceiling, not a target.`
       : 'You can make at most eight tool calls in one turn. Do the most important work first.',
   ]);
 
@@ -111,14 +111,14 @@ const usingTools = (mode: PromptMode) =>
     'When the work is done, write the answer as text without a tool call.',
   ]);
 
-export function getSystemPrompt(mode: PromptMode): string {
+export function getSystemPrompt(mode: PromptMode, toolCallLimit: number = chatToolCallLimit): string {
   return [
     mode === 'agent' ? agentIntro : intro,
     priority,
     trust(mode),
     doingWork(mode),
     approvals,
-    ...(mode === 'text' ? [] : [failuresAndLimits(mode)]),
+    ...(mode === 'text' ? [] : [failuresAndLimits(mode, toolCallLimit)]),
     reporting,
     ...(mode === 'tools' ? [answerChannel] : []),
     voice(mode),

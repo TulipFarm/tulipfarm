@@ -224,6 +224,7 @@ export function meteredReply(
     settle,
     fence,
     timeZone,
+    toolCallLimit,
     priorCalls = 0,
     priorToolCalls = [],
     priorFileResults = [],
@@ -726,6 +727,7 @@ export function meteredReply(
         mcp && requester && !externalContext
           ? {
               layout,
+              ...(toolCallLimit !== undefined ? { toolCallLimit } : {}),
               priorCalls,
               priorToolCalls,
               priorFileResults,
@@ -770,6 +772,7 @@ export function meteredReply(
             }
           : {
               layout,
+              ...(toolCallLimit !== undefined ? { toolCallLimit } : {}),
               priorCalls,
               priorToolCalls,
               priorFileResults,

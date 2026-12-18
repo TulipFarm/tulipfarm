@@ -11,7 +11,6 @@ import {
 import {
   gmailTriggerEventSchema,
   matchesGmailTrigger,
-  maxGmailBodyLength,
   parseGmailMessage,
   pollGmailMessages,
 } from '../src/gmail-trigger.ts';
@@ -138,10 +137,10 @@ test('parseGmailMessage extracts headers, multipart plain text, HTML fallback, a
     payload: {
       mimeType: 'text/plain',
       headers: [],
-      body: { data: encodeBase64Url('a'.repeat(maxGmailBodyLength + 500)) },
+      body: { data: encodeBase64Url('a'.repeat(16_500)) },
     },
   });
-  assert.equal(huge.bodyText.length, maxGmailBodyLength);
+  assert.equal(huge.bodyText.length, 16_500);
 });
 
 test('matchesGmailTrigger enforces excludeOwnSent loop protection and message filters', () => {

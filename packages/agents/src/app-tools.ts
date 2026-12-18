@@ -3,7 +3,6 @@ import { escapeIdentifier } from 'pg';
 import { z } from 'zod';
 import type { HumanActor } from '@tulipfarm/access';
 import {
-  appLimits,
   appRecipeSchema,
   appSlugSchema,
   edgeStatus,
@@ -82,14 +81,14 @@ export const appToolCallSchemas = [
     tool: z.literal('apps.files.read'),
     appId: optionalAppId,
     path: appFilePathSchema,
-    offset: z.number().int().min(0).max(appLimits.fileBytes).default(0).describe('First character to read.'),
+    offset: z.number().int().min(0).default(0).describe('First character to read.'),
     limit: z.number().int().min(1).max(readChars).default(readChars).describe('Most characters to read.'),
   }),
   z.strictObject({
     tool: z.literal('apps.files.write'),
     appId: optionalAppId,
     path: appFilePathSchema,
-    content: z.string().max(appLimits.fileBytes).describe('The whole new text of the file.'),
+    content: z.string().describe('The whole new text of the file.'),
   }),
   z.strictObject({ tool: z.literal('apps.files.delete'), appId: optionalAppId, path: appFilePathSchema }),
   // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.

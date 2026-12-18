@@ -223,6 +223,7 @@ export type ConversationReply = (input: {
   outputStyle?: ChosenOutputStyle;
   settle?: (settlement: ReplySettlement) => void;
   timeZone: string | null;
+  toolCallLimit?: number;
   priorCalls?: number;
   priorToolCalls?: readonly unknown[];
   priorFileResults?: readonly { call: unknown; result: unknown }[];

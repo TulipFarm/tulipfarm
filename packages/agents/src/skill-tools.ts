@@ -169,8 +169,8 @@ export function createSkillTools(runtime: AgentStorage, bytes?: Pick<FileBytes, 
       revision,
       path,
       kind: 'text',
-      text: text.slice(offset, offset + 16000),
-      nextOffset: offset + 16000 < text.length ? offset + 16000 : null,
+      text: text.slice(offset),
+      nextOffset: null,
     };
   }
   async function prepareAndActivate(

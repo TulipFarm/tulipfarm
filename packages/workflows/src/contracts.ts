@@ -182,12 +182,11 @@ export const httpStepSchema = z
 const fieldIdSchema = z.uuid().refine(value => value === value.toLowerCase(), 'Use the lowercase field ID');
 const rowFieldsSchema = z
   .record(fieldIdSchema, valueSchema)
-  .refine(fields => Object.keys(fields).length >= 1 && Object.keys(fields).length <= 64, 'Map 1 to 64 fields');
+  .refine(fields => Object.keys(fields).length >= 1, 'Map at least one field');
 export const rowFilterSchema = z.discriminatedUnion('op', [
   z.strictObject({ fieldId: fieldIdSchema, op: z.enum(['eq', 'ne', 'lt', 'lte', 'gt', 'gte']), value: valueSchema }),
   z.strictObject({ fieldId: fieldIdSchema, op: z.enum(['is-null', 'not-null']) }),
 ]);
-export const maxFoundRows = 50;
 export const comparisonSchema = z.discriminatedUnion('op', [
   z.strictObject({ left: valueSchema, op: z.enum(['eq', 'ne', 'lt', 'lte', 'gt', 'gte']), right: valueSchema }),
   z.strictObject({ left: valueSchema, op: z.enum(['is-empty', 'not-empty']) }),
@@ -216,27 +215,27 @@ export const stepSchema = z.discriminatedUnion('kind', [
     id: name,
     kind: z.literal('condition'),
     when: comparisonSchema,
-    ifMet: z.array(name).max(31),
-    otherwise: z.array(name).max(31),
+    ifMet: z.array(name),
+    otherwise: z.array(name),
   }),
   z.strictObject({
     id: name,
     kind: z.literal('transform'),
-    fields: z.record(name, valueSchema).refine(fields => Object.keys(fields).length <= 32),
+    fields: z.record(name, valueSchema),
   }),
   z.strictObject({ id: name, kind: z.literal('delay'), seconds: z.number().int().min(1).max(maxWaitSeconds) }),
   z.strictObject({ id: name, kind: z.literal('wait-until'), at: valueSchema }),
   z.strictObject({
     id: name,
     kind: z.literal('human'),
-    prompt: z.string().min(1).max(2000),
+    prompt: z.string().min(1),
     timeoutSeconds: z.number().int().min(60).max(2592000),
   }),
   z.strictObject({
     id: name,
     kind: z.literal('code'),
     language: z.enum(['javascript', 'typescript', 'python', 'bash']),
-    source: z.string().min(1).max(32768),
+    source: z.string().min(1),
     input: valueSchema,
   }),
   z.strictObject({
@@ -285,8 +284,8 @@ export const stepSchema = z.discriminatedUnion('kind', [
     id: name,
     kind: z.literal('find-rows'),
     tableId: idSchema,
-    filters: z.array(rowFilterSchema).max(16),
-    limit: z.number().int().min(1).max(maxFoundRows),
+    filters: z.array(rowFilterSchema),
+    limit: z.number().int().min(1),
   }),
   z.strictObject({ id: name, kind: z.literal('create-row'), tableId: idSchema, fields: rowFieldsSchema }),
   z.strictObject({
@@ -638,7 +637,6 @@ export const gmailTriggerSchema = z.strictObject({
 });
 export type GmailTrigger = z.infer<typeof gmailTriggerSchema>;
 export const triggerIdSchema = name;
-export const maxTriggers = 20;
 const triggerIdentity = { id: triggerIdSchema, label: z.string().trim().min(1).max(100).optional() };
 export const identifiedProviderTriggerSchema = providerTriggerSchema.extend(triggerIdentity);
 export const identifiedGmailTriggerSchema = gmailTriggerSchema.extend(triggerIdentity);
@@ -773,8 +771,8 @@ export const definitionSchema = z
   .strictObject({
     version: z.literal(1),
     name: z.string().trim().min(1).max(100),
-    triggers: z.array(triggerSchema).max(maxTriggers, 'too-many-triggers'),
-    steps: z.array(stepSchema).min(1).max(32),
+    triggers: z.array(triggerSchema),
+    steps: z.array(stepSchema).min(1),
   })
   .superRefine((definition, context) => {
     const triggerIds = new Set<string>();

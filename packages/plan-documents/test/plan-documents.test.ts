@@ -37,14 +37,14 @@ const snapshot = (extra = {}) => ({
   ...extra,
 });
 
-test('sections schema bounds every field and rejects unknown keys', () => {
+test('sections schema validates keys and rejects unknown keys without length caps', () => {
   const parsed = planDocumentSectionsSchema.parse(sections);
   assert.deepEqual(parsed, { summary: 'Ship the launch.', risks: [], diagrams: [] });
   assert.equal(planDocumentSectionsSchema.safeParse({ summary: '' }).success, false);
-  assert.equal(planDocumentSectionsSchema.safeParse({ summary: 'x'.repeat(1501) }).success, false);
+  assert.equal(planDocumentSectionsSchema.safeParse({ summary: 'x'.repeat(1501) }).success, true);
   assert.equal(planDocumentSectionsSchema.safeParse({ ...sections, extra: 1 }).success, false);
   const risk = { risk: 'r', mitigation: 'm' };
-  assert.equal(planDocumentSectionsSchema.safeParse({ ...sections, risks: Array(9).fill(risk) }).success, false);
+  assert.equal(planDocumentSectionsSchema.safeParse({ ...sections, risks: Array(9).fill(risk) }).success, true);
   const diagram = { key: 'flow', title: 'Flow', mermaid: 'flowchart LR\n  a --> b' };
   assert.equal(planDocumentSectionsSchema.safeParse({ ...sections, diagrams: [diagram, diagram] }).success, false);
   assert.equal(
@@ -95,9 +95,9 @@ test('checkMermaid accepts the supported diagram kinds and rejects scripting', (
     'flowchart TD\n a\n style a fill:url(https://x)',
     'flowchart TD\n a[x]\n classDef c background:url(x)',
     'flowchart TD\n a["href"]',
-    `flowchart TD\n${' a-->b\n'.repeat(700)}`,
   ])
     assert.equal(checkMermaid(source).ok, false, source);
+  assert.deepEqual(checkMermaid(`flowchart TD\n${' a-->b\n'.repeat(700)}`), { ok: true });
   assert.deepEqual(checkMermaid('flowchart TD\n a["Call the customer"]'), { ok: true });
 });
 

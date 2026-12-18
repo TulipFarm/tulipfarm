@@ -58,13 +58,13 @@ export const skillImportCandidateSchema = z.strictObject({
 });
 export const skillPreviewQuerySchema = z.strictObject({
   path: z.string().min(1).max(512),
-  offset: z.coerce.number().int().min(0).max(10485760).default(0),
+  offset: z.coerce.number().int().min(0).default(0),
 });
 export const skillPreviewSchema = z.strictObject({
   path: z.string(),
   kind: z.enum(['text', 'binary']),
   size: z.number().int().nonnegative(),
-  text: z.string().max(16000).nullable(),
+  text: z.string().nullable(),
   nextOffset: z.number().int().nullable(),
 });
 export const skillImportViewSchema = z.strictObject({

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { AddIcon, ChatIcon, CloseIcon, DeleteIcon } from '@tulipfarm/icons';
 import { unattendedTrigger, type AgentSetup } from '@tulipfarm/agents/setup-contracts';
-import { maxTriggers, triggerVariantSchema, type TriggerKind } from '@tulipfarm/workflows/contracts';
+import { triggerVariantSchema, type TriggerKind } from '@tulipfarm/workflows/contracts';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
 import { Field } from '@tulipfarm/sprout/field';
@@ -183,7 +183,6 @@ export function BuilderTriggers({
   const repositoryList = repositories.state.kind === 'ready' ? repositories.state.data : [];
   const names = githubNames(repositoryList);
   const tableNames = useRowTableNames(workspaceId, items);
-  const full = items.length >= maxTriggers;
   const unattended = items.some(item => item.body && unattendedTrigger(item.body));
   const showCatalog = items.length === 0 || picking;
   const needle = query.trim().toLowerCase();
@@ -256,11 +255,7 @@ export function BuilderTriggers({
             variant={picking ? 'ghost' : 'outline'}
             size="sm"
             state={
-              !picking && full
-                ? { kind: 'blocked', reason: `An agent can have up to ${maxTriggers} triggers.` }
-                : disabled
-                  ? { kind: 'blocked', reason: 'Wait for the current request to finish.' }
-                  : { kind: 'ready' }
+              disabled ? { kind: 'blocked', reason: 'Wait for the current request to finish.' } : { kind: 'ready' }
             }
             onClick={() => {
               setPicking(current => !current);

@@ -141,8 +141,6 @@ export async function stageDraftChange(
 ): Promise<AppResult<{ readonly leaseId: string; readonly revision: number }>> {
   const path = appFilePathSchema.safeParse(input.path);
   if (!path.success) return failed('limit-exceeded', `${input.path}: ${path.error.issues[0]?.message}`);
-  if (input.content && input.content.byteLength > appLimits.fileBytes)
-    return failed('limit-exceeded', `${input.path} is larger than ${appLimits.fileBytes} bytes`);
   const lease = await takeLease(tx, input);
   if (!lease.ok) return lease;
   const tree = new Map(headTree);

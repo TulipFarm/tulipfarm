@@ -62,22 +62,18 @@ export const skillResultSchema = z
     z.strictObject({
       kind: z.literal('completed'),
       exitCode: z.number().int().min(0).max(255),
-      stdout: z.string().max(131072),
-      stderr: z.string().max(131072),
-      files: z.array(encodedFile).max(64),
+      stdout: z.string(),
+      stderr: z.string(),
+      files: z.array(encodedFile),
     }),
   ])
   .superRefine((result, ctx) => {
     if (result.kind !== 'completed') return;
     const paths = new Set<string>();
-    let bytes = 0;
     for (const file of result.files) {
-      bytes += (file.content.length / 4) * 3 - (file.content.endsWith('==') ? 2 : file.content.endsWith('=') ? 1 : 0);
       if (paths.has(file.path.toLowerCase())) ctx.addIssue({ code: 'custom', message: 'Duplicate output path' });
       paths.add(file.path.toLowerCase());
     }
-    if (bytes > 10485760 || new TextEncoder().encode(result.stdout + result.stderr).length > 131072)
-      ctx.addIssue({ code: 'custom', message: 'Output limit exceeded' });
   });
 export type SkillJob = z.infer<typeof skillJobSchema>;
 export type SkillResult = z.infer<typeof skillResultSchema>;

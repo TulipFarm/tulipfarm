@@ -106,7 +106,7 @@ workflow used public sources alone.
 
 ## Table steps
 
-- `{"id","kind":"find-rows","tableId","filters":[{"fieldId","op":"eq", "ne", "lt", "lte", "gt" or "gte","value":value} or {"fieldId","op":"is-null" or "not-null"}],"limit":1 to 50}` outputs `{"tableId","rows":[{"recordId","token","values"}],"more"}` and filters only text, number, yes or no, date and timestamp fields.
+- `{"id","kind":"find-rows","tableId","filters":[{"fieldId","op":"eq", "ne", "lt", "lte", "gt" or "gte","value":value} or {"fieldId","op":"is-null" or "not-null"}],"limit":1 or more}` outputs `{"tableId","rows":[{"recordId","token","values"}],"more"}` and filters only text, number, yes or no, date and timestamp fields.
 - `{"id","kind":"create-row","tableId","fields":{fieldId:value}}` adds a row.
 - `{"id","kind":"update-row","tableId","row":value,"fields":{fieldId:value}}` changes the mapped fields of the row named by row, which must resolve to an object with `"recordId"` and `"token"`, such as a found row, a create-row or update-row output, or a record run's input.
 

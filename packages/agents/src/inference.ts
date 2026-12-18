@@ -430,11 +430,12 @@ export async function inferWithTools(
           )
             tools?.answerText?.(update);
         };
+  const toolCallLimit = tools?.toolCallLimit ?? chatToolCallLimit;
   let calls = z
     .number()
     .int()
     .min(0)
-    .max(chatToolCallLimit)
+    .max(toolCallLimit)
     .parse(tools?.priorCalls ?? 0);
   const guard = createChatToolGuard(tools?.priorToolCalls, tools?.priorToolResults);
   let apiStopped = false;
@@ -697,7 +698,7 @@ export async function inferWithTools(
     let characters = 0;
     let after: string | undefined;
     do {
-      if (calls >= chatToolCallLimit || fileJob.remainingCalls === 0)
+      if (calls >= toolCallLimit || fileJob.remainingCalls === 0)
         return completeReply([...names.values(), toolLimitReply].join('\n'), true);
       const call = { tool: 'files.list' as const, query, ...(after ? { after } : {}) };
       calls++;
@@ -1289,7 +1290,7 @@ export async function inferWithTools(
     ];
   };
   const roundBlocks = () => [
-    ...chatSystemBlocks(tools?.projectInstructions, tools?.agentDefinition),
+    ...chatSystemBlocks(tools?.projectInstructions, tools?.agentDefinition, toolCallLimit),
     ...(tools?.outputStyle ? [outputStylePrompt(tools.outputStyle)] : []),
     ...(tools?.apps ? [appChatPrompt[tools.apps]] : []),
     ...(catalog?.discovery ? [catalog.discovery] : []),
@@ -1488,7 +1489,7 @@ export async function inferWithTools(
     }
     if (fileJob.stopped && !fileJob.saved) return finish(fileJob.reply()!, true);
     const finalizing =
-      calls >= chatToolCallLimit ||
+      calls >= toolCallLimit ||
       fileJob.remainingCalls === 0 ||
       fileJob.stopped ||
       guard.stalled ||
@@ -2059,7 +2060,7 @@ export async function inferWithTools(
     }
     if (!selected.calls.length || rendered) {
       if (directoryListing) {
-        if (!directory && !directoryAttempted && !finalizing && calls < chatToolCallLimit) {
+        if (!directory && !directoryAttempted && !finalizing && calls < toolCallLimit) {
           const call = { tool: 'members.find' as const };
           calls++;
           directoryAttempted = true;
@@ -2339,7 +2340,7 @@ export async function inferWithTools(
             completionCheckEvidence(
               items,
               candidate,
-              finalizing ? 0 : Math.max(0, chatToolCallLimit - calls),
+              finalizing ? 0 : Math.max(0, toolCallLimit - calls),
               65_536,
               waiting,
             ),
@@ -2373,7 +2374,7 @@ export async function inferWithTools(
               completionCheckEvidence(
                 items,
                 candidate,
-                finalizing ? 0 : Math.max(0, chatToolCallLimit - calls),
+                finalizing ? 0 : Math.max(0, toolCallLimit - calls),
                 maxBytes,
                 waiting,
               ),
@@ -3147,12 +3148,12 @@ export async function inferWithTools(
       continue;
     }
     const fileCalls = valid.filter(entry => entry.call.tool.startsWith('files.')).length;
-    if (calls + valid.length > chatToolCallLimit || fileCalls > fileJob.remainingCalls) {
+    if (calls + valid.length > toolCallLimit || fileCalls > fileJob.remainingCalls) {
       answer(
         valid.map(({ native }) =>
           result(
             native,
-            `Not run. Only ${Math.max(0, Math.min(chatToolCallLimit - calls, fileCalls ? fileJob.remainingCalls : chatToolCallLimit))} tool calls remain in this turn. Request a smaller batch or summarize completed results.`,
+            `Not run. Only ${Math.max(0, Math.min(toolCallLimit - calls, fileCalls ? fileJob.remainingCalls : toolCallLimit))} tool calls remain in this turn. Request a smaller batch or summarize completed results.`,
             true,
           ),
         ),

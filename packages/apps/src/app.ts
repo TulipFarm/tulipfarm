@@ -86,7 +86,6 @@ export const appServerSizeSchema = z.strictObject({ vcpu: z.int32().positive(), 
 export type AppRuntimeState = 'none' | 'starting' | 'serving' | 'replacing' | 'failed';
 
 export const appLimits = Object.freeze({
-  fileBytes: 512 * 1024,
   files: 2_000,
   treeBytes: 20 * 1024 * 1024,
   artifactBytes: 50 * 1024 * 1024,

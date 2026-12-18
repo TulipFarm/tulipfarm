@@ -20,7 +20,7 @@ test('skill paths reject host paths, traversal, hidden dependency trees, and pla
   assert.equal(skillRuntimePathSchema.safeParse('scripts/process.py').success, true);
 });
 
-test('skill outputs enforce the aggregate decoded byte budget and unique paths', () => {
+test('skill outputs allow large decoded files while enforcing unique paths', () => {
   const base = { kind: 'completed', exitCode: 0, stdout: '', stderr: '' };
   assert.equal(
     skillResultSchema.safeParse({
@@ -41,7 +41,7 @@ test('skill outputs enforce the aggregate decoded byte budget and unique paths',
         { path: 'b', content },
       ],
     }).success,
-    false,
+    true,
   );
   assert.equal(skillResultSchema.safeParse({ ...base, files: [{ path: 'a', content: 'AQI=' }] }).success, true);
 });

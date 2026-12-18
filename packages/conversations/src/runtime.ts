@@ -729,6 +729,7 @@ export function createConversationExecutor(
             settle: settlement => settlements.set(attempt(fence), settlement),
             fence,
             timeZone: source.timeZone,
+            toolCallLimit: source.toolCallLimit,
             priorCalls: source.priorTools.length,
             priorToolCalls: source.executionSteps.map(step => step.call),
             priorFileResults: source.executionSteps

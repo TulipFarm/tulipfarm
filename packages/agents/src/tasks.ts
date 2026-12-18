@@ -71,7 +71,7 @@ type Sources = z.infer<typeof taskSourcesSchema>;
 type Scope = z.infer<typeof scopeSchema>;
 type TaskLimits = z.infer<typeof taskLimitsSchema>;
 const typedVersion = 105;
-const maximumDelegationDepth = 3;
+const maximumDelegationDepth = 10;
 const maximumChildTasks = 5;
 const googleIntegrationSchema = z.object({
   id: uuidSchema,

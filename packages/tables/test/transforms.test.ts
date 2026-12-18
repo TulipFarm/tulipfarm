@@ -263,7 +263,7 @@ test('rejects malformed inputs, ambiguous maps, unknown targets and invalid outp
 
 test('bounds recursion, total expressions, cycles, output count and intermediate growth', () => {
   let expression = literal('x');
-  for (let index = 0; index < 15; index++) expression = { op: 'trim', input: expression };
+  for (let index = 0; index < 31; index++) expression = { op: 'trim', input: expression };
   assert.deepEqual(run(expression), { ok: true, values: { [b]: value('x') } });
   assert.equal(run({ op: 'trim', input: expression }).error.code, 'invalid-input');
   const cycle = { op: 'trim' };
@@ -272,7 +272,7 @@ test('bounds recursion, total expressions, cycles, output count and intermediate
   const wide = {
     op: 'join',
     separator: '',
-    inputs: Array.from({ length: 4 }, () => ({
+    inputs: Array.from({ length: 16 }, () => ({
       op: 'join',
       separator: '',
       inputs: Array.from({ length: 64 }, () => literal('x')),
@@ -285,7 +285,7 @@ test('bounds recursion, total expressions, cycles, output count and intermediate
   );
   assert.equal(
     transformsSchema.safeParse({
-      outputs: Array.from({ length: 65 }, () => ({ fieldId: b, expression: literal('x') })),
+      outputs: Array.from({ length: 257 }, () => ({ fieldId: b, expression: literal('x') })),
     }).success,
     false,
   );
@@ -369,11 +369,17 @@ test('evaluation is replayable, does not mutate inputs and never returns partial
 });
 
 test('accepts the exact expression and mapping budgets and rejects one extra', () => {
-  const expressions = Array.from({ length: 64 }, () => ({ op: 'trim', input: { op: 'trim', input: literal('x') } }));
+  const expressions = Array.from({ length: 62 }, () => ({
+    op: 'trim',
+    input: { op: 'trim', input: { op: 'trim', input: literal('x') } },
+  }));
   const expression = { op: 'join', separator: '', inputs: expressions };
   const outputs = [
     { fieldId: b, expression },
-    ...Array.from({ length: 63 }, (_, index) => ({
+    { fieldId: '00000000-0000-4000-8000-000000000097', expression },
+    { fieldId: '00000000-0000-4000-8000-000000000098', expression },
+    { fieldId: '00000000-0000-4000-8000-000000000099', expression },
+    ...Array.from({ length: 4 }, (_, index) => ({
       fieldId: `00000000-0000-4000-8000-${String(index + 100).padStart(12, '0')}`,
       expression: literal('x'),
     })),
@@ -382,7 +388,7 @@ test('accepts the exact expression and mapping budgets and rejects one extra', (
   assert.deepEqual(evaluateTransforms(input), {
     ok: true,
     values: Object.fromEntries(
-      outputs.map((output, index) => [output.fieldId, value(index === 0 ? 'x'.repeat(64) : 'x')]),
+      outputs.map((output, index) => [output.fieldId, value(index < 4 ? 'x'.repeat(62) : 'x')]),
     ),
   });
   assert.equal(
@@ -390,16 +396,16 @@ test('accepts the exact expression and mapping budgets and rejects one extra', (
       ...input,
       transforms: {
         outputs: outputs.map((output, index) =>
-          index === 1 ? { ...output, expression: { op: 'trim', input: output.expression } } : output,
+          index === 4 ? { ...output, expression: { op: 'trim', input: output.expression } } : output,
         ),
       },
     }).error.code,
     'invalid-input',
   );
-  const cases = Array.from({ length: 256 }, (_, index) => ({ from: value(String(index)), to: value('mapped') }));
+  const cases = Array.from({ length: 1000 }, (_, index) => ({ from: value(String(index)), to: value('mapped') }));
   const mapping = { op: 'map', input: source, cases, unmatched: 'error' };
-  assert.deepEqual(run(mapping, value('255')), { ok: true, values: { [b]: value('mapped') } });
-  assert.equal(run({ ...mapping, cases: [...cases, { from: value('256'), to: null }] }).error.code, 'invalid-input');
+  assert.deepEqual(run(mapping, value('999')), { ok: true, values: { [b]: value('mapped') } });
+  assert.equal(run({ ...mapping, cases: [...cases, { from: value('1000'), to: null }] }).error.code, 'invalid-input');
 });
 
 test('option retirement blocks unchanged records but explicit mapping produces a valid replacement', () => {

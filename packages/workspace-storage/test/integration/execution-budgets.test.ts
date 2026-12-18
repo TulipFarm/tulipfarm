@@ -171,6 +171,48 @@ test('migration 0153 provisions execution budgets with runtime-role enforcement 
         activeMilliseconds: 7200000,
         credits: 20000,
       });
+
+      const revision = 'd'.repeat(64);
+      const activationId = randomUUID();
+      await db.platform.query(
+        `INSERT INTO ${table('tf_agent_definitions')} (agent_id, revision, definition)
+         VALUES ($1, $2, '{}'::jsonb)`,
+        [agentId, revision],
+      );
+      await db.platform.query(
+        `INSERT INTO ${table('tf_agent_activations')} (id, agent_id, definition_revision, scope)
+         VALUES ($1, $2, $3, '[]'::jsonb)`,
+        [activationId, agentId, revision],
+      );
+      await runtime.query(
+        `INSERT INTO ${table('tf_agent_tasks')} (
+          id, owner_user_id, owner_membership_id, agent_id, activation_id, definition_revision,
+          skills, scope, limits, flow_id, delegation_depth
+        ) VALUES ($1, $2, $3, $4, $5, $6, '[]'::jsonb, '[]'::jsonb, '{}'::jsonb, $7, 10)`,
+        [randomUUID(), workspace.userId, workspace.membershipId, agentId, activationId, revision, randomUUID()],
+      );
+      await assert.rejects(
+        runtime.query(
+          `INSERT INTO ${table('tf_agent_tasks')} (
+            id, owner_user_id, owner_membership_id, agent_id, activation_id, definition_revision,
+            skills, scope, limits, flow_id, delegation_depth
+          ) VALUES ($1, $2, $3, $4, $5, $6, '[]'::jsonb, '[]'::jsonb, '{}'::jsonb, $7, 11)`,
+          [randomUUID(), workspace.userId, workspace.membershipId, agentId, activationId, revision, randomUUID()],
+        ),
+        error => error.code === '23514',
+      );
+
+      const appId = randomUUID();
+      await db.platform.query(
+        `INSERT INTO ${table('tf_apps')} (id, kind, slug, title, created_by)
+         VALUES ($1, 'public', 'large-draft-app', 'Large Draft App', $2)`,
+        [appId, workspace.membershipId],
+      );
+      await runtime.query(
+        `INSERT INTO ${table('tf_app_draft_changes')} (app_id, lease_id, path, content)
+         VALUES ($1, $2, 'src/large.txt', $3)`,
+        [appId, randomUUID(), Buffer.alloc(600 * 1024, 0x61)],
+      );
     } finally {
       await runtime.end();
     }

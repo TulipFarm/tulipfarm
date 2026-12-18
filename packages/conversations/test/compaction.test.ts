@@ -210,5 +210,5 @@ test('a compact command must be the whole message and cannot change a retried ha
   assert.equal(send([{ kind: 'compact', compactionId: randomUUID() }]), true);
   assert.equal(send([{ kind: 'compact', prompt: 'x', compactionId: randomUUID() }]), false);
   assert.equal(send([{ kind: 'compact' }, { kind: 'text', text: 'also' }]), false);
-  assert.equal(send([{ kind: 'compact', prompt: 'x'.repeat(2001) }]), false);
+  assert.equal(send([{ kind: 'compact', prompt: 'x'.repeat(2001) }]), true);
 });

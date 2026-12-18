@@ -61,7 +61,7 @@ test('definition problems cover names, triggers, step counts, JSON syntax, and u
     'Name: Enter a workflow name.',
   ]);
   assert.deepEqual(definitionProblems(failure({ version: 1, name: 'Orders', triggers: [], steps: [] })), [
-    'Steps: Keep 1 to 32 steps.',
+    'Steps: Add at least 1 step.',
   ]);
   assert.deepEqual(
     definitionProblems(
@@ -107,17 +107,6 @@ test('definition problems cover names, triggers, step counts, JSON syntax, and u
       }),
     ),
     ['Trigger 2: Duplicate trigger ID.'],
-  );
-  assert.deepEqual(
-    definitionProblems(
-      failure({
-        version: 1,
-        name: 'Orders',
-        triggers: Array.from({ length: 21 }, (_, index) => ({ id: `hook_${index}`, kind: 'webhook' })),
-        steps: [prepare('first')],
-      }),
-    ),
-    ['Triggers: Keep up to 20 triggers.'],
   );
   assert.deepEqual(definitionProblems(new SyntaxError('Unexpected token')), [
     'The definition is not valid JSON. Check for a missing comma, quote, or bracket.',

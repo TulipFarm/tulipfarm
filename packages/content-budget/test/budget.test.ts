@@ -22,13 +22,16 @@ test('validates all extracted text even when the invalid part falls beyond the r
     assert.deepEqual(boundFileText(text, 4), { kind: 'unavailable', reason: 'empty-content' });
   for (const text of ['abc\0', 'abc\ud800', 'abc\udc00'])
     assert.deepEqual(boundFileText(text, 3), { kind: 'unavailable', reason: 'invalid-text' });
-  assert.deepEqual(boundFileText('a'.repeat(1024 * 1024 + 1), 4), { kind: 'unavailable', reason: 'input-too-large' });
-  assert.deepEqual(boundFileText('🌷'.repeat(262145), 4), { kind: 'unavailable', reason: 'input-too-large' });
-  assert.deepEqual(boundFileText('a'.repeat(1024 * 1024), 4), {
+  assert.deepEqual(boundFileText('a'.repeat(10 * 1024 * 1024 + 1), 4), {
+    kind: 'unavailable',
+    reason: 'input-too-large',
+  });
+  assert.deepEqual(boundFileText('🌷'.repeat(2621441), 4), { kind: 'unavailable', reason: 'input-too-large' });
+  assert.deepEqual(boundFileText('a'.repeat(10 * 1024 * 1024), 4), {
     kind: 'text',
     text: 'aaaa',
     truncated: true,
-    sourceBytes: 1048576,
+    sourceBytes: 10 * 1024 * 1024,
   });
 });
 
@@ -44,7 +47,7 @@ test('retains a leading byte-order mark when truncating extracted text', () => {
 });
 
 test('invalid configured budgets fail instead of silently widening a read', () => {
-  for (const maximum of [0, -1, 1.5, NaN, Infinity, 1024 * 1024 + 1])
+  for (const maximum of [0, -1, 1.5, NaN, Infinity, 10 * 1024 * 1024 + 1])
     assert.throws(() => boundFileText('text', maximum), RangeError);
   assert.deepEqual(boundFileText('text', 4), { kind: 'text', text: 'text', truncated: false, sourceBytes: 4 });
 });

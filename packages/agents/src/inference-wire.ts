@@ -8,9 +8,9 @@ import { withoutTrailingControlMarker } from '@tulipfarm/conversations/reply-tex
 import { toolNameSchema } from './tool-capabilities.ts';
 import {
   agentInstructionsPrompt,
+  getSystemPrompt,
   projectInstructionsPrompt,
   type OutputStyle,
-  toolSystemPrompt,
   type PersonalMemoryContext,
 } from './prompts.ts';
 import { nativeToolName, type NativeCall, type NativeTool } from './native-tools.ts';
@@ -246,6 +246,7 @@ export type ToolInferenceContext = {
   readPersonalMemory?: (() => Promise<PersonalMemoryContext | undefined>) | undefined;
   catalog?: () => Promise<McpModelCatalog | undefined>;
   webWithheld?: (() => Promise<boolean>) | undefined;
+  toolCallLimit?: number;
   priorCalls?: number;
   priorToolCalls?: readonly unknown[];
   priorFileResults?: readonly { call: unknown; result: unknown }[];
@@ -851,8 +852,9 @@ function nativeWire(
 export const chatSystemBlocks = (
   projectInstructions?: string,
   agentDefinition?: { name: string; instructions: string },
+  toolCallLimit?: number,
 ) => [
-  toolSystemPrompt,
+  getSystemPrompt('tools', toolCallLimit),
   ...(agentDefinition ? [agentInstructionsPrompt(agentDefinition)] : []),
   ...(projectInstructions?.trim() ? [projectInstructionsPrompt(projectInstructions)] : []),
 ];

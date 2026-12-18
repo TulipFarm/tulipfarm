@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { maxTriggers } from '@tulipfarm/workflows/contracts';
 
 const fieldFixes: Record<string, string> = {
   name: 'Enter a workflow name.',
@@ -13,7 +12,7 @@ const fieldFixes: Record<string, string> = {
   agentId: 'Choose an agent.',
   integrationId: 'Choose an integration for the credential.',
   header: 'Use a lowercase header name with letters, numbers, and hyphens.',
-  limit: 'Choose how many rows to find, from 1 to 50.',
+  limit: 'Choose how many rows to find (at least 1).',
   fields: 'Map at least one field.',
 };
 
@@ -69,10 +68,8 @@ function problem(issue: z.core.$ZodIssue, stepLabel: (index: number) => string |
         : field && fieldFixes[field]
           ? fieldFixes[field]
           : head === 'steps' && stepIndex === null
-            ? 'Keep 1 to 32 steps.'
-            : head === 'triggers' && triggerIndex === null
-              ? `Keep up to ${maxTriggers} triggers.`
-              : `Check the ${fields.map(part => fieldNames[part] ?? part.replaceAll('_', ' ')).at(-1) ?? (triggerIndex === null ? 'step settings' : 'trigger settings')}.`;
+            ? 'Add at least 1 step.'
+            : `Check the ${fields.map(part => fieldNames[part] ?? part.replaceAll('_', ' ')).at(-1) ?? (triggerIndex === null ? 'step settings' : 'trigger settings')}.`;
   return `${where}: ${fix}`;
 }
 

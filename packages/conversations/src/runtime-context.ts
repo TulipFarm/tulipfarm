@@ -27,6 +27,7 @@ import { captureProjectContext, recheckProjectContext } from './projects.ts';
 import { projectContextSchema, RequiredProjectContextTooLarge, type ProjectContext } from './project-context.ts';
 import { readPersonalMemoryContext } from './personal-memory.ts';
 import { readOutputStyle } from './output-style.ts';
+import { readExecutionBudgetSettings } from '@tulipfarm/workspace-storage/execution-budgets';
 import { requestedSkill, skillSources, type ChatSkills, type InvokedSkill } from './skill-invocations.ts';
 import { observeChatDetail } from '@tulipfarm/observability';
 import { compactCommand, compactionSnapshot, stoppedRequest, type ConversationCompactor } from './compaction.ts';
@@ -576,9 +577,11 @@ export async function loadTurnContext(
           chat.project_id || chat.slack || chat.context || compaction?.command
             ? undefined
             : await readOutputStyle(tx, chat.requester);
+        const executionBudgets = await readExecutionBudgetSettings(tx);
         return {
           personalMemory,
           outputStyle,
+          toolCallLimit: executionBudgets.taskToolCalls,
           model: turnModel,
           imageModels,
           turnFileParts,

@@ -102,7 +102,7 @@ test('normalization does not bypass unsafe URLs, unknown marks, invalid text or 
   ]) {
     assert.equal(parseChatDraft(draftWithMark(href)).success, false, href);
   }
-  for (const text of ['\0', '\uD800', 'x'.repeat(140_000)]) {
+  for (const text of ['\0', '\uD800', 'x'.repeat(1_050_000)]) {
     assert.equal(
       parseChatDraft({
         version: 1,

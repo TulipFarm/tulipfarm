@@ -63,17 +63,14 @@ test('a GitHub trigger watches listed repositories or every repository of an acc
   assert.equal(trigger([]), false);
 });
 
-test('a workflow has up to 20 triggers, each with a unique well-formed ID, and no single trigger key', () => {
+test('a workflow accepts many triggers, each with a unique well-formed ID, and no single trigger key', () => {
   const steps = [{ id: 'note', kind: 'transform', fields: { note: { kind: 'literal', value: 'hi' } } }];
   const parse = triggers => definitionSchema.safeParse({ version: 1, name: 'Many', triggers, steps });
   const hourly = id => ({ id, kind: 'interval', minutes: 60 });
   const issues = result => result.error.issues.map(issue => [issue.path, issue.message]);
   assert.equal(parse([]).success, true);
   assert.equal(parse([hourly('hourly'), { id: 'inbound', label: 'Inbound', kind: 'webhook' }]).success, true);
-  assert.equal(parse(Array.from({ length: 20 }, (_, index) => hourly(`t${index}`))).success, true);
-  assert.deepEqual(issues(parse(Array.from({ length: 21 }, (_, index) => hourly(`t${index}`)))), [
-    [['triggers'], 'too-many-triggers'],
-  ]);
+  assert.equal(parse(Array.from({ length: 25 }, (_, index) => hourly(`t${index}`))).success, true);
   assert.deepEqual(issues(parse([hourly('same'), { id: 'same', kind: 'webhook' }])), [
     [['triggers', 1, 'id'], 'Duplicate trigger ID'],
   ]);
@@ -460,7 +457,8 @@ test('table steps validate their table, fields, limit and references to earlier 
   };
   assert.equal(parse([find, update]), true);
   assert.equal(parse([update, find]), false, 'an update cannot read a row from a later step');
-  assert.equal(parse([{ ...find, limit: 51 }]), false);
+  assert.equal(parse([{ ...find, limit: 51 }]), true);
+  assert.equal(parse([{ ...find, limit: 0 }]), false);
   assert.equal(parse([{ ...find, filters: [{ fieldId, op: 'is-null' }] }]), true);
   assert.equal(
     parse([{ ...find, filters: [{ fieldId, op: 'is-null', value: { kind: 'literal', value: 1 } }] }]),

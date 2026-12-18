@@ -60,7 +60,7 @@ export const skillPartSchema = z.strictObject({
 export const compactPartSchema = z
   .strictObject({
     kind: z.literal('compact'),
-    prompt: unicodeText.trim().min(1).max(2000).optional(),
+    prompt: unicodeText.trim().min(1).optional(),
     compactionId: uuidSchema.optional(),
   })
   .refine(part => !(part.prompt && part.compactionId), 'A handoff retry cannot change the handoff prompt');
@@ -139,7 +139,6 @@ export const sendMessageSchema = z.strictObject({
             model: z.string().trim().min(1).max(120).optional(),
           }),
         )
-        .max(5)
         .optional(),
       budgetMinutes: z.number().int().min(15).max(1440).optional(),
     })
@@ -148,20 +147,20 @@ export const sendMessageSchema = z.strictObject({
   parts: z
     .array(inputPartSchema)
     .min(1)
-    .max(32)
+    .max(64)
     .refine(
       parts =>
-        parts.reduce((size, part) => size + (part.kind === 'text' ? Buffer.byteLength(part.text) : 0), 0) <= 131072,
-      'Message exceeds 128 KiB',
+        parts.reduce((size, part) => size + (part.kind === 'text' ? Buffer.byteLength(part.text) : 0), 0) <= 1048576,
+      'Message exceeds 1 MiB',
     )
-    .refine(parts => parts.filter(part => part.kind === 'attachment').length <= 5, 'At most five attachments')
+    .refine(parts => parts.filter(part => part.kind === 'attachment').length <= 20, 'At most 20 attachments')
     .refine(parts => {
       const ids = parts.flatMap(part => (part.kind === 'attachment' ? [part.attachmentId] : []));
       return new Set(ids).size === ids.length;
     }, 'Duplicate attachment')
     .refine(
-      parts => parts.filter(part => part.kind === 'file' || part.kind === 'google-file').length <= 5,
-      'At most five file references',
+      parts => parts.filter(part => part.kind === 'file' || part.kind === 'google-file').length <= 20,
+      'At most 20 file references',
     )
     .refine(parts => {
       const ids = parts.flatMap(part =>

@@ -224,6 +224,9 @@ test('generated task messages preserve the complete protected source union with 
     sources,
   };
   assert.deepEqual(taskMessageSchema.parse(message), message);
-  assert.throws(() => startTaskSchema.parse({ requestId: id, agentId: id, text: 'Explicit input', sources }));
-  assert.throws(() => taskSourcesSchema.parse(Array.from({ length: 1001 }, () => sources[0])));
+  assert.equal(
+    startTaskSchema.safeParse({ requestId: id, agentId: id, text: 'Explicit input', sources }).success,
+    true,
+  );
+  assert.equal(taskSourcesSchema.safeParse(Array.from({ length: 1001 }, () => sources[0])).success, true);
 });

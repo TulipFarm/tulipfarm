@@ -229,7 +229,8 @@ export function createTurnToolExecutor(deps: {
           name === 'api.request' ||
           name === 'files.create'));
     const currentSources = conversationResultSchema.shape.sources.parse(dependencies);
-    if (++calls > chatToolCallLimit || !conversationToolNameAllowed(name))
+    const toolCallLimit = source.toolCallLimit ?? chatToolCallLimit;
+    if (++calls > toolCallLimit || !conversationToolNameAllowed(name))
       throw Object.assign(new Error('conversation-tool-unavailable'), { code: 'tool-unavailable' });
     const callId = randomUUID();
     const toolStarted = performance.now();

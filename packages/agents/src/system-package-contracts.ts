@@ -138,19 +138,17 @@ export const packageWorkflowStepSchema = z.discriminatedUnion('kind', [
     id: workflowName,
     kind: z.literal('find-rows'),
     table: packageTableReferenceSchema,
-    filters: z
-      .array(
-        z.union([
-          z.strictObject({
-            field: packageKeySchema,
-            op: z.enum(['eq', 'ne', 'lt', 'lte', 'gt', 'gte']),
-            value: packageWorkflowValueSchema,
-          }),
-          z.strictObject({ field: packageKeySchema, op: z.enum(['is-null', 'not-null']) }),
-        ]),
-      )
-      .max(16),
-    limit: z.number().int().min(1).max(50),
+    filters: z.array(
+      z.union([
+        z.strictObject({
+          field: packageKeySchema,
+          op: z.enum(['eq', 'ne', 'lt', 'lte', 'gt', 'gte']),
+          value: packageWorkflowValueSchema,
+        }),
+        z.strictObject({ field: packageKeySchema, op: z.enum(['is-null', 'not-null']) }),
+      ]),
+    ),
+    limit: z.number().int().min(1),
   }),
   z.strictObject({
     id: workflowName,
@@ -347,7 +345,7 @@ export const packageResourceSchema = z.discriminatedUnion('kind', [
     kind: z.literal('workflow'),
     name: title,
     trigger: packageWorkflowTriggerSchema,
-    steps: z.array(packageWorkflowStepSchema).min(1).max(32),
+    steps: z.array(packageWorkflowStepSchema).min(1),
     sponsor: inputReference('member').nullable(),
     historyAudience: z.array(inputReference('member')).min(1).max(100).optional(),
     sharing: z

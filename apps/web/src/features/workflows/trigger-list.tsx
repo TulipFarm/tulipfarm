@@ -4,7 +4,6 @@ import { AddIcon, ArrowDownIcon, ArrowUpIcon, DeleteIcon } from '@tulipfarm/icon
 import { googleApi, type GoogleAccountSummary } from '@/lib/google-workspace';
 import {
   githubTriggerEvents,
-  maxTriggers,
   triggerSchema,
   workflowSchema,
   type GitHubEventFilter,
@@ -175,7 +174,6 @@ export function TriggerList({
   const triggers = items.map(triggerOf);
   const dirty = sameJson(triggers) !== sameJson(saved);
   const problems = new Map(items.flatMap(item => (problem(item, saved) ? [[item.id, problem(item, saved)!]] : [])));
-  const full = items.length >= maxTriggers;
   const locked = blocked || busy !== null;
   const knownKinds = new Map([...saved, ...(workflow.activeTriggers ?? [])].map(trigger => [trigger.id, trigger.kind]));
 
@@ -302,11 +300,7 @@ export function TriggerList({
                   variant="outline"
                   size="sm"
                   state={
-                    full
-                      ? { kind: 'blocked', reason: `A workflow can have up to ${maxTriggers} triggers.` }
-                      : locked
-                        ? { kind: 'blocked', reason: 'Wait for the current request to finish.' }
-                        : { kind: 'ready' }
+                    locked ? { kind: 'blocked', reason: 'Wait for the current request to finish.' } : { kind: 'ready' }
                   }
                 />
               }
@@ -491,9 +485,6 @@ export function TriggerList({
           })}
         </ol>
       )}
-      {editable && full && (
-        <p className="text-sm text-muted-foreground">A workflow can have up to {maxTriggers} triggers.</p>
-      )}
       {failure && failure.triggerId === null && (
         <Alert variant="destructive" role="alert">
           <AlertDescription>{failure.message}</AlertDescription>
@@ -546,8 +537,6 @@ function saveFailure(
     return { triggerId: null, message: 'The triggers may not have saved. Refresh workflows before trying again.' };
   const first = (match: (item: Item) => boolean) => items.find(match)?.id ?? null;
   switch (error.code) {
-    case 'too-many-triggers':
-      return { triggerId: null, message: `A workflow can have up to ${maxTriggers} triggers. Remove some first.` };
     case 'trigger-kind-changed':
       return {
         triggerId: first(item => kinds.has(item.id) && kinds.get(item.id) !== item.kind),

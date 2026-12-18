@@ -104,8 +104,8 @@ export const chatDocumentSchema: z.ZodType<ChatDocument> = z
     accounts: accountsSchema.optional(),
   })
   .superRefine((document, context) => {
-    if (new TextEncoder().encode(JSON.stringify(document)).length > 131_072) {
-      context.addIssue({ code: 'custom', message: 'Rich content exceeds 128 KiB' });
+    if (new TextEncoder().encode(JSON.stringify(document)).length > 1_048_576) {
+      context.addIssue({ code: 'custom', message: 'Rich content exceeds 1 MiB' });
       return;
     }
     let count = 0;

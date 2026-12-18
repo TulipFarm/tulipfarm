@@ -5,12 +5,13 @@ export type BoundedText =
   | { kind: 'unavailable'; reason: 'empty-content' | 'invalid-text' | 'input-too-large' | 'budget-too-small' };
 
 export function boundFileText(text: string, maximumBytes: number): BoundedText {
-  if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 1 || maximumBytes > 1024 * 1024)
+  const ceiling = 10 * 1024 * 1024;
+  if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 1 || maximumBytes > ceiling)
     throw new RangeError('Invalid file text budget');
-  if (text.length > 1024 * 1024) return { kind: 'unavailable', reason: 'input-too-large' };
+  if (text.length > ceiling) return { kind: 'unavailable', reason: 'input-too-large' };
   if (!text.isWellFormed() || text.includes('\0')) return { kind: 'unavailable', reason: 'invalid-text' };
   const encoded = new TextEncoder().encode(text);
-  if (encoded.byteLength > 1024 * 1024) return { kind: 'unavailable', reason: 'input-too-large' };
+  if (encoded.byteLength > ceiling) return { kind: 'unavailable', reason: 'input-too-large' };
   if (!text.trim()) return { kind: 'unavailable', reason: 'empty-content' };
   if (encoded.byteLength <= maximumBytes)
     return { kind: 'text', text, truncated: false, sourceBytes: encoded.byteLength };

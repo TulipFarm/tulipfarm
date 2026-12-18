@@ -38,7 +38,7 @@ export const taskSourceSchema = z.discriminatedUnion('kind', [
   ownerFileSource.extend({ read: fileReadReceiptSchema.optional() }),
   taskGoogleFileSourceSchema,
 ]);
-export const taskSourcesSchema = z.array(taskSourceSchema).max(1000);
+export const taskSourcesSchema = z.array(taskSourceSchema);
 type ReceiptBearing = { shape: { read: unknown } };
 type Without<T extends readonly unknown[], X> = T extends readonly [infer Head, ...infer Rest]
   ? Head extends X
@@ -62,7 +62,7 @@ const ownerTaskSourceSchema = z.discriminatedUnion('kind', [
 export type OwnerTaskSource = z.infer<typeof ownerTaskSourceSchema>;
 const messageInput = {
   text: z.string().trim().min(1),
-  sources: z.array(ownerTaskSourceSchema).max(20).default([]),
+  sources: z.array(ownerTaskSourceSchema).default([]),
 };
 export const startTaskSchema = z.strictObject({
   requestId: uuidSchema,
@@ -123,7 +123,7 @@ export const taskSummarySchema = taskReceiptSchema.extend({
   activationId: uuidSchema,
   definitionRevision: definitionRevisionSchema,
   parentTaskId: uuidSchema.nullable(),
-  delegationDepth: z.number().int().min(0).max(3),
+  delegationDepth: z.number().int().min(0).max(10),
   skills: procedureSelectionsSchema,
   scope: scopeSchema,
   limits: taskLimitsSchema,
