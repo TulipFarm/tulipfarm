@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
 import { Checkbox } from '@tulipfarm/sprout/checkbox';
 import { Input } from '@tulipfarm/sprout/input';
@@ -7,7 +6,7 @@ import { Label } from '@tulipfarm/sprout/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import { SearchField } from '@tulipfarm/sprout/search-field';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
-import { useFeatureRead, useFeatureScope } from '@/lib/query';
+import { useFeatureRead } from '@/lib/query';
 import {
   SlackKnowledgeError,
   slackConcealKeys,
@@ -21,11 +20,16 @@ import {
   type SlackKnowledgeApi,
   type SlackSource,
 } from './slack-knowledge-api';
-import { CommandFeedback, ReadResult, useCommand } from './slack-knowledge-shared';
+import {
+  KNOWLEDGE_DAY_MS,
+  KnowledgeChoicePagination,
+  KnowledgeSelectionFooter,
+  KnowledgeShareSection,
+  isoDate,
+  useKnowledgeAudience,
+} from './knowledge-selection-shared';
+import { ReadResult, useCommand } from './slack-knowledge-shared';
 import { SlackChannelName, slackChannelMatches } from '@/components/slack-channel-name';
-
-const day = 86_400_000;
-const isoDate = (time: number) => new Date(time).toISOString().slice(0, 10);
 
 export function SlackSelectionForm({
   api,
@@ -40,15 +44,11 @@ export function SlackSelectionForm({
 }) {
   const [kind, setKind] = useState<SlackKind>('channels');
   const [selected, setSelected] = useState<SlackConversationChoice[]>([]);
-  const [after, setAfter] = useState(() => isoDate(Date.now() - 90 * day));
-  const [shared, setShared] = useState(false);
-  const [memberIds, setMemberIds] = useState<string[]>([]);
-  const [search, setSearch] = useState('');
+  const [after, setAfter] = useState(() => isoDate(Date.now() - 90 * KNOWLEDGE_DAY_MS));
   const [query, setQuery] = useState('');
   const [attempted, setAttempted] = useState(false);
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const cursor = cursors.at(-1) ?? null;
-  const scope = useFeatureScope();
   const discovery = useFeatureRead({
     key: [...slackSourceKeys, 'discover', accountId ?? null, kind, cursor],
     staleTime: 0,
@@ -68,10 +68,10 @@ export function SlackSelectionForm({
         },
       ),
   });
-  const members = useFeatureRead({
-    key: [...slackSourceKeys, 'members'],
-    load: api.members,
-    enabled: shared && kind === 'channels',
+  const audience = useKnowledgeAudience({
+    sourceKeys: slackSourceKeys,
+    loadMembers: api.members,
+    allowSharing: kind === 'channels',
   });
   const command = useCommand<ConfigureSlack, SlackSource>(
     (input, signal) => api.configure(input, signal),
@@ -84,22 +84,8 @@ export function SlackSelectionForm({
     after,
   });
   const start = Date.parse(after);
-  const dateInvalid = !Number.isFinite(start) || start > Date.now() || Date.now() - start > 366 * day;
-  const candidates =
-    members.state.kind === 'ready'
-      ? members.state.data.members.filter(member => scope.kind !== 'workspace' || member.id !== scope.membershipId)
-      : [];
-  const visible = candidates.filter(member =>
-    `${member.name} ${member.email}`.toLowerCase().includes(search.toLowerCase()),
-  );
-  const audienceReady =
-    !shared ||
-    (members.state.kind === 'ready' &&
-      !members.state.error &&
-      memberIds.length > 0 &&
-      memberIds.every(id => candidates.some(member => member.id === id)));
+  const dateInvalid = !Number.isFinite(start) || start > Date.now() || Date.now() - start > 366 * KNOWLEDGE_DAY_MS;
   const discoveryReady = discovery.state.kind === 'ready' && !discovery.state.error && !discovery.state.data.blocked;
-  const busy = command.state.kind === 'sending';
   const toggle = (item: SlackConversationChoice, checked: boolean) =>
     setSelected(current =>
       checked
@@ -124,12 +110,12 @@ export function SlackSelectionForm({
         onSubmit={event => {
           event.preventDefault();
           setAttempted(true);
-          if (command.locked || !selection.success || dateInvalid || !audienceReady || !discoveryReady) return;
+          if (command.locked || !selection.success || dateInvalid || !audience.ready || !discoveryReady) return;
           void command.send({
             commandId: crypto.randomUUID(),
             ...(accountId ? { accountId } : {}),
             selection: selection.data,
-            memberIds: kind === 'personal' || !shared ? [] : memberIds,
+            memberIds: kind === 'personal' || !audience.shared ? [] : audience.memberIds,
           });
         }}
       >
@@ -146,10 +132,7 @@ export function SlackSelectionForm({
                   setQuery('');
                   setCursors([null]);
                   setAttempted(false);
-                  if (result.data === 'personal') {
-                    setShared(false);
-                    setMemberIds([]);
-                  }
+                  if (result.data === 'personal') audience.reset();
                 }
               }}
             >
@@ -235,26 +218,15 @@ export function SlackSelectionForm({
                       )}
                     </fieldset>
                   )}
-                  {(cursors.length > 1 || data.nextCursor) && (
-                    <nav aria-label="Slack conversation pages" className="flex flex-wrap gap-2">
-                      <Button
-                        variant="outline"
-                        disabled={cursors.length === 1}
-                        onClick={() => setCursors(cursors.slice(0, -1))}
-                      >
-                        Previous conversations
-                      </Button>
-                      <Button
-                        variant="outline"
-                        disabled={!data.nextCursor}
-                        onClick={() => {
-                          if (data.nextCursor) setCursors([...cursors, data.nextCursor]);
-                        }}
-                      >
-                        Next conversations
-                      </Button>
-                    </nav>
-                  )}
+                  <KnowledgeChoicePagination
+                    cursors={cursors}
+                    nextCursor={data.nextCursor}
+                    ariaLabel="Slack conversation pages"
+                    previousLabel="Previous conversations"
+                    nextLabel="Next conversations"
+                    onPrevious={() => setCursors(cursors.slice(0, -1))}
+                    onNext={next => setCursors([...cursors, next])}
+                  />
                   <p role="status" className="text-sm text-muted-foreground">
                     {selected.length} {selected.length === 1 ? 'conversation' : 'conversations'} selected.
                   </p>
@@ -291,84 +263,23 @@ export function SlackSelectionForm({
               Direct and group messages stay private to you. They cannot be shared with other members.
             </p>
           ) : (
-            <div className="space-y-3">
-              <div className="flex items-center gap-3">
-                <Checkbox id="slack-share" checked={shared} onCheckedChange={checked => setShared(checked)} />
-                <Label htmlFor="slack-share">Share with selected workspace members</Label>
-              </div>
-              <p className="text-sm text-muted-foreground">
-                You are always included. Each selected reader sees a conversation only after their own linked Slack
-                account confirms they are still a member. Workspace admins get no automatic access.
-              </p>
-              {shared && (
-                <ReadResult state={members.state} retry={members.refresh} label="workspace members">
-                  {() => (
-                    <div className="space-y-3">
-                      <SearchField label="Find source readers" value={search} onChange={setSearch} />
-                      {!candidates.length ? (
-                        <p>No other current workspace members are available.</p>
-                      ) : !visible.length ? (
-                        <StatePanel
-                          kind="empty"
-                          heading="h3"
-                          title="No members match"
-                          description="Try another name or email."
-                        >
-                          <Button variant="outline" onClick={() => setSearch('')}>
-                            Clear member search
-                          </Button>
-                        </StatePanel>
-                      ) : (
-                        <ul className="max-h-64 space-y-3 overflow-y-auto p-3">
-                          {visible.map(member => (
-                            <li key={member.id} className="flex items-center gap-3">
-                              <Checkbox
-                                id={`slack-member-${member.id}`}
-                                checked={memberIds.includes(member.id)}
-                                disabled={!memberIds.includes(member.id) && memberIds.length >= 100}
-                                onCheckedChange={checked =>
-                                  setMemberIds(ids =>
-                                    checked ? [...ids, member.id] : ids.filter(id => id !== member.id),
-                                  )
-                                }
-                              />
-                              <Label htmlFor={`slack-member-${member.id}`}>
-                                {member.name || member.email} ({member.email})
-                              </Label>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                      <p className="text-sm text-muted-foreground">{memberIds.length} readers selected, plus you.</p>
-                    </div>
-                  )}
-                </ReadResult>
-              )}
-              {attempted && !audienceReady && (
-                <Alert variant="destructive">
-                  <AlertDescription>
-                    Load the current workspace members and select at least one reader, or turn off sharing to keep this
-                    source private.
-                  </AlertDescription>
-                </Alert>
-              )}
-            </div>
+            <KnowledgeShareSection
+              checkboxId="slack-share"
+              description="You are always included. Each selected reader sees a conversation only after their own linked Slack account confirms they are still a member. Workspace admins get no automatic access."
+              audience={audience}
+              attempted={attempted}
+            />
           )}
         </fieldset>
-        <CommandFeedback state={command.state} retry={command.retry} />
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={command.locked || !discoveryReady} aria-busy={busy}>
-            {busy ? 'Saving Slack source…' : 'Save Slack source'}
-          </Button>
-          <Button variant="ghost" disabled={command.locked} onClick={onClose}>
-            Cancel selection
-          </Button>
-        </div>
-        {command.locked && (
-          <p role="status" className="text-sm text-muted-foreground">
-            Keep this selection open until the save is confirmed. A timed-out request may still complete.
-          </p>
-        )}
+        <KnowledgeSelectionFooter
+          commandState={command.state}
+          retry={command.retry}
+          locked={command.locked}
+          submitDisabled={!discoveryReady}
+          saveLabel="Save Slack source"
+          savingLabel="Saving Slack source…"
+          onClose={onClose}
+        />
       </form>
     </section>
   );

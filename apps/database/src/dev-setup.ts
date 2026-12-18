@@ -27,6 +27,8 @@ const objectStorage = {
 
 const keep = { KEEP_ENDPOINT: 'http://127.0.0.1:7357', KEEP_TOKEN: 'local-keep-token' };
 
+const valkey = { VALKEY_URL: 'redis://127.0.0.1:6379' };
+
 const browserHost = {
   BROWSER_HOST_ENDPOINT: 'http://127.0.0.1:3010',
   BROWSER_HOST_TOKEN: 'local-browser-host-token-not-a-secret',
@@ -98,14 +100,16 @@ async function main() {
       'BROWSER_HOST_TOKEN',
       'KEEP_ENDPOINT',
       'KEEP_TOKEN',
+      'VALKEY_URL',
     ]
       .filter(name => process.env[name] !== undefined)
       .map(name => [name, process.env[name]!]),
   );
-  await write('apps/api/.env.local', { ...env.api, ...keep, ...browserHost, ...connections });
+  await write('apps/api/.env.local', { ...env.api, ...keep, ...valkey, ...browserHost, ...connections });
   await write('apps/worker/.env.local', {
     ...env.worker,
     ...keep,
+    ...valkey,
     ...browserHost,
     ...connections,
   });

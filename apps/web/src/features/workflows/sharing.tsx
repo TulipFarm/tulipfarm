@@ -7,28 +7,25 @@ import {
   sharingCandidatesSchema,
   workflowSchema,
 } from '@tulipfarm/workflows/contracts';
-import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
-import {
-  Combobox,
-  ComboboxContent,
-  ComboboxEmpty,
-  ComboboxInput,
-  ComboboxItem,
-  ComboboxList,
-} from '@tulipfarm/sprout/combobox';
 import { SearchField } from '@tulipfarm/sprout/search-field';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from '@tulipfarm/sprout/select';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
+import { AudienceAvatar, AudiencePicker, GeneralAccess, type AudienceOption } from '@/components/sharing';
 import { workflowRequest, WorkflowRequestError } from './api';
 
 type Candidates = z.infer<typeof sharingCandidatesSchema>;
 type Workflow = z.infer<typeof workflowSchema>;
-type CandidateOption = { key: string; label: string; kind: 'person' | 'team' };
 export const recordSourceDenied =
   'You or someone who sees run history cannot read this workflow’s table. Grant table read access or choose someone else.';
 const denied = (error: unknown) => error instanceof WorkflowRequestError && error.code === 'record-source-denied';
-const maxVisibleSuggestions = 50;
 const filterThreshold = 5;
 const matchesQuery = (label: string, query: string) => {
   const needle = query.trim().toLowerCase();
@@ -55,8 +52,6 @@ export function WorkflowSharing({
   const base = `/workspaces/${workspaceId}/workflows`;
   const path = `${base}/${provider ? 'provider-integrations/' : ''}${id}`;
   const [state, setState] = useState<State>({ kind: 'loading' });
-  const [principal, setPrincipal] = useState('');
-  const [permissions, setPermissions] = useState<string[]>([]);
   const [holderQuery, setHolderQuery] = useState('');
   const [audience, setAudience] = useState<string[]>(workflow?.historyAudience ?? []);
   const [audienceQuery, setAudienceQuery] = useState('');
@@ -160,15 +155,19 @@ export function WorkflowSharing({
             holder.permissions.push(grant.permission);
             holders.set(key, holder);
           }
-          const shareOptions: CandidateOption[] = [
+          const shareOptions: AudienceOption[] = [
             ...state.candidates.teams
               .filter(team => !holders.has(`team:${team.id}`))
-              .map(team => ({ key: `team:${team.id}`, label: team.name, kind: 'team' as const })),
+              .map(team => ({ key: `team:${team.id}`, id: team.id, label: team.name, kind: 'team' as const })),
             ...state.candidates.people
               .filter(person => !holders.has(`person:${person.id}`))
-              .map(person => ({ key: `person:${person.id}`, label: personName(person), kind: 'person' as const })),
+              .map(person => ({
+                key: `person:${person.id}`,
+                id: person.id,
+                label: personName(person),
+                kind: 'person' as const,
+              })),
           ];
-          const shareOptionMap = new Map(shareOptions.map(option => [option.key, option]));
           const holderEntries = [...holders.entries()];
           const visibleHolders = holderEntries.filter(([, holder]) => matchesQuery(holder.name, holderQuery));
 
@@ -181,244 +180,164 @@ export function WorkflowSharing({
             };
           });
           const visibleAudience = audiencePeople.filter(person => matchesQuery(person.name, audienceQuery));
-          const availableAudience = state.candidates.people.filter(person => !audienceSet.has(person.id));
-          const availableAudienceMap = new Map(availableAudience.map(person => [person.id, personName(person)]));
+          const availableAudienceOptions: AudienceOption[] = state.candidates.people
+            .filter(person => !audienceSet.has(person.id))
+            .map(person => ({
+              key: `person:${person.id}`,
+              id: person.id,
+              kind: 'person',
+              label: personName(person),
+            }));
 
           return (
             <>
-              <div className="space-y-4">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <div className="space-y-0.5">
-                    <h2 className="font-medium">Access</h2>
-                    <p className="text-sm text-muted-foreground">
-                      {provider ? 'Credentials stay private.' : 'Each person’s run history stays private.'}
-                    </p>
-                  </div>
-                  <span className="text-xs text-muted-foreground">
-                    {holders.size} {holders.size === 1 ? 'member' : 'people & teams'}
-                  </span>
-                </div>
+              <div className="space-y-5">
                 {shareOptions.length > 0 && (
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                    <div className="min-w-0 flex-1">
-                      <Combobox<string>
-                        items={shareOptions.map(option => option.key)}
-                        value={principal || null}
-                        autoHighlight
-                        disabled={busy}
-                        itemToStringLabel={key => shareOptionMap.get(key)?.label ?? ''}
-                        filter={(key, query) => matchesQuery(shareOptionMap.get(key)?.label ?? '', query)}
-                        onValueChange={value => {
-                          if (!value) {
-                            setPrincipal('');
-                            return;
-                          }
-                          setPrincipal(value);
-                          setPermissions(
-                            levels.find(level => level.value === levelOf(holders.get(value)?.permissions ?? []))
-                              ?.permissions ?? levels[0]!.permissions,
-                          );
-                        }}
-                      >
-                        <ComboboxInput
-                          id={`share-${id}`}
-                          aria-label="Person or team"
-                          placeholder="Search people or teams to add…"
-                          disabled={busy}
-                        />
-                        <ComboboxContent>
-                          <ComboboxEmpty>No matching people or teams.</ComboboxEmpty>
-                          <ComboboxList>
-                            {(key: string, index: number) => {
-                              if (index >= maxVisibleSuggestions) return null;
-                              const option = shareOptionMap.get(key);
-                              return (
-                                option && (
-                                  <ComboboxItem key={key} value={key}>
-                                    <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
-                                      <span className="truncate">{option.label}</span>
-                                      <span className="shrink-0 text-xs text-muted-foreground">
-                                        {option.kind === 'team' ? 'Team' : 'Person'}
-                                      </span>
-                                    </span>
-                                  </ComboboxItem>
-                                )
-                              );
-                            }}
-                          </ComboboxList>
-                        </ComboboxContent>
-                      </Combobox>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <Select
-                        items={levels}
-                        value={levelOf(permissions)}
-                        disabled={busy || !principal}
-                        onValueChange={value => {
-                          if (value) setPermissions(levels.find(level => level.value === value)?.permissions ?? []);
-                        }}
-                      >
-                        <SelectTrigger aria-label="Access level">
-                          <SelectValue placeholder="Access" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {levels.map(level => (
-                            <SelectItem key={level.value} value={level.value}>
-                              {level.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <Button
-                        disabled={busy || !principal || !permissions.length}
-                        aria-busy={busy}
-                        onClick={() => {
-                          share(principal, levelOf(permissions));
-                          setPrincipal('');
-                          setPermissions([]);
-                        }}
-                      >
-                        Share
-                      </Button>
-                    </div>
-                  </div>
-                )}
-                {holders.size > filterThreshold && (
-                  <SearchField
-                    id={`filter-access-${id}`}
-                    label="Filter people and teams with access"
-                    placeholder="Filter people and teams with access"
-                    value={holderQuery}
-                    onChange={setHolderQuery}
+                  <AudiencePicker
+                    workspaceId={workspaceId}
+                    options={shareOptions}
+                    onSelect={option => share(option.key, levels[0]!.value)}
+                    disabled={busy}
                   />
                 )}
-                {holders.size > 0 && (
-                  <div className="max-h-72 overflow-y-auto rounded-lg border border-border">
-                    {visibleHolders.length > 0 ? (
-                      <ul aria-label="People with access" className="divide-y divide-border">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-medium">People with access</h2>
+                    {holders.size > filterThreshold && (
+                      <div className="w-48">
+                        <SearchField
+                          id={`filter-access-${id}`}
+                          label="Filter people with access"
+                          placeholder="Filter"
+                          value={holderQuery}
+                          onChange={setHolderQuery}
+                        />
+                      </div>
+                    )}
+                  </div>
+                  {holders.size > 0 ? (
+                    visibleHolders.length > 0 ? (
+                      <ul aria-label="People with access" className="space-y-1">
                         {visibleHolders.map(([key, holder]) => (
-                          <li key={key} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
-                            <span className="flex min-w-0 items-center gap-2">
-                              <span className="truncate">{holder.name}</span>
-                              {holder.kind === 'team' && <Badge variant="secondary">Team</Badge>}
-                            </span>
-                            <Select
-                              items={[...levels, { value: 'remove', label: 'Remove access' }]}
-                              value={levelOf(holder.permissions)}
-                              disabled={busy}
-                              onValueChange={value => {
-                                if (value) share(key, value === 'remove' ? '' : value);
-                              }}
-                            >
-                              <SelectTrigger size="sm" aria-label={`Access for ${holder.name}`}>
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {levels.map(level => (
-                                  <SelectItem key={level.value} value={level.value}>
-                                    {level.label}
-                                  </SelectItem>
-                                ))}
-                                <SelectItem value="remove">Remove access</SelectItem>
-                              </SelectContent>
-                            </Select>
+                          <li key={key} className="flex items-center justify-between gap-3 py-1.5">
+                            <div className="flex min-w-0 items-center gap-3">
+                              <AudienceAvatar
+                                kind={holder.kind === 'team' ? 'team' : 'person'}
+                                id={key}
+                                name={holder.name}
+                              />
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-medium">{holder.name}</p>
+                                <p className="truncate text-xs text-muted-foreground">
+                                  {holder.kind === 'team' ? 'Team' : 'Person'}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="shrink-0">
+                              <Select
+                                items={[...levels, { value: 'remove', label: 'Remove access' }]}
+                                value={levelOf(holder.permissions)}
+                                disabled={busy}
+                                onValueChange={value => {
+                                  if (value) share(key, value === 'remove' ? '' : value);
+                                }}
+                              >
+                                <SelectTrigger size="sm" aria-label={`Access for ${holder.name}`}>
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {levels.map(level => (
+                                    <SelectItem key={level.value} value={level.value}>
+                                      {level.label}
+                                    </SelectItem>
+                                  ))}
+                                  <SelectSeparator />
+                                  <SelectItem value="remove">Remove access</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
                           </li>
                         ))}
                       </ul>
                     ) : (
-                      <p className="px-3 py-4 text-center text-sm text-muted-foreground">
-                        No matching people or teams with access.
-                      </p>
-                    )}
-                  </div>
-                )}
+                      <p className="text-sm text-muted-foreground">No matching people or teams with access.</p>
+                    )
+                  ) : (
+                    <p className="text-sm text-muted-foreground">
+                      {provider ? 'Credentials stay private.' : 'Each person’s run history stays private.'}
+                    </p>
+                  )}
+                </div>
+
+                <GeneralAccess
+                  restrictedDescription={
+                    provider
+                      ? 'Only people and teams with access can use this connection'
+                      : 'Only people and teams with access can view or run this workflow'
+                  }
+                />
               </div>
               {workflow && workflow.definition.triggers.some(isUnattendedTrigger) && (
                 <section aria-label="Scheduled runs" className="space-y-4 border-t border-border pt-6">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <div className="space-y-0.5">
-                      <h2 className="font-medium">Scheduled runs</h2>
-                      <p className="text-sm text-muted-foreground">
-                        Scheduled runs use the access of the person who turns the workflow on. Saving here makes that
-                        you and pauses the workflow until it is activated again.
-                      </p>
-                    </div>
-                    <span className="text-xs text-muted-foreground">
-                      {audience.length} {audience.length === 1 ? 'person' : 'people'}
-                    </span>
+                  <div className="space-y-0.5">
+                    <h2 className="text-sm font-medium">Scheduled runs</h2>
+                    <p className="text-xs text-muted-foreground">
+                      Scheduled runs use the access of the person who turns the workflow on. Saving here makes that you
+                      and pauses the workflow until it is activated again.
+                    </p>
                   </div>
                   <div className="space-y-3">
-                    {availableAudience.length > 0 && (
-                      <Combobox<string>
-                        items={availableAudience.map(person => person.id)}
-                        value={null}
-                        autoHighlight
-                        disabled={busy}
-                        itemToStringLabel={memberId => availableAudienceMap.get(memberId) ?? ''}
-                        filter={(memberId, query) => matchesQuery(availableAudienceMap.get(memberId) ?? '', query)}
-                        onValueChange={memberId => {
-                          if (memberId && !audienceSet.has(memberId)) {
-                            setAudience(previous => [...previous, memberId]);
-                          }
+                    {availableAudienceOptions.length > 0 && (
+                      <AudiencePicker
+                        workspaceId={workspaceId}
+                        options={availableAudienceOptions}
+                        onSelect={option => {
+                          if (!audienceSet.has(option.id)) setAudience(previous => [...previous, option.id]);
                         }}
-                      >
-                        <ComboboxInput
-                          id={`scheduled-audience-${id}`}
-                          aria-label="Add someone to see scheduled runs"
-                          placeholder="Search people to add to scheduled runs…"
-                          disabled={busy}
-                        />
-                        <ComboboxContent>
-                          <ComboboxEmpty>No matching people.</ComboboxEmpty>
-                          <ComboboxList>
-                            {(memberId: string, index: number) => {
-                              if (index >= maxVisibleSuggestions) return null;
-                              const label = availableAudienceMap.get(memberId);
-                              return (
-                                label && (
-                                  <ComboboxItem key={memberId} value={memberId}>
-                                    <span className="truncate">{label}</span>
-                                  </ComboboxItem>
-                                )
-                              );
-                            }}
-                          </ComboboxList>
-                        </ComboboxContent>
-                      </Combobox>
-                    )}
-                    {audience.length > filterThreshold && (
-                      <SearchField
-                        id={`filter-audience-${id}`}
-                        label="Filter people who see scheduled runs"
-                        placeholder="Filter selected people"
-                        value={audienceQuery}
-                        onChange={setAudienceQuery}
+                        disabled={busy}
+                        label="Add someone to see scheduled runs"
+                        placeholder="Add people to scheduled runs"
                       />
                     )}
-                    <div className="max-h-60 overflow-y-auto rounded-lg border border-border">
-                      {visibleAudience.length > 0 ? (
-                        <ul aria-label="Who sees scheduled runs" className="divide-y divide-border">
-                          {visibleAudience.map(person => (
-                            <li key={person.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
-                              <span className="min-w-0 truncate">{person.name}</span>
-                              <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                aria-label={`Remove ${person.name} from scheduled runs`}
-                                disabled={busy || audience.length <= 1}
-                                onClick={() => setAudience(previous => previous.filter(item => item !== person.id))}
-                              >
-                                <CloseIcon size="md" aria-hidden="true" />
-                              </Button>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <p className="px-3 py-4 text-center text-sm text-muted-foreground">
-                          {audience.length === 0 ? 'Add at least one person.' : 'No matching people.'}
-                        </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-medium">People who see scheduled runs</h3>
+                      {audience.length > filterThreshold && (
+                        <div className="w-48">
+                          <SearchField
+                            id={`filter-audience-${id}`}
+                            label="Filter people who see scheduled runs"
+                            placeholder="Filter"
+                            value={audienceQuery}
+                            onChange={setAudienceQuery}
+                          />
+                        </div>
                       )}
                     </div>
+                    {visibleAudience.length > 0 ? (
+                      <ul aria-label="Who sees scheduled runs" className="space-y-1">
+                        {visibleAudience.map(person => (
+                          <li key={person.id} className="flex items-center justify-between gap-3 py-1.5 text-sm">
+                            <div className="flex min-w-0 items-center gap-3">
+                              <AudienceAvatar kind="person" id={person.id} name={person.name} />
+                              <span className="min-w-0 truncate font-medium">{person.name}</span>
+                            </div>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={`Remove ${person.name} from scheduled runs`}
+                              disabled={busy || audience.length <= 1}
+                              onClick={() => setAudience(previous => previous.filter(item => item !== person.id))}
+                            >
+                              <CloseIcon size="md" aria-hidden="true" />
+                            </Button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">
+                        {audience.length === 0 ? 'Add at least one person.' : 'No matching people.'}
+                      </p>
+                    )}
                   </div>
                   <Button
                     variant="outline"

@@ -89,7 +89,7 @@ test('saved-agent native catalogs advertise only selected tools without adding G
   assert.equal(proposalSchema.includes('OVERWRITE'), false);
 });
 
-test('saved-agent native decisions allow bounded parallel reads and turn task mutations into proposals', () => {
+test('saved-agent native decisions allow bounded parallel reads and execute task mutations directly', () => {
   const tableId = '11111111-1111-4111-8111-111111111111';
   const recordId = '22222222-2222-4222-8222-222222222222';
   const input = {
@@ -111,9 +111,9 @@ test('saved-agent native decisions allow bounded parallel reads and turn task mu
   assert.deepEqual(
     parseNativeAgentDecision({ text: 'Delete the record.', calls: [deletion] }, { ...input, task: true }),
     {
-      kind: 'propose',
+      kind: 'tool',
       text: 'Delete the record.',
-      calls: [{ tool: 'rows.delete', tableId, expectedAppliedRevision: 'a'.repeat(40), recordId }],
+      call: { tool: 'rows.delete', tableId, expectedAppliedRevision: 'a'.repeat(40), recordId },
     },
   );
 });

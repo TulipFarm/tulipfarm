@@ -7,6 +7,7 @@ import {
 } from '@tulipfarm/workspace-mcp-transport';
 import {
   MAX_DESTINATIONS,
+  MAX_VALUE_BYTES,
   secretKindSchema,
   type SecretKind,
   placementSchema,
@@ -15,12 +16,40 @@ import {
   destinationInputSchema,
   type DestinationInput,
   requestFieldSchema,
+  secretValueSchema,
+  type SecretValue,
+  originSchema,
+  grantSchema,
+  variableNameSchema,
+  type SecretOrigin,
+  type SecretGrant,
 } from './tool-contracts.ts';
 export {
   MAX_DESTINATIONS,
+  MAX_VALUE_BYTES,
+  TEMPORARY_LIFETIME_MS,
+  MAX_VARIABLE_NAME_LENGTH,
+  secretKinds,
   secretKindSchema,
   type SecretKind,
+  headerNamePattern,
+  isReservedHeaderName,
   headerNameSchema,
+  cookieNamePattern,
+  queryNamePattern,
+  bodyFieldPattern,
+  variableNameSchema,
+  suggestVariableName,
+  numberedVariableName,
+  secretValueSchema,
+  type SecretValue,
+  valueParts,
+  originSchema,
+  type SecretOrigin,
+  sameOrigin,
+  granteeSchema,
+  grantSchema,
+  type SecretGrant,
   placementSchema,
   type Placement,
   type PlacementKind,
@@ -59,28 +88,11 @@ export class SecretError extends Error {
   }
 }
 
-export const MAX_VALUE_BYTES = 16 * 1024;
-export const TEMPORARY_LIFETIME_MS = 24 * 60 * 60 * 1000;
-
-const text = z
-  .string()
-  .min(1)
-  .refine(value => !/[\r\n\0]/.test(value), 'Value cannot contain line breaks');
-export const secretValueSchema = z.union([
-  z.strictObject({ value: text }),
-  z.strictObject({ username: text, password: text }),
-]);
-export type SecretValue = z.infer<typeof secretValueSchema>;
-
 export function parseValue(kind: SecretKind, input: unknown): SecretValue {
   const value = secretValueSchema.parse(input);
   if ((kind === 'username-password') !== 'username' in value) throw new SecretError('invalid-input');
   if (Buffer.byteLength(JSON.stringify(value)) > MAX_VALUE_BYTES) throw new SecretError('invalid-input');
   return value;
-}
-
-export function valueParts(value: SecretValue): string[] {
-  return 'value' in value ? [value.value] : [value.username, value.password];
 }
 
 export type Destination = { kind: 'host'; value: string } | { kind: 'endpoint'; value: string };
@@ -138,63 +150,13 @@ export function destinationAllows(
   );
 }
 
-export const originSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('chat'), conversationId: z.uuid() }),
-  z.strictObject({ kind: z.literal('task'), taskId: z.uuid(), runId: z.uuid() }),
-]);
-export type SecretOrigin = z.infer<typeof originSchema>;
-export const sameOrigin = (a: SecretOrigin, b: SecretOrigin) =>
-  a.kind === 'chat'
-    ? b.kind === 'chat' && a.conversationId === b.conversationId
-    : b.kind === 'task' && a.taskId === b.taskId && a.runId === b.runId;
-
 export const lifetimeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('saved') }),
   z.strictObject({ kind: z.literal('conversation'), origin: originSchema }),
 ]);
 export type Lifetime = z.infer<typeof lifetimeSchema>;
 
-export const granteeSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('member'), membershipId: z.uuid() }),
-  z.strictObject({ kind: z.literal('team'), teamId: z.uuid() }),
-  z.strictObject({ kind: z.literal('workspace') }),
-]);
-export const grantSchema = z.strictObject({ grantee: granteeSchema, role: z.enum(['use', 'manage']) });
-export type SecretGrant = z.infer<typeof grantSchema>;
-
 export const secretNameSchema = z.string().trim().min(1).max(80);
-
-export const MAX_VARIABLE_NAME_LENGTH = 64;
-export const variableNameSchema = z
-  .string()
-  .trim()
-  .toUpperCase()
-  .regex(/^[A-Z][A-Z0-9_]{0,63}$/, 'Use letters, digits and underscores, starting with a letter');
-
-const variableNameSuffixes: Record<SecretKind, string> = {
-  'api-key': '_KEY',
-  token: '_TOKEN',
-  password: '_PASSWORD',
-  'username-password': '_LOGIN',
-  header: '_HEADER',
-};
-
-export function suggestVariableName(name: string, kind: SecretKind): string {
-  let slug = name
-    .normalize('NFKD')
-    .replace(/\p{M}+/gu, '')
-    .replace(/[^A-Za-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .toUpperCase();
-  if (!slug || /^[0-9]/.test(slug)) slug = `SECRET_${slug}`.replace(/_+$/, '');
-  const suffix = /(?:^|_)(?:KEY|TOKEN|PASSWORD|LOGIN|SECRET|HEADER)$/.test(slug) ? '' : variableNameSuffixes[kind];
-  return slug.slice(0, MAX_VARIABLE_NAME_LENGTH - suffix.length).replace(/_+$/, '') + suffix;
-}
-
-export function numberedVariableName(base: string, number: number): string {
-  const suffix = number > 1 ? `_${number}` : '';
-  return base.slice(0, MAX_VARIABLE_NAME_LENGTH - suffix.length).replace(/_+$/, '') + suffix;
-}
 
 export const createSecretInputSchema = z.strictObject({
   requestId: z.uuid(),

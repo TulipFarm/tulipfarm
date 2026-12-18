@@ -53,7 +53,7 @@ import { TriggerIcon } from './workflow-summary';
 import { activationFailureMessage, workflowLiveMessage } from './activation-feedback';
 
 type Workflow = z.infer<typeof workflowSchema>;
-type GitHubDraft = {
+export type GitHubDraft = {
   repositories: string[] | { organizationId: string; includeFuture: true };
   events: GitHubEventFilter[];
 };
@@ -67,7 +67,7 @@ type Item = {
 };
 type Failure = { message: string; triggerId: string | null };
 
-const addOrder: TriggerKind[] = [
+const triggerAddOrder: TriggerKind[] = [
   'cron',
   'interval',
   'once',
@@ -105,7 +105,7 @@ const itemOf = (trigger: Trigger): Item => {
 };
 const triggerOf = (item: Item): Trigger | null =>
   item.body ? { ...item.body, id: item.id, ...(item.label.trim() ? { label: item.label.trim() } : {}) } : null;
-const githubBody = (draft: GitHubDraft): TriggerBody | null =>
+export const githubBody = (draft: GitHubDraft): TriggerBody | null =>
   (Array.isArray(draft.repositories) ? draft.repositories.length : true) && draft.events.length
     ? { kind: 'github', repositories: draft.repositories, events: draft.events }
     : null;
@@ -314,9 +314,9 @@ export function TriggerList({
               <AddIcon data-icon="inline-start" aria-hidden="true" />
               Add trigger
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="end" size="menu">
               <DropdownMenuGroup>
-                {addOrder.map(kind => (
+                {triggerAddOrder.map(kind => (
                   <DropdownMenuItem
                     key={kind}
                     aria-label={triggerKindNames[kind]}
@@ -603,7 +603,7 @@ function OnceOutcome({
   return <Badge variant="secondary">{read.state.data.runs.length ? 'Fired' : 'Missed'}</Badge>;
 }
 
-function ProviderSettings({
+export function ProviderSettings({
   workspaceId,
   trigger,
   disabled,
@@ -694,7 +694,7 @@ function ProviderSettings({
   );
 }
 
-function GmailSettings({
+export function GmailSettings({
   workspaceId,
   trigger,
   disabled,
@@ -944,7 +944,7 @@ function GmailSettings({
 
 type RepositoryRead = ReturnType<typeof useWorkflowGitHubRepositories>['state'];
 
-function GitHubSettings({
+export function GitHubSettings({
   read,
   draft,
   disabled,

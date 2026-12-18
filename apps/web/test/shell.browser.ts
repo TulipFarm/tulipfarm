@@ -125,20 +125,25 @@ try {
       if (mobile) await toggle.click();
     };
     for (const [path, title, active] of [
-      ['/acme/agents/new', 'Agents / New agent', 'Agents'],
-      [`/acme/agents/${chatId}`, 'Agents / Agent details', 'Agents'],
-      ['/acme/tables/new', 'Tables / New table', 'Tables'],
-      [`/acme/tables/${chatId}/edit`, 'Tables / Edit table', 'Tables'],
+      ['/acme/files', 'Files / Browse', null],
+      ['/acme/agents/new', 'Agents / New agent', 'New agent'],
+      [`/acme/agents/${chatId}`, 'Agents / Agent details', null],
+      ['/acme/tables/new', 'Tables / New table', null],
+      [`/acme/tables/${chatId}/edit`, 'Tables / Edit table', null],
       ['/acme/settings/models', 'Settings / Models', null],
     ]) {
       await page.goto(`${origin}${path}`);
       await toggle.waitFor();
       assert.equal(await shellHeader.getByText(title).count(), 0, 'The page H1 carries the title, not the top bar');
+      assert.equal(
+        await shellHeader.getByRole('button', { name: /^Inbox/ }).count(),
+        path.startsWith('/acme/settings') ? 0 : 1,
+      );
       await openNavigation();
       assert.equal(await nav.locator('[aria-current="page"]').count(), active ? 1 : 0);
       if (active)
         assert.equal(await nav.getByRole('link', { name: active, exact: true }).getAttribute('aria-current'), 'page');
-      assert.equal(await nav.getByRole('link', { name: 'Inbox', exact: true }).count(), active ? 1 : 0);
+      assert.equal(await nav.getByRole('link', { name: 'Inbox', exact: true }).count(), 0);
       if (mobile) {
         for (const link of await nav.getByRole('link').all()) assert.ok((await link.boundingBox()).height >= 44);
         await page.getByRole('button', { name: 'Close', exact: true }).click();
@@ -278,11 +283,12 @@ try {
     if (mobile) {
       await openNavigation();
       await page.getByRole('dialog', { name: 'Acme', exact: true }).waitFor();
-      await nav.getByRole('link', { name: 'Agents', exact: true }).waitFor();
+      await nav.getByRole('button', { name: 'More pages', exact: true }).waitFor();
       if (process.env.SHELL_SCREENSHOT_DIR)
         await page.screenshot({ path: `${process.env.SHELL_SCREENSHOT_DIR}/shell-mobile-drawer.png` });
-      await nav.getByRole('link', { name: 'Agents', exact: true }).click();
-      await page.waitForURL('**/acme/agents');
+      await nav.getByRole('button', { name: 'More pages', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Files', exact: true }).click();
+      await page.waitForURL('**/acme/files');
       await nav.waitFor({ state: 'hidden' });
     } else {
       await page.reload();

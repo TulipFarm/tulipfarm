@@ -39,12 +39,22 @@ test(
       let calls = 0;
       let generatedId = 'generated-initial';
       let generatedLabel = 'Plan a short checklist';
+      let customResponse:
+        | ((
+            context: Parameters<
+              NonNullable<Parameters<typeof createRecommendationActivities>[0]['model']>['generate']
+            >[0],
+          ) => string)
+        | null = null;
+      const logs: Array<{ event: string; detail?: string }> = [];
       const seenOptions: (RecommendationGenerateOptions | undefined)[] = [];
       const activities = createRecommendationActivities({
         runtime: f.runtime,
         eligible: async () => true,
         budget,
-        log: () => {},
+        log: (event, _workspaceId, _membershipId, detail) => {
+          logs.push({ event, detail });
+        },
         model: {
           modelId: 'fixture/model',
           generate: async (context, slots, meter, generateOptions) => {
@@ -53,6 +63,7 @@ test(
             calls++;
             assert.ok(slots > 0 && slots <= 5);
             await settle('3');
+            if (customResponse) return customResponse(context);
             return JSON.stringify([
               {
                 id: generatedId,
@@ -155,6 +166,58 @@ test(
         )
       ).rows[0];
       assert.equal(snapshot.cadence.hours, 1);
+
+      await tx(transaction =>
+        recordRecommendationChange(transaction, {
+          id: randomUUID(),
+          kind: 'repair',
+          sourceId: `${coachRefreshSourcePrefix}${membershipId}`,
+          membershipIds: [membershipId],
+        }),
+      );
+      await due();
+      customResponse = context => {
+        const memorySources = context.entries.filter(entry => entry.kind === 'memory').map(entry => entry.key);
+        return `\`\`\`json\n${JSON.stringify([
+          {
+            id: 'generated-invalid-slack',
+            kind: 'prompt',
+            label: 'Read Slack threads',
+            brands: [],
+            action: { kind: 'prompt', prompt: 'Check Slack updates.' },
+            sources: memorySources,
+          },
+          {
+            id: 'generated-fenced-valid',
+            kind: 'prompt',
+            label: 'Summarize weekly priorities',
+            brands: [],
+            action: { kind: 'prompt', prompt: 'Help me summarize weekly priorities.' },
+            sources: memorySources,
+          },
+        ])}\n\`\`\``;
+      };
+      assert.equal(await run(), 'published');
+      assert.ok((await saved()).items.some(item => item.id === 'generated-fenced-valid'));
+      assert.equal(
+        (await saved()).items.some(item => item.id === 'generated-invalid-slack'),
+        false,
+      );
+
+      await tx(transaction =>
+        recordRecommendationChange(transaction, {
+          id: randomUUID(),
+          kind: 'repair',
+          sourceId: `${coachRefreshSourcePrefix}${membershipId}`,
+          membershipIds: [membershipId],
+        }),
+      );
+      await due();
+      customResponse = () => 'private-secret-sentinel-not-json';
+      assert.equal(await run(), 'failed');
+      const failureLog = logs.findLast(entry => entry.event === 'generation-failed');
+      assert.equal(failureLog?.detail, 'invalid-json');
+      assert.equal(JSON.stringify(logs).includes('private-secret-sentinel'), false);
     } finally {
       await pool?.end();
       await f.close();

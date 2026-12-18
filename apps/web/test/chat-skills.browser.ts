@@ -122,6 +122,7 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
       ]);
       const shell = new Map(workspaceShellReads(workspace.id));
       shell.delete(`${base}/workspace-mcp/capabilities`);
+      shell.delete(`${base}/projects`);
       await page.route('**/v1/**', async route => {
         const request = route.request();
         const url = new URL(request.url());
@@ -225,6 +226,7 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
         }
         if (method === 'GET' && path === `${base}/agents`)
           return route.fulfill({ json: { agents: [], nextCursor: null } });
+        if (method === 'GET' && path === `${base}/workflows`) return route.fulfill({ json: [] });
         if (method === 'GET' && path === `${base}/governance/directory`)
           return route.fulfill({ json: { members: [], teams: [] } });
         unexpected.push(`${method} ${path}${url.search}`);

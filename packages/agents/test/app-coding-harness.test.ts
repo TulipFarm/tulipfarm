@@ -1,0 +1,342 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { ExecutionBackend, ExecutionOutput } from '@tulipfarm/execution-contract';
+import {
+  APP_HARNESS_RESULT_MARKER,
+  buildAppAgentsMd,
+  parseHarnessEventLine,
+  resolveAppHarness,
+  runAppHarnessTurn,
+  spawnboxTemplateForHarness,
+  starterTemplateFiles,
+  type AppActivityEvent,
+  type AppHarnessUsage,
+} from '../src/app-coding-harness.ts';
+
+test('resolveAppHarness picks connected harness or falls back to built-in pi', () => {
+  assert.equal(resolveAppHarness({ 'claude-code': false, codex: false, copilot: false }), 'pi');
+  assert.equal(resolveAppHarness({ 'claude-code': true, codex: true, copilot: true }), 'claude-code');
+  assert.equal(resolveAppHarness({ 'claude-code': true, codex: true, copilot: false }, 'codex'), 'codex');
+  assert.equal(resolveAppHarness({ 'claude-code': false, codex: false, copilot: true }, 'claude-code'), 'copilot');
+  assert.equal(resolveAppHarness({ 'claude-code': true, codex: false, copilot: false }, 'pi'), 'pi');
+  assert.equal(spawnboxTemplateForHarness('pi'), 'pi');
+  assert.equal(spawnboxTemplateForHarness('claude-code'), 'coding');
+});
+
+test('starterTemplateFiles generates Vite+React+TS+Tailwind4+Sprout starter and visibility-aware AGENTS.md', () => {
+  const privateFiles = starterTemplateFiles({ appName: 'Ops Hub', visibility: 'private' });
+  assert.ok(privateFiles['package.json']?.includes('@tulipfarm/sprout'));
+  assert.ok(privateFiles['AGENTS.md']?.includes('/_tulipfarm/v1/me'));
+  assert.ok(privateFiles['AGENTS.md']?.includes('npm run typecheck && npm run build'));
+  assert.ok(privateFiles['AGENTS.md']?.includes('.agents/skills/app-authoring/SKILL.md'));
+  assert.ok(privateFiles['.agents/skills/app-authoring/SKILL.md']?.includes('name: app-authoring'));
+  assert.ok(!privateFiles['src/App.tsx']?.includes('https://tulipfarm.ai'));
+
+  const publicFiles = starterTemplateFiles({ appName: 'Landing', visibility: 'public' });
+  const publicAgents = buildAppAgentsMd({ appName: 'Landing', visibility: 'public' });
+  assert.ok(publicAgents.includes('Public App API'));
+  assert.ok(publicAgents.includes('https://tulipfarm.ai'));
+  assert.ok(!publicAgents.includes('/_tulipfarm/v1/me'));
+  assert.ok(publicFiles['src/App.tsx']?.includes('https://tulipfarm.ai'));
+  assert.ok(publicFiles['index.html']?.includes('og:title'));
+  assert.ok(publicFiles['index.html']?.includes('data:image/svg+xml'));
+  assert.ok(publicFiles['.agents/skills/app-authoring/SKILL.md']?.includes('https://tulipfarm.ai'));
+  assert.ok(publicFiles['.agents/skills/app-authoring/references/design-and-ux.md']?.includes('375px'));
+  assert.ok(publicFiles['.agents/skills/app-authoring/references/platform-and-recipes.md']?.includes('app.json'));
+
+  const specialFiles = starterTemplateFiles({ appName: 'Q1 {Revenue}\n"A&B" <Test>', visibility: 'public' });
+  assert.ok(specialFiles['index.html']?.includes('<title>Q1 {Revenue} &quot;A&amp;B&quot; &lt;Test&gt;</title>'));
+  assert.ok(specialFiles['src/App.tsx']?.includes('{"Q1 {Revenue} \\"A&B\\" <Test>"}'));
+});
+
+test('parseHarnessEventLine extracts Pi streaming tool, text, and Usage events', () => {
+  const usageEvent = parseHarnessEventLine(
+    'pi',
+    JSON.stringify({
+      type: 'message_end',
+      message: {
+        model: 'claude-sonnet-4-6',
+        usage: { input: 1200, output: 350, cacheRead: 400, cacheWrite: 50, cost: { total: 0.012 } },
+      },
+    }),
+  );
+  assert.deepEqual(usageEvent, {
+    kind: 'usage',
+    usage: {
+      inputTokens: 1200,
+      outputTokens: 350,
+      cacheReadTokens: 400,
+      cacheWriteTokens: 50,
+      costUsd: 0.012,
+      model: 'claude-sonnet-4-6',
+    },
+  });
+
+  assert.deepEqual(parseHarnessEventLine('pi', JSON.stringify({ type: 'tool_execution_start', toolName: 'edit' })), {
+    kind: 'tool_start',
+    tool: 'edit',
+  });
+  assert.deepEqual(
+    parseHarnessEventLine('pi', JSON.stringify({ type: 'tool_execution_end', toolName: 'edit', isError: false })),
+    { kind: 'tool_end', tool: 'edit', ok: true },
+  );
+});
+
+test('runAppHarnessTurn streams incremental activity and meters Pi usage incrementally', async () => {
+  const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
+  const batches: ExecutionOutput[][] = [
+    [
+      {
+        kind: 'chunk',
+        sequence: 1,
+        stream: 'stdout',
+        data: b64(`${JSON.stringify({ type: 'tool_execution_start', toolName: 'write' })}\n`),
+      },
+    ],
+    [
+      {
+        kind: 'chunk',
+        sequence: 2,
+        stream: 'stdout',
+        data: b64(
+          `${JSON.stringify({
+            type: 'message_end',
+            message: { model: 'pi-model', usage: { input: 500, output: 100, cost: { total: 0.004 } } },
+          })}\n${JSON.stringify({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'Built Ops Hub' } })}\n${APP_HARNESS_RESULT_MARKER}${JSON.stringify({ exitCode: 0, buildPassed: true, commitSha: 'abc1234', changedFiles: ['src/App.tsx'] })}\n`,
+        ),
+      },
+      { kind: 'end', sequence: 3 },
+    ],
+  ];
+  let readIndex = 0;
+  let destroyed = false;
+  let preparedTemplate: string | undefined;
+  const fakeBackend = {
+    descriptor: {
+      capabilities: {
+        isolation: 'microvm',
+        network: 'public-only',
+        hardDeadlines: true,
+        reconnect: true,
+        previews: false,
+      },
+      profiles: [{ id: 'default', resources: { kind: 'shared' } }],
+      templates: ['coding', 'pi'],
+    },
+    async prepare(input: { profile: { template?: string } }) {
+      preparedTemplate = input.profile.template;
+      return { state: 'ready' };
+    },
+    async inspect() {
+      return { state: 'ready' };
+    },
+    async startJob() {
+      return { state: 'running' };
+    },
+    async inspectJob() {
+      return readIndex >= batches.length ? { state: 'completed', exitCode: 0 } : { state: 'running' };
+    },
+    async *readOutput() {
+      for (const item of batches[readIndex++] ?? []) yield item;
+    },
+    async stopJob() {
+      return { state: 'cancelled' };
+    },
+    async destroy() {
+      destroyed = true;
+      return { state: 'absent' };
+    },
+  } as unknown as ExecutionBackend;
+
+  const events: AppActivityEvent[] = [];
+  const usages: AppHarnessUsage[] = [];
+  const result = await runAppHarnessTurn(fakeBackend, {
+    workspaceId: '11111111-1111-4111-8111-111111111111',
+    appId: '22222222-2222-4222-8222-222222222222',
+    appName: 'Ops Hub',
+    visibility: 'private',
+    harness: 'pi',
+    prompt: 'Build an orders dashboard',
+    onActivity: event => events.push(event),
+    usageSink: usage => {
+      usages.push(usage);
+    },
+  });
+
+  assert.equal(preparedTemplate, 'pi');
+  assert.equal(destroyed, true);
+  assert.equal(result.status, 'completed');
+  assert.equal(result.buildPassed, true);
+  assert.equal(result.commitSha, 'abc1234');
+  assert.deepEqual(result.changedFiles, ['src/App.tsx']);
+  assert.equal(result.summary, 'Built Ops Hub');
+  assert.equal(result.usage.inputTokens, 500);
+  assert.equal(result.usage.outputTokens, 100);
+  assert.equal(usages.length, 1);
+  assert.equal(
+    events.some(e => e.kind === 'tool_start' && e.tool === 'write'),
+    true,
+  );
+});
+
+test('runAppHarnessTurn syncs initialBundle and out.bundle via ExecutionBackend files and falls back template', async () => {
+  const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
+  const inBundle = new Uint8Array([1, 2, 3, 4]);
+  const outBundle = new Uint8Array([5, 6, 7, 8, 9]);
+  const written: Array<{ path: string; bytes: Uint8Array }> = [];
+  let preparedTemplate: string | undefined;
+  let readFinished = false;
+  const fakeBackend = {
+    descriptor: {
+      capabilities: {
+        isolation: 'microvm',
+        network: 'public-only',
+        hardDeadlines: true,
+        reconnect: true,
+        previews: false,
+      },
+      profiles: [{ id: 'default', resources: { kind: 'shared' } }],
+      templates: ['coding'],
+    },
+    async prepare(input: { profile: { template?: string } }) {
+      preparedTemplate = input.profile.template;
+      return { state: 'ready' };
+    },
+    async inspect() {
+      return { state: 'ready' };
+    },
+    async writeFile(input: { file: { path: string }; bytes: AsyncIterable<Uint8Array> }) {
+      const chunks: Uint8Array[] = [];
+      for await (const chunk of input.bytes) chunks.push(chunk);
+      written.push({ path: input.file.path, bytes: new Uint8Array(Buffer.concat(chunks)) });
+    },
+    async startJob() {
+      return { state: 'running' };
+    },
+    async inspectJob() {
+      return readFinished ? { state: 'completed', exitCode: 0 } : { state: 'running' };
+    },
+    async *readOutput() {
+      readFinished = true;
+      yield {
+        kind: 'chunk',
+        sequence: 1,
+        stream: 'stdout',
+        data: b64(
+          `${APP_HARNESS_RESULT_MARKER}${JSON.stringify({ exitCode: 0, buildPassed: true, commitSha: 'def5678', changedFiles: ['src/App.tsx'] })}\n`,
+        ),
+      };
+      yield { kind: 'end', sequence: 2 };
+    },
+    async *listFiles() {
+      yield { path: '.tulipfarm/out.bundle', size: outBundle.byteLength, sha256: 'abc', executable: false };
+    },
+    async *readFile(input: { file: { path: string } }) {
+      assert.equal(input.file.path, '.tulipfarm/out.bundle');
+      yield outBundle;
+    },
+    async stopJob() {
+      return { state: 'cancelled' };
+    },
+    async destroy() {
+      return { state: 'absent' };
+    },
+  } as unknown as ExecutionBackend;
+
+  const result = await runAppHarnessTurn(fakeBackend, {
+    workspaceId: '11111111-1111-4111-8111-111111111111',
+    appId: '22222222-2222-4222-8222-222222222222',
+    appName: 'Status Page',
+    visibility: 'public',
+    harness: 'pi',
+    prompt: 'Show live health checks',
+    initialBundle: inBundle,
+  });
+
+  assert.equal(preparedTemplate, undefined);
+  assert.equal(written.length, 1);
+  assert.equal(written[0]?.path, '.tulipfarm/in.bundle');
+  assert.deepEqual(written[0]?.bytes, inBundle);
+  assert.deepEqual(new Uint8Array(result.bundle ?? []), outBundle);
+  assert.equal(result.buildPassed, true);
+});
+
+test('runAppHarnessTurn configures Copilot secret prefix, wildcard host, and JSON output', async () => {
+  const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
+  let preparedSecrets: Array<{
+    name: string;
+    value: string;
+    env?: string;
+    hosts: readonly string[];
+    header?: string;
+    format?: string;
+  }> = [];
+  let startedScript = '';
+  let readFinished = false;
+  const fakeBackend = {
+    descriptor: {
+      capabilities: {
+        isolation: 'microvm',
+        network: 'public-only',
+        hardDeadlines: true,
+        reconnect: true,
+        previews: false,
+      },
+      profiles: [{ id: 'default', resources: { kind: 'shared' } }],
+      templates: ['coding'],
+    },
+    async prepare(input: { secrets?: typeof preparedSecrets }) {
+      preparedSecrets = input.secrets ?? [];
+      return { state: 'ready' };
+    },
+    async inspect() {
+      return { state: 'ready' };
+    },
+    async startJob(input: { command: { args: string[] } }) {
+      startedScript = input.command.args[1] ?? '';
+      return { state: 'running' };
+    },
+    async inspectJob() {
+      return readFinished ? { state: 'completed', exitCode: 0 } : { state: 'running' };
+    },
+    async *readOutput() {
+      readFinished = true;
+      yield {
+        kind: 'chunk',
+        sequence: 1,
+        stream: 'stdout',
+        data: b64(
+          `${JSON.stringify({ type: 'assistant.message', data: { content: 'Built Calculator' } })}\n${APP_HARNESS_RESULT_MARKER}${JSON.stringify({ exitCode: 0, buildPassed: true, commitSha: '1234567', changedFiles: ['src/App.tsx'] })}\n`,
+        ),
+      };
+      yield { kind: 'end', sequence: 2 };
+    },
+    async stopJob() {
+      return { state: 'cancelled' };
+    },
+    async destroy() {
+      return { state: 'absent' };
+    },
+  } as unknown as ExecutionBackend;
+
+  const result = await runAppHarnessTurn(fakeBackend, {
+    workspaceId: '11111111-1111-4111-8111-111111111111',
+    appId: '22222222-2222-4222-8222-222222222222',
+    appName: 'Calculator',
+    visibility: 'private',
+    harness: 'copilot',
+    harnessToken: 'gho_secret_token_body',
+    prompt: 'Build a calculator',
+  });
+
+  assert.equal(preparedSecrets.length, 1);
+  assert.equal(preparedSecrets[0]?.env, 'COPILOT_GITHUB_TOKEN');
+  assert.equal(preparedSecrets[0]?.value, 'secret_token_body');
+  assert.equal(preparedSecrets[0]?.header, 'Authorization');
+  assert.equal(preparedSecrets[0]?.format, 'Bearer {value}');
+  assert.ok(preparedSecrets[0]?.hosts.includes('*.githubcopilot.com'));
+  assert.ok(startedScript.includes('export COPILOT_GITHUB_TOKEN=\'gho_\'"$COPILOT_GITHUB_TOKEN"'));
+  assert.ok(startedScript.includes('--output-format json --silent'));
+  assert.equal(result.status, 'completed');
+  assert.equal(result.summary, 'Built Calculator');
+});

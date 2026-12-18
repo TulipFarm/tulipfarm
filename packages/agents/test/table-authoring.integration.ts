@@ -469,13 +469,18 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         { kind: 'table-schema', tableId: listed, revision: 'r2' },
       ],
     );
-    const missing = (
-      await tools.invokeWithSources(
-        { ...context, callId: randomUUID() },
-        { tool: 'rows.get', tableId: listed, expectedAppliedRevision: 'r2', recordId: randomUUID() },
-      )
-    ).result;
+    const lookup = await tools.invokeWithSources(
+      { ...context, callId: randomUUID() },
+      { tool: 'rows.get', tableId: listed, expectedAppliedRevision: 'r2', recordId: randomUUID() },
+    );
+    const missing = lookup.result;
     assert.equal(missing.error, 'table-not-found');
+    assert.equal(missing.category, 'NotFound');
+    assert.match(missing.instruction, /visible to you/);
+    assert.deepEqual(
+      lookup.sources,
+      missing.tables.map(table => ({ kind: 'table-schema', tableId: table.id, revision: table.revision })),
+    );
     assert.match(missing.instruction, /not a permission problem/);
     assert.ok(Array.isArray(missing.tables));
     await assert.rejects(

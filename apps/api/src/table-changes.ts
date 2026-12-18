@@ -7,6 +7,7 @@ import {
   definitionGrantPredicate,
   lockAndResolveHuman,
   SkillUnavailable,
+  toolFailure,
 } from '@tulipfarm/access';
 import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
 import {
@@ -129,20 +130,26 @@ export function registerTableChanges(
   const params = z.object({ workspaceId: z.uuid(), chatId: z.uuid(), proposalId: z.uuid() });
   const validation = routeValidation({
     missing: 'Missing table proposal validator',
-    invalid: () => new Error('invalid-request'),
+    invalid: error => error,
+  });
+  const failureDetails = z.object({
+    error: z.string(),
+    category: z.enum(['NotFound', 'Denied', 'Validation', 'Conflict', 'Retryable']).optional(),
+    repairable: z.boolean().optional(),
+    retryable: z.boolean().optional(),
+    message: z.string().optional(),
+    instruction: z.string().optional(),
+    issues: z.array(z.object({ path: z.array(z.union([z.string(), z.number()])), code: z.string() })).optional(),
   });
   const errors = Object.fromEntries(
     [400, 401, 403, 404, 409, 503].map(status => [
       status,
       validation.json(
         status === 409
-          ? z.union([
-              blockedTableProposalSchema,
-              z.object({ error: z.string(), fieldIds: z.array(z.string()).optional() }),
-            ])
+          ? z.union([blockedTableProposalSchema, failureDetails.extend({ fieldIds: z.array(z.string()).optional() })])
           : status === 400
-            ? z.union([queryErrorSchema, z.object({ error: z.string(), fieldId: z.string().optional() })])
-            : z.object({ error: z.string() }),
+            ? z.union([queryErrorSchema, failureDetails.extend({ fieldId: z.string().optional() })])
+            : failureDetails,
       ),
     ]),
   );
@@ -151,6 +158,11 @@ export function registerTableChanges(
     validation.install(routes, true);
     const user = authenticateRoutes(routes, dependencies.auth, { origin: authConfig().webOrigin });
     routes.setErrorHandler((error, request, reply) => {
+      if (error instanceof z.ZodError)
+        return reply.code(400).send({
+          ...toolFailure('Validation', 'invalid-request'),
+          issues: error.issues.map(issue => ({ path: issue.path.map(String), code: issue.code })),
+        });
       if (requestBoundaryError(error, reply)) return;
       if (error instanceof SkillUnavailable) return reply.code(409).send({ error: error.code });
       const missing = request.routeOptions.url?.includes('/workspaces/:workspaceId/tables')
@@ -159,8 +171,7 @@ export function registerTableChanges(
       if (sourceCheckUnavailable(error, reply, missing)) return;
       if (error instanceof AccessDenied) return reply.code(404).send({ error: missing });
       if (error instanceof TableProposalValidationError) return reply.code(409).send(error.validation);
-      if (error instanceof TableProposalError)
-        return reply.code(error.code === 'proposal-storage-unavailable' ? 503 : 409).send({ error: error.code });
+      if (error instanceof TableProposalError) return reply.code(error.status).send(error.failure);
       if (error instanceof GenerationError)
         return reply
           .code(409)
@@ -175,7 +186,7 @@ export function registerTableChanges(
           .code(400)
           .send({ error: 'invalid-table-values', ...(error.fieldId === undefined ? {} : { fieldId: error.fieldId }) });
       if (error instanceof TableError) return reply.code(error.status).send({ error: error.code });
-      if (error instanceof z.ZodError || (typeof error === 'object' && error !== null && 'validation' in error))
+      if (typeof error === 'object' && error !== null && 'validation' in error)
         return reply.code(400).send({ error: 'invalid-request' });
       return reply.code(503).send({ error: 'proposal-unavailable' });
     });

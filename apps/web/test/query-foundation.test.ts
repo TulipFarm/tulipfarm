@@ -492,6 +492,39 @@ test('reconnect refreshes stale active visible reads only; hidden invalidations 
   }
 });
 
+test('background changes refetch active queries while hidden without refetching ordinary hidden changes', async () => {
+  let visible = true;
+  const runtime = createFeatureClient(identity, { visible: () => visible });
+  runtime.start();
+  let chatCalls = 0;
+  let otherCalls = 0;
+  const chat = new QueryObserver(
+    runtime.client,
+    featureReadOptions(runtime, scope, { key: ['chat', 'active'], load: async () => ++chatCalls }),
+  );
+  const other = new QueryObserver(
+    runtime.client,
+    featureReadOptions(runtime, scope, { key: ['other'], load: async () => ++otherCalls }),
+  );
+  const unsubs = [chat.subscribe(() => {}), other.subscribe(() => {})];
+  try {
+    await flush();
+    assert.equal(chatCalls, 1);
+    assert.equal(otherCalls, 1);
+    visible = false;
+    await Promise.all([
+      runtime.applyChange(scope, { keys: [['chat', 'active']], background: true }),
+      runtime.applyChange(scope, { keys: [['other']] }),
+    ]);
+    await flush();
+    assert.equal(chatCalls, 2, 'background changes refetch active queries while hidden');
+    assert.equal(otherCalls, 1, 'ordinary hidden changes still wait until visible');
+  } finally {
+    for (const unsub of unsubs) unsub();
+    runtime.stop();
+  }
+});
+
 test('authority fences reject late reads and leave other workspace scopes usable', async () => {
   const runtime = createFeatureClient(identity);
   runtime.start();

@@ -308,6 +308,7 @@ export async function resultSources(
     case 'knowledge.read':
     case 'knowledge.retrieve':
     case 'knowledge.list':
+    case 'knowledge.sources':
     case 'knowledge.add':
     case 'knowledge.update':
     case 'knowledge.remove':
@@ -375,6 +376,9 @@ export async function resultSources(
         .object({ agents: z.array(z.object({ id: z.uuid(), savedRevision: z.string() })) })
         .parse(result)
         .agents.map(item => ({ kind: 'agent-definition', agentId: item.id, revision: item.savedRevision }));
+    case 'agents.runs':
+    case 'agents.run':
+      return [];
     case 'agents.read':
       return [
         {
@@ -473,6 +477,7 @@ export async function resultSources(
     case 'google.status':
     case 'google.execute':
     case 'slack.resolve':
+    case 'slack.member.notify':
     case 'slack.message.send':
     case 'slack.thread.reply':
     case 'slack.reaction.add':
@@ -486,9 +491,14 @@ export async function resultSources(
     case 'agents.draft':
     case 'skills.draft':
     case 'workflows.list':
+    case 'workflows.runs':
+    case 'workflows.run':
     case 'workflows.draft':
     case 'workflows.archive':
     case 'workflows.restore':
+    case 'workflows.retry':
+    case 'workflows.start':
+    case 'workflows.cancel':
     case 'projects.draft':
     case 'files.rename':
     case 'files.move':
@@ -508,15 +518,14 @@ export async function resultSources(
     case 'apps.list':
     case 'apps.create':
     case 'apps.status':
+    case 'apps.builds':
     case 'apps.files.list':
     case 'apps.files.read':
     case 'apps.files.write':
     case 'apps.files.delete':
     // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
     case 'apps.preview.build':
-    case 'apps.page.read':
-    case 'apps.page.replace':
-    case 'apps.page.check':
+    case 'apps.code.run':
       return [];
     case 'bud.preference.ask':
     case 'bud.preference.propose':

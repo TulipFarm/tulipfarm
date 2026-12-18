@@ -5,8 +5,10 @@ import { temporalConnectionOptions } from '@tulipfarm/config/temporal';
 import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
 import type { ConversationRuntime } from '@tulipfarm/conversations/runtime';
 import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
+import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
 import {
   CODE_SESSION_COMMIT_TRAILER,
+  gitBranchNameSchema,
   parseCodeStageMarker,
   type CodeSessionRequestAnswer,
   type CodeSessionReviewVerdict,
@@ -15,13 +17,15 @@ import {
 import {
   advanceCodeSessionStage,
   appendCodeSessionTerminalChunk,
+  codeSessionCompatibility,
+  getMemberCodeSettingsInTx,
   openCodeSessionRequest,
   readCodeSessionRequestForWorker,
   readCodeSessionSystem,
   recordCodeSessionStep,
 } from '@tulipfarm/agents/code-session-store';
-import { codingAgentProviders, planRequiredMessage, runCodingJob } from '@tulipfarm/agents/coding-runs';
-import { codingAgentLabels } from '@tulipfarm/agents/coding-run-contracts';
+import { planRequiredMessage, resolveCodingPlan, runCodingJob } from '@tulipfarm/agents/coding-runs';
+import { codingAgentLabels, type CodingAgent } from '@tulipfarm/agents/coding-run-contracts';
 import { codingRunServices } from './coding-runs.ts';
 import { agentDefinitionSchema } from '@tulipfarm/agents/contracts';
 import { githubChatReads } from './github-composition.ts';
@@ -233,7 +237,21 @@ export function createCodeSessionActivities(
         return { outcome, activeMs: Date.now() - startedAt };
       }
 
-      const plan = await services.plan(workspaceId, session.ownerMembershipId, codingAgentProviders[session.agent]);
+      let effectiveAgent: CodingAgent = session.agent;
+      let plan = await resolveCodingPlan(services, workspaceId, session.ownerMembershipId, effectiveAgent);
+      if (!plan && effectiveAgent !== 'pi' && (coding.backend.descriptor.templates ?? []).includes('pi')) {
+        const piPlan = await resolveCodingPlan(services, workspaceId, session.ownerMembershipId, 'pi');
+        if (piPlan) {
+          effectiveAgent = 'pi';
+          plan = piPlan;
+          await appendCodeSessionTerminalChunk(runtime, workspaceId, {
+            sessionId,
+            stage,
+            stream: 'system',
+            chunk: `[${stage}] No ${codingAgentLabels[session.agent]} plan connected — falling back to built-in ${codingAgentLabels.pi}.`,
+          });
+        }
+      }
       if (!plan) {
         const reason = planRequiredMessage(session.agent);
         await appendCodeSessionTerminalChunk(runtime, workspaceId, {
@@ -245,7 +263,7 @@ export function createCodeSessionActivities(
         await recordCodeSessionStep(runtime, workspaceId, {
           sessionId,
           stage,
-          agent: session.agent,
+          agent: effectiveAgent,
           outcome: 'blocked',
           finalMessage: reason,
           activeMs: Date.now() - startedAt,
@@ -273,6 +291,29 @@ export function createCodeSessionActivities(
         return { outcome: { kind: 'blocked', reason }, activeMs: Date.now() - startedAt };
       }
 
+      if (session.baseBranch === 'HEAD') {
+        const repo = await githubApiRequest<{ default_branch?: string }>(
+          github.token,
+          'GET',
+          `/repos/${session.repository}`,
+        );
+        const branch = gitBranchNameSchema.safeParse(repo.ok ? repo.data?.default_branch : undefined);
+        if (!branch.success || branch.data === 'HEAD') {
+          return {
+            outcome: { kind: 'blocked', reason: 'Could not determine the repository default branch.' },
+            activeMs: Date.now() - startedAt,
+          };
+        }
+        session.baseBranch = await runtime.transaction(workspaceId, codeSessionCompatibility, async tx => {
+          const result = await tx.client.query(
+            `UPDATE ${qualified(tx.schema, 'tf_code_sessions')}
+             SET base_branch = CASE WHEN base_branch = 'HEAD' THEN $2 ELSE base_branch END
+             WHERE id = $1 RETURNING base_branch`,
+            [sessionId, branch.data],
+          );
+          return gitBranchNameSchema.parse(result.rows[0]?.base_branch);
+        });
+      }
       const prompt = buildStagePrompt(stage, session, context);
       const cloneBranch =
         stage === 'verify'
@@ -281,9 +322,14 @@ export function createCodeSessionActivities(
             ? session.sessionBranch
             : session.baseBranch;
       const commitMessage = `${session.title}\n\n${CODE_SESSION_COMMIT_TRAILER}`;
+      const memberSettings = await runtime.transaction(workspaceId, codeSessionCompatibility, tx =>
+        getMemberCodeSettingsInTx(tx, session.ownerMembershipId),
+      );
+      const configuredModel = memberSettings.agentModels[effectiveAgent] ?? null;
       const heartbeatTimer = setInterval(() => {
         Context.current().heartbeat({ stage, sessionId });
       }, 30_000);
+      const machineSizes = await loadWorkspaceMachineSizes(runtime, workspaceId);
       let job;
       try {
         job = await runCodingJob(
@@ -295,7 +341,10 @@ export function createCodeSessionActivities(
             repository: session.repository,
             task: prompt,
             branch: cloneBranch,
-            agent: session.agent,
+            memoryMiB: machineSizes.codingMemoryMiB,
+            cpuMillis: machineSizes.codingCpuMillis,
+            agent: effectiveAgent,
+            model: configuredModel,
             planToken: plan.token,
             githubToken: github.token,
             ...(stage === 'code'
@@ -343,11 +392,7 @@ export function createCodeSessionActivities(
       }
 
       const parsed = parseCodeStageMarker(job.message);
-      const failureDetail = (
-        job.log?.trim() ||
-        readableMessage ||
-        `Stage ${stage} ended with status ${job.status}.`
-      ).slice(-2000);
+      const failureDetail = job.log?.trim() || readableMessage || `Stage ${stage} ended with status ${job.status}.`;
       const outcome: CodeSessionStageOutcome = (() => {
         if (parsed?.kind === 'limit') return parsed;
         if (job.status !== 'completed') {
@@ -361,7 +406,7 @@ export function createCodeSessionActivities(
                   : '';
           return {
             kind: 'blocked',
-            reason: `${prefix}${failureDetail}`.slice(0, 4000),
+            reason: `${prefix}${failureDetail}`,
           };
         }
         if (stage === 'verify') {
@@ -369,7 +414,7 @@ export function createCodeSessionActivities(
           if (parsed?.kind === 'blocked') return parsed;
           return {
             kind: 'blocked',
-            reason: readableMessage.slice(-2000) || 'Verification finished without a structured verification result.',
+            reason: readableMessage || 'Verification finished without a structured verification result.',
           };
         }
         if (parsed) {
@@ -377,16 +422,16 @@ export function createCodeSessionActivities(
             return {
               ...parsed,
               changedFiles: parsed.changedFiles.length > 0 ? parsed.changedFiles : job.files,
-              diffSummary: parsed.diffSummary ?? (job.diff ? job.diff.slice(0, 8000) : undefined),
+              diffSummary: parsed.diffSummary ?? (job.diff || undefined),
             };
           }
           return parsed;
         }
         return {
           kind: 'done',
-          summary: readableMessage.slice(-2000) || `${stage} completed.`,
+          summary: readableMessage || `${stage} completed.`,
           changedFiles: job.files,
-          ...(job.diff ? { diffSummary: job.diff.slice(0, 8000) } : {}),
+          ...(job.diff ? { diffSummary: job.diff } : {}),
           checks: [],
           screenshots: [],
         };
@@ -458,7 +503,7 @@ export function createCodeSessionActivities(
       const bodyLines = [
         session.summary || session.title,
         '',
-        session.planMarkdown ? `### Plan\n${session.planMarkdown.slice(0, 6000)}` : '',
+        session.planMarkdown ? `### Plan\n${session.planMarkdown}` : '',
         '',
         CODE_SESSION_COMMIT_TRAILER,
       ]
@@ -516,7 +561,10 @@ export function createCodeSessionActivities(
     async runCodeSessionReviews(workspaceId, sessionId) {
       const startedAt = Date.now();
       const session = await readCodeSessionSystem(runtime, workspaceId, sessionId);
-      const reviewers = session.reviewers.length > 0 ? session.reviewers : [{ agent: session.agent }];
+      if (session.reviewers.length === 0) {
+        return { verdicts: [], approved: true, activeMs: 0 };
+      }
+      const reviewers = session.reviewers;
       const github = await resolveGitHubToken(workspaceId, session);
       const verdicts: CodeSessionReviewVerdict[] = [];
 
@@ -530,7 +578,15 @@ export function createCodeSessionActivities(
           });
           continue;
         }
-        const plan = await services.plan(workspaceId, session.ownerMembershipId, codingAgentProviders[reviewer.agent]);
+        let reviewAgent: CodingAgent = reviewer.agent;
+        let plan = await resolveCodingPlan(services, workspaceId, session.ownerMembershipId, reviewAgent);
+        if (!plan && reviewAgent !== 'pi' && (coding.backend.descriptor.templates ?? []).includes('pi')) {
+          const piPlan = await resolveCodingPlan(services, workspaceId, session.ownerMembershipId, 'pi');
+          if (piPlan) {
+            reviewAgent = 'pi';
+            plan = piPlan;
+          }
+        }
         if (!plan) {
           verdicts.push({
             reviewerAgent: reviewer.agent,
@@ -545,10 +601,11 @@ export function createCodeSessionActivities(
           `Inspect the git diff ("git diff origin/${session.baseBranch}...HEAD") for bugs, security flaws, or missing tests.`,
           'Emit a single final line: TULIPFARM_CODE_STAGE {"kind":"done","summary":"<concise review>"} if approved, or TULIPFARM_CODE_STAGE {"kind":"blocked","reason":"<issues to fix>"} if changes are requested.',
         ].join('\n');
-        Context.current().heartbeat({ stage: 'review', sessionId, reviewer: reviewer.agent });
+        Context.current().heartbeat({ stage: 'review', sessionId, reviewer: reviewAgent });
         const heartbeatTimer = setInterval(() => {
-          Context.current().heartbeat({ stage: 'review', sessionId, reviewer: reviewer.agent });
+          Context.current().heartbeat({ stage: 'review', sessionId, reviewer: reviewAgent });
         }, 30_000);
+        const machineSizes = await loadWorkspaceMachineSizes(runtime, workspaceId);
         let job;
         try {
           job = await runCodingJob(
@@ -560,7 +617,10 @@ export function createCodeSessionActivities(
               repository: session.repository,
               task: reviewPrompt,
               branch: session.sessionBranch,
-              agent: reviewer.agent,
+              memoryMiB: machineSizes.codingMemoryMiB,
+              cpuMillis: machineSizes.codingCpuMillis,
+              agent: reviewAgent,
+              model: reviewer.model ?? null,
               planToken: plan.token,
               githubToken: github.token,
             },
@@ -577,8 +637,7 @@ export function createCodeSessionActivities(
             ? parsed.summary
             : parsed?.kind === 'blocked'
               ? parsed.reason
-              : (job.log?.trim() || readable).slice(-1200) ||
-                `Review by ${codingAgentLabels[reviewer.agent]} did not approve.`;
+              : job.log?.trim() || readable || `Review by ${codingAgentLabels[reviewer.agent]} did not approve.`;
         verdicts.push({
           reviewerAgent: reviewer.agent,
           reviewerModel: reviewer.model,
@@ -624,12 +683,26 @@ export function createCodeSessionActivities(
           message: 'Connect a personal GitHub account with repo write access to merge pull requests.',
         };
       }
+      const repoInfo = await githubApiRequest<{
+        allow_merge_commit?: boolean;
+        allow_squash_merge?: boolean;
+        allow_rebase_merge?: boolean;
+      }>(github.token, 'GET', `/repos/${session.repository}`);
+      const mergeMethod = repoInfo.ok
+        ? repoInfo.data.allow_merge_commit
+          ? 'merge'
+          : repoInfo.data.allow_squash_merge
+            ? 'squash'
+            : repoInfo.data.allow_rebase_merge
+              ? 'rebase'
+              : undefined
+        : undefined;
       const merged = await githubApiRequest<{ merged: boolean; message: string }>(
         github.token,
         'PUT',
         `/repos/${session.repository}/pulls/${session.pullRequestNumber}/merge`,
         {
-          merge_method: 'squash',
+          ...(mergeMethod ? { merge_method: mergeMethod } : {}),
           commit_title: `${session.title} (#${session.pullRequestNumber})`,
           commit_message: CODE_SESSION_COMMIT_TRAILER,
         },
@@ -650,7 +723,7 @@ export function createCodeSessionActivities(
       const encodedBranch = session.sessionBranch.split('/').map(encodeURIComponent).join('/');
       await githubApiRequest(github.token, 'DELETE', `/repos/${session.repository}/git/refs/heads/${encodedBranch}`);
 
-      const message = `Squash-merged PR #${session.pullRequestNumber} (${session.sessionBranch} into ${session.baseBranch}).`;
+      const message = `Merged PR #${session.pullRequestNumber} (${session.sessionBranch} into ${session.baseBranch}).`;
       await appendCodeSessionTerminalChunk(runtime, workspaceId, {
         sessionId,
         stage: 'merged',

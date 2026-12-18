@@ -45,6 +45,7 @@ import {
   skillFileResultSchema,
 } from './skill-execution-contracts.ts';
 import { skillPackageSchema } from './skill-package-contracts.ts';
+import { agentTaskLimitsSchema, defaultTaskLimits, maximumTaskLimits } from '@tulipfarm/workflows/contracts';
 
 export const scopeSchema = z
   .array(
@@ -54,12 +55,8 @@ export const scopeSchema = z
     }),
   )
   .max(100);
-export const taskLimitsSchema = z.strictObject({
-  toolCalls: z.number().int().min(1).max(1000).default(100),
-  activeMilliseconds: z.number().int().min(1000).max(3600000).default(300000),
-  credits: z.number().int().min(1).max(10000).default(100),
-});
-export const maximumTaskLimits = { toolCalls: 1000, activeMilliseconds: 3600000, credits: 10000 };
+export const taskLimitsSchema = agentTaskLimitsSchema;
+export { defaultTaskLimits, maximumTaskLimits };
 export const executionPolicySchema = z.strictObject({
   version: z.number().int().nonnegative(),
   enabled: z.boolean(),
@@ -80,7 +77,7 @@ export const agentBrowserSettingsSchema = z.strictObject({
 });
 export type AgentBrowserSettings = z.infer<typeof agentBrowserSettingsSchema>;
 export const agentDefaultsSchema = z.strictObject({
-  context: z.string().trim().min(1).max(4000).optional(),
+  context: z.string().trim().min(1).optional(),
   githubRepository: z
     .string()
     .trim()
@@ -112,8 +109,9 @@ export const agentEscalationPolicySchema = z.strictObject({
 export type AgentEscalationPolicy = z.infer<typeof agentEscalationPolicySchema>;
 export const agentDefinitionSchema = z.strictObject({
   name: z.string().trim().min(1).max(120),
-  instructions: z.string().min(1).max(32000),
-  tools: z.array(toolNameSchema).max(20),
+  avatarSeed: z.string().trim().min(1).max(120).optional(),
+  instructions: z.string().min(1),
+  tools: z.array(toolNameSchema).max(200),
   modelFamilyId: modelFamilyIdSchema.optional(),
   skills: procedureSelectionsSchema.optional(),
   responseRule: z.enum(['tag', 'every-message']).optional(),
@@ -320,8 +318,8 @@ export const toolCallSchema = z.discriminatedUnion('tool', [
     agentId: uuidSchema,
     activationId: uuidSchema.optional(),
     scope: scopeSchema.optional(),
-    limits: taskLimitsSchema.default({ toolCalls: 100, activeMilliseconds: 300000, credits: 100 }),
-    text: z.string().trim().min(1).max(8000),
+    limits: taskLimitsSchema.default(defaultTaskLimits),
+    text: z.string().trim().min(1),
   }),
   z.strictObject({ tool: z.literal('agents.task.read'), taskId: uuidSchema }),
 ]);

@@ -10,6 +10,10 @@
     "./contracts": {
       "types": "./dist/contracts.d.ts",
       "default": "./dist/contracts.js"
+    },
+    "./http-contracts": {
+      "types": "./dist/http-contracts.d.ts",
+      "default": "./dist/http-contracts.js"
     }
   },
   "scripts": {

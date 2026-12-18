@@ -13,6 +13,7 @@ import {
   type WorkspaceMcpOptions,
 } from './contracts.ts';
 import { CreditsExhausted, requireCredits } from '@tulipfarm/workspace-storage/credits';
+import { readMachineSizeSettings } from '@tulipfarm/workspace-storage/machine-sizes';
 import { table, type McpStore } from './store.ts';
 import { hostedEgress, hostedFingerprint } from './validation.ts';
 
@@ -154,6 +155,7 @@ export function hostedMethods(options: WorkspaceMcpOptions, store: McpStore) {
         });
       else throw new McpError('secret-denied');
     }
+    const machineSizes = await readMachineSizeSettings(tx);
     const launch: McpHostLaunch = {
       workspaceId,
       integrationId: row.id,
@@ -163,6 +165,8 @@ export function hostedMethods(options: WorkspaceMcpOptions, store: McpStore) {
       env: variables,
       protectedSecrets,
       egress,
+      memoryMiB: machineSizes.executionMemoryMiB,
+      cpuMillis: machineSizes.executionCpuMillis,
     };
     return {
       launch,

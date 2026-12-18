@@ -2,7 +2,6 @@ import { errorAttributes } from '@tulipfarm/observability';
 import type { FastifyInstance } from 'fastify';
 import type { WorkspaceRuntime } from '@tulipfarm/workspaces/storage';
 import { registerAgents } from './agents.ts';
-import { registerAppPages } from './app-pages.ts';
 import { registerGovernance } from './governance.ts';
 import { registerWorkspaceMembers } from './workspace-members.ts';
 import { registerActors } from './actors.ts';
@@ -32,6 +31,7 @@ import { registerConversations } from './conversations.ts';
 import { browserDiscard, browserUsage, registerBrowserLive } from './browser-live.ts';
 import { registerBrowserLogins } from './browser-logins.ts';
 import { createBrowserLogins } from '@tulipfarm/browser/logins';
+import { createMemberBrowserProfile } from '@tulipfarm/browser/profile';
 import { createBrowserHostClient } from '@tulipfarm/browser';
 import { browserHostConfiguration } from '@tulipfarm/config/browser-host';
 import { browserHost as extensionBrowserHost } from '@tulipfarm/extensions';
@@ -89,6 +89,7 @@ import { registerSecrets } from './secrets.ts';
 import { secretsServices } from './secrets-composition.ts';
 import { registerWorkspaceMcp } from './workspace-mcp.ts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import { closeRealtimePublisher } from '@tulipfarm/workspace-storage/realtime';
 import type { AgentSetupOptions } from '@tulipfarm/agents/setup';
 import { registerAgentAuthoringAssistance } from './agent-authoring-assistance.ts';
 import { registerSystemPackages } from './system-packages.ts';
@@ -197,7 +198,7 @@ export function registerStorageComposition(
   registerSystemPackages(app, { auth: dependencies.auth, service: services.systemPackages });
   const mcp = workspaceMcpApi(app, runtime, confirmation.resolveConfirmationCredential, temporal, dependencies.pool);
   registerWorkspaceMcp(app, dependencies.auth, mcp, wakeTaskAction);
-  registerSecrets(app, dependencies.auth, secretsServices(runtime), wakeTask);
+  registerSecrets(app, dependencies.auth, secretsServices(runtime), wakeTask, replies.sent);
   const github = githubAccounts(runtime);
   if (github) {
     const batchOptions = {
@@ -273,7 +274,6 @@ export function registerStorageComposition(
     confirmation.atlassian,
   );
   const events = createConversationEventHub({
-    connect: () => dependencies.pool.connect(),
     log: message => app.log.warn(message),
   });
   registerRecommendationEvents(app, {
@@ -284,6 +284,7 @@ export function registerStorageComposition(
   });
   app.addHook('preClose', async () => {
     events.close();
+    await closeRealtimePublisher();
   });
   registerApiCalls(
     app,
@@ -346,24 +347,13 @@ export function registerStorageComposition(
     chats: conversations,
     client: browserClient,
     logins: createBrowserLogins({ runtime, keyring: () => integrationCredentialKeyring() }),
+    profiles: createMemberBrowserProfile({ runtime, keyring: () => integrationCredentialKeyring() }),
   });
   registerLayoutInteractions(app, {
     auth: dependencies.auth,
     service: conversations,
     tables: createTableService(runtime, { readableFiles: humanReadableTableFiles }, executionCompatibility),
     replies,
-  });
-  const appAgentTasks = createAgentTasks(runtime);
-  registerAppPages(app, {
-    auth: dependencies.auth,
-    runtime,
-    tables: createTableService(runtime, { readableFiles: humanReadableTableFiles }, executionCompatibility),
-    startWorkflow: workflows.start,
-    askAgent: async (workspaceId, userId, input) => {
-      const task = await appAgentTasks.start(workspaceId, userId, input);
-      await wakeTask(workspaceId, task.id);
-      return { taskId: task.id };
-    },
   });
   registerProjects(app, {
     auth: dependencies.auth,
@@ -376,6 +366,7 @@ export function registerStorageComposition(
     runtime,
     modelFamilyEligibility,
     work: services.agents,
+    temporal,
   });
   registerAgentEvals(app, {
     auth: dependencies.auth,

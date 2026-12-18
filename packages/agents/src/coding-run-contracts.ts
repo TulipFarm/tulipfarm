@@ -1,11 +1,12 @@
 import { z } from 'zod';
 
-export const codingAgents = ['claude-code', 'codex', 'copilot'] as const;
+export const codingAgents = ['claude-code', 'codex', 'copilot', 'pi'] as const;
 export type CodingAgent = (typeof codingAgents)[number];
 export const codingAgentLabels: Record<CodingAgent, string> = {
   'claude-code': 'Claude Code',
   codex: 'Codex',
   copilot: 'Copilot CLI',
+  pi: 'Pi',
 };
 
 export const codingModelSchema = z
@@ -39,8 +40,12 @@ export const codingRunCallSchema = z.strictObject({
     .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/)
     .refine(value => !['.', '..'].includes(value.split('/')[1]!), 'Expected owner/name')
     .describe('GitHub repository as owner/name.'),
-  task: z.string().trim().min(1).max(16000).describe('What the coding agent should do, in full.'),
-  agent: z.enum(codingAgents).describe('claude-code runs on Claude, codex on ChatGPT and copilot on GitHub Copilot.'),
+  task: z.string().trim().min(1).describe('What the coding agent should do, in full.'),
+  agent: z
+    .enum(codingAgents)
+    .describe(
+      'claude-code runs on Claude, codex on ChatGPT, copilot on GitHub Copilot, and pi uses the built-in harness.',
+    ),
   model: codingModelSchema
     .optional()
     .describe('Model ID passed to the coding agent CLI via --model. Omit to use the CLI default.'),
@@ -56,7 +61,7 @@ export const codingRunCallSchema = z.strictObject({
     .uuid()
     .optional()
     .describe(
-      'Optional secret reference or saved secret ID (allowed for github.com and api.github.com) used to clone, fork and open pull requests, especially on third-party public repositories where the GitHub App is not installed.',
+      'Optional saved secret ID (UUID from secrets.list or secrets.request, allowed for github.com and api.github.com) used to clone, fork and open pull requests, especially on third-party public repositories where the GitHub App is not installed.',
     ),
   pullRequest: z
     .boolean()

@@ -7,7 +7,7 @@ import { skillPackageSchema } from './skill-package-contracts.ts';
 export const workspaceSkillDefinitionSchema = z.strictObject({
   name: z.string().trim().min(1).max(120),
   description: z.string().trim().min(1).max(280).optional(),
-  instructions: z.string().trim().min(1).max(32000),
+  instructions: z.string().trim().min(1),
   package: skillPackageSchema.optional(),
 });
 export const workspaceSkillWriteDefinitionSchema = workspaceSkillDefinitionSchema.refine(

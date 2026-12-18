@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { lockAndResolveHuman, lockAuthorization } from '@tulipfarm/access';
+import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { createConversationExecutor } from '../../src/runtime.ts';
 import { createChatTools } from '../../../agents/src/tools.ts';
 import { conversationFixture } from '../fixture.ts';
@@ -365,6 +367,70 @@ test('a reply stopped after tools keeps the failed attempt cause instead of a to
       [['skills.read', 'completed']],
     );
     assert.equal(JSON.stringify(history).includes('interrupted'), false);
+  } finally {
+    await f.close();
+  }
+});
+
+test('parallel chat tools that require write authorization locks complete without deadlocking', async () => {
+  const f = await conversationFixture();
+  try {
+    const w = f.workspace;
+    const chatId = randomUUID();
+    await f.store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+    const sent = await f.store.send(w.id, w.userId, chatId, {
+      commandId: randomUUID(),
+      messageId: randomUUID(),
+      parts: [{ kind: 'text', text: 'Run parallel read and write tools' }],
+    });
+    const work = { workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 };
+    let conflictInjected = false;
+    const executor = createConversationExecutor(f.runtime, async ({ executeTool }) => {
+      const results = await Promise.all([
+        executeTool('workflows.run', false, async context => {
+          return context.runtime.transaction(w.id, commonCompatibility, async tx => {
+            await lockAndResolveHuman(tx, w.userId, 'write');
+            if (!conflictInjected) {
+              conflictInjected = true;
+              throw Object.assign(new Error('deadlock detected'), { code: '40P01' });
+            }
+            return { result: { slot: 1 }, sources: [] };
+          });
+        }),
+        executeTool('workflows.run', false, async context => {
+          return context.runtime.transaction(w.id, commonCompatibility, async tx => {
+            await lockAuthorization(tx, 'write');
+            return { result: { slot: 2 }, sources: [] };
+          });
+        }),
+        executeTool('workflows.run', false, async context => {
+          return context.runtime.transaction(w.id, commonCompatibility, async tx => {
+            await lockAndResolveHuman(tx, w.userId, 'read');
+            return { result: { slot: 3 }, sources: [] };
+          });
+        }),
+        executeTool('files.create', true, async context => {
+          return context.runtime.transaction(w.id, commonCompatibility, async tx => {
+            await lockAuthorization(tx, 'write');
+            return { result: { slot: 4 }, sources: [] };
+          });
+        }),
+        executeTool('files.create', true, async context => {
+          return context.runtime.transaction(w.id, commonCompatibility, async tx => {
+            await lockAuthorization(tx, 'write');
+            return { result: { slot: 5 }, sources: [] };
+          });
+        }),
+      ]);
+      assert.equal(results.length, 5);
+      return { text: 'All parallel tools finished.', sources: [] };
+    });
+    assert.equal(await executor.process(work), 'completed');
+    assert.equal(conflictInjected, true);
+    const history = await f.store.history(w.id, w.userId, chatId);
+    assert.equal(history.messages[0].turn.status, 'completed');
+    assert.equal(history.messages[0].tools.length, 5);
+    assert.ok(history.messages[0].tools.every(tool => tool.status === 'completed'));
   } finally {
     await f.close();
   }

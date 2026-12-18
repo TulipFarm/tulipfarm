@@ -4,6 +4,7 @@ import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@tulipfarm/sprout/collapsible';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
+import { ReviewStatusLine } from '@/components/review-status-line';
 import { TableRequestError } from '@/features/tables/request-state';
 import { apiCallErrorMessage, type ApiCallView } from './api';
 import { secretHeader, secretPhrase, settled, target } from './review';
@@ -12,21 +13,18 @@ import { useApiCall, useApiCallsApi, useTaskApiCalls } from './queries';
 function StatusLine({ call, title, children }: { call: ApiCallView; title: string; children?: ReactNode }) {
   const id = useId();
   return (
-    <section
-      aria-labelledby={`${id}-title`}
-      className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-xl border border-border bg-card px-3 py-2 text-sm text-card-foreground"
-    >
-      <span className="text-muted-foreground">
-        <GlobeIcon size="sm" aria-hidden="true" />
-      </span>
-      <h4 id={`${id}-title`} className="min-w-0 font-medium break-all">
-        {call.method} {target(call)}
-      </h4>
-      <p role="status" className="min-w-0 text-muted-foreground">
-        {title}
-        {children && <> · {children}</>}
-      </p>
-    </section>
+    <ReviewStatusLine
+      titleId={`${id}-title`}
+      icon={<GlobeIcon size="sm" aria-hidden="true" />}
+      title={`${call.method} ${target(call)}`}
+      breakAllTitle
+      status={
+        <>
+          {title}
+          {children && <> · {children}</>}
+        </>
+      }
+    />
   );
 }
 

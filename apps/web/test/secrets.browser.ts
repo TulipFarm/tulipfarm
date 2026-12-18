@@ -58,6 +58,13 @@ try {
         teams: [team],
         capabilities: { manageGovernance: false, canLeave: true },
       };
+    else if (path.endsWith('/governance'))
+      json = {
+        members: [{ id: you, name: 'Reader', email: 'reader@example.test', role: 'member' }],
+        teams: [team],
+      };
+    else if (path.endsWith('/browser-logins')) json = { enabled: true, logins: [] };
+    else if (path.endsWith('/browser-profile')) json = { enabled: true, sites: [] };
     else if (path.endsWith('/secrets/capabilities')) json = { enabled: true };
     else if (path.endsWith('/secrets') && request.method() === 'POST') {
       creates.push(request.postDataJSON());
@@ -71,8 +78,8 @@ try {
   });
 
   await page.goto(`${origin}/${workspace.slug}/settings/secrets`);
-  await page.getByRole('button', { name: 'Add secret' }).first().click();
-  const dialog = page.getByRole('dialog', { name: 'Add secret' });
+  await page.getByRole('button', { name: 'Add credential' }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Add key or password' });
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('GitHub');
   const value = dialog.getByLabel('Key or token', { exact: true });
   await value.fill('ghp_example');
@@ -83,10 +90,8 @@ try {
   const [scrollWidth, clientWidth] = await body.evaluate(element => [element.scrollWidth, element.clientWidth]);
   assert.equal(scrollWidth, clientWidth, 'The form never scrolls sideways');
 
-  await dialog.getByText('My team', { exact: true }).click();
-  assert.equal(await dialog.getByLabel('What they can do').count(), 0);
-  await dialog.getByText('Everyone', { exact: true }).click();
-  assert.equal(await dialog.getByLabel('What they can do').count(), 0);
+  await dialog.getByRole('combobox', { name: 'General access' }).click();
+  await page.getByRole('option', { name: 'Everyone in workspace' }).click();
 
   await dialog.getByLabel('Type').click();
   await page.getByRole('option', { name: 'Token' }).click();
@@ -94,11 +99,11 @@ try {
   await dialog.getByLabel('Delete it').click();
   await page.getByRole('option', { name: 'In 1 day' }).click();
 
-  await dialog.getByRole('button', { name: 'Add secret' }).click();
+  await dialog.getByRole('button', { name: 'Add credential' }).click();
   await dialog.getByRole('alert').waitFor();
   await setTimeout(1100);
   listDelay = 1500;
-  await dialog.getByRole('button', { name: 'Add secret' }).click();
+  await dialog.getByRole('button', { name: 'Add credential' }).click();
   await dialog.getByRole('button', { name: 'Adding…' }).waitFor();
   while (creates.length < 2) await setTimeout(50);
   await setTimeout(200);

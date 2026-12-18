@@ -48,14 +48,18 @@ test('setup surrounds the unchanged strict definition and enforces existing limi
   assert.equal(agentDefinitionSchema.safeParse({ ...setup().definition, setup: {} }).success, false);
   for (const definition of [
     { name: 'x'.repeat(121) },
-    { instructions: 'x'.repeat(32001) },
-    { tools: Array(21).fill('rows.list') },
+    { tools: Array(201).fill('rows.list') },
     { skills: Array(17).fill({ id: 'agent-authoring', revision: 'latest' }) },
   ])
     assert.equal(
       agentSetupSchema.safeParse({ ...setup(), definition: { ...setup().definition, ...definition } }).success,
       false,
     );
+  assert.equal(
+    agentSetupSchema.safeParse({ ...setup(), definition: { ...setup().definition, instructions: 'x'.repeat(32001) } })
+      .success,
+    true,
+  );
   assert.equal(agentSetupSchema.safeParse({ ...setup(), enrollment: [member, member] }).success, false);
   const trigger = { id: randomUUID(), trigger: { kind: 'interval', minutes: 60 } };
   const prompt = 'Check pending requests.';
@@ -66,10 +70,7 @@ test('setup surrounds the unchanged strict definition and enforces existing limi
     false,
     'triggers need a prompt',
   );
-  assert.equal(
-    agentSetupSchema.safeParse({ ...setup(), prompt: 'x'.repeat(8001), triggers: [trigger] }).success,
-    false,
-  );
+  assert.equal(agentSetupSchema.safeParse({ ...setup(), prompt: 'x'.repeat(8001), triggers: [trigger] }).success, true);
   const many = count => Array.from({ length: count }, () => ({ ...trigger, id: randomUUID() }));
   assert.equal(agentSetupSchema.safeParse({ ...setup(), prompt, triggers: many(20) }).success, true);
   assert.equal(agentSetupSchema.safeParse({ ...setup(), prompt, triggers: many(21) }).success, false);

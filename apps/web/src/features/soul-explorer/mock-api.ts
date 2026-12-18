@@ -1,3 +1,5 @@
+import { installMockFetch } from '@/lib/dev-mock-api';
+
 if (import.meta.env.DEV && /^\/soul-explorer-mock(?:\/|$)/.test(window.location.pathname)) {
   const id = '61616161-6161-4161-8161-616161616161';
   const agentId = '72727272-7272-4272-8272-727272727272';
@@ -70,12 +72,8 @@ if (import.meta.env.DEV && /^\/soul-explorer-mock(?:\/|$)/.test(window.location.
   if (scenario === 'many') {
     for (let i = 0; i < 120; i++) files.set(`tables/page-${String(i).padStart(3, '0')}.json`, '{}\n');
   }
-  const original = window.fetch.bind(window);
-  window.fetch = async (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin);
-    if (!url.pathname.startsWith('/v1/') || url.pathname === '/v1/feature-flags') return original(input, init);
-    const path = url.pathname,
-      method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+  installMockFetch(async ({ path, method }) => {
+    if (path === '/v1/feature-flags') return null;
     if (path === '/v1/user/visit') return Response.json({ firstSession: false });
     if (path.endsWith('/last-used') && method === 'PUT') return new Response(null, { status: 204 });
     if (method !== 'GET') return Response.json({ error: 'read-only-local-fixture' }, { status: 403 });
@@ -165,5 +163,5 @@ if (import.meta.env.DEV && /^\/soul-explorer-mock(?:\/|$)/.test(window.location.
       }
     }
     return Response.json({ error: 'not-in-soul-demo' }, { status: 404 });
-  };
+  });
 }

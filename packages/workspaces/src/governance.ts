@@ -34,6 +34,8 @@ import {
 import { memberProfileSchema, WorkspaceMemberError } from '@tulipfarm/tables/workspace-members';
 import { bindWorkspaceMemberAccount, requireWorkspaceMemberInvitation } from './member-links.ts';
 import {
+  capabilityGrantSchema,
+  capabilityInputSchema,
   collaborationDirectorySchema,
   teamRoleInputSchema,
   enrollmentInputSchema,
@@ -57,9 +59,12 @@ import {
   policyChangeSchema,
   policyInputSchema,
   skippedChoicesSchema,
+  workspaceCapabilitySchema,
+  type CapabilitySubject,
   type InvitationChoices,
   type PolicyPermission,
   type PolicyScope,
+  type WorkspaceCapability,
 } from './governance-contracts.ts';
 
 type Runtime = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
@@ -89,8 +94,22 @@ const storedPolicySchema = z.object({
   name: z.string(),
 });
 const assignmentsSchema = z
-  .object({ teams: z.array(storedTeamSchema).default([]), policies: z.array(storedPolicySchema).default([]) })
-  .catch({ teams: [], policies: [] });
+  .object({
+    teams: z.array(storedTeamSchema).default([]),
+    policies: z.array(storedPolicySchema).default([]),
+    capabilities: z.array(workspaceCapabilitySchema).default([]),
+  })
+  .catch({ teams: [], policies: [], capabilities: [] });
+const defaultCapabilitySubjects: Record<WorkspaceCapability, CapabilitySubject[]> = {
+  'tables.create': [{ kind: 'everyone' }],
+  'agents.create': [{ kind: 'admins' }],
+  'workflows.create': [{ kind: 'admins' }],
+  'files.create': [{ kind: 'everyone' }],
+  'integrations.manage': [{ kind: 'admins' }],
+  'secrets.manage': [{ kind: 'admins' }],
+  'members.manage': [{ kind: 'admins' }],
+  'settings.manage': [{ kind: 'admins' }],
+};
 type Assignments = z.infer<typeof assignmentsSchema>;
 const tablePermissions = [
   'table.schema.manage',
@@ -121,6 +140,7 @@ export class GovernanceConflict extends Error {
       | 'invitations-unavailable'
       | 'invitation-request-conflict'
       | 'invitation-account-exists'
+      | 'capabilities-unavailable'
       | 'invitation-expired',
   ) {
     super(code);
@@ -326,6 +346,7 @@ export function createGovernanceService(dependencies: {
         }
       }
     }
+    await pruneCapabilitySubject(transaction, 'member', membershipId);
     for (const memberId of changedMembers) await refreshWorkspaceMemberAccess(transaction, memberId);
     await audit(transaction, actor, 'member.remove', membershipId);
     await recommendationChange(
@@ -393,6 +414,117 @@ export function createGovernanceService(dependencies: {
             !(await departureNeedsManagerHandoff(transaction, { kind: 'member', membershipId: actor.membershipId })),
         },
       });
+    });
+  }
+
+  async function relationInstalled(transaction: Transaction, name: string) {
+    return Boolean(
+      (await transaction.client.query('SELECT to_regclass($1) AS relation', [table(transaction, name)])).rows[0]
+        ?.relation,
+    );
+  }
+
+  async function loadCapabilities(transaction: Transaction) {
+    const grouped = new Map<WorkspaceCapability, CapabilitySubject[]>();
+    if (await relationInstalled(transaction, 'tf_workspace_capability_grants')) {
+      const rows = z
+        .array(
+          z.object({
+            capability: workspaceCapabilitySchema,
+            subject_kind: z.enum(['everyone', 'admins', 'team', 'member']),
+            subject_id: z.uuid().nullable(),
+          }),
+        )
+        .parse(
+          (
+            await transaction.client.query(
+              `SELECT capability, subject_kind, subject_id FROM ${table(transaction, 'tf_workspace_capability_grants')} ORDER BY capability, subject_kind, subject_id`,
+            )
+          ).rows,
+        );
+      for (const row of rows) {
+        const subject: CapabilitySubject | null =
+          row.subject_kind === 'everyone'
+            ? { kind: 'everyone' }
+            : row.subject_kind === 'admins'
+              ? { kind: 'admins' }
+              : row.subject_id
+                ? { kind: row.subject_kind, id: row.subject_id }
+                : null;
+        if (!subject) continue;
+        const list = grouped.get(row.capability) ?? [];
+        list.push(subject);
+        grouped.set(row.capability, list);
+      }
+    }
+    return workspaceCapabilitySchema.options.map(capability => ({
+      capability,
+      subjects: grouped.get(capability)?.length ? grouped.get(capability)! : defaultCapabilitySubjects[capability],
+    }));
+  }
+
+  async function pruneCapabilitySubject(transaction: Transaction, subjectKind: 'team' | 'member', subjectId: string) {
+    if (!(await relationInstalled(transaction, 'tf_workspace_capability_grants'))) return;
+    const deleted = z.array(z.object({ capability: workspaceCapabilitySchema })).parse(
+      (
+        await transaction.client.query(
+          `DELETE FROM ${table(transaction, 'tf_workspace_capability_grants')}
+             WHERE subject_kind = $1 AND subject_id = $2
+             RETURNING capability`,
+          [subjectKind, subjectId],
+        )
+      ).rows,
+    );
+    for (const capability of new Set(deleted.map(row => row.capability))) {
+      const remaining = await transaction.client.query(
+        `SELECT 1 FROM ${table(transaction, 'tf_workspace_capability_grants')} WHERE capability = $1 LIMIT 1`,
+        [capability],
+      );
+      if (!remaining.rows.length) {
+        await transaction.client.query(
+          `INSERT INTO ${table(transaction, 'tf_workspace_capability_grants')} (capability, subject_kind, subject_id)
+           VALUES ($1, 'admins', NULL) ON CONFLICT DO NOTHING`,
+          [capability],
+        );
+      }
+    }
+  }
+
+  async function setCapability(workspaceId: string, userId: string, capabilityInput: unknown, input: unknown) {
+    const capability = workspaceCapabilitySchema.parse(capabilityInput);
+    const parsed = capabilityInputSchema.parse(input);
+    return withHuman(workspaceId, userId, 'write', true, async (transaction, actor) => {
+      if (!(await relationInstalled(transaction, 'tf_workspace_capability_grants')))
+        throw new GovernanceConflict('capabilities-unavailable');
+      const unique = new Map<string, CapabilitySubject>();
+      for (const subject of parsed.subjects) {
+        const key =
+          subject.kind === 'team' || subject.kind === 'member' ? `${subject.kind}:${subject.id}` : subject.kind;
+        unique.set(key, subject);
+      }
+      const subjects = [...unique.values()];
+      for (const subject of subjects) {
+        if (subject.kind === 'team') await teamExists(transaction, subject.id);
+        if (subject.kind === 'member') await activeMember(transaction, subject.id);
+      }
+      await transaction.client.query(
+        `DELETE FROM ${table(transaction, 'tf_workspace_capability_grants')} WHERE capability = $1`,
+        [capability],
+      );
+      for (const subject of subjects) {
+        await transaction.client.query(
+          `INSERT INTO ${table(transaction, 'tf_workspace_capability_grants')} (capability, subject_kind, subject_id, granted_by)
+           VALUES ($1, $2, $3, $4)`,
+          [
+            capability,
+            subject.kind,
+            subject.kind === 'team' || subject.kind === 'member' ? subject.id : null,
+            actor.membershipId,
+          ],
+        );
+      }
+      await audit(transaction, actor, `capability.set:${capability}`, transaction.workspaceId);
+      return capabilityGrantSchema.parse({ capability, subjects });
     });
   }
 
@@ -533,6 +665,8 @@ export function createGovernanceService(dependencies: {
               ).rows,
             ),
       ]);
+      const everyoneTeamId = tableTeams.find(team => team.name === '_everyone')?.id ?? null;
+      const capabilities = await loadCapabilities(transaction);
       return governanceSnapshotSchema.parse({
         actorMembershipId: actor.membershipId,
         members: admin
@@ -551,7 +685,7 @@ export function createGovernanceService(dependencies: {
         directory: directoryMembers,
         tableTeamIds: tableTeams.filter(team => !['_admin', '_everyone'].includes(team.name)).map(team => team.id),
         adminTeamId: tableTeams.find(team => team.name === '_admin')?.id ?? null,
-        everyoneTeamId: tableTeams.find(team => team.name === '_everyone')?.id ?? null,
+        everyoneTeamId,
         teams: teams.map(team => ({
           id: team.id,
           name: team.name,
@@ -576,6 +710,7 @@ export function createGovernanceService(dependencies: {
           teamId: grant.team_id,
           target: { kind: grantKind(grant), id: grant.asset_id, permission: grant.permission },
         })),
+        capabilities,
       });
     });
   }
@@ -779,6 +914,7 @@ export function createGovernanceService(dependencies: {
           `DELETE FROM ${table(transaction, 'tf_table_person_grants')} WHERE asset_id = $1`,
           [teamId],
         );
+      await pruneCapabilitySubject(transaction, 'team', teamId);
       await transaction.client.query(`DELETE FROM ${table(transaction, 'tf_member_teams')} WHERE team_id = $1`, [
         teamId,
       ]);
@@ -1308,14 +1444,15 @@ export function createGovernanceService(dependencies: {
   };
 
   async function resolveChoices(transaction: Transaction, choices: InvitationChoices, dropMissing = false) {
-    const plain = choices.role === 'member' && !choices.teams.length && !choices.policies.length;
+    const plain =
+      choices.role === 'member' && !choices.teams.length && !choices.policies.length && !choices.capabilities.length;
     if (!(await invitationChoicesInstalled(transaction))) {
       if (plain) return null;
       throw new GovernanceConflict('invitations-unavailable');
     }
     if (choices.policies.length && !(await tablePersonGrantsInstalled(transaction)))
       throw new GovernanceConflict('person-grants-unavailable');
-    const assignments: Assignments = { teams: [], policies: [] };
+    const assignments: Assignments = { teams: [], policies: [], capabilities: [...choices.capabilities] };
     for (const team of choices.teams) {
       const name = await scopeName(transaction, { kind: 'collection', id: team.id });
       if (name === undefined && dropMissing) continue;
@@ -1409,7 +1546,12 @@ export function createGovernanceService(dependencies: {
         throw new WorkspaceMemberError('member-link-conflict');
       const choices = await resolveChoices(
         transaction,
-        invitationChoicesSchema.parse({ role: parsed.role, teams: parsed.teams, policies: parsed.policies }),
+        invitationChoicesSchema.parse({
+          role: parsed.role,
+          teams: parsed.teams,
+          policies: parsed.policies,
+          capabilities: parsed.capabilities,
+        }),
       );
       if (!pending)
         return issueInvitation(transaction, actor, parsed.email, parsed.requestId, null, workspaceMemberId, choices);
@@ -1515,6 +1657,7 @@ export function createGovernanceService(dependencies: {
             scope,
             permissions: permissions as PolicyPermission[],
           })),
+          capabilities: assignments.capabilities,
         },
         true,
       );
@@ -1990,6 +2133,28 @@ export function createGovernanceService(dependencies: {
         [membershipId, policy.scope.id, permissions],
       );
     }
+    if (assignments.capabilities.length && (await relationInstalled(transaction, 'tf_workspace_capability_grants'))) {
+      for (const capability of assignments.capabilities) {
+        const existing = await transaction.client.query(
+          `SELECT 1 FROM ${table(transaction, 'tf_workspace_capability_grants')} WHERE capability = $1 LIMIT 1`,
+          [capability],
+        );
+        if (!existing.rows.length) {
+          for (const subject of defaultCapabilitySubjects[capability]) {
+            await transaction.client.query(
+              `INSERT INTO ${table(transaction, 'tf_workspace_capability_grants')} (capability, subject_kind, subject_id)
+               VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+              [capability, subject.kind, 'id' in subject ? subject.id : null],
+            );
+          }
+        }
+        await transaction.client.query(
+          `INSERT INTO ${table(transaction, 'tf_workspace_capability_grants')} (capability, subject_kind, subject_id)
+           VALUES ($1, 'member', $2) ON CONFLICT DO NOTHING`,
+          [capability, membershipId],
+        );
+      }
+    }
     const recorded = mergeSkipped(row.skipped ? skippedChoicesSchema.parse(row.skipped) : null, skipped);
     if (recorded)
       await transaction.client.query(`UPDATE ${table(transaction, 'tf_invitations')} SET skipped = $2 WHERE id = $1`, [
@@ -2100,6 +2265,7 @@ export function createGovernanceService(dependencies: {
     listPersonGrants,
     setPersonGrant,
     setPolicy,
+    setCapability,
     memberAccess,
     transferTable,
     collaborationDirectory: (workspaceId: string, userId: string) =>

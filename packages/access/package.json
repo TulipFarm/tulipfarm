@@ -11,6 +11,10 @@
       "types": "./dist/contracts.d.ts",
       "default": "./dist/contracts.js"
     },
+    "./tool-errors": {
+      "types": "./dist/tool-errors.d.ts",
+      "default": "./dist/tool-errors.js"
+    },
     "./source-dependencies": {
       "types": "./dist/source-dependencies.d.ts",
       "default": "./dist/source-dependencies.js"

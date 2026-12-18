@@ -3,6 +3,20 @@ import { z } from 'zod';
 export const recommendationLimit = 5;
 export const recommendationPolicy = 'event-driven-v1';
 export const recommendationBrandSchema = z.enum(['gmail', 'google-calendar', 'github', 'slack']);
+export const recommendationPreviewItemSchema = z.strictObject({
+  title: z.string().trim().min(1).max(120),
+  subtitle: z.string().trim().min(1).max(120).optional(),
+  meta: z.string().trim().min(1).max(40).optional(),
+});
+export type RecommendationPreviewItem = z.infer<typeof recommendationPreviewItemSchema>;
+export const recommendationPreviewSchema = z.strictObject({
+  kind: z.enum(['live', 'dry-run']),
+  sourceLabel: z.string().trim().min(1).max(60),
+  summary: z.string().trim().min(1).max(180),
+  items: z.array(recommendationPreviewItemSchema).max(3),
+  sampledAt: z.string().trim().min(1).max(40).optional(),
+});
+export type RecommendationPreview = z.infer<typeof recommendationPreviewSchema>;
 export const recommendationSchema = z.strictObject({
   id: z.string().min(1).max(100),
   kind: z.enum(['onboarding', 'prompt']),
@@ -12,6 +26,7 @@ export const recommendationSchema = z.strictObject({
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
+  preview: recommendationPreviewSchema.optional(),
   action: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('prompt'), prompt: z.string().trim().min(1).max(2000) }),
     z.strictObject({

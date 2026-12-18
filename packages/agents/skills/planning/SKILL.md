@@ -1,7 +1,7 @@
 ---
 name: planning
 title: Plan, execute, and verify work
-description: Research prerequisites, build a visible deliverable plan, carry out a complex request, and verify every original requirement. Use for work with several dependent outcomes, not a simple answer, a single action, or setting up tables, agents and workflows, which their own skills order. Plan mode researches and saves without executing.
+description: Research prerequisites, build a visible deliverable plan, carry out a complex or multi-asset request (such as combining a table, app, agent, workflow, or external integration), and verify every original requirement. Use whenever a request touches multiple assets or has several dependent outcomes, not for a simple answer or a single standalone action. Plan mode researches and saves without executing.
 tools: plans.create plans.read plans.update plans.claim plans.report plans.start
 ---
 
@@ -49,6 +49,11 @@ An unresolved check blocks its tasks. Mark a check `optional` only when those
 tasks can still be done without it, such as an agent that can start with an
 empty channel list; it then shows as a warning instead. A check saved as
 required cannot later become optional.
+If a required permission or capability check is already blocked for the entire
+request (for example, `schema.context` returns `creation.allowed: false` because
+no eligible owning team has table creation enabled), do not create an executable
+plan full of blocked tasks — explain the missing permission and what an admin
+needs to grant plainly in chat, and stop.
 Use the runtime's `toolReceipt.callId` for evidence references, or the recorded
 receipt ID when resuming; never invent a receipt ID.
 Do not cite the plan itself, another model's confidence, a pending operation, or
@@ -67,6 +72,11 @@ Use `plans.create` with:
 - Checked prerequisites and explicit blockers.
 - Deliverable tasks with clear titles, bounded briefs, checkable acceptance
   criteria, requirement coverage, and owners.
+- Whenever a task creates a table, workflow, agent, or skill, populate its
+  `specs` array with the concrete schema or setup (table columns with types and
+  required flags; workflow trigger and ordered steps; agent role, tools, and
+  sources; skill summary and triggers) so the user can expand the task and
+  review every field before approving the plan.
 - Dependencies only where one task needs another's result. Group work when it
   improves the outline; avoid artificial parallelism.
 - A final coordinator-owned verification task that waits for every deliverable.
@@ -138,6 +148,12 @@ Read the latest plan version before changing it. Use `plans.claim` with the plan
 ID, ready task key, and current version. Keep its attempt ID. Use normal chat
 tools as the same requester, then call `plans.report` for that attempt.
 Report each acceptance criterion by its zero-based index, outcome, and evidence.
+When a tool creates a pending approval card or returns awaiting review (such as
+`tables.propose` with `status: "pending"`, `files.share`, or agent activation),
+call `plans.report` with `outcome: "waiting-approval"` (never `"failed"`),
+summarize what is waiting for approval, and ask the person to approve the card
+in chat. After they approve it, re-claim the task with `plans.claim`, verify the
+applied result, and report `outcome: "passed"`.
 Use fresh receipt IDs from this claim's work in the same turn, not old receipts
 from prerequisite research. A paused task resumes by checking existing actions
 before making a new write.

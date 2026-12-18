@@ -568,57 +568,94 @@ export function createSecretRequests(secrets: Secrets, config: { settle?: Settle
     endOrigin,
 
     async sweep(workspaceId: string) {
-      const expired = await secrets.transaction(workspaceId, 'write', async tx => {
-        const rows = z.array(requestRowSchema).parse(
-          (
-            await tx.client.query(
-              `SELECT *, true AS expired FROM ${table(tx, 'requests')} WHERE status = 'waiting'
-               AND expires_at <= clock_timestamp() ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED`,
-            )
-          ).rows,
-        );
-        let count = 0;
-        for (const row of rows) if (await finish(tx, workspaceId, row, { status: 'expired' })) count++;
-        return count;
-      });
-      const endedChats = await secrets.transaction(workspaceId, 'write', async tx => {
-        const chats = z.array(z.object({ id: z.uuid() })).parse(
-          (
-            await tx.client.query(
-              `SELECT DISTINCT o.id FROM (
+      const due = await secrets.transaction(workspaceId, 'read', async tx => {
+        const { rows } = await tx.client.query(
+          `SELECT
+             EXISTS (
+               SELECT 1 FROM ${table(tx, 'requests')}
+               WHERE status = 'waiting' AND expires_at <= clock_timestamp()
+             ) AS expired,
+             EXISTS (
+               SELECT 1 FROM (
                  SELECT (origin->>'conversationId')::uuid AS id FROM ${table(tx, 'requests')}
                  WHERE status = 'waiting' AND origin->>'kind' = 'chat'
-                 UNION SELECT (origin->>'conversationId')::uuid FROM ${table(tx, 'secrets')}
+                 UNION ALL SELECT (origin->>'conversationId')::uuid FROM ${table(tx, 'secrets')}
                  WHERE status = 'active' AND lifetime = 'conversation' AND origin->>'kind' = 'chat'
                ) o JOIN ${qualified(tx.schema, 'tf_conversations')} c ON c.id = o.id
-               WHERE c.deleted_at IS NOT NULL ORDER BY o.id LIMIT 100`,
-            )
-          ).rows,
-        );
-        for (const chat of chats) await endOrigin(tx, { kind: 'chat', conversationId: chat.id });
-        return chats.length;
-      });
-      const endedRuns = await secrets.transaction(workspaceId, 'write', async tx => {
-        const runs = z.array(z.object({ task_id: z.uuid(), run_id: z.uuid() })).parse(
-          (
-            await tx.client.query(
-              `SELECT DISTINCT o.task_id, o.run_id FROM (
+               WHERE c.deleted_at IS NOT NULL
+             ) AS chats,
+             EXISTS (
+               SELECT 1 FROM (
                  SELECT (origin->>'taskId')::uuid AS task_id, (origin->>'runId')::uuid AS run_id FROM ${table(tx, 'requests')}
                  WHERE status = 'waiting' AND origin->>'kind' = 'task'
-                 UNION SELECT (origin->>'taskId')::uuid, (origin->>'runId')::uuid FROM ${table(tx, 'secrets')}
+                 UNION ALL SELECT (origin->>'taskId')::uuid, (origin->>'runId')::uuid FROM ${table(tx, 'secrets')}
                  WHERE status = 'active' AND lifetime = 'conversation' AND origin->>'kind' = 'task'
                ) o LEFT JOIN ${qualified(tx.schema, 'tf_agent_runs')} r ON r.id = o.run_id
                LEFT JOIN ${qualified(tx.schema, 'tf_agent_task_runs')} b ON b.run_id = o.run_id AND b.task_id = o.task_id
                LEFT JOIN ${qualified(tx.schema, 'tf_agent_tasks')} t ON t.id = b.task_id
                WHERE r.id IS NULL OR r.status NOT IN ('ready', 'running', 'waiting') OR t.id IS NULL
                  OR t.generation <> b.generation OR t.status IN ('completed', 'failed')
-               ORDER BY o.run_id LIMIT 100`,
-            )
-          ).rows,
+             ) AS runs`,
         );
-        for (const run of runs) await endOrigin(tx, { kind: 'task', taskId: run.task_id, runId: run.run_id });
-        return runs.length;
+        return z.object({ expired: z.boolean(), chats: z.boolean(), runs: z.boolean() }).parse(rows[0]);
       });
+      const expired = due.expired
+        ? await secrets.transaction(workspaceId, 'write', async tx => {
+            const rows = z.array(requestRowSchema).parse(
+              (
+                await tx.client.query(
+                  `SELECT *, true AS expired FROM ${table(tx, 'requests')} WHERE status = 'waiting'
+                   AND expires_at <= clock_timestamp() ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED`,
+                )
+              ).rows,
+            );
+            let count = 0;
+            for (const row of rows) if (await finish(tx, workspaceId, row, { status: 'expired' })) count++;
+            return count;
+          })
+        : 0;
+      const endedChats = due.chats
+        ? await secrets.transaction(workspaceId, 'write', async tx => {
+            const chats = z.array(z.object({ id: z.uuid() })).parse(
+              (
+                await tx.client.query(
+                  `SELECT DISTINCT o.id FROM (
+                     SELECT (origin->>'conversationId')::uuid AS id FROM ${table(tx, 'requests')}
+                     WHERE status = 'waiting' AND origin->>'kind' = 'chat'
+                     UNION SELECT (origin->>'conversationId')::uuid FROM ${table(tx, 'secrets')}
+                     WHERE status = 'active' AND lifetime = 'conversation' AND origin->>'kind' = 'chat'
+                   ) o JOIN ${qualified(tx.schema, 'tf_conversations')} c ON c.id = o.id
+                   WHERE c.deleted_at IS NOT NULL ORDER BY o.id LIMIT 100`,
+                )
+              ).rows,
+            );
+            for (const chat of chats) await endOrigin(tx, { kind: 'chat', conversationId: chat.id });
+            return chats.length;
+          })
+        : 0;
+      const endedRuns = due.runs
+        ? await secrets.transaction(workspaceId, 'write', async tx => {
+            const runs = z.array(z.object({ task_id: z.uuid(), run_id: z.uuid() })).parse(
+              (
+                await tx.client.query(
+                  `SELECT DISTINCT o.task_id, o.run_id FROM (
+                     SELECT (origin->>'taskId')::uuid AS task_id, (origin->>'runId')::uuid AS run_id FROM ${table(tx, 'requests')}
+                     WHERE status = 'waiting' AND origin->>'kind' = 'task'
+                     UNION SELECT (origin->>'taskId')::uuid, (origin->>'runId')::uuid FROM ${table(tx, 'secrets')}
+                     WHERE status = 'active' AND lifetime = 'conversation' AND origin->>'kind' = 'task'
+                   ) o LEFT JOIN ${qualified(tx.schema, 'tf_agent_runs')} r ON r.id = o.run_id
+                   LEFT JOIN ${qualified(tx.schema, 'tf_agent_task_runs')} b ON b.run_id = o.run_id AND b.task_id = o.task_id
+                   LEFT JOIN ${qualified(tx.schema, 'tf_agent_tasks')} t ON t.id = b.task_id
+                   WHERE r.id IS NULL OR r.status NOT IN ('ready', 'running', 'waiting') OR t.id IS NULL
+                     OR t.generation <> b.generation OR t.status IN ('completed', 'failed')
+                   ORDER BY o.run_id LIMIT 100`,
+                )
+              ).rows,
+            );
+            for (const run of runs) await endOrigin(tx, { kind: 'task', taskId: run.task_id, runId: run.run_id });
+            return runs.length;
+          })
+        : 0;
       return {
         expiredRequests: expired,
         endedChats,

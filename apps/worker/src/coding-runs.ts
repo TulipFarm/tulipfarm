@@ -5,10 +5,13 @@ import { temporalConnectionOptions } from '@tulipfarm/config/temporal';
 import { createFileOutput, type FileOutputStore } from '@tulipfarm/conversations/file-outputs';
 import type { ConversationRuntime, ResumeCodingRun } from '@tulipfarm/conversations/runtime';
 import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
+import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
+import { errorAttributes, log } from '@tulipfarm/observability';
 import {
-  codingAgentProviders,
   codingRunLimitMs,
   createCodingRuns,
+  planRequiredMessage,
+  resolveCodingPlan,
   runCodingJob,
   truncateCodingMessage,
   type CodingJobOutcome,
@@ -16,7 +19,7 @@ import {
   type CodingRunServices,
   type CodingRuns,
 } from '@tulipfarm/agents/coding-runs';
-import { codingAgentLabels, type TaskCodingRunResult } from '@tulipfarm/agents/coding-run-contracts';
+import type { TaskCodingRunResult } from '@tulipfarm/agents/coding-run-contracts';
 import { settleTaskCodingRun } from '@tulipfarm/agents';
 import {
   interruptCodingRun,
@@ -90,11 +93,16 @@ export function codingRunServices(
       }
       return null;
     },
+    builtInPiToken: () => process.env.ANTHROPIC_API_KEY?.trim() || null,
     github:
       options.github ??
       ((workspaceId, actor, origin, login) =>
         (reads ??= githubChatReads(runtime)).cloneToken(workspaceId, actor, origin, login)),
     propose: (workspaceId, run) => proposeCodingRun(runtime, workspaceId, run),
+    resolveMemoryMiB: workspaceId =>
+      loadWorkspaceMachineSizes(runtime, workspaceId).then(settings => settings.codingMemoryMiB),
+    resolveCpuMillis: workspaceId =>
+      loadWorkspaceMachineSizes(runtime, workspaceId).then(settings => settings.codingCpuMillis),
   };
 }
 
@@ -156,6 +164,14 @@ export function createCodingRunActivities(
           );
           return { ...shown, diffFile: 'file' in saved ? saved.file : saved };
         });
+      } catch (error) {
+        log('error', 'activity', 'call_failed', {
+          operation: 'coding.run',
+          workspace_id: workspaceId,
+          run_id: runId,
+          ...errorAttributes(error),
+        });
+        throw error;
       } finally {
         clearInterval(heartbeat);
       }
@@ -165,12 +181,11 @@ export function createCodingRunActivities(
       const context = Context.current();
       const heartbeat = setInterval(() => context.heartbeat(), 20_000);
       try {
-        const provider = codingAgentProviders[input.call.agent];
-        const plan = await services.plan(input.workspaceId, input.actor.membershipId, provider);
+        const plan = await resolveCodingPlan(services, input.workspaceId, input.actor.membershipId, input.call.agent);
         if (!plan) {
           await settleTask(input, {
             status: 'plan-required',
-            message: `${codingAgentLabels[input.call.agent]} requires a connected plan enabled for coding runs.`,
+            message: planRequiredMessage(input.call.agent),
           });
           return;
         }
@@ -228,6 +243,7 @@ export function createCodingRunActivities(
             fork = { fullName: forkResult.fullName, owner: forkResult.owner };
           }
         }
+        const machineSizes = await loadWorkspaceMachineSizes(runtime, input.workspaceId);
         const outcome = await runCodingJob(
           backend,
           configuration,
@@ -237,6 +253,8 @@ export function createCodingRunActivities(
             repository: input.call.repository,
             task: input.call.task,
             branch: input.call.branch ?? null,
+            memoryMiB: machineSizes.codingMemoryMiB,
+            cpuMillis: machineSizes.codingCpuMillis,
             agent: input.call.agent,
             model: input.call.model ?? null,
             planToken: plan.token,
@@ -298,6 +316,16 @@ export function createCodingRunActivities(
           return;
         }
         await settleTask(input, taskCodingRunResult(outcome));
+      } catch (error) {
+        log('error', 'activity', 'call_failed', {
+          operation: 'coding.task-run',
+          workspace_id: input.workspaceId,
+          task_id: input.taskId,
+          run_id: input.runId,
+          call_id: input.callId,
+          ...errorAttributes(error),
+        });
+        throw error;
       } finally {
         clearInterval(heartbeat);
       }

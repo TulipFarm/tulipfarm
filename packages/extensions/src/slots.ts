@@ -11,6 +11,8 @@ export type ExtensionContext = {
 export type CreditTransaction = {
   readonly client: { query(text: string, values?: unknown[]): Promise<{ rows: unknown[]; rowCount: number | null }> };
   readonly schema: string;
+  readonly workspaceId?: string;
+  readonly userId?: string;
 };
 
 export type CreditActivity =
@@ -177,6 +179,13 @@ export type HookEvents = {
     readonly activity: CreditActivity;
     readonly providerPicoUsd: string;
   };
+  'chat.message-sent': {
+    readonly workspaceId: string;
+    readonly conversationId: string;
+    readonly userId: string;
+    readonly sequence: number;
+    readonly prompt: string;
+  };
 };
 export type HookEvent = keyof HookEvents;
 export type HookSubscriber = { readonly [E in HookEvent]?: (payload: HookEvents[E]) => void | Promise<void> };
@@ -227,6 +236,8 @@ export type McpHostLaunch = {
     readonly placement: McpHostPlacement;
   }>;
   readonly egress: readonly string[];
+  readonly memoryMiB?: number | undefined;
+  readonly cpuMillis?: number | undefined;
 };
 
 export type McpHost = {
@@ -274,6 +285,8 @@ export type AppBuildInput = {
   readonly recipe: AppCommandRecipe;
   readonly source: () => AsyncIterable<Uint8Array>;
   readonly limits: { readonly seconds: number; readonly outputBytes: number; readonly outputFiles: number };
+  readonly memoryMiB?: number | undefined;
+  readonly cpuMillis?: number | undefined;
 };
 
 export type AppBuildResult =
@@ -389,7 +402,11 @@ export type BrowserHostConnection = {
 export type BrowserHost = {
   open(
     sessionId: string,
-    options?: { readonly workspaceId?: string | undefined },
+    options?: {
+      readonly workspaceId?: string | undefined;
+      readonly memoryMiB?: number | undefined;
+      readonly cpuMillis?: number | undefined;
+    },
     signal?: AbortSignal,
   ): Promise<BrowserHostConnection>;
   resolve(sessionId: string, signal?: AbortSignal): Promise<BrowserHostConnection | null>;

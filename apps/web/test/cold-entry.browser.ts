@@ -148,13 +148,16 @@ test('cold chat routes read during admission, reuse those reads and never show t
     const page = await context.newPage();
     const membership = Promise.withResolvers();
     const requests = [];
+    const requestUrls = [];
     const unexpected = [];
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/v1/**', async route => {
       const request = route.request();
-      const path = new URL(request.url()).pathname;
+      const requestUrl = new URL(request.url());
+      const path = requestUrl.pathname;
       requests.push(path);
+      requestUrls.push(requestUrl);
       if (path === '/v1/auth/get-session') return route.fulfill({ json: session });
       if (path === '/v1/workspaces') return route.fulfill({ json: [workspace] });
       if (path === `/v1/workspaces/${workspace.slug}`) {
@@ -205,7 +208,11 @@ test('cold chat routes read during admission, reuse those reads and never show t
       return route.fulfill({ status: 404, json: { error: 'not-found' } });
     });
     const count = suffix => requests.filter(path => path === `/v1/workspaces/${workspace.id}${suffix}`).length;
-    const listReads = () => count('/conversations');
+    const listReads = () =>
+      requestUrls.filter(
+        url =>
+          url.pathname === `/v1/workspaces/${workspace.id}/conversations` && url.searchParams.get('scope') !== 'all',
+      ).length;
     const started = (...suffixes) =>
       Promise.all(
         suffixes.map(suffix =>

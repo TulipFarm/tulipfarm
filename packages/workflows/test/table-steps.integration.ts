@@ -229,6 +229,31 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.equal(await rowCount(), before, 'a failed write leaves no partial row');
     const invalidAmount = await run(w, lead, { name: 'Globex', amount: 'lots' });
     assert.deepEqual([invalidAmount.status, invalidAmount.error], ['failed', 'table-input-invalid']);
+    const constrained = await save(w, addLead);
+    await activate(service, w.id, w.userId, constrained.id, constrained.revision, true);
+    const physical = (
+      await db.platform.query(`SELECT physical_table FROM ${table('tf_table_catalog')} WHERE id=$1`, [leads.id])
+    ).rows[0].physical_table;
+    await db.platform.query(
+      `CREATE UNIQUE INDEX reliability_amount ON ${table(physical)} ("f_${fields.amount.id.replaceAll('-', '')}")`,
+    );
+    try {
+      const conflict = await run(w, constrained, { name: 'New unique name', amount: 1250.5 });
+      assert.deepEqual([conflict.status, conflict.error], ['failed', 'table-row-duplicate']);
+      assert.equal(await rowCount(), before);
+    } finally {
+      await db.platform.query(`DROP INDEX ${table('reliability_amount')}`);
+    }
+    await db.platform.query(
+      `ALTER TABLE ${table(physical)} ADD CONSTRAINT reliability_cast CHECK ("f_${fields.name.id.replaceAll('-', '')}"::integer > 0) NOT VALID`,
+    );
+    try {
+      const invalid = await run(w, constrained, { name: 'private-invalid-number', amount: 1 });
+      assert.deepEqual([invalid.status, invalid.error], ['failed', 'table-input-invalid']);
+      assert.equal(await rowCount(), before);
+    } finally {
+      await db.platform.query(`ALTER TABLE ${table(physical)} DROP CONSTRAINT reliability_cast`);
+    }
 
     const rename = await save(w, {
       version: 1,

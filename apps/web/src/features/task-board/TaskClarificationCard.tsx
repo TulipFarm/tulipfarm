@@ -152,7 +152,7 @@ export function TaskClarificationCard({
         return (
           <section
             key={item.id}
-            className="space-y-3 rounded-lg border border-warning/40 bg-warning-subtle/40 p-4"
+            className="space-y-3 rounded-lg border border-border border-l-2 border-l-warning bg-card p-4"
             aria-label={item.title}
           >
             <div className="space-y-1">
@@ -294,9 +294,13 @@ export function TaskClarificationCard({
             </div>
             {error && <p className="text-sm text-destructive">{error}</p>}
             <div className="flex items-center justify-end gap-2">
-              <Button size="sm" disabled={busy} onClick={() => void submit(item)}>
-                {busy ? 'Submitting…' : 'Submit & continue'}
-              </Button>
+              {item.canAnswer === false ? (
+                <span className="text-xs text-muted-foreground">Waiting on a task watcher to respond</span>
+              ) : (
+                <Button size="sm" disabled={busy} onClick={() => void submit(item)}>
+                  {busy ? 'Submitting…' : 'Submit & continue'}
+                </Button>
+              )}
             </div>
           </section>
         );

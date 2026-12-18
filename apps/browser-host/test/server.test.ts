@@ -98,12 +98,13 @@ test('a busy workspace’s open request gets its place in line, and a request th
   assert.equal(signal.aborted, true);
 });
 
-test('the live view streams state and frames as server-sent events', async t => {
+test('the live view streams state, frames, and clipboard events as server-sent events', async t => {
   let unsubscribed = false;
   const { server, call } = await serve({
     subscribe: async (id, listener) => {
       listener({ type: 'state', state });
       listener({ type: 'frame', frame: { data: 'abc', width: 1280, height: 800 } });
+      listener({ type: 'clipboard', text: 'copied-value' });
       return () => {
         unsubscribed = true;
       };
@@ -115,8 +116,10 @@ test('the live view streams state and frames as server-sent events', async t => 
   assert.equal(response.headers.get('content-type'), 'text/event-stream');
   const reader = response.body.getReader();
   let text = '';
-  while (!text.includes('event: frame')) text += new TextDecoder().decode((await reader.read()).value);
+  while (!text.includes('event: clipboard')) text += new TextDecoder().decode((await reader.read()).value);
   assert.match(text, /event: state\ndata: \{"sessionId"/);
+  assert.match(text, /event: frame\ndata: \{"data":"abc"/);
+  assert.match(text, /event: clipboard\ndata: \{"text":"copied-value"\}/);
   controller.abort();
   await new Promise(resolve => setTimeout(resolve, 50));
   assert.equal(unsubscribed, true);

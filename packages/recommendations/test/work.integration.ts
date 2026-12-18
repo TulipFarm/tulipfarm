@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { lockAuthorization } from '@tulipfarm/access';
 import { createWorkspaceRuntime, qualified } from '@tulipfarm/workspace-storage/runtime';
 import {
   recordRecommendationChange,
@@ -170,3 +171,42 @@ test(
     }
   },
 );
+
+test('idle expireInvitations skips the workspace write lock', { timeout: 60000 }, async () => {
+  const db = await fixture();
+  let runtime;
+  try {
+    const w = await db.create();
+    runtime = createWorkspaceRuntime({
+      replicaCount: 1,
+      connectionsPerPool: 3,
+      reservedConnections: 2,
+      databaseConnectionBudget: 30,
+      resolveCredential: async id => ({ workspaceId: id, generation: 1, connectionString: db.login(w) }),
+    });
+    const work = createRecommendationWork(runtime);
+    let freeWriter!: () => void, heldWriter!: () => void;
+    const writerLocked = new Promise<void>(resolve => (heldWriter = resolve));
+    const writerDone = new Promise<void>(resolve => (freeWriter = resolve));
+    const writer = runtime.transaction(w.id, recommendationCompatibility, async transaction => {
+      await lockAuthorization(transaction, 'write');
+      heldWriter();
+      await writerDone;
+    });
+    await writerLocked;
+    try {
+      const timeout = new Promise(resolve => setTimeout(resolve, 5000, 'blocked').unref());
+      assert.equal(
+        await Promise.race([work.expireInvitations(w.id), timeout]),
+        0,
+        'idle expireInvitations returns without waiting on a workspace write lock',
+      );
+    } finally {
+      freeWriter();
+      await writer;
+    }
+  } finally {
+    await runtime?.close();
+    await db.close();
+  }
+});

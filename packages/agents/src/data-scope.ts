@@ -1,18 +1,22 @@
 import { z } from 'zod';
 import {
   canAccessAsset,
+  canAccessTable,
   canAssignTeam,
   canUseAgentEnrollment,
   currentMember,
+  humanTableGrantPredicate,
   type HumanActor,
 } from '@tulipfarm/access';
-import { tablePermissionSchema } from '@tulipfarm/access/contracts';
+import { tablePermissionSchema, type TablePermission } from '@tulipfarm/access/contracts';
 import { pipelinedAll } from '@tulipfarm/workspace-storage/transaction-reads';
+import { teamLabel } from '@tulipfarm/workspace-storage/team-labels';
 import { scopeSchema } from './contracts.ts';
 import { relation, type AgentTransaction } from './store.ts';
 import { AgentError } from './saved-contracts.ts';
 
 type Scope = z.infer<typeof scopeSchema>;
+const scopedTablePermissions = tablePermissionSchema.options.filter(permission => permission !== 'table.create');
 
 export async function tableAccessTeams(tx: AgentTransaction, actor: HumanActor) {
   const [teamRows, grantRows, tableRows] = await pipelinedAll(tx.client, [
@@ -40,7 +44,7 @@ export async function tableAccessTeams(tx: AgentTransaction, actor: HumanActor) 
     teams.some(team => team.name === '_admin') && (await currentMember(tx, actor)).role === 'admin'
       ? tableRows.rows.map(row => ({
           assetId: z.uuid().parse(row.id),
-          permissions: tablePermissionSchema.options.filter(permission => permission !== 'table.create'),
+          permissions: scopedTablePermissions,
         }))
       : [];
   return pipelinedAll(
@@ -79,22 +83,35 @@ export async function requireTableEnrollment(
     )
   ).rows.map(row => scopeSchema.parse(row.scope));
   const teams = await tableAccessTeams(tx, actor);
+  const assignableTeams = teams.filter(team => team.canAssign).map(({ id, name }) => ({ id, name }));
   const adminEnrollment = (
     await tx.client.query(`SELECT 1 FROM ${relation(tx, 'tf_teams')} WHERE id=ANY($1::uuid[]) AND name='_admin'`, [
       enrollment,
     ])
   ).rowCount;
   if (adminEnrollment && (await currentMember(tx, actor)).role !== 'admin')
-    throw new AgentError('agent-team-assignment-required', 403);
+    throw new AgentError('agent-team-assignment-required', 403, {
+      reason: 'team-not-assignable',
+      compatibleTeams: assignableTeams,
+    });
   if (enrollment.some(id => !previousTeams.includes(id) && !teams.some(team => team.id === id && team.canAssign)))
-    throw new AgentError('agent-team-assignment-required', 403);
+    throw new AgentError('agent-team-assignment-required', 403, {
+      reason: 'team-not-assignable',
+      compatibleTeams: assignableTeams,
+    });
   for (const entry of scope)
     for (const permission of entry.permissions.filter(permission => permission.startsWith('table.row.'))) {
       const permits = (bound: Scope) =>
         bound.some(item => item.assetId === entry.assetId && item.permissions.includes(permission));
       if (permits(previousLimits) && previousActivations.some(permits)) continue;
+      if (!(await canAccessAsset(tx, actor, entry.assetId, permission)))
+        throw new AgentError('agent-table-access-unavailable', 403, {
+          reason: 'requester-access-denied',
+          assetId: entry.assetId,
+          permission,
+          compatibleTeams: [],
+        });
       if (
-        !(await canAccessAsset(tx, actor, entry.assetId, permission)) ||
         !(
           adminEnrollment ||
           (
@@ -107,8 +124,123 @@ export async function requireTableEnrollment(
           ).rowCount
         )
       )
-        throw new AgentError('agent-table-access-unavailable', 403);
+        throw new AgentError('agent-table-access-unavailable', 403, {
+          reason: 'enrolled-team-grant-incompatible',
+          assetId: entry.assetId,
+          permission,
+          compatibleTeams: teams
+            .filter(
+              team =>
+                team.canAssign &&
+                team.tableScope.some(
+                  bound => bound.assetId === entry.assetId && bound.permissions.includes(permission),
+                ),
+            )
+            .map(({ id, name }) => ({ id, name })),
+        });
     }
+}
+
+function grantingTableTeams(teams: Awaited<ReturnType<typeof tableAccessTeams>>, assetId: string) {
+  return teams
+    .filter(team => team.canAssign)
+    .flatMap(team => {
+      const permissions = team.tableScope
+        .find(entry => entry.assetId === assetId)
+        ?.permissions.filter((permission): permission is TablePermission => permission.startsWith('table.row.'));
+      return permissions?.length ? [{ id: team.id, name: team.name, permissions }] : [];
+    });
+}
+
+export async function tableAuthoringCapabilities(
+  tx: AgentTransaction,
+  actor: HumanActor,
+  teams: Awaited<ReturnType<typeof tableAccessTeams>>,
+) {
+  const capabilities: {
+    assetId: string;
+    permissions: Scope[number]['permissions'];
+    teams: { id: string; name: string; permissions: Scope[number]['permissions'] }[];
+  }[] = [];
+  const assignable = teams.filter(team => team.canAssign);
+  for (const assetId of new Set(assignable.flatMap(team => team.tableScope.map(entry => entry.assetId)))) {
+    const candidates = grantingTableTeams(assignable, assetId);
+    const requested = [...new Set(candidates.flatMap(team => team.permissions))];
+    const allowed = await pipelinedAll(
+      tx.client,
+      requested.map(permission => () => canAccessAsset(tx, actor, assetId, permission)),
+    );
+    const permissions = requested.filter((_, index) => allowed[index]);
+    if (permissions.length)
+      capabilities.push({
+        assetId,
+        permissions,
+        teams: candidates
+          .map(team => ({
+            ...team,
+            permissions: team.permissions.filter(permission => permissions.includes(permission)),
+          }))
+          .filter(team => team.permissions.length),
+      });
+  }
+  return capabilities;
+}
+
+export async function readEffectiveCapabilities(tx: AgentTransaction, actor: HumanActor, tableIds?: readonly string[]) {
+  const member = await currentMember(tx, actor);
+  const visible = await humanTableGrantPredicate(tx, {
+    membershipId: '$1',
+    assetId: 'c.id',
+    permissions: "ARRAY['table.row.read','table.schema.manage','table.row.delete']::text[]",
+  });
+  const catalog = z.array(z.object({ id: z.uuid(), name: z.string() })).parse(
+    (
+      await tx.client.query(
+        `SELECT c.id,c.display_name AS name FROM ${relation(tx, 'tf_table_catalog')} c
+         WHERE c.archived_at IS NULL AND ($2::uuid[] IS NULL OR c.id=ANY($2::uuid[]))
+         AND ($3::boolean OR ${visible}) ORDER BY c.id LIMIT 101`,
+        [actor.membershipId, tableIds ?? null, member.role === 'admin'],
+      )
+    ).rows,
+  );
+  const teams = await tableAccessTeams(tx, actor);
+  const tables = [];
+  let complete = catalog.length <= 100;
+  let remainingTeams = 100;
+  for (const table of catalog.slice(0, 100)) {
+    const allowed = await pipelinedAll(
+      tx.client,
+      scopedTablePermissions.map(permission => () => canAccessTable(tx, actor, table.id, permission)),
+    );
+    const effective: TablePermission[] = scopedTablePermissions.filter((_, index) => allowed[index]);
+    const readable = effective.includes('table.row.read');
+    const permissions = effective.filter(
+      permission => readable || (permission !== 'table.row.create' && permission !== 'table.row.update'),
+    );
+    if (!permissions.length) continue;
+    const compatibleTeams = grantingTableTeams(teams, table.id)
+      .map(team => ({
+        ...team,
+        name: teamLabel(team.name),
+        permissions: team.permissions.filter(permission => permissions.includes(permission)),
+      }))
+      .filter(team => team.permissions.length);
+    if (compatibleTeams.length > remainingTeams) complete = false;
+    const grantingTeams = compatibleTeams.slice(0, remainingTeams);
+    remainingTeams -= grantingTeams.length;
+    tables.push({
+      id: table.id,
+      name: readable || effective.includes('table.schema.manage') ? table.name : null,
+      permissions,
+      teams: grantingTeams,
+    });
+  }
+  const assignable = teams.filter(team => team.canAssign);
+  return {
+    complete: complete && assignable.length <= 100,
+    tables,
+    teams: assignable.slice(0, 100).map(({ id, name }) => ({ id, name: teamLabel(name) })),
+  };
 }
 
 export async function effectiveAgentScope(

@@ -23,6 +23,7 @@ const codes = new Set<string>([
   'address-denied',
   'access-denied',
   'mcp-egress-denied',
+  'investigation-boundary-denied',
   'unauthorized',
   'forbidden',
   'not-found',

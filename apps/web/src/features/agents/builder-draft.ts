@@ -129,7 +129,8 @@ export function parseBuilder(
     problems.push({ step: 'basics', message: 'Use an agent name from 1 to 120 characters.' });
   if (!draft.definition.instructions.trim() || draft.definition.instructions.length > 32000)
     problems.push({ step: 'basics', message: 'Write instructions from 1 to 32,000 characters.' });
-  if (draft.definition.tools.length > 20) problems.push({ step: 'access', message: 'Choose no more than 20 actions.' });
+  if (draft.definition.tools.length > 200)
+    problems.push({ step: 'access', message: 'Choose no more than 200 actions.' });
   if ((draft.definition.skills?.length ?? 0) > 16)
     problems.push({ step: 'skills', message: 'Choose no more than 16 skills.' });
   const limits = parseLimits(draft.access.taskLimits, { kind: 'start' });

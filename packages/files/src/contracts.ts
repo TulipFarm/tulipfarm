@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ToolExecutionError, type ToolErrorCategory } from '@tulipfarm/access/tool-errors';
 import { uuidSchema } from '@tulipfarm/access/contracts';
 import {
   fileTypeSchema,
@@ -305,23 +306,26 @@ export const fileCopySourceSchema = z.strictObject({
 });
 export type FileCopySource = z.infer<typeof fileCopySourceSchema>;
 
-export class FileError extends Error {
-  readonly code:
-    | 'conflict'
-    | 'invalid-move'
-    | 'integrity'
-    | 'size'
-    | 'quota'
-    | 'busy'
-    | 'graph-limit'
-    | 'invalid-cursor'
-    | 'not-owner'
-    | 'owned-by-others'
-    | 'not-trashed'
-    | 'restore-destination'
-    | 'media-type';
+const fileErrorCategories = {
+  conflict: 'Conflict',
+  'invalid-move': 'Validation',
+  integrity: undefined,
+  size: 'Validation',
+  quota: 'Validation',
+  busy: 'Retryable',
+  'graph-limit': 'Validation',
+  'invalid-cursor': 'Validation',
+  'not-owner': 'Denied',
+  'owned-by-others': 'Denied',
+  'not-trashed': 'Conflict',
+  'restore-destination': 'Denied',
+  'media-type': 'Validation',
+} satisfies Record<string, ToolErrorCategory | undefined>;
+
+export class FileError extends ToolExecutionError {
+  readonly code: keyof typeof fileErrorCategories;
   constructor(code: FileError['code']) {
-    super(`File ${code}`);
+    super(fileErrorCategories[code], `file-${code}`, `File ${code}`);
     this.code = code;
   }
 }

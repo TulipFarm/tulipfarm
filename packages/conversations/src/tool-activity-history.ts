@@ -121,9 +121,26 @@ export const tableProposalSupersededCondition = (table: (name: string) => string
           OR (jsonb_typeof(np->'before')='null' AND jsonb_typeof(op->'before')='null'
             AND lower(btrim(np->'after'->>'label'))=lower(btrim(op->'after'->>'label')))))))`;
 
+export function tablePlanApprovalReceipt(table: (name: string) => string, version: number, current = false) {
+  if (version < 149) return 'false';
+  return `EXISTS (SELECT 1 FROM ${table('tf_action_review_receipts')} receipt
+    WHERE receipt.call_id=p.id AND receipt.conversation_id=p.conversation_id AND receipt.turn_id=p.turn_id
+    AND receipt.action='create-table' AND receipt.result->>'digest'=p.digest
+    AND receipt.result->>'decision'='plan-approval' AND jsonb_array_length(p.manifest->'plans')=1
+    AND p.manifest#>>'{plans,0,input,kind}' IN ('schema','import')
+    ${
+      current
+        ? `AND EXISTS (SELECT 1 FROM ${table('tf_agent_plans')} ap
+          JOIN ${table('tf_agent_plan_approvals')} apa ON apa.plan_id=ap.id AND apa.revision=ap.content_revision
+          WHERE ap.conversation_id=p.conversation_id AND ap.starter_user_id=p.user_id
+          AND ap.starter_membership_id=p.membership_id AND ap.lifecycle='active')`
+        : ''
+    })`;
+}
+
 export function tablePolicyReceipt(table: (name: string) => string, version: number, current = false) {
   if (version < 113) return 'false';
-  return `EXISTS (SELECT 1 FROM ${table('tf_action_review_receipts')} receipt
+  const workspacePolicy = `EXISTS (SELECT 1 FROM ${table('tf_action_review_receipts')} receipt
     ${
       current
         ? `JOIN ${table('tf_action_review')} policy ON policy.id=1 AND policy.revision=receipt.revision
@@ -132,8 +149,9 @@ export function tablePolicyReceipt(table: (name: string) => string, version: num
     }
     WHERE receipt.call_id=p.id AND receipt.conversation_id=p.conversation_id AND receipt.turn_id=p.turn_id
     AND receipt.action='create-table' AND receipt.result->>'digest'=p.digest AND jsonb_array_length(p.manifest->'plans')=1
-    AND p.manifest#>>'{plans,0,input,kind}'='schema' AND p.manifest#>'{plans,0,input,expectedRevision}'='null'::jsonb
-    AND p.manifest#>'{plans,0,before}'='null'::jsonb)`;
+    AND p.manifest#>>'{plans,0,input,kind}' IN ('schema','import'))`;
+  if (version < 149) return workspacePolicy;
+  return `(${workspacePolicy} OR ${tablePlanApprovalReceipt(table, version, current)})`;
 }
 
 export function tablePolicyState(table: (name: string) => string, version: number) {
@@ -292,12 +310,32 @@ export type StoredToolActivity = {
 };
 type BlockingWorkflow = z.infer<typeof blockingWorkflowsSchema>[number];
 const blockingWorkflowsSchema = z.array(z.object({ id: z.uuid(), name: z.string().min(1).max(256) })).max(5);
+const mcpEgressDeniedSchema = z.union([
+  z.object({ error: z.literal('mcp-egress-denied') }),
+  z.object({ result: z.object({ error: z.literal('mcp-egress-denied') }) }),
+]);
+const investigationBoundaryDeniedSchema = z.union([
+  z.object({ error: z.literal('investigation-boundary-denied') }),
+  z.object({ result: z.object({ error: z.literal('investigation-boundary-denied') }) }),
+]);
 
 export async function storedToolActivity(
   tx: AuthorizationTransaction,
   row: StoredToolRow,
   viewer: { admin?: boolean } = {},
 ): Promise<StoredToolActivity> {
+  if (row.status === 'blocked' && mcpEgressDeniedSchema.safeParse(row.output).success)
+    return {
+      status: 'blocked',
+      detail:
+        'Not run: this chat includes data from a connected integration, which TulipFarm doesn’t pass to other tools.',
+    };
+  if (row.status === 'blocked' && investigationBoundaryDeniedSchema.safeParse(row.output).success)
+    return {
+      status: 'blocked',
+      detail:
+        'Not run: this chat is in read-only GitHub investigation mode, which blocks other tools. End the investigation or start a new chat to use this tool.',
+    };
   if (row.status === 'blocked' && row.tool === 'tables.propose') {
     const detail = viewer.admin ? adminTableDenial : deniedProposalDetail(row.call);
     if (detail) return { status: 'blocked', detail };
@@ -371,7 +409,7 @@ async function savedToolStatus(
   const result = z
     .object({ provider: z.never().optional(), result: z.unknown(), sources: z.array(z.unknown()) })
     .safeParse(row.output);
-  if (row.status === 'completed') return toolOutcomeStatus(result.success ? result.data.result : row.output);
+  if (row.status === 'completed') return toolOutcomeStatus(result.success ? result.data.result : row.output, row.tool);
   if (row.status === 'blocked' || row.status === 'failed') return row.status;
   if (
     row.tool === 'mcp.call' &&
@@ -401,14 +439,15 @@ async function savedToolStatus(
     ).rows[0];
     if (call?.status === 'awaiting-approval') return call.decision ? 'queued' : 'waiting';
   }
-  if (
-    row.tool === 'coding.run' &&
-    (await tx.client.query('SELECT to_regclass($1) AS name', [table('tf_coding_runs')])).rows[0]?.name
-  ) {
-    const run = (await tx.client.query(`SELECT status, decision FROM ${table('tf_coding_runs')} WHERE id=$1`, [row.id]))
-      .rows[0];
-    if (run?.status === 'running') return 'running';
-    if (run?.status === 'waiting') return run.decision === 'pending' ? 'waiting' : 'queued';
+  if (row.tool === 'coding.run') {
+    if ((await tx.client.query('SELECT to_regclass($1) AS name', [table('tf_coding_runs')])).rows[0]?.name) {
+      const run = (
+        await tx.client.query(`SELECT status, decision FROM ${table('tf_coding_runs')} WHERE id=$1`, [row.id])
+      ).rows[0];
+      if (run?.status === 'running') return 'running';
+      if (run?.status === 'waiting') return run.decision === 'pending' ? 'waiting' : 'queued';
+    }
+    if (row.status === 'waiting') return 'running';
   }
   if (
     row.status === 'waiting' &&

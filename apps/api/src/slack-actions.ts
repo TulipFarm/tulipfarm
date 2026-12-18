@@ -59,6 +59,38 @@ const rowDraftReplies = {
   decided: 'This row change was already decided. Nothing else was changed.',
 } as const;
 
+function registerDestinationsRoute(
+  routes: FastifyInstance,
+  auth: ReturnType<typeof registerAuth>['auth'],
+  handlers: {
+    get: (workspaceId: string, userId: string) => unknown;
+    put: (
+      workspaceId: string,
+      userId: string,
+      body: unknown,
+      reply: { code: (status: number) => { send: (body: unknown) => unknown } },
+    ) => unknown;
+  },
+) {
+  for (const method of ['GET', 'PUT'] as const)
+    routes.route({
+      method,
+      url: '/workspaces/:workspaceId/slack/destinations',
+      schema: { hide: true },
+      handler: async (request, reply) => {
+        if (method === 'PUT' && request.headers.origin !== authConfig().webOrigin)
+          return reply.code(403).send({ error: 'untrusted-origin' });
+        const session = await requestSession(request, auth);
+        if (!session) return reply.code(401).send({ error: 'sign-in-required' });
+        const parsed = z.object({ workspaceId: z.uuid() }).safeParse(request.params);
+        if (!parsed.success) return reply.code(400).send({ error: 'invalid-request' });
+        return method === 'GET'
+          ? handlers.get(parsed.data.workspaceId, session.user.id)
+          : handlers.put(parsed.data.workspaceId, session.user.id, request.body, reply);
+      },
+    });
+}
+
 export function registerSlackActions(
   app: FastifyInstance,
   options: {
@@ -70,7 +102,18 @@ export function registerSlackActions(
   },
 ) {
   const settings = slackActionSettings();
-  if (!settings) return;
+  if (!settings) {
+    app.register(async routes => {
+      routes.addHook('onRequest', async (_request, reply) => {
+        reply.header('Cache-Control', 'no-store');
+      });
+      registerDestinationsRoute(routes, options.auth, {
+        get: () => ({ destinations: [] }),
+        put: (_workspaceId, _userId, _body, reply) => reply.code(503).send({ error: 'slack-action-unavailable' }),
+      });
+    });
+    return;
+  }
   const config = slackConfigurationSchema.parse(JSON.parse(process.env.SLACK_CONFIGURATION ?? ''));
   const channels = createSlackChannelAgents({ ...settings, runtime: options.runtime, model: null });
   const followUps = createFollowUps(options.runtime);
@@ -250,21 +293,10 @@ export function registerSlackActions(
       const p = z.object({ workspaceId: z.uuid(), destinationId: z.uuid() }).parse(request.params);
       return service.destination(p.workspaceId, session.user.id, p.destinationId);
     });
-    for (const method of ['GET', 'PUT'] as const)
-      routes.route({
-        method,
-        url: '/workspaces/:workspaceId/slack/destinations',
-        handler: async (request, reply) => {
-          if (method === 'PUT' && request.headers.origin !== authConfig().webOrigin)
-            return reply.code(403).send({ error: 'untrusted-origin' });
-          const session = await requestSession(request, options.auth);
-          if (!session) return reply.code(401).send({ error: 'sign-in-required' });
-          const { workspaceId } = z.object({ workspaceId: z.uuid() }).parse(request.params);
-          return method === 'GET'
-            ? service.destinations(workspaceId, session.user.id)
-            : service.configureDestination(workspaceId, session.user.id, request.body);
-        },
-      });
+    registerDestinationsRoute(routes, options.auth, {
+      get: (workspaceId, userId) => service.destinations(workspaceId, userId),
+      put: (workspaceId, userId, body) => service.configureDestination(workspaceId, userId, body),
+    });
     for (const method of ['GET', 'PUT'] as const)
       routes.route({
         method,

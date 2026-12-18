@@ -3,10 +3,13 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { AccessDenied, resolveHuman } from '@tulipfarm/access';
 import { executionConfiguration } from '@tulipfarm/config/execution';
+import { planModelName } from '@tulipfarm/config/plan-models';
+import { createSubscriptions } from '@tulipfarm/integrations/subscriptions';
 import { isFeatureEnabled, errorAttributes } from '@tulipfarm/observability';
 import { codingAgentLabels, codingAgents } from '@tulipfarm/agents/coding-run-contracts';
 import {
   codeModeAvailabilitySchema,
+  codingModelSchema,
   codeSessionRequestAnswerSchema,
   codeSessionRequestViewSchema,
   codeSessionStartInputSchema,
@@ -47,7 +50,7 @@ const sessionParams = workspaceParams.extend({ sessionId: z.uuid() });
 const requestParams = sessionParams.extend({ requestId: z.uuid() });
 
 const startSessionBody = z.strictObject({
-  request: z.string().trim().min(1).max(16000),
+  request: z.string().trim().min(1),
   title: z.string().trim().min(1).max(240).optional(),
   tableId: z.uuid().optional(),
   rowId: z.uuid().optional(),
@@ -112,6 +115,7 @@ export function createCodeSessionService(options: {
   ensureDevPlans?: (workspaceId: string, userId: string) => Promise<void>;
 }) {
   const { runtime, workflows, ensureDevPlans } = options;
+  const subscriptions = createSubscriptions({ runtime });
   const actorOf = (workspaceId: string, userId: string) =>
     runtime.transaction(workspaceId, commonCompatibility, tx => resolveHuman(tx, userId));
 
@@ -128,74 +132,52 @@ export function createCodeSessionService(options: {
       const execConfig = executionConfiguration();
       const spawnboxReady = execConfig.mode !== 'off' || devSessionsAllowed();
 
-      const { githubAccounts, connectedPlanProviders } = await runtime.transaction(
-        workspaceId,
-        commonCompatibility,
-        async tx => {
-          const githubTable = qualified(tx.schema, 'tf_github_accounts');
-          const ghRes = await tx.client.query(
-            `SELECT id, COALESCE(identity->>'login', identity->>'name', id::text) AS login
+      const githubAccounts = await runtime.transaction(workspaceId, commonCompatibility, async tx => {
+        const githubTable = qualified(tx.schema, 'tf_github_accounts');
+        const ghRes = await tx.client.query(
+          `SELECT id, COALESCE(identity->>'login', identity->>'name', id::text) AS login
              FROM ${githubTable}
              WHERE state = 'active' AND owner_membership_id = $1 AND use_for_coding = true
              ORDER BY created_at DESC`,
-            [actor.membershipId],
-          );
+          [actor.membershipId],
+        );
 
-          const connectionsTable = qualified(tx.schema, 'tf_subscription_connections');
-          const grantsTable = qualified(tx.schema, 'tf_subscription_grants');
-          const teamMembersTable = qualified(tx.schema, 'tf_member_teams');
-          const planRes = await tx.client.query(
-            `SELECT DISTINCT c.provider
-             FROM ${connectionsTable} c
-             WHERE c.state = 'connected'
-               AND c.use_for_coding = true
-               AND (
-                 c.owner_membership_id = $1
-                 OR EXISTS (
-                   SELECT 1 FROM ${grantsTable} g
-                   WHERE g.connection_id = c.id
-                     AND (
-                       g.grantee = 'workspace'
-                       OR g.membership_id = $1
-                       OR (g.team_id IS NOT NULL AND EXISTS (
-                         SELECT 1 FROM ${teamMembersTable} tm
-                         WHERE tm.team_id = g.team_id AND tm.membership_id = $1
-                       ))
-                     )
-                 )
-               )`,
-            [actor.membershipId],
-          );
-
-          return {
-            githubAccounts: ghRes.rows
-              .filter(row => typeof row.id === 'string' && typeof row.login === 'string')
-              .map(row => ({ id: row.id, login: row.login })),
-            connectedPlanProviders: new Set(planRes.rows.map(row => String(row.provider ?? ''))),
-          };
-        },
-      );
+        return ghRes.rows
+          .filter(row => typeof row.id === 'string' && typeof row.login === 'string')
+          .map(row => ({ id: row.id, login: row.login }));
+      });
 
       const providerByAgent = {
         'claude-code': 'claude',
         codex: 'chatgpt',
         copilot: 'copilot',
+        pi: null,
       } as const;
+      const hasBuiltInPi = Boolean(process.env.ANTHROPIC_API_KEY?.trim()) || devSessionsAllowed();
 
-      const agents = codingAgents.map(agent => {
-        const provider = providerByAgent[agent];
-        const hasPlan = connectedPlanProviders.has(provider);
-        return {
-          agent,
-          label: codingAgentLabels[agent],
-          available: spawnboxReady && hasPlan,
-          reason: !spawnboxReady
-            ? 'Code execution sandbox is not configured on this deployment.'
-            : !hasPlan
-              ? `Connect your ${codingAgentLabels[agent]} plan in Settings → Models to run this agent.`
-              : null,
-        };
-      });
+      const agents = await Promise.all(
+        codingAgents.map(async agent => {
+          const provider = providerByAgent[agent];
+          const plan =
+            provider && (await subscriptions.eligible(workspaceId, provider, actor.membershipId, 'coding'))[0];
+          const hasCredential = provider === null ? hasBuiltInPi : !!plan;
+          return {
+            agent,
+            label: codingAgentLabels[agent],
+            models: (plan?.modelDetails ?? [])
+              .filter(model => codingModelSchema.safeParse(model.slug).success)
+              .map(({ slug, label }) => ({ slug, label: planModelName(slug, label) })),
+            available: spawnboxReady && hasCredential,
+            reason: !spawnboxReady
+              ? 'Code execution sandbox is not configured on this deployment.'
+              : !hasCredential
+                ? provider === null
+                  ? 'Built-in Pi harness requires a configured model API key on this deployment.'
+                  : `Connect your ${codingAgentLabels[agent]} plan in Settings → Models to run this agent.`
+                : null,
+          };
+        }),
+      );
 
       return {
         enabled,

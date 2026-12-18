@@ -1,10 +1,19 @@
 import { z } from 'zod';
 import { createWorkspaceSchema } from './contracts.ts';
-import { onboardingGoalIds, onboardingPersonas, starterAgentIds } from './onboarding-catalog.ts';
+import { onboardingGoalIds, onboardingPersonas, onboardingWorkAreaIds, starterAgentIds } from './onboarding-catalog.ts';
 
 export const onboardingTokenSchema = z.string().regex(/^[a-f0-9]{64}$/);
 export const workspaceUrlAvailabilitySchema = z.strictObject({ available: z.boolean() });
 const answerText = z.string().trim().min(1).max(300);
+
+export const onboardingFirstAgentSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    instructions: z.string().trim().min(1),
+    templateId: z.string().trim().min(1).max(60).nullable().optional(),
+  })
+  .strict();
+export type OnboardingFirstAgent = z.infer<typeof onboardingFirstAgentSchema>;
 
 export const onboardingProfileSchema = z
   .object({
@@ -21,6 +30,9 @@ export const onboardingProfileSchema = z
       .default(null),
     site: z.string().trim().max(600).nullable().default(null),
     persona: z.enum(onboardingPersonas).nullable().default(null),
+    workAreas: z.array(z.enum(onboardingWorkAreaIds)).max(onboardingWorkAreaIds.length).default([]),
+    tools: z.array(z.string().trim().min(1).max(40)).max(30).default([]),
+    firstAgent: onboardingFirstAgentSchema.nullable().default(null),
     answers: z
       .array(z.object({ question: answerText, answer: answerText }).strict())
       .max(4)
@@ -41,6 +53,9 @@ export const emptyOnboardingProfile: OnboardingProfile = {
   website: null,
   site: null,
   persona: null,
+  workAreas: [],
+  tools: [],
+  firstAgent: null,
   answers: [],
   selectedAgents: [],
   agentRequests: [],

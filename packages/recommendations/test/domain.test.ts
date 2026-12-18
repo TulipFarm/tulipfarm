@@ -4,11 +4,13 @@ import {
   collectRecommendationContext,
   combineRecommendations,
   fallbackRecommendations,
+  parseGeneratedRecommendations,
   readSavedRecommendations,
   recommend,
   recommendationContextFingerprint,
   recommendationFacts,
   recommendationPolicy,
+  RecommendationValidationError,
   validateGeneratedRecommendations,
 } from '../dist/index.js';
 import { configureKeepPersonalMemory } from '@tulipfarm/conversations/personal-memory';
@@ -174,6 +176,60 @@ test('strict generated JSON rejects tools, unknown sources, brands, provider cla
       JSON.stringify([generated({ label: 'Read Google Calendar', sources: [google.key] })]),
       gmailContext,
     ),
+  );
+});
+
+test('parseGeneratedRecommendations unwraps fenced JSON, keeps valid items, and attaches matching brand sources', () => {
+  const githubEntry = {
+    ...entry('integration', tableId),
+    provider: 'github' as const,
+    capabilities: ['github.private.read'],
+  };
+  const githubContext = context([entry(), githubEntry], { ...fresh, github: true });
+  const fenced = `\`\`\`json\n${JSON.stringify([
+    generated({
+      id: 'valid-with-extra-key',
+      brands: ['github', 'slack'],
+      sources: [`memory:${memberId}`, 'table:missing'],
+      reason: 'ignored extra key',
+    }),
+    generated({
+      id: 'bad-unconnected-mcp',
+      label: 'Review MCP server docs',
+      action: { kind: 'prompt', prompt: 'Inspect MCP notes.' },
+    }),
+    generated({
+      id: 'bad-tools',
+      tools: ['send-email'],
+    }),
+    generated({
+      id: 'bad-open',
+      action: { kind: 'open', destination: 'files' },
+    }),
+  ])}\n\`\`\``;
+  const parsed = parseGeneratedRecommendations(fenced, githubContext);
+  assert.deepEqual(parsed, [
+    {
+      ...generated({ id: 'valid-with-extra-key' }),
+      brands: ['github'],
+      sources: [`memory:${memberId}`, githubEntry.key],
+    },
+  ]);
+
+  const wrapped = `Here are your suggestions:\n${JSON.stringify({ items: [generated()] })}`;
+  assert.deepEqual(parseGeneratedRecommendations(wrapped, context()), [generated()]);
+
+  assert.throws(
+    () => parseGeneratedRecommendations(JSON.stringify([generated({ label: 'Read my Slack messages' })]), context()),
+    error => error instanceof RecommendationValidationError && error.reason === 'no-valid-items',
+  );
+  assert.throws(
+    () => parseGeneratedRecommendations('not json at all', context()),
+    error => error instanceof RecommendationValidationError && error.reason === 'invalid-json',
+  );
+  assert.throws(
+    () => parseGeneratedRecommendations(' '.repeat(17000), context()),
+    error => error instanceof RecommendationValidationError && error.reason === 'response-too-large',
   );
 });
 

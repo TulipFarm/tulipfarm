@@ -9,7 +9,7 @@ export const mcpCallSchema = z.discriminatedUnion('tool', [
     query: z.string().max(256),
     offset: z.int().min(0).max(2000).default(0),
   }),
-  z.strictObject({ tool: z.literal('mcp.describe'), handle: mcpHandleSchema }),
+  z.strictObject({ tool: z.literal('mcp.describe'), handle: z.string().min(1).max(256) }),
 ]);
 export type McpCall = z.infer<typeof mcpCallSchema>;
 export const mcpCatalogEntrySchema = z.strictObject({
@@ -29,6 +29,7 @@ export const mcpModelCatalogSchema = z.strictObject({
         name: z.string().min(1).max(200),
         ownership: z.enum(['personal', 'shared']),
         toolsOn: z.int().min(0),
+        paused: z.boolean().optional(),
       }),
     )
     .max(20)
@@ -55,11 +56,12 @@ export const mcpExecutionResultSchema = z.discriminatedUnion('kind', [
     kind: z.literal('catalog'),
     provider: z.literal('workspace-mcp'),
     tools: z.array(mcpCatalogEntrySchema).max(16),
+    error: z.string().optional(),
   }),
   z.strictObject({
     kind: z.literal('search'),
     provider: z.literal('workspace-mcp'),
-    tools: z.array(mcpCatalogEntrySchema.omit({ inputSchema: true })).max(10),
+    tools: z.array(mcpCatalogEntrySchema.omit({ inputSchema: true, revision: true })).max(10),
     nextOffset: z.int().nullable(),
   }),
 ]);

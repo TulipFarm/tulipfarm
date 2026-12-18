@@ -92,7 +92,14 @@ export const replaceAgentActivationSchema = z.strictObject({
   expectedActivationIds: z.array(uuidSchema).max(100),
 });
 export const agentListSchema = z.object({
-  agents: z.array(savedAgentSchema),
+  agents: z.array(
+    savedAgentSchema.extend({
+      summary: z
+        .object({ instructions: z.string(), active: z.boolean(), canInvoke: z.boolean() })
+        .nullable()
+        .optional(),
+    }),
+  ),
   count: z.number().optional(),
   nextCursor: z.uuid().nullable(),
 });
@@ -104,9 +111,17 @@ export const definitionSharingCandidatesSchema = z.object({
 export class AgentError extends Error {
   readonly code: string;
   readonly status: number;
-  constructor(code: string, status = 409) {
+  readonly details?: {
+    reason: 'requester-access-denied' | 'enrolled-team-grant-incompatible' | 'team-not-assignable';
+    assetId?: string;
+    permission?: string;
+    compatibleTeams: { id: string; name: string }[];
+  };
+  constructor(code: string, status = 409, details?: AgentError['details']) {
     super(code);
+    this.name = 'AgentError';
     this.code = code;
     this.status = status;
+    if (details) this.details = details;
   }
 }

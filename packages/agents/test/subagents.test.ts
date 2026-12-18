@@ -116,7 +116,7 @@ test('delegation refuses past the depth limit and the concurrent child limit', a
   assert.equal(pool.active, 0);
 
   assert.equal(delegateCallSchema.safeParse(call(Array.from({ length: 6 }, (_, i) => helper(`H${i}`)))).success, false);
-  assert.equal(delegateCallSchema.safeParse(call([helper('Alpha')], 301)).success, false);
+  assert.equal(delegateCallSchema.safeParse(call([helper('Alpha')], subagentLimits.maximumSeconds + 1)).success, false);
   assert.equal(subagentLimits.children, 5);
   assert.equal(subagentLimits.depth, 3);
 });
@@ -279,11 +279,10 @@ test('delegated task request IDs are stable, UUID-shaped, and bounded by the chi
   assert.throws(() => delegatedRequestId(callId, 5), RangeError);
 });
 
-test('only chats are offered agents.delegate, and it is refused without a reply context', async () => {
+test('agents.delegate is offered in chat and to granted agents, and refused without a reply context', async () => {
   assert.ok(discoverToolNames({ kind: 'chat' }).includes('agents.delegate'));
-  assert.ok(
-    !discoverToolNames({ kind: 'agent', tools: ['agents.delegate', 'web.search'] }).includes('agents.delegate'),
-  );
+  assert.ok(discoverToolNames({ kind: 'agent', tools: ['agents.delegate', 'web.search'] }).includes('agents.delegate'));
+  assert.ok(!discoverToolNames({ kind: 'agent', tools: ['web.search'] }).includes('agents.delegate'));
   const context = {
     workspaceId: '11111111-1111-4111-8111-111111111111',
     actor: { userId: '22222222-2222-4222-8222-222222222222' },

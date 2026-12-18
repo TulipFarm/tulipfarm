@@ -14,10 +14,11 @@ import { describeValue } from './definition-description';
 type Workflow = z.infer<typeof workflowSchema>;
 type CodingStep = Extract<Definition['steps'][number], { kind: 'coding' }>;
 
-const agents: Record<CodingStep['agent'], { name: string; provider: PlanProvider }> = {
+const agents: Record<CodingStep['agent'], { name: string; provider: PlanProvider | null }> = {
   'claude-code': { name: 'Claude Code', provider: 'claude' },
   codex: { name: 'Codex', provider: 'chatgpt' },
   copilot: { name: 'Copilot', provider: 'copilot' },
+  pi: { name: 'Pi', provider: null },
 };
 
 const firstOn = 'first';
@@ -118,9 +119,12 @@ function CodingStepRow({
 }) {
   const id = useId();
   const agent = agents[step.agent];
-  const plans = useOwnPlans(workspaceId, agent.provider).filter(
-    plan => plan.state === 'connected' && (plan.useForCoding || plan.connectionId === step.planConnectionId),
-  );
+  const ownPlans = useOwnPlans(workspaceId, agent.provider ?? 'claude');
+  const plans = agent.provider
+    ? ownPlans.filter(
+        plan => plan.state === 'connected' && (plan.useForCoding || plan.connectionId === step.planConnectionId),
+      )
+    : [];
   const github = useGitHubAccounts(workspaceId);
   const secrets = useSecrets(workspaceId, true);
   const logins =
@@ -133,13 +137,15 @@ function CodingStepRow({
             : [],
         )
       : [];
-  const planOptions = [
-    { value: firstOn, label: 'First account with Coding on' },
-    ...plans.map(plan => ({
-      value: plan.connectionId,
-      label: `${accountLabel(agent.provider, plan.account)}${plan.useForCoding ? '' : ' (Coding off)'}`,
-    })),
-  ];
+  const planOptions = agent.provider
+    ? [
+        { value: firstOn, label: 'First account with Coding on' },
+        ...plans.map(plan => ({
+          value: plan.connectionId,
+          label: `${accountLabel(agent.provider!, plan.account)}${plan.useForCoding ? '' : ' (Coding off)'}`,
+        })),
+      ]
+    : [];
   const loginOptions = [
     { value: firstOn, label: 'First login with Coding on' },
     ...logins.map(item => ({ value: item.login, label: `@${item.login}${item.on ? '' : ' (Coding off)'}` })),
@@ -158,14 +164,21 @@ function CodingStepRow({
         <p className="truncate text-sm font-medium">{agent.name}</p>
         <p className="truncate text-sm text-muted-foreground">{repository}</p>
       </div>
-      <AccountSelect
-        id={`${id}-plan`}
-        label={`${providerLabels[agent.provider]} account`}
-        options={planOptions}
-        value={step.planConnectionId ?? firstOn}
-        disabled={disabled}
-        onChange={value => onChange({ planConnectionId: value === firstOn ? undefined : value })}
-      />
+      {agent.provider ? (
+        <AccountSelect
+          id={`${id}-plan`}
+          label={`${providerLabels[agent.provider]} account`}
+          options={planOptions}
+          value={step.planConnectionId ?? firstOn}
+          disabled={disabled}
+          onChange={value => onChange({ planConnectionId: value === firstOn ? undefined : value })}
+        />
+      ) : (
+        <div className="grid gap-1.5">
+          <span className="text-xs font-medium text-muted-foreground">Account</span>
+          <p className="text-sm text-muted-foreground">Built-in (workspace credits)</p>
+        </div>
+      )}
       <AccountSelect
         id={`${id}-github`}
         label="GitHub login"

@@ -4,18 +4,11 @@ import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { createApiCallGuard } from './api-call-guard.ts';
 import { readOnlyCall, type FrameworkCall } from './tools.ts';
 
-const repeatableTools = new Set<string>([
-  'agents.context',
-  'agents.status',
-  'slack.resolve',
-  'tables.import.file',
-  'workflows.list',
-  'workflows.read',
-  'workflows.providers',
-]);
+const repeatableTools = new Set<string>(['tables.import.file']);
 // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
 const rerunAfterWrite = new Set<string>(['apps.preview.build']);
-const repeatable = (call: { tool: string; method?: unknown }) => repeatableTools.has(call.tool) || readOnlyCall(call);
+const repeatable = (call: { tool: string; method?: unknown; action?: unknown; importSelection?: unknown }) =>
+  repeatableTools.has(call.tool) || readOnlyCall(call);
 const failedOutput = (output: string) => {
   try {
     const value: unknown = JSON.parse(output.slice(output.indexOf('{')));

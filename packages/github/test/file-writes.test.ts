@@ -122,7 +122,7 @@ for (const operation of [...fileOperations, forkOperation])
     }
   });
 
-test('file payload rejects unsafe paths, malformed text, excessive batches and generic authority fields', () => {
+test('file payload rejects unsafe paths, malformed text, overlapping files and generic authority fields', () => {
   const valid = fileOperations[0];
   assert.equal(githubBatchInputSchema.safeParse({ actions: [valid] }).success, true);
   for (const change of [
@@ -140,7 +140,7 @@ test('file payload rejects unsafe paths, malformed text, excessive batches and g
     { url: 'https://attacker.test' },
   ])
     assert.equal(githubBatchInputSchema.safeParse({ actions: [{ ...valid, ...change }] }).success, false);
-  assert.equal(githubBatchInputSchema.safeParse({ actions: Array.from({ length: 9 }, () => valid) }).success, false);
+  assert.equal(githubBatchInputSchema.safeParse({ actions: Array.from({ length: 9 }, () => valid) }).success, true);
   assert.equal(
     githubBatchInputSchema.safeParse({
       actions: [

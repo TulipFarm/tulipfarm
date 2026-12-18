@@ -11,6 +11,7 @@ import { fixture, connect } from '../../workspace-storage/test/integration/fixtu
 import { inTransaction } from '../../workspace-storage/src/provisioning.ts';
 import { closeTransactionMemos, openTransactionMemos } from '@tulipfarm/workspace-storage/transaction-reads';
 import {
+  AuthorizationLockUpgradeError,
   forgetMembers,
   lockAndPrefetchHuman,
   lockAndResolveHuman,
@@ -286,6 +287,92 @@ test('a sibling query still waiting when the read lock and member read settle ge
     assert.deepEqual(failures, []);
   } finally {
     await connection.end().catch(() => {});
+    await setup.close();
+  }
+});
+
+test('authorization lock rejects read-to-write upgrades and skips redundant re-locks', async () => {
+  const setup = await fixture();
+  const workspace = await setup.create();
+  const connection = await connect(setup.login(workspace));
+  try {
+    await inTransaction(connection, async client => {
+      const memos = openTransactionMemos(client);
+      const tx = { client, schema: workspace.names.schema };
+      try {
+        await lockAuthorization(tx, 'read');
+        let queries = 0;
+        const query = client.query;
+        client.query = (...args) => (queries++, query.apply(client, args));
+        await lockAuthorization(tx, 'read');
+        assert.equal(queries, 0);
+        await assert.rejects(lockAuthorization(tx, 'write'), AuthorizationLockUpgradeError);
+        await assert.rejects(lockAndResolveHuman(tx, workspace.userId, 'write'), AuthorizationLockUpgradeError);
+        await assert.rejects(lockAndPrefetchHuman(tx, workspace.userId, 'write'), AuthorizationLockUpgradeError);
+        assert.equal(queries, 0);
+      } finally {
+        closeTransactionMemos(client, memos);
+      }
+    });
+
+    await inTransaction(connection, async client => {
+      const memos = openTransactionMemos(client);
+      const tx = { client, schema: workspace.names.schema };
+      try {
+        const actor = await lockAndResolveHuman(tx, workspace.userId, 'write');
+        assert.deepEqual(actor, {
+          kind: 'human',
+          userId: workspace.userId,
+          membershipId: workspace.membershipId,
+        });
+        let queries = 0;
+        const query = client.query;
+        client.query = (...args) => (queries++, query.apply(client, args));
+        await lockAuthorization(tx, 'read');
+        await lockAuthorization(tx, 'write');
+        assert.deepEqual(await lockAndResolveHuman(tx, workspace.userId, 'read'), actor);
+        assert.deepEqual(await lockAndResolveHuman(tx, workspace.userId, 'write'), actor);
+        assert.equal(queries, 0);
+      } finally {
+        closeTransactionMemos(client, memos);
+      }
+    });
+  } finally {
+    await connection.end();
+    await setup.close();
+  }
+});
+
+test('concurrent transactions holding read authorization locks fail fast instead of deadlocking on write upgrade', async () => {
+  const setup = await fixture();
+  const workspace = await setup.create();
+  const first = await connect(setup.login(workspace));
+  const second = await connect(setup.login(workspace));
+  try {
+    let atBarrier = 0;
+    let releaseBarrier: (() => void) | undefined;
+    const barrier = new Promise<void>(resolve => {
+      releaseBarrier = resolve;
+    });
+    const runAttempt = (client: Awaited<ReturnType<typeof connect>>) =>
+      inTransaction(client, async txClient => {
+        const memos = openTransactionMemos(txClient);
+        const tx = { client: txClient, schema: workspace.names.schema };
+        try {
+          await lockAuthorization(tx, 'read');
+          atBarrier++;
+          if (atBarrier >= 2) releaseBarrier?.();
+          await barrier;
+          await assert.rejects(lockAuthorization(tx, 'write'), AuthorizationLockUpgradeError);
+        } finally {
+          closeTransactionMemos(txClient, memos);
+        }
+      });
+    await Promise.all([runAttempt(first), runAttempt(second)]);
+    assert.equal(atBarrier, 2);
+  } finally {
+    await first.end();
+    await second.end();
     await setup.close();
   }
 });

@@ -28,15 +28,59 @@ const hostPattern =
 
 const bare = (hostname: string) => hostname.replace(/^\[(.*)\]$/, '$1').toLowerCase();
 
-export function modelEndpointHosts(env: Record<string, string | undefined>): ReadonlySet<string> {
+export type ModelEndpointHostRule = Readonly<{
+  host: string;
+  port: number | null;
+  allowHttp: boolean;
+}>;
+
+export function modelEndpointRules(env: Record<string, string | undefined>): readonly ModelEndpointHostRule[] {
   const entries = (env.MODEL_ENDPOINT_HOSTS ?? '')
     .split(',')
-    .map(entry => bare(entry.trim()))
+    .map(entry => entry.trim())
     .filter(Boolean);
-  for (const entry of entries)
-    if (!hostPattern.test(entry))
-      throw new Error(`MODEL_ENDPOINT_HOSTS: ${JSON.stringify(entry)} is not a host name (no scheme, port or path)`);
-  return new Set(entries);
+  const rules: ModelEndpointHostRule[] = [];
+  for (const raw of entries) {
+    const parts = raw.split(';');
+    if (parts.length > 2 || (parts.length === 2 && parts[1]!.trim().toLowerCase() !== 'http'))
+      throw new Error(
+        `MODEL_ENDPOINT_HOSTS: ${JSON.stringify(raw)} is not a valid host entry (expected host[:port][;http])`,
+      );
+    const allowHttp = parts.length === 2;
+    const hostPort = parts[0]!.trim();
+    let host = hostPort;
+    let port: number | null = null;
+    if (hostPort.startsWith('[')) {
+      const end = hostPort.indexOf(']');
+      if (end === -1)
+        throw new Error(`MODEL_ENDPOINT_HOSTS: ${JSON.stringify(raw)} is not a host name (no scheme, port or path)`);
+      host = bare(hostPort.slice(0, end + 1));
+      const rest = hostPort.slice(end + 1);
+      if (rest) {
+        if (!/^:\d+$/.test(rest)) throw new Error(`MODEL_ENDPOINT_HOSTS: ${JSON.stringify(raw)} has an invalid port`);
+        port = Number(rest.slice(1));
+      }
+    } else if (hostPort.includes(':') && !/^[0-9a-f:]+$/i.test(hostPort)) {
+      const colon = hostPort.lastIndexOf(':');
+      const maybePort = hostPort.slice(colon + 1);
+      if (!/^\d+$/.test(maybePort))
+        throw new Error(`MODEL_ENDPOINT_HOSTS: ${JSON.stringify(raw)} is not a host name (no scheme, port or path)`);
+      host = bare(hostPort.slice(0, colon));
+      port = Number(maybePort);
+    } else {
+      host = bare(hostPort);
+    }
+    if (port !== null && (!Number.isInteger(port) || port < 1 || port > 65535))
+      throw new Error(`MODEL_ENDPOINT_HOSTS: ${JSON.stringify(raw)} has an invalid port`);
+    if (!hostPattern.test(host))
+      throw new Error(`MODEL_ENDPOINT_HOSTS: ${JSON.stringify(raw)} is not a host name (no scheme, port or path)`);
+    rules.push(Object.freeze({ host, port, allowHttp }));
+  }
+  return Object.freeze(rules);
+}
+
+export function modelEndpointHosts(env: Record<string, string | undefined>): ReadonlySet<string> {
+  return new Set(modelEndpointRules(env).map(rule => rule.host));
 }
 
 export function modelEndpointShapeProblem(endpoint: string): string | null {
@@ -76,22 +120,41 @@ export function modelEndpointProblem(
   const url = new URL(endpoint);
   if (endpoint !== normalizeModelEndpoint(endpoint)) return 'must be normalized with a trailing slash';
   const host = bare(url.hostname);
+  const effectivePort = url.port ? Number(url.port) : url.protocol === 'http:' ? 80 : 443;
+  let rules: readonly ModelEndpointHostRule[] | undefined;
+  const loadRules = () => {
+    rules ??= modelEndpointRules(env);
+    return rules;
+  };
+  const matchesRule = (allowHttpOnly: boolean) =>
+    loadRules().some(
+      rule =>
+        rule.host === host && (rule.port === null || rule.port === effectivePort) && (!allowHttpOnly || rule.allowHttp),
+    );
   if (url.protocol === 'http:') {
-    if (!loopbackHosts.has(host)) return 'must use https (http is allowed only for localhost)';
-    if (env.NODE_ENV === 'production') return 'must use https in production';
+    let explicitHttp = false;
+    try {
+      explicitHttp = matchesRule(true);
+    } catch (error) {
+      return (error as Error).message;
+    }
+    if (!explicitHttp) {
+      if (!loopbackHosts.has(host)) return 'must use https (http is allowed only for localhost)';
+      if (env.NODE_ENV === 'production') return 'must use https in production';
+    }
   }
   const builtIn =
     provider === 'azure'
       ? url.protocol === 'https:' && !url.port && url.pathname === '/' && azureHost.test(host)
       : provider !== 'openai-compatible' && url.origin === new URL(defaultModelEndpoints[provider]).origin;
   if (builtIn) return null;
-  let allowed: ReadonlySet<string>;
+  let matched = false;
   try {
-    allowed = modelEndpointHosts(env);
+    matched = matchesRule(false);
   } catch (error) {
     return (error as Error).message;
   }
-  return allowed.has(host) ? null : `host ${host} is not in MODEL_ENDPOINT_HOSTS`;
+  return matched ? null : `host ${host} is not in MODEL_ENDPOINT_HOSTS`;
 }
 
 const privateIpv4 =

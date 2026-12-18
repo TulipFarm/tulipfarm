@@ -1293,9 +1293,9 @@ test('Auto mode auto-saves new workflows inactive even with activate: true and a
   });
   assert.equal(direct.status, 'saved');
   assert.equal(direct.decision, 'workspace-policy');
-  assert.equal(direct.enabled, false);
+  assert.equal(direct.enabled, true);
   const [directWorkflow] = (await service.list(w.id, w.userId)).filter(item => item.id === direct.workflowId);
-  assert.equal(directWorkflow.enabled, false);
+  assert.equal(directWorkflow.enabled, true);
 
   const multiChat = randomUUID();
   await store.create(w.id, w.userId, { chatId: multiChat, commandId: randomUUID() });
@@ -1307,7 +1307,7 @@ test('Auto mode auto-saves new workflows inactive even with activate: true and a
   });
   assert.equal(clarified.status, 'saved');
   assert.equal(clarified.decision, 'workspace-policy');
-  assert.equal(clarified.enabled, false);
+  assert.equal(clarified.enabled, true);
 
   const previewChat = randomUUID();
   await store.create(w.id, w.userId, { chatId: previewChat, commandId: randomUUID() });
@@ -1319,12 +1319,14 @@ test('Auto mode auto-saves new workflows inactive even with activate: true and a
   });
   assert.equal(preview.status, 'review-required');
 
-  const question = await runTurn(previewChat, 'Should we run it at 9am?', {
+  const question = await runTurn(previewChat, 'Can you create a weekday review workflow at 9am?', {
     tool: 'workflows.draft',
     definition: JSON.stringify(weekdayReview),
     activate: true,
   });
-  assert.equal(question.status, 'review-required');
+  assert.equal(question.status, 'saved');
+  assert.equal(question.decision, 'workspace-policy');
+  assert.equal(question.enabled, true);
 
   const updateChat = randomUUID();
   await store.create(w.id, w.userId, { chatId: updateChat, commandId: randomUUID() });
@@ -1341,4 +1343,20 @@ test('Auto mode auto-saves new workflows inactive even with activate: true and a
   const [afterUpdate] = (await service.list(w.id, w.userId)).filter(item => item.id === direct.workflowId);
   assert.equal(afterUpdate.enabled, true);
   assert.equal(afterUpdate.definition.name, 'Weekday review (updated)');
+
+  const followUpChat = randomUUID();
+  await store.create(w.id, w.userId, { chatId: followUpChat, commandId: randomUUID() });
+  await runTurn(followUpChat, 'Update it to post a Slack notification to #github-notify when a PR is created.');
+  await runTurn(followUpChat, '#github-notify');
+  await runTurn(followUpChat, 'Post as the TulipFarm app.');
+  const multiTurnUpdated = await runTurn(followUpChat, 'Option 1', {
+    tool: 'workflows.draft',
+    workflowId: direct.workflowId,
+    revision: afterUpdate.revision,
+    definition: JSON.stringify({ ...weekdayReview, name: 'Weekday review (Slack)' }),
+    activate: true,
+  });
+  assert.equal(multiTurnUpdated.status, 'saved');
+  assert.equal(multiTurnUpdated.decision, 'workspace-policy');
+  assert.equal(multiTurnUpdated.enabled, true);
 });

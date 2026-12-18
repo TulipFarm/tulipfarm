@@ -23,6 +23,7 @@ import { workspaceMcpFromEnvironment } from './workspace-mcp-composition.ts';
 import type { McpExecutionFactory } from '@tulipfarm/agents/mcp-runtime';
 import { githubTaskTools } from './github-composition.ts';
 import { withKnowledgeSourceAuthorization } from '@tulipfarm/knowledge';
+import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
 import type { KnowledgeToolsFactory } from '@tulipfarm/agents/tools';
 import { createKnowledgeTools } from './knowledge-tools-composition.ts';
 import { createSkillExecutionFactory } from '@tulipfarm/agents/skill-execution';
@@ -36,8 +37,11 @@ import { browserHost as extensionBrowserHost } from '@tulipfarm/extensions';
 import { integrationCredentialKeyring } from '@tulipfarm/integrations';
 import type { TaskBrowser, TaskCodingRuns } from '@tulipfarm/agents/task-runtime';
 import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
-import { endRunBrowser } from './browser-logins.ts';
+import { autoLoadBrowserLogins, endRunBrowser } from './browser-logins.ts';
 import { taskBrowserMeter } from './browser-usage.ts';
+import { agentChatToolsComposition } from './agent-chat-tools-composition.ts';
+import { conversationModel } from './conversation-model.ts';
+import { taskCompactor } from './task-compactor.ts';
 
 export function createTaskComposition(
   storage: Parameters<typeof createTaskRuntime>[0],
@@ -83,9 +87,26 @@ export function createTaskComposition(
         secrets: taskBrowserSecrets(secrets),
         meter: taskBrowserMeter(runtime),
         files: files ?? undefined,
+        resolveMemoryMiB: workspaceId =>
+          loadWorkspaceMachineSizes(runtime, workspaceId).then(settings => settings.browserMemoryMiB),
+        resolveCpuMillis: workspaceId =>
+          loadWorkspaceMachineSizes(runtime, workspaceId).then(settings => settings.browserCpuMillis),
         loadLogin: async ({ workspaceId, actor, sessionId, loginId }) => {
           const login = await browserLogins.use(workspaceId, actor, loginId);
           await browser!.client.loadLogin(sessionId, { id: login.id, site: login.site, state: login.state });
+          return login.site;
+        },
+        loadAvailableLogins: async ({ workspaceId, actor, sessionId, skipSites, skipLoginIds, allowedSites }) => {
+          await autoLoadBrowserLogins({
+            client: browser!.client,
+            logins: browserLogins,
+            workspaceId,
+            sessionId,
+            actor,
+            skipSites,
+            skipLoginIds,
+            allowedSites,
+          });
         },
         loadTaskState: async ({ workspaceId, taskId, sessionId }) => {
           if (!taskBrowserState.enabled()) return;
@@ -100,6 +121,7 @@ export function createTaskComposition(
         },
       }
     : undefined;
+  const skillExecution = objects ? createSkillExecutionFactory(objects, skillClient) : undefined;
   const tasks = createTaskRuntime(
     runtime,
     model,
@@ -129,7 +151,7 @@ export function createTaskComposition(
     knowledge,
     files ? taskFilesReader(files) : undefined,
     taskGoogleFilesReader(drive),
-    objects ? createSkillExecutionFactory(objects, skillClient) : undefined,
+    skillExecution,
     {
       attachments: attachments ?? undefined,
       files: files ?? undefined,
@@ -142,6 +164,13 @@ export function createTaskComposition(
     taskSecretsAccess(secrets),
     browser,
     codingRuns,
+    agentChatToolsComposition(runtime, {
+      knowledge,
+      ...(objects ? { objects: { attachments: objects, snapshots: objects }, fileBytes: objects } : {}),
+      ...(files ? { outputs: files } : {}),
+      ...(skillExecution ? { skillExecution } : {}),
+    }),
+    taskCompactor(runtime, family => conversationModel(family)),
   );
   async function endTaskBrowser(workspaceId: string, taskId: string) {
     if (!browser) return;

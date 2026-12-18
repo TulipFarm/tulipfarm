@@ -8,8 +8,14 @@ import {
   githubExcludePatternProblem,
   type GitHubKnowledgeSettings,
 } from '@tulipfarm/knowledge/github-contracts';
-import { apiOrigin } from '@/lib/auth';
-import { jsonResponse, readJson, requestSignal, responseError } from '@/lib/http';
+import { KnowledgeRequestError } from './knowledge-request-error';
+import {
+  createKnowledgeProviderClient,
+  knowledgeErrorMessage,
+  knowledgeHistoricalDocumentSchema,
+  knowledgeSourceBaseFields,
+  type ManageKnowledgeSource,
+} from './knowledge-provider-api';
 
 const repositorySchema = z.object({
   repositoryId: z.string(),
@@ -19,14 +25,8 @@ const repositorySchema = z.object({
   fork: z.boolean().optional(),
 });
 const sourceSchema = z.object({
-  sourceId: z.uuid(),
+  ...knowledgeSourceBaseFields,
   selection: githubCorpusSelectionSchema.nullable(),
-  memberIds: z.array(z.uuid()),
-  title: z.string(),
-  state: z.enum(['active', 'paused', 'disconnected', 'removed']),
-  syncState: z.enum(['queued', 'syncing', 'ready', 'failed']),
-  failure: z.string().nullable(),
-  nextAttemptAt: z.iso.datetime(),
   repositories: z
     .array(
       repositorySchema.extend({
@@ -41,14 +41,6 @@ const sourceSchema = z.object({
       }),
     )
     .nullable(),
-  counts: z
-    .object({
-      total: z.number().int().nonnegative(),
-      ready: z.number().int().nonnegative(),
-      failed: z.number().int().nonnegative(),
-    })
-    .nullable(),
-  canManage: z.boolean(),
   connection: z.enum(['connected', 'reconnect-required']).default('connected'),
   accountId: z.uuid().nullable().default(null),
   repositoryCounts: z
@@ -67,29 +59,13 @@ const discoverySchema = z.object({
   items: z.array(repositorySchema),
   nextCursor: z.string().nullable(),
 });
-const refreshSchema = z.object({
-  refreshed: z.number().int().min(0).max(20),
-  unavailable: z.number().int().min(0).max(20),
-  bounded: z.literal(true),
-});
-const documentSchema = z.object({
-  documentId: z.uuid(),
-  revisionId: z.uuid(),
-  title: z.string(),
-  publicationId: z.uuid().nullable(),
-  parsing: z.enum(['queued', 'parsing', 'ready', 'failed', 'ocr-unavailable']),
-  failure: z.string().nullable(),
-  historical: z.boolean().default(false),
-  validUntil: z.iso.datetime(),
-  canRetry: z.boolean(),
-});
-export type GitHubDocument = z.infer<typeof documentSchema>;
+export type GitHubDocument = z.infer<typeof knowledgeHistoricalDocumentSchema>;
 export type GitHubSource = z.infer<typeof sourceSchema>;
 export type GitHubSelection = z.infer<typeof githubCorpusSelectionSchema>;
 export type GitHubKind = z.infer<typeof githubCorpusKindSchema>;
 export type GitHubRepositoryChoice = z.infer<typeof repositorySchema>;
 export type ConfigureGitHub = { commandId: string; accountId: string; selection: GitHubSelection; memberIds: string[] };
-export type ManageGitHub = { commandId: string; action: 'pause' | 'resume' | 'retry' | 'remove' };
+export type ManageGitHub = ManageKnowledgeSource;
 export type GitHubSettings = GitHubKnowledgeSettings;
 export { githubCorpusKinds, githubCorpusLimits, githubCorpusSelectionSchema, githubExcludePatternProblem };
 
@@ -108,82 +84,56 @@ export const githubKnowledgeErrorMessages: Record<string, string> = {
     'A repository was renamed, a date is in the future or an exclude pattern was rejected. Reload and try again.',
 };
 
-export class GitHubKnowledgeError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-  ) {
-    super(code);
-    this.message =
-      githubKnowledgeErrorMessages[code] ??
-      (status === 409
-        ? 'This source changed. Check source status before trying again.'
-        : status === 400
-          ? 'The source selection was rejected. Check the repositories, content types, date, and members.'
-          : status === 413
-            ? 'This selection exceeds the Knowledge limit of 1,000 repositories. Choose fewer repositories.'
-            : [401, 403, 404].includes(status)
-              ? 'This source or GitHub account is unavailable to you. Check your GitHub account and source access.'
-              : 'Could not confirm the GitHub request. Check your connection and try again.');
+export class GitHubKnowledgeError extends KnowledgeRequestError {
+  constructor(status: number, code: string) {
+    super(
+      status,
+      code,
+      knowledgeErrorMessage(status, code, githubKnowledgeErrorMessages, {
+        badRequest: 'The source selection was rejected. Check the repositories, content types, date, and members.',
+        tooLarge: 'This selection exceeds the Knowledge limit of 1,000 repositories. Choose fewer repositories.',
+        unavailable:
+          'This source or GitHub account is unavailable to you. Check your GitHub account and source access.',
+        default: 'Could not confirm the GitHub request. Check your connection and try again.',
+      }),
+    );
   }
 }
 
 export function githubKnowledgeApi(workspaceId: string) {
-  const base = `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}/knowledge/github`;
-  async function request(path: string, method: string, signal: AbortSignal, body?: unknown) {
-    const response = await jsonResponse(`${base}${path}`, {
-      method,
-      body,
-      signal: requestSignal(signal),
-      cache: 'no-store',
-    });
-    const value = await readJson(response, !response.ok);
-    if (!response.ok) throw new GitHubKnowledgeError(response.status, responseError(value, 'unavailable'));
-    return value;
-  }
+  const client = createKnowledgeProviderClient<
+    typeof sourceSchema,
+    typeof knowledgeHistoricalDocumentSchema,
+    ConfigureGitHub
+  >({
+    workspaceId,
+    provider: 'github',
+    sourceSchema,
+    documentSchema: knowledgeHistoricalDocumentSchema,
+    refreshMax: 20,
+    makeError: (status, code) => new GitHubKnowledgeError(status, code),
+  });
   return {
-    members: async (signal: AbortSignal) =>
-      z
-        .object({ members: z.array(z.object({ id: z.uuid(), name: z.string(), email: z.email() })) })
-        .parse(await request('/members', 'GET', signal)),
-    documents: async (sourceId: string, cursor: string | null, signal: AbortSignal) =>
-      z
-        .object({ items: z.array(documentSchema), nextCursor: z.string().nullable() })
-        .parse(
-          await request(
-            `/sources/${encodeURIComponent(sourceId)}/documents${cursor ? `?${new URLSearchParams({ cursor })}` : ''}`,
-            'GET',
-            signal,
-          ),
-        ),
+    members: client.members,
+    documents: client.documents,
     discover: async (accountId: string, cursor: string | null, signal: AbortSignal) =>
       discoverySchema.parse(
-        await request(`/discover?${new URLSearchParams({ accountId, ...(cursor ? { cursor } : {}) })}`, 'GET', signal),
+        await client.request(
+          `/discover?${new URLSearchParams({ accountId, ...(cursor ? { cursor } : {}) })}`,
+          'GET',
+          signal,
+        ),
       ),
-    list: async (signal: AbortSignal) =>
-      z.object({ items: z.array(sourceSchema) }).parse(await request('/sources', 'GET', signal)),
-    configure: async (input: ConfigureGitHub, signal: AbortSignal) =>
-      sourceSchema.parse(await request('/sources', 'POST', signal, input)),
-    manage: async (sourceId: string, input: ManageGitHub, signal: AbortSignal) =>
-      sourceSchema.parse(await request(`/sources/${encodeURIComponent(sourceId)}/manage`, 'POST', signal, input)),
+    list: client.list,
+    configure: client.configure,
+    manage: client.manage,
     settings: async (sourceId: string, input: GitHubSettings, signal: AbortSignal) =>
-      sourceSchema.parse(await request(`/sources/${encodeURIComponent(sourceId)}/settings`, 'POST', signal, input)),
-    refresh: async (sourceId: string, signal: AbortSignal) =>
-      refreshSchema.parse(await request(`/sources/${encodeURIComponent(sourceId)}/refresh`, 'POST', signal)),
-    async original(documentId: string, revisionId: string, signal: AbortSignal) {
-      const response = await fetch(
-        `${base}/documents/${encodeURIComponent(documentId)}/original?${new URLSearchParams({ revisionId })}`,
-        { credentials: 'include', signal: requestSignal(signal), cache: 'no-store' },
-      );
-      if (!response.ok) throw new GitHubKnowledgeError(response.status, 'unavailable');
-      const blob = await response.blob();
-      const encoded = response.headers.get('Content-Disposition')?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
-      let filename = 'github-document.md';
-      try {
-        if (encoded) filename = decodeURIComponent(encoded);
-      } catch {}
-      return { blob, filename };
-    },
+      sourceSchema.parse(
+        await client.request(`/sources/${encodeURIComponent(sourceId)}/settings`, 'POST', signal, input),
+      ),
+    refresh: client.refresh,
+    original: (documentId: string, revisionId: string, signal: AbortSignal) =>
+      client.downloadOriginal(documentId, revisionId, signal, 'github-document.md'),
   };
 }
 export type GitHubKnowledgeApi = ReturnType<typeof githubKnowledgeApi>;

@@ -1,0 +1,17 @@
+[package]
+name = "tulipfarm-database"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt", "macros"] }
+tulipfarm-db.workspace = true
+
+[dev-dependencies]
+url.workspace = true

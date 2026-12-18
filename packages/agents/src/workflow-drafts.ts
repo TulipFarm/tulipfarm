@@ -7,14 +7,24 @@ import type {
   Definition,
   DefinitionView,
   RecordFilter,
+  RunDetail,
+  RunHistoryQuery,
   Work,
   workflowSchema,
   providerIntegrationSchema,
 } from '@tulipfarm/workflows/contracts';
 import type { GitHubSubscriptions } from '@tulipfarm/workflows/github-triggers';
 import type { AgentStorage } from './store.ts';
+import { createAgentTasks } from './tasks.ts';
 import type { AgentTrigger } from './setup-contracts.ts';
-import type { DraftOutcome, WorkflowLifecycleProposal, WorkflowProposal } from './draft-contracts.ts';
+import {
+  isCancellableRunStatus,
+  isRetryableRunStatus,
+  type DraftOutcome,
+  type WorkflowLifecycleProposal,
+  type WorkflowProposal,
+  type WorkflowRunProposal,
+} from './draft-contracts.ts';
 
 type Trigger = AgentTrigger;
 type Workflow = z.infer<typeof workflowSchema>;
@@ -42,9 +52,18 @@ export type WorkflowDrafts = {
   stale(actor: HumanActor, proposal: WorkflowProposal): Promise<boolean>;
   apply(actor: HumanActor, draftId: string, commandId: string, proposal: WorkflowProposal): Promise<DraftOutcome>;
   listArchived(actor: HumanActor): Promise<Workflow[]>;
+  listRuns(
+    actor: HumanActor,
+    id: string,
+    query?: Partial<RunHistoryQuery>,
+  ): Promise<Awaited<ReturnType<ReturnType<typeof createWorkflows>['history']>>>;
+  readRun(actor: HumanActor, id: string, runId: string): Promise<RunDetail>;
   lifecycleWritable(actor: HumanActor, proposal: WorkflowLifecycleProposal): Promise<void>;
   lifecycleStale(actor: HumanActor, proposal: WorkflowLifecycleProposal): Promise<boolean>;
   applyLifecycle(actor: HumanActor, commandId: string, proposal: WorkflowLifecycleProposal): Promise<DraftOutcome>;
+  runActionWritable(actor: HumanActor, proposal: WorkflowRunProposal): Promise<void>;
+  runActionStale(actor: HumanActor, proposal: WorkflowRunProposal): Promise<boolean>;
+  applyRunAction(actor: HumanActor, commandId: string, proposal: WorkflowRunProposal): Promise<DraftOutcome>;
 };
 function lifecycleCommandId(kind: WorkflowLifecycleProposal['kind'], commandId: string, workflowId: string) {
   const hex = createHash('sha256').update(`${kind}:${commandId}:${workflowId}`).digest('hex');
@@ -210,9 +229,19 @@ export function createWorkflowDrafts(
   options: { wake?: (work: Work) => Promise<void>; githubSubscriptions?: GitHubSubscriptions } = {},
 ): WorkflowDrafts {
   const codeSteps = workflowCodeStepsEnabled();
-  const service = createWorkflows(storage, { codeSteps, codingSteps: codeSteps, agentSteps: true, ...options });
+  const service = createWorkflows(storage, {
+    codeSteps,
+    codingSteps: codeSteps,
+    agentSteps: true,
+    agentResultReadable: createAgentTasks(storage).resultReadable,
+    ...options,
+  });
   const list = (actor: HumanActor) => service.list(workspaceId, actor.userId);
   const read = (actor: HumanActor, id: string) => service.definition(workspaceId, actor.userId, id);
+  const listRuns = (actor: HumanActor, id: string, query: Partial<RunHistoryQuery> = {}) =>
+    service.history(workspaceId, actor.userId, id, query);
+  const readRun = (actor: HumanActor, id: string, runId: string) =>
+    service.runDetail(workspaceId, actor.userId, id, runId);
   const providers = async (actor: HumanActor) =>
     (await service.providers.list(workspaceId, actor.userId)).filter(
       source => source.enabled && source.authorized && source.capabilities.use,
@@ -400,11 +429,70 @@ export function createWorkflowDrafts(
     }
     return { kind: proposal.kind, workflowIds: proposal.input.workflows.map(item => item.id) };
   }
+  async function runActionWritable(actor: HumanActor, proposal: WorkflowRunProposal) {
+    const workflow = await find(actor, proposal.targetId);
+    if (!workflow || !workflow.capabilities.invoke) throw new AccessDenied();
+    if (proposal.kind === 'workflow-run-retry') {
+      if (!workflow.enabled && !workflow.capabilities.manage) throw new AccessDenied();
+      for (const item of proposal.input.runs) await readRun(actor, proposal.targetId, item.id);
+    } else if (proposal.kind === 'workflow-run-cancel') {
+      for (const item of proposal.input.runs) await readRun(actor, proposal.targetId, item.id);
+    }
+  }
+  async function runActionStale(actor: HumanActor, proposal: WorkflowRunProposal) {
+    const workflow = await find(actor, proposal.targetId);
+    if (!workflow) return true;
+    if (proposal.kind === 'workflow-run-start') return !workflow.enabled;
+    if (proposal.kind === 'workflow-run-retry' && !workflow.enabled && !proposal.input.willEnableWorkflow) return true;
+    const statusAllowed = proposal.kind === 'workflow-run-retry' ? isRetryableRunStatus : isCancellableRunStatus;
+    for (const item of proposal.input.runs) {
+      try {
+        const detail = await readRun(actor, proposal.targetId, item.id);
+        if (!statusAllowed(detail.run.status)) return true;
+      } catch (error) {
+        if (error instanceof AccessDenied) return true;
+        throw error;
+      }
+    }
+    return false;
+  }
+  async function applyRunAction(
+    actor: HumanActor,
+    commandId: string,
+    proposal: WorkflowRunProposal,
+  ): Promise<DraftOutcome> {
+    if (proposal.kind === 'workflow-run-retry') {
+      const retried = [];
+      for (const item of proposal.input.runs) {
+        const result = await service.retry(workspaceId, actor.userId, proposal.targetId, item.id);
+        retried.push({ sourceRunId: item.id, runId: result.runId });
+      }
+      return { kind: 'workflow-run-retry', workflowId: proposal.targetId, runs: retried };
+    }
+    if (proposal.kind === 'workflow-run-start') {
+      const result = await service.start(workspaceId, actor.userId, proposal.targetId, {
+        requestId: commandId,
+        input: proposal.input.input,
+      });
+      return { kind: 'workflow-run-start', workflowId: proposal.targetId, runId: result.runId };
+    }
+    for (const item of proposal.input.runs) await service.cancel(workspaceId, actor.userId, proposal.targetId, item.id);
+    return {
+      kind: 'workflow-run-cancel',
+      workflowId: proposal.targetId,
+      runIds: proposal.input.runs.map(item => item.id),
+    };
+  }
   return {
     listArchived,
+    listRuns,
+    readRun,
     lifecycleWritable,
     lifecycleStale,
     applyLifecycle,
+    runActionWritable,
+    runActionStale,
+    applyRunAction,
     list,
     read,
     providers,

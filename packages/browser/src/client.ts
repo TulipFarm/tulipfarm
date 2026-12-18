@@ -36,7 +36,11 @@ export type BrowserHostConnection = {
 export type BrowserHostSessionRouter = {
   open(
     sessionId: string,
-    options?: { readonly workspaceId?: string | undefined },
+    options?: {
+      readonly workspaceId?: string | undefined;
+      readonly memoryMiB?: number | undefined;
+      readonly cpuMillis?: number | undefined;
+    },
     signal?: AbortSignal,
   ): Promise<BrowserHostConnection>;
   resolve(sessionId: string, signal?: AbortSignal): Promise<BrowserHostConnection | null>;
@@ -57,12 +61,24 @@ export function createBrowserHostClient(
 
   async function resolveOpen(
     sessionId: string,
-    workspaceId: string | undefined,
+    options: {
+      readonly workspaceId?: string | undefined;
+      readonly memoryMiB?: number | undefined;
+      readonly cpuMillis?: number | undefined;
+    },
     timeoutMs: number,
   ): Promise<BrowserHostConnection> {
     if (staticConnection) return staticConnection;
     try {
-      return await router!.open(sessionId, { workspaceId }, AbortSignal.timeout(timeoutMs));
+      return await router!.open(
+        sessionId,
+        {
+          ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}),
+          ...(options.memoryMiB !== undefined ? { memoryMiB: options.memoryMiB } : {}),
+          ...(options.cpuMillis !== undefined ? { cpuMillis: options.cpuMillis } : {}),
+        },
+        AbortSignal.timeout(timeoutMs),
+      );
     } catch (error) {
       if (error instanceof BrowserHostError) throw error;
       throw new BrowserHostError('unavailable', `The browser host could not be reached: ${(error as Error).message}`);
@@ -160,9 +176,18 @@ export function createBrowserHostClient(
   return {
     async open(
       sessionId: string,
-      options: { allowedSites?: readonly string[] | undefined; workspaceId?: string | undefined } = {},
+      options: {
+        allowedSites?: readonly string[] | undefined;
+        workspaceId?: string | undefined;
+        memoryMiB?: number | undefined;
+        cpuMillis?: number | undefined;
+      } = {},
     ): Promise<BrowserSessionState> {
-      const connection = await resolveOpen(sessionId, options.workspaceId, 180_000);
+      const connection = await resolveOpen(
+        sessionId,
+        { workspaceId: options.workspaceId, memoryMiB: options.memoryMiB, cpuMillis: options.cpuMillis },
+        180_000,
+      );
       return browserSessionStateSchema.parse(
         await call(
           connection,

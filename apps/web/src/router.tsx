@@ -29,7 +29,8 @@ import {
   sessionIdentity,
 } from '@/lib/auth';
 import { devAutoSignIn } from '@/lib/dev-auto-sign-in';
-import { forgetSession } from '@/lib/last-workspace';
+import { forgetSession, lastWorkspace, rememberWorkspace } from '@/lib/last-workspace';
+import { listWorkspaces } from '@/lib/workspaces';
 import { loadSignedInSession, requireProfile } from '@/lib/profile-guard';
 import { isSignInPage } from '@/lib/sign-in-pages';
 import { loadSessionLayer, useSessionLayer } from '@/lib/session-layer';
@@ -71,7 +72,6 @@ function routePage<K extends keyof RoutePages>(name: K): RoutePages[K] {
 }
 
 const MembersPage = lazyRouteComponent(routePage('governance'), 'MembersPage');
-const InboxPage = lazyRouteComponent(routePage('workspace'), 'InboxPage');
 const WorkspaceShell = lazyRouteComponent(routePage('workspace'), 'WorkspaceShell');
 const WorkspaceRecoveryPage = lazyRouteComponent(routePage('workspaceRecovery'), 'WorkspaceRecoveryPage');
 const RecoveryNotice = lazy(() =>
@@ -98,7 +98,6 @@ const AtlassianCallbackPage = lazyRouteComponent(routePage('atlassianCallback'),
 const WorkspaceHomePage = lazyRouteComponent(routePage('workspaceHome'), 'WorkspaceHomePage');
 const WorkspaceChatsPage = lazyRouteComponent(routePage('workspaceChats'), 'WorkspaceChatsPage');
 const TeamsPage = lazyRouteComponent(routePage('governance'), 'TeamsPage');
-const GrantsPage = lazyRouteComponent(routePage('governance'), 'GrantsPage');
 const InviteMembersPage = lazyRouteComponent(routePage('governance'), 'InviteMembersPage');
 const EditInvitePage = lazyRouteComponent(routePage('governance'), 'EditInvitePage');
 const MembersSettingsPage = lazyRouteComponent(routePage('governance'), 'MembersSettingsPage');
@@ -114,7 +113,6 @@ const EditTablePage = lazyRouteComponent(routePage('tables'), 'EditTablePage');
 const AgentsPage = lazyRouteComponent(routePage('agents'), 'AgentsPage');
 const NewAgentPage = lazyRouteComponent(routePage('agents'), 'NewAgentPage');
 const AgentDetailPage = lazyRouteComponent(routePage('agents'), 'AgentDetailPage');
-const AgentChatPage = lazyRouteComponent(routePage('agents'), 'AgentChatPage');
 const AgentEditPage = lazyRouteComponent(routePage('agents'), 'AgentEditPage');
 const ProjectsPage = lazyRouteComponent(routePage('projects'), 'ProjectsPage');
 const FilesPage = lazyRouteComponent(routePage('files'), 'FilesPage');
@@ -135,10 +133,15 @@ const IntegrationsPage = lazyRouteComponent(routePage('integrations'), 'Integrat
 const IntegrationDetailPage = lazyRouteComponent(routePage('integrationDetail'), 'IntegrationDetailPage');
 const ModelsPage = lazyRouteComponent(routePage('models'), 'ModelsPage');
 const SettingsPage = lazyRouteComponent(routePage('settings'), 'SettingsPage');
+const PersonalSettingsShell = lazyRouteComponent(routePage('personalSettingsShell'), 'PersonalSettingsShell');
 const AccountSettingsPage = lazyRouteComponent(routePage('accountSettings'), 'AccountSettingsPage');
-const SecretsSettingsPage = lazyRouteComponent(routePage('secretsSettings'), 'SecretsSettingsPage');
-const BrowserLoginsSettingsPage = lazyRouteComponent(routePage('browserLoginsSettings'), 'BrowserLoginsSettingsPage');
+const AssistantSettingsPage = lazyRouteComponent(routePage('assistantSettings'), 'AssistantSettingsPage');
+const NotificationsSettingsPage = lazyRouteComponent(routePage('notificationsSettings'), 'NotificationsSettingsPage');
+const AppearanceSettingsPage = lazyRouteComponent(routePage('appearanceSettings'), 'AppearanceSettingsPage');
+const CredentialsSettingsPage = lazyRouteComponent(routePage('credentialsSettings'), 'CredentialsSettingsPage');
+const SharingSettingsPage = lazyRouteComponent(routePage('sharingSettings'), 'SharingSettingsPage');
 const CodeSettingsPage = lazyRouteComponent(routePage('codeSettings'), 'CodeSettingsPage');
+const SandboxSettingsPage = lazyRouteComponent(routePage('sandboxSettings'), 'SandboxSettingsPage');
 const ExternalAccessSettingsPage = lazyRouteComponent(
   routePage('externalAccessSettings'),
   'ExternalAccessSettingsPage',
@@ -481,6 +484,45 @@ export const workspaceRecoveryRoute = createRoute({
   beforeLoad: async ({ location }) => ({ userId: (await requireProfile(location.href)).user.id }),
   component: WorkspaceRecoveryPage,
 });
+const personalRootRedirectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/p',
+  beforeLoad: () => {
+    throw redirect({ to: '/p/settings', replace: true });
+  },
+});
+export const personalSettingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/p/settings',
+  beforeLoad: async ({ location }) => {
+    const session = await requireProfile(location.href);
+    const workspaces = await listWorkspaces(AbortSignal.timeout(15_000)).catch(() => []);
+    return {
+      user: session.user,
+      sessionId: session.session.id,
+      workspaces,
+      activeWorkspace: lastWorkspace(session.user.id, workspaces),
+    };
+  },
+  component: PersonalSettingsShell,
+});
+const personalProfileRoute = createRoute({
+  getParentRoute: () => personalSettingsRoute,
+  path: '/',
+  component: AccountSettingsPage,
+});
+const personalProfileRedirectRoute = createRoute({
+  getParentRoute: () => personalSettingsRoute,
+  path: 'profile',
+  beforeLoad: () => {
+    throw redirect({ to: '/p/settings', replace: true });
+  },
+});
+const personalAppearanceRoute = createRoute({
+  getParentRoute: () => personalSettingsRoute,
+  path: 'appearance',
+  component: AppearanceSettingsPage,
+});
 export const workspaceSetupRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/workspace-setups/$setupId',
@@ -696,6 +738,7 @@ export const newChatSearch = chatScopeSearch.extend({
   packageName: publicPackageName.optional().catch(undefined),
   packageVersion: publicPackageVersion.optional().catch(undefined),
   prompt: z.string().trim().min(1).max(1000).optional().catch(undefined),
+  mode: z.enum(['normal', 'plan', 'code', 'app', 'diagnose']).optional().catch(undefined),
 });
 const chatRedirectRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -747,8 +790,18 @@ export const workspaceChatRoute = createRoute({
   },
   component: WorkspaceHomePage,
 });
-const workspaceInboxRoute = createRoute({ getParentRoute: () => workspaceRoute, path: 'inbox', component: InboxPage });
-const workspaceHelloRoute = createRoute({
+const workspaceInboxRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: 'inbox',
+  beforeLoad: ({ params }) => {
+    throw redirect({
+      to: '/$workspaceSlug/hello',
+      params,
+      replace: true,
+    });
+  },
+});
+export const workspaceHelloRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'hello',
   component: lazyRouteComponent(routePage('workspaceHello'), 'WorkspaceHelloPage'),
@@ -918,7 +971,10 @@ export const agentDetailRoute = createRoute({
 export const agentChatRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'agents/$agentId/chats/$chatId',
-  component: AgentChatPage,
+  beforeLoad: ({ params }) => {
+    if (!z.uuid().safeParse(params.chatId).success) throw notFound();
+  },
+  component: AgentDetailPage,
 });
 export const agentEditRoute = createRoute({
   getParentRoute: () => workspaceRoute,
@@ -988,25 +1044,65 @@ export const workspaceModelsRoute = createRoute({
       .parse(search),
   component: ModelsPage,
 });
+const workspaceAssistantRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: 'settings/assistant',
+  component: AssistantSettingsPage,
+});
+const workspaceNotificationsRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: 'settings/notifications',
+  component: NotificationsSettingsPage,
+});
 const workspaceAccountRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'settings/account',
-  component: AccountSettingsPage,
+  beforeLoad: ({ context, location }) => {
+    rememberWorkspace(context.user.id, context.workspace.id);
+    throw redirect({ href: `/p/settings${location.searchStr}`, replace: true });
+  },
+});
+const workspaceAppearanceRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: 'settings/appearance',
+  beforeLoad: ({ context, location }) => {
+    rememberWorkspace(context.user.id, context.workspace.id);
+    throw redirect({ href: `/p/settings/appearance${location.searchStr}`, replace: true });
+  },
+});
+const workspaceCredentialsRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: 'settings/credentials',
+  component: CredentialsSettingsPage,
+});
+const workspaceSharingRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: 'settings/sharing',
+  component: SharingSettingsPage,
 });
 const workspaceSecretsRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'settings/secrets',
-  component: SecretsSettingsPage,
+  beforeLoad: ({ params }) => {
+    throw redirect({ to: '/$workspaceSlug/settings/credentials', params, replace: true });
+  },
 });
 const workspaceBrowserLoginsRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'settings/browser-logins',
-  component: BrowserLoginsSettingsPage,
+  beforeLoad: ({ params }) => {
+    throw redirect({ to: '/$workspaceSlug/settings/credentials', params, replace: true });
+  },
 });
 const workspaceCodeSettingsRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'settings/code',
   component: CodeSettingsPage,
+});
+const workspaceSandboxSettingsRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: 'settings/sandbox',
+  component: SandboxSettingsPage,
 });
 const workspaceExternalAccessRoute = createRoute({
   getParentRoute: () => workspaceRoute,
@@ -1100,7 +1196,9 @@ const workspaceTeamRoute = createRoute({
 const workspaceGrantsRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'grants',
-  component: GrantsPage,
+  beforeLoad: ({ params }) => {
+    throw redirect({ to: '/$workspaceSlug/members', params, replace: true });
+  },
 });
 export const knowledgeRoute = createRoute({
   getParentRoute: () => workspaceRoute,
@@ -1164,6 +1262,8 @@ export const router = createRouter({
     onboardingRoute,
     onboardingChatRoute,
     workspaceRecoveryRoute,
+    personalRootRedirectRoute,
+    personalSettingsRoute.addChildren([personalProfileRoute, personalProfileRedirectRoute, personalAppearanceRoute]),
     workspaceSetupRoute,
     loginRoute,
     registerRoute,
@@ -1207,10 +1307,16 @@ export const router = createRouter({
       workspaceCalendarRoute,
       workspaceSettingsRoute,
       workspaceSoulRoute,
+      workspaceAssistantRoute,
+      workspaceNotificationsRoute,
       workspaceAccountRoute,
+      workspaceAppearanceRoute,
+      workspaceCredentialsRoute,
+      workspaceSharingRoute,
       workspaceSecretsRoute,
       workspaceBrowserLoginsRoute,
       workspaceCodeSettingsRoute,
+      workspaceSandboxSettingsRoute,
       workspaceExternalAccessRoute,
       workspaceModelsRoute,
       workspaceUsageRoute,

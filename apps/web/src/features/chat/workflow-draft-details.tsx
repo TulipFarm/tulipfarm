@@ -282,7 +282,7 @@ function describeStep(step: Step, sources: TableStepSources, workspaceId: string
       };
     case 'coding':
       return {
-        summary: `${name}: ask ${{ 'claude-code': 'Claude Code', codex: 'Codex', copilot: 'Copilot' }[step.agent]} to ${describeValue(step.prompt)} in ${describeValue(step.repository)}`,
+        summary: `${name}: ask ${{ 'claude-code': 'Claude Code', codex: 'Codex', copilot: 'Copilot', pi: 'Pi' }[step.agent]} to ${describeValue(step.prompt)} in ${describeValue(step.repository)}`,
         detail: (
           <>
             <ReviewValues

@@ -293,21 +293,11 @@ server's `/model-catalog` route.
 
 ## Continuity contracts
 
-[src/legacy-models-2026-10-19.json](src/legacy-models-2026-10-19.json) is a frozen
-record of the models, families and prices served before the catalog file
-(`legacyModels`, `initialModelMapping`, `initialBundleModels`; mapping revision
-`families-2026-10-19.1`, prices `prices-2026-10-19.1`). It is never
-configuration. It keeps the receipts, runs and server bundles that earlier
-releases stored verifiable: `resolvedModelSchema` and `resolveModelFamily` check
-the initial mapping against it. Never edit it.
-
-`servedModelBundle` builds the server bundle of the served models. A served model
-that matches a frozen model (same family, vendor, provider and deployment) keeps
-its bundle model ID. Prices keep the `prices-2026-10-19.1` revision while every
-model matches the frozen record, so an unchanged catalog produces the same bundle
-id as earlier releases. Other prices get a revision derived from their content.
-The bundle id is the SHA-256 of the bundle content, so a stored bundle is checked
-against the id its runs recorded (`verifyServerModelBundle`).
+`servedModelBundle` builds the server bundle of the served models from the active
+model catalog. Bundle model IDs and price revisions are derived deterministically
+from the served models and their price schedules. The bundle id is the SHA-256 of
+the bundle content, so a stored bundle is checked against the id its runs recorded
+(`verifyServerModelBundle`).
 
 Each resolution copies the concrete version, mapping revision, route, and complete
 price schedule. Persist it with run admission and keep it unchanged across
@@ -324,26 +314,20 @@ a new price revision; existing run snapshots keep theirs.
 
 `modelBundleSchema` validates an immutable mapping, its price revision, explicit
 model-to-family and vendor assignments, price schedules, and qualified routes.
-Successors may introduce new concrete IDs within curated families. Existing
-catalog IDs cannot change family or vendor. Provider changes require separate
-work. Unknown bundle formats, adapters, overlapping price intervals, duplicate
+Unknown bundle formats, adapters, overlapping price intervals, duplicate
 identities, and unqualified routes are rejected.
 
 `resolveModelBundle({ bundle, familyId, allowedProviders, allowedLocations })`
 returns the existing resolution shape from one trusted bundle. It does not infer
 membership from deployment names or select a route from pricing alone.
-`initialBundleModels` supplies the frozen record's metadata, not qualified
-deployments. The server builds its bundle from its model catalog.
+The server builds its bundle from its model catalog.
 
 `parseModelResolution(receipt, trustedBundle)` validates the entire receipt against
 its historical bundle. `calculateModelCost` accepts the same `trustedBundle` input.
 It preserves unknown usage and uses historical prices even after later bundles
-become current. Without a bundle, both functions retain initial-price validation.
-That compatibility path checks curated family membership and rejects a concrete
-version that contradicts the initial mapping revision. It cannot authenticate an
-arbitrary noninitial mapping revision or deployment. Use a retained trusted bundle
-for historical identity authentication, even when its rates match initial prices.
-`resolvedModelShapeSchema` checks structure only. It does not authenticate prices.
+become current. Without a bundle, `parseModelResolution` falls back to
+`resolvedModelShapeSchema`, which checks structure only and does not authenticate
+prices. Use a retained trusted bundle for historical identity authentication.
 
 Trusted bundles must come from reviewed platform configuration. Do not accept a
 workspace-supplied bundle as authority to validate that workspace's receipts.

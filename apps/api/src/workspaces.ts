@@ -16,10 +16,12 @@ import {
   pendingWorkspaceIds,
   rememberLastWorkspace,
   WorkspaceConflict,
+  WorkspaceLimitReached,
   WorkspaceNotFound,
   WorkspaceDiscoveryUnavailable,
 } from '@tulipfarm/workspaces/store';
 import { isolatedStorageEnabled, workspaceRuntime } from '@tulipfarm/workspaces/storage';
+import { pickWorkspaceSlug } from '@tulipfarm/workspaces/onboarding';
 import { authConfig, type registerAuth } from './auth.ts';
 import { createTurnstileVerifier, turnstileConfig } from './turnstile.ts';
 import type { createTemporalClient } from './temporal.ts';
@@ -39,6 +41,23 @@ function failure(error: unknown) {
   };
 }
 
+const defaultMaxWorkspacesPerUser = 3;
+
+export function workspaceLimitOptions(email: string | undefined, env: NodeJS.ProcessEnv = process.env) {
+  const allowlist = env.UNLIMITED_WORKSPACE_EMAILS;
+  if (email && allowlist?.trim()) {
+    const normalized = email.trim().toLowerCase();
+    for (const entry of allowlist.split(',')) {
+      if (entry.trim().toLowerCase() === normalized) return { maxWorkspacesPerUser: 0, bypassUserLimit: true };
+    }
+  }
+  const raw = env.MAX_WORKSPACES_PER_USER?.trim();
+  if (!raw) return { maxWorkspacesPerUser: defaultMaxWorkspacesPerUser };
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0) return { maxWorkspacesPerUser: defaultMaxWorkspacesPerUser };
+  return { maxWorkspacesPerUser: parsed };
+}
+
 export function registerWorkspaces(
   app: FastifyInstance,
   dependencies: ReturnType<typeof registerAuth>,
@@ -46,7 +65,12 @@ export function registerWorkspaces(
 ) {
   const { auth, pool } = dependencies;
   const verifyChallenge = createTurnstileVerifier(turnstileConfig(), authConfig().webOrigin, 'create_workspace');
-  const creationRequest = createWorkspaceSchema.extend({ challengeToken: z.string().max(2048).optional() });
+  const creationRequest = createWorkspaceSchema
+    .extend({
+      slug: createWorkspaceSchema.shape.slug.optional(),
+      challengeToken: z.string().max(2048).optional(),
+    })
+    .strict();
   const jsonWorkspace = z.toJSONSchema(workspaceSchema, { target: 'openapi-3.0' });
   const enabled = isolatedStorageEnabled();
   const runtime = enabled ? workspaceRuntime(pool) : undefined;
@@ -108,7 +132,7 @@ export function registerWorkspaces(
           body: {
             type: 'object',
             additionalProperties: false,
-            required: ['requestId', 'name', 'slug'],
+            required: ['requestId', 'name'],
             properties: {
               requestId: { type: 'string', format: 'uuid' },
               name: { type: 'string', minLength: 1, maxLength: 80 },
@@ -137,9 +161,44 @@ export function registerWorkspaces(
           return reply.code(400).send({ error: 'Enter a workspace name and a valid, unreserved URL' });
         try {
           if (!store) return reply.code(503).send({ error: 'Workspace storage is unavailable' });
-          const workspace = await createWorkspace(store, session.user.id, parsed.data, () =>
-            verifyChallenge(parsed.data.challengeToken ?? null),
-          );
+          let verified = false;
+          const verifyOnce = async () => {
+            if (verified) return;
+            await verifyChallenge(parsed.data.challengeToken ?? null);
+            verified = true;
+          };
+          const attemptCreate = (slug: string) =>
+            createWorkspace(
+              store,
+              session.user.id,
+              {
+                requestId: parsed.data.requestId,
+                name: parsed.data.name,
+                slug,
+                ...(parsed.data.icon ? { icon: parsed.data.icon } : {}),
+              },
+              verifyOnce,
+              workspaceLimitOptions(session.user.email),
+            );
+          let workspace;
+          if (parsed.data.slug) {
+            workspace = await attemptCreate(parsed.data.slug);
+          } else {
+            let slug = await pickWorkspaceSlug(pool, parsed.data.name);
+            let created = null;
+            for (let attempt = 0; attempt < 3; attempt++) {
+              try {
+                created = await attemptCreate(slug);
+                break;
+              } catch (error) {
+                const isSlugTaken =
+                  error instanceof WorkspaceConflict && error.message === 'This workspace URL is already taken.';
+                if (!isSlugTaken || attempt === 2) throw error;
+                slug = await pickWorkspaceSlug(pool, parsed.data.name);
+              }
+            }
+            workspace = created!;
+          }
           if (workspace.status === 'provisioning') {
             try {
               await dispatch(workspace.id);
@@ -151,6 +210,7 @@ export function registerWorkspaces(
         } catch (error) {
           if (error instanceof APIError)
             return reply.code(error.statusCode === 503 ? 503 : 403).send({ error: error.message });
+          if (error instanceof WorkspaceLimitReached) return reply.code(403).send({ error: error.message });
           if (error instanceof WorkspaceNotFound) return reply.code(404).send({ error: error.message });
           if (error instanceof WorkspaceConflict) return reply.code(409).send({ error: error.message });
           throw error;

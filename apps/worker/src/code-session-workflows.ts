@@ -3,6 +3,7 @@ import {
   condition,
   defineSignal,
   isCancellation,
+  patched,
   proxyActivities,
   setHandler,
   sleep,
@@ -76,8 +77,8 @@ export type CodeSessionActivities = {
   ): Promise<{ status: 'merged' | 'conflict' | 'blocked'; message: string }>;
 };
 
-const MAX_FIX_ATTEMPTS = 3;
-const MAX_REVIEW_ROUNDS = 3;
+const MAX_FIX_ATTEMPTS = 5;
+const MAX_REVIEW_ROUNDS = 5;
 
 const acts = proxyActivities<CodeSessionActivities>({
   startToCloseTimeout: '45 minutes',
@@ -443,6 +444,7 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
 
       if (session.stage === 'pull-request') {
         let draft = session.openAsDraft;
+        const nextStage = patched('skip-automated-code-review') ? 'awaiting-merge-approval' : 'review';
         if (!session.pullRequestNumber) {
           if (!session.openPullRequests) {
             const req = await acts.openCodeSessionInboxRequest(workspaceId, sessionId, {
@@ -476,12 +478,12 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
             continue;
           }
           session = await acts.advanceCodeSession(workspaceId, sessionId, {
-            stage: 'review',
+            stage: nextStage,
             pullRequestNumber: pr.number,
             pullRequestUrl: pr.url,
           });
         } else {
-          await acts.advanceCodeSession(workspaceId, sessionId, { stage: 'review' });
+          await acts.advanceCodeSession(workspaceId, sessionId, { stage: nextStage });
         }
         continue;
       }

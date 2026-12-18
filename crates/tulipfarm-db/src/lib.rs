@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub use deadpool_postgres::Pool;
+pub mod status;
 use deadpool_postgres::{Manager, ManagerConfig, RecyclingMethod, Runtime};
 use rustls::RootCertStore;
 use rustls_pki_types::CertificateDer;
@@ -21,7 +22,7 @@ use tulipfarm_keyring::{Keyring, VersionedEnvelope, decrypt_versioned, workspace
 use uuid::Uuid;
 
 pub const COMMON_COMPATIBILITY_MIN: i32 = 1;
-pub const COMMON_COMPATIBILITY_MAX: i32 = 136;
+pub const COMMON_COMPATIBILITY_MAX: i32 = 153;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StorageUnavailableCode {
@@ -178,6 +179,13 @@ fn tls_connector(sslrootcert: Option<&str>) -> Result<MakeRustlsConnect, DbError
     for cert in certs.certs {
         let _ = roots.add(cert);
     }
+    connector_with_roots(roots, sslrootcert)
+}
+
+fn connector_with_roots(
+    mut roots: RootCertStore,
+    sslrootcert: Option<&str>,
+) -> Result<MakeRustlsConnect, DbError> {
     if let Some(path) = sslrootcert {
         let pem_path = Path::new(path);
         let parsed = CertificateDer::pem_file_iter(pem_path)

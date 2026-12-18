@@ -74,12 +74,22 @@ export function stepResult(language: SnippetJob['language'], run: ChatExecutionR
 export function createExecutionSnippetClient(
   backend: ExecutionBackend,
   configuration: Exclude<ExecutionConfiguration, { mode: 'off' }>,
+  options?: {
+    readonly resolveMemoryMiB?: (workspaceId: string) => Promise<number | undefined>;
+    readonly resolveCpuMillis?: (workspaceId: string) => Promise<number | undefined>;
+  },
 ): SnippetClient {
   return {
     async submit(job) {
+      const [memoryMiB, cpuMillis] = await Promise.all([
+        options?.resolveMemoryMiB?.(job.workspaceId),
+        options?.resolveCpuMillis?.(job.workspaceId),
+      ]);
       const run = await runIsolated(backend, configuration, {
         workspaceId: job.workspaceId,
         areaId: job.runId,
+        ...(memoryMiB !== undefined ? { memoryMiB } : {}),
+        ...(cpuMillis !== undefined ? { cpuMillis } : {}),
         command: stepCommand(job.language, job.source, JSON.stringify(job.input)),
         timeoutMs: stepTimeoutMs,
       });

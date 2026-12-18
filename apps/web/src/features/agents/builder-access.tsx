@@ -95,7 +95,7 @@ export function BuilderAccess({
           onChange={onTools}
           disabled={disabled}
           suggestions={false}
-          error={showErrors && tools.length > 20 ? 'Choose no more than 20 actions.' : undefined}
+          error={showErrors && tools.length > 200 ? 'Choose no more than 200 actions.' : undefined}
         />
         {tools.includes('mcp.call') && (
           <Disclosure title={`Reviewed MCP tools (${value.mcp.reduce((sum, slot) => sum + slot.tools.length, 0)})`}>

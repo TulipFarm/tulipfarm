@@ -211,9 +211,9 @@ test(
       const reference = page.getByRole('region', { name: `Plan: ${plan.title}` });
       await reference.waitFor();
       assert.equal(await canvas.count(), 0, 'a returning list cannot reopen a closed plan');
-      await reference.getByRole('button', { name: 'Approve and start' }).click();
+      await reference.getByRole('button', { name: 'Start plan' }).click();
       await reference.getByRole('alert').waitFor();
-      await reference.getByRole('button', { name: 'Approve and start' }).click();
+      await reference.getByRole('button', { name: 'Start plan' }).click();
       await reference.getByRole('button', { name: 'Pause plan' }).waitFor();
       assert.deepEqual(starts[0], starts[1], 'uncertain approval retries keep the exact version and request ID');
       assert.equal(
@@ -252,7 +252,6 @@ test(
       }
       await publish();
       await reference.getByRole('button', { name: 'Open plan' }).click();
-      await canvas.getByRole('button', { name: 'Plan details and verification', exact: true }).click();
       await canvas.getByText('Verified', { exact: true }).first().waitFor();
       await canvas.getByRole('button', { name: /Verify first and repeat alerts/ }).click();
       await canvas.getByText('Verification details').click();

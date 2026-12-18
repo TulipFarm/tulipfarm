@@ -34,7 +34,7 @@ test('selected procedures reach runtime context without offering authoring tools
   const context = JSON.parse(text.split('\n')[2]);
   assert.deepEqual(
     context.selectedSkills.map(({ id, revision, name }) => ({ id, revision, name })),
-    [{ id: 'table-authoring', revision: '1', name: 'Propose business records for review' }],
+    [{ id: 'table-authoring', revision: '1', name: 'Create and update business tables' }],
   );
   assert.deepEqual(Object.keys(context.selectedSkills[0]).sort(), ['description', 'id', 'name', 'revision']);
   assert.equal('instructions' in context.selectedSkills[0], false);
@@ -200,6 +200,8 @@ test('built-in skills load from their directories and old pins resolve to the cu
       ['agent-authoring', 'latest'],
       ['workspace-skill-authoring', 'latest'],
       ['workflow-authoring', 'latest'],
+      ['app-authoring', 'latest'],
+      ['diagnose', 'latest'],
       ['browser-setup', 'latest'],
       ['word-document', 'latest'],
       ['excel-workbook', 'latest'],
@@ -215,6 +217,20 @@ test('built-in skills load from their directories and old pins resolve to the cu
   assert.match(readSkill('browser-setup').instructions, /non-secret `https:\/\/` page/);
   assert.match(readSkill('browser-setup').instructions, /placement/);
   assert.match(readSkill('browser-setup').instructions, /share/i);
+  const appAuthoring = readSkill('app-authoring');
+  assert.match(appAuthoring.instructions, /apps\.code\.run/);
+  assert.match(appAuthoring.instructions, /https:\/\/tulipfarm\.ai/);
+  assert.match(appAuthoring.instructions, /375px/);
+  assert.match(appAuthoring.instructions, /prefers-reduced-motion/);
+  assert.deepEqual(
+    appAuthoring.resources.map(({ path }) => path),
+    ['references/design-and-ux.md', 'references/platform-and-recipes.md'],
+  );
+  assert.match(readSkill('app-authoring', undefined, 'references/design-and-ux.md').resource.text, /display=swap/);
+  assert.match(
+    readSkill('app-authoring', undefined, 'references/platform-and-recipes.md').resource.text,
+    /TULIPFARM_API_URL/,
+  );
   for (const revision of ['1', '6', 'latest']) {
     const [resolved] = resolveSelectedSkills([{ id: 'table-authoring', revision }]);
     assert.equal(resolved.revision, revision);

@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
+import { maximumTaskLimits } from '@tulipfarm/agents/contracts';
 import { shellRead } from './shell-reads.ts';
 import { reviewDefinition } from './workflow-definition.fixture.ts';
 
@@ -18,7 +19,6 @@ const workspace = {
   createdAt: '2026-09-30T00:00:00Z',
   soulCommit: 'a'.repeat(40),
 };
-const maximumTaskLimits = { toolCalls: 1000, activeMilliseconds: 3600000, credits: 10000 };
 const engineering = '33333333-3333-4333-8333-333333333333';
 const support = '44444444-4444-4444-8444-444444444444';
 const tableId = '55555555-5555-4555-8555-555555555555';
@@ -296,32 +296,31 @@ test(
         );
         assert.equal(await page.getByText(/Unsaved administration changes|Showing saved administration/).count(), 0);
         const sharing = ownership.getByRole('region', { name: 'Definition sharing', exact: true });
-        const row = name =>
-          sharing
-            .locator('div')
-            .filter({ has: page.getByText(name, { exact: true }) })
-            .filter({ has: page.getByRole('checkbox', { name: 'Invoke', exact: true }) })
-            .last();
-        const engineeringAccess = row('Engineering');
-        await engineeringAccess.waitFor();
+        const accessButton = name => sharing.getByRole('button', { name: `Change access for ${name}`, exact: true });
+        await accessButton('Engineering').waitFor();
+        await accessButton('Engineering').click();
         assert.deepEqual(
           await Promise.all(
             ['Read', 'Edit', 'Delete', 'Invoke'].map(name =>
-              engineeringAccess.getByRole('checkbox', { name, exact: true }).getAttribute('aria-checked'),
+              page.getByRole('checkbox', { name, exact: true }).getAttribute('aria-checked'),
             ),
           ),
           ['true', 'true', 'false', 'true'],
         );
-        const supportAccess = row('Support');
-        await supportAccess.getByRole('checkbox', { name: 'Edit', exact: true }).click();
+        await page.keyboard.press('Escape');
+        await sharing.getByRole('combobox', { name: 'Add people and teams', exact: true }).click();
+        await page.getByRole('option', { name: /Support/ }).click();
+        await accessButton('Support').click();
+        await page.getByRole('checkbox', { name: 'Edit', exact: true }).click();
         await eventually(
-          () => supportAccess.getByRole('checkbox', { name: 'Read', exact: true }).getAttribute('aria-checked'),
+          () => page.getByRole('checkbox', { name: 'Read', exact: true }).getAttribute('aria-checked'),
           'true',
         );
         assert.equal(
-          await supportAccess.getByRole('checkbox', { name: 'Edit', exact: true }).getAttribute('aria-checked'),
+          await page.getByRole('checkbox', { name: 'Edit', exact: true }).getAttribute('aria-checked'),
           'true',
         );
+        await page.keyboard.press('Escape');
         await ownership.getByText('Unsaved changes', { exact: true }).waitFor();
         assert.equal(await enrollment.getByText('Unsaved changes', { exact: true }).count(), 0);
 
@@ -340,7 +339,7 @@ test(
         await eventually(() => isFocused(enableExecution), true);
         assert.equal(await enableExecution.getAttribute('aria-checked'), 'false');
 
-        await openTab('Triggers & Slack');
+        await openTab('Slack');
         const destinationTeam = slack.getByRole('combobox', { name: 'Destination team', exact: true });
         await slack.getByText('Escalations', { exact: true }).waitFor();
         const revokeDestination = slack.getByRole('button', { name: 'Revoke destination', exact: true });
@@ -446,10 +445,7 @@ test(
         await ownership.getByText('Unsaved changes', { exact: true }).waitFor();
 
         await ownership.getByRole('button', { name: 'Discard changes', exact: true }).click();
-        await eventually(
-          () => supportAccess.getByRole('checkbox', { name: 'Edit', exact: true }).getAttribute('aria-checked'),
-          'false',
-        );
+        await eventually(() => accessButton('Support').count(), 0);
         assert.equal(await ownership.getByText('Unsaved changes', { exact: true }).count(), 0);
         assert.equal(await enrollment.getByText('Unsaved changes', { exact: true }).count(), 1);
 
@@ -504,7 +500,8 @@ test(
         });
         assert.equal(await enrollment.getByText('Unsaved changes', { exact: true }).count(), 0);
 
-        await supportAccess.getByRole('checkbox', { name: 'Invoke', exact: true }).click();
+        await sharing.getByRole('combobox', { name: 'Add people and teams', exact: true }).click();
+        await page.getByRole('option', { name: /Support/ }).click();
         failPolicy = true;
         const saveOwnership = ownership.getByRole('button', { name: 'Save sharing', exact: true });
         await saveOwnership.click();
@@ -550,14 +547,11 @@ test(
             .textContent(),
           'Support',
         );
-        assert.equal(
-          await supportAccess.getByRole('checkbox', { name: 'Invoke', exact: true }).getAttribute('aria-checked'),
-          'false',
-        );
+        assert.equal(await accessButton('Support').count(), 0);
         assert.equal(await ownership.getByText('Unsaved changes', { exact: true }).count(), 0);
         await eventually(() => saveOwnership.isDisabled(), false);
 
-        await openTab('Triggers & Slack');
+        await openTab('Slack');
         await slack.getByRole('combobox', { name: 'Destination team', exact: true }).click();
         await page.getByRole('option', { name: 'Support', exact: true }).click();
         await slack.getByLabel('Destination name', { exact: true }).fill('Sales alerts');
@@ -576,13 +570,10 @@ test(
         assert.equal(await addDestination.getAttribute('aria-describedby'), null);
         assert.equal(destinationWrites.length, 1);
 
-        await openTab('Triggers & Slack');
-        const triggerWorkflows = page.getByRole('region', { name: 'Agent triggers', exact: true });
-        const linked = triggerWorkflows.getByRole('list', { name: "This agent's workflow", exact: true });
-        await linked.getByRole('link', { name: 'Customer reviewer: Every hour', exact: true }).waitFor();
-        assert.equal(await linked.getByRole('link').count(), 1);
+        const triggerWorkflows = page.getByRole('region', { name: 'Triggers', exact: true }).first();
+        await triggerWorkflows.waitFor();
         assert.equal(await triggerWorkflows.getByRole('list', { name: 'Workflows to combine' }).count(), 0);
-        const hourly = triggerWorkflows.getByRole('list', { name: 'Triggers', exact: true }).getByRole('switch');
+        const hourly = triggerWorkflows.getByRole('switch');
         assert.equal(await hourly.count(), 1);
         assert.equal(await hourly.isChecked(), true, 'the linked workflow lists its trigger with its switch state');
         assert.equal(

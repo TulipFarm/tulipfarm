@@ -62,7 +62,6 @@ const customStyle = z
   .string()
   .trim()
   .min(1)
-  .max(1000)
   .refine(text => !text.includes('\0'));
 export const budStateSchema = z.strictObject({
   conversationId: z.uuid().nullable(),

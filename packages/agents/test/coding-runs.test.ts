@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createChatExecution } from '../src/chat-execution.ts';
 import {
+  codingPlanSecret,
   codingRunCallSchema,
   codingRunScript,
   copilotTokenPrefix,
@@ -279,10 +280,10 @@ test('Coding runs get their own 30-minute limit while chat runs get 5 minutes', 
 test('Plan model family ids unwrap to provider CLI model ids for coding agents', async () => {
   assert.equal(resolveCodingModel('copilot', 'copilot-gemini-4-neon'), 'gemini-4-neon');
   assert.equal(resolveCodingModel('copilot', 'copilot-claude-sonnet-4--6'), 'claude-sonnet-4.6');
-  assert.equal(resolveCodingModel('claude-code', 'claude-plan-sonnet'), 'claude-sonnet-5');
-  assert.equal(resolveCodingModel('codex', 'chatgpt-sol'), 'gpt-6.1-sol');
+  assert.equal(resolveCodingModel('claude-code', 'claude-plan-claude-sonnet-5'), 'claude-sonnet-5');
+  assert.equal(resolveCodingModel('codex', 'chatgpt-gpt-6--1-sol'), 'gpt-6.1-sol');
   assert.equal(resolveCodingModel('copilot', 'gemini-4-neon'), 'gemini-4-neon');
-  assert.equal(resolveCodingModel('copilot', 'claude-plan-sonnet'), 'claude-plan-sonnet');
+  assert.equal(resolveCodingModel('copilot', 'claude-plan-claude-sonnet-5'), 'claude-plan-claude-sonnet-5');
   assert.equal(resolveCodingModel('copilot', undefined), '');
 
   const { backend, calls } = fakeBackend({ stdout: summary({}) });
@@ -310,10 +311,61 @@ test('Copilot coding runs split the GitHub token prefix so placeholder env vars 
   assert.match(started.command.args[1], /COPILOT_GITHUB_TOKEN='gho_'"\$COPILOT_GITHUB_TOKEN"/);
 });
 
-test('Copilot coding run script passes --silent and --allow-all', () => {
+test('Copilot coding run script passes --output-format json, --silent, and --allow-all', () => {
   const script = codingRunScript('copilot');
-  assert.match(script, /copilot "\$\{m\[@\]\}" --prompt="\$task" --silent --allow-all >/);
+  assert.match(script, /copilot "\$\{m\[@\]\}" --prompt="\$task" --output-format json --silent --allow-all >/);
   assert.equal(script.includes('--allow-all-tools'), false);
+});
+
+test('Copilot run script extracts only the final assistant.message from JSONL output', t => {
+  const root = mkdtempSync(join(import.meta.dirname, '.coding-run-copilot-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe', encoding: 'utf8' });
+  const origin = join(root, 'octo', 'app.git');
+  const seed = join(root, 'seed');
+  mkdirSync(seed);
+  git(seed, 'init', '-q', '-b', 'main');
+  writeFileSync(join(seed, 'a.txt'), 'one\n');
+  git(seed, 'add', '.');
+  git(seed, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'seed');
+  git(root, 'clone', '-q', '--bare', seed, origin);
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  const tool = (name, body) => {
+    writeFileSync(join(bin, name), `#!/bin/bash\n${body}\n`);
+    chmodSync(join(bin, name), 0o755);
+  };
+  tool(
+    'copilot',
+    `echo two >> a.txt
+printf '%s\\n' '{"type":"assistant.message","data":{"content":"Checking README first.","phase":"commentary"}}'
+printf '%s\\n' '{"type":"assistant.message","data":{"content":"Edits are in.","phase":"commentary"}}'
+printf '%s\\n' '{"type":"assistant.message","data":{"content":"Adds TulipFarm to README.md.","phase":"final_answer"}}'
+printf '%s\\n' '{"type":"result","exitCode":0}'`,
+  );
+  tool('timeout', 'shift 2; exec "$@"');
+  const work = join(root, 'work');
+  mkdirSync(work);
+  const output = spawnSync(
+    'bash',
+    ['-c', codingRunScript('copilot'), 'coding-run', 'octo/app', 'update readme', '', 'copilot', '60', ''],
+    {
+      cwd: work,
+      encoding: 'utf8',
+      env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        HOME: root,
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: `url.${root}/.insteadOf`,
+        GIT_CONFIG_VALUE_0: 'https://github.com/',
+      },
+    },
+  );
+  assert.equal(output.status, 0, output.stderr);
+  const line = output.stdout.split('\n').find(item => item.startsWith('TULIPFARM_CODING_RUN '));
+  const result = JSON.parse(line.slice('TULIPFARM_CODING_RUN '.length));
+  assert.equal(result.message, 'Adds TulipFarm to README.md.');
 });
 
 test('An agent stopped by its own time limit reports timed-out with the work so far', async () => {
@@ -553,4 +605,68 @@ test('The run script head+tail truncates long agent messages for both claude-cod
   assert.ok(codexResult.message.includes('\n…[truncated]…\n'));
   assert.ok(codexResult.message.endsWith(footer));
   assert.equal(codexResult.message.includes('\uFFFD'), false);
+});
+
+test('Built-in pi coding runs work without a connected subscription plan and parse JSONL output', async t => {
+  const secret = codingPlanSecret('pi', 'sk-ant-built-in', { hosts: ['api.anthropic.com'] });
+  assert.equal(secret.env, 'ANTHROPIC_API_KEY');
+  assert.equal(secret.value, 'sk-ant-built-in');
+  assert.equal(secret.header, 'x-api-key');
+  assert.equal(secret.format, '{value}');
+  assert.deepEqual(secret.hosts, ['api.anthropic.com']);
+
+  const { root } = scriptFixture(t);
+  writeFileSync(
+    join(root, 'bin', 'pi'),
+    `#!/bin/bash\nprintf '%s\\n' '{"type":"agent_start"}' '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Implemented feature with Pi."}]}}'\n`,
+  );
+  chmodSync(join(root, 'bin', 'pi'), 0o755);
+  const work = join(root, 'work-pi');
+  mkdirSync(work);
+  const output = spawnSync(
+    'bash',
+    ['-c', codingRunScript('pi'), 'coding-run', 'octo/app', 'pi-run', '', 'pi', '60', ''],
+    {
+      cwd: work,
+      encoding: 'utf8',
+      env: {
+        PATH: `${join(root, 'bin')}:${process.env.PATH}`,
+        HOME: root,
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: `url.${root}/.insteadOf`,
+        GIT_CONFIG_VALUE_0: 'https://github.com/',
+      },
+    },
+  );
+  assert.equal(output.status, 0, output.stderr);
+  const line = output.stdout.split('\n').find(item => item.startsWith('TULIPFARM_CODING_RUN '));
+  const piResult = JSON.parse(line.slice('TULIPFARM_CODING_RUN '.length));
+  assert.equal(piResult.stage, 'done');
+  assert.equal(piResult.message, 'Implemented feature with Pi.');
+
+  const { backend, calls } = fakeBackend({ stdout: summary({}), templates: ['pi'] });
+  const fake = fakeServices({
+    hasPlan: async () => false,
+    plan: async () => null,
+    builtInPiToken: () => 'sk-ant-built-in',
+  });
+  const piRuns = createCodingRuns(backend, configuration, fake.services);
+  assert.equal(await piRuns.offered(randomUUID(), actor.membershipId), true);
+  const result = await approvedRun(backend, fake, { ...call, agent: 'pi' });
+  assert.equal(result.status, 'completed');
+  const [, prepared] = calls.find(([name]) => name === 'prepare');
+  assert.equal(prepared.profile.template, 'pi');
+  assert.deepEqual(
+    prepared.secrets.find(item => item.name === 'plan'),
+    {
+      name: 'plan',
+      value: 'sk-ant-built-in',
+      env: 'ANTHROPIC_API_KEY',
+      hosts: ['api.anthropic.com'],
+      header: 'x-api-key',
+      format: '{value}',
+    },
+  );
+  assert.match(planRequiredMessage('pi'), /built-in model API key/);
 });

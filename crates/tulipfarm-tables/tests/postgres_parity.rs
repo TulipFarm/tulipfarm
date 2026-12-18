@@ -1,0 +1,1113 @@
+#![forbid(unsafe_code)]
+
+use std::error::Error;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio_postgres::{Client, Config, NoTls, config::Host};
+use tulipfarm_access::{
+    AccessError, AgentPermission, HumanActor, require_agent_grant, require_table_creation,
+    require_table_permission, require_table_sources,
+};
+use tulipfarm_tables::definition::{TableDefinition, TableValues};
+use tulipfarm_tables::proposal_data::destination_audience;
+use tulipfarm_tables::store::{
+    active_generation, lock_catalogs, lock_identities, persist_mutation, read_record, read_records,
+    stage_transform_history,
+};
+use tulipfarm_tables::{
+    AdvanceOutcome, TableError, TableExecutionConfig, advance_table_proposal, table_proposal_digest,
+};
+use tulipfarm_workspace_storage::{
+    NoopProvisionHooks, ProvisionPasswords, WorkspaceStorageError, embedded_common_migrations,
+    escape_identifier, escape_literal, provision_workspace, qualified, workspace_names,
+};
+use uuid::Uuid;
+
+type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
+
+async fn connect(config: &Config) -> TestResult<Client> {
+    let (client, connection) = config.connect(NoTls).await?;
+    tokio::spawn(async move {
+        let _ = connection.await;
+    });
+    Ok(client)
+}
+
+#[tokio::test]
+async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult {
+    let url = match std::env::var("TEST_ADMIN_DATABASE_URL") {
+        Ok(url) => url,
+        Err(std::env::VarError::NotPresent)
+            if std::env::var("REQUIRE_POSTGRES_PARITY").as_deref() != Ok("1") =>
+        {
+            return Ok(());
+        }
+        Err(error) => {
+            return Err(format!(
+                "TEST_ADMIN_DATABASE_URL is required for PostgreSQL parity tests: {error}"
+            )
+            .into());
+        }
+    };
+    if url.trim().is_empty() {
+        return Err("TEST_ADMIN_DATABASE_URL must not be empty".into());
+    }
+    let mut config: Config = url.parse()?;
+    assert_eq!(config.get_hosts().len(), 1);
+    let host = match &config.get_hosts()[0] {
+        Host::Tcp(host) if ["localhost", "127.0.0.1", "::1"].contains(&host.as_str()) => {
+            host.clone()
+        }
+        _ => return Err("Parity tests only accept a local PostgreSQL host".into()),
+    };
+    config.connect_timeout(Duration::from_secs(5));
+    let admin = connect(&config).await?;
+    let token = Uuid::new_v4().simple().to_string();
+    let database = format!("tables_test_{token}");
+    let owner = format!("tables_owner_{token}");
+    let password = Uuid::new_v4().simple().to_string();
+    let workspace_id = Uuid::new_v4().to_string();
+    let names = workspace_names(&workspace_id)?;
+    let db = escape_identifier(&database);
+    let role = escape_identifier(&owner);
+    let port = config.get_ports().first().copied().unwrap_or(5432);
+    let host = if host == "::1" { "[::1]" } else { &host };
+    let endpoint = format!("{host}:{port}/{database}");
+    let platform_url = format!("postgresql://{owner}:{password}@{endpoint}");
+    let mut database_config = config.clone();
+    database_config.dbname(&database);
+    let setup_config = database_config.clone();
+    let setup_db = db.clone();
+    let setup_role = role.clone();
+    let setup_password = password.clone();
+    let setup_workspace = workspace_id.clone();
+    let mut setup = tokio::spawn(async move {
+        let setup_admin = connect(&config).await?;
+        setup_admin
+            .batch_execute(&format!(
+                "CREATE ROLE {setup_role} LOGIN CREATEROLE NOSUPERUSER NOCREATEDB \
+                 NOREPLICATION NOBYPASSRLS PASSWORD {}",
+                escape_literal(&setup_password),
+            ))
+            .await?;
+        setup_admin
+            .batch_execute(&format!("CREATE DATABASE {setup_db} OWNER {setup_role}"))
+            .await?;
+        let database_admin = connect(&setup_config).await?;
+        database_admin
+            .batch_execute(&format!(
+                "CREATE SCHEMA extensions; CREATE EXTENSION vector WITH SCHEMA extensions; \
+                 REVOKE ALL ON SCHEMA extensions FROM PUBLIC; \
+                 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA extensions FROM PUBLIC; \
+                 REVOKE ALL ON TYPE extensions.vector FROM PUBLIC; \
+                 GRANT USAGE ON SCHEMA extensions TO {setup_role} WITH GRANT OPTION; \
+                 GRANT USAGE ON TYPE extensions.vector TO {setup_role} WITH GRANT OPTION; \
+                 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA extensions TO {setup_role} WITH GRANT OPTION; \
+                 REVOKE ALL ON DATABASE {setup_db} FROM PUBLIC; \
+                 REVOKE CREATE ON SCHEMA public FROM PUBLIC"
+            ))
+            .await?;
+        let mut platform_config = setup_config;
+        platform_config.user(&owner).password(&setup_password);
+        let mut platform = connect(&platform_config).await?;
+        platform
+            .batch_execute(concat!(
+                "SET search_path TO app; ",
+                include_str!("../../../apps/database/migrations/0001_baseline.sql"),
+                "SET search_path TO pg_catalog;"
+            ))
+            .await?;
+        let admin_actor = HumanActor {
+            user_id: Uuid::new_v4().to_string(),
+            membership_id: Uuid::new_v4(),
+        };
+        let passwords = ProvisionPasswords {
+            runtime: Uuid::new_v4().simple().to_string(),
+            migration: Uuid::new_v4().simple().to_string(),
+            confirmation: Uuid::new_v4().simple().to_string(),
+        };
+        let names = provision_workspace(
+            &platform_url,
+            &setup_workspace,
+            &passwords,
+            &admin_actor.user_id,
+            admin_actor.membership_id,
+            &embedded_common_migrations(),
+            &NoopProvisionHooks,
+        )
+        .await?;
+        let user_id = Uuid::parse_str(&admin_actor.user_id)?;
+        platform
+            .execute(
+                "INSERT INTO app.users(id,name,email,email_verified) VALUES($1,'Test',$2,true)",
+                &[&user_id, &format!("{user_id}@example.test")],
+            )
+            .await?;
+        platform.execute(
+            "INSERT INTO app.workspaces(id,request_id,created_by,name,slug) VALUES($1,$2,$3,'Test',$4)",
+            &[&names.uuid, &Uuid::new_v4(), &user_id, &format!("ws-{}", names.uuid.simple())],
+        ).await?;
+        platform
+            .execute(
+                "INSERT INTO app.workspace_storage(workspace_id) VALUES($1)",
+                &[&names.uuid],
+            )
+            .await?;
+        let migration_url = format!(
+            "postgresql://{}:{}@{endpoint}",
+            names.migration, passwords.migration
+        );
+        let mut migration_config = platform_config.clone();
+        migration_config
+            .user(&names.migration)
+            .password(&passwords.migration);
+        let mut migration = connect(&migration_config).await?;
+        let mut runtime_config = platform_config;
+        runtime_config
+            .user(&names.runtime)
+            .password(&passwords.runtime);
+        let mut runtime = connect(&runtime_config).await?;
+        let team_id = Uuid::new_v4();
+        let member = HumanActor {
+            user_id: Uuid::new_v4().to_string(),
+            membership_id: Uuid::new_v4(),
+        };
+        let outsider = HumanActor {
+            user_id: Uuid::new_v4().to_string(),
+            membership_id: Uuid::new_v4(),
+        };
+        let removed = HumanActor {
+            user_id: Uuid::new_v4().to_string(),
+            membership_id: Uuid::new_v4(),
+        };
+        let schema = &names.schema;
+        platform
+            .execute(
+                &format!(
+                    "INSERT INTO {}(id,name) VALUES($1,'Support')",
+                    qualified(schema, "tf_teams")
+                ),
+                &[&team_id],
+            )
+            .await?;
+        for actor in [&member, &outsider] {
+            platform
+                .execute(
+                    &format!(
+                        "INSERT INTO {}(id,user_id,role) VALUES($1,$2,'member')",
+                        qualified(schema, "tf_memberships")
+                    ),
+                    &[&actor.membership_id, &actor.user_id],
+                )
+                .await?;
+        }
+        platform.execute(
+            &format!("INSERT INTO {}(id,user_id,role,removed_at) VALUES($1,$2,'member',clock_timestamp())", qualified(schema, "tf_memberships")),
+            &[&removed.membership_id, &removed.user_id],
+        ).await?;
+        for membership_id in [member.membership_id, removed.membership_id] {
+            platform
+                .execute(
+                    &format!(
+                        "INSERT INTO {}(membership_id,team_id) VALUES($1,$2)",
+                        qualified(schema, "tf_member_teams")
+                    ),
+                    &[&membership_id, &team_id],
+                )
+                .await?;
+        }
+        platform
+            .execute(
+                &format!(
+                    "INSERT INTO {}(team_id,asset_id,permission) VALUES($1,$1,'table.create')",
+                    qualified(schema, "tf_grants")
+                ),
+                &[&team_id],
+            )
+            .await?;
+        for (index, actor) in [&admin_actor, &member].into_iter().enumerate() {
+            let table_id = Uuid::new_v4();
+            let field_id = Uuid::new_v4();
+            let numeric_id = Uuid::new_v4();
+            let date_id = Uuid::new_v4();
+            let timestamp_id = Uuid::new_v4();
+            let boolean_id = Uuid::new_v4();
+            let definition: TableDefinition = serde_json::from_value(json!({
+                "formatVersion": 2, "id": table_id, "owningTeamId": team_id,
+                "label": format!("Tickets {index}"),
+                "fields": [
+                    {"id": field_id, "label": "Title", "kind": "text", "required": false, "maxLength": 1000},
+                    {"id": numeric_id, "label": "Amount", "kind": "numeric", "required": false, "precision": 10, "scale": 2},
+                    {"id": date_id, "label": "Date", "kind": "date", "required": false},
+                    {"id": timestamp_id, "label": "Time", "kind": "timestamp", "required": false},
+                    {"id": boolean_id, "label": "Done", "kind": "boolean", "required": false},
+                ],
+                "uniqueKeys": [],
+            }))?;
+            let proposal_id =
+                seed_creation(&mut platform, schema, names.uuid, actor, &definition).await?;
+            let config = TableExecutionConfig {
+                batch_rows: 2,
+                cutover_rows: 1,
+            };
+            assert_eq!(
+                advance_table_proposal(&migration_url, &setup_workspace, proposal_id, &config)
+                    .await?,
+                AdvanceOutcome::Publish,
+            );
+            let revision = format!("{:040x}", index + 1);
+            publish(&mut runtime, schema, proposal_id, &definition, &revision).await?;
+            let (break_sql, restore_sql) = if index == 0 {
+                (
+                    format!(
+                        "ALTER TABLE {} RENAME TO member_teams_unavailable",
+                        qualified(schema, "tf_member_teams")
+                    ),
+                    format!(
+                        "ALTER TABLE {} RENAME TO tf_member_teams",
+                        qualified(schema, "member_teams_unavailable")
+                    ),
+                )
+            } else {
+                (
+                    format!(
+                        "ALTER TABLE {} RENAME COLUMN membership_id TO unavailable_membership_id",
+                        qualified(schema, "tf_member_teams")
+                    ),
+                    format!(
+                        "ALTER TABLE {} RENAME COLUMN unavailable_membership_id TO membership_id",
+                        qualified(schema, "tf_member_teams")
+                    ),
+                )
+            };
+            platform.batch_execute(&break_sql).await?;
+            let probe = match platform
+                .query(
+                    &format!(
+                        "SELECT membership_id FROM {}",
+                        qualified(schema, "tf_member_teams")
+                    ),
+                    &[],
+                )
+                .await
+            {
+                Err(error) => TableError::Pg(error),
+                Ok(_) => return Err("Broken membership SQL unexpectedly succeeded".into()),
+            };
+            assert_eq!(
+                probe.pg_code(),
+                Some(if index == 0 { "42P01" } else { "42703" })
+            );
+            assert!(!probe.is_schema_pending());
+            let message = probe
+                .pg_error()
+                .and_then(tokio_postgres::Error::as_db_error)
+                .ok_or("Missing fault diagnostics")?
+                .message();
+            assert!(message.contains(if index == 0 {
+                "tf_member_teams"
+            } else {
+                "membership_id"
+            }));
+            let mut blocked = false;
+            for _ in 0..30 {
+                if advance_table_proposal(&migration_url, &setup_workspace, proposal_id, &config)
+                    .await?
+                    == AdvanceOutcome::Blocked
+                {
+                    blocked = true;
+                    break;
+                }
+            }
+            platform.batch_execute(&restore_sql).await?;
+            assert!(
+                blocked,
+                "Programming faults must produce a safe blocked receipt"
+            );
+            let failed_receipt: Value = platform
+                .query_one(
+                    &format!(
+                        "SELECT receipt FROM {} WHERE proposal_id=$1 ORDER BY attempt DESC LIMIT 1",
+                        qualified(schema, "tf_table_proposal_receipts")
+                    ),
+                    &[&proposal_id],
+                )
+                .await?
+                .try_get("receipt")?;
+            assert_eq!(failed_receipt["status"], "failed");
+            assert_eq!(failed_receipt["code"], "storage-fault");
+            let fields: Vec<_> = failed_receipt
+                .as_object()
+                .ok_or("Invalid receipt")?
+                .keys()
+                .map(String::as_str)
+                .collect();
+            assert_eq!(fields, ["code", "executionId", "status"]);
+            platform.execute(
+                &format!("INSERT INTO {}(proposal_id,digest,membership_id,command_id,sequence,operation) SELECT id,digest,membership_id,$2,0,'resume' FROM {} WHERE id=$1", qualified(schema, "tf_table_proposal_controls"), qualified(schema, "tf_table_proposals")),
+                &[&proposal_id, &Uuid::new_v4()],
+            ).await?;
+            let mut completed = false;
+            for _ in 0..30 {
+                match advance_table_proposal(&migration_url, &setup_workspace, proposal_id, &config)
+                    .await?
+                {
+                    AdvanceOutcome::Completed => {
+                        completed = true;
+                        break;
+                    }
+                    AdvanceOutcome::More | AdvanceOutcome::Wait => {}
+                    other => return Err(format!("Creation failed to complete: {other:?}").into()),
+                }
+            }
+            assert!(completed, "Creation did not converge");
+            let tx = runtime.transaction().await?;
+            let generation = active_generation(&tx, schema, table_id).await?;
+            assert_eq!(generation.revision, revision);
+            assert_eq!(generation.state, "active");
+            assert_eq!(
+                serde_json::to_value(&generation.definition)?,
+                serde_json::to_value(&definition)?
+            );
+            let audience = destination_audience(&tx, schema, table_id).await?;
+            let raw_history_readable: bool = tx
+                .query_one(
+                    "SELECT has_table_privilege(current_user,$1,'SELECT') AS allowed",
+                    &[&qualified(schema, "tf_table_row_history_data")],
+                )
+                .await?
+                .try_get("allowed")?;
+            assert!(!raw_history_readable);
+            let mut expected = vec![
+                admin_actor.membership_id.to_string(),
+                member.membership_id.to_string(),
+            ];
+            expected.sort();
+            assert_eq!(audience["members"], json!(expected));
+            assert_eq!(audience["teams"], json!([team_id]));
+            for authorized in [&admin_actor, &member] {
+                require_table_creation(&tx, schema, authorized, team_id).await?;
+                assert!(matches!(
+                    require_table_creation(&tx, schema, authorized, Uuid::new_v4()).await,
+                    Err(AccessError::Denied)
+                ));
+            }
+            let mismatched = HumanActor {
+                user_id: outsider.user_id.clone(),
+                ..admin_actor.clone()
+            };
+            for denied in [&outsider, &removed, &mismatched] {
+                assert!(matches!(
+                    require_table_creation(&tx, schema, denied, team_id).await,
+                    Err(AccessError::Denied)
+                ));
+                for permission in [
+                    "table.schema.manage",
+                    "table.row.create",
+                    "table.row.read",
+                    "table.row.update",
+                    "table.row.delete",
+                ] {
+                    assert!(matches!(
+                        require_table_permission(&tx, schema, denied, table_id, permission).await,
+                        Err(AccessError::Denied)
+                    ));
+                }
+            }
+            tx.commit().await?;
+            for (writer_index, writer) in [&admin_actor, &member].into_iter().enumerate() {
+                let record_id = Uuid::new_v4();
+                let mut values: TableValues = serde_json::from_value(json!({
+                    field_id.to_string(): {"kind": "text", "value": "Parity row"},
+                    numeric_id.to_string(): {"kind": "numeric", "value": "12.50"},
+                    date_id.to_string(): {"kind": "date", "value": "2026-01-02"},
+                    timestamp_id.to_string(): {"kind": "timestamp", "value": "2026-01-02T03:04:05.000Z"},
+                    boolean_id.to_string(): {"kind": "boolean", "value": true},
+                }))?;
+                if writer_index == 1 {
+                    for id in [numeric_id, date_id, timestamp_id, boolean_id] {
+                        values.insert(id.to_string(), Value::Null);
+                    }
+                }
+                let tx = runtime.transaction().await?;
+                require_table_permission(&tx, schema, writer, table_id, "table.row.create").await?;
+                lock_catalogs(&tx, schema, &[table_id], false).await?;
+                lock_identities(
+                    &tx,
+                    schema,
+                    &[tulipfarm_tables::store::Endpoint {
+                        table_id,
+                        record_id,
+                    }],
+                )
+                .await?;
+                let token = persist_mutation(
+                    &tx, schema, &generation, record_id, None, Some(&values),
+                    &json!({"kind": "human", "userId": writer.user_id, "membershipId": writer.membership_id}),
+                    "create", None, false,
+                ).await?;
+                tx.commit().await?;
+                for reader in [&admin_actor, &member] {
+                    let tx = runtime.transaction().await?;
+                    require_table_permission(&tx, schema, reader, table_id, "table.row.read")
+                        .await?;
+                    let record = read_record(&tx, schema, &generation, record_id)
+                        .await?
+                        .ok_or("Missing row")?;
+                    assert_eq!(record.token, token);
+                    assert_eq!(record.values, values);
+                    let page = read_records(&tx, schema, &generation, None, Some(&[record_id]), 10)
+                        .await?;
+                    assert_eq!(page.len(), 1);
+                    assert_eq!(page[0].id, record_id);
+                    let mut history_fields: Vec<Uuid> = tx.query_one(
+                        &format!("SELECT field_ids FROM {} WHERE table_id=$1 AND row_id=$2 AND operation='create'", qualified(schema, "tf_table_row_history")),
+                        &[&table_id, &record_id],
+                    ).await?.try_get("field_ids")?;
+                    history_fields.sort();
+                    let mut expected =
+                        vec![field_id, numeric_id, date_id, timestamp_id, boolean_id];
+                    expected.sort();
+                    assert_eq!(history_fields, expected);
+                    tx.commit().await?;
+                }
+                let tx = migration.transaction().await?;
+                tx.batch_execute(&format!(
+                    "SET LOCAL ROLE {}",
+                    escape_identifier(&names.custom_owner)
+                ))
+                .await?;
+                let mut transformed = values.clone();
+                transformed.insert(
+                    field_id.to_string(),
+                    json!({"kind": "text", "value": "Transformed row"}),
+                );
+                stage_transform_history(
+                    &tx, schema, &generation, record_id, token, &values, &transformed,
+                    &json!({"kind": "human", "userId": writer.user_id, "membershipId": writer.membership_id}),
+                ).await?;
+                let transformed_fields: Vec<Uuid> = tx.query_one(
+                    &format!("SELECT field_ids FROM {} WHERE generation_id=$1 AND row_id=$2 AND operation='transform'", qualified(schema, "tf_table_row_history_data")),
+                    &[&generation.id, &record_id],
+                ).await?.try_get("field_ids")?;
+                assert_eq!(transformed_fields, [field_id]);
+                tx.rollback().await?;
+            }
+            let receipt: Value = platform.query_one(
+                &format!("SELECT receipt FROM {} WHERE proposal_id=$1 AND receipt->>'status'='completed'", qualified(schema, "tf_table_proposal_receipts")),
+                &[&proposal_id],
+            ).await?.get("receipt");
+            assert_eq!(receipt["status"], "completed");
+            let events = platform.query(
+                &format!("SELECT kind,membership_ids FROM {} WHERE source_id=$1 AND kind IN ('definition','rows') ORDER BY kind", qualified(schema, "tf_recommendation_events")),
+                &[&table_id.to_string()],
+            ).await?;
+            assert_eq!(events.len(), 2);
+            for event in events {
+                let mut actual: Vec<Uuid> = event.try_get("membership_ids")?;
+                actual.sort();
+                let mut expected = vec![admin_actor.membership_id, member.membership_id];
+                expected.sort();
+                assert_eq!(actual, expected);
+            }
+            table_read_grant_edges(
+                &platform,
+                &mut runtime,
+                schema,
+                names.uuid,
+                &admin_actor,
+                &outsider,
+                table_id,
+            )
+            .await?;
+            let mut denied_definition = definition.clone();
+            denied_definition.id = Uuid::new_v4();
+            let denied_proposal = seed_creation(
+                &mut platform,
+                schema,
+                names.uuid,
+                &outsider,
+                &denied_definition,
+            )
+            .await?;
+            assert_eq!(
+                advance_table_proposal(&migration_url, &setup_workspace, denied_proposal, &config)
+                    .await?,
+                AdvanceOutcome::Blocked,
+            );
+            let denied_receipt: Value = platform
+                .query_one(
+                    &format!(
+                        "SELECT receipt FROM {} WHERE proposal_id=$1 ORDER BY attempt DESC LIMIT 1",
+                        qualified(schema, "tf_table_proposal_receipts")
+                    ),
+                    &[&denied_proposal],
+                )
+                .await?
+                .try_get("receipt")?;
+            assert_eq!(denied_receipt["status"], "failed");
+            assert_eq!(denied_receipt["code"], "access-denied");
+            assert!(
+                platform
+                    .query_opt(
+                        &format!(
+                            "SELECT 1 FROM {} WHERE id=$1",
+                            qualified(schema, "tf_table_catalog")
+                        ),
+                        &[&denied_definition.id],
+                    )
+                    .await?
+                    .is_none()
+            );
+        }
+        agent_grant_edges(
+            &platform,
+            &mut runtime,
+            schema,
+            names.uuid,
+            [&admin_actor, &member, &outsider],
+            team_id,
+        )
+        .await?;
+        database_diagnostics(&mut platform, schema).await?;
+        Ok::<(), Box<dyn Error + Send + Sync>>(())
+    });
+    let result = tokio::time::timeout(Duration::from_secs(55), &mut setup).await;
+    if result.is_err() {
+        setup.abort();
+        let _ = setup.await;
+    }
+    admin
+        .batch_execute(&format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)"))
+        .await?;
+    for role in [
+        &names.runtime,
+        &names.migration,
+        &names.confirmation,
+        &names.custom_owner,
+    ] {
+        admin
+            .batch_execute(&format!("DROP ROLE IF EXISTS {}", escape_identifier(role)))
+            .await?;
+    }
+    admin
+        .batch_execute(&format!("DROP ROLE IF EXISTS {role}"))
+        .await?;
+    result???;
+    Ok(())
+}
+
+async fn table_read_grant_edges(
+    platform: &Client,
+    runtime: &mut Client,
+    schema: &str,
+    workspace_id: Uuid,
+    admin: &HumanActor,
+    outsider: &HumanActor,
+    table_id: Uuid,
+) -> TestResult {
+    let mut readers = Vec::new();
+    for permission in ["table.row.read", "table.schema.manage"] {
+        let team_id = Uuid::new_v4();
+        let actor = HumanActor {
+            membership_id: Uuid::new_v4(),
+            user_id: Uuid::new_v4().to_string(),
+        };
+        platform
+            .execute(
+                &format!(
+                    "INSERT INTO {} (id, name) VALUES ($1, $2)",
+                    qualified(schema, "tf_teams")
+                ),
+                &[&team_id, &format!("readers-{team_id}")],
+            )
+            .await?;
+        platform
+            .execute(
+                &format!(
+                    "INSERT INTO {} (id, user_id, role) VALUES ($1, $2, 'member')",
+                    qualified(schema, "tf_memberships")
+                ),
+                &[&actor.membership_id, &actor.user_id],
+            )
+            .await?;
+        platform
+            .execute(
+                &format!(
+                    "INSERT INTO {} (membership_id, team_id) VALUES ($1, $2)",
+                    qualified(schema, "tf_member_teams")
+                ),
+                &[&actor.membership_id, &team_id],
+            )
+            .await?;
+        platform
+            .execute(
+                &format!(
+                    "INSERT INTO {} (team_id, asset_id, permission) VALUES ($1, $2, $3)",
+                    qualified(schema, "tf_grants")
+                ),
+                &[&team_id, &table_id, &permission],
+            )
+            .await?;
+        readers.push(actor);
+    }
+    let row_reader = &readers[0];
+    let schema_reader = &readers[1];
+    let tx = runtime.transaction().await?;
+    for (actor, schema_allowed, rows_allowed) in [
+        (admin, true, true),
+        (row_reader, true, true),
+        (schema_reader, true, false),
+        (outsider, false, false),
+    ] {
+        for (kind, allowed) in [
+            ("table-schema", schema_allowed),
+            ("table-rows", rows_allowed),
+        ] {
+            let result = require_table_sources(
+                &tx,
+                schema,
+                workspace_id,
+                actor,
+                &[json!({"kind": kind, "tableId": table_id})],
+            )
+            .await;
+            if allowed {
+                result?;
+                let generation = active_generation(&tx, schema, table_id).await?;
+                assert_eq!(generation.definition.id, table_id);
+                if kind == "table-rows" {
+                    let rows = read_records(&tx, schema, &generation, None, None, 10).await?;
+                    assert_eq!(rows.len(), 2);
+                    for row in rows {
+                        assert_eq!(
+                            read_record(&tx, schema, &generation, row.id)
+                                .await?
+                                .ok_or("Missing row")?
+                                .values,
+                            row.values,
+                        );
+                    }
+                }
+            } else {
+                assert!(matches!(result, Err(AccessError::Denied)));
+            }
+        }
+        for permission in ["table.row.create", "table.row.update", "table.row.delete"] {
+            let result = require_table_permission(&tx, schema, actor, table_id, permission).await;
+            if actor == admin {
+                result?;
+            } else {
+                assert!(matches!(result, Err(AccessError::Denied)));
+            }
+        }
+    }
+    tx.commit().await?;
+    platform
+        .execute(
+            &format!(
+                "UPDATE {} SET archived_at = clock_timestamp() WHERE id = $1",
+                qualified(schema, "tf_table_catalog")
+            ),
+            &[&table_id],
+        )
+        .await?;
+    let tx = runtime.transaction().await?;
+    for actor in [admin, row_reader] {
+        require_table_permission(&tx, schema, actor, table_id, "table.row.read").await?;
+        assert!(matches!(
+            active_generation(&tx, schema, table_id).await,
+            Err(TableError::Generation(code)) if code == "not-active"
+        ));
+    }
+    assert!(matches!(
+        require_table_sources(
+            &tx,
+            schema,
+            workspace_id,
+            outsider,
+            &[json!({"kind": "table-rows", "tableId": table_id})]
+        )
+        .await,
+        Err(AccessError::Denied)
+    ));
+    tx.commit().await?;
+    platform
+        .execute(
+            &format!(
+                "UPDATE {} SET archived_at = NULL WHERE id = $1",
+                qualified(schema, "tf_table_catalog")
+            ),
+            &[&table_id],
+        )
+        .await?;
+    platform
+        .execute(
+            &format!(
+                "DELETE FROM {} WHERE membership_id = $1",
+                qualified(schema, "tf_member_teams")
+            ),
+            &[&row_reader.membership_id],
+        )
+        .await?;
+    let tx = runtime.transaction().await?;
+    assert!(matches!(
+        require_table_sources(
+            &tx,
+            schema,
+            workspace_id,
+            row_reader,
+            &[json!({"kind": "table-rows", "tableId": table_id})]
+        )
+        .await,
+        Err(AccessError::Denied)
+    ));
+    require_table_sources(
+        &tx,
+        schema,
+        workspace_id,
+        admin,
+        &[json!({"kind": "table-rows", "tableId": table_id})],
+    )
+    .await?;
+    assert_eq!(
+        active_generation(&tx, schema, table_id)
+            .await?
+            .definition
+            .id,
+        table_id
+    );
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn agent_grant_edges(
+    platform: &Client,
+    runtime: &mut Client,
+    schema: &str,
+    workspace_id: Uuid,
+    actors: [&HumanActor; 3],
+    team_id: Uuid,
+) -> TestResult {
+    let [admin, member, outsider] = actors;
+    let agent_id = Uuid::new_v4();
+    let definition_revision = "c".repeat(64);
+    let saved_revision: String = platform
+        .query_one(
+            &format!(
+                "SELECT revision FROM {} WHERE id = 1",
+                qualified(schema, "tf_soul_head")
+            ),
+            &[],
+        )
+        .await?
+        .try_get("revision")?;
+    platform
+        .execute(
+            &format!(
+                "INSERT INTO {} (id, owning_team_id, display_name) VALUES ($1, $2, 'Parity agent')",
+                qualified(schema, "tf_agents")
+            ),
+            &[&agent_id, &team_id],
+        )
+        .await?;
+    platform
+        .execute(
+            &format!(
+                "INSERT INTO {} (agent_id, revision, definition) VALUES ($1, $2, '{{}}')",
+                qualified(schema, "tf_agent_definitions")
+            ),
+            &[&agent_id, &definition_revision],
+        )
+        .await?;
+    platform.execute(
+        &format!("INSERT INTO {} (agent_id, soul_revision, definition_revision, projection) VALUES ($1, $2, $3, '{{}}')", qualified(schema, "tf_agent_saved_revisions")),
+        &[&agent_id, &saved_revision, &definition_revision],
+    ).await?;
+    platform
+        .execute(
+            &format!(
+                "UPDATE {} SET saved_revision = $2 WHERE id = $1",
+                qualified(schema, "tf_agents")
+            ),
+            &[&agent_id, &saved_revision],
+        )
+        .await?;
+    let source =
+        json!({"kind": "agent-definition", "agentId": agent_id, "revision": definition_revision});
+    let tx = runtime.transaction().await?;
+    for actor in [admin, member, outsider] {
+        for permission in [AgentPermission::Read, AgentPermission::Invoke] {
+            assert!(matches!(
+                require_agent_grant(&tx, schema, actor, agent_id, permission).await,
+                Err(AccessError::Denied)
+            ));
+        }
+    }
+    tx.commit().await?;
+    for permission in ["invoke", "read"] {
+        platform
+            .execute(
+                &format!(
+                    "INSERT INTO {} (agent_id, team_id, permission) VALUES ($1, $2, $3)",
+                    qualified(schema, "tf_agent_grants")
+                ),
+                &[&agent_id, &team_id, &permission],
+            )
+            .await?;
+        let tx = runtime.transaction().await?;
+        require_agent_grant(&tx, schema, member, agent_id, AgentPermission::Invoke).await?;
+        let result = require_table_sources(
+            &tx,
+            schema,
+            workspace_id,
+            member,
+            std::slice::from_ref(&source),
+        )
+        .await;
+        if permission == "read" {
+            result?;
+            require_agent_grant(&tx, schema, member, agent_id, AgentPermission::Read).await?;
+        } else {
+            assert!(matches!(result, Err(AccessError::Denied)));
+        }
+        for actor in [admin, outsider] {
+            assert!(matches!(
+                require_agent_grant(&tx, schema, actor, agent_id, AgentPermission::Invoke).await,
+                Err(AccessError::Denied)
+            ));
+        }
+        tx.commit().await?;
+    }
+    platform
+        .execute(
+            &format!(
+                "UPDATE {} SET permission = 'manage' WHERE agent_id = $1 AND permission = 'read'",
+                qualified(schema, "tf_agent_grants")
+            ),
+            &[&agent_id],
+        )
+        .await?;
+    platform.execute(
+            &format!("INSERT INTO {} (agent_id, membership_id, permission) VALUES ($1, $2, 'manage'), ($1, $2, 'invoke')", qualified(schema, "tf_agent_person_grants")),
+            &[&agent_id, &outsider.membership_id],
+    ).await?;
+    let tx = runtime.transaction().await?;
+    for actor in [member, outsider] {
+        for permission in [
+            AgentPermission::Read,
+            AgentPermission::Manage,
+            AgentPermission::Invoke,
+        ] {
+            require_agent_grant(&tx, schema, actor, agent_id, permission).await?;
+        }
+        require_table_sources(
+            &tx,
+            schema,
+            workspace_id,
+            actor,
+            std::slice::from_ref(&source),
+        )
+        .await?;
+        for permission in [AgentPermission::Edit, AgentPermission::Delete] {
+            assert!(matches!(
+                require_agent_grant(&tx, schema, actor, agent_id, permission).await,
+                Err(AccessError::Denied)
+            ));
+        }
+    }
+    tx.commit().await?;
+    platform
+        .execute(
+            &format!(
+                "DELETE FROM {} WHERE agent_id = $1",
+                qualified(schema, "tf_agent_grants")
+            ),
+            &[&agent_id],
+        )
+        .await?;
+    let tx = runtime.transaction().await?;
+    for permission in [AgentPermission::Read, AgentPermission::Invoke] {
+        assert!(matches!(
+            require_agent_grant(&tx, schema, member, agent_id, permission).await,
+            Err(AccessError::Denied)
+        ));
+        require_agent_grant(&tx, schema, outsider, agent_id, permission).await?;
+    }
+    tx.commit().await?;
+    platform
+        .execute(
+            &format!(
+                "DELETE FROM {} WHERE agent_id = $1",
+                qualified(schema, "tf_agent_person_grants")
+            ),
+            &[&agent_id],
+        )
+        .await?;
+    let tx = runtime.transaction().await?;
+    for permission in [AgentPermission::Read, AgentPermission::Invoke] {
+        assert!(matches!(
+            require_agent_grant(&tx, schema, outsider, agent_id, permission).await,
+            Err(AccessError::Denied)
+        ));
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn seed_creation(
+    client: &mut Client,
+    schema: &str,
+    workspace_id: Uuid,
+    actor: &HumanActor,
+    definition: &TableDefinition,
+) -> TestResult<Uuid> {
+    let proposal_id = Uuid::new_v4();
+    let conversation_id = Uuid::new_v4();
+    let turn_id = Uuid::new_v4();
+    let message_id = Uuid::new_v4();
+    let empty_digest = table_proposal_digest(&json!([]))?;
+    let manifest = json!({
+        "formatVersion": 1, "id": proposal_id, "workspaceId": workspace_id,
+        "requester": {"kind": "human", "userId": actor.user_id, "membershipId": actor.membership_id},
+        "conversationId": conversation_id, "turnId": turn_id, "sources": [],
+        "plans": [{
+            "input": {"kind": "schema", "tableId": definition.id, "dependsOn": [], "expectedRevision": null,
+                "target": definition, "transforms": {"outputs": []}},
+            "before": null, "after": definition, "effectCount": 0, "effectsDigest": empty_digest,
+            "freshnessDigest": empty_digest, "importSources": [],
+        }],
+    });
+    let digest = table_proposal_digest(&manifest)?;
+    let tx = client.transaction().await?;
+    tx.execute(
+        &format!(
+            "INSERT INTO {}(id,owner_user_id,owner_membership_id) VALUES($1,$2,$3)",
+            qualified(schema, "tf_conversations")
+        ),
+        &[&conversation_id, &actor.user_id, &actor.membership_id],
+    )
+    .await?;
+    tx.execute(
+        &format!("INSERT INTO {}(id,conversation_id,sequence,author_kind,membership_id) VALUES($1,$2,1,'human',$3)", qualified(schema, "tf_conversation_messages")),
+        &[&message_id, &conversation_id, &actor.membership_id],
+    ).await?;
+    tx.execute(
+        &format!("INSERT INTO {}(id,conversation_id,source_message_id,accepted_sequence) VALUES($1,$2,$3,1)", qualified(schema, "tf_conversation_turns")),
+        &[&turn_id, &conversation_id, &message_id],
+    ).await?;
+    tx.execute(
+        &format!("INSERT INTO {}(id,conversation_id,turn_id,membership_id,user_id,input_digest,digest,manifest,expires_at) VALUES($1,$2,$3,$4,$5,$6,$6,$7,clock_timestamp()+interval '1 hour')", qualified(schema, "tf_table_proposals")),
+        &[&proposal_id, &conversation_id, &turn_id, &actor.membership_id, &actor.user_id, &digest, &manifest],
+    ).await?;
+    tx.execute(
+        &format!("INSERT INTO {}(proposal_id,digest,membership_id,command_id,decision) VALUES($1,$2,$3,$4,'approve')", qualified(schema, "tf_table_proposal_decisions")),
+        &[&proposal_id, &digest, &actor.membership_id, &Uuid::new_v4()],
+    ).await?;
+    tx.commit().await?;
+    Ok(proposal_id)
+}
+
+async fn publish(
+    client: &mut Client,
+    schema: &str,
+    proposal_id: Uuid,
+    definition: &TableDefinition,
+    revision: &str,
+) -> TestResult {
+    let tx = client.transaction().await?;
+    tx.execute(
+        &format!(
+            "INSERT INTO {}(table_id,name,title) VALUES($1,$2,$3)",
+            qualified(schema, "tf_table_names")
+        ),
+        &[
+            &definition.id,
+            &format!("tickets_{}", definition.id.simple()),
+            &definition.label,
+        ],
+    )
+    .await?;
+    tx.execute(
+        &format!("INSERT INTO {}(revision,parent_revision,table_execution_id,bundle_key,bundle_sha256) SELECT $2,h.revision,e.publication_id,'test/bundle',$3 FROM {} e CROSS JOIN {} h WHERE e.proposal_id=$1 AND h.id=1", qualified(schema, "tf_soul_revisions"), qualified(schema, "tf_table_executions"), qualified(schema, "tf_soul_head")),
+        &[&proposal_id, &revision, &"b".repeat(64)],
+    ).await?;
+    tx.execute(
+        &format!(
+            "UPDATE {} SET revision=$1 WHERE id=1",
+            qualified(schema, "tf_soul_head")
+        ),
+        &[&revision],
+    )
+    .await?;
+    let projection = json!({"definition": definition});
+    tx.execute(
+        &format!(
+            "UPDATE {} SET revision=$2,projection=$3 WHERE proposal_id=$1",
+            qualified(schema, "tf_table_executions")
+        ),
+        &[&proposal_id, &revision, &projection],
+    )
+    .await?;
+    tx.execute(
+        &format!(
+            "INSERT INTO {}(table_id,projection,revision) VALUES($1,$2,$3)",
+            qualified(schema, "tf_table_soul_files")
+        ),
+        &[&definition.id, &projection, &revision],
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn database_diagnostics(client: &mut Client, schema: &str) -> TestResult {
+    assert!(
+        TableError::WorkspaceStorage(WorkspaceStorageError::SchemaPending("upgrade".to_owned()))
+            .is_schema_pending()
+    );
+    for (sql, code) in [
+        (
+            format!("SELECT * FROM {}", qualified(schema, "missing_relation")),
+            "42P01",
+        ),
+        (
+            format!(
+                "SELECT missing_column FROM {}",
+                qualified(schema, "tf_memberships")
+            ),
+            "42703",
+        ),
+        (
+            format!("SELECT {}()", qualified(schema, "missing_function")),
+            "42883",
+        ),
+    ] {
+        for wrapper in 0..4 {
+            let error = match client.query(&sql, &[]).await {
+                Err(error) => error,
+                Ok(_) => return Err("Invalid SQL unexpectedly succeeded".into()),
+            };
+            let error = match wrapper {
+                0 => TableError::Pg(error),
+                1 => TableError::Access(AccessError::Pg(error)),
+                2 => TableError::WorkspaceStorage(WorkspaceStorageError::Pg(error)),
+                _ => TableError::WorkspaceStorage(WorkspaceStorageError::Db(
+                    tulipfarm_db::DbError::Postgres(error),
+                )),
+            };
+            assert_eq!(error.pg_code(), Some(code));
+            assert!(!error.is_schema_pending());
+            assert!(
+                !error
+                    .pg_error()
+                    .and_then(tokio_postgres::Error::as_db_error)
+                    .ok_or("Missing database diagnostics")?
+                    .message()
+                    .is_empty()
+            );
+        }
+    }
+    Ok(())
+}

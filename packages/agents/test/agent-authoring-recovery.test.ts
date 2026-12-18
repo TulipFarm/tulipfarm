@@ -34,11 +34,19 @@ const draftInput = () => ({
 const receipt = { draftId: 'draft', digest: 'd'.repeat(64), status: 'review-required' };
 const ready = 'The Records helper draft is ready for your review.';
 const stopped = "I couldn't draft this agent in chat. [Create it in the agent builder](/sample/agents/new) instead.";
+const domainStopped = {
+  'agent-table-access-unavailable':
+    "I couldn't draft this agent because the selected teams do not supply all required table permissions. Nothing was changed.",
+  'agent-team-assignment-required':
+    "I couldn't draft this agent because a selected team cannot be assigned. Nothing was changed. Choose an assignable team.",
+  'draft-stale':
+    "I couldn't draft this agent because its setup changed again. Nothing was changed. Try again with the current setup.",
+};
 const invalidStopped =
-  "I couldn't draft this agent in chat. The setup I prepared had missing or invalid details twice, so nothing was changed. [Create it in the agent builder](/sample/agents/new) instead.";
+  "I couldn't draft this agent in chat. The setup still had missing or invalid details, so nothing was changed. [Create it in the agent builder](/sample/agents/new) instead.";
 const options = { builtinSkills: ['agent-authoring'], agentBuilderUrl: '/sample/agents/new' };
 
-async function replay(t, replies, execute, { model = 'grok-4.3', messages, completion, ...extra } = {}) {
+async function replay(t, replies, execute, { model = 'grok-4.3', capabilities, messages, completion, ...extra } = {}) {
   const requests = [];
   const failures = [];
   t.after(() => assert.deepEqual(failures, [], 'all model request assertions must pass'));
@@ -56,7 +64,7 @@ async function replay(t, replies, execute, { model = 'grok-4.3', messages, compl
     }
   });
   const result = await inferWithTools(
-    { ...nativeRoutes.azure, model },
+    { ...nativeRoutes.azure, model, ...(capabilities ? { capabilities } : {}) },
     messages ?? [{ role: 'user', text: 'Create a read-only table agent. No team, skills, channels or triggers.' }],
     execute,
     undefined,
@@ -203,6 +211,134 @@ test('a dispatched validation error returns field paths for one repair without r
   assert.equal(attempts, 2);
 });
 
+for (const error of ['agent-table-access-unavailable', 'agent-team-assignment-required', 'draft-stale'])
+  for (const succeeds of [true, false])
+    test(`${error} refreshes context and retries once, then ${succeeds ? 'recovers' : 'stops'}`, async t => {
+      const executed = [];
+      let attempts = 0;
+      let reads = 0;
+      const freshRevision = 'b'.repeat(40);
+      const repaired = { ...draftInput(), expectedSoulRevision: freshRevision };
+      const { result } = await replay(
+        t,
+        [
+          { calls: [use('agents.context')] },
+          { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] },
+          body => {
+            assert.equal(body.tool_choice.function.name, 'agents_context');
+            return { calls: [use('agents.context')] };
+          },
+          body => {
+            assert.equal(body.tool_choice.function.name, 'agents_draft');
+            return { calls: [use('agents.draft', { agent: 'new', input: repaired })] };
+          },
+          ...(succeeds ? [{ text: ready }] : []),
+        ],
+        async call => {
+          executed.push(call.tool);
+          if (call.tool === 'agents.context')
+            return { ...context, currentSoulRevision: reads++ ? freshRevision : revision };
+          if (++attempts === 2) {
+            assert.equal(call.input.expectedSoulRevision, freshRevision);
+            if (succeeds) return receipt;
+          }
+          return { error, repairable: true };
+        },
+      );
+      assert.equal(result.text, succeeds ? ready : domainStopped[error]);
+      assert.deepEqual(executed, ['agents.context', 'agents.draft', 'agents.context', 'agents.draft']);
+    });
+
+for (const failure of ['access-denied', 'tool-failed', 'invalid-arguments', 'native-invalid'])
+  test(`a repair retry ending in ${failure} replaces the original domain blocker`, async t => {
+    let attempts = 0;
+    let reads = 0;
+    const input = draftInput();
+    input.expectedSoulRevision = 'b'.repeat(40);
+    if (failure === 'native-invalid') input.definition.name = null;
+    const { result } = await replay(
+      t,
+      [
+        { calls: [use('agents.context')] },
+        { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] },
+        { calls: [use('agents.context')] },
+        { calls: [use('agents.draft', { agent: 'new', input })] },
+      ],
+      async call => {
+        if (call.tool === 'agents.context')
+          return { ...context, currentSoulRevision: reads++ ? input.expectedSoulRevision : revision };
+        if (++attempts === 1) return { error: 'agent-team-assignment-required', repairable: true };
+        return {
+          error: failure,
+          ...(failure === 'invalid-arguments' ? { issues: [{ path: ['setup', 'enrollment'], code: 'custom' }] } : {}),
+        };
+      },
+    );
+    assert.equal(
+      result.text,
+      failure.endsWith('invalid') || failure === 'invalid-arguments' ? invalidStopped : stopped,
+    );
+    assert.equal(attempts, failure === 'native-invalid' ? 1 : 2);
+  });
+
+test('a stale existing agent refreshes context and reads the saved revision before one draft retry', async t => {
+  const savedRevision = 'c'.repeat(40);
+  const executed = [];
+  let attempts = 0;
+  const { result } = await replay(
+    t,
+    [
+      { calls: [use('agents.context', { agentId })] },
+      {
+        calls: [use('agents.draft', { agent: { id: agentId, savedRevision: revision }, input: draftInput() })],
+      },
+      { calls: [use('agents.context', { agentId })] },
+      body => {
+        assert.equal(body.tool_choice.function.name, 'agents_read');
+        return { calls: [use('agents.read', { agentId })] };
+      },
+      {
+        calls: [use('agents.draft', { agent: { id: agentId, savedRevision }, input: draftInput() })],
+      },
+      { text: ready },
+    ],
+    async call => {
+      executed.push(call.tool);
+      if (call.tool === 'agents.context') return context;
+      if (call.tool === 'agents.read') return { id: agentId, savedRevision, definition: draftInput().definition };
+      if (++attempts === 1) return { error: 'draft-stale', repairable: true };
+      assert.deepEqual(call.agent, { id: agentId, savedRevision });
+      return receipt;
+    },
+  );
+  assert.equal(result.text, ready);
+  assert.deepEqual(executed, ['agents.context', 'agents.draft', 'agents.context', 'agents.read', 'agents.draft']);
+});
+
+test('a failed saved-revision read stops stale recovery with the current read failure', async t => {
+  const executed = [];
+  const { result } = await replay(
+    t,
+    [
+      { calls: [use('agents.context', { agentId })] },
+      { calls: [use('agents.draft', { agent: { id: agentId, savedRevision: revision }, input: draftInput() })] },
+      { calls: [use('agents.context', { agentId })] },
+      { calls: [use('agents.read', { agentId })] },
+    ],
+    async call => {
+      executed.push(call.tool);
+      if (call.tool === 'agents.context') return context;
+      if (call.tool === 'agents.read') return { error: 'access-denied' };
+      return { error: 'draft-stale', repairable: true };
+    },
+  );
+  assert.equal(
+    result.text,
+    "I couldn't read the setup details this agent needs, so I couldn't draft it. [Create it in the agent builder](/sample/agents/new) instead.",
+  );
+  assert.deepEqual(executed, ['agents.context', 'agents.draft', 'agents.context', 'agents.read']);
+});
+
 test('a second invalid draft stops with the approved builder link and logs no input values', async t => {
   const records = [];
   const write = process.stdout.write.bind(process.stdout);
@@ -233,7 +369,7 @@ test('a second invalid draft stops with the approved builder link and logs no in
   assert.doesNotMatch(JSON.stringify(records), /private-value|secret|Records helper/);
 });
 
-for (const error of ['access-denied', 'setup-draft-outdated', 'outcome-uncertain'])
+for (const error of ['access-denied', 'setup-draft-outdated', 'outcome-uncertain', 'agent-table-access-unavailable'])
   test(`${error} after context is not repaired, and explicit guards are preserved`, async t => {
     const input = {
       ...draftInput(),
@@ -256,10 +392,10 @@ for (const error of ['access-denied', 'setup-draft-outdated', 'outcome-uncertain
             expectedWorkflowGeneration: 3,
           };
         assert.equal(call.input.expectedWorkflowGeneration, 4, 'never overwrite explicit guards');
-        return { error };
+        return { error, repairable: false };
       },
     );
-    assert.equal(result.text, stopped);
+    assert.equal(result.text, domainStopped[error] ?? stopped);
     assert.deepEqual(executed, ['agents.context', 'agents.draft']);
   });
 
@@ -505,4 +641,80 @@ test('a draft tool loaded without the skill still gets one repair and the setup 
   );
   assert.equal(result.text, invalidStopped);
   assert.equal(requests.length, 3);
+});
+
+test('authoring recovery narrows offered tools to the required authoring tool on auto toolChoice routes', async t => {
+  const executed = [];
+  const { result } = await replay(
+    t,
+    [
+      { calls: [use('agents.context')] },
+      { text: 'I will draft that agent now.' },
+      body => {
+        assert.deepEqual(
+          body.tools.map(tool => tool.function?.name),
+          ['agents_draft'],
+        );
+        assert.equal(body.tool_choice, 'auto');
+        return { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] };
+      },
+      { text: ready },
+    ],
+    async call => {
+      executed.push(call.tool);
+      return call.tool === 'agents.context' ? context : receipt;
+    },
+    { capabilities: { toolChoice: 'auto' }, layout: true },
+  );
+  assert.equal(result.text, ready);
+  assert.deepEqual(executed, ['agents.context', 'agents.draft']);
+});
+
+test('a rendered form awaiting setup input is kept instead of triggering authoring recovery', async t => {
+  const form = {
+    placement: 'chat',
+    title: 'Agent setup details',
+    summary: 'I will draft the agent once you confirm these details.',
+    messages: [
+      { version: '1.0', createSurface: { surfaceId: 'setup', catalogId: 'sprout/basic@2' } },
+      {
+        version: '1.0',
+        updateComponents: {
+          surfaceId: 'setup',
+          components: [
+            { id: 'root', component: 'Column', children: ['intro', 'repos', 'send'] },
+            { id: 'intro', component: 'Text', text: 'I will draft the agent once you confirm these details.' },
+            { id: 'repos', component: 'TextField', label: 'Repositories', value: { '@path': '/form/repos' } },
+            {
+              id: 'send',
+              component: 'Button',
+              label: 'Confirm',
+              variant: 'primary',
+              action: {
+                event: {
+                  name: 'submit_setup',
+                  userMessage: 'Confirm agent setup',
+                  context: { repos: { '@path': '/form/repos' } },
+                },
+              },
+            },
+          ],
+        },
+      },
+    ],
+  };
+  const executed = [];
+  const { result, requests } = await replay(
+    t,
+    [{ calls: [use('agents.context')] }, { calls: [{ name: 'reply_render', input: form }] }],
+    async call => {
+      executed.push(call.tool);
+      return context;
+    },
+    { layout: true },
+  );
+  assert.equal(result.text, form.summary);
+  assert.deepEqual(result.layout, form);
+  assert.deepEqual(executed, ['agents.context']);
+  assert.equal(requests.length, 2);
 });

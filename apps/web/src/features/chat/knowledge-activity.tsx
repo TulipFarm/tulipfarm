@@ -36,7 +36,7 @@ type Tool = ConversationMessage['tools'][number];
 export function knowledgeToolLabel(tool: Tool) {
   const status = tool.activityStatus ?? tool.status;
   if (status === 'cancelled') return 'Knowledge retrieval cancelled';
-  if (status === 'blocked') return 'Knowledge access denied';
+  if (status === 'blocked') return tool.activityDetail ? 'Knowledge retrieval not run' : 'Knowledge access denied';
   if (status === 'failed') return 'Knowledge retrieval failed';
   if (tool.knowledge)
     return tool.knowledge.status === 'running' && tool.knowledge.action === 'search'
@@ -51,6 +51,7 @@ export function knowledgeToolActivityItem(tool: Tool, visual: ReactNode): ToolAc
   if (status === 'cancelled') detail = 'The read was cancelled. No further search was started.';
   else if (status === 'blocked')
     detail =
+      tool.activityDetail ??
       'Access denied. You can’t read this knowledge source. Ask whoever shares it, or a workspace admin, to give you access, then ask again.';
   else if (status === 'failed') detail = knowledgeOutcomeDetails.failed;
   else if (tool.knowledge?.status === 'failed' || tool.knowledge?.status === 'unavailable') status = 'failed';

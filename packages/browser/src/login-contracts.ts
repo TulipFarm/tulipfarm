@@ -9,6 +9,13 @@ export type SaveBrowserLogin = z.input<typeof saveBrowserLoginSchema>;
 
 export const shareBrowserLoginSchema = z.strictObject({ grants: z.array(grantSchema).max(50) });
 
+export const shareBrowserProfileSiteSchema = z.strictObject({
+  name: browserLoginNameSchema,
+  site: browserSiteSchema,
+  grants: z.array(grantSchema).max(50).optional(),
+});
+export type ShareBrowserProfileSite = z.input<typeof shareBrowserProfileSiteSchema>;
+
 export const browserLoginStatusSchema = z.enum(['active', 'needs-sign-in', 'suspended']);
 export type BrowserLoginStatus = z.infer<typeof browserLoginStatusSchema>;
 
@@ -26,6 +33,12 @@ export const browserLoginSummarySchema = z.strictObject({
   lastUsedAt: z.string().nullable(),
 });
 export type BrowserLoginSummary = z.infer<typeof browserLoginSummarySchema>;
+
+export const memberBrowserProfileSummarySchema = z.strictObject({
+  sites: z.array(z.string()),
+  savedAt: z.string().nullable(),
+});
+export type MemberBrowserProfileSummary = z.infer<typeof memberBrowserProfileSummarySchema>;
 
 export const browserLoginErrorCodeSchema = z.enum([
   'disabled',

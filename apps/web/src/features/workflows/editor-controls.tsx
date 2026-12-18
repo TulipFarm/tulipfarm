@@ -16,7 +16,7 @@ import { Button } from '@tulipfarm/sprout/button';
 import { Input } from '@tulipfarm/sprout/input';
 import { Label } from '@tulipfarm/sprout/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
-import { Disclosure } from '@/components/disclosure';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@tulipfarm/sprout/tabs';
 import { Field } from '@tulipfarm/sprout/field';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
@@ -139,10 +139,13 @@ export function TriggerSettings({
   onValidityChange?: (valid: boolean, problem?: string) => void;
 }) {
   const [intervalText, setIntervalText] = useState<string | null>(null);
-  const [advancedOpen, setAdvancedOpen] = useState(() => trigger?.kind === 'cron' && !ordinaryCron(trigger.expression));
+  const [cronMode, setCronMode] = useState<'simple' | 'cron'>(() =>
+    trigger?.kind === 'cron' && !ordinaryCron(trigger.expression) ? 'cron' : 'simple',
+  );
   const expression = trigger?.kind === 'cron' ? normalizeCronExpression(trigger.expression) : '';
   const parts = expression.split(' ');
   const ordinary = trigger?.kind === 'cron' && ordinaryCron(trigger.expression);
+  const activeCronTab: 'simple' | 'cron' = !ordinary ? 'cron' : cronMode;
   const intervalShown = trigger?.kind === 'interval' ? (intervalText ?? String(trigger.minutes)) : '';
   const intervalValid =
     trigger?.kind !== 'interval' ||
@@ -221,57 +224,128 @@ export function TriggerSettings({
         </>
       )}
       {trigger.kind === 'once' && <OnceTime trigger={trigger} onChange={onChange} />}
-      {ordinary && trigger.kind === 'cron' && (
-        <>
-          <Label htmlFor="schedule-days">Days</Label>
-          <Select
-            value={parts[4]}
-            onValueChange={value => {
-              if (value) onChange({ ...trigger, expression: `${parts[0]} ${parts[1]} * * ${value}` });
+      {trigger.kind === 'cron' && (
+        <div className="@container">
+          <Tabs
+            value={activeCronTab}
+            onValueChange={next => {
+              if (next !== 'simple' && next !== 'cron') return;
+              setCronMode(next);
+              if (next === 'simple' && !ordinary) {
+                updateCron({ ...trigger, expression: '0 9 * * 1-5' });
+              }
             }}
           >
-            <SelectTrigger id="schedule-days">
-              <SelectValue>{cronDayChoices.find(([option]) => option === parts[4])?.[1] ?? parts[4]}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {cronDayChoices.map(([value, label]) => (
-                <SelectItem key={value} value={value}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Label htmlFor="schedule-time">Time</Label>
-          <Input
-            id="schedule-time"
-            type="time"
-            value={`${parts[1]?.padStart(2, '0')}:${parts[0]?.padStart(2, '0')}`}
-            onChange={event => {
-              const [hour, minute] = event.target.value.split(':');
-              if (hour && minute)
-                onChange({ ...trigger, expression: `${Number(minute)} ${Number(hour)} * * ${parts[4]}` });
-            }}
-          />
-          <TimeZone
-            id="schedule-zone"
-            value={trigger.timezone}
-            onChange={timezone => onChange({ ...trigger, timezone })}
-          />
-          <p className="text-sm text-muted-foreground">
-            {parts[4] === '*'
-              ? 'Every day'
-              : parts[4] === '1-5'
-                ? 'Every weekday'
-                : `Every ${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][Number(parts[4])]}`}{' '}
-            at {parts[1]?.padStart(2, '0')}:{parts[0]?.padStart(2, '0')} in {trigger.timezone.replaceAll('_', ' ')}.
-          </p>
-        </>
-      )}
-      {(trigger.kind === 'once' || trigger.kind === 'interval' || trigger.kind === 'cron') && (
-        <p className="text-sm text-muted-foreground">
-          Each scheduled run starts with the input {'{ "scheduledFor": "<scheduled time>" }'}. Steps read it as the
-          workflow input, field scheduledFor.
-        </p>
+            <TabsList>
+              <TabsTrigger value="simple">Schedule</TabsTrigger>
+              <TabsTrigger value="cron">Cron</TabsTrigger>
+            </TabsList>
+            <TabsContent value="simple">
+              <div className="grid grid-cols-2 gap-2.5 pt-3 @md:grid-cols-3">
+                <div className="grid gap-1.5">
+                  <Label htmlFor="schedule-days">Days</Label>
+                  <Select
+                    value={parts[4]}
+                    onValueChange={value => {
+                      if (value) onChange({ ...trigger, expression: `${parts[0]} ${parts[1]} * * ${value}` });
+                    }}
+                  >
+                    <SelectTrigger id="schedule-days">
+                      <SelectValue>
+                        {cronDayChoices.find(([option]) => option === parts[4])?.[1] ?? parts[4]}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {cronDayChoices.map(([value, label]) => (
+                        <SelectItem key={value} value={value}>
+                          {label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="schedule-time">Time</Label>
+                  <Input
+                    id="schedule-time"
+                    type="time"
+                    value={`${parts[1]?.padStart(2, '0')}:${parts[0]?.padStart(2, '0')}`}
+                    onChange={event => {
+                      const [hour, minute] = event.target.value.split(':');
+                      if (hour && minute)
+                        onChange({ ...trigger, expression: `${Number(minute)} ${Number(hour)} * * ${parts[4]}` });
+                    }}
+                  />
+                </div>
+                <div className="col-span-2 grid gap-1.5 @md:col-span-1">
+                  <TimeZone
+                    id="schedule-zone"
+                    value={trigger.timezone}
+                    onChange={timezone => onChange({ ...trigger, timezone })}
+                  />
+                </div>
+              </div>
+            </TabsContent>
+            <TabsContent value="cron">
+              <div className="grid gap-3 pt-3">
+                {cronFeedback && (
+                  <>
+                    <div className="grid grid-cols-1 gap-2.5 @md:grid-cols-2">
+                      <div className="grid gap-1.5">
+                        <Label htmlFor="cron">Cron expression</Label>
+                        <Input
+                          id="cron"
+                          value={trigger.expression}
+                          aria-invalid={cronFeedback.field === 'expression'}
+                          aria-describedby="cron-help"
+                          onChange={event => updateCron({ ...trigger, expression: event.target.value })}
+                        />
+                      </div>
+                      <div className="grid gap-1.5">
+                        <Label htmlFor="timezone">IANA time zone</Label>
+                        <Input
+                          id="timezone"
+                          value={trigger.timezone}
+                          aria-invalid={cronFeedback.field === 'timezone'}
+                          aria-describedby="cron-help"
+                          onChange={event => updateCron({ ...trigger, timezone: event.target.value })}
+                        />
+                      </div>
+                    </div>
+                    {cronFeedback.problem ? (
+                      <p id="cron-help" role="alert" className="text-sm text-destructive">
+                        {cronFeedback.problem}
+                      </p>
+                    ) : (
+                      <div className="grid gap-1">
+                        <p id="cron-help" className="text-xs text-muted-foreground">
+                          Next three runs in {trigger.timezone.replaceAll('_', ' ')}:
+                        </p>
+                        <ol className="list-inside list-decimal space-y-0.5 text-xs text-muted-foreground">
+                          {cronFeedback.runs.map(run => (
+                            <li key={run}>
+                              <time dateTime={run}>
+                                {new Date(run).toLocaleString(undefined, {
+                                  timeZone: trigger.timezone,
+                                  year: 'numeric',
+                                  month: 'short',
+                                  day: 'numeric',
+                                  hour: 'numeric',
+                                  minute: '2-digit',
+                                  timeZoneName: 'short',
+                                })}
+                              </time>
+                            </li>
+                          ))}
+                        </ol>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </TabsContent>
+          </Tabs>
+        </div>
       )}
       {trigger.kind === 'event' && (
         <>
@@ -282,60 +356,6 @@ export function TriggerSettings({
             onChange={event => onChange({ ...trigger, name: event.target.value })}
           />
         </>
-      )}
-      {trigger.kind === 'cron' && (
-        <Disclosure title="Cron expression" open={advancedOpen} onOpenChange={setAdvancedOpen}>
-          <div className="space-y-3">
-            {trigger.kind === 'cron' && cronFeedback && (
-              <>
-                <Label htmlFor="cron">Cron expression</Label>
-                <Input
-                  id="cron"
-                  value={trigger.expression}
-                  aria-invalid={cronFeedback.field === 'expression'}
-                  aria-describedby="cron-help"
-                  onChange={event => updateCron({ ...trigger, expression: event.target.value })}
-                />
-                <Label htmlFor="timezone">IANA time zone</Label>
-                <Input
-                  id="timezone"
-                  value={trigger.timezone}
-                  aria-invalid={cronFeedback.field === 'timezone'}
-                  aria-describedby="cron-help"
-                  onChange={event => updateCron({ ...trigger, timezone: event.target.value })}
-                />
-                {cronFeedback.problem ? (
-                  <p id="cron-help" role="alert">
-                    {cronFeedback.problem}
-                  </p>
-                ) : (
-                  <>
-                    <p id="cron-help" className="text-sm text-muted-foreground">
-                      Next three runs in {trigger.timezone.replaceAll('_', ' ')}:
-                    </p>
-                    <ol className="list-inside list-decimal space-y-1 text-sm">
-                      {cronFeedback.runs.map(run => (
-                        <li key={run}>
-                          <time dateTime={run}>
-                            {new Date(run).toLocaleString(undefined, {
-                              timeZone: trigger.timezone,
-                              year: 'numeric',
-                              month: 'short',
-                              day: 'numeric',
-                              hour: 'numeric',
-                              minute: '2-digit',
-                              timeZoneName: 'short',
-                            })}
-                          </time>
-                        </li>
-                      ))}
-                    </ol>
-                  </>
-                )}
-              </>
-            )}
-          </div>
-        </Disclosure>
       )}
       {trigger.kind === 'webhook' && (
         <fieldset className="space-y-3">

@@ -6,7 +6,7 @@ import {
   type PlanDocumentSections,
   type PlanDocumentSectionsUpdate,
 } from '@tulipfarm/plan-documents';
-import { maximumTaskLimits } from './contracts.ts';
+import { configurableMaximumTaskLimits } from '@tulipfarm/workflows/contracts';
 
 export const planLimits = {
   tasks: 100,
@@ -47,9 +47,9 @@ export const planKeySchema = z
   .string()
   .regex(/^[a-z0-9][a-z0-9-]{0,47}$/, 'Use 1-48 lowercase letters, digits or hyphens.');
 const title = z.string().trim().min(1).max(planLimits.title);
-const brief = z.string().trim().max(planLimits.brief);
+const brief = z.string().trim();
 const criteria = z.array(z.string().trim().min(1).max(planLimits.criterion)).max(planLimits.criteria);
-const reason = z.string().trim().min(1).max(planLimits.reason);
+const reason = z.string().trim().min(1);
 const uniqueKeys = z
   .array(planKeySchema)
   .min(1)
@@ -57,47 +57,44 @@ const uniqueKeys = z
   .refine(keys => new Set(keys).size === keys.length, 'Keys must be unique.');
 export const planEvidenceSchema = z.strictObject({ callId: uuidSchema, summary: reason });
 const evidence = z.array(planEvidenceSchema).max(16);
-const withinJsonBytes = (value: unknown, maximum: number) =>
-  new TextEncoder().encode(JSON.stringify(value, null, 1)).byteLength <= maximum;
-export const planSpecificationSchema = z
-  .strictObject({
-    requirements: z
-      .array(
-        z.strictObject({
-          key: planKeySchema,
-          description: reason,
-          tasks: uniqueKeys.describe(
-            'Deliverable work task keys from tasks[].key, not titles or stored IDs. Exclude the final verification task.',
+export const planSpecificationSchema = z.strictObject({
+  requirements: z
+    .array(
+      z.strictObject({
+        key: planKeySchema,
+        description: reason,
+        tasks: uniqueKeys.describe(
+          'Deliverable work task keys from tasks[].key, not titles or stored IDs. Exclude the final verification task.',
+        ),
+      }),
+    )
+    .min(1)
+    .max(planLimits.tasks),
+  prerequisites: z
+    .array(
+      z.strictObject({
+        key: planKeySchema,
+        title,
+        tasks: uniqueKeys,
+        status: z.enum(['verified', 'blocked', 'unknown']),
+        evidence,
+        reason: reason.optional(),
+        optional: z
+          .boolean()
+          .optional()
+          .describe(
+            'True only when the affected tasks can still be done without this check. An unresolved optional check is shown as a warning and does not block them. Omit for checks the tasks need.',
           ),
-        }),
-      )
-      .min(1)
-      .max(planLimits.tasks),
-    prerequisites: z
-      .array(
-        z.strictObject({
-          key: planKeySchema,
-          title,
-          tasks: uniqueKeys,
-          status: z.enum(['verified', 'blocked', 'unknown']),
-          evidence,
-          reason: reason.optional(),
-          optional: z
-            .boolean()
-            .optional()
-            .describe(
-              'True only when the affected tasks can still be done without this check. An unresolved optional check is shown as a warning and does not block them. Omit for checks the tasks need.',
-            ),
-        }),
-      )
-      .max(planLimits.tasks),
-    verificationTask: planKeySchema.describe(
-      'Key of a coordinator-owned final check that depends on every other work task. Do not include this key in requirement task lists.',
-    ),
-  })
-  .refine(value => withinJsonBytes(value, 262144), 'Planning evidence must fit within 256 KiB of formatted JSON.');
+      }),
+    )
+    .max(planLimits.tasks),
+  verificationTask: planKeySchema.describe(
+    'Key of a coordinator-owned final check that depends on every other work task. Do not include this key in requirement task lists.',
+  ),
+});
 export type PlanSpecification = z.infer<typeof planSpecificationSchema>;
 const reportOutcome = z.enum(['passed', 'blocked', 'failed', 'unknown']);
+const coordinatorReportOutcome = z.enum(['passed', 'waiting-approval', 'blocked', 'failed', 'unknown']);
 export const planWorkerReportSchema = z.strictObject({
   outcome: reportOutcome,
   summary: brief.min(1),
@@ -139,29 +136,27 @@ export function parsePlanWorkerReport(text: string, criterionCount: number): Pla
   }
   return report;
 }
-export const planReportSchema = z
-  .strictObject({
-    outcome: reportOutcome,
-    summary: brief.min(1),
-    checks: z
-      .array(
-        z.strictObject({
-          criterion: z
-            .number()
-            .int()
-            .min(0)
-            .max(planLimits.criteria - 1),
-          outcome: reportOutcome,
-          evidence,
-        }),
-      )
-      .max(planLimits.criteria),
-    requirements: z
-      .array(z.strictObject({ key: planKeySchema, outcome: reportOutcome, evidence }))
-      .max(planLimits.tasks)
-      .default([]),
-  })
-  .refine(value => withinJsonBytes(value, 131072), 'A report must fit within 128 KiB of formatted JSON.');
+export const planReportSchema = z.strictObject({
+  outcome: coordinatorReportOutcome,
+  summary: brief.min(1),
+  checks: z
+    .array(
+      z.strictObject({
+        criterion: z
+          .number()
+          .int()
+          .min(0)
+          .max(planLimits.criteria - 1),
+        outcome: coordinatorReportOutcome,
+        evidence,
+      }),
+    )
+    .max(planLimits.criteria),
+  requirements: z
+    .array(z.strictObject({ key: planKeySchema, outcome: coordinatorReportOutcome, evidence }))
+    .max(planLimits.tasks)
+    .default([]),
+});
 export type PlanReport = z.infer<typeof planReportSchema>;
 export const planClaimSchema = z.strictObject({
   planId: uuidSchema,
@@ -201,7 +196,7 @@ export const specialistInputSchema = z.strictObject({
   key: planKeySchema,
   name: z.string().trim().min(1).max(planLimits.specialistName),
   role: z.string().trim().min(1).max(planLimits.specialistRole),
-  instructions: z.string().trim().min(1).max(planLimits.specialistInstructions),
+  instructions: z.string().trim().min(1),
   modelFamilyId: z
     .string()
     .regex(/^[a-z][a-z0-9-]{0,99}$/)
@@ -221,6 +216,50 @@ export const planAssigneeSchema = z.discriminatedUnion('kind', [
 ]);
 export type PlanAssignee = z.infer<typeof planAssigneeSchema>;
 
+export const planTaskSpecColumnSchema = z.strictObject({
+  name: z.string().trim().min(1).max(80),
+  type: z.string().trim().min(1).max(40),
+  required: z.boolean().optional(),
+  description: z.string().trim().max(200).optional(),
+  references: z.string().trim().min(1).max(120).optional(),
+});
+
+export const planTaskSpecStepSchema = z.strictObject({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(240).optional(),
+});
+
+export const planTaskSpecSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('table'),
+    name: z.string().trim().min(1).max(120),
+    description: z.string().trim().max(400).optional(),
+    columns: z.array(planTaskSpecColumnSchema).min(1).max(40),
+  }),
+  z.strictObject({
+    kind: z.literal('workflow'),
+    name: z.string().trim().min(1).max(120),
+    trigger: z.string().trim().min(1).max(200),
+    description: z.string().trim().max(400).optional(),
+    steps: z.array(planTaskSpecStepSchema).min(1).max(24),
+  }),
+  z.strictObject({
+    kind: z.literal('agent'),
+    name: z.string().trim().min(1).max(120),
+    role: z.string().trim().min(1).max(400),
+    tools: z.array(z.string().trim().min(1).max(80)).max(24).optional(),
+    sources: z.array(z.string().trim().min(1).max(120)).max(16).optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('skill'),
+    name: z.string().trim().min(1).max(120),
+    summary: z.string().trim().min(1).max(400),
+    triggers: z.array(z.string().trim().min(1).max(120)).max(12).optional(),
+  }),
+]);
+export type PlanTaskSpec = z.infer<typeof planTaskSpecSchema>;
+const taskSpecs = z.array(planTaskSpecSchema).max(8);
+
 export const planTaskInputSchema = z.strictObject({
   key: planKeySchema,
   parent: planKeySchema.nullable().default(null),
@@ -229,6 +268,7 @@ export const planTaskInputSchema = z.strictObject({
   title,
   brief: brief.default(''),
   criteria: criteria.default([]),
+  specs: taskSpecs.default([]),
   dependsOn: z.array(planKeySchema).max(planLimits.dependencies).default([]),
   assignee: planAssigneeSchema.nullable().default(null),
 });
@@ -242,6 +282,7 @@ export const planMutationSchema = z.discriminatedUnion('op', [
     title: title.optional(),
     brief: brief.optional(),
     criteria: criteria.optional(),
+    specs: taskSpecs.optional(),
   }),
   z.strictObject({ op: z.literal('depend'), key: planKeySchema, on: planKeySchema }),
   z.strictObject({ op: z.literal('undepend'), key: planKeySchema, on: planKeySchema }),
@@ -252,9 +293,9 @@ export const planMutationSchema = z.discriminatedUnion('op', [
 export type PlanMutation = z.infer<typeof planMutationSchema>;
 
 export const planBudgetSchema = z.strictObject({
-  toolCalls: z.number().int().min(1).max(maximumTaskLimits.toolCalls).default(300),
-  activeMilliseconds: z.number().int().min(1000).max(maximumTaskLimits.activeMilliseconds).default(1800000),
-  credits: z.number().int().min(1).max(maximumTaskLimits.credits).default(300),
+  toolCalls: z.number().int().min(1).max(configurableMaximumTaskLimits.toolCalls).default(600),
+  activeMilliseconds: z.number().int().min(1000).max(configurableMaximumTaskLimits.activeMilliseconds).default(3600000),
+  credits: z.number().int().min(1).max(configurableMaximumTaskLimits.credits).default(600),
 });
 export type PlanBudget = z.infer<typeof planBudgetSchema>;
 
@@ -273,11 +314,10 @@ export const createPlanSchema = z.strictObject({
       prerequisites: planSpecificationSchema.shape.prerequisites.default([]),
       verificationTask: planSpecificationSchema.shape.verificationTask.optional(),
     })
-    .refine(value => withinJsonBytes(value, 262144), 'Planning evidence must fit within 256 KiB of formatted JSON.')
     .optional(),
   tasks: z.array(planTaskInputSchema).min(1).max(planLimits.tasks),
   specialists: z.array(specialistInputSchema).max(planLimits.specialists).default([]),
-  budget: planBudgetSchema.default({ toolCalls: 300, activeMilliseconds: 1800000, credits: 300 }),
+  budget: planBudgetSchema.default({ toolCalls: 600, activeMilliseconds: 3600000, credits: 600 }),
   document: planDocumentSchema.optional(),
 });
 export const updatePlanSchema = z
@@ -423,6 +463,7 @@ export type PlanNode = {
   title?: string;
   brief?: string;
   criteria?: readonly string[];
+  specs?: readonly PlanTaskSpec[];
   reason?: string | null;
   prerequisiteBlock?: string | null;
 };
@@ -554,10 +595,7 @@ function dependencyBlock(
     if (!failingStates.has(current)) continue;
     const why = reasons.get(need);
     const outcome = current === 'failed' ? 'failed' : current === 'cancelled' ? 'was cancelled' : 'is blocked';
-    return `Waiting on "${nodes.get(need)?.title ?? need}", which ${outcome}${why ? `: ${why}` : '.'}`.slice(
-      0,
-      planLimits.reason,
-    );
+    return `Waiting on "${nodes.get(need)?.title ?? need}", which ${outcome}${why ? `: ${why}` : '.'}`;
   }
   return null;
 }
@@ -622,8 +660,9 @@ function count(states: readonly PlanTaskState[]): PlanCounts {
 }
 function outcomeOf(counts: PlanCounts): PlanOutcome {
   if (counts.total === 0) return 'empty';
-  if (counts.running + counts.ready + counts.pending > 0) return 'active';
+  if (counts.running + counts.ready > 0) return 'active';
   if (counts.verifying + counts['waiting-input'] + counts['waiting-approval'] > 0) return 'waiting';
+  if (counts.pending > 0) return 'active';
   return counts.failed + counts.blocked > 0 ? 'failed' : 'completed';
 }
 export function summarizePlan(nodes: readonly PlanNode[], specification?: PlanSpecification) {
@@ -709,6 +748,7 @@ export function applyPlanMutations(
         title: task.title,
         brief: task.brief,
         criteria: task.criteria,
+        specs: task.specs,
         reason: null,
       });
       added.push(task.key);
@@ -722,6 +762,7 @@ export function applyPlanMutations(
         if (mutation.title !== undefined) node.title = mutation.title;
         if (mutation.brief !== undefined) node.brief = mutation.brief;
         if (mutation.criteria !== undefined) node.criteria = mutation.criteria;
+        if (mutation.specs !== undefined) node.specs = mutation.specs;
         break;
       case 'depend':
         if (!within(mutation.on, false)) throw new PlanGraphError('outside-scope', mutation.on);
@@ -990,10 +1031,7 @@ export function applyPlanningPrerequisites(nodes: readonly PlanNode[], specifica
         check => check.status !== 'verified' && !check.optional && check.tasks.includes(node.key),
       ) ?? [];
     const prerequisiteBlock = unresolved.length
-      ? unresolved
-          .map(check => `${check.title}: ${check.reason}`)
-          .join('; ')
-          .slice(0, planLimits.reason)
+      ? unresolved.map(check => `${check.title}: ${check.reason}`).join('; ')
       : null;
     return {
       ...node,
@@ -1126,6 +1164,7 @@ export const planViewSchema = z.object({
       title: z.string(),
       brief: z.string(),
       criteria: z.array(z.string()),
+      specs: z.array(planTaskSpecSchema).default([]),
       dependsOn: z.array(planKeySchema),
       state: planTaskStateSchema,
       reason: z.string().nullable(),

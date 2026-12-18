@@ -32,11 +32,11 @@ const cardSchema = z.object({
   id: trelloId,
   idBoard: trelloId,
   idList: trelloId,
-  name: z.string().max(1024),
-  desc: z.string().max(65536),
+  name: z.string(),
+  desc: z.string(),
   closed: z.boolean(),
   url: z.url().refine(value => new URL(value).origin === 'https://trello.com'),
-  due: z.string().max(100).nullable(),
+  due: z.string().nullable(),
   dueComplete: z.boolean(),
 });
 export type TrelloCard = z.infer<typeof cardSchema>;

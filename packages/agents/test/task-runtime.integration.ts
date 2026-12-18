@@ -7,7 +7,7 @@ import { Worker, NativeConnection } from '@temporalio/worker';
 import { Client, Connection } from '@temporalio/client';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
-import { initialBundleModels, initialModelMapping, modelBundleSchema } from '@tulipfarm/config';
+import { syntheticOpusBundle } from './continuity-fixture.ts';
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { createTableWithRows, tableDefinition, textField, text, textValues } from '../../tables/test/fixture.ts';
@@ -45,17 +45,7 @@ const route = {
   maxOutputTokens: 4096,
   boundedDecision: true,
 };
-const bundle = modelBundleSchema.parse({
-  format: 1,
-  id: 'task-test',
-  mapping: {
-    ...initialModelMapping,
-    revision: 'task-test',
-    families: initialModelMapping.families.filter(family => family.id === 'claude-opus'),
-  },
-  models: initialBundleModels,
-  routes: [route],
-});
+const bundle = syntheticOpusBundle('task-test', route);
 test('adaptive task uses persisted reads, owner clarification, exact approval and retained cost', async t => {
   const db = await fixture();
   let runtime;
@@ -893,10 +883,86 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.equal(settled, true);
     assert.equal((await service.read(w.id, user, next.id)).status, 'pending');
   });
+  await t.test('coding.run keeps task pending and parks task progress until settled', async () => {
+    const codingAgent = await savedTaskAgent(db, w, runtime, user, member, [], ['coding.run']);
+    const executor = createAgentExecutor({ runtime }),
+      admin = { kind: 'human', userId: w.userId, membershipId: w.membershipId };
+    await db.platform.query(`INSERT INTO ${table('tf_agent_teams')} (agent_id,team_id) VALUES ($1,$2)`, [
+      codingAgent.agentId,
+      agent.teamId,
+    ]);
+    await executor.configure(w.id, admin, {
+      agentId: codingAgent.agentId,
+      version: 0,
+      enabled: true,
+      teamIds: [agent.teamId],
+      limits: [],
+    });
+    const next = await service.start(w.id, user, {
+      requestId: randomUUID(),
+      agentId: codingAgent.agentId,
+      scope: [],
+      text: 'Run the coding agent.',
+    });
+    let dispatched: { runId: string; callId: string } | null = null;
+    let calls = 0;
+    const engine = createTaskRuntime(
+      runtime,
+      {
+        ...model,
+        infer: async () => {
+          calls += 1;
+          if (calls === 1)
+            return success({
+              kind: 'tool',
+              text: 'Running coding agent.',
+              call: { tool: 'coding.run', repository: 'octocat/hello', task: 'Fix bug', agent: 'copilot' },
+            });
+          return success({ kind: 'answer', text: 'Coding run completed.' });
+        },
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        run: async input => {
+          dispatched = { runId: input.runId, callId: input.callId };
+          return { kind: 'waiting' as const };
+        },
+      },
+    );
+    await engine.process(w.id, next.id);
+    await engine.process(w.id, next.id);
+    assert.ok(dispatched);
+    assert.equal((await service.read(w.id, user, next.id)).status, 'pending');
+    assert.deepEqual(await createTaskProgress(runtime)(w.id, next.id), { kind: 'waiting' });
+    assert.equal((await engine.pending(w.id)).includes(next.id), false);
+    const settled = await settleTaskCodingRun(runtime, {
+      workspaceId: w.id,
+      taskId: next.id,
+      runId: dispatched.runId,
+      callId: dispatched.callId,
+      result: { status: 'completed', message: 'Done.', files: [], diff: '', diffTruncated: false },
+    });
+    assert.equal(settled, true);
+    assert.deepEqual(await createTaskProgress(runtime)(w.id, next.id), { kind: 'runnable' });
+    await engine.process(w.id, next.id);
+    await engine.process(w.id, next.id);
+    assert.equal((await service.read(w.id, user, next.id)).status, 'completed');
+  });
   await t.test(
-    'large tool results above 32000 characters stay within the prompt limit and oversized results compact',
+    'prompts above 200000 characters succeed without hitting a fixed character cap when within the model window',
     async () => {
-      const next = await start();
+      const next = await start({ toolCalls: 10, credits: 10000, activeMilliseconds: 600000 });
       const run = await createTaskApprovals(runtime).bindRun(w.id, user, next.id, { generation: 0 });
       const executor = createAgentExecutor({ runtime });
       const firstCallId = randomUUID();
@@ -924,10 +990,132 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       });
       await engine.process(w.id, next.id);
       assert.equal(prompts.length, 1);
-      assert.equal(prompts[0].results[0].result.truncated, true);
+      assert.equal(prompts[0].results[0].result.result.length, 210_000);
       assert.equal((await service.read(w.id, user, next.id)).status, 'completed');
     },
   );
+  await t.test(
+    'auto-compacts task context when reaching the workspace trigger threshold and reuses the saved working summary',
+    async () => {
+      const next = await start({ toolCalls: 10, credits: 10000, activeMilliseconds: 600000 });
+      const run = await createTaskApprovals(runtime).bindRun(w.id, user, next.id, { generation: 0 });
+      const executor = createAgentExecutor({ runtime });
+      for (let sequence = 0; sequence < 4; sequence += 1) {
+        const callId = randomUUID();
+        await executor.queueCall(
+          w.id,
+          { kind: 'human', userId: user, membershipId: member },
+          {
+            runId: run.runId,
+            callId,
+            sequence,
+            call: { tool: 'rows.get', tableId, expectedAppliedRevision: revision, recordId },
+          },
+        );
+        await db.platform.query(
+          `UPDATE ${table('tf_agent_tool_calls')} SET status='completed', result=$2 WHERE id=$1`,
+          [
+            callId,
+            JSON.stringify({
+              taskId: randomUUID(),
+              status: 'completed',
+              result: `chunk-${sequence}-` + 'y'.repeat(80_000),
+            }),
+          ],
+        );
+      }
+      const prompts = [];
+      let compactionCalls = 0;
+      const compactor = {
+        window: async () => 100_000,
+        summarize: async () => {
+          compactionCalls += 1;
+          return {
+            text: JSON.stringify({
+              goal: 'Review rows',
+              state: 'Compacted earlier chunks',
+              decisions: ['Use saved working summary'],
+              completedWork: ['Read earlier tool outputs'],
+              findings: ['Collected initial chunks'],
+              openWork: ['Finish answer'],
+              constraints: [],
+            }),
+            familyId: 'compaction-test',
+            fallbackFrom: null,
+          };
+        },
+      };
+      const engine = createTaskRuntime(
+        runtime,
+        {
+          ...model,
+          infer: async (_resolution, input) => {
+            prompts.push(JSON.parse(input.prompt));
+            return success({ kind: 'answer', text: 'Completed after compaction.' });
+          },
+        },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        compactor,
+      );
+      await engine.process(w.id, next.id);
+      assert.ok(compactionCalls >= 1);
+      assert.equal(prompts.length, 1);
+      assert.equal(prompts[0].workingSummary.goal, 'Review rows');
+      assert.ok(prompts[0].results.length < 4);
+      const saved = await db.platform.query(
+        `SELECT revision, covered_through_call_sequence FROM ${table('tf_agent_task_working_summaries')} WHERE task_id=$1 AND active=true`,
+        [next.id],
+      );
+      assert.equal(saved.rows.length, 1);
+      assert.equal(saved.rows[0].revision, 1);
+      assert.equal((await service.read(w.id, user, next.id)).status, 'completed');
+    },
+  );
+  await t.test('trims oversized tool results to fit the model window when compaction is unavailable', async () => {
+    const next = await start();
+    const run = await createTaskApprovals(runtime).bindRun(w.id, user, next.id, { generation: 0 });
+    const executor = createAgentExecutor({ runtime });
+    const firstCallId = randomUUID();
+    await executor.queueCall(
+      w.id,
+      { kind: 'human', userId: user, membershipId: member },
+      {
+        runId: run.runId,
+        callId: firstCallId,
+        sequence: 0,
+        call: { tool: 'rows.get', tableId, expectedAppliedRevision: revision, recordId },
+      },
+    );
+    await db.platform.query(`UPDATE ${table('tf_agent_tool_calls')} SET status='completed', result=$2 WHERE id=$1`, [
+      firstCallId,
+      JSON.stringify({ taskId: randomUUID(), status: 'completed', result: 'z'.repeat(500_000) }),
+    ]);
+    const prompts = [];
+    const engine = createTaskRuntime(runtime, {
+      ...model,
+      infer: async (_resolution, input) => {
+        prompts.push(JSON.parse(input.prompt));
+        return success({ kind: 'answer', text: 'Reviewed trimmed payload.' });
+      },
+    });
+    await engine.process(w.id, next.id);
+    assert.equal(prompts.length, 1);
+    assert.equal(prompts[0].results[0].result.truncated, true);
+    assert.equal((await service.read(w.id, user, next.id)).status, 'completed');
+  });
   await t.test('coding.run stays allowed after a task records a github-personal protected source', async () => {
     const codingAgent = await savedTaskAgent(db, w, runtime, user, member, [], ['coding.run', 'github.personal.read']);
     const executor = createAgentExecutor({ runtime }),
@@ -1280,5 +1468,15 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       'a task admitted before the reference limit pauses',
     );
     assert.equal(called, 0);
+  });
+  await t.test('pending skips undecided waiting-approval tasks and returns runnable ones', async () => {
+    const waiting = await start();
+    const runnable = await start();
+    await db.platform.query(`UPDATE ${table('tf_agent_tasks')} SET status='waiting-approval' WHERE id=$1`, [
+      waiting.id,
+    ]);
+    const list = await createTaskRuntime(runtime, null).pending(w.id);
+    assert.ok(!list.includes(waiting.id), 'undecided waiting-approval task is filtered out in SQL');
+    assert.ok(list.includes(runnable.id), 'pending task is returned');
   });
 });

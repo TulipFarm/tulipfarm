@@ -97,6 +97,7 @@ test('a failed reply with completed tool calls offers Continue', () => {
     resumes: false,
   });
   assert.equal(retryAction({ errorCode: 'model-refusal' }, completed), null);
+  assert.equal(retryAction({ errorCode: 'plan-budget' }, completed), null);
 });
 
 test('a reply that ran out of attempts names only the retry it offers', () => {
@@ -112,7 +113,8 @@ test('a reply that ran out of attempts names only the retry it offers', () => {
 });
 
 test('a reply the provider would reject again offers no retry and says to reword it', () => {
-  for (const code of ['model-refusal', 'model-invalid-request']) assert.equal(retryHelps(code), false, code);
+  for (const code of ['model-refusal', 'model-invalid-request', 'plan-budget'])
+    assert.equal(retryHelps(code), false, code);
   for (const code of ['model-unavailable', 'model-timeout', 'transient-failure', null, undefined])
     assert.equal(retryHelps(code), true, String(code));
   assert.match(replyFailure('model-refusal')!, /Reword your message and send it again\.$/);

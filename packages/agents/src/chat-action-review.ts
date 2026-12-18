@@ -1,9 +1,8 @@
-import { AccessDenied, protectedSourceClosure, type HumanActor, type SourceDependency } from '@tulipfarm/access';
+import { AccessDenied, type HumanActor, type SourceDependency } from '@tulipfarm/access';
 import { readReviewPolicy, shouldAsk, type ReviewAction } from '@tulipfarm/workspace-storage/action-review';
 import { relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { withHuman } from './saved-policy.ts';
 import { digestJson } from '@tulipfarm/tables/canonical';
-import { creationRequested } from './decisions.ts';
 import { log } from '@tulipfarm/observability';
 
 type Context = {
@@ -22,44 +21,41 @@ export type PrivateBudReview = {
   link(workspaceId: string, kind: string, id: string): Promise<string | undefined>;
 };
 
+const explicitPreviewOptOut =
+  /\b(?:preview(?:\s+(?:it|this|first|only|before))?|dry[\s-]run|(?:don't|don’t|do\s+not|without)\s+(?:sav(?:e|ing)|creat(?:e|ing)|activat(?:e|ing)|publish(?:ing)?|apply(?:ing)?|commit(?:ting)?|persist(?:ing)?)|(?:just|only)\s+(?:a\s+)?(?:preview|review\s+card)|for\s+(?:my|our)\s+(?:review|approval|confirmation)|(?:wait\s+for\s+me\s+to|ask\s+me\s+before)\s+(?:sav|creat|activat|publish|apply|approv)|(?:review|approve|confirm)\s+(?:it|this|that)\s+(?:first|before)|before\s+(?:creating|saving|activating|publishing|applying))\b|\bfor\s+(?:review|approval|confirmation)(?:\s+first\b|\s*[.,!]|$)/i;
+
 const previewOnlyPhrase =
   /\b(?:preview|dry[\s-]run|mock[\s-]?up|prototype|hypothetical|imaginary|in[\s-]chat|would\s+look\s+like|(?:don't|don’t|do\s+not|never|without)\s+(?:creat(?:e|ing)|sav(?:e|ing)|mak(?:e|ing)|build(?:ing)?|apply(?:ing)?|commit(?:ting)?|persist(?:ing)?|publish(?:ing)?|writ(?:e|ing))|(?:just|only)\s+(?:a\s+)?(?:draft|preview|proposal|example|plan|sketch|outline|show)|(?:show|explain|describe|outline|sketch|illustrate)\s+(?:me|us)|for\s+(?:my|our|your)\s+(?:review|approval|confirmation)|(?:let\s+me|wait\s+for\s+me\s+to|ask\s+me\s+(?:to|before)|confirm\s+with\s+me|check\s+with\s+me)|(?:review|approve|confirm)\s+(?:it|this|that)\s+(?:first|before)|before\s+(?:creating|saving|building|making|applying))\b|\bfor\s+(?:review|approval|confirmation)(?:\s+first\b|\s*[.,!]|$)/i;
 
 const previewModifier =
   /^(?:draft|preview|example|sample|mock|mockup|prototype|sketch|hypothetical|imaginary|dry-?run)$/i;
 
-const trustedPrivateCreationSourceKinds: ReadonlySet<string> = new Set([
-  'private-conversation',
-  'table',
-  'table-schema',
-  'table-rows',
-  'agent-definition',
-  'workflow-definition',
-  'workflow-provider',
-  'workspace-skill',
-  'creation-team',
-]);
-
-async function creationDecision(workspaceId: string, text: string, kind: string) {
-  const started = performance.now();
-  const decided = await creationRequested(workspaceId, text, kind);
-  const requested = decided ?? explicitCreation(text, kind);
-  log('info', 'inference', 'call_completed', {
-    operation: 'chat.creation-review',
-    outcome: requested ? 'save' : 'card',
-    'decision.source': decided === undefined ? 'fallback' : 'decision-model',
-    'decision.kind': kind,
-    ...(decided === undefined ? {} : { duration_ms: Math.round(performance.now() - started) }),
+function logPolicyFallback(action: string, reason: string) {
+  log('info', 'activity', 'call_completed', {
+    operation: 'chat.action-review',
+    outcome: 'review',
+    'review.action': action,
+    'review.reason': reason,
   });
-  return requested;
 }
+
+const hasQuestionMark = (text: string) => text.replace(/https?:\/\/\S+?(?=[?.!,;:)\]"']*(?:\s|$))/gi, '').includes('?');
+
+const updateNegationPhrase =
+  /\b(?:don't|don’t|do\s+not|never|without)\s+(?:updat(?:e|ing)|edit(?:ing)?|chang(?:e|ing)|modif(?:y|ying)|activat(?:e|ing)|enabl(?:e|ing)|disabl(?:e|ing)|fix(?:ing)?|add(?:ing)?|remov(?:e|ing)|delet(?:e|ing)|replac(?:e|ing))\b/i;
+
+const updateVerbPattern =
+  '(?:fix|update|edit|change|modify|add|remove|replace|switch|set|use|attach|wire|configure|enable|re-?enable|disable|deactivate|activate|turn\\s+(?:on|off)|pause|resume|save|repair|rename|adjust|tweak|rewrite|improve|connect|disconnect|grant|revoke|schedule|post|send|notify|include|diagnose\\s+and\\s+fix)';
+
+const setupFormSubmission = /\bwith\s+these\s+(?:setup\s+)?choices\b/i;
 
 export function explicitCreation(text: string, kind: string) {
   const normalized = text.trim();
-  if (!normalized || normalized.includes('?') || previewOnlyPhrase.test(normalized)) return false;
+  if (!normalized || hasQuestionMark(normalized) || previewOnlyPhrase.test(normalized)) return false;
+  if (setupFormSubmission.test(normalized)) return true;
   const escapedKind = kind.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const match = new RegExp(
-    `^(?:please\\s+)?(?:create|build|make|set\\s+up|add)\\s+(?:(?:me|a|an|my|our|one|new|private|inactive)\\s+)*((?:[\\w'&-]+\\s+){0,6})${escapedKind}(?:$|\\s|[.,:;!()\\/-])`,
+    `^(?:please\\s+)?(?:create|build|make|set\\s+up|add)(?:\\s+and\\s+(?:activate|enable|publish))?\\s+(?:(?:me|a|an|my|our|one|new|private|inactive|active|shared)\\s+)*((?:[\\w'&-]+\\s+){0,6})${escapedKind}(?:$|\\s|[.,:;!()\\/-])`,
     'i',
   ).exec(normalized);
   if (!match) return false;
@@ -69,12 +65,22 @@ export function explicitCreation(text: string, kind: string) {
 
 export function explicitUpdate(text: string, kind: string) {
   const normalized = text.trim();
-  if (!normalized || normalized.includes('?') || previewOnlyPhrase.test(normalized)) return false;
+  if (
+    !normalized ||
+    hasQuestionMark(normalized) ||
+    previewOnlyPhrase.test(normalized) ||
+    updateNegationPhrase.test(normalized)
+  )
+    return false;
   const escapedKind = kind.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(
-    `\\b(?:fix|update|edit|change|modify|attach|wire|configure|enable|re-?enable|activate|save|repair|diagnose\\s+and\\s+fix)\\b[\\s\\S]{0,120}\\b${escapedKind}\\b`,
-    'i',
-  ).test(normalized);
+  return (
+    new RegExp(`\\b${updateVerbPattern}\\b[\\s\\S]{0,160}\\b${escapedKind}s?\\b`, 'i').test(normalized) ||
+    new RegExp(`\\b${escapedKind}s?\\b[\\s\\S]{0,160}\\b${updateVerbPattern}\\b`, 'i').test(normalized) ||
+    new RegExp(
+      `^(?:(?:please|also|now|and|ok(?:ay)?|sure|yes|can\\s+you|could\\s+you|help\\s+me)\\s*[,!]?\\s*)*(?:(?:${updateVerbPattern})\\s+(?:it|this|that)\\b|(?:make|have)\\s+(?:it|this|that)\\b|turn\\s+(?:it|this|that)\\s+(?:on|off)\\b)`,
+      'i',
+    ).test(normalized)
+  );
 }
 
 export type ChatDraftDecisionChoice = 'save' | 'activate' | 'dismiss';
@@ -101,7 +107,7 @@ const draftDismissPhrase =
 
 export function chatDraftConfirmation(text: string, decision: ChatDraftDecisionChoice): boolean {
   const normalized = text.trim();
-  if (!normalized || normalized.includes('?')) return false;
+  if (!normalized || hasQuestionMark(normalized)) return false;
   if (decision === 'dismiss') return draftDismissPhrase.test(normalized);
   if (decision === 'activate') {
     if (saveDraftOnlyPhrase.test(normalized)) return false;
@@ -183,31 +189,68 @@ export async function verifyChatDraftDecision(
   });
 }
 
-async function pending(tx: AgentTransaction, chat: string, action: ReviewAction, callId: string) {
+async function activeAuthoringTurn(
+  tx: AgentTransaction,
+  conversationId: string,
+  turnId: string,
+  actor: HumanActor,
+  allowProjectChat: boolean,
+) {
   const name = (s: string) => relation(tx, s);
-  if (action === 'create-table')
-    return (
-      await tx.client.query(
-        `SELECT 1 FROM ${name('tf_table_proposals')} p WHERE conversation_id=$1 AND
-      (p.id=$2 OR (expires_at>now() AND NOT EXISTS (SELECT 1 FROM ${name('tf_table_proposal_decisions')} d WHERE d.proposal_id=p.id)
-       AND NOT EXISTS (SELECT 1 FROM ${name('tf_action_review_receipts')} r WHERE r.call_id=p.id))) LIMIT 1`,
-        [chat, callId],
-      )
-    ).rowCount;
-  if (action === 'create-skill')
-    return (
-      await tx.client.query(
-        `SELECT 1 FROM ${name('tf_skill_imports')} WHERE id=$2 OR
-      (sources @> jsonb_build_array(jsonb_build_object('kind','private-conversation','conversationId',$1::text))
-       AND status IN ('pending','preparing','discovered','pending-review','reviewing','ready') AND expires_at>now()) LIMIT 1`,
-        [chat, callId],
-      )
-    ).rowCount;
   return (
+    await tx.client.query<{ text: string; sequence: number }>(
+      `SELECT string_agg(p.text,' ' ORDER BY p.ordinal) AS text, m.sequence
+      FROM ${name('tf_conversations')} c JOIN ${name('tf_conversation_turns')} t ON t.conversation_id=c.id
+      JOIN ${name('tf_conversation_messages')} m ON m.id=t.source_message_id AND m.conversation_id=c.id AND m.sequence=t.accepted_sequence
+      JOIN ${name('tf_conversation_parts')} p ON p.message_id=m.id AND p.kind='text'
+      WHERE c.id=$1 AND c.app_id IS NULL AND c.deleted_at IS NULL
+      AND (
+        (c.kind='private' AND c.project_id IS NULL AND c.owner_membership_id=$3 AND c.owner_user_id=$4)
+        OR ($5 AND c.project_id IS NOT NULL AND EXISTS (
+          SELECT 1 FROM ${name('tf_projects')} pr
+          JOIN ${name('tf_project_members')} pm ON pm.project_id=pr.id
+          WHERE pr.id=c.project_id AND pr.archived_at IS NULL AND pm.membership_id=$3 AND pm.removed_at IS NULL
+        ))
+      )
+      AND t.id=$2 AND t.status NOT IN ('completed','blocked','cancelled','failed') AND NOT COALESCE((to_jsonb(t)->>'planning_mode')::boolean,false)
+      AND m.author_kind='human' AND m.membership_id=$3 AND NOT EXISTS (SELECT 1 FROM ${name('tf_slack_dm_roots')} WHERE conversation_id=c.id)
+      AND NOT EXISTS (SELECT 1 FROM ${name('tf_slack_default_turns')} WHERE conversation_id=c.id)
+      GROUP BY t.id, m.sequence`,
+      [conversationId, turnId, actor.membershipId, actor.userId, allowProjectChat],
+    )
+  ).rows[0];
+}
+
+export const planApprovalAutoApplyVersion = 149;
+
+const planAutoApprovalActions = new Set<ReviewAction>([
+  'create-table',
+  'create-agent',
+  'create-skill',
+  'create-workflow',
+]);
+
+export function isPlanAutoApprovalAction(action: ReviewAction) {
+  return planAutoApprovalActions.has(action);
+}
+
+async function hasApprovedActivePlan(
+  tx: AgentTransaction & { commonVersion: number },
+  conversationId: string,
+  actor: HumanActor,
+) {
+  if (tx.commonVersion < planApprovalAutoApplyVersion) return false;
+  return !!(
     await tx.client.query(
-      `SELECT 1 FROM ${name('tf_chat_authoring_drafts')} d WHERE conversation_id=$1 AND
-    (id=$2 OR (proposal->>'kind'=$3 AND NOT EXISTS (SELECT 1 FROM ${name('tf_chat_authoring_decisions')} c WHERE c.draft_id=d.id))) LIMIT 1`,
-      [chat, callId, action.endsWith('-row') ? 'row' : action.slice(7)],
+      `SELECT 1 FROM ${relation(tx, 'tf_agent_plans')} p
+      JOIN ${relation(tx, 'tf_agent_plan_approvals')} a
+        ON a.plan_id = p.id AND a.revision = p.content_revision
+      WHERE p.conversation_id = $1
+        AND p.starter_user_id = $2
+        AND p.starter_membership_id = $3
+        AND p.lifecycle = 'active'
+      LIMIT 1`,
+      [conversationId, actor.userId, actor.membershipId],
     )
   ).rowCount;
 }
@@ -219,44 +262,27 @@ export async function policyWrite(
   action: ReviewAction,
   input: unknown,
   write?: (bound: AgentStorage, tx: AgentTransaction, revision: number) => Promise<Record<string, unknown> | null>,
-  options?: { update?: boolean },
+  _options?: { update?: boolean },
 ): Promise<{ result: Record<string, unknown> } | { review: true } | { eligible: true } | null> {
   const { actor, origin, workspaceId, callId } = context;
   if (!privateBud || !origin) return null;
   const row = action.endsWith('-row');
-  const untrusted = (source: SourceDependency) => {
-    if (source.kind === 'personal-memory') return source.membershipId !== actor.membershipId;
-    if (source.kind === 'private-conversation') return source.conversationId !== origin.conversationId;
-    return !trustedPrivateCreationSourceKinds.has(source.kind);
-  };
-  if (!row && (origin.files?.length || origin.sources.some(untrusted))) return null;
   return withHuman(runtime, workspaceId, actor, 'write', async tx => {
     if (tx.commonVersion < 113) return null;
     const policy = await readReviewPolicy(tx);
-    if (policy.mode === 'legacy') return null;
+    const approvedPlan =
+      isPlanAutoApprovalAction(action) && (await hasApprovedActivePlan(tx, origin.conversationId, actor));
+    if (!approvedPlan && policy.mode === 'legacy') return null;
     const name = (s: string) => relation(tx, s);
-    const turn = (
-      await tx.client.query<{ text: string; sequence: number }>(
-        `SELECT string_agg(p.text,' ' ORDER BY p.ordinal) AS text, m.sequence
-      FROM ${name('tf_conversations')} c JOIN ${name('tf_conversation_turns')} t ON t.conversation_id=c.id
-      JOIN ${name('tf_conversation_messages')} m ON m.id=t.source_message_id AND m.conversation_id=c.id AND m.sequence=t.accepted_sequence
-      JOIN ${name('tf_conversation_parts')} p ON p.message_id=m.id AND p.kind='text'
-      WHERE c.id=$1 AND c.kind='private' AND c.project_id IS NULL AND c.owner_membership_id=$3 AND c.owner_user_id=$4
-      AND c.app_id IS NULL AND c.deleted_at IS NULL
-      AND t.id=$2 AND t.status NOT IN ('completed','blocked','cancelled','failed') AND NOT COALESCE((to_jsonb(t)->>'planning_mode')::boolean,false)
-      AND m.author_kind='human' AND m.membership_id=$3 AND NOT EXISTS (SELECT 1 FROM ${name('tf_slack_dm_roots')} WHERE conversation_id=c.id)
-      AND NOT EXISTS (SELECT 1 FROM ${name('tf_slack_default_turns')} WHERE conversation_id=c.id)
-      GROUP BY t.id, m.sequence`,
-        [origin.conversationId, origin.turnId, actor.membershipId, actor.userId],
-      )
-    ).rows[0];
+    const allowProjectChat = action !== 'create-table' || tx.commonVersion >= 145;
+    const turn = await activeAuthoringTurn(tx, origin.conversationId, origin.turnId, actor, allowProjectChat);
     if (!turn?.text) return null;
     const receipts = name('tf_action_review_receipts');
     const inputDigest = await digestJson(input);
     const old = (
       await tx.client.query(
         `SELECT call_id,input_digest,result FROM ${receipts} WHERE turn_id=$1 AND action=$2 AND (call_id=$3 OR NOT $4)`,
-        [origin.turnId, action, callId, row],
+        [origin.turnId, action, callId, row || approvedPlan],
       )
     ).rows[0];
     if (old) {
@@ -264,53 +290,10 @@ export async function policyWrite(
       if (old.call_id === callId) return { result: { error: 'idempotency-conflict' } };
       return { review: true };
     }
-    if (shouldAsk(policy, action)) return { review: true };
-    if (!row) {
-      const kind = action.slice(7);
-      const checkText = (text: string) =>
-        options?.update ? Promise.resolve(explicitUpdate(text, kind)) : creationDecision(workspaceId, text, kind);
-      let requested = await checkText(turn.text);
-      if (!requested && !turn.text.includes('?') && !previewOnlyPhrase.test(turn.text)) {
-        const priorTurns = (
-          await tx.client.query<{ text: string }>(
-            `SELECT string_agg(p.text,' ' ORDER BY p.ordinal) AS text
-          FROM ${name('tf_conversation_messages')} m
-          JOIN ${name('tf_conversation_parts')} p ON p.message_id=m.id AND p.kind='text'
-          WHERE m.conversation_id=$1 AND m.sequence<$2 AND m.author_kind='human' AND m.membership_id=$3
-          GROUP BY m.id, m.sequence
-          ORDER BY m.sequence DESC
-          LIMIT 2`,
-            [origin.conversationId, turn.sequence, actor.membershipId],
-          )
-        ).rows;
-        for (const prior of priorTurns) {
-          if (previewOnlyPhrase.test(prior.text)) break;
-          if (await checkText(prior.text)) {
-            requested = true;
-            break;
-          }
-        }
-      }
-      if (!requested) return null;
-      if (
-        (
-          await protectedSourceClosure(tx, [
-            { kind: 'private-conversation', conversationId: origin.conversationId },
-            ...origin.sources,
-          ])
-        ).some(untrusted)
-      )
-        return { review: true };
-      if (await pending(tx, origin.conversationId, action, callId)) return { review: true };
-      if (
-        (
-          await tx.client.query(
-            `SELECT 1 FROM ${name('tf_conversation_tool_calls')} WHERE conversation_id=$1 AND tool IN ('skills.import','skills.import.status','skills.import.select') LIMIT 1`,
-            [origin.conversationId],
-          )
-        ).rowCount
-      )
-        return { review: true };
+    if (!approvedPlan && shouldAsk(policy, action)) return { review: true };
+    if (!row && explicitPreviewOptOut.test(turn.text)) {
+      logPolicyFallback(action, 'explicit-review-request');
+      return { review: true };
     }
     if (!write) return { eligible: true };
     const bound: AgentStorage = {
@@ -321,7 +304,12 @@ export async function policyWrite(
       },
     };
     const result = await write(bound, tx, policy.revision);
-    if (!result) return null;
+    if (!result) {
+      logPolicyFallback(action, 'write-declined');
+      return null;
+    }
+    const decision = approvedPlan ? 'plan-approval' : 'workspace-policy';
+    const returnedResult = approvedPlan ? { ...result, decision } : result;
     await tx.client.query(
       `INSERT INTO ${receipts} (call_id,turn_id,conversation_id,action,revision,result,input_digest) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
       [
@@ -330,10 +318,62 @@ export async function policyWrite(
         origin.conversationId,
         action,
         policy.revision,
-        row ? { status: 'applied', decision: 'workspace-policy' } : result,
+        row ? { status: 'applied', decision } : returnedResult,
         inputDigest,
       ],
     );
+    return { result: returnedResult };
+  });
+}
+
+export async function autoPolicyWrite<T extends Record<string, unknown>>(
+  runtime: AgentStorage,
+  privateBud: PrivateBudReview | undefined,
+  context: Context,
+  write: (bound: AgentStorage, tx: AgentTransaction, revision: number) => Promise<T | null>,
+): Promise<{ result: T } | null> {
+  const { actor, origin, workspaceId } = context;
+  if (!privateBud || !origin) return null;
+  return withHuman(runtime, workspaceId, actor, 'write', async tx => {
+    if (tx.commonVersion < 113) return null;
+    const policy = await readReviewPolicy(tx);
+    if (policy.mode !== 'auto') return null;
+    const turn = await activeAuthoringTurn(tx, origin.conversationId, origin.turnId, actor, true);
+    if (!turn?.text || explicitPreviewOptOut.test(turn.text)) return null;
+    const bound: AgentStorage = {
+      transaction: async (ws, range, fn) => {
+        if (ws !== workspaceId || tx.commonVersion < range.minimum || tx.commonVersion > range.maximum)
+          throw new AccessDenied();
+        return fn({ ...tx, workspaceId });
+      },
+    };
+    const result = await write(bound, tx, policy.revision);
+    if (!result) {
+      logPolicyFallback('auto', 'write-declined');
+      return null;
+    }
     return { result };
   });
+}
+
+export async function autoAuthoringDecision<T>(
+  tx: AgentTransaction,
+  draftId: string,
+  membershipId: string,
+  revision: number,
+  execute: () => Promise<{ digest: string; outcome: T }>,
+): Promise<T> {
+  const existing = (
+    await tx.client.query<{ outcome: T }>(
+      `SELECT outcome FROM ${relation(tx, 'tf_chat_authoring_decisions')} WHERE draft_id=$1`,
+      [draftId],
+    )
+  ).rows[0];
+  if (existing) return existing.outcome;
+  const { digest, outcome } = await execute();
+  await tx.client.query(
+    `INSERT INTO ${relation(tx, 'tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$1,$3,$4)`,
+    [draftId, membershipId, { decision: 'workspace-policy', revision, digest }, outcome],
+  );
+  return outcome;
 }

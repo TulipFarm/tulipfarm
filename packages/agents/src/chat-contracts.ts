@@ -64,7 +64,7 @@ export const chatInputSchema = z.strictObject({
   id: z.uuid(),
   activationId: z.uuid(),
   scope: scopeSchema,
-  prompt: z.string().trim().min(1).max(8000),
+  prompt: z.string().trim().min(1),
 });
 export const chatReceiptSchema = z.object({
   id: z.uuid(),

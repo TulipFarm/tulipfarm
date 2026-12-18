@@ -88,7 +88,6 @@ test(
 
       await assert.rejects(insertApp('private', 'named', { public_name: 'orders' }), checkViolation);
       await assert.rejects(insertApp('private', 'approved', { approval_state: 'requested' }), checkViolation);
-      await assert.rejects(insertApp('private', 'previewed', { preview_key: 'k'.repeat(26) }), checkViolation);
       await assert.rejects(insertApp('public', 'versioned', { live_version_id: randomUUID() }), checkViolation);
       await assert.rejects(insertApp('public', 'unapproved', { live_release_id: randomUUID() }), checkViolation);
       await assert.rejects(
@@ -104,7 +103,9 @@ test(
           live_release_id: release,
         })
       ).rows;
-      const [privateApp] = (await insertApp('private', 'orders', { live_version_id: randomUUID() })).rows;
+      const [privateApp] = (
+        await insertApp('private', 'orders', { live_version_id: randomUUID(), preview_key: 'k'.repeat(26) })
+      ).rows;
       assert.deepEqual(
         (await runtime.query(`SELECT slug, kind, public_name, live_release_id FROM ${table('tf_apps')} ORDER BY slug`))
           .rows,

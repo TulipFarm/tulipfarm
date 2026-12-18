@@ -214,9 +214,11 @@ export function createBrowserHostServer(host: BrowserHost, token: string): Serve
     };
     request.on('close', stop);
     try {
-      unsubscribe = await host.subscribe(sessionId, event =>
-        event.type === 'frame' ? write('frame', event.frame) : write('state', event.state),
-      );
+      unsubscribe = await host.subscribe(sessionId, event => {
+        if (event.type === 'frame') write('frame', event.frame);
+        else if (event.type === 'clipboard') write('clipboard', { text: event.text });
+        else write('state', event.state);
+      });
       if (request.destroyed) stop();
     } catch (error) {
       stop();

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
@@ -7,7 +7,6 @@ import { trackEvent } from '@tulipfarm/observability';
 import {
   appBuildWorkflowId,
   appNameSchema,
-  appSlugSchema,
   readAppRecipe,
   recipeBuilder,
   type AppBuilders,
@@ -15,6 +14,8 @@ import {
   type AppId,
   type AppName,
   type AppSlug,
+  appSlugFromTitle,
+  derivedAppId as derivedId,
   type GitCommit,
   type MembershipId,
 } from '@tulipfarm/apps';
@@ -139,23 +140,6 @@ export type AppRouteDependencies = {
 
 type Member = { readonly membershipId: MembershipId; readonly admin: boolean };
 type Access = { readonly app: AppRecord; readonly role: AppRole | null };
-
-function derivedId(...parts: string[]) {
-  const hex = createHash('sha256').update(parts.join('\n')).digest('hex');
-  const variant = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
-
-function slugFrom(title: string) {
-  const base = title
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40)
-    .replace(/-+$/, '');
-  return appSlugSchema.safeParse(base).success ? base : 'app';
-}
 
 const workflowIds = {
   build: appBuildWorkflowId,
@@ -332,7 +316,7 @@ export function registerApps(app: FastifyInstance, dependencies: AppRouteDepende
         const created = await transaction(workspaceId, async tx => {
           const member = await memberOf(tx, userId);
           const id = derivedId('app', member.membershipId, body.requestId) as AppId;
-          const base = body.slug ?? slugFrom(body.title);
+          const base = body.slug ?? appSlugFromTitle(body.title);
           const candidates = body.slug ? [base] : [base, ...[2, 3, 4, 5, 6, 7, 8, 9].map(n => `${base}-${n}`)];
           for (const slug of candidates) {
             const result = await createApp(tx, {

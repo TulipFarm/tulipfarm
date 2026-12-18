@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
 import { workspaceTableMigrations } from '../../workspaces/src/table-migrations.ts';
-import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
+import { createWorkspaceRuntime, qualified } from '@tulipfarm/workspace-storage/runtime';
 import { createWorkflows } from '../src/service.ts';
 import { activate } from './commands.fixture.ts';
 
@@ -144,6 +144,53 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       const completedDetail = await service.runDetail(w.id, w.userId, workflowId, retried.runId);
       assert.equal(completedDetail.run.status, 'completed');
       assert.equal(completedDetail.run.steps.filter(s => s.status === 'completed').length, 2);
+
+      const scheduledWorkflowId = randomUUID();
+      const scheduledRev = randomUUID();
+      await service.save(w.id, w.userId, scheduledWorkflowId, {
+        revision: scheduledRev,
+        expectedRevision: null,
+        definition: {
+          ...baseDefinition,
+          name: 'Scheduled coding workflow',
+          triggers: [{ id: 'every_hour', kind: 'interval', minutes: 60 }],
+        },
+      });
+      await activate(service, w.id, w.userId, scheduledWorkflowId, scheduledRev, true);
+
+      const sponsoredRunId = randomUUID();
+      const runsTable = qualified(w.names.schema, 'tf_workflow_runs');
+      const workflowsTable = qualified(w.names.schema, 'tf_workflows');
+      const audienceTable = qualified(w.names.schema, 'tf_workflow_run_audience');
+      await db.platform.query(
+        `INSERT INTO ${runsTable} (id,workflow_id,revision,request_key,membership_id,input,sponsorship_id,status,error,trigger_id,fired_trigger_ids) SELECT $1,w.id,w.active_revision,$2,w.sponsor_membership_id,$3::jsonb,w.sponsorship_id,'failed','coding-push-failed','every_hour',ARRAY['every_hour'] FROM ${workflowsTable} w WHERE w.id=$4`,
+        [
+          sponsoredRunId,
+          `schedule:${sponsoredRunId}`,
+          JSON.stringify({ repository: 'octo/app', task: 'Fix scheduled bug' }),
+          scheduledWorkflowId,
+        ],
+      );
+      await db.platform.query(
+        `INSERT INTO ${audienceTable} (run_id,membership_id) SELECT $1,sponsor_membership_id FROM ${workflowsTable} WHERE id=$2`,
+        [sponsoredRunId, scheduledWorkflowId],
+      );
+
+      const sponsoredRetry = await service.retry(w.id, w.userId, scheduledWorkflowId, sponsoredRunId);
+      assert.equal(sponsoredRetry.saved, true);
+
+      const sponsoredHistory = await service.history(w.id, w.userId, scheduledWorkflowId);
+      const retriedHistoryRun = sponsoredHistory.runs.find(run => run.id === sponsoredRetry.runId);
+      assert.equal(retriedHistoryRun?.source, 'retry');
+
+      const sponsoredDetail = await service.runDetail(w.id, w.userId, scheduledWorkflowId, sponsoredRetry.runId);
+      assert.equal(sponsoredDetail.run.source, 'retry');
+
+      await db.platform.query(`UPDATE ${runsTable} SET request_key='corrupt:key' WHERE id=$1`, [sponsoredRetry.runId]);
+      await assert.rejects(
+        () => service.history(w.id, w.userId, scheduledWorkflowId),
+        error => error instanceof Error && error.name === 'StoredWorkflowDataError',
+      );
     } finally {
       await runtime?.close();
       await db.close();

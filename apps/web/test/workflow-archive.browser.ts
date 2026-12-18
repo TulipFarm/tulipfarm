@@ -178,7 +178,7 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       assert.equal(await page.getByRole('link', { name: 'Current intake', exact: true }).count(), 0);
       await page.getByRole('link', { name: 'Old intake', exact: true }).click();
       await page.getByRole('heading', { name: 'Run history' }).waitFor();
-      await page.locator('article').getByText('Access denied', { exact: true }).waitFor();
+      await page.locator('tr[id^="workflow-run-"]').getByText('Access denied', { exact: true }).waitFor();
       await page.getByRole('alert').filter({ hasText: 'workflow-archived' }).waitFor();
       await page.getByText('Its run history is read-only.', { exact: false }).waitFor();
       assert.equal(await page.getByRole('button', { name: 'Run workflow' }).count(), 0);

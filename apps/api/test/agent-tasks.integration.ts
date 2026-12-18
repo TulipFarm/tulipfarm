@@ -13,7 +13,7 @@ import { protectWorkspaceRequests } from '../src/business.ts';
 import { workspaceMcpCatalog } from '../src/workspace-mcp-catalog.ts';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { encryptCredential } from '../../../packages/workspaces/src/credentials.ts';
-import { fixture } from '../../../packages/workspace-storage/test/integration/fixture.ts';
+import { connect, fixture } from '../../../packages/workspace-storage/test/integration/fixture.ts';
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { createAttachments } from '@tulipfarm/conversations/attachments';
 import { createConversations } from '@tulipfarm/conversations';
@@ -23,6 +23,105 @@ import { createTableWithRows, tableDefinition, textField, textValues } from '../
 import { createAgentRecordTools } from '../../../packages/agents/src/record-tools.ts';
 import { createAgentExecutor } from '@tulipfarm/agents';
 import { createTaskRuntime } from '@tulipfarm/agents/task-runtime';
+import { createAgentTasks } from '@tulipfarm/agents/tasks';
+
+test('concurrent task GETs read GitHub sources without taking task or account write locks', async t => {
+  const db = await fixture();
+  let runtime, holder;
+  const app = Fastify();
+  t.after(async () => {
+    await holder?.end();
+    await app.close();
+    await runtime?.close();
+    await db.close();
+  });
+  const w = await db.create(await workspaceTableMigrations());
+  const table = name => `"${w.names.schema}".${name}`;
+  runtime = createWorkspaceRuntime({
+    replicaCount: 1,
+    maxPools: 1,
+    connectionsPerPool: 4,
+    reservedConnections: 2,
+    databaseConnectionBudget: 20,
+    resolveCredential: async () => ({ workspaceId: w.id, generation: 1, connectionString: db.login(w) }),
+  });
+  const reads = {
+    transaction: (id, range, operation) =>
+      runtime.transaction(id, range, async tx => {
+        await tx.client.query(`SET LOCAL lock_timeout='100ms'`);
+        return operation({ ...tx, requireGitHubSource: async () => {} });
+      }),
+  };
+  const agent = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+  const tasks = createAgentTasks(reads);
+  const ids = [];
+  const accountId = randomUUID();
+  await db.platform.query(
+    `INSERT INTO ${table('tf_github_accounts')} (id,owner_membership_id,state,config_hash,identity,credential)
+    VALUES ($1,$2,'active','fixture','{"id":1}','{}')`,
+    [accountId, w.membershipId],
+  );
+  for (let index = 0; index < 2; index++) {
+    const task = await tasks.start(w.id, w.userId, {
+      requestId: randomUUID(),
+      agentId: agent.agentId,
+      text: 'Read my repository.',
+    });
+    ids.push(task.id);
+    await db.platform.query(
+      `INSERT INTO ${table('tf_github_task_selection')} (task_id,account_id,account_generation,task_generation,version)
+      VALUES ($1,$2,1,0,1)`,
+      [task.id, accountId],
+    );
+    const source = {
+      kind: 'github-personal',
+      origin: 'task',
+      taskId: task.id,
+      taskGeneration: 0,
+      accountId,
+      membershipId: w.membershipId,
+      generation: 1,
+      selectionVersion: 1,
+      proof: {
+        operation: { kind: 'repository.read', owner: 'octocat', repo: 'private' },
+        transport: 'rest',
+        digest: 'a'.repeat(64),
+      },
+    };
+    await db.platform.query(`UPDATE ${table('tf_agent_task_messages')} SET sources=$2 WHERE task_id=$1`, [
+      task.id,
+      JSON.stringify([source]),
+    ]);
+  }
+  registerAgentTasks(app, {
+    runtime: reads,
+    auth: { api: { getSession: async () => ({ user: { id: w.userId }, session: { id: 'fixture-session' } }) } },
+  });
+  const base = `/workspaces/${w.id}/agent-tasks`;
+  holder = await connect(db.login(w));
+  for (const lock of ['task', 'account']) {
+    await holder.query('BEGIN');
+    try {
+      if (lock === 'task')
+        for (const id of ids)
+          await holder.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 648291))', [`${w.names.schema}:${id}`]);
+      else await holder.query(`SELECT id FROM ${table('tf_github_accounts')} WHERE id=$1 FOR UPDATE`, [accountId]);
+      const responses = await Promise.all(
+        [base, `${base}?search=repository`, ...ids.map(id => `${base}/${id}`), `${base}/${ids[0]}/history`].map(url =>
+          app.inject(url),
+        ),
+      );
+      for (const response of responses) assert.equal(response.statusCode, 200, response.body);
+      assert.equal(responses[0].json().tasks.length, 2);
+      assert.equal(responses[1].json().tasks.length, 2);
+    } finally {
+      await holder.query('ROLLBACK');
+    }
+  }
+  await db.platform.query(`UPDATE ${table('tf_github_task_selection')} SET version=version+1`);
+  assert.equal((await app.inject(`${base}/${ids[0]}`)).statusCode, 404);
+  assert.deepEqual((await app.inject(base)).json().tasks, []);
+});
 
 test('task list HTTP validates opaque cursors and preserves newest-first page boundaries', async t => {
   const db = await fixture();

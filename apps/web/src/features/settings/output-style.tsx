@@ -1,18 +1,49 @@
 import { useEffect, useState } from 'react';
+import { CheckIcon } from '@tulipfarm/icons';
 import type { OutputStyle } from '@tulipfarm/conversations/bud-contracts';
-import { SettingsRow } from '@tulipfarm/sprout/settings-list';
 import { Button } from '@tulipfarm/sprout/button';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
+import { Label } from '@tulipfarm/sprout/label';
+import { RadioGroup, RadioGroupItem } from '@tulipfarm/sprout/radio-group';
 import { Textarea } from '@tulipfarm/sprout/textarea';
 import { BudRequestError, request } from '@/features/chat/bud-api';
 
-const styles: { value: OutputStyle; label: string; description: string }[] = [
-  { value: 'plain', label: 'Plain', description: 'Clear and direct.' },
-  { value: 'warm', label: 'Warm', description: 'Friendly and encouraging.' },
-  { value: 'cool', label: 'Cool', description: 'Calm and matter-of-fact.' },
-  { value: 'gen-z', label: 'Gen Z', description: 'Casual, with light slang.' },
-  { value: 'asd-ste100', label: 'Simplified English', description: 'Short sentences and common words (ASD-STE100).' },
-  { value: 'custom', label: 'Custom', description: 'Describe the style in your own words.' },
+const styles: { value: OutputStyle; label: string; description: string; example: string }[] = [
+  {
+    value: 'plain',
+    label: 'Plain',
+    description: 'Clear and direct.',
+    example: '“Three tasks are overdue. Want me to draft follow-ups?”',
+  },
+  {
+    value: 'warm',
+    label: 'Warm',
+    description: 'Friendly and encouraging.',
+    example: '“Good news — almost everything is on track. Ready to clear these three?”',
+  },
+  {
+    value: 'cool',
+    label: 'Cool',
+    description: 'Calm and matter-of-fact.',
+    example: '“Status: 3 overdue items. Next step: follow-up messages.”',
+  },
+  {
+    value: 'gen-z',
+    label: 'Gen Z',
+    description: 'Casual, with light slang.',
+    example: '“Lowkey 3 tasks slipped past due — want me to ping folks?”',
+  },
+  {
+    value: 'asd-ste100',
+    label: 'Simplified English',
+    description: 'Short sentences and common words (ASD-STE100).',
+    example: '“Three tasks are late. Do you want to send a message?”',
+  },
+  {
+    value: 'custom',
+    label: 'Custom',
+    description: 'Describe the style in your own words.',
+    example: '“Short bullets, British spelling, no filler.”',
+  },
 ];
 const customLength = 1000;
 
@@ -62,56 +93,69 @@ export function OutputStyleSetting({ workspaceId }: { workspaceId: string }) {
   const customDirty = style === 'custom' && (saved?.style !== 'custom' || trimmed !== saved.custom);
   const saving = save.kind === 'saving';
   return (
-    <div>
-      <SettingsRow label="Output style" description="How Bud words replies to you in this workspace.">
-        {load.kind === 'loading' && (
-          <p role="status" className="text-sm text-muted-foreground">
-            Loading output style…
+    <div className="space-y-4 p-4">
+      <div className="space-y-1">
+        <p className="text-sm font-medium text-foreground">Output style</p>
+        <p className="text-sm text-muted-foreground">Choose how Bud words replies to you in this workspace.</p>
+      </div>
+      {load.kind === 'loading' && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Loading output style…
+        </p>
+      )}
+      {load.kind === 'error' && (
+        <div className="space-y-2">
+          <p role="alert" className="text-sm text-destructive">
+            Could not load your output style.
           </p>
-        )}
-        {load.kind === 'error' && (
-          <div className="space-y-2">
-            <p role="alert" className="text-sm text-destructive">
-              Could not load your output style.
-            </p>
-            <Button variant="outline" size="sm" onClick={() => void read()}>
-              Retry output style
-            </Button>
-          </div>
-        )}
-        {saved && (
-          <Select
-            value={style}
-            disabled={saving}
-            items={styles}
-            onValueChange={value => {
-              const next = styles.find(item => item.value === value)?.value;
-              if (!next) return;
-              setStyle(next);
-              setSave({ kind: 'idle' });
-              if (next !== 'custom') void store(next);
-              else if (saved.custom) void store(next);
-            }}
-          >
-            <SelectTrigger aria-label="Output style">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="end" alignItemWithTrigger={false}>
-              {styles.map(({ value, label, description }) => (
-                <SelectItem key={value} value={value} label={label}>
-                  <span className="grid gap-0.5 py-1">
-                    <span className="font-medium">{label}</span>
-                    <span className="text-sm text-muted-foreground">{description}</span>
+          <Button variant="outline" size="sm" onClick={() => void read()}>
+            Retry output style
+          </Button>
+        </div>
+      )}
+      {saved && (
+        <RadioGroup
+          aria-label="Output style"
+          value={style}
+          disabled={saving}
+          onValueChange={value => {
+            const next = styles.find(item => item.value === value)?.value;
+            if (!next || saving) return;
+            setStyle(next);
+            setSave({ kind: 'idle' });
+            if (next !== 'custom') void store(next);
+            else if (saved.custom) void store(next);
+          }}
+        >
+          <div className="tone-card-grid">
+            {styles.map(item => {
+              const selected = style === item.value;
+              return (
+                <Label key={item.value}>
+                  <span
+                    className="tone-card-option"
+                    data-selected={selected ? 'true' : 'false'}
+                    data-disabled={saving ? 'true' : 'false'}
+                  >
+                    <span className="sr-only">
+                      <RadioGroupItem value={item.value} />
+                    </span>
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-medium text-foreground">{item.label}</span>
+                      {selected && <CheckIcon size="xs" aria-hidden="true" />}
+                    </span>
+                    <span className="text-xs text-muted-foreground">{item.description}</span>
+                    <span className="mt-1 text-xs italic text-muted-foreground">{item.example}</span>
                   </span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-      </SettingsRow>
+                </Label>
+              );
+            })}
+          </div>
+        </RadioGroup>
+      )}
       {saved && style === 'custom' && (
         <form
-          className="space-y-2 px-4 pb-3"
+          className="space-y-2 pt-1"
           onSubmit={event => {
             event.preventDefault();
             if (trimmed && customDirty && !saving) void store('custom', trimmed);
@@ -139,12 +183,12 @@ export function OutputStyleSetting({ workspaceId }: { workspaceId: string }) {
         </form>
       )}
       {save.kind === 'saved' && (
-        <p role="status" className="px-4 py-3 text-sm text-muted-foreground">
+        <p role="status" className="text-sm text-muted-foreground">
           Output style saved. It applies from your next message.
         </p>
       )}
       {save.kind === 'error' && (
-        <p role="alert" className="px-4 py-3 text-sm text-destructive">
+        <p role="alert" className="text-sm text-destructive">
           {save.message}
         </p>
       )}

@@ -95,3 +95,42 @@ test('logins are not saved from a project chat, which other members can watch', 
   assert.equal(response.statusCode, 409);
   assert.equal(response.json().error, 'browser-login-project-chat');
 });
+
+test('sharing a personal profile site passes initial grants atomically to logins.save', async t => {
+  const app = Fastify();
+  t.after(() => app.close());
+  const workspaceId = randomUUID();
+  const savedInputs = [];
+  registerBrowserLogins(app, {
+    auth,
+    chats: { read: async () => ({ projectId: null }) },
+    client: {
+      state: async () => ({ sessionId: 'unused', logins: [] }),
+      siteState: async () => ({ cookies: [], origins: [] }),
+      loadLogin: async () => ({}),
+    },
+    logins: {
+      capabilities: () => ({ enabled: true }),
+      list: async () => [],
+      save: async (_workspace, _user, input) => {
+        savedInputs.push(input);
+        return { ...summary(input), grants: input.grants ?? [] };
+      },
+    },
+    profiles: {
+      enabled: () => true,
+      extractSite: async () => ({ cookies: [cookie('sid', 'github.com')], origins: [] }),
+    },
+  });
+  const grants = [{ grantee: { kind: 'workspace' }, role: 'use' }];
+  const response = await app.inject({
+    method: 'POST',
+    url: `/workspaces/${workspaceId}/browser-profile/share`,
+    payload: { name: 'github.com login', site: 'github.com', grants },
+    headers: { cookie: 'session=member', origin: 'http://localhost:5173' },
+  });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(savedInputs.length, 1);
+  assert.deepEqual(savedInputs[0].grants, grants);
+  assert.deepEqual(response.json().grants, grants);
+});

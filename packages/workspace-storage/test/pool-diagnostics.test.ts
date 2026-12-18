@@ -207,3 +207,18 @@ test('an expired checkout records timeout and destroys a late client exactly onc
   assert.deepEqual(fixture.releases, [true]);
   assert.equal(fixture.runtime.stats().activeTransactions, 0);
 });
+
+test('warm clients skip repeated identity queries while keeping workspace_access and version lock uncached', async t => {
+  const fixture = setup(t);
+  await fixture.runtime.transaction(workspaceId, compatibility, async () => 'first');
+  const firstQueries = [...fixture.queries];
+  assert.equal(firstQueries.filter(sql => sql.startsWith('SELECT session_user, current_user')).length, 1);
+  assert.equal(firstQueries.filter(sql => sql.includes('app.workspace_access')).length, 1);
+  assert.equal(firstQueries.filter(sql => sql.includes('count(*)')).length, 1);
+
+  fixture.queries.length = 0;
+  await fixture.runtime.transaction(workspaceId, compatibility, async () => 'second');
+  assert.equal(fixture.queries.filter(sql => sql.startsWith('SELECT session_user, current_user')).length, 0);
+  assert.equal(fixture.queries.filter(sql => sql.includes('app.workspace_access')).length, 1);
+  assert.equal(fixture.queries.filter(sql => sql.includes('count(*)')).length, 1);
+});

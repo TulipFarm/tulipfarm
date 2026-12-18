@@ -89,7 +89,6 @@ function makeRuntime(row: StoredAccount) {
                 row.refresh_credential = params[2];
                 row.access_expires_at = new Date(Date.now() + Number(params[3]) * 1000);
                 row.expires_at = new Date(Date.now() + Number(params[4]) * 1000);
-                row.identity = params[5] as { id: string; login: string };
                 return { rows: [], rowCount: 1 };
               }
               if (sql.includes('UPDATE') && sql.includes('tf_github_accounts') && sql.includes('SET identity=$2')) {
@@ -127,7 +126,7 @@ function makeRuntime(row: StoredAccount) {
   };
 }
 
-test('renew updates stored login and member identity observations when /user returns a new login', async () => {
+test('renew syncs the stored login and member identity observations outside database transactions', async () => {
   const binding = { workspaceId, accountId, membershipId, generation: 1, purpose: 'refresh' as const };
   const row = makeAccount({
     refresh_credential: cipher.encrypt(binding, 'refresh-0'),
@@ -135,6 +134,7 @@ test('renew updates stored login and member identity observations when /user ret
     expires_at: new Date(Date.now() + 86_400_000),
   });
   const harness = makeRuntime(row);
+  let calledInsideTx = false;
   const service = createGitHubAccounts({
     runtime: harness.runtime,
     configuration,
@@ -149,6 +149,7 @@ test('renew updates stored login and member identity observations when /user ret
           refresh_token_expires_in: 15811200,
         });
       }
+      if (harness.isInTransaction()) calledInsideTx = true;
       return Response.json({ id: 4242, login: 'octo-new' });
     },
   });
@@ -159,6 +160,7 @@ test('renew updates stored login and member identity observations when /user ret
   }));
 
   assert.deepEqual(seen, { token: 'access-1', identity: { id: '4242', login: 'octo-new' } });
+  assert.equal(calledInsideTx, false);
   assert.deepEqual(row.identity, { id: '4242', login: 'octo-new' });
   assert.deepEqual(harness.observedHandles, [
     { externalId: '4242', handle: 'octo-old', current: false },

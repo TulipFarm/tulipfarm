@@ -19,6 +19,7 @@ import { chatDocumentReferences, chatDocumentSchema, chatDocumentText } from './
 import { rowChangeSchema, rowViewSchema } from './row-view.ts';
 import { subagentCardSchema, subagentResultSchema } from './events.ts';
 import { layoutActionSchema, layoutSchema } from './layout-contracts.ts';
+import { conversationTurnModes } from './turn-modes.ts';
 
 const unicodeText = z
   .string()
@@ -30,10 +31,7 @@ const unicodeText = z
 export const textPartSchema = z
   .strictObject({
     kind: z.literal('text'),
-    text: unicodeText
-      .min(1)
-      .max(65536)
-      .refine(value => Buffer.byteLength(value) <= 65536, 'Text part exceeds 64 KiB'),
+    text: unicodeText.min(1),
     content: chatDocumentSchema.optional(),
   })
   .refine(
@@ -106,7 +104,15 @@ export const sendMessageSchema = z.strictObject({
   messageId: uuidSchema,
   model: conversationModelSchema.optional(),
   planConnectionId: uuidSchema.optional(),
-  mode: z.enum(['normal', 'plan', 'code']).optional(),
+  mode: z.enum(conversationTurnModes).optional(),
+  app: z
+    .strictObject({
+      appId: uuidSchema.optional(),
+      title: unicodeText.trim().min(1).max(120).optional(),
+      visibility: z.enum(['private', 'public']).optional(),
+      harness: z.enum(['claude-code', 'codex', 'copilot', 'pi']).optional(),
+    })
+    .optional(),
   code: z
     .strictObject({
       agent: z.enum(['claude-code', 'codex', 'copilot']),
@@ -213,6 +219,17 @@ export function shortenTitle(text: string) {
     }
   return `${cut.trimEnd()}…`;
 }
+export function extractPromptText(parts: readonly z.infer<typeof inputPartSchema>[], maxLength = 500): string {
+  const collapsed = parts
+    .flatMap(part => (part.kind === 'text' ? [part.text] : []))
+    .join('')
+    .replace(/\uFFFC/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  if (!collapsed) return '';
+  if (collapsed.length <= maxLength) return collapsed;
+  return `${collapsed.slice(0, maxLength - 1).trimEnd()}…`;
+}
 export function initialTitle(parts: readonly z.infer<typeof inputPartSchema>[], skillName = '') {
   const collapse = (value: string) =>
     value
@@ -240,12 +257,15 @@ export const pinChatSchema = z.strictObject({ commandId: uuidSchema, pinned: z.b
 export const deleteChatSchema = z.strictObject({ commandId: uuidSchema });
 export const historyQuerySchema = z.strictObject({ before: z.number().int().positive().max(2147483647).optional() });
 export const cursorSchema = z.strictObject({ activityAt: z.iso.datetime({ precision: 6 }), id: uuidSchema });
+export const conversationListScopeSchema = z.enum(['scoped', 'all']);
+export type ConversationListScope = z.infer<typeof conversationListScopeSchema>;
 export const listQuerySchema = z.strictObject({
   archived: z.boolean().default(false),
   query: unicodeText.max(640).default(''),
   cursor: cursorSchema.optional(),
   projectId: uuidSchema.optional(),
   agentId: uuidSchema.optional(),
+  scope: conversationListScopeSchema.default('scoped'),
 });
 export const chatSchema = z.object({
   id: uuidSchema,
@@ -260,6 +280,7 @@ export const chatSchema = z.object({
   projectId: uuidSchema.nullable().default(null),
   agentId: uuidSchema.nullable().default(null),
   model: conversationModelSchema.nullable().default(null),
+  lastMessagePreview: z.string().nullable().optional(),
 });
 export const chatDestinationSchema = z.object({
   id: uuidSchema,

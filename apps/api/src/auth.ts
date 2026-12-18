@@ -3,7 +3,7 @@ import { fromNodeHeaders } from 'better-auth/node';
 import type { FastifyInstance } from 'fastify';
 import { turnstileConfig } from './turnstile.ts';
 import { createDevSessions, devAutoSignInAllowed, devSessionsAllowed, safeRedirectPath } from './dev-session.ts';
-import { authConfig, createAuth, emailTransportConfigured } from './better-auth.ts';
+import { authConfig, createAuth, emailTransportConfigured, localModeAllowed } from './better-auth.ts';
 import { registerAccountDetails } from './account-details.ts';
 import type { InvitationLinks } from './invitation-sign-in.ts';
 import { createIdentityPool } from './identity-pool.ts';
@@ -15,8 +15,10 @@ export function registerAuth(app: FastifyInstance) {
   const turnstile = turnstileConfig();
   if (process.env.NODE_ENV === 'production' && emailTransportConfigured()) emailDeliveryKeys();
   const devLinks = devSessionsAllowed() ? new Map<string, string>() : undefined;
+  const localMode = localModeAllowed();
   const { magicLink } = config;
   const devAutoSignIn = devAutoSignInAllowed();
+  const localAutoSignIn = localMode && process.env.DEV_AUTO_SIGN_IN?.trim().toLowerCase() !== 'false';
   for (const method of config.unavailableMethods)
     app.log.warn({ method }, `AUTH_METHODS lists ${method}, but its credentials are missing; it stays off`);
   const pool = createIdentityPool(app);
@@ -50,9 +52,26 @@ export function registerAuth(app: FastifyInstance) {
       google: Boolean(config.google),
       magicLink,
       ...(devAutoSignIn && { devAutoSignIn: true }),
+      ...(localAutoSignIn && { localAutoSignIn: true }),
       ...(config.emailPassword && { emailPassword: true, passwordResetEmail }),
     });
   });
+
+  if (localMode) {
+    const localSessions = createDevSessions(pool);
+    const ownerEmail = process.env.TULIPFARM_LOCAL_OWNER_EMAIL?.trim() || 'owner@localhost.tulipfarm';
+    const ownerName = process.env.TULIPFARM_LOCAL_OWNER_NAME?.trim().slice(0, 80) || 'Local Owner';
+    app.get('/local/session', { schema: { hide: true } }, async (request, reply) => {
+      const query = request.query as { redirect?: unknown };
+      const session = await localSessions.signIn(ownerEmail, ownerName);
+      return reply
+        .code(302)
+        .header('Cache-Control', 'no-store')
+        .header('set-cookie', session.cookies)
+        .header('location', new URL(safeRedirectPath(query.redirect), config.webOrigin).toString())
+        .send();
+    });
+  }
 
   if (devLinks)
     app.get('/dev/sign-in-link', { schema: { hide: true } }, async (request, reply) => {

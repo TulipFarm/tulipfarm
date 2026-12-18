@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client, Connection } from '@temporalio/client';
 import { Pool } from 'pg';
-import { initialBundleModels, initialModelMapping, modelBundleSchema } from '@tulipfarm/config';
+import { syntheticOpusBundle } from './continuity-fixture.ts';
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { createTableWithRows, tableDefinition, textField, text, textValues } from '../../tables/test/fixture.ts';
@@ -39,17 +39,7 @@ const route = {
   maxOutputTokens: 4096,
   boundedDecision: true,
 };
-const bundle = modelBundleSchema.parse({
-  format: 1,
-  id: 'task-progress',
-  mapping: {
-    ...initialModelMapping,
-    revision: 'task-progress',
-    families: initialModelMapping.families.filter(family => family.id === 'claude-opus'),
-  },
-  models: initialBundleModels,
-  routes: [route],
-});
+const bundle = syntheticOpusBundle('task-progress', route);
 async function until(read, predicate, timeout = 20000) {
   const deadline = Date.now() + timeout;
   for (;;) {

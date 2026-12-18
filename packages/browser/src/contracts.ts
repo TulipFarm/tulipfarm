@@ -17,7 +17,7 @@ export const browserActionSchema = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('type'),
     ref: browserRefSchema,
-    text: z.string().max(4000),
+    text: z.string(),
     submit: z.boolean().default(false),
   }),
   z.strictObject({ action: z.literal('press'), key: z.string().min(1).max(64) }),
@@ -210,6 +210,7 @@ export const browserInputSchema = z.discriminatedUnion('type', [
     modifiers,
   }),
   z.strictObject({ type: z.literal('text'), text: z.string().min(1).max(2000) }),
+  z.strictObject({ type: z.literal('copy') }),
 ]);
 export type BrowserInput = z.infer<typeof browserInputSchema>;
 
@@ -224,6 +225,11 @@ export const browserFrameSchema = z.strictObject({
   height: z.number(),
 });
 export type BrowserFrame = z.infer<typeof browserFrameSchema>;
+
+export const browserClipboardSchema = z.strictObject({
+  text: z.string().min(1).max(65_536),
+});
+export type BrowserClipboard = z.infer<typeof browserClipboardSchema>;
 
 export const browserHostErrorCodeSchema = z.enum([
   'session-not-found',

@@ -3,6 +3,30 @@ import { test } from 'node:test';
 import { createProviderAdapters, ProviderFailure } from '../src/provider-adapters.ts';
 import { providerCursorSchema } from '../src/provider-contracts.ts';
 import { providerServer } from './provider-fixture.ts';
+import { WorkflowConflict } from '../src/commands.ts';
+
+test('workflow execution distinguishes invalid inputs, scope restrictions, and temporary provider faults', () => {
+  for (const [error, category] of [
+    [new WorkflowConflict('stale-generation'), 'Conflict'],
+    [new WorkflowConflict('table-step-access-denied'), 'Denied'],
+    [new WorkflowConflict('record-source-denied'), 'Denied'],
+    [new WorkflowConflict('sponsor-access-lost'), 'Denied'],
+    [new WorkflowConflict('manager-handoff-required'), 'Denied'],
+    [new WorkflowConflict('invalid-schedule'), 'Validation'],
+    [new WorkflowConflict('trigger-not-found'), 'NotFound'],
+    [new ProviderFailure('permission'), 'Denied'],
+    [new ProviderFailure('rate-limited'), 'Retryable'],
+    [new ProviderFailure('unavailable'), 'Retryable'],
+    [new ProviderFailure('source-invalid'), 'Validation'],
+  ]) {
+    assert.equal(error.failure.category, category);
+    assert.equal(error.failure.retryable, category === 'Retryable');
+  }
+  assert.equal(new ProviderFailure('invalid-response').failure, undefined);
+  for (const code of ['private-value', 'webhook-signature-expired', 'webhook-signature-replayed', '__proto__'])
+    assert.equal(new WorkflowConflict(code).failure, undefined);
+  assert.equal(new WorkflowConflict('invalid-schedule').failure.error, 'invalid-schedule');
+});
 
 const since = '2026-09-29T00:00:00.000Z',
   now = new Date('2026-09-29T01:00:00.000Z');

@@ -22,21 +22,88 @@ import { toolLabels } from './labels';
 export type ToolName = ReturnType<typeof toolNameSchema.parse>;
 
 export const changingTools = new Set<ToolName>([
+  'present.choice',
+  'bud.preference.ask',
+  'bud.preference.propose',
+  'api.request',
+  'coding.run',
+  'secrets.request',
+  'images.generate',
+  'browser.act',
+  'browser.handoff',
+  'browser.signIn',
+  'browser.upload',
+  'skills.execute',
   'rows.create',
   'rows.update',
   'rows.delete',
+  'rows.create.batch',
+  'rows.update.batch',
+  'agents.task.start',
+  'github.personal.propose',
+  'github.personal.execute',
+  'google.propose',
+  'google.execute',
   'slack.message.send',
   'slack.thread.reply',
   'slack.reaction.add',
-  'google.propose',
-  'google.execute',
-  'github.personal.propose',
+  'slack.thread.react',
   'mcp.call',
-  'skills.execute',
-  'agents.task.start',
-  'images.generate',
-  'browser.act',
-  'coding.run',
+  'atlassian.propose',
+  'atlassian.execute',
+  'execution.run',
+  'tables.propose',
+  'tables.import.paste',
+  'tables.import.file',
+  'agents.draft',
+  'agents.archive',
+  'agents.restore',
+  'agents.delegate',
+  'drafts.decide',
+  'skills.draft',
+  'skills.import',
+  'skills.import.select',
+  'skills.archive',
+  'skills.restore',
+  'workflows.retry',
+  'workflows.start',
+  'workflows.cancel',
+  'workflows.draft',
+  'workflows.archive',
+  'workflows.restore',
+  'projects.draft',
+  'files.create',
+  'files.rename',
+  'files.move',
+  'files.trash',
+  'files.restore',
+  'files.share',
+  'knowledge.add',
+  'knowledge.update',
+  'knowledge.remove',
+  'memory.edit',
+  'memory.forget',
+  'integrations.connect',
+  'integrations.disconnect',
+  'integrations.mcp.connect',
+  'plans.create',
+  'plans.update',
+  'plans.claim',
+  'plans.report',
+  'plans.start',
+  'followups.schedule',
+  'followups.cancel',
+  'tasks.create',
+  'tasks.update',
+  'tasks.assign',
+  'tasks.comment',
+  'tasks.remind',
+  'apps.create',
+  'apps.files.write',
+  'apps.files.delete',
+  // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
+  'apps.preview.build',
+  'apps.code.run',
 ]);
 export const suggestedTools: readonly ToolName[] = [
   'tables.list',
@@ -48,13 +115,21 @@ export const suggestedTools: readonly ToolName[] = [
 
 const apps = [
   { key: 'tables', label: 'Tables', prefixes: ['tables', 'schema', 'rows'] },
+  { key: 'tasks', label: 'Tasks', prefixes: ['tasks'] },
+  { key: 'workflows', label: 'Workflows', prefixes: ['workflows'] },
+  { key: 'projects', label: 'Projects', prefixes: ['projects'] },
+  { key: 'files', label: 'Files and members', prefixes: ['files', 'members'] },
   { key: 'knowledge', label: 'Knowledge and web', prefixes: ['knowledge', 'web'] },
+  { key: 'memory', label: 'Memory', prefixes: ['memory'] },
   { key: 'skills', label: 'Skills', prefixes: ['skills'] },
   { key: 'agents', label: 'Other agents', prefixes: ['agents'] },
+  { key: 'plans', label: 'Plans and follow-ups', prefixes: ['plans', 'followups'] },
+  { key: 'apps', label: 'Apps', prefixes: ['apps'] },
   { key: 'slack', label: 'Slack', prefixes: ['slack'] },
   { key: 'google', label: 'Google Workspace', prefixes: ['google'] },
   { key: 'github', label: 'GitHub', prefixes: ['github'] },
-  { key: 'mcp', label: 'MCP tools', prefixes: ['mcp'] },
+  { key: 'atlassian', label: 'Atlassian', prefixes: ['atlassian'] },
+  { key: 'mcp', label: 'MCP and integrations', prefixes: ['mcp', 'integrations'] },
   { key: 'browser', label: 'Browser', prefixes: ['browser'] },
 ] as const;
 
@@ -136,7 +211,7 @@ export function AgentToolPicker({
       ...value.filter(tool => !tools.includes(tool) || next.includes(tool)),
       ...next.filter(tool => !value.includes(tool)),
     ];
-    if (preset && selection.length > 20) {
+    if (preset && selection.length > 200) {
       setPresetError(true);
       return;
     }
@@ -153,7 +228,7 @@ export function AgentToolPicker({
     <div className="grid gap-4">
       {presetError && (
         <p role="alert" className="text-sm text-destructive">
-          Choose no more than 20 actions.
+          Choose no more than 200 actions.
         </p>
       )}
       {value.length ? (

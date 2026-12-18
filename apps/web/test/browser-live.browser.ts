@@ -229,9 +229,10 @@ test(
       assert.ok(Math.abs(press.x - 640) <= 2 && Math.abs(press.y - 400) <= 2, JSON.stringify(press));
 
       await page.keyboard.type('orchids are lovely', { delay: 5 });
-      await expectInputs(live.inputs, 2 + 2 * 'orchids are lovely'.length);
-      const typed = live.inputs.filter(input => input.type === 'key' && input.event === 'keyDown');
+      await expectTypedText(live.inputs, 'orchids are lovely');
+      const typed = live.inputs.filter(input => input.type === 'text');
       assert.equal(typed.map(input => input.text).join(''), 'orchids are lovely');
+      assert.ok(typed.length < 'orchids are lovely'.length, `expected coalesced text inputs, got ${typed.length}`);
       assert.ok(live.inputRequests < 12, `typing took ${live.inputRequests} requests`);
       assert.equal(await page.getByText('Couldn’t reach the browser. Check your connection.').count(), 0);
       assert.equal(await page.getByRole('dialog').count(), 0, 'no save prompt without a sign-in');
@@ -505,11 +506,7 @@ test(
         },
       },
       async ({ page, live }) => {
-        await page
-          .getByText(
-            'Sign in yourself in the browser below, then tell the agent. You can save the login for next time.',
-          )
-          .waitFor();
+        await page.getByText('Sign in yourself in the browser below, then tell the agent.').waitFor();
         assert.equal(await page.getByRole('button', { name: 'Sign in yourself' }).count(), 0);
         const screen = page.getByRole('application', { name: 'Browser screen. Click and type to use the page.' });
         const box = await screen.boundingBox();
@@ -547,6 +544,8 @@ test('the browser logins settings page lists, renames and deletes logins', { tim
       page: 'settings/browser-logins',
       browser: signInBrowser,
       handle: (path, method, request) => {
+        if (path === '/secrets/capabilities' && method === 'GET') return { json: { enabled: false } };
+        if (path === '/browser-profile' && method === 'GET') return { json: { enabled: true, sites: [] } };
         if (path === '/browser-logins' && method === 'GET') return { json: { enabled: true, logins } };
         const one = /^\/browser-logins\/([\w-]+)$/.exec(path);
         if (one && method === 'PATCH') {
@@ -574,7 +573,7 @@ test('the browser logins settings page lists, renames and deletes logins', { tim
 
       await page.getByRole('button', { name: 'Actions for Old shop' }).click();
       await page.getByRole('menuitem', { name: 'Delete' }).click();
-      await page.getByRole('button', { name: 'Delete login' }).click();
+      await page.getByRole('button', { name: 'Delete session' }).click();
       await page.getByRole('button', { name: 'Actions for Old shop' }).waitFor({ state: 'detached' });
       assert.deepEqual(changes, [
         ['rename', savedLogin.id, 'Shop for the team'],
@@ -588,4 +587,15 @@ async function expectInputs(inputs, count) {
   const deadline = Date.now() + 5000;
   while (inputs.length < count && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
   assert.equal(inputs.length, count, JSON.stringify(inputs));
+}
+
+async function expectTypedText(inputs, expected) {
+  const deadline = Date.now() + 5000;
+  const joined = () =>
+    inputs
+      .filter(input => input.type === 'text')
+      .map(input => input.text)
+      .join('');
+  while (joined() !== expected && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(joined(), expected, JSON.stringify(inputs));
 }

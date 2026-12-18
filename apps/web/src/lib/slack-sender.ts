@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { apiOrigin } from './auth';
-import { jsonResponse, readJson, requestSignal } from './http';
+import { requestJson, requestSignal } from './http';
 import { IntegrationRequestError } from './integrations';
 
 export const slackChatSenderSchema = z.object({
@@ -11,14 +11,15 @@ export const slackChatSenderSchema = z.object({
 export type SlackChatSender = z.infer<typeof slackChatSenderSchema>;
 
 async function request(workspaceId: string, chatId: string, signal?: AbortSignal, body?: unknown) {
-  const response = await jsonResponse(`${apiOrigin}/v1/workspaces/${workspaceId}/slack/chats/${chatId}/sender`, {
-    method: body ? 'PUT' : 'GET',
-    signal: requestSignal(signal),
-    cache: 'no-store',
-    body,
-  });
-  if (!response.ok) throw new IntegrationRequestError(response.status);
-  return slackChatSenderSchema.parse(await readJson(response));
+  return slackChatSenderSchema.parse(
+    await requestJson(`${apiOrigin}/v1/workspaces/${workspaceId}/slack/chats/${chatId}/sender`, {
+      method: body ? 'PUT' : 'GET',
+      signal: requestSignal(signal),
+      cache: 'no-store',
+      body,
+      onError: response => new IntegrationRequestError(response.status),
+    }),
+  );
 }
 
 export const slackSenderApi = {

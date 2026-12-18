@@ -30,7 +30,7 @@ import type { Capabilities, Integration, IntegrationDetail } from './contracts';
 import { useMcpCapabilities, useMcpApi, useMcpIntegration, useMcpIntegrations } from './queries';
 import { takeMcpConnected } from './sign-in';
 import { McpPasteSignIn } from './paste-sign-in';
-import { McpGate, McpRead } from './state';
+import { McpCommandFeedback, McpGate, McpRead, useMcpCommand } from './state';
 import { McpToolsTab } from './tools-tab';
 
 type Tab = 'overview' | 'tools' | 'access' | 'advanced';
@@ -381,6 +381,7 @@ function ConnectedApp({
 }
 
 function StatusBadge({ integration }: { integration: Integration }) {
+  if (integration.paused || integration.barrier) return <Badge variant="warning">Paused</Badge>;
   if (integration.reauthorizationRequired) return <Badge variant="warning">Sign in again</Badge>;
   switch (integration.status) {
     case 'ready':
@@ -506,13 +507,8 @@ function ConnectedBody({
         </Alert>
       )}
       <ConnectError command={flow.command} name={name} />
-      {integration.barrier && (
-        <Alert variant="destructive">
-          <AlertDescription>
-            {name} is paused for everyone who uses it, because TulipFarm couldn’t confirm whether an earlier action
-            finished. Check {name}, then mark the action done or not done in Advanced.
-          </AlertDescription>
-        </Alert>
+      {(integration.barrier || integration.paused) && (
+        <PausedBanner api={api} name={name} integration={integration} blocked={blocked} refresh={refresh} />
       )}
       {flow.registration && <Registration name={name} flow={flow} />}
       {flow.paste && (
@@ -632,7 +628,7 @@ function Overview({
 }) {
   const on = detail.tools.filter(tool => tool.enabled);
   const asks = on.filter(tool => !tool.readOnly && !tool.standingException).length;
-  const changed = detail.tools.filter(tool => tool.review === 'changed').length;
+  const changed = detail.tools.filter(tool => tool.compatibility === 'compatible' && tool.review === 'changed').length;
   const stats: [string, string][] = [
     ['Tools on', `${on.length} of ${detail.tools.length}`],
     ['Ask you first', `${asks} ${asks === 1 ? 'tool' : 'tools'}`],
@@ -679,5 +675,140 @@ function Overview({
         </section>
       )}
     </div>
+  );
+}
+
+function PausedBanner({
+  api,
+  name,
+  integration,
+  blocked,
+  refresh,
+}: {
+  api: McpApi;
+  name: string;
+  integration: Integration;
+  blocked: boolean;
+  refresh: () => Promise<void>;
+}) {
+  const command = useMcpCommand();
+  const [notes, setNotes] = useState('');
+  const locked = blocked || command.blocked || command.busy;
+  const barrier = integration.barrier;
+  const pause = integration.pause;
+  const requesterLabel = pause?.requesterName || 'another workspace member';
+  const resolveOwn = (outcome: 'completed' | 'not-performed') => {
+    if (!barrier?.digest) return;
+    void command.run(
+      () =>
+        api.reconcile(barrier.actionId, {
+          requestId: crypto.randomUUID(),
+          digest: barrier.digest!,
+          outcome,
+          notes: notes.trim(),
+        }),
+      async () => {
+        setNotes('');
+        await refresh();
+      },
+    );
+  };
+  const resumeAsAdmin = () => {
+    void command.run(
+      () =>
+        api.unpause(integration.id, {
+          requestId: crypto.randomUUID(),
+          notes: notes.trim(),
+        }),
+      async () => {
+        setNotes('');
+        await refresh();
+      },
+    );
+  };
+  return (
+    <Alert variant="destructive">
+      <AlertDescription>
+        <div className="space-y-3">
+          {pause?.inFlight ? (
+            <p>
+              {name} is waiting for an in-progress action to finish. Refresh in a moment if it doesn’t clear
+              automatically.
+            </p>
+          ) : barrier ? (
+            <>
+              <p>
+                {name} is paused because TulipFarm couldn’t confirm whether{' '}
+                {barrier.toolName ? <code>{barrier.toolName}</code> : 'an earlier action'} finished. Check {name}, then
+                resume below.
+              </p>
+              {barrier.digest && (
+                <div className="space-y-3">
+                  <div className="max-w-md">
+                    <Input
+                      aria-label="Optional note"
+                      placeholder={`Optional note (e.g. checked ${name}, nothing changed)`}
+                      disabled={locked}
+                      value={notes}
+                      maxLength={4000}
+                      onChange={event => setNotes(event.target.value)}
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button disabled={locked} aria-busy={command.busy} onClick={() => resolveOwn('not-performed')}>
+                      Didn’t run — resume {name}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      disabled={locked}
+                      aria-busy={command.busy}
+                      onClick={() => resolveOwn('completed')}
+                    >
+                      Already completed — resume {name}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <p>
+                {name} is paused for everyone who uses it because TulipFarm couldn’t confirm whether an earlier action
+                by {requesterLabel} finished.
+                {pause?.canAdminUnpause
+                  ? ` As a workspace admin, you can resume ${name} for everyone without viewing their private chat details.`
+                  : ` Ask ${requesterLabel} or a workspace admin to resume ${name}.`}
+              </p>
+              {pause?.canAdminUnpause && (
+                <div className="space-y-3">
+                  <div className="max-w-md">
+                    <Input
+                      aria-label="Optional note"
+                      placeholder="Optional note"
+                      disabled={locked}
+                      value={notes}
+                      maxLength={4000}
+                      onChange={event => setNotes(event.target.value)}
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button disabled={locked} aria-busy={command.busy} onClick={resumeAsAdmin}>
+                      Resume {name}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+          <McpCommandFeedback
+            command={command}
+            check={async () => {
+              await refresh();
+              command.reset();
+            }}
+          />
+        </div>
+      </AlertDescription>
+    </Alert>
   );
 }

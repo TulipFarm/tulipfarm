@@ -16,6 +16,8 @@ Applies on top of the root [AGENTS.md](../../AGENTS.md).
 - **Workspace scoping & authorization:** every workspace endpoint must resolve the viewer and enforce authorization through `@tulipfarm/access` before touching workspace data.
 - **Local dev sign-in:** `GET /v1/dev/session?email=...&redirect=/path` sets cookies for `http://localhost:5173`; always use `localhost:3001` (not `127.0.0.1:3001`) so cookies match the web origin. Dev sign-in is disabled in production and off loopback.
 - **Extension isolation:** register/consume optional hosted behavior only through `@tulipfarm/extensions` slots so OSS runs with `TULIPFARM_EXTENSIONS=` unset.
+- **Non-mutating reads:** GET routes, including recursive task/source checks, must not take task mutation advisory locks or conflicting row write locks. Test concurrent reads while task/account writers hold locks, and keep remote source checks outside database transactions.
+- **Runtime grants:** verify database-backed routes using the restricted workspace runtime login. New tables and runtime-written columns require explicit GRANT coverage; admin fixtures must not mask missing privileges.
 
 ## Verification
 

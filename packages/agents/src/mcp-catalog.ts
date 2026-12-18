@@ -167,7 +167,7 @@ export function createMcpCatalog(input: readonly McpCatalogEntry[]): {
       .sort((a, b) => b.score - a.score || a.index - b.index)
       .map(match => match.entry);
     const tools: Extract<McpExecutionResult, { kind: 'search' }>['tools'] = [];
-    for (const { inputSchema: _schema, ...entry } of matches.slice(offset, offset + 10)) {
+    for (const { inputSchema: _schema, revision: _revision, ...entry } of matches.slice(offset, offset + 10)) {
       if (tools.length && bytes([...tools, entry]) > maxModelBytes) break;
       tools.push(entry);
     }
@@ -179,8 +179,15 @@ export function createMcpCatalog(input: readonly McpCatalogEntry[]): {
     };
   }
   function describe(handle: string) {
-    const entry = byHandle.get(handle);
-    if (!entry) throw new AccessDenied();
+    const byName = entries.filter(item => item.name === handle);
+    const entry = byHandle.get(handle) ?? (byName.length === 1 ? byName[0] : undefined);
+    if (!entry)
+      return {
+        kind: 'catalog' as const,
+        provider: 'workspace-mcp' as const,
+        tools: [],
+        error: 'Unknown tool handle. Call mcp.search and pass the exact handle from the result.',
+      };
     return { kind: 'catalog' as const, provider: 'workspace-mcp' as const, tools: [entry] };
   }
   return { model, search, describe };

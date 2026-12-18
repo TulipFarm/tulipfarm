@@ -114,6 +114,8 @@ test('a file created in a reply shows as a card that opens the Files viewer', { 
         if (path.endsWith('/candidates')) return route.fulfill({ json: [] });
         if (path.endsWith('/integrations')) return route.fulfill({ json: { integrations: [] } });
         if (path.endsWith('/agents/recent')) return route.fulfill({ json: [] });
+        if (path.endsWith('/agents')) return route.fulfill({ json: { agents: [], nextCursor: null } });
+        if (path.endsWith('/workflows')) return route.fulfill({ json: [] });
         if (path.endsWith('/selection'))
           return route.fulfill({ json: { accountId: null, generation: null, version: 0 } });
         if (path.endsWith('/system-package-installations'))

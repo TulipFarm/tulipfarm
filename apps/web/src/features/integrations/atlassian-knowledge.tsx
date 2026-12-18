@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { MoreIcon } from '@tulipfarm/icons';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Badge } from '@tulipfarm/sprout/badge';
@@ -22,14 +22,23 @@ import {
   atlassianErrorMessages,
   atlassianKnowledgeApi,
   atlassianSourceKeys,
-  type AtlassianDocument,
   type AtlassianKnowledgeApi,
   type AtlassianProduct,
   type AtlassianSource,
   type ManageAtlassian,
 } from './atlassian-knowledge-api';
-import { CommandFeedback, ReadResult, useCommand, useExpired } from './slack-knowledge-shared';
-import { KnowledgeSourceFailures } from './knowledge-source-failures';
+import {
+  KnowledgeSourceDelayedBanner,
+  KnowledgeSourceDocuments,
+  KnowledgeSourceListError,
+  KnowledgeSourceRowFooter,
+  knowledgeStateLabel,
+  knowledgeSyncLabels,
+  stripProviderErrorPrefix,
+  useAccessRefresh,
+  type KnowledgeDocumentsLabels,
+} from './knowledge-provider-ui';
+import { ReadResult, useCommand } from './slack-knowledge-shared';
 
 const productNames = { confluence: 'Confluence', jira: 'Jira' } as const;
 const itemNames = { confluence: ['page', 'pages'], jira: ['issue', 'issues'] } as const;
@@ -40,7 +49,6 @@ const statusLabels = {
   failed: 'Import failed',
   'ocr-unavailable': 'Not searchable',
 } as const;
-const syncLabels = { queued: 'Queued', syncing: 'Syncing', ready: 'Sync complete', failed: 'Sync failed' };
 const targetKinds = { space: 'Space', page: 'Page', project: 'Project' } as const;
 const targetFailures: Record<string, string> = {
   forbidden:
@@ -49,9 +57,7 @@ const targetFailures: Record<string, string> = {
     'Atlassian no longer shows this to the source owner. It may have moved or been deleted. Other selections keep syncing.',
 };
 const sourceFailures: Record<string, string> = {
-  ...Object.fromEntries(
-    Object.entries(atlassianErrorMessages).map(([code, message]) => [code.replace(/^atlassian-/, ''), message]),
-  ),
+  ...stripProviderErrorPrefix(atlassianErrorMessages, /^atlassian-/),
   'not-linked': 'The source owner must reconnect their Atlassian account, then retry this source.',
   'invalid-cursor':
     'Atlassian reset its listing. The next sync starts a full reconciliation without deleting anything.',
@@ -64,192 +70,25 @@ const documentFailures: Record<string, string> = {
   transient: 'Atlassian was temporarily unavailable for this item. The next sync retries it.',
 };
 
-function OriginalDownload({
-  api,
-  document,
-  product,
-}: {
-  api: AtlassianKnowledgeApi;
-  document: AtlassianDocument;
-  product: AtlassianProduct;
-}) {
-  const [state, setState] = useState<'idle' | 'loading' | 'error'>('idle');
-  const controller = useRef<AbortController | null>(null);
-  const item = document.historical ? 'earlier version' : itemNames[product][0];
-  useEffect(() => () => controller.current?.abort(), []);
-  async function download() {
-    if (controller.current || Date.parse(document.validUntil) <= Date.now()) return;
-    const current = new AbortController();
-    controller.current = current;
-    setState('loading');
-    try {
-      const result = await api.original(document.documentId, document.revisionId, current.signal);
-      if (current.signal.aborted || Date.parse(document.validUntil) <= Date.now()) return;
-      const url = URL.createObjectURL(result.blob);
-      const link = window.document.createElement('a');
-      link.href = url;
-      link.download = result.filename;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setState('idle');
-    } catch {
-      if (!current.signal.aborted) setState('error');
-    } finally {
-      if (controller.current === current) controller.current = null;
-    }
-  }
-  return (
-    <div className="space-y-2">
-      {state === 'error' && (
-        <Alert variant="destructive">
-          <AlertDescription>
-            Could not download the {item}. Refresh your Atlassian access and try again.
-          </AlertDescription>
-        </Alert>
-      )}
-      <Button
-        variant="outline"
-        disabled={state === 'loading'}
-        aria-busy={state === 'loading'}
-        onClick={() => void download()}
-      >
-        {state === 'loading'
-          ? `Downloading ${item}…`
-          : state === 'error'
-            ? `Retry ${item} download`
-            : `Download ${item}`}
-      </Button>
-    </div>
-  );
-}
-
-function DocumentRow({
-  api,
-  document,
-  product,
-  refresh,
-}: {
-  api: AtlassianKnowledgeApi;
-  document: AtlassianDocument;
-  product: AtlassianProduct;
-  refresh: () => Promise<void>;
-}) {
-  const expired = useExpired(document.validUntil);
+function atlassianDocumentLabels(product: AtlassianProduct): KnowledgeDocumentsLabels {
   const [item, items] = itemNames[product];
-  if (expired)
-    return (
-      <li className="py-3">
-        <StatePanel
-          kind="unavailable"
-          heading="h3"
-          title={`${item[0]?.toUpperCase()}${item.slice(1)} access check expired`}
-          description={`Content is hidden. Refresh your Atlassian access, then check ${items} again.`}
-        >
-          <Button variant="outline" onClick={() => void refresh()}>
-            Check {items} again
-          </Button>
-        </StatePanel>
-      </li>
-    );
-  return (
-    <li aria-label={document.title} className="space-y-3 py-3">
-      <h6 className="break-words text-sm font-medium">{document.title}</h6>
-      <Badge variant={document.parsing === 'failed' ? 'warning' : 'secondary'}>{statusLabels[document.parsing]}</Badge>
-      {document.failure && (
-        <Alert variant="destructive">
-          <AlertDescription>
-            {documentFailures[document.failure] ?? `Import failed: ${document.failure}. Retry the source.`}
-          </AlertDescription>
-        </Alert>
-      )}
-      {document.historical && (
-        <p className="text-sm text-muted-foreground">
-          This {item} changed in {productNames[product]}. Knowledge has not imported the current version, so this
-          download is the earlier version.
-        </p>
-      )}
-      <OriginalDownload api={api} document={document} product={product} />
-    </li>
-  );
-}
-
-function SourceDocuments({
-  api,
-  sourceId,
-  product,
-}: {
-  api: AtlassianKnowledgeApi;
-  sourceId: string;
-  product: AtlassianProduct;
-}) {
-  const [cursors, setCursors] = useState<(string | null)[]>([null]);
-  const cursor = cursors.at(-1) ?? null;
-  const items = itemNames[product][1];
-  const read = useFeatureRead({
-    key: [...atlassianSourceKeys, 'documents', sourceId, cursor],
-    load: signal => api.documents(sourceId, cursor, signal),
-    staleTime: 0,
-    pollWhile: data => data.items.some(document => document.parsing === 'queued' || document.parsing === 'parsing'),
-    maxChecks: 15,
-  });
-  return (
-    <section aria-label={`${productNames[product]} import details`} className="space-y-3 border-t pt-3">
-      <h5 className="text-sm font-medium">Import details</h5>
-      <ReadResult state={read.state} retry={read.refresh} label={`${productNames[product]} ${items}`}>
-        {data => (
-          <>
-            {!data.items.length ? (
-              <StatePanel
-                kind="empty"
-                heading="h3"
-                title={`No authorized ${items} on this page`}
-                description={`Import may still be running. Refresh your Atlassian access to check which ${items} you can read.`}
-              />
-            ) : (
-              <ul className="divide-y">
-                {data.items.map(document => (
-                  <DocumentRow
-                    key={document.documentId}
-                    api={api}
-                    document={document}
-                    product={product}
-                    refresh={read.refresh}
-                  />
-                ))}
-              </ul>
-            )}
-            {(cursors.length > 1 || data.nextCursor) && (
-              <nav aria-label={`${productNames[product]} ${items} pages`} className="flex flex-wrap gap-2">
-                <Button
-                  variant="outline"
-                  disabled={cursors.length === 1}
-                  onClick={() => setCursors(cursors.slice(0, -1))}
-                >
-                  Previous {items}
-                </Button>
-                <Button
-                  variant="outline"
-                  disabled={!data.nextCursor}
-                  onClick={() => {
-                    if (data.nextCursor) setCursors([...cursors, data.nextCursor]);
-                  }}
-                >
-                  Next {items}
-                </Button>
-              </nav>
-            )}
-          </>
-        )}
-      </ReadResult>
-      <Button
-        variant="outline"
-        disabled={read.state.kind === 'loading' || (read.state.kind === 'ready' && read.state.refreshing)}
-        onClick={() => void read.refresh()}
-      >
-        Check {items} again
-      </Button>
-    </section>
-  );
+  const name = productNames[product];
+  return {
+    sectionAriaLabel: `${name} import details`,
+    readLabel: `${name} ${items}`,
+    emptyTitle: `No authorized ${items} on this page`,
+    emptyDescription: `Import may still be running. Refresh your Atlassian access to check which ${items} you can read.`,
+    pagesAriaLabel: `${name} ${items} pages`,
+    previousLabel: `Previous ${items}`,
+    nextLabel: `Next ${items}`,
+    recheckLabel: `Check ${items} again`,
+    expiredTitle: `${item[0]?.toUpperCase()}${item.slice(1)} access check expired`,
+    expiredDescription: `Content is hidden. Refresh your Atlassian access, then check ${items} again.`,
+    expiredAction: `Check ${items} again`,
+    itemNoun: item,
+    accessProvider: 'Atlassian',
+    historicalProvider: name,
+  };
 }
 
 function SourceRow({
@@ -269,11 +108,13 @@ function SourceRow({
 }) {
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [showDocuments, setShowDocuments] = useState(false);
-  const { change } = useFeatureChanges();
-  const [refresh, setRefresh] = useState<
-    { kind: 'idle' | 'loading' } | { kind: 'done'; refreshed: number; unavailable: number } | { kind: 'error' }
-  >({ kind: 'idle' });
-  const controller = useRef<AbortController | null>(null);
+  const refresh = useAccessRefresh({
+    sourceId: source.sourceId,
+    refreshSource: api.refresh,
+    isAuthError: error => error instanceof AtlassianKnowledgeError && [401, 403, 404].includes(error.status),
+    concealKeys: atlassianConcealKeys,
+    changed,
+  });
   const command = useCommand<ManageAtlassian, AtlassianSource>(
     (input, signal) => api.manage(source.sourceId, input, signal),
     async () => {
@@ -282,33 +123,11 @@ function SourceRow({
     },
     atlassianConcealKeys,
   );
-  useEffect(() => () => controller.current?.abort(), []);
   const busy = command.state.kind === 'sending';
-  const locked = disabled || command.locked || refresh.kind === 'loading';
+  const locked = disabled || command.locked || refresh.state.kind === 'loading';
   const blocked = source.targets?.filter(target => target.state === 'unavailable') ?? [];
   const items = itemNames[source.product][1];
   const attention = blocked.length > 0 || (source.counts?.failed ?? 0) > 0;
-  async function refreshAccess() {
-    if (controller.current || locked) return;
-    const current = new AbortController();
-    controller.current = current;
-    setRefresh({ kind: 'loading' });
-    try {
-      const result = await api.refresh(source.sourceId, current.signal);
-      if (current.signal.aborted) return;
-      setRefresh({ kind: 'done', refreshed: result.refreshed, unavailable: result.unavailable });
-      await changed();
-    } catch (error) {
-      if (!current.signal.aborted) {
-        setRefresh({ kind: 'error' });
-        if (error instanceof AtlassianKnowledgeError && [401, 403, 404].includes(error.status))
-          await change({ kind: 'conceal', keys: atlassianConcealKeys });
-        else await changed();
-      }
-    } finally {
-      if (controller.current === current) controller.current = null;
-    }
-  }
   const manage = (action: ManageAtlassian['action']) => {
     if (!locked) void command.send({ commandId: crypto.randomUUID(), action });
   };
@@ -362,12 +181,10 @@ function SourceRow({
         <div className="flex items-center gap-2">
           <div className="flex sm:w-32 sm:justify-end">
             {source.state !== 'active' ? (
-              <Badge variant="outline">
-                {source.state === 'paused' ? 'Paused' : source.state === 'disconnected' ? 'Disconnected' : 'Removed'}
-              </Badge>
+              <Badge variant="outline">{knowledgeStateLabel(source.state)}</Badge>
             ) : (
               <Badge variant={source.syncState === 'failed' || attention ? 'warning' : 'secondary'}>
-                {source.syncState === 'ready' && attention ? 'Needs attention' : syncLabels[source.syncState]}
+                {source.syncState === 'ready' && attention ? 'Needs attention' : knowledgeSyncLabels[source.syncState]}
               </Badge>
             )}
           </div>
@@ -387,7 +204,7 @@ function SourceRow({
                   variant="outline"
                   size="icon-sm"
                   aria-label={`More actions for ${source.title}`}
-                  disabled={locked && refresh.kind !== 'loading'}
+                  disabled={locked && refresh.state.kind !== 'loading'}
                 />
               }
             >
@@ -395,8 +212,11 @@ function SourceRow({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuGroup>
-                <DropdownMenuItem disabled={locked || source.state !== 'active'} onClick={() => void refreshAccess()}>
-                  {refresh.kind === 'error' ? 'Retry access refresh' : 'Refresh my access'}
+                <DropdownMenuItem
+                  disabled={locked || source.state !== 'active'}
+                  onClick={() => void refresh.run(locked)}
+                >
+                  {refresh.state.kind === 'error' ? 'Retry access refresh' : 'Refresh my access'}
                 </DropdownMenuItem>
                 {source.canManage && source.state === 'active' && (
                   <DropdownMenuItem disabled={locked} onClick={() => manage('pause')}>
@@ -448,54 +268,42 @@ function SourceRow({
       {!source.canManage && (
         <p className="text-sm text-muted-foreground">Only the source owner can pause, resume, retry, or remove it.</p>
       )}
-      {refresh.kind === 'loading' && (
+      {refresh.state.kind === 'loading' && (
         <p role="status" className="text-sm text-muted-foreground">
           Refreshing your access…
         </p>
       )}
-      {showDocuments && source.state === 'active' && (
-        <SourceDocuments api={api} sourceId={source.sourceId} product={source.product} />
-      )}
-      {showDocuments && source.state === 'active' && source.canManage && (
-        <KnowledgeSourceFailures workspaceId={workspaceId} sourceId={source.sourceId} />
-      )}
-      {busy && <p role="status">Updating source…</p>}
-      {refresh.kind === 'done' && (
-        <p role="status" className="text-sm">
-          Checked {refresh.refreshed + refresh.unavailable} {items}: {refresh.refreshed} confirmed,{' '}
-          {refresh.unavailable} unavailable to you. Access stays valid for at most five minutes.
-        </p>
-      )}
-      {refresh.kind === 'error' && (
-        <Alert variant="destructive">
-          <AlertDescription>
-            Could not refresh your access. No current authorization is confirmed. Check your Atlassian account, then
-            retry.
-          </AlertDescription>
-        </Alert>
-      )}
-      <CommandFeedback state={command.state} retry={command.retry} />
-      {(command.state.kind === 'uncertain' || command.state.kind === 'rejected') && (
-        <Button variant="outline" disabled={disabled} onClick={() => void checkStatus()}>
-          Check source status
-        </Button>
-      )}
-      {confirmRemove && (
-        <div className="space-y-2">
-          <p>
-            Remove this selection from Knowledge? Selected readers will lose access to its Knowledge content. The
-            content stays in {productNames[source.product]}.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="destructive" disabled={locked} onClick={() => manage('remove')}>
-              Confirm remove source
-            </Button>
-            <Button variant="ghost" disabled={locked} onClick={() => setConfirmRemove(false)}>
-              Keep source
-            </Button>
-          </div>
-        </div>
-      )}
+      <KnowledgeSourceRowFooter
+        workspaceId={workspaceId}
+        sourceId={source.sourceId}
+        active={source.state === 'active'}
+        canManage={source.canManage}
+        showDocuments={showDocuments}
+        documents={
+          <KnowledgeSourceDocuments
+            sourceKeys={atlassianSourceKeys}
+            sourceId={source.sourceId}
+            load={api.documents}
+            downloadOriginal={api.original}
+            statusLabels={statusLabels}
+            documentFailures={documentFailures}
+            labels={atlassianDocumentLabels(source.product)}
+          />
+        }
+        busy={busy}
+        disabled={disabled}
+        locked={locked}
+        refresh={refresh.state}
+        refreshUnit={items}
+        refreshErrorMessage="Could not refresh your access. No current authorization is confirmed. Check your Atlassian account, then retry."
+        commandState={command.state}
+        commandRetry={command.retry}
+        checkStatus={checkStatus}
+        confirmRemove={confirmRemove}
+        setConfirmRemove={setConfirmRemove}
+        removeMessage={`Remove this selection from Knowledge? Selected readers will lose access to its Knowledge content. The content stays in ${productNames[source.product]}.`}
+        onConfirmRemove={() => manage('remove')}
+      />
     </li>
   );
 }
@@ -578,17 +386,11 @@ export function AtlassianKnowledgeSources({
       {sources.state.kind === 'ready' ? (
         <>
           {sources.state.error && (
-            <div className="space-y-2">
-              <Alert variant="destructive">
-                <AlertDescription>
-                  Could not update source status. The last confirmed list is shown; management is paused until status is
-                  checked.
-                </AlertDescription>
-              </Alert>
-              <Button variant="outline" disabled={sources.state.refreshing} onClick={() => void sources.refresh()}>
-                Retry loading {name} sources
-              </Button>
-            </div>
+            <KnowledgeSourceListError
+              refreshing={sources.state.refreshing}
+              refresh={sources.refresh}
+              retryLabel={`Retry loading ${name} sources`}
+            />
           )}
           {!visibleSources.length ? (
             <StatePanel
@@ -623,18 +425,11 @@ export function AtlassianKnowledgeSources({
         </ReadResult>
       )}
       {sources.delayed && (
-        <div className="space-y-2">
-          <p role="status" className="text-sm text-muted-foreground">
-            {name} import is taking longer. Automatic checks have paused; processing continues in the background.
-          </p>
-          <Button
-            variant="outline"
-            disabled={sources.state.kind === 'ready' && sources.state.refreshing}
-            onClick={() => void sources.refresh()}
-          >
-            Check {name} imports again
-          </Button>
-        </div>
+        <KnowledgeSourceDelayedBanner
+          refreshing={sources.state.kind === 'ready' && sources.state.refreshing}
+          refresh={sources.refresh}
+          provider={name}
+        />
       )}
     </section>
   );

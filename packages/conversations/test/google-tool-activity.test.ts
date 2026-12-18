@@ -141,6 +141,36 @@ test('a denied table proposal names the permissions for the kind of change it as
   assert.equal(deniedProposalDetail(undefined), undefined);
 });
 
+test('a blocked MCP egress tool call explains the data-protection rule instead of access denied', async () => {
+  const row = {
+    id: crypto.randomUUID(),
+    tool: 'slack.send',
+    status: 'blocked',
+    output: { result: { error: 'mcp-egress-denied', instruction: 'not run' }, sources: [] },
+  };
+  for (const viewer of [{}, { admin: true }]) {
+    const activity = await storedToolActivity(undefined, row, viewer);
+    assert.equal(activity.status, 'blocked');
+    assert.match(String(activity.detail), /data from a connected integration/);
+    assert.doesNotMatch(String(activity.detail), /access denied/i);
+  }
+});
+
+test('a blocked investigation boundary tool call explains investigation mode instead of access denied', async () => {
+  const row = {
+    id: crypto.randomUUID(),
+    tool: 'schema.context',
+    status: 'blocked',
+    output: { result: { error: 'investigation-boundary-denied', instruction: 'not run' }, sources: [] },
+  };
+  for (const viewer of [{}, { admin: true }]) {
+    const activity = await storedToolActivity(undefined, row, viewer);
+    assert.equal(activity.status, 'blocked');
+    assert.match(String(activity.detail), /read-only GitHub investigation mode/);
+    assert.doesNotMatch(String(activity.detail), /access denied|table permission/i);
+  }
+});
+
 test('a denied table proposal never tells a workspace admin to ask a workspace admin', async () => {
   const call = { tool: 'tables.propose', input: JSON.stringify({ plans: [{ kind: 'import' }] }) };
   const row = { id: crypto.randomUUID(), tool: 'tables.propose', status: 'blocked', call };

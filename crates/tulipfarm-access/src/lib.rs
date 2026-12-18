@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod capabilities;
 pub mod policy;
 pub mod sources;
 
@@ -11,11 +12,16 @@ use tokio_postgres::Transaction;
 use tulipfarm_workspace_storage::qualified;
 use uuid::Uuid;
 
+pub use capabilities::{
+    AssetGrant, CapabilityTeam, EffectiveCapabilities, TableAsset, TablePermission,
+    effective_capabilities, resolve_member_capabilities,
+};
 pub use policy::{ReviewPolicy, read_review_policy, should_ask};
 pub use sources::{
     ImportReference, SourceDependency, current_table_sources, require_no_mcp_derived,
     require_table_files, require_table_import_reference, require_table_sources,
 };
+pub use tulipfarm_error::{DomainError, ErrorClass};
 
 #[derive(Debug, Error)]
 pub enum AccessError {
@@ -27,6 +33,23 @@ pub enum AccessError {
     InvalidPolicy(String),
     #[error("postgres error: {0}")]
     Pg(#[from] tokio_postgres::Error),
+}
+
+impl From<&AccessError> for DomainError {
+    fn from(error: &AccessError) -> Self {
+        match error {
+            AccessError::Denied => Self::PermissionDenied {
+                reason: "Resource not found",
+            },
+            AccessError::McpEgressDenied => Self::PermissionDenied {
+                reason: "MCP egress denied",
+            },
+            AccessError::InvalidPolicy(diagnostic) => Self::InternalDefect {
+                diagnostic: diagnostic.clone(),
+            },
+            AccessError::Pg(error) => Self::from(error),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +64,56 @@ pub struct Member {
     pub id: Uuid,
     pub user_id: String,
     pub role: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentPermission {
+    Read,
+    Edit,
+    Delete,
+    Invoke,
+    Manage,
+}
+
+impl AgentPermission {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Edit => "edit",
+            Self::Delete => "delete",
+            Self::Invoke => "invoke",
+            Self::Manage => "manage",
+        }
+    }
+}
+
+pub async fn require_agent_grant(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    agent_id: Uuid,
+    permission: AgentPermission,
+) -> Result<(), AccessError> {
+    current_member(tx, schema, actor).await?;
+    let granted = tx
+        .query_opt(
+            &format!(
+                "SELECT 1 FROM {} a \
+                 WHERE a.id = $1 AND a.saved_revision IS NOT NULL AND a.deleted_at IS NULL \
+                   AND (EXISTS (SELECT 1 FROM {} gp WHERE gp.agent_id = a.id AND gp.membership_id = $2 \
+                         AND (gp.permission = $3 OR ($3 = 'read' AND gp.permission = 'manage'))) \
+                     OR EXISTS (SELECT 1 FROM {} gt JOIN {} gm ON gm.team_id = gt.team_id \
+                         WHERE gt.agent_id = a.id AND gm.membership_id = $2 \
+                         AND (gt.permission = $3 OR ($3 = 'read' AND gt.permission = 'manage'))))",
+                qualified(schema, "tf_agents"),
+                qualified(schema, "tf_agent_person_grants"),
+                qualified(schema, "tf_agent_grants"),
+                qualified(schema, "tf_member_teams"),
+            ),
+            &[&agent_id, &actor.membership_id, &permission.as_str()],
+        )
+        .await?;
+    granted.map(|_| ()).ok_or(AccessError::Denied)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,8 +164,8 @@ pub async fn lock_authorization(
                 return Err(AccessError::Denied);
             }
             Err(err) => {
-                let code = err.code().map(|c| c.code());
-                let retryable = matches!(code, Some("55P03"));
+                let retryable = tulipfarm_error::classify_sqlstate(err.code())
+                    == ErrorClass::TransientContention;
                 let _ = tx.execute("ROLLBACK TO SAVEPOINT tf_auth_lock", &[]).await;
                 let _ = tx.execute("RELEASE SAVEPOINT tf_auth_lock", &[]).await;
                 if !retryable || Instant::now() >= deadline {
@@ -147,47 +220,11 @@ pub async fn can_access_table(
     asset_id: Uuid,
     permission: &str,
 ) -> Result<bool, AccessError> {
-    let member = current_member(tx, schema, actor).await?;
-    if member.role == "admin" {
-        return Ok(true);
-    }
-    let permissions = implied_table_permissions(permission);
-    let mt = qualified(schema, "tf_member_teams");
-    let grants = qualified(schema, "tf_grants");
-    let catalog = qualified(schema, "tf_table_catalog");
-
-    let mut alternatives = vec![
-        format!(
-            "EXISTS (SELECT 1 FROM {mt} mt JOIN {grants} g ON g.team_id = mt.team_id \
-             WHERE mt.membership_id = $1 AND g.asset_id = $2 AND g.permission = ANY($3::text[]))"
-        ),
-        format!(
-            "EXISTS (SELECT 1 FROM {catalog} cat JOIN {grants} og ON og.asset_id = cat.owning_team_id \
-             JOIN {mt} omt ON omt.team_id = og.team_id \
-             WHERE cat.id = $2 AND omt.membership_id = $1 \
-               AND og.permission <> 'table.create' AND og.permission = ANY($3::text[]))"
-        ),
-    ];
-
-    if table_person_grants_installed(tx, schema).await? {
-        let pg = qualified(schema, "tf_table_person_grants");
-        alternatives.push(format!(
-            "EXISTS (SELECT 1 FROM {pg} pg \
-             WHERE pg.membership_id = $1 AND pg.asset_id = $2 AND pg.permission = ANY($3::text[]))"
-        ));
-        alternatives.push(format!(
-            "EXISTS (SELECT 1 FROM {catalog} pcat JOIN {pg} opg ON opg.asset_id = pcat.owning_team_id \
-             WHERE pcat.id = $2 AND opg.membership_id = $1 \
-               AND opg.permission <> 'table.create' AND opg.permission = ANY($3::text[]))"
-        ));
-    }
-
-    let sql = format!("SELECT ({}) AS allowed", alternatives.join(" OR "));
-    let allowed: bool = tx
-        .query_one(&sql, &[&actor.membership_id, &asset_id, &permissions])
-        .await?
-        .try_get("allowed")?;
-    Ok(allowed)
+    let Some(permission) = TablePermission::parse(permission) else {
+        current_member(tx, schema, actor).await?;
+        return Ok(false);
+    };
+    capabilities::can_access_table_permission(tx, schema, actor, asset_id, permission).await
 }
 
 pub async fn require_table_permission(
@@ -222,20 +259,4 @@ pub async fn require_table_creation(
         return Err(AccessError::Denied);
     }
     require_table_permission(tx, schema, actor, team_id, "table.create").await
-}
-
-fn implied_table_permissions(permission: &str) -> Vec<String> {
-    let list: &[&str] = match permission {
-        "table.row.read" => &[
-            "table.row.read",
-            "table.row.write",
-            "table.schema.write",
-            "table.admin",
-        ],
-        "table.row.write" => &["table.row.write", "table.schema.write", "table.admin"],
-        "table.schema.write" => &["table.schema.write", "table.admin"],
-        "table.admin" => &["table.admin"],
-        other => &[other],
-    };
-    list.iter().map(|s| (*s).to_owned()).collect()
 }

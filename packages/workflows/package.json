@@ -43,6 +43,10 @@
       "types": "./dist/gmail-trigger.d.ts",
       "default": "./dist/gmail-trigger.js"
     },
+    "./gmail-trigger-access": {
+      "types": "./dist/gmail-trigger-access.d.ts",
+      "default": "./dist/gmail-trigger-access.js"
+    },
     "./temporal": {
       "types": "./dist/temporal.d.ts",
       "default": "./dist/temporal.js"

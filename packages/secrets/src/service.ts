@@ -827,6 +827,16 @@ export function createSecrets(options: SecretsOptions) {
     },
 
     async sweepExpired(workspaceId: string) {
+      const due = await transaction(workspaceId, 'read', async tx => {
+        const { rows } = await tx.client.query(
+          `SELECT EXISTS (
+             SELECT 1 FROM ${table(tx, 'secrets')}
+             WHERE status = 'active' AND expires_at <= clock_timestamp()
+           ) AS due`,
+        );
+        return z.object({ due: z.boolean() }).parse(rows[0]).due;
+      });
+      if (!due) return 0;
       return transaction(workspaceId, 'write', async tx => {
         const rows = z.array(rowSchema).parse(
           (

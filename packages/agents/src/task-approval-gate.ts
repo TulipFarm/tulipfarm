@@ -14,7 +14,8 @@ import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { withTaskMutation } from '@tulipfarm/tables/task-admission';
 import { relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { createAgentTasks } from './tasks.ts';
-import { toolCallSchema, toolResultSchema, type ToolCall } from './contracts.ts';
+import { toolNameSchema, toolResultSchema } from './contracts.ts';
+import type { FrameworkCall } from './tools-catalog.ts';
 import { taskProposalSchema, TaskApprovalError, type taskActionSchema } from './task-approval-contracts.ts';
 import { requireTaskDefinitionSources } from './draft-sources.ts';
 import type { TaskWork } from './task-activity.ts';
@@ -23,6 +24,7 @@ import { requireDraftSources } from './draft-sources.ts';
 import { taskAccessCheck, taskTransition } from './task-telemetry.ts';
 
 export const boundRuntime = (tx: AgentTransaction & { commonVersion: number }, workspaceId: string): AgentStorage => ({
+  transactionBound: true,
   transaction: async (id, range, operation) => {
     if (
       id.toLowerCase() !== workspaceId.toLowerCase() ||
@@ -106,7 +108,7 @@ export async function taskOutputAllowed(
   }
   const githubContext = await githubTaskContext(tx, binding.task_id);
   const rows = z
-    .array(z.object({ call: toolCallSchema, result: toolResultSchema }))
+    .array(z.object({ call: z.object({ tool: toolNameSchema }).catchall(z.unknown()), result: toolResultSchema }))
     .parse(
       (
         await tx.client.query(
@@ -122,7 +124,7 @@ export async function taskOutputAllowed(
     if (row.call.tool === 'github.issue.read' || row.call.tool.startsWith('google.'))
       throw new TaskApprovalError('task-read-unsupported');
     const resources =
-      'tableId' in row.call
+      'tableId' in row.call && typeof row.call.tableId === 'string'
         ? [row.call.tableId]
         : row.call.tool === 'tables.list' && row.result && typeof row.result === 'object' && 'tables' in row.result
           ? row.result.tables.map(item => item.id)
@@ -201,12 +203,22 @@ export async function admitTaskCall(tx: AgentTransaction, taskId: string, callId
   ]);
   return true;
 }
+export async function hasTaskProposalAction(tx: AgentTransaction, runId: string, callId: string) {
+  return Boolean(
+    (
+      await tx.client.query(
+        `SELECT 1 FROM ${relation(tx, 'tf_agent_task_proposals')} p WHERE p.run_id=$1 AND p.actions @> $2::jsonb LIMIT 1`,
+        [runId, JSON.stringify([{ id: callId }])],
+      )
+    ).rowCount,
+  );
+}
 export async function taskActionEligibility(
   tx: AgentTransaction,
   owner: HumanActor,
   runId: string,
   callId: string,
-  call: ToolCall,
+  call: FrameworkCall,
   completed: boolean,
 ) {
   const row = (
@@ -278,7 +290,7 @@ export async function executeTaskCall(
   workspaceId: string,
   runId: string,
   callId: string,
-  call: ToolCall,
+  call: FrameworkCall,
   completed: boolean,
   activity: TaskWork | null = null,
   parallel = false,
@@ -286,12 +298,12 @@ export async function executeTaskCall(
   const binding = await taskRun(tx, runId);
   if (!binding) return false;
   if (!parallel) await lockTask(tx, binding.task_id);
-  if (call.tool === 'github.issue.read' || call.tool.startsWith('google.'))
-    throw new TaskApprovalError('task-read-unsupported');
   const owner = await taskOutputAllowed(tx, workspaceId, runId, !completed);
-  const action = ['rows.create', 'rows.update', 'rows.delete'].includes(call.tool)
-    ? await taskActionEligibility(tx, owner, runId, callId, call, completed)
-    : null;
+  const action =
+    ['rows.create', 'rows.update', 'rows.delete'].includes(call.tool) &&
+    (await hasTaskProposalAction(tx, runId, callId))
+      ? await taskActionEligibility(tx, owner, runId, callId, call, completed)
+      : null;
   if (typeof action === 'string') return action;
   if (!completed && !activity && !(await admitTaskCall(tx, binding.task_id, callId))) return 'waiting';
   if (!action) return true;

@@ -5,10 +5,12 @@ import type { BudState, budCommandSchema } from '@tulipfarm/conversations/bud-co
 export type BudCommand = z.infer<typeof budCommandSchema>;
 export const BudContext = createContext<{
   state: BudState | null;
+  loading: boolean;
   busy: boolean;
   error: string | null;
   command: (command: BudCommand) => Promise<BudState | null>;
-  acceptNudge: () => Promise<void>;
+  openChat: () => Promise<void>;
+  acceptNudge: () => Promise<boolean>;
   refresh: () => void;
   returnFromSetup: () => void;
   mainHost: (element: HTMLDivElement | null) => void;

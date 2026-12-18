@@ -18,12 +18,10 @@ import {
   AddIcon,
   ArrowUpIcon,
   ChevronDownIcon,
-  MapIcon,
   PaperclipIcon,
   SlidersIcon,
   SparkleIcon,
   StopIcon,
-  TerminalIcon,
 } from '@tulipfarm/icons';
 import {
   Command,
@@ -49,6 +47,14 @@ import {
 } from '@tulipfarm/sprout/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@tulipfarm/sprout/popover';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@tulipfarm/sprout/tooltip';
+import {
+  activeChatModeSpec,
+  activeChatModes,
+  chatModeMenuToneClass,
+  chatModeToneClass,
+  isChatMode,
+  type ChatMode,
+} from './chat-modes';
 import { type Model, type Agent, type Mode, type Persona } from './composer-options';
 import type { PlanProvider } from '@/features/models/chatgpt-plan-api';
 import type { PlanAccountChoice } from './plan-account';
@@ -62,7 +68,7 @@ export type ComposerModel = Model & {
   planUsage?: PlanUsage | undefined;
 };
 
-export type ChatMode = 'normal' | 'plan' | 'code';
+export type { ChatMode };
 
 type ComposerProps = {
   compact?: boolean;
@@ -232,7 +238,7 @@ export function Composer({
           )}
           <InputGroup
             variant={questionPending ? 'question-composer' : 'composer'}
-            data-mode={mode?.value === 'plan' ? 'plan' : mode?.value === 'code' ? 'code' : undefined}
+            data-mode={mode && mode.value !== 'normal' ? mode.value : undefined}
           >
             {codeHeader && mode?.value === 'code' && <div className="code-mode-header-slot w-full">{codeHeader}</div>}
             {codeNotice && mode?.value === 'code' && <div className="w-full">{codeNotice}</div>}
@@ -257,11 +263,10 @@ export function Composer({
                   placeholder={
                     questionPending
                       ? 'Send a separate message…'
-                      : mode?.value === 'code'
-                        ? 'Describe what to build, fix, or refactor…'
-                        : persona?.value?.kind === 'agent'
+                      : ((mode ? activeChatModeSpec(mode.value)?.placeholder : undefined) ??
+                        (persona?.value?.kind === 'agent'
                           ? `Ask ${persona.value.agent.label} anything…`
-                          : (placeholder ?? 'Ask anything — / for commands, @ for files, agents, or people')
+                          : (placeholder ?? 'Ask anything — / for commands, @ for files, agents, or people')))
                   }
                   value={editorValue}
                   disabled={disabled || sending}
@@ -512,8 +517,9 @@ function ModeMenu({
   onChange: (mode: ChatMode) => void;
   disabled: boolean;
 }) {
-  const modeLabel = value === 'plan' ? 'Plan' : value === 'code' ? 'Code' : 'Default';
-  const active = value !== 'normal';
+  const activeSpec = activeChatModeSpec(value);
+  const modeLabel = activeSpec ? activeSpec.label : 'Default';
+  const ActiveIcon = activeSpec?.icon;
   return (
     <DropdownMenu>
       <Tooltip>
@@ -522,9 +528,9 @@ function ModeMenu({
             <DropdownMenuTrigger
               render={
                 <InputGroupButton
-                  size={active ? 'md' : 'icon'}
-                  variant={active ? 'secondary' : 'ghost'}
-                  data-mode-chip={active ? '' : undefined}
+                  size={activeSpec ? 'md' : 'icon'}
+                  variant={activeSpec ? 'secondary' : 'ghost'}
+                  data-mode-chip={activeSpec ? '' : undefined}
                   aria-label={`Mode: ${modeLabel}`}
                   disabled={disabled}
                 />
@@ -532,41 +538,24 @@ function ModeMenu({
             />
           }
         >
-          {value === 'plan' ? (
+          {activeSpec && ActiveIcon ? (
             <>
-              <span className="flex text-info">
-                <MapIcon size="md" aria-hidden="true" />
+              <span className={chatModeToneClass[activeSpec.tone]}>
+                <ActiveIcon size="md" aria-hidden="true" />
               </span>
-              <span className="hidden sm:inline">Plan</span>
-              <ChevronDownIcon size="xs" aria-hidden="true" />
-            </>
-          ) : value === 'code' ? (
-            <>
-              <span className="flex">
-                <TerminalIcon size="md" aria-hidden="true" />
-              </span>
-              <span className="hidden sm:inline">Code</span>
+              <span className="hidden sm:inline">{activeSpec.label}</span>
               <ChevronDownIcon size="xs" aria-hidden="true" />
             </>
           ) : (
             <SlidersIcon size="md" aria-hidden="true" />
           )}
         </TooltipTrigger>
-        <TooltipContent>
-          {value === 'plan'
-            ? 'Plan proposes steps before it acts. Select to change mode.'
-            : value === 'code'
-              ? 'Code starts a coding agent session. Select to change mode.'
-              : 'Mode'}
-        </TooltipContent>
+        <TooltipContent>{activeSpec ? activeSpec.tooltip : 'Mode'}</TooltipContent>
       </Tooltip>
       <DropdownMenuContent size="menu" side="top" align="start">
         <DropdownMenuGroup>
           <DropdownMenuLabel>Mode</DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            value={value}
-            onValueChange={next => onChange(next === 'plan' ? 'plan' : next === 'code' ? 'code' : 'normal')}
-          >
+          <DropdownMenuRadioGroup value={value} onValueChange={next => onChange(isChatMode(next) ? next : 'normal')}>
             <DropdownMenuRadioItem value="normal" closeOnClick>
               <span className="flex items-start gap-2 py-0.5">
                 <span className="mt-0.5 flex shrink-0">
@@ -578,28 +567,22 @@ function ModeMenu({
                 </span>
               </span>
             </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="plan" closeOnClick>
-              <span className="flex items-start gap-2 py-0.5">
-                <span className="mt-0.5 flex shrink-0 text-info">
-                  <MapIcon size="md" aria-hidden="true" />
-                </span>
-                <span className="flex min-w-0 flex-col gap-0.5">
-                  <span>Plan</span>
-                  <span className="text-xs text-muted-foreground">Proposes steps before it acts</span>
-                </span>
-              </span>
-            </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="code" closeOnClick>
-              <span className="flex items-start gap-2 py-0.5">
-                <span className="mt-0.5 flex shrink-0 text-primary">
-                  <TerminalIcon size="md" aria-hidden="true" />
-                </span>
-                <span className="flex min-w-0 flex-col gap-0.5">
-                  <span>Code</span>
-                  <span className="text-xs text-muted-foreground">Orchestrates a coding agent end to end</span>
-                </span>
-              </span>
-            </DropdownMenuRadioItem>
+            {activeChatModes.map(spec => {
+              const Icon = spec.icon;
+              return (
+                <DropdownMenuRadioItem key={spec.id} value={spec.id} closeOnClick>
+                  <span className="flex items-start gap-2 py-0.5">
+                    <span className={chatModeMenuToneClass[spec.menuTone]}>
+                      <Icon size="md" aria-hidden="true" />
+                    </span>
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span>{spec.label}</span>
+                      <span className="text-xs text-muted-foreground">{spec.description}</span>
+                    </span>
+                  </span>
+                </DropdownMenuRadioItem>
+              );
+            })}
           </DropdownMenuRadioGroup>
         </DropdownMenuGroup>
       </DropdownMenuContent>

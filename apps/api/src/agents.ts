@@ -1,7 +1,10 @@
 import type { FastifyInstance } from 'fastify';
+import { errorAttributes, log } from '@tulipfarm/observability';
 import { authenticateRoutes } from './authenticated-routes.ts';
 import { routeValidation } from './route-validation.ts';
 import type { AgentWork } from './agent-sweeps.ts';
+import { prepareAgentSaveOptions } from './table-dispatch.ts';
+import type { createTemporalClient } from './temporal.ts';
 import { z } from 'zod';
 import { AccessDenied, SourceAuthorizationUnavailable, uuidSchema } from '@tulipfarm/access';
 import { createAgentAuthoring } from '@tulipfarm/agents/authoring';
@@ -69,6 +72,7 @@ export function registerAgents(
     pool: Pool;
     modelFamilyEligibility?: ModelFamilyEligibility | undefined;
     work: AgentWork;
+    temporal?: ReturnType<typeof createTemporalClient> | undefined;
   },
 ) {
   let storage: ReturnType<typeof soulStorageConfig> | undefined =
@@ -85,6 +89,31 @@ export function registerAgents(
   const compaction = createCompactionPolicyService(dependencies.runtime, dependencies.modelFamilyEligibility);
   const images = createImageSettingsService(dependencies.runtime);
   const { setup, chat } = dependencies.work;
+  async function prepareAgentDefinitionNow(workspaceId: string, commandId: string) {
+    const temporal = dependencies.temporal;
+    if (!temporal) return;
+    try {
+      await temporal.connection.withDeadline(Date.now() + 15_000, () =>
+        temporal.client.workflow.execute('prepareAgentSave', prepareAgentSaveOptions(workspaceId, commandId)),
+      );
+    } catch (error) {
+      log('warn', 'dependency', 'call_failed', {
+        operation: 'agent.prepare-definition-inline',
+        workspaceId,
+        commandId,
+        ...errorAttributes(error),
+      });
+    }
+  }
+  async function advanceSetupCommand(
+    workspaceId: string,
+    actor: Parameters<typeof setup.advance>[1],
+    commandId: string,
+  ) {
+    const definition = await setup.definitionCommand(workspaceId, actor, commandId);
+    if (definition.status === 'preparing') await prepareAgentDefinitionNow(workspaceId, definition.commandId);
+    return setup.advance(workspaceId, actor, commandId);
+  }
   const origin = authConfig().webOrigin;
   const workspace = z.object({ workspaceId: uuidSchema });
   const agent = workspace.extend({ agentId: uuidSchema });
@@ -135,7 +164,7 @@ export function registerAgents(
       { schema: schema('retryAgentSetupCommandV1', setupCommand, agentSetupReceiptSchema) },
       request => {
         const p = setupCommand.parse(request.params);
-        return setup.advance(p.workspaceId, user(request), p.commandId);
+        return advanceSetupCommand(p.workspaceId, user(request), p.commandId);
       },
     );
     routes.get(
@@ -169,7 +198,7 @@ export function registerAgents(
         const p = agent.parse(request.params),
           actor = user(request);
         const command = await setup.publish(p.workspaceId, actor, p.agentId, request.body);
-        return setup.advance(p.workspaceId, actor, command.commandId);
+        return advanceSetupCommand(p.workspaceId, actor, command.commandId);
       },
     );
     routes.get(
@@ -295,15 +324,17 @@ export function registerAgents(
       limit: z.coerce.number().int().min(1).max(100).optional(),
       search: z.string().trim().max(120).optional(),
       archived: z.enum(['true', 'false']).optional(),
+      summaries: z.literal('true').optional(),
     });
     routes.get(
       base,
       { schema: { ...schema('listAgentsV1', workspace, agentListSchema), querystring: json(page) } },
       request => {
-        const { archived, ...query } = page.parse(request.query);
+        const { archived, summaries, ...query } = page.parse(request.query);
         return service.list(workspace.parse(request.params).workspaceId, user(request), {
           ...query,
           archived: archived === 'true',
+          summaries: summaries === 'true',
         });
       },
     );
@@ -333,9 +364,13 @@ export function registerAgents(
     routes.put(
       `${base}/:agentId`,
       { schema: schema('saveAgentV1', agent, agentCommandStatusSchema, saveAgentSchema) },
-      request => {
-        const p = agent.parse(request.params);
-        return commands.save(p.workspaceId, user(request), p.agentId, request.body);
+      async request => {
+        const p = agent.parse(request.params),
+          actor = user(request);
+        const saved = await commands.save(p.workspaceId, actor, p.agentId, request.body);
+        if (saved.status !== 'preparing') return saved;
+        await prepareAgentDefinitionNow(p.workspaceId, saved.commandId);
+        return commands.commandStatus(p.workspaceId, actor, saved.commandId);
       },
     );
     routes.delete(

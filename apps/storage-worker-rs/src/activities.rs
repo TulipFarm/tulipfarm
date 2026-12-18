@@ -121,7 +121,15 @@ impl StorageActivities {
         workspace_id: String,
         proposal_id: String,
     ) -> Result<String, ActivityError> {
+        let started = Instant::now();
         let proposal_uuid = Uuid::parse_str(&proposal_id).map_err(|err| {
+            if let Some(reporter) = &self.telemetry {
+                reporter.record_operation_duration(
+                    "table.proposal.advance",
+                    "error",
+                    started.elapsed().as_secs_f64() * 1000.0,
+                );
+            }
             tracing::error!(
                 operation = "table.proposal.advance",
                 %workspace_id,
@@ -135,6 +143,13 @@ impl StorageActivities {
             resolve_migration_credential(&self.registry, &self.migration_keyring, &workspace_id)
                 .await
                 .map_err(|err| {
+                    if let Some(reporter) = &self.telemetry {
+                        reporter.record_operation_duration(
+                            "table.proposal.advance",
+                            "error",
+                            started.elapsed().as_secs_f64() * 1000.0,
+                        );
+                    }
                     tracing::error!(
                         operation = "table.proposal.advance",
                         %workspace_id,
@@ -157,6 +172,13 @@ impl StorageActivities {
         )
         .await
         .map_err(|err| {
+            if let Some(reporter) = &self.telemetry {
+                reporter.record_operation_duration(
+                    "table.proposal.advance",
+                    "error",
+                    started.elapsed().as_secs_f64() * 1000.0,
+                );
+            }
             tracing::error!(
                 operation = "table.proposal.advance",
                 %workspace_id,
@@ -174,6 +196,13 @@ impl StorageActivities {
             AdvanceOutcome::Blocked => "blocked",
             AdvanceOutcome::Publish => "publish",
         };
+        if let Some(reporter) = &self.telemetry {
+            reporter.record_operation_duration(
+                "table.proposal.advance",
+                status,
+                started.elapsed().as_secs_f64() * 1000.0,
+            );
+        }
         Ok(status.to_owned())
     }
 }

@@ -3,11 +3,8 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import { registerModelCatalog } from '../src/model-catalog.ts';
 import { modelCatalogSchema } from '../../../packages/config/src/model-catalog.ts';
-import {
-  initialModelMapping,
-  legacyModels,
-  resolveModelFamily,
-} from '../../../packages/config/src/model-continuity.ts';
+import { loadModelCatalog } from '../../../packages/config/src/model-catalog-loader.ts';
+import { modelBundleSchema, resolveModelBundle, servedModelBundle } from '../../../packages/config/src/model-bundle.ts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 
 Object.assign(process.env, {
@@ -23,23 +20,26 @@ const workspaceId = '11111111-1111-4111-8111-111111111111';
 const otherWorkspaceId = '22222222-2222-4222-8222-222222222222';
 const membershipId = '33333333-3333-4333-8333-333333333333';
 const userId = 'signed-in-user';
+const defaultServedBundle = servedModelBundle(loadModelCatalog(process.env)).bundle;
 
-function trustedResolution({ modelFamilyId }, modelId, mappingRevision = initialModelMapping.revision) {
-  const family = initialModelMapping.families.find(candidate => candidate.id === modelFamilyId);
-  const model = legacyModels.find(candidate => candidate.id === (modelId ?? family.modelId));
-  return resolveModelFamily({
-    familyId: modelFamilyId,
+function trustedResolution({ modelFamilyId }, modelId, mappingRevision = defaultServedBundle.mapping.revision, rates) {
+  const baseModel = defaultServedBundle.models.find(candidate => candidate.familyId === modelFamilyId);
+  const concreteId = modelId ?? baseModel.id;
+  const model = { ...baseModel, id: concreteId, ...(rates ? { rates } : {}) };
+  const bundle = modelBundleSchema.parse({
+    format: 1,
+    id: `test-${mappingRevision}`,
     mapping: {
-      ...initialModelMapping,
+      format: 1,
       revision: mappingRevision,
-      families: initialModelMapping.families.map(item =>
-        item.id === modelFamilyId ? { ...item, modelId: model.id } : item,
-      ),
+      pricingRevision: defaultServedBundle.mapping.pricingRevision,
+      families: [{ id: modelFamilyId, modelId: concreteId }],
     },
+    models: [model],
     routes: [
       {
         id: 'qualified-test',
-        modelId: model.id,
+        modelId: concreteId,
         provider: model.provider,
         deployment: 'private-deployment',
         location: 'eastus',
@@ -51,6 +51,10 @@ function trustedResolution({ modelFamilyId }, modelId, mappingRevision = initial
         boundedDecision: true,
       },
     ],
+  });
+  return resolveModelBundle({
+    bundle,
+    familyId: modelFamilyId,
     allowedProviders: [model.provider],
     allowedLocations: ['eastus'],
   });
@@ -228,8 +232,8 @@ test('members and admins receive only eligible, directional non-self fallback pa
         quality: 53,
         imageInput: true,
         imageModelId: null,
-        mappingRevision: 'families-2026-10-19.1',
-        pricingRevision: 'prices-2026-10-19.1',
+        mappingRevision: defaultServedBundle.mapping.revision,
+        pricingRevision: defaultServedBundle.mapping.pricingRevision,
         fallbackFor: ['claude-opus'],
       },
     );
@@ -300,10 +304,18 @@ test('permissive pair eligibility cannot include unavailable sources or self fal
 });
 
 test('trusted rollback supplies the displayed version and prices instead of the static family default', async t => {
+  const rollbackRates = [
+    {
+      validFrom: null,
+      validUntilExclusive: null,
+      promptTokensAbove: null,
+      usdPerMillionTokens: { input: 3, output: 15 },
+    },
+  ];
   const { request } = fixture(
     t,
     input => input.modelFamilyId === 'grok',
-    input => trustedResolution(input, 'grok-4', 'rollback-1'),
+    input => trustedResolution(input, 'grok-4', 'rollback-1', rollbackRates),
   );
   const response = await request();
   assert.equal(response.statusCode, 200);
@@ -318,7 +330,7 @@ test('trusted rollback supplies the displayed version and prices instead of the 
       available: true,
       unavailableReason: null,
       mappingRevision: 'rollback-1',
-      pricingRevision: 'prices-2026-10-19.1',
+      pricingRevision: defaultServedBundle.mapping.pricingRevision,
       inputCreditsPerMillionTokens: 300,
       outputCreditsPerMillionTokens: 1500,
       speed: 76.5,
@@ -572,8 +584,9 @@ test('a single provider credential makes exactly that provider’s families avai
       families,
       provider,
     );
+    const { bundle } = servedModelBundle(loadModelCatalog(env));
     for (const family of available) {
-      const model = legacyModels.find(candidate => candidate.id === family.currentVersion);
+      const model = bundle.models.find(candidate => candidate.id === family.currentVersion);
       assert.equal(family.provider, provider, family.id);
       assert.equal(model.provider, provider, family.id);
       const base = model.rates.find(rate => rate.promptTokensAbove === null);

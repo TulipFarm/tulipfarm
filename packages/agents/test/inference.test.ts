@@ -130,6 +130,27 @@ for (const format of formats)
       {
         readWorkspaceInventory: async () => ({
           ...emptyInventory,
+          capabilities: {
+            complete: true,
+            tables:
+              reads === 0
+                ? [
+                    {
+                      id: '22222222-2222-4222-8222-222222222222',
+                      name: 'UNMATCHED_FINANCE',
+                      permissions: ['table.row.read'],
+                      teams: [
+                        {
+                          id: '33333333-3333-4333-8333-333333333333',
+                          name: 'Finance',
+                          permissions: ['table.row.read'],
+                        },
+                      ],
+                    },
+                  ]
+                : [],
+            teams: [],
+          },
           tables:
             reads++ === 0
               ? [
@@ -150,8 +171,10 @@ for (const format of formats)
     const [first, second] = wire.received.map(request => JSON.stringify(request.body));
     const reminder = body => body.slice(body.indexOf('Runtime facts'), body.indexOf('/system-reminder>'));
     assert.match(reminder(first), /"tables\\":1.*matched.*TICKETS_OLD/);
+    assert.match(reminder(first), /UNMATCHED_FINANCE.*table\.row\.read.*Finance/);
     assert.doesNotMatch(first, /<\/system-reminder><system>/);
     assert.doesNotMatch(reminder(second), /TICKETS_OLD/);
+    assert.doesNotMatch(reminder(second), /UNMATCHED_FINANCE|Finance/);
     assert.match(reminder(second), /"tables\\":0/);
     assert.deepEqual(messages, [{ role: 'user', text: 'Read the TICKETS_OLD schema.' }]);
   });
@@ -608,9 +631,9 @@ test('chat runtime reminders omit agent skill selections so an invoked chat skil
       {
         id: 'table-authoring',
         revision: '1',
-        name: 'Propose business records for review',
+        name: 'Create and update business tables',
         description:
-          'Design or update business table schemas and prepare changes for human review. Use it to define a new table, add or change fields, or archive or restore a table. Adding rows, including fake/sample tickets, to an existing table does not need this skill: inspect the fields and use the row tools.',
+          'Design, create, update, archive, or restore business table schemas and imports. Use it to define a new table, add or change fields, or archive or restore a table. Adding rows, including fake/sample tickets, to an existing table does not need this skill: inspect the fields and use the row tools.',
       },
     ],
   );
@@ -2133,9 +2156,9 @@ for (const provider of Object.keys(routes)) {
         {
           id: 'table-authoring',
           revision: '1',
-          name: 'Propose business records for review',
+          name: 'Create and update business tables',
           description:
-            'Design or update business table schemas and prepare changes for human review. Use it to define a new table, add or change fields, or archive or restore a table. Adding rows, including fake/sample tickets, to an existing table does not need this skill: inspect the fields and use the row tools.',
+            'Design, create, update, archive, or restore business table schemas and imports. Use it to define a new table, add or change fields, or archive or restore a table. Adding rows, including fake/sample tickets, to an existing table does not need this skill: inspect the fields and use the row tools.',
         },
       ],
     );
@@ -3211,7 +3234,9 @@ test('each prompt mode composes its own sections from one stable base', () => {
   assert.ok(toolSystemPrompt.includes('If the same write fails twice, stop it.'));
   assert.ok(agentToolSystemPrompt.includes('Follow the voice in the agent instructions.'));
   assert.equal(toolSystemPrompt.includes('select_action'), false);
-  assert.ok(Buffer.byteLength(toolSystemPrompt) < 6200, 'the chat platform prompt stays lean');
+  assert.ok(toolSystemPrompt.includes('plans.create'));
+  assert.equal(agentToolSystemPrompt.includes('plans.create'), false);
+  assert.ok(Buffer.byteLength(toolSystemPrompt) < 6400, 'the chat platform prompt stays lean');
 });
 
 test('a chosen reply style follows the chat prompt as an escaped system block', async t => {

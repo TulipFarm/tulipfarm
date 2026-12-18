@@ -220,7 +220,7 @@ test('agent evals in the real app', { timeout: 240_000 }, async t => {
         await route.fulfill({ status, json });
       });
       await page.goto(`${origin}/acme/agents/${id}/edit?tab=${tab}`);
-      await page.getByRole('tab', { name: 'Instructions', exact: true }).waitFor();
+      await page.getByRole('tab', { name: 'Model & tools', exact: true }).waitFor();
       return { page, errors, state };
     }
 

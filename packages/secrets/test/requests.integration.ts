@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { lockAuthorization } from '@tulipfarm/access';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { createSecretRequests, createSecrets } from '../dist/index.js';
 import { heldSecrets } from '../dist/send.js';
@@ -265,5 +266,29 @@ test('secret requests', async t => {
     );
     assert.deepEqual(held, []);
     assert.ok(references.length);
+  });
+
+  await t.test('idle sweep does not acquire an exclusive write lock', async () => {
+    let locked!: () => void;
+    let release!: () => void;
+    const ready = new Promise<void>(resolve => {
+      locked = resolve;
+    });
+    const done = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const reader = f.runtime.transaction(ws, commonCompatibility, async tx => {
+      await lockAuthorization(tx, 'read');
+      locked();
+      await done;
+    });
+    await ready;
+    try {
+      const swept = await requests.sweep(ws);
+      assert.deepEqual(swept, { expiredRequests: 0, endedChats: 0, endedRuns: 0, deletedSecrets: 0 });
+    } finally {
+      release();
+      await reader;
+    }
   });
 });

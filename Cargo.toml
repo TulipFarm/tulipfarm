@@ -9,8 +9,11 @@ members = [
   "crates/tulipfarm-apps",
   "crates/tulipfarm-workspace-storage",
   "crates/tulipfarm-access",
+  "crates/tulipfarm-error",
   "crates/tulipfarm-tables",
+  "apps/api-rs",
   "apps/gateway-rs",
+  "apps/database-rs",
   "apps/storage-worker-rs",
 ]
 
@@ -32,6 +35,7 @@ unimplemented = "deny"
 [workspace.dependencies]
 aes-gcm = "0.10"
 anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 async-trait = "0.1"
 base64 = "0.22"
 bytes = "1"
@@ -47,10 +51,32 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "ring", "tls12", "native-tokio"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+opentelemetry = "=0.33.1"
+opentelemetry-http = { version = "=0.33.1", default-features = false }
+opentelemetry-appender-tracing = "=0.33.1"
+opentelemetry-otlp = { version = "=0.33.1", default-features = false, features = [
+  "logs",
+  "metrics",
+  "trace",
+  "http-proto",
+  "reqwest-blocking-client",
+] }
+opentelemetry-proto = { version = "=0.33.1", default-features = false, features = [
+  "gen-tonic-messages",
+  "logs",
+  "metrics",
+  "trace",
+] }
+opentelemetry_sdk = "=0.33.1"
+prost = "0.14"
 percent-encoding = "2"
 rand = "0.8"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+reqwest-otlp = { package = "reqwest", version = "0.13", default-features = false, features = [
+  "blocking",
+  "rustls-no-provider",
+] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
 rustls-pki-types = { version = "1", features = ["std"] }
@@ -83,6 +109,7 @@ tulipfarm-object-storage = { path = "crates/tulipfarm-object-storage" }
 tulipfarm-apps = { path = "crates/tulipfarm-apps" }
 tulipfarm-workspace-storage = { path = "crates/tulipfarm-workspace-storage" }
 tulipfarm-access = { path = "crates/tulipfarm-access" }
+tulipfarm-error = { path = "crates/tulipfarm-error" }
 tulipfarm-tables = { path = "crates/tulipfarm-tables" }
 
 [profile.dev]

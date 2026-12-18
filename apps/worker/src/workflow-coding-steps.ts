@@ -6,8 +6,8 @@ import { temporalConnectionOptions } from '@tulipfarm/config/temporal';
 import type { ConversationRuntime } from '@tulipfarm/conversations/runtime';
 import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
 import {
-  codingAgentProviders,
   codingAgents,
+  resolveCodingPlan,
   runCodingJob,
   truncateCodingMessage,
   type CodingJobOutcome,
@@ -18,6 +18,7 @@ import { log } from '@tulipfarm/observability';
 import type { SecretOrigin, Secrets } from '@tulipfarm/secrets';
 import { recordUse, resolveForSend } from '@tulipfarm/secrets/send';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
+import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
 import { createWorkflows, type CodingStepRunner } from '@tulipfarm/workflows';
 import type { CodingStepJob, CodingStepResult } from '@tulipfarm/workflows/contracts';
 import { codingRunServices } from './coding-runs.ts';
@@ -46,7 +47,7 @@ export type PullRequestResult = { ok: true; number: number; url: string } | ({ o
 
 async function readGitHubError(response: Response): Promise<GitHubFailure> {
   const parsed = githubErrorSchema.safeParse(await response.json().catch(() => null));
-  const message = parsed.success ? parsed.data.message.trim().slice(0, 300) : '';
+  const message = parsed.success ? parsed.data.message.trim() : '';
   return { status: response.status, message };
 }
 
@@ -231,6 +232,19 @@ export const firstLine = (text: string) =>
     .join('')
     .trim();
 
+export function codingStepPrompt(job: Pick<CodingStepJob, 'prompt' | 'pullRequest'>): string {
+  if (!job.pullRequest) return job.prompt;
+  return [
+    job.prompt,
+    '',
+    'Pull request handling: edit the files in this checkout and stop. Do not run git push, do not open a pull request yourself, and do not mention push access or missing git/gh tools. After you finish, the host will automatically commit your changes, push them to a branch (using a fork if needed), and open the pull request using your final message as the pull request description. Write your final message strictly as a concise, ready-to-publish pull request description.',
+  ].join('\n');
+}
+
+export function pullRequestBody(message: string): string {
+  return truncateCodingMessage(message, 60000).trim() || 'Automated changes from a coding agent.';
+}
+
 export async function openPullRequestResult(
   token: string,
   job: Pick<CodingStepJob, 'repository' | 'prompt' | 'title'>,
@@ -288,8 +302,8 @@ export function failedCodingStepResult(outcome: CodingJobOutcome): CodingStepRes
   return {
     kind: 'failed',
     error,
-    message: truncateCodingMessage(outcome.message, 4000),
-    ...(outcome.log ? { log: Array.from(outcome.log).slice(-4096).join('') } : {}),
+    message: outcome.message,
+    ...(outcome.log ? { log: outcome.log } : {}),
   };
 }
 
@@ -306,8 +320,8 @@ export function completedCodingStepResult(
       agent: job.agent,
       repository: job.repository,
       base: outcome.base,
-      message: truncateCodingMessage(outcome.message, 4000),
-      files: outcome.files.slice(0, 100),
+      message: outcome.message,
+      files: outcome.files,
       diffTruncated: outcome.diffTruncated,
       branch: outcome.pushed ? branch : null,
       pullRequest,
@@ -339,12 +353,7 @@ export function createWorkflowCodingActivities(
     const { job } = found;
     if (!agents.includes(job.agent))
       return { kind: 'failed', error: 'unavailable', message: '' } satisfies CodingStepResult;
-    const plan = await services.plan(
-      workspaceId,
-      found.membershipId,
-      codingAgentProviders[job.agent],
-      job.planConnectionId,
-    );
+    const plan = await resolveCodingPlan(services, workspaceId, found.membershipId, job.agent, job.planConnectionId);
     if (!plan) return { kind: 'failed', error: 'plan-required', message: '' } satisfies CodingStepResult;
     const account = job.githubSecret
       ? await secretGitHubAccount(
@@ -372,6 +381,7 @@ export function createWorkflowCodingActivities(
         } satisfies CodingStepResult;
       fork = { fullName: forkResult.fullName, owner: forkResult.owner };
     }
+    const machineSizes = await loadWorkspaceMachineSizes(runtime, workspaceId);
     const outcome = await runCodingJob(
       backend,
       configuration,
@@ -379,8 +389,10 @@ export function createWorkflowCodingActivities(
         workspaceId,
         areaId: runId,
         repository: job.repository,
-        task: job.prompt,
+        task: codingStepPrompt(job),
         branch: job.branch,
+        memoryMiB: machineSizes.codingMemoryMiB,
+        cpuMillis: machineSizes.codingCpuMillis,
         agent: job.agent,
         model: job.model,
         planToken: plan.token,
@@ -404,12 +416,7 @@ export function createWorkflowCodingActivities(
     let pullRequest: { number: number; url: string } | null = null;
     if (branch && outcome.pushed && outcome.base) {
       if (!(await workflows.codingJob(workspaceId, runId, stepId, jobId))) return null;
-      const body = [
-        truncateCodingMessage(outcome.message, 60000) || 'A coding agent made these changes.',
-        '',
-        `---`,
-        `Opened by the TulipFarm workflow “${found.workflowName}”.`,
-      ].join('\n');
+      const body = pullRequestBody(outcome.message);
       const pullRequestResult = await openPullRequestResult(
         account.token,
         job,

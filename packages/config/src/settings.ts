@@ -320,6 +320,77 @@ export const settings: readonly Setting[] = [
     description: 'Bundled Temporal history shard count. You cannot change it after first start.',
     selfHost: { section: 'temporal', example: '128', commented: true },
   },
+  {
+    name: 'TULIPFARM_LOCAL_MODE',
+    group: 'Self-hosted stack',
+    services: ['api'],
+    usedBy: 'api',
+    requirement: 'optional',
+    secret: false,
+    default: 'false',
+    description:
+      'Enables single-user local auto-sign-in when set to `true` with loopback `BETTER_AUTH_URL`/`WEB_ORIGIN` and no email transport configured.',
+  },
+  {
+    name: 'TULIPFARM_LOCAL_OWNER_EMAIL',
+    group: 'Self-hosted stack',
+    services: ['api'],
+    usedBy: 'api',
+    requirement: 'optional',
+    secret: false,
+    default: 'owner@localhost.tulipfarm.local',
+    description: 'Email address for the auto-created local owner account when `TULIPFARM_LOCAL_MODE=true`.',
+  },
+  {
+    name: 'TULIPFARM_LOCAL_OWNER_NAME',
+    group: 'Self-hosted stack',
+    services: ['api'],
+    usedBy: 'api',
+    requirement: 'optional',
+    secret: false,
+    default: 'Local Owner',
+    description: 'Display name for the auto-created local owner account when `TULIPFARM_LOCAL_MODE=true`.',
+  },
+  {
+    name: 'TULIPFARM_LOCAL_COPILOT_TOKEN',
+    group: 'Self-hosted stack',
+    services: ['api'],
+    usedBy: 'api',
+    requirement: 'optional',
+    secret: true,
+    description: 'User-approved GitHub Copilot token bridged in local single-user mode.',
+  },
+  {
+    name: 'TULIPFARM_LOCAL_CLAUDE_TOKEN',
+    group: 'Self-hosted stack',
+    services: ['api'],
+    usedBy: 'api',
+    requirement: 'optional',
+    secret: true,
+    description: 'User-approved Claude token bridged in local single-user mode.',
+  },
+  {
+    name: 'TULIPFARM_ALLOW_PLAN_ONLY_MODELS',
+    group: 'Self-hosted stack',
+    services: ['api', 'worker'],
+    usedBy: 'api, worker',
+    requirement: 'optional',
+    secret: false,
+    default: 'false',
+    description:
+      'Allows startup without static provider API keys when users connect subscription plans or BYOK models dynamically.',
+  },
+  {
+    name: 'CHATGPT_OAUTH_CALLBACK_HOST',
+    group: 'Self-hosted stack',
+    services: ['api'],
+    usedBy: 'api',
+    requirement: 'optional',
+    secret: false,
+    default: '127.0.0.1',
+    description:
+      'Bind host for the temporary ChatGPT OAuth loopback callback server (`0.0.0.0` inside Docker when port 1455 is forwarded from host loopback).',
+  },
 
   {
     name: 'NODE_ENV',
@@ -929,6 +1000,24 @@ export const settings: readonly Setting[] = [
       'Parent domain for draft builds, served at <app host key>.<domain> by the gateway. Set it to `TULIPFARM_APP_SITES_DOMAIN` to serve drafts at pv-<app host key>.<domain> instead, so one wildcard record and certificate cover drafts and published apps. Point the wildcard record at the gateway. The gateway requires it, and the API uses it for the links that open draft builds.',
   },
   {
+    name: 'TULIPFARM_PRIVATE_APP_VIEWER_SECRET',
+    group: 'Runtime',
+    services: ['api', 'gateway'],
+    requirement: 'optional',
+    secret: true,
+    description:
+      'Shared HMAC secret used by the gateway to sign short-lived private-app viewer claims when proxying `/_tulipfarm/v1/*` requests to `/v1/private-app-api/*` on the API.',
+  },
+  {
+    name: 'TULIPFARM_INTERNAL_API_ORIGIN',
+    group: 'Runtime',
+    services: ['gateway'],
+    requirement: 'optional',
+    secret: false,
+    description:
+      'Internal API origin (for example `http://api:3001`) used by the gateway to proxy private-app `/_tulipfarm/v1/*` requests.',
+  },
+  {
     name: 'R2_ENDPOINT',
     group: 'Object storage',
     services: apps,
@@ -1021,6 +1110,16 @@ export const settings: readonly Setting[] = [
     description:
       'Temporal frontend address (`host:port`). Self-host defaults to the bundled `temporal:7233`; set it when COMPOSE_PROFILES omits `temporal`.',
     selfHost: { section: 'temporal', example: 'temporal.example.com:7233', commented: true },
+  },
+  {
+    name: 'VALKEY_URL',
+    group: 'Runtime',
+    services: apiWorker,
+    requirement: 'optional',
+    secret: false,
+    default: 'redis://127.0.0.1:6379',
+    description:
+      'Valkey connection URL (`redis://host:port`) used for real-time conversation streaming, pub/sub event fanout, and ephemeral turn buffers.',
   },
   {
     name: 'TEMPORAL_TLS',
@@ -1417,6 +1516,41 @@ export const settings: readonly Setting[] = [
         'Sign-in methods to allow. Unset: email links with email, Google with its keys. Password: see README.md#sign-in-methods.',
     },
   },
+  {
+    name: 'BLOCK_DISPOSABLE_EMAILS',
+    group: 'Sign-in',
+    services: ['api'],
+    requirement: 'optional',
+    secret: false,
+    default: 'true',
+    description: 'Reject new sign-ups from known disposable email domains. Set to `false` or `0` to disable.',
+  },
+  {
+    name: 'DISPOSABLE_EMAIL_DOMAINS',
+    group: 'Sign-in',
+    services: ['api'],
+    requirement: 'optional',
+    secret: false,
+    description:
+      'Comma-separated additional disposable email domains to block on new sign-ups alongside the bundled blocklist.',
+  },
+  {
+    name: 'MAX_WORKSPACES_PER_USER',
+    group: 'Sign-in',
+    services: ['api'],
+    requirement: 'optional',
+    secret: false,
+    default: '3',
+    description: 'Maximum number of workspaces a user can create. Set to `0` for unlimited.',
+  },
+  {
+    name: 'UNLIMITED_WORKSPACE_EMAILS',
+    group: 'Sign-in',
+    services: ['api'],
+    requirement: 'optional',
+    secret: false,
+    description: 'Comma-separated email addresses exempt from `MAX_WORKSPACES_PER_USER`.',
+  },
 
   {
     name: 'ACS_CONNECTION_STRING',
@@ -1685,6 +1819,34 @@ export const settings: readonly Setting[] = [
     secret: false,
     default: 'false',
     description: '`true` enables direct messages. Requires link prompts.',
+  },
+  {
+    name: 'WEB_PUSH_VAPID_PUBLIC_KEY',
+    group: 'Runtime',
+    services: apiWorker,
+    requirement: 'optional',
+    secret: false,
+    description:
+      'Base64url-encoded uncompressed P-256 VAPID public key returned to desktop browsers to subscribe to Inbox Web Push notifications.',
+  },
+  {
+    name: 'WEB_PUSH_VAPID_PRIVATE_KEY',
+    group: 'Runtime',
+    services: ['worker'],
+    requirement: 'optional',
+    secret: true,
+    description:
+      'Base64url-encoded 32-byte P-256 VAPID private key used by the worker to sign RFC 8292 Web Push requests.',
+  },
+  {
+    name: 'WEB_PUSH_VAPID_SUBJECT',
+    group: 'Runtime',
+    services: ['worker'],
+    requirement: 'optional',
+    secret: false,
+    default: 'mailto:notifications@tulipfarm.ai',
+    description:
+      'VAPID `sub` claim (`mailto:` or `https://` URI) identifying the push sender to browser push services.',
   },
 
   {

@@ -278,7 +278,8 @@ export function loadModelCatalog(env: Env = process.env): ServedModelCatalog {
     else if (catalog.missingKeys === 'skip') skipped.push(image.id);
     else throw missing(`imageModels.${index}`, image.id, needed);
   }
-  if (!served.some(model => !isPlanProvider(model.route.type)))
+  const allowPlanOnly = value(env, 'TULIPFARM_ALLOW_PLAN_ONLY_MODELS')?.toLowerCase() === 'true';
+  if (!served.some(model => !isPlanProvider(model.route.type)) && !allowPlanOnly)
     throw fail(
       `no model has a route with its key set; set a provider key such as ${[...new Set(catalog.models.flatMap(model => model.routes.filter(route => !isPlanProvider(route.provider)).map(route => providerOf(catalog, route.provider).apiKeyEnv)))].join(', ')}`,
     );
@@ -286,9 +287,15 @@ export function loadModelCatalog(env: Env = process.env): ServedModelCatalog {
   const declared = catalog.models.find(model => model.default)!;
   let defaultModel = served.find(model => model.id === declared.id);
   if (!defaultModel) {
-    defaultModel = served.find(
-      model => model.selectable && !model.paused && !model.featureFlag && !isPlanProvider(model.route.type),
-    );
+    defaultModel =
+      served.find(
+        model => model.selectable && !model.paused && !model.featureFlag && !isPlanProvider(model.route.type),
+      ) ??
+      (allowPlanOnly
+        ? (served.find(model => model.selectable && !model.paused && !model.featureFlag) ??
+          planModel('copilot-gpt-4--1') ??
+          planModel('chatgpt-gpt-5--4'))
+        : undefined);
     if (!defaultModel) throw fail(`the default model "${declared.id}" is not served and no other model can replace it`);
     warnings.push(`The default model ${declared.id} is not served; ${defaultModel.id} is the default.`);
   }

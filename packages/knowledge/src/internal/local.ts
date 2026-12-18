@@ -601,17 +601,39 @@ export function createLocalKnowledge({ runtime, files, recognition, recognitionA
   }
   async function due(workspaceId: string): Promise<KnowledgeWork[]> {
     const available = recognitionAvailable ? await recognitionAvailable(workspaceId) : false;
-    return jobTransaction(workspaceId, 'write', async tx => {
-      if (available) await requeueLocalRecognition(tx, mediaLimitsForStorage.sweepBatch);
-      await tx.client
-        .query(`UPDATE ${table(tx, 'work')} w SET parsing=CASE WHEN w.attempts>=8 THEN 'failed' ELSE 'queued' END,failure=CASE WHEN w.attempts>=8 THEN 'provider' ELSE NULL END
-        FROM ${table(tx, 'jobs')} j WHERE w.revision_id=j.revision_id AND w.parsing='parsing' AND j.lease_until<=clock_timestamp()`);
-      await tx.client.query(
-        `UPDATE ${table(tx, 'jobs')} SET generation=generation+1,lease_token=NULL,lease_until=NULL,dispatched_at=NULL,dispatch_after=clock_timestamp() WHERE lease_until<=clock_timestamp()`,
+    return runtime.transaction(uuidSchema.parse(workspaceId), commonCompatibility, async raw => {
+      const tx = store.bind(raw);
+      const check = z.object({ expired: z.boolean(), redispatch: z.boolean(), ready: z.boolean() }).parse(
+        (
+          await tx.client.query(
+            `SELECT
+                EXISTS (SELECT 1 FROM ${table(tx, 'jobs')} WHERE lease_until<=clock_timestamp()) AS expired,
+                EXISTS (SELECT 1 FROM ${table(tx, 'jobs')} j JOIN ${table(tx, 'work')} w ON w.revision_id=j.revision_id WHERE w.parsing='queued' AND j.lease_token IS NULL AND j.dispatched_at IS NOT NULL AND j.dispatch_after<=clock_timestamp()) AS redispatch,
+                EXISTS (SELECT 1 FROM ${table(tx, 'jobs')} j JOIN ${table(tx, 'work')} w ON w.revision_id=j.revision_id WHERE w.parsing='queued' AND w.attempts<8 AND j.dispatch_after<=clock_timestamp() AND j.lease_token IS NULL) AS ready`,
+          )
+        ).rows[0],
       );
-      await tx.client
-        .query(`UPDATE ${table(tx, 'jobs')} j SET generation=generation+1,dispatched_at=NULL FROM ${table(tx, 'work')} w
-        WHERE w.revision_id=j.revision_id AND w.parsing='queued' AND j.lease_token IS NULL AND j.dispatched_at IS NOT NULL AND j.dispatch_after<=clock_timestamp()`);
+      if (!available && !check.expired && !check.redispatch && !check.ready) return [];
+      await lockAuthorization(tx, 'read');
+      if (available) await requeueLocalRecognition(tx, mediaLimitsForStorage.sweepBatch);
+      if (check.expired)
+        await tx.client.query(
+          `WITH expired AS (
+            UPDATE ${table(tx, 'jobs')}
+            SET generation=generation+1,lease_token=NULL,lease_until=NULL,dispatched_at=NULL,dispatch_after=clock_timestamp()
+            WHERE lease_until<=clock_timestamp()
+            RETURNING revision_id
+          )
+          UPDATE ${table(tx, 'work')} w
+          SET parsing=CASE WHEN w.attempts>=8 THEN 'failed' ELSE 'queued' END,
+              failure=CASE WHEN w.attempts>=8 THEN 'provider' ELSE NULL END
+          FROM expired e
+          WHERE w.revision_id=e.revision_id AND w.parsing='parsing'`,
+        );
+      if (check.redispatch)
+        await tx.client
+          .query(`UPDATE ${table(tx, 'jobs')} j SET generation=generation+1,dispatched_at=NULL FROM ${table(tx, 'work')} w
+          WHERE w.revision_id=j.revision_id AND w.parsing='queued' AND j.lease_token IS NULL AND j.dispatched_at IS NOT NULL AND j.dispatch_after<=clock_timestamp()`);
       const rows = z.array(z.object({ revision_id: uuidSchema, generation: z.number().int() })).parse(
         (
           await tx.client.query(`SELECT j.revision_id,j.generation FROM ${table(tx, 'jobs')} j
@@ -628,7 +650,7 @@ export function createLocalKnowledge({ runtime, files, recognition, recognitionA
   }
   async function acknowledge(value: KnowledgeWork) {
     const work = knowledgeWorkSchema.parse(value);
-    return jobTransaction(work.workspaceId, 'write', async tx => {
+    return jobTransaction(work.workspaceId, 'read', async tx => {
       const result = await tx.client.query(
         `UPDATE ${table(tx, 'jobs')} SET dispatched_at=COALESCE(dispatched_at,clock_timestamp()),dispatch_after=CASE WHEN dispatched_at IS NULL THEN clock_timestamp()+interval '1 minute' ELSE dispatch_after END WHERE revision_id=$1 AND generation=$2 AND lease_token IS NULL`,
         [work.revisionId, work.generation],
@@ -642,7 +664,7 @@ export function createLocalKnowledge({ runtime, files, recognition, recognitionA
     denyMcpEgress();
     const work = knowledgeWorkSchema.parse(value);
     const token = randomUUID();
-    const claim = await jobTransaction(work.workspaceId, 'write', async tx => {
+    const claim = await jobTransaction(work.workspaceId, 'read', async tx => {
       const job = jobRow
         .optional()
         .parse(
@@ -686,10 +708,11 @@ export function createLocalKnowledge({ runtime, files, recognition, recognitionA
         );
         return 'stale';
       }
-      await tx.client.query(
-        `UPDATE ${table(tx, 'jobs')} SET lease_token=$2,lease_until=clock_timestamp()+interval '5 minutes' WHERE revision_id=$1`,
-        [work.revisionId, token],
+      const claimed = await tx.client.query(
+        `UPDATE ${table(tx, 'jobs')} SET lease_token=$2,lease_until=clock_timestamp()+interval '5 minutes' WHERE revision_id=$1 AND generation=$3 AND lease_token IS NULL`,
+        [work.revisionId, token, work.generation],
       );
+      if (!claimed.rowCount) return 'busy';
       await tx.client.query(
         `UPDATE ${table(tx, 'work')} SET parsing='parsing',attempts=attempts+1,failure=NULL WHERE revision_id=$1`,
         [work.revisionId],
@@ -714,9 +737,9 @@ export function createLocalKnowledge({ runtime, files, recognition, recognitionA
           membershipId: claim.actor.membershipId,
         }),
       );
-      return await transaction(work.workspaceId, claim.actor, true, async (tx, actor) => {
+      return await transaction(work.workspaceId, claim.actor, false, async (tx, actor) => {
         const owned = await tx.client.query(
-          `SELECT 1 FROM ${table(tx, 'jobs')} WHERE revision_id=$1 AND generation=$2 AND lease_token=$3 AND lease_until>clock_timestamp()`,
+          `SELECT 1 FROM ${table(tx, 'jobs')} WHERE revision_id=$1 AND generation=$2 AND lease_token=$3 AND lease_until>clock_timestamp() FOR NO KEY UPDATE`,
           [work.revisionId, work.generation, token],
         );
         if (!owned.rowCount) return { disposition: 'stale' };
@@ -752,9 +775,9 @@ export function createLocalKnowledge({ runtime, files, recognition, recognitionA
                   (error instanceof FileError && error.code === 'integrity')
                 ? 'malformed'
                 : 'provider';
-      return jobTransaction(work.workspaceId, 'write', async tx => {
+      return jobTransaction(work.workspaceId, 'read', async tx => {
         const job = await tx.client.query(
-          `SELECT 1 FROM ${table(tx, 'jobs')} WHERE revision_id=$1 AND generation=$2 AND lease_token=$3 AND lease_until>clock_timestamp()`,
+          `SELECT 1 FROM ${table(tx, 'jobs')} WHERE revision_id=$1 AND generation=$2 AND lease_token=$3 AND lease_until>clock_timestamp() FOR NO KEY UPDATE`,
           [work.revisionId, work.generation, token],
         );
         if (!job.rowCount) return { disposition: 'stale' };

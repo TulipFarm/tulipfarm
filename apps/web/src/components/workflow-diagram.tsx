@@ -31,7 +31,7 @@ import {
 } from '@tulipfarm/icons';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { BrandIcon, type Brand } from '@tulipfarm/sprout/brand-icon';
-import { AgentMark } from '@/components/agent-mark';
+import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { layoutColumnSpacing, layoutRowSpacing } from '@/features/workflows/diagram-layout';
 import { LanguageLogo, type LogoLanguage } from './language-logo';
 
@@ -163,7 +163,7 @@ export function WorkflowStepIcon({
   if (identity?.kind === 'agent')
     return (
       <span className="workflow-step-identity" aria-hidden="true">
-        <AgentMark agentId={identity.agentId} size={32} />
+        <MonsterAvatar agentId={identity.agentId} size={32} />
       </span>
     );
   if (identity?.kind === 'app')

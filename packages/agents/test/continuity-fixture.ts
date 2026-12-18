@@ -1,14 +1,43 @@
-import { initialBundleModels, initialModelMapping, modelBundleSchema } from '@tulipfarm/config';
+import { loadModelCatalog, modelBundleSchema, servedModelBundle } from '@tulipfarm/config';
+
+const baseBundle = servedModelBundle(
+  loadModelCatalog({
+    ANTHROPIC_API_KEY: 'test',
+    AZURE_FOUNDRY_API_KEY: 'test',
+    AZURE_FOUNDRY_ENDPOINT: 'https://example.services.ai.azure.com',
+  }),
+).bundle;
+const opusModel = { ...baseBundle.models.find(model => model.familyId === 'claude-opus')!, id: 'claude-opus-5-5' };
+const astraModel = { ...baseBundle.models.find(model => model.familyId === 'gpt-astra')!, id: 'gpt-6-astra' };
+
+export function syntheticOpusBundle(id: string, route: Record<string, unknown>) {
+  return modelBundleSchema.parse({
+    format: 1,
+    id,
+    mapping: {
+      format: 1,
+      revision: id,
+      pricingRevision: baseBundle.mapping.pricingRevision,
+      families: [{ id: 'claude-opus', modelId: opusModel.id }],
+    },
+    models: [opusModel],
+    routes: [route],
+  });
+}
 
 export const syntheticModelBundle = modelBundleSchema.parse({
   format: 1,
   id: 'synthetic-bundle',
   mapping: {
-    ...initialModelMapping,
+    format: 1,
     revision: 'synthetic-mapping',
-    families: initialModelMapping.families.filter(family => ['claude-opus', 'gpt-astra'].includes(family.id)),
+    pricingRevision: baseBundle.mapping.pricingRevision,
+    families: [
+      { id: 'claude-opus', modelId: opusModel.id },
+      { id: 'gpt-astra', modelId: astraModel.id },
+    ],
   },
-  models: initialBundleModels,
+  models: [opusModel, astraModel],
   routes: [
     { id: 'primary', modelId: 'claude-opus-5-5', provider: 'anthropic', deployment: 'claude-opus-5-5' },
     { id: 'fallback', modelId: 'gpt-6-astra', provider: 'azure', deployment: 'synthetic-astra' },

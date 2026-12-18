@@ -5,11 +5,12 @@ import { AccessDenied, currentMember, lockAuthorization, uuidSchema, type HumanA
 import { commonCompatibility, qualified, type SqlClient } from '@tulipfarm/workspace-storage/runtime';
 
 export const codeSessionCompatibility = {
-  minimum: 114,
+  minimum: 144,
   maximum: commonCompatibility.maximum,
 } as const;
 import { codingAgents, type CodingAgent } from './coding-run-contracts.ts';
 import {
+  agentModelsSchema,
   buildSessionBranchName,
   canTransitionCodeSessionStage,
   codeSessionCheckSchema,
@@ -26,6 +27,7 @@ import {
   memberCodeSettingsSchema,
   sessionReviewerSchema,
   turnModeSchema,
+  type AgentModels,
   type CodeSessionCheck,
   type CodeSessionRequestAnswer,
   type CodeSessionRequestPayload,
@@ -133,6 +135,11 @@ const settingsRowSchema = z.object({
   open_pull_requests: z.boolean(),
   open_as_draft: z.boolean(),
   reviewers: z.unknown(),
+  default_agent: z.enum(codingAgents).nullable().optional(),
+  default_budget_minutes: z.coerce.number().int().min(15).max(1440).optional(),
+  default_github_account: z.string().nullable().optional(),
+  default_base_branch: z.string().nullable().optional(),
+  agent_models: z.unknown().optional(),
 });
 
 function hashDigest(value: unknown): string {
@@ -142,6 +149,11 @@ function hashDigest(value: unknown): string {
 function parseReviewers(raw: unknown): SessionReviewer[] {
   const parsed = z.array(sessionReviewerSchema).safeParse(raw);
   return parsed.success ? parsed.data : [];
+}
+
+function parseAgentModels(raw: unknown): AgentModels {
+  const parsed = agentModelsSchema.safeParse(raw);
+  return parsed.success ? parsed.data : {};
 }
 
 function toRequestView(row: z.infer<typeof requestRowSchema>): CodeSessionRequestView {
@@ -238,7 +250,9 @@ export async function getMemberCodeSettingsInTx(
 ): Promise<MemberCodeSettings> {
   const table = qualified(tx.schema, 'tf_member_code_settings');
   const result = await tx.client.query(
-    `SELECT branch_prefix, open_pull_requests, open_as_draft, reviewers FROM ${table} WHERE membership_id = $1`,
+    `SELECT branch_prefix, open_pull_requests, open_as_draft, reviewers,
+            default_agent, default_budget_minutes, default_github_account, default_base_branch, agent_models
+     FROM ${table} WHERE membership_id = $1`,
     [membershipId],
   );
   const row = settingsRowSchema.optional().parse(result.rows[0]);
@@ -248,6 +262,11 @@ export async function getMemberCodeSettingsInTx(
     openPullRequests: row.open_pull_requests,
     openAsDraft: row.open_as_draft,
     reviewers: parseReviewers(row.reviewers),
+    defaultAgent: row.default_agent ?? null,
+    defaultBudgetMinutes: row.default_budget_minutes ?? DEFAULT_CODE_SESSION_BUDGET_MINUTES,
+    defaultGithubAccount: row.default_github_account ?? null,
+    defaultBaseBranch: row.default_base_branch ?? null,
+    agentModels: parseAgentModels(row.agent_models),
   };
 }
 
@@ -273,13 +292,22 @@ export async function updateMemberCodeSettings(
     const member = await resolveMember(tx, actor);
     const table = qualified(tx.schema, 'tf_member_code_settings');
     await tx.client.query(
-      `INSERT INTO ${table} (membership_id, branch_prefix, open_pull_requests, open_as_draft, reviewers, updated_at)
-       VALUES ($1, $2, $3, $4, $5::jsonb, clock_timestamp())
+      `INSERT INTO ${table} (
+         membership_id, branch_prefix, open_pull_requests, open_as_draft, reviewers,
+         default_agent, default_budget_minutes, default_github_account, default_base_branch, agent_models,
+         updated_at
+       )
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10::jsonb, clock_timestamp())
        ON CONFLICT (membership_id) DO UPDATE
        SET branch_prefix = EXCLUDED.branch_prefix,
            open_pull_requests = EXCLUDED.open_pull_requests,
            open_as_draft = EXCLUDED.open_as_draft,
            reviewers = EXCLUDED.reviewers,
+           default_agent = EXCLUDED.default_agent,
+           default_budget_minutes = EXCLUDED.default_budget_minutes,
+           default_github_account = EXCLUDED.default_github_account,
+           default_base_branch = EXCLUDED.default_base_branch,
+           agent_models = EXCLUDED.agent_models,
            updated_at = clock_timestamp()`,
       [
         member.id,
@@ -287,6 +315,11 @@ export async function updateMemberCodeSettings(
         settings.openPullRequests,
         settings.openAsDraft,
         JSON.stringify(settings.reviewers),
+        settings.defaultAgent,
+        settings.defaultBudgetMinutes,
+        settings.defaultGithubAccount,
+        settings.defaultBaseBranch,
+        JSON.stringify(settings.agentModels),
       ],
     );
     return settings;
@@ -379,8 +412,9 @@ export async function createCodeSessionInTx(
   const id = input.id ?? randomUUID();
   const title = input.title?.trim() || deriveSessionTitle(input.request);
   const sessionBranch = buildSessionBranchName(settings.branchPrefix, title, id);
-  const reviewers = validStart.reviewers ?? settings.reviewers;
-  const budgetMs = (validStart.budgetMinutes ?? DEFAULT_CODE_SESSION_BUDGET_MINUTES) * 60 * 1000;
+  const baseBranch = validStart.baseBranch ?? settings.defaultBaseBranch ?? 'HEAD';
+  const githubAccount = validStart.githubAccount ?? settings.defaultGithubAccount ?? null;
+  const budgetMs = (validStart.budgetMinutes ?? settings.defaultBudgetMinutes) * 60 * 1000;
   const workflowId = `code-session-${id}`;
   const table = qualified(tx.schema, 'tf_code_sessions');
 
@@ -403,10 +437,10 @@ export async function createCodeSessionInTx(
       input.request,
       validStart.agent,
       validStart.repository,
-      validStart.baseBranch,
+      baseBranch,
       sessionBranch,
-      validStart.githubAccount ?? null,
-      JSON.stringify(reviewers),
+      githubAccount,
+      '[]',
       settings.openPullRequests,
       settings.openAsDraft,
       budgetMs,
@@ -419,7 +453,7 @@ export async function createCodeSessionInTx(
     sessionId: row.id,
     stage: 'brainstorm',
     stream: 'system',
-    chunk: `$ ${agentCli} --repo ${validStart.repository} --base ${validStart.baseBranch} --branch ${sessionBranch}\n❯ ${input.request}`,
+    chunk: `$ ${agentCli} --repo ${validStart.repository} --base ${baseBranch} --branch ${sessionBranch}\n❯ ${input.request}`,
   });
   return toSessionView(row, input.ownerMembershipId, true, null, []);
 }

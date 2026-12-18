@@ -3,14 +3,15 @@ import { keepConfiguration } from '@tulipfarm/config/keep';
 import { KnowledgeSearchUnavailable } from '@tulipfarm/memory-core/documents/contracts';
 import type { KnowledgeIndexHit, KnowledgeIndexSearch } from '@tulipfarm/memory-core/search';
 import {
-  createKeepClient,
+  createLazyKeepClient,
+  keepFailureLabel as failure,
   keepForgetSourcesLimit,
   keepKnowledgeAllowlistLimit,
   keepWorkspaceKnowledgeScope,
   type KeepClient,
   type KeepKnowledgeEpisode,
-  type KeepMemoryResult,
 } from '@tulipfarm/memory-keep';
+import { log } from '@tulipfarm/observability';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { z } from 'zod';
 import { knowledgeTenantRuntime, type KnowledgeRuntime, type KnowledgeTransaction } from '../storage-ports.ts';
@@ -18,7 +19,7 @@ import { knowledgeTenantRuntime, type KnowledgeRuntime, type KnowledgeTransactio
 export const keepKnowledgeVersion = 93;
 export const keepKnowledgeResumeVersion = 116;
 const deliveryTimeoutMs = 30000;
-const searchTimeoutMs = 5000;
+const searchTimeoutMs = 15000;
 const searchLimit = 30;
 const searchBudgetTokens = 8000;
 const batchBytes = 128 * 1024;
@@ -29,26 +30,7 @@ export type KnowledgeKeepDependencies = {
   readonly client?: () => KeepClient | undefined;
 };
 
-function defaultClient(timeoutMs: number) {
-  let client: KeepClient | undefined | null = null;
-  return () => {
-    if (client !== null) return client;
-    const configuration = keepConfiguration();
-    client =
-      configuration.status === 'configured'
-        ? createKeepClient({ endpoint: configuration.endpoint, token: configuration.token, timeoutMs })
-        : undefined;
-    return client;
-  };
-}
-
-function failure(result: Exclude<KeepMemoryResult<unknown>, { status: 'ok' }>) {
-  return result.status === 'unavailable'
-    ? `${result.reason}${result.code ? `:${result.code}` : ''}`
-    : result.status === 'rejected'
-      ? `rejected:${result.code}`
-      : result.status;
-}
+const defaultClient = (timeoutMs: number) => createLazyKeepClient(keepConfiguration, timeoutMs);
 
 export function createKnowledgeKeepIndex({
   client = defaultClient(searchTimeoutMs),
@@ -91,7 +73,14 @@ export function createKnowledgeKeepIndex({
       );
       const hits: KnowledgeIndexHit[] = [];
       for (const result of results) {
-        if (result.status !== 'ok') throw new KnowledgeSearchUnavailable(failure(result));
+        if (result.status !== 'ok') {
+          const reason = failure(result);
+          log('warn', 'dependency', 'call_failed', {
+            operation: 'keep.knowledge.search',
+            reason,
+          });
+          throw new KnowledgeSearchUnavailable(reason);
+        }
         for (const hit of result.value.hits) {
           const metadata = hit.citation?.sourceMetadata ?? {};
           const documentId = hit.sourceId ?? hit.citation?.sourceId;

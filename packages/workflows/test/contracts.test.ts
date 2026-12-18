@@ -325,7 +325,7 @@ test('agent steps use a prior value as a bounded task prompt', () => {
         kind: 'agent',
         agentId,
         prompt: { kind: 'literal', value: 'Reply' },
-        limits: { toolCalls: 1001, activeMilliseconds: 6000, credits: 4 },
+        limits: { toolCalls: 20001, activeMilliseconds: 6000, credits: 4 },
       },
     ]),
     false,

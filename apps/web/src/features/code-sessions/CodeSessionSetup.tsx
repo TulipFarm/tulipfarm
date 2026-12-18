@@ -1,14 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import {
-  CheckIcon,
-  ChevronDownIcon,
-  ClockIcon,
-  FolderIcon,
-  GitBranchIcon,
-  LockIcon,
-  SettingsIcon,
-} from '@tulipfarm/icons';
+import { CheckIcon, ChevronDownIcon, FolderIcon, GitBranchIcon, LockIcon, SettingsIcon } from '@tulipfarm/icons';
 import { BrandIcon, type Brand } from '@tulipfarm/sprout/brand-icon';
 import { Button } from '@tulipfarm/sprout/button';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@tulipfarm/sprout/command';
@@ -32,50 +24,59 @@ import { githubKnowledgeApi } from '@/features/integrations/github-knowledge-api
 import { discoverGitHubRepositories } from '@/features/integrations/github-repositories';
 import { codeSessionApi, type CodeRepositoryChoice } from './api';
 
+export function PiGlyph({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className={className ?? 'size-3.5'}>
+      <path d="M0 0h12v4H4v4h4v4H4v4H0V0Zm8 4h4v4H8V4Zm4 4h4v8h-4V8Z" />
+    </svg>
+  );
+}
+
 export type CodeSessionDraftConfig = {
   codingAgent: CodingAgent;
   repository: string;
   baseBranch: string;
-  budgetSeconds: number;
 };
 
 type CodingAgentMeta = {
   id: CodingAgent;
   label: string;
   subtitle: string;
-  brand: Brand;
+  brand: Brand | null;
 };
 
 const CODING_AGENTS: readonly CodingAgentMeta[] = [
   { id: 'claude-code', label: 'Claude Code', subtitle: 'Anthropic CLI', brand: 'claude' },
   { id: 'codex', label: 'Codex', subtitle: 'OpenAI CLI', brand: 'openai' },
   { id: 'copilot', label: 'Copilot CLI', subtitle: 'GitHub CLI', brand: 'github' },
+  { id: 'pi', label: 'Pi', subtitle: 'Built-in (workspace credits)', brand: null },
 ];
 
-const BUDGET_PRESETS = [1, 2, 4, 8] as const;
 const BRANCH_PRESETS = ['main', 'master', 'develop'] as const;
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 export function defaultCodeSessionDraft(availability: CodeModeAvailability | null): CodeSessionDraftConfig {
-  const firstAvailable = availability?.agents.find(a => a.available)?.agent ?? 'claude-code';
+  const configuredDefault = availability?.settings.defaultAgent ?? null;
+  const preferredAvailable = configuredDefault
+    ? availability?.agents.find(a => a.agent === configuredDefault && a.available)?.agent
+    : undefined;
+  const firstAvailable = preferredAvailable ?? availability?.agents.find(a => a.available)?.agent ?? 'claude-code';
   return {
     codingAgent: firstAvailable,
     repository: '',
-    baseBranch: 'main',
-    budgetSeconds: 4 * 3600,
+    baseBranch: availability?.settings.defaultBaseBranch ?? '',
   };
 }
 
 export function buildCodeSessionStartInput(draft: CodeSessionDraftConfig): CodeSessionStartInput | null {
   const repository = draft.repository.trim();
-  const baseBranch = draft.baseBranch.trim() || 'main';
+  const baseBranch = draft.baseBranch.trim();
   if (!REPO_PATTERN.test(repository)) return null;
-  if (/\s|\.\./.test(baseBranch)) return null;
+  if (baseBranch && /\s|\.\./.test(baseBranch)) return null;
   return {
     agent: draft.codingAgent,
     repository,
-    baseBranch,
-    budgetMinutes: Math.max(15, Math.min(1440, Math.round(draft.budgetSeconds / 60))),
+    baseBranch: baseBranch || 'HEAD',
   };
 }
 
@@ -155,11 +156,11 @@ export function CodeSessionBar({
   const [branchOpen, setBranchOpen] = useState(false);
   const { repositories, loading: reposLoading } = useCodeRepositories(workspaceId, availability);
 
-  const budgetHours = Math.max(1, Math.min(24, Math.round(draft.budgetSeconds / 3600)));
   const trimmedQuery = repoQuery.trim();
   const queryIsValidRepo = REPO_PATTERN.test(trimmedQuery);
   const queryAlreadyListed = repositories.some(repo => repo.fullName.toLowerCase() === trimmedQuery.toLowerCase());
-  const currentBranch = draft.baseBranch.trim() || 'main';
+  const currentBranch = draft.baseBranch.trim();
+  const branchLabel = currentBranch || 'Repo default';
 
   const selectRepository = (fullName: string) => {
     onChange({ ...draft, repository: fullName });
@@ -268,7 +269,7 @@ export function CodeSessionBar({
                 type="button"
                 size="sm"
                 variant="ghost"
-                aria-label={`Base branch: ${currentBranch}`}
+                aria-label={`Base branch: ${branchLabel}`}
                 disabled={disabled}
               />
             }
@@ -276,7 +277,7 @@ export function CodeSessionBar({
             <span className="code-mode-branch-icon flex shrink-0" aria-hidden="true">
               <GitBranchIcon size="sm" />
             </span>
-            <span className="max-w-28 truncate">{currentBranch}</span>
+            <span className="max-w-28 truncate">{branchLabel}</span>
             <ChevronDownIcon size="sm" aria-hidden="true" />
           </PopoverTrigger>
           <PopoverContent align="start" side="top" sideOffset={8}>
@@ -286,6 +287,18 @@ export function CodeSessionBar({
                 <PopoverDescription>Branch the session starts from and targets in its PR.</PopoverDescription>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={!currentBranch ? 'default' : 'outline'}
+                  disabled={disabled}
+                  onClick={() => {
+                    onChange({ ...draft, baseBranch: '' });
+                    setBranchOpen(false);
+                  }}
+                >
+                  Repo default
+                </Button>
                 {BRANCH_PRESETS.map(branch => (
                   <Button
                     key={branch}
@@ -306,7 +319,7 @@ export function CodeSessionBar({
                 <Label htmlFor="code-session-base-branch">Custom branch</Label>
                 <Input
                   id="code-session-base-branch"
-                  placeholder="main"
+                  placeholder="Repo default"
                   value={draft.baseBranch}
                   disabled={disabled}
                   onChange={event => onChange({ ...draft, baseBranch: event.target.value })}
@@ -324,63 +337,6 @@ export function CodeSessionBar({
       </div>
 
       <div className="flex shrink-0 items-center gap-0.5">
-        <Popover>
-          <PopoverTrigger
-            render={
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                aria-label={`Active budget: ${budgetHours} hours`}
-                disabled={disabled}
-              />
-            }
-          >
-            <ClockIcon size="sm" aria-hidden="true" />
-            <span>{budgetHours}h</span>
-          </PopoverTrigger>
-          <PopoverContent align="end" side="top" sideOffset={8}>
-            <div className="flex flex-col gap-3">
-              <div className="space-y-1">
-                <PopoverTitle>Session budget</PopoverTitle>
-                <PopoverDescription>Active sandbox time before pausing to ask.</PopoverDescription>
-              </div>
-              <div className="flex items-center gap-1.5">
-                {BUDGET_PRESETS.map(preset => (
-                  <Button
-                    key={preset}
-                    type="button"
-                    size="sm"
-                    variant={budgetHours === preset ? 'default' : 'outline'}
-                    disabled={disabled}
-                    onClick={() => onChange({ ...draft, budgetSeconds: preset * 3600 })}
-                  >
-                    {preset}h
-                  </Button>
-                ))}
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <Label htmlFor="code-session-budget-hours">Custom (hours)</Label>
-                <div className="w-20">
-                  <Input
-                    id="code-session-budget-hours"
-                    type="number"
-                    min={1}
-                    max={24}
-                    value={String(budgetHours)}
-                    disabled={disabled}
-                    onChange={event => {
-                      const hours = Math.max(1, Math.min(24, Number(event.target.value) || 4));
-                      onChange({ ...draft, budgetSeconds: hours * 3600 });
-                    }}
-                  />
-                </div>
-              </div>
-              <p className="text-xs text-muted-foreground">Commits include Co-Authored-By: TulipFarm automatically.</p>
-            </div>
-          </PopoverContent>
-        </Popover>
-
         <Tooltip>
           <TooltipTrigger
             render={
@@ -495,7 +451,7 @@ export function CodeAgentPicker({
           }
         >
           <span className="relative inline-flex items-center">
-            <BrandIcon brand={active.brand} size="inline" />
+            {active.brand ? <BrandIcon brand={active.brand} size="inline" /> : <PiGlyph />}
             {needsSetup && <span aria-hidden="true" className="code-mode-agent-warn" />}
           </span>
           <span className="truncate">{active.label}</span>
@@ -509,7 +465,7 @@ export function CodeAgentPicker({
           <DropdownMenuRadioGroup
             value={value}
             onValueChange={next => {
-              if (next === 'claude-code' || next === 'codex' || next === 'copilot') {
+              if (next === 'claude-code' || next === 'codex' || next === 'copilot' || next === 'pi') {
                 onChange(next);
               }
             }}
@@ -521,7 +477,7 @@ export function CodeAgentPicker({
                 <DropdownMenuRadioItem key={agent.id} value={agent.id} closeOnClick>
                   <span className="flex w-full items-start gap-2.5 py-0.5">
                     <span className="mt-0.5 flex shrink-0">
-                      <BrandIcon brand={agent.brand} size="inline" />
+                      {agent.brand ? <BrandIcon brand={agent.brand} size="inline" /> : <PiGlyph />}
                     </span>
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span>{agent.label}</span>

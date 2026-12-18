@@ -77,11 +77,7 @@ async function accessible(page, { shellOnly = false } = {}) {
                   id: item.id,
                   nodes: item.nodes
                     .filter(
-                      node =>
-                        !shellOnly ||
-                        document
-                          .querySelector(node.target[0])
-                          ?.closest('[data-sprout-sidebar], aside[aria-label="Bud assistant"]'),
+                      node => !shellOnly || document.querySelector(node.target[0])?.closest('[data-sprout-sidebar]'),
                     )
                     .map(node => ({ target: node.target, summary: node.failureSummary })),
                 }))
@@ -103,7 +99,7 @@ async function accessible(page, { shellOnly = false } = {}) {
     }
     assert.equal(attempt, 0, 'axe is unavailable after one re-injection');
     await page.waitForLoadState('load');
-    await page.locator('aside[aria-label="Bud assistant"]').waitFor();
+    await page.locator('[data-sprout-sidebar]').waitFor();
     await page.addScriptTag({ path: require.resolve('axe-core/axe.min.js') });
   }
 }
@@ -115,7 +111,7 @@ async function accessibilityFixture(run) {
     await page.route(`${origin}/accessibility-fixture`, route =>
       route.fulfill({
         contentType: 'text/html',
-        body: '<aside aria-label="Bud assistant"><button>Save</button></aside>',
+        body: '<aside data-sprout-sidebar=""><button>Save</button></aside>',
       }),
     );
     await page.goto(`${origin}/accessibility-fixture`);
@@ -233,9 +229,10 @@ for (const mobile of [false, true])
         await page.goto(`${origin}/acme/help`);
         const toggle = page.getByRole('button', { name: 'Toggle sidebar', exact: true });
         await toggle.waitFor();
-        const launcher = page.locator('aside[aria-label="Bud assistant"] button[data-slot="popover-trigger"]');
-        await injectAxe(page, '/acme/help', launcher);
+        const budButton = page.getByRole('button', { name: 'Bud Personal agent', exact: true });
+        await injectAxe(page, '/acme/help', toggle);
         if (mobile) await toggle.click();
+        await budButton.waitFor();
         await accessible(page);
         const workspaceMenu = page.getByRole('button', { name: 'Acme, switch workspace', exact: true });
         const accountMenu = page.getByRole('button', { name: `${name}, account menu`, exact: true });
@@ -251,10 +248,6 @@ for (const mobile of [false, true])
           await accountMenu.waitFor();
           await toggle.click();
         }
-        assert.equal(
-          await launcher.getAttribute('aria-label'),
-          'Bud quick chat. Separate private chat. Open quick chat',
-        );
         await accessible(page);
         if (process.env.SHELL_ACCESSIBILITY_SCREENSHOT && !mobile && avatar === 'initial')
           execFileSync('agent-browser', [
@@ -265,19 +258,12 @@ for (const mobile of [false, true])
             'screenshot',
             process.env.SHELL_ACCESSIBILITY_SCREENSHOT,
           ]);
-        await launcher.click();
-        await page.getByRole('dialog', { name: 'Bud quick chat', exact: true }).waitFor();
-        assert.equal(await launcher.getAttribute('aria-label'), 'Minimize quick chat. Separate private chat');
-        await accessible(page);
-        await launcher.click();
-        await page.getByRole('dialog', { name: 'Bud quick chat', exact: true }).waitFor({ state: 'hidden' });
-        await page.goto(`${origin}/acme/calendar`);
-        await injectAxe(page, '/acme/calendar', page.locator('aside[data-corner="header"]'));
-        assert.equal(await launcher.getAttribute('aria-label'), 'Bud. Open quick chat');
+        if (mobile) await toggle.click();
+        await budButton.click();
+        await page.waitForURL(`${origin}/acme/chat/${chatId}`);
         await accessible(page, { shellOnly: true });
-        await launcher.click();
-        await page.getByRole('dialog', { name: 'Bud quick chat', exact: true }).waitFor();
-        assert.equal(await launcher.getAttribute('aria-label'), 'Bud. Minimize quick chat');
+        await page.goto(`${origin}/acme/calendar`);
+        await injectAxe(page, '/acme/calendar', toggle);
         await accessible(page, { shellOnly: true });
       } finally {
         await context.close();

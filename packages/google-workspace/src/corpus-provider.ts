@@ -244,7 +244,8 @@ function fingerprint(value: unknown) {
 }
 
 export function createGoogleCorpusProvider(options: {
-  service: Pick<ReturnType<typeof createGoogleWorkspaceService>, 'status' | 'withCredential'>;
+  service: Pick<ReturnType<typeof createGoogleWorkspaceService>, 'status' | 'withCredential'> &
+    Partial<Pick<ReturnType<typeof createGoogleWorkspaceService>, 'withReadCredential'>>;
   providerFetch?: typeof fetch;
 }) {
   const fetcher = observeFetch('google', 'request', options.providerFetch ?? fetch);
@@ -299,7 +300,8 @@ export function createGoogleCorpusProvider(options: {
     });
   }
   async function bytes(fence: GoogleExecutionFence, url: URL): Promise<Uint8Array> {
-    return options.service.withCredential(fence, async ({ accessToken, signal }) => {
+    const run = options.service.withReadCredential ?? options.service.withCredential;
+    return run(fence, async ({ accessToken, signal }) => {
       const timeout = AbortSignal.any([signal, AbortSignal.timeout(limits.requestTimeoutMs)]);
       let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
       const aborted = () => {

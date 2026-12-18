@@ -7,9 +7,9 @@ import {
   modelPolicyRuleSchema,
 } from '@tulipfarm/agents/model-policy-contracts';
 import { apiOrigin } from '@/lib/auth';
-import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { GovernanceRequestError, loadOwnMembership } from '@/lib/governance';
 import { TableRequestError } from '@/features/tables/request-state';
+import { createTableRequester } from '@/features/tables/table-request';
 
 export type ModelPolicyCommand = z.infer<typeof modelPolicyCommandSchema>;
 export type ModelPolicyRule = z.infer<typeof modelPolicyRuleSchema>;
@@ -29,24 +29,13 @@ const messages: Record<string, string> = {
 
 export function modelApi(workspaceId: string) {
   const base = `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}`;
-  async function request(path: string, signal: AbortSignal, input?: ModelPolicyCommand) {
-    const response = await jsonResponse(`${base}${path}`, {
-      method: input ? 'PUT' : 'GET',
-      cache: 'no-store',
-      signal,
-      body: input,
-    });
-    const value = await readJson(response, true);
-    if (!response.ok) {
-      const code = responseError(value, 'model-operation-failed');
-      throw new TableRequestError(
-        response.status,
-        code,
-        messages[code] ?? 'The model operation could not be completed. Your input is retained.',
-      );
-    }
-    return value;
-  }
+  const send = createTableRequester({
+    fallbackCode: 'model-operation-failed',
+    messages,
+    fallbackMessage: 'The model operation could not be completed. Your input is retained.',
+  });
+  const request = (path: string, signal: AbortSignal, input?: ModelPolicyCommand) =>
+    send(`${base}${path}`, signal, input ? 'PUT' : 'GET', input);
   function receipt(value: unknown, input: ModelPolicyCommand) {
     const result = modelPolicyReceiptSchema.parse(value);
     if (

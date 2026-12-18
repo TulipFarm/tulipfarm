@@ -97,21 +97,41 @@ test('endpoints normalize to origin plus a slash-terminated path', () => {
   assert.equal(normalizeModelEndpoint('http://localhost:11434/v1/'), 'http://localhost:11434/v1/');
 });
 
-test('MODEL_ENDPOINT_HOSTS takes bare host names', () => {
+test('MODEL_ENDPOINT_HOSTS takes host names with optional port and ;http opt-in', () => {
   assert.deepEqual(
     [
       ...modelEndpointHosts({
-        MODEL_ENDPOINT_HOSTS: ' A.example.com, [::1] ,,b.example',
+        MODEL_ENDPOINT_HOSTS: ' A.example.com, [::1] ,,b.example,host.docker.internal:11434;http',
       }),
     ],
-    ['a.example.com', '::1', 'b.example'],
+    ['a.example.com', '::1', 'b.example', 'host.docker.internal'],
   );
   assert.equal(modelEndpointHosts({}).size, 0);
-  for (const value of ['https://a.example.com', 'a.example.com:443', 'a.example.com/v1', '*.example.com'])
-    assert.throws(
-      () => modelEndpointHosts({ MODEL_ENDPOINT_HOSTS: value }),
-      /MODEL_ENDPOINT_HOSTS: .* is not a host name/,
-    );
+  for (const value of [
+    'https://a.example.com',
+    'a.example.com/v1',
+    '*.example.com',
+    'a.example.com;ftp',
+    'a.example.com:0',
+  ])
+    assert.throws(() => modelEndpointHosts({ MODEL_ENDPOINT_HOSTS: value }), /MODEL_ENDPOINT_HOSTS:/);
+});
+
+test('explicit ;http in MODEL_ENDPOINT_HOSTS permits local HTTP model servers in production', () => {
+  const prod = {
+    NODE_ENV: 'production',
+    MODEL_ENDPOINT_HOSTS: 'host.docker.internal:11434;http,host.docker.internal:1234',
+  };
+  assert.equal(modelEndpointProblem('openai-compatible', 'http://host.docker.internal:11434/v1/', prod), null);
+  assert.equal(
+    modelEndpointProblem('openai-compatible', 'http://host.docker.internal:1234/v1/', prod),
+    'must use https (http is allowed only for localhost)',
+  );
+  assert.equal(
+    modelEndpointProblem('openai-compatible', 'http://host.docker.internal:9999/v1/', prod),
+    'must use https (http is allowed only for localhost)',
+  );
+  assert.equal(modelEndpointProblem('openai-compatible', 'https://host.docker.internal:1234/v1/', prod), null);
 });
 
 test('named BYOK providers are pinned to their built-in endpoints and custom endpoints enforce SSRF policy', () => {

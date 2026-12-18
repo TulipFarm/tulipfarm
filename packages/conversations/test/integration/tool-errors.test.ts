@@ -4,9 +4,123 @@ import { test } from 'node:test';
 import { z } from 'zod';
 import { AccessDenied, McpEgressDenied, SourceAuthorizationUnavailable } from '@tulipfarm/access';
 import { observeTool } from '@tulipfarm/observability';
-import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
+import { afterCommit, commonCompatibility, StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
+import { createFiles } from '@tulipfarm/files';
+import { FileError } from '@tulipfarm/files/contracts';
+import { createTableService } from '../../../tables/dist/service.js';
+import { TableError } from '../../../tables/dist/service-contracts.js';
+import { TableValidationError } from '../../../tables/dist/definition.js';
+import { WorkflowConflict, createWorkflows } from '../../../workflows/dist/service.js';
 import { createConversationExecutor } from '../../src/runtime.ts';
 import { conversationFixture } from '../fixture.ts';
+
+test('tool execution returns safe domain recovery, retries reads, and never repeats writes', async t => {
+  const f = await conversationFixture();
+  t.after(() => f.close());
+  const w = f.workspace;
+  const chatId = randomUUID();
+  await f.store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+  const sent = await f.store.send(w.id, w.userId, chatId, {
+    commandId: randomUUID(),
+    messageId: randomUUID(),
+    parts: [{ kind: 'text', text: 'Read and save a file.' }],
+  });
+  let reads = 0;
+  let externalReads = 0;
+  let writes = 0;
+  const files = createFiles(f.runtime, {
+    putIfAbsent: async () => assert.fail('Unexpected file write'),
+    read: async () => assert.fail('Unexpected file read'),
+    remove: async () => assert.fail('Unexpected file deletion'),
+  });
+  const tables = createTableService(f.runtime, {}, commonCompatibility);
+  const workflows = createWorkflows(f.runtime);
+  const executor = createConversationExecutor(f.runtime, async ({ executeTool }) => {
+    const read = await executeTool('files.read', false, async () => {
+      if (++reads < 3) throw new StorageUnavailableError('wait_timeout');
+      return { result: { content: 'ready' }, sources: [] };
+    });
+    assert.equal(read.result.content, 'ready');
+    const externalRead = await executeTool('workflows.read', true, async () => {
+      if (++externalReads < 3) throw new StorageUnavailableError('wait_timeout');
+      return { result: { status: 'ready' }, sources: [] };
+    });
+    assert.equal(externalRead.result.status, 'ready');
+    const write = await executeTool('files.create', false, async () => {
+      writes++;
+      throw new FileError('busy');
+    });
+    assert.equal(write.result.category, 'Retryable');
+    assert.match(write.result.instruction, /check whether it completed/);
+    for (const [code, category] of [
+      ['not-owner', 'Denied'],
+      ['invalid-cursor', 'Validation'],
+      ['conflict', 'Conflict'],
+    ]) {
+      const output = await executeTool('files.list', false, async () => {
+        throw new FileError(code);
+      });
+      assert.equal(output.result.category, category);
+      assert.ok(output.result.message);
+      assert.ok(output.result.instruction);
+    }
+    for (const [name, error, category] of [
+      ['rows.get', new TableError('table-not-found', 404), 'NotFound'],
+      ['rows.create', new TableValidationError('private-value'), 'Validation'],
+      ['workflows.draft', new WorkflowConflict('stale-revision'), 'Conflict'],
+      ['workflows.draft', new WorkflowConflict('sponsor-access-lost'), 'Denied'],
+    ]) {
+      const output = await executeTool(name, false, async () => {
+        throw error;
+      });
+      assert.equal(output.result.category, category);
+      assert.ok(output.result.instruction);
+      assert.doesNotMatch(JSON.stringify(output), /private-value/);
+    }
+    for (const [name, operation] of [
+      ['files.list', () => files.library(w.id, w.userId, {})],
+      ['rows.create', () => tables.mutate(w.id, w.userId, {})],
+      ['workflows.draft', () => workflows.save(w.id, w.userId, randomUUID(), {})],
+    ]) {
+      const output = await executeTool(name, false, operation);
+      assert.equal(output.result.error, 'invalid-arguments');
+      assert.equal(output.result.category, 'Validation');
+      assert.ok(output.result.issues.length);
+    }
+    const stored = await executeTool('rows.get', false, async () => {
+      throw new z.ZodError([{ code: 'custom', path: ['internal_blob'], message: 'private-value' }]);
+    });
+    assert.equal(stored.result.error, 'tool-failed');
+    assert.doesNotMatch(JSON.stringify(stored), /internal_blob|private-value/);
+    return 'The file was read. Saving is temporarily unavailable.';
+  });
+  assert.equal(
+    await executor.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 }),
+    'completed',
+  );
+  assert.equal(reads, 3);
+  assert.equal(externalReads, 3);
+  assert.equal(writes, 1);
+  assert.deepEqual(
+    (await f.store.history(w.id, w.userId, chatId)).messages[0].tools.map(tool => tool.status),
+    [
+      'completed',
+      'completed',
+      'failed',
+      'blocked',
+      'failed',
+      'failed',
+      'failed',
+      'failed',
+      'failed',
+      'blocked',
+      'failed',
+      'failed',
+      'failed',
+      'failed',
+    ],
+  );
+});
 
 test('agent draft validation returns only field paths and codes for repair', async t => {
   const f = await conversationFixture();
@@ -51,6 +165,71 @@ test('agent draft validation returns only field paths and codes for repair', asy
     [['setup.enrollment:custom']],
   );
   assert.doesNotMatch(JSON.stringify([result, logs]), /private-value|must never leave/);
+});
+
+test('agent draft domain errors retain safe repair details without exposing diagnostics or widening recovery', async t => {
+  const f = await conversationFixture();
+  t.after(() => f.close());
+  const w = f.workspace;
+  const chatId = randomUUID();
+  await f.store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+  const sent = await f.store.send(w.id, w.userId, chatId, {
+    commandId: randomUUID(),
+    messageId: randomUUID(),
+    parts: [{ kind: 'text', text: 'Prepare an agent for review.' }],
+  });
+  const details = {
+    reason: 'enrolled-team-grant-incompatible',
+    assetId: randomUUID(),
+    permission: 'table.row.read',
+    compatibleTeams: [{ id: randomUUID(), name: 'Operations' }],
+  };
+  const executor = createConversationExecutor(f.runtime, async ({ executeTool }) => {
+    for (const code of ['agent-table-access-unavailable', 'agent-team-assignment-required', 'draft-stale', 'unknown']) {
+      const output = await executeTool('agents.draft', false, async () => {
+        throw Object.assign(new Error('private diagnostic'), {
+          name: 'AgentError',
+          code,
+          details: { ...details, diagnostic: 'private-value' },
+        });
+      });
+      if (code === 'unknown') {
+        assert.equal(output.result.error, 'tool-failed');
+        assert.equal(output.result.repairable, undefined);
+      } else {
+        assert.equal(output.result.error, code);
+        assert.equal(output.result.repairable, true);
+        assert.deepEqual(output.result.details, details);
+        assert.match(output.result.instruction, /agents.context/);
+        assert.match(output.result.instruction, /once/);
+      }
+      assert.doesNotMatch(JSON.stringify(output), /private diagnostic|private-value/);
+    }
+    const unrelated = await executeTool('tables.propose', false, async () => {
+      throw Object.assign(new Error('private diagnostic'), { name: 'AgentError', code: 'draft-stale' });
+    });
+    assert.equal(unrelated.result.error, 'tool-failed');
+    assert.equal(unrelated.result.repairable, undefined);
+    const denied = await executeTool('agents.draft', false, async () => {
+      throw Object.assign(new Error('private diagnostic'), {
+        name: 'AgentError',
+        code: 'agent-table-access-unavailable',
+        details: { ...details, reason: 'requester-access-denied', compatibleTeams: [] },
+      });
+    });
+    assert.equal(denied.result.error, 'agent-table-access-unavailable');
+    assert.equal(denied.result.repairable, false);
+    assert.match(denied.result.instruction, /Do not retry/);
+    return 'The draft could not be prepared.';
+  });
+  assert.equal(
+    await executor.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 }),
+    'completed',
+  );
+  assert.deepEqual(
+    (await f.store.history(w.id, w.userId, chatId)).messages[0].tools.map(tool => tool.status),
+    ['blocked', 'blocked', 'failed', 'failed', 'failed', 'blocked'],
+  );
 });
 
 test('skill failures name safe causes, offer recovery, and retain failed activity', async () => {
@@ -568,6 +747,121 @@ test('an unavailable tool name ends the reply without a retry and logs its code'
     assert.equal(failure['error.code'], 'tool-unavailable');
   } finally {
     t.mock.restoreAll();
+    await f.close();
+  }
+});
+
+test('caught SQL errors inside bound runtime transactions roll back only their savepoint and keep the tool receipt healthy', async () => {
+  const f = await conversationFixture();
+  try {
+    const w = f.workspace,
+      chatId = randomUUID();
+    await f.store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+    const sent = await f.store.send(w.id, w.userId, chatId, {
+      commandId: randomUUID(),
+      messageId: randomUUID(),
+      parts: [{ kind: 'text', text: 'Inspect and update a table' }],
+    });
+    const committed: string[] = [];
+    const executor = createConversationExecutor(f.runtime, async ({ executeTool }) => {
+      const output = await executeTool('tables.propose', false, async context => {
+        const failed = await context.runtime
+          .transaction(w.id, commonCompatibility, async tx => {
+            afterCommit(tx.client, () => {
+              committed.push('rolled-back');
+            });
+            await tx.client.query('SELECT ($1::text), (gen_random_uuid() = $1)', [randomUUID()]);
+            return 'unexpected';
+          })
+          .catch(() => null);
+        assert.equal(failed, null);
+        const [first, second] = await Promise.all([
+          context.runtime.transaction(w.id, commonCompatibility, async tx => {
+            const [nestedFailed, nestedOk] = await Promise.all([
+              context.runtime
+                .transaction(w.id, commonCompatibility, async nestedTx => {
+                  afterCommit(nestedTx.client, () => {
+                    committed.push('nested-rolled-back');
+                  });
+                  await nestedTx.client.query('SELECT 1 / 0');
+                  return 'unexpected';
+                })
+                .catch(() => 'recovered-nested'),
+              context.runtime.transaction(w.id, commonCompatibility, async nestedTx => {
+                afterCommit(nestedTx.client, () => {
+                  committed.push('nested-ok');
+                });
+                const nestedRow = (await nestedTx.client.query('SELECT 3 AS ok')).rows[0];
+                return nestedRow.ok;
+              }),
+            ]);
+            const row = (await tx.client.query('SELECT 1 AS ok')).rows[0];
+            return { nestedFailed, nestedOk, ok: row.ok };
+          }),
+          context.runtime.transaction(w.id, commonCompatibility, async tx => {
+            afterCommit(tx.client, () => {
+              committed.push('sibling-ok');
+            });
+            const row = (await tx.client.query('SELECT 2 AS ok')).rows[0];
+            return row.ok;
+          }),
+        ]);
+        assert.deepEqual(first, { nestedFailed: 'recovered-nested', nestedOk: 3, ok: 1 });
+        assert.equal(second, 2);
+        return { result: { error: 'table-not-found', tables: [] }, sources: [] };
+      });
+      assert.equal(output.result.error, 'table-not-found');
+      return 'Recovered cleanly from missing table.';
+    });
+    assert.equal(
+      await executor.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 }),
+      'completed',
+    );
+    assert.deepEqual(committed, ['nested-ok', 'sibling-ok']);
+    const history = await f.store.history(w.id, w.userId, chatId);
+    assert.deepEqual(
+      history.messages[0].tools.map(tool => tool.status),
+      ['completed'],
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('schema.inspect, schema.status, and schema.context retry transient storage failures as read-only tools', async () => {
+  const f = await conversationFixture();
+  try {
+    const w = f.workspace,
+      chatId = randomUUID();
+    await f.store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+    const sent = await f.store.send(w.id, w.userId, chatId, {
+      commandId: randomUUID(),
+      messageId: randomUUID(),
+      parts: [{ kind: 'text', text: 'Inspect schema details' }],
+    });
+    const attempts = new Map<string, number>();
+    const executor = createConversationExecutor(f.runtime, async ({ executeTool }) => {
+      for (const tool of ['schema.inspect', 'schema.status', 'schema.context'] as const) {
+        const output = await executeTool(tool, false, async () => {
+          const count = (attempts.get(tool) ?? 0) + 1;
+          attempts.set(tool, count);
+          if (count < 2) throw new StorageUnavailableError('wait_timeout');
+          return { result: { tool, ok: true }, sources: [] };
+        });
+        assert.deepEqual(output.result, { tool, ok: true });
+      }
+      return 'Inspected all schema tools.';
+    });
+    assert.equal(
+      await executor.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 }),
+      'completed',
+    );
+    assert.deepEqual(Object.fromEntries(attempts), {
+      'schema.inspect': 2,
+      'schema.status': 2,
+      'schema.context': 2,
+    });
+  } finally {
     await f.close();
   }
 });

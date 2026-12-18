@@ -304,7 +304,7 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
           `Missed 2 scheduled runs from ${stamped(new Date(Date.parse(lateDue) + 15 * 60000).toISOString())} through ${stamped(new Date(Date.parse(lateDue) + 30 * 60000).toISOString())}. One late run started instead of catching up.`,
         )
         .waitFor();
-      assert.equal(await history.locator('article').getByText('Skipped', { exact: true }).count(), 2);
+      assert.equal(await history.locator('tr[id^="workflow-run-"]').getByText('Skipped', { exact: true }).count(), 2);
       assert.equal(await history.getByRole('alert').count(), 0);
       assert.deepEqual(errors, []);
     } finally {

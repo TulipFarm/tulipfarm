@@ -11,6 +11,22 @@
       "types": "./dist/action-review-contracts.d.ts",
       "default": "./dist/action-review-contracts.js"
     },
+    "./machine-sizes": {
+      "types": "./dist/machine-sizes.d.ts",
+      "default": "./dist/machine-sizes.js"
+    },
+    "./machine-sizes-contracts": {
+      "types": "./dist/machine-sizes-contracts.d.ts",
+      "default": "./dist/machine-sizes-contracts.js"
+    },
+    "./execution-budgets": {
+      "types": "./dist/execution-budgets.d.ts",
+      "default": "./dist/execution-budgets.js"
+    },
+    "./execution-budgets-contracts": {
+      "types": "./dist/execution-budgets-contracts.d.ts",
+      "default": "./dist/execution-budgets-contracts.js"
+    },
     "./soul-explorer": {
       "types": "./dist/soul-explorer.d.ts",
       "default": "./dist/soul-explorer.js"
@@ -66,6 +82,10 @@
     "./canonical-email": {
       "types": "./dist/canonical-email.d.ts",
       "default": "./dist/canonical-email.js"
+    },
+    "./disposable-email": {
+      "types": "./dist/disposable-email.d.ts",
+      "default": "./dist/disposable-email.js"
     },
     "./email-delivery": {
       "types": "./dist/email-delivery.d.ts",
@@ -151,6 +171,7 @@
   "scripts": {
     "qualify:soul-read": "node src/soul-read-qualification.ts",
     "qualify:soul-read:production": "node src/soul-read-production-qualification.ts",
+    "update:disposable-emails": "node scripts/update-disposable-email-domains.ts",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/*.test.ts"

@@ -1,8 +1,9 @@
 import type { AuthorizationTransaction } from '@tulipfarm/access';
 import { keepConfiguration } from '@tulipfarm/config/keep';
 import {
-  createKeepClient,
+  createLazyKeepClient,
   keepConversationScope,
+  keepFailureLabel as failure,
   type KeepClient,
   type KeepKnowledgeEpisode,
   type KeepMemoryResult,
@@ -30,21 +31,11 @@ type Dependencies = {
 };
 
 function defaults(): Dependencies {
-  const clients = new Map<'recall' | 'delivery', KeepClient | undefined>();
+  const recall = createLazyKeepClient(keepConfiguration, recallTimeoutMs);
+  const delivery = createLazyKeepClient(keepConfiguration, deliveryTimeoutMs);
   return {
     client(purpose) {
-      if (clients.has(purpose)) return clients.get(purpose);
-      const configuration = keepConfiguration();
-      const client =
-        configuration.status === 'configured'
-          ? createKeepClient({
-              endpoint: configuration.endpoint,
-              token: configuration.token,
-              timeoutMs: purpose === 'recall' ? recallTimeoutMs : deliveryTimeoutMs,
-            })
-          : undefined;
-      clients.set(purpose, client);
-      return client;
+      return purpose === 'recall' ? recall() : delivery();
     },
   };
 }
@@ -95,14 +86,6 @@ export async function keepSentThrough(tx: Transaction, conversationId: string) {
     )
   ).rows[0];
   return row ? Number(row.sent_through) : 0;
-}
-
-function failure(result: Exclude<KeepMemoryResult<unknown>, { status: 'ok' }>) {
-  return result.status === 'unavailable'
-    ? `${result.reason}${result.code ? `:${result.code}` : ''}`
-    : result.status === 'rejected'
-      ? `rejected:${result.code}`
-      : result.status;
 }
 
 function logFailure(operation: string, result: Exclude<KeepMemoryResult<unknown>, { status: 'ok' }>) {

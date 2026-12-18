@@ -11,6 +11,22 @@
       "types": "./dist/action-review.d.ts",
       "default": "./dist/action-review.js"
     },
+    "./machine-sizes-contracts": {
+      "types": "./dist/machine-sizes-contracts.d.ts",
+      "default": "./dist/machine-sizes-contracts.js"
+    },
+    "./machine-sizes": {
+      "types": "./dist/machine-sizes.d.ts",
+      "default": "./dist/machine-sizes.js"
+    },
+    "./execution-budgets-contracts": {
+      "types": "./dist/execution-budgets-contracts.d.ts",
+      "default": "./dist/execution-budgets-contracts.js"
+    },
+    "./execution-budgets": {
+      "types": "./dist/execution-budgets.d.ts",
+      "default": "./dist/execution-budgets.js"
+    },
     "./knowledge-retrieval": {
       "types": "./dist/knowledge-retrieval.d.ts",
       "default": "./dist/knowledge-retrieval.js"
@@ -59,6 +75,10 @@
       "types": "./dist/provisioning.d.ts",
       "default": "./dist/provisioning.js"
     },
+    "./realtime": {
+      "types": "./dist/realtime.d.ts",
+      "default": "./dist/realtime.js"
+    },
     "./runtime": {
       "types": "./dist/runtime.d.ts",
       "default": "./dist/runtime.js"
@@ -82,6 +102,7 @@
     "@tulipfarm/extensions": "workspace:*",
     "@tulipfarm/keyring": "workspace:*",
     "@tulipfarm/observability": "workspace:*",
+    "ioredis": "6.1.1",
     "pg": "8.23.0",
     "zod": "4.6.6"
   },

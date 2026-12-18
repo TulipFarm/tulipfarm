@@ -1,7 +1,33 @@
 import { z } from 'zod';
-import { qualified, type createWorkspaceRuntime, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import {
+  qualified,
+  type createWorkspaceRuntime,
+  commonCompatibility,
+  transientStorageError,
+} from '@tulipfarm/workspace-storage/runtime';
 import { type Actor, type AuthorizationTransaction, lockAndResolveActor } from '@tulipfarm/access';
 import { migrationStatusSchema, TableError } from './service-contracts.ts';
+import { errorAttributes, errorSite, log } from '@tulipfarm/observability';
+import { TableProposalError } from './proposal-contracts.ts';
+import { executionDatabaseAttributes } from './execution-diagnostics.ts';
+
+export function tableDatabaseError(error: unknown, operation = 'tables.mutation'): unknown {
+  if (typeof error !== 'object' || error === null || !('code' in error) || typeof error.code !== 'string') return error;
+  const code = error.code;
+  if (!/^[0-9A-Z]{5}$/.test(code) || transientStorageError(error)) return error;
+  log('warn', 'activity', 'call_failed', {
+    operation,
+    ...errorAttributes(error),
+    'error.site': errorSite(error),
+    ...executionDatabaseAttributes(error),
+  });
+  if (code === '23505') return new TableProposalError('table-unique-conflict');
+  if (code === '23503') return new TableProposalError('table-reference-conflict');
+  if (code === '23502' || code === '23514' || code.startsWith('22'))
+    return new TableProposalError('table-input-invalid');
+  if (code.startsWith('42')) return new TableProposalError('table-schema-unavailable');
+  return error;
+}
 
 export type TableRuntime = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
 export type TableTransaction = AuthorizationTransaction & { workspaceId: string; commonVersion: number };

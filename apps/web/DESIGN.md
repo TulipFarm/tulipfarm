@@ -449,7 +449,25 @@ uses `lg`, controls `md` and dense rows `sm`. Each icon has its own module in
 `packages/icons/src/icons/`, so a page loads only the icons it uses. To change
 an icon everywhere, edit its module, such as `icons/chat.tsx`. Sizes and stroke
 width live in `icons/create-icon.tsx`. Third-party marks use
-`BrandIcon`.
+`BrandIcon`. Prefer leading `@tulipfarm/icons` icons (`size="sm"`,
+`aria-hidden="true"`) on `DropdownMenuItem` actions unless an edge case makes
+icons unhelpful (such as dynamic or user-authored lists). Reuse the same icon
+for the same action across the app:
+
+| Action                     | Icon               |
+| -------------------------- | ------------------ |
+| Add / Create               | `AddIcon`          |
+| Share / Access             | `ShareIcon`        |
+| View details / Info        | `InfoIcon`         |
+| Edit / Rename              | `EditIcon`         |
+| Copy / Duplicate           | `CopyIcon`         |
+| Refresh / Update / Replace | `RefreshIcon`      |
+| Settings / Configure       | `SettingsIcon`     |
+| Download / Export          | `DownloadIcon`     |
+| Open external              | `ExternalLinkIcon` |
+| Archive                    | `ArchiveIcon`      |
+| Log out / Sign out         | `LogoutIcon`       |
+| Delete / Remove            | `DeleteIcon`       |
 
 Dropdowns are Sprout's searchable `Combobox` (`@tulipfarm/sprout/combobox`):
 `ComboboxInput`, `ComboboxContent`, `ComboboxEmpty` and a `ComboboxList` of
@@ -703,8 +721,11 @@ points or imply that the main chat is public. Keep Bud's draft when its popup
 closes or moves to the full chat. Label Files and Skills on desktop; retain
 accessible names when those controls collapse to icons on phones.
 
-Group sidebar destinations into **Daily work**, **Agents & workflows**, and
-**Data & integrations**, with New chat and Chats above them. Keep authorization
+Keep the sidebar header compose control as a direct **New chat** link, with top
+navigation showing **Search**, **Tasks** (plus its quick-add **New task**
+action), and a **More** menu grouping **Data** (Files, Data tables, Knowledge,
+Integrations) and **Automate** (Agents, Workflows, Apps) with **Chats** below,
+followed by the workspace Agents panel. Keep authorization
 notices on neutral surfaces with warning-colored status text. Explain the impact
 and keep the repair action beside it on desktop, wrapping on phones.
 
@@ -951,6 +972,6 @@ examples and browser checks.
   teams), and bounded, filterable lists of assigned items.
 - Don't use dark-mode primary-button green as a body-text color.
 - Don't nest elevated cards to separate ordinary content.
-- Don't use a native `<select>`; use Sprout's searchable `Combobox`.
+- Don't use a native `<select>`; use `@tulipfarm/sprout/combobox` for searchable/growing lists or `@tulipfarm/sprout/select` for short, fixed lists.
 - Don't render all workspace users or teams as long unsearchable lists, checkbox
   matrices, or plain `Select` dropdowns.

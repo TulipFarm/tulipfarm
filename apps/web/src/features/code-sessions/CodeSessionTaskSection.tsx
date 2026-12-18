@@ -12,15 +12,22 @@ import { toast } from '@tulipfarm/sprout/toast';
 import { useFeatureRead } from '@/lib/query';
 import { codeSessionApi } from './api';
 import { GitHubRepositoryPicker } from './GitHubRepositoryPicker';
+import { LiveTerminalCanvas } from './LiveTerminalCanvas';
 import { useFlag } from '@/lib/feature-flags';
 
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
-const codingAgentBrand: Record<CodingAgent, Brand> = {
+const codingAgentBrand: Record<CodingAgent, Brand | null> = {
   'claude-code': 'claude',
   codex: 'openai',
   copilot: 'github',
+  pi: null,
 };
+
+function CodingAgentGlyph({ agent }: { agent: CodingAgent }) {
+  const brand = codingAgentBrand[agent];
+  return brand ? <BrandIcon brand={brand} size="inline" /> : <CodeIcon size="xs" aria-hidden="true" />;
+}
 
 export function CodeSessionTaskSection({
   workspaceId,
@@ -29,6 +36,7 @@ export function CodeSessionTaskSection({
   rowId,
   title,
   description,
+  hideLauncherWhenEmpty = false,
 }: {
   workspaceId: string;
   workspaceSlug: string;
@@ -36,6 +44,7 @@ export function CodeSessionTaskSection({
   rowId: string;
   title: string;
   description: string | null | undefined;
+  hideLauncherWhenEmpty?: boolean;
 }) {
   const codeSessionsEnabled = useFlag('code-sessions');
   const api = useMemo(() => codeSessionApi(workspaceId), [workspaceId]);
@@ -69,8 +78,10 @@ export function CodeSessionTaskSection({
   const rowSessions = sessions.state.kind === 'ready' ? sessions.state.data.sessions : [];
   const activeSession = rowSessions.find(session => !['merged', 'stopped', 'failed'].includes(session.stage));
   const latestSession = activeSession ?? rowSessions[0] ?? null;
+  const isLatestActive = latestSession !== null && !['merged', 'stopped', 'failed'].includes(latestSession.stage);
 
   if (!codeSessionsEnabled || (avail && !avail.enabled)) return null;
+  if (hideLauncherWhenEmpty && !latestSession) return null;
 
   const effectiveRepo = repository.trim() || repoItems[0]?.fullName || '';
   const selectedAgent = avail?.agents.find(item => item.agent === agent);
@@ -120,18 +131,21 @@ export function CodeSessionTaskSection({
       </div>
 
       {latestSession ? (
-        <TaskSessionSummary
-          session={latestSession}
-          workspaceSlug={workspaceSlug}
-          onStop={
-            latestSession.isOwner && !['merged', 'stopped', 'failed'].includes(latestSession.stage)
-              ? async () => {
-                  await api.stop(latestSession.id);
-                  await sessions.refresh();
-                }
-              : undefined
-          }
-        />
+        <div className="space-y-3">
+          <TaskSessionSummary
+            session={latestSession}
+            workspaceSlug={workspaceSlug}
+            onStop={
+              latestSession.isOwner && isLatestActive
+                ? async () => {
+                    await api.stop(latestSession.id);
+                    await sessions.refresh();
+                  }
+                : undefined
+            }
+          />
+          {isLatestActive && <LiveTerminalCanvas workspaceId={workspaceId} sessionId={latestSession.id} />}
+        </div>
       ) : (
         <div className="space-y-2.5 text-sm">
           <p className="text-xs text-muted-foreground">
@@ -143,7 +157,7 @@ export function CodeSessionTaskSection({
               <SelectTrigger aria-label="Coding agent">
                 <SelectValue>
                   <span className="inline-flex items-center gap-2 whitespace-nowrap">
-                    <BrandIcon brand={codingAgentBrand[agent]} size="inline" />
+                    <CodingAgentGlyph agent={agent} />
                     <span>{codingAgentLabels[agent]}</span>
                   </span>
                 </SelectValue>
@@ -152,7 +166,7 @@ export function CodeSessionTaskSection({
                 {codingAgents.map(candidate => (
                   <SelectItem key={candidate} value={candidate}>
                     <span className="inline-flex items-center gap-2 whitespace-nowrap">
-                      <BrandIcon brand={codingAgentBrand[candidate]} size="inline" />
+                      <CodingAgentGlyph agent={candidate} />
                       <span>{codingAgentLabels[candidate]}</span>
                     </span>
                   </SelectItem>
@@ -203,7 +217,7 @@ function TaskSessionSummary({
     <div className="space-y-2 text-xs">
       <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
         <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-          <BrandIcon brand={codingAgentBrand[session.agent]} size="inline" />
+          <CodingAgentGlyph agent={session.agent} />
           <span>{codingAgentLabels[session.agent]}</span>
         </span>
         <span>·</span>

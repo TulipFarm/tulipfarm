@@ -71,6 +71,11 @@ function harness(t) {
   };
   async function collect() {
     await reader.forceFlush();
+    const operations = exporter
+      .getMetrics()
+      .flatMap(resource => resource.scopeMetrics.flatMap(scope => scope.metrics))
+      .filter(metric => metric.descriptor.name === 'operation.duration')
+      .flatMap(metric => metric.dataPoints);
     const points = exporter
       .getMetrics()
       .flatMap(resource => resource.scopeMetrics.flatMap(scope => scope.metrics))
@@ -78,7 +83,7 @@ function harness(t) {
       .flatMap(metric => metric.dataPoints.map(point => ({ unit: metric.descriptor.unit, ...point })));
     exporter.reset();
     const summaries = lines.splice(0);
-    return { points, summaries };
+    return { points, summaries, operations };
   }
   return { advance: ms => (clock += ms), spend, collect };
 }
@@ -171,7 +176,11 @@ test('human and external waits leave total and overhead, and model calls inside 
       ),
     );
   });
-  const { points, summaries } = await collect();
+  const { points, summaries, operations } = await collect();
+  assert.deepEqual(
+    operations.map(p => [p.attributes.operation, p.attributes.outcome, p.value.sum, p.value.count]),
+    [['chat.reply', 'completed', 60, 1]],
+  );
   const segments = bySegment(points);
   close(segments.total.value.sum, 15);
   close(segments.queue.value.sum, 0.5);
@@ -303,6 +312,7 @@ test('reply timing without a claim counts the whole reply as queue', () => {
   assert.deepEqual(chatReplyFinal(timing({ claimedAt: null, firstTextSeconds: null })), {
     status: 'completed',
     totalSeconds: 5,
+    wallSeconds: 5,
     sendSeconds: null,
     queueSeconds: 5,
     firstTextSeconds: null,
@@ -311,6 +321,7 @@ test('reply timing without a claim counts the whole reply as queue', () => {
   assert.deepEqual(chatReplyFinal(timing({ requestedAt: at(-0.4), claimedAt: null, firstTextSeconds: null })), {
     status: 'completed',
     totalSeconds: 5.4,
+    wallSeconds: 5.4,
     sendSeconds: 0.4,
     queueSeconds: 5,
     firstTextSeconds: null,

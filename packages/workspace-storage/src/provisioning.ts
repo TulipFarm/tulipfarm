@@ -212,7 +212,12 @@ export async function provisionWorkspace(options: {
           );
           await grantWorkspaceSettingsAuthority(transaction, names.workspaceId);
         }
-        await creditGate().provision?.({ client: transaction, schema: names.schema });
+        await creditGate().provision?.({
+          client: transaction,
+          schema: names.schema,
+          workspaceId: names.workspaceId,
+          userId: initialAdmin.userId,
+        });
         await verifyWorkspaceIsolation(transaction, names.workspaceId);
         const initialized = await transaction.query(
           `INSERT INTO ${qualified(names.schema, commonTables.provisioning)} (id, workspace_id) VALUES (1, $1) ON CONFLICT (id) DO NOTHING RETURNING id`,
@@ -371,6 +376,16 @@ export async function verifyWorkspaceIsolation(client: SqlClient, workspaceId: s
           AND p.prorettype = 'pg_catalog.bool'::regtype AND NOT p.proretset
           AND p.proconfig = ARRAY['search_path=pg_catalog']
           AND pg_get_function_identity_arguments(p.oid) = 'actor text, member uuid, expected integer, choice text, rule_text text, reviewed_actions text[], summary text'
+          AND NOT has_function_privilege($1,p.oid,'EXECUTE WITH GRANT OPTION'))
+        AND NOT ($1 = $3 AND n.nspname = $2 AND p.proowner = n.nspowner AND p.proname = 'tf_set_machine_sizes'
+          AND p.prorettype = 'pg_catalog.bool'::regtype AND NOT p.proretset
+          AND p.proconfig = ARRAY['search_path=pg_catalog']
+          AND pg_get_function_identity_arguments(p.oid) = 'actor text, member uuid, expected integer, next_coding_memory_mib integer, next_browser_memory_mib integer, next_execution_memory_mib integer, next_coding_cpu_millis integer, next_browser_cpu_millis integer, next_execution_cpu_millis integer'
+          AND NOT has_function_privilege($1,p.oid,'EXECUTE WITH GRANT OPTION'))
+        AND NOT ($1 = $3 AND n.nspname = $2 AND p.proowner = n.nspowner AND p.proname = 'tf_set_execution_budgets'
+          AND p.prorettype = 'pg_catalog.bool'::regtype AND NOT p.proretset
+          AND p.proconfig = ARRAY['search_path=pg_catalog']
+          AND pg_get_function_identity_arguments(p.oid) = 'actor text, member uuid, expected integer, next_task_tool_calls integer, next_task_active_milliseconds integer, next_task_credits integer, next_plan_slice_tool_calls integer'
           AND NOT has_function_privilege($1,p.oid,'EXECUTE WITH GRANT OPTION'))
         AND NOT ($1 = $3 AND n.nspname = 'app' AND p.proname = 'invitation_delivery'
           AND pg_get_function_identity_arguments(p.oid) = 'workspace uuid, invitation uuid, action text, envelope jsonb, expiry timestamp with time zone'

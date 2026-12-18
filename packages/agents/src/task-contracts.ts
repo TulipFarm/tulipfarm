@@ -6,7 +6,7 @@ import {
   sourceDependencySchema,
   taskGoogleFileSourceSchema,
 } from '@tulipfarm/access/source-dependencies';
-import { definitionRevisionSchema, scopeSchema, taskLimitsSchema } from './contracts.ts';
+import { defaultTaskLimits, definitionRevisionSchema, scopeSchema, taskLimitsSchema } from './contracts.ts';
 import { procedureSelectionsSchema } from './workspace-skill-contracts.ts';
 
 export { taskLimitsSchema };
@@ -61,7 +61,7 @@ const ownerTaskSourceSchema = z.discriminatedUnion('kind', [
 ]);
 export type OwnerTaskSource = z.infer<typeof ownerTaskSourceSchema>;
 const messageInput = {
-  text: z.string().trim().min(1).max(8000),
+  text: z.string().trim().min(1),
   sources: z.array(ownerTaskSourceSchema).max(20).default([]),
 };
 export const startTaskSchema = z.strictObject({
@@ -70,15 +70,15 @@ export const startTaskSchema = z.strictObject({
   activationId: uuidSchema.optional(),
   mcpSelection: z.strictObject({ selectionId: uuidSchema, version: z.number().int().positive() }).optional(),
   scope: scopeSchema.optional(),
-  limits: taskLimitsSchema.default({ toolCalls: 100, activeMilliseconds: 300000, credits: 100 }),
+  limits: taskLimitsSchema.default(defaultTaskLimits),
   ...messageInput,
 });
 export const delegatedTaskInputSchema = z.strictObject({
   agentId: uuidSchema,
   activationId: uuidSchema.optional(),
   scope: scopeSchema.optional(),
-  limits: taskLimitsSchema.default({ toolCalls: 100, activeMilliseconds: 300000, credits: 100 }),
-  text: z.string().trim().min(1).max(8000),
+  limits: taskLimitsSchema.default(defaultTaskLimits),
+  text: z.string().trim().min(1),
 });
 export const reopenTaskSchema = z.strictObject({
   requestId: uuidSchema,

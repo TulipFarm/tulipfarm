@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { ToolExecutionError } from '@tulipfarm/access';
 import { githubEventFieldsSchema, type GitHubEventFields } from '@tulipfarm/github/event-contracts';
 import { canonical } from '@tulipfarm/workflow-snippets/canonical';
 import {
@@ -9,10 +10,10 @@ import {
   type AutomationTemplate,
 } from './automation-contracts.ts';
 
-export class AutomationError extends Error {
+export class AutomationError extends ToolExecutionError {
   readonly code: 'template-field-missing' | 'template-output-too-large' | 'template-output-empty';
   constructor(code: AutomationError['code']) {
-    super(code);
+    super('Validation', `automation-${code}`, code);
     this.code = code;
     this.name = 'AutomationError';
   }

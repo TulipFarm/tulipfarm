@@ -1,13 +1,16 @@
-import type { ReactNode, RefObject } from 'react';
 import { Link } from '@tanstack/react-router';
 import { ArchiveIcon, ArchiveUpIcon, FolderIcon } from '@tulipfarm/icons';
-import { ReviewCard, ReviewRow, ReviewRows } from '@tulipfarm/sprout/review-card';
+import { ReviewRow, ReviewRows } from '@tulipfarm/sprout/review-card';
 import { Button } from '@tulipfarm/sprout/button';
-import { Disclosure } from '@/components/disclosure';
-import { UnsavedChanges } from '@/features/tables/feedback';
-import type { DraftView, ProjectProposal } from '@tulipfarm/agents/draft-contracts';
+import type { ProjectProposal } from '@tulipfarm/agents/draft-contracts';
 import { workspaceRoute } from '@/router';
-import { TechnicalDetail } from './row-draft-card';
+import {
+  DraftCardShell,
+  DraftTechnicalDetails,
+  draftStatusBadges,
+  TechnicalDetail,
+  type DraftCardSharedProps,
+} from './draft-card-shell';
 
 function changeOf(proposal: ProjectProposal) {
   const { current, settings } = proposal.input;
@@ -27,112 +30,45 @@ function Instructions({ text }: { text: string }) {
   );
 }
 
-export function ProjectDraftCard({
-  id,
-  draft,
-  proposal,
-  locked,
-  sending,
-  dirty,
-  decide,
-  result,
-  feedback,
-  checkStatus,
-}: {
-  id: string;
-  draft: DraftView;
-  proposal: ProjectProposal;
-  locked: boolean;
-  sending: boolean;
-  dirty: boolean;
-  decide: (decision: 'save' | 'dismiss') => void;
-  result: RefObject<HTMLDivElement | null>;
-  feedback: ReactNode;
-  checkStatus: ReactNode;
-}) {
+export function ProjectDraftCard({ shared, proposal }: { shared: DraftCardSharedProps; proposal: ProjectProposal }) {
+  const { id, draft } = shared;
   const { workspaceSlug } = workspaceRoute.useParams();
   const { current, settings, expectedRevision } = proposal.input;
   const change = changeOf(proposal);
   const renamed = current !== null && current.name !== settings.name;
   const instructionsChanged = (current?.instructions ?? '') !== settings.instructions;
-  const badge = {
-    pending: { label: 'Needs approval', variant: 'warning' },
-    preparing: { label: change.doing.replace('…', ''), variant: 'secondary' },
-    saved: { label: change.done[0]!.toUpperCase() + change.done.slice(1), variant: 'info' },
-    dismissed: { label: 'Dismissed', variant: 'secondary' },
-    stale: { label: 'Out of date', variant: 'warning' },
-    failed: { label: `Not ${change.done}`, variant: 'destructive' },
-    continued: { label: 'Continued in builder', variant: 'secondary' },
-  } as const;
+  const badge = draftStatusBadges({ doing: change.doing, done: change.done });
   return (
-    <ReviewCard
+    <DraftCardShell
+      shared={shared}
       label={`Review project ${change.verb.toLowerCase()}`}
       icon={change.icon}
       title={`${change.verb} “${current?.name ?? settings.name}”`}
       badge={badge[draft.status]}
-      settled={draft.status === 'saved' || draft.status === 'dismissed' || draft.status === 'failed'}
-      actions={
-        draft.status === 'pending' ? (
-          <>
+      saveLabel={`${change.verb} project`}
+      saveVariant={change.verb === 'Archive' ? 'destructive' : 'default'}
+      statusMessages={{
+        stale: `${current ? 'The project changed after this draft.' : 'A project with this draft’s ID already exists.'} Nothing was ${change.done}. Ask chat for a fresh draft.`,
+        failed: `The project could not be ${change.done}. Ask chat to retry.`,
+        preparing: `Your approval is recorded. ${change.doing}`,
+        saved: `Project ${change.done}.`,
+        savedExtra:
+          draft.outcome?.kind === 'project' ? (
             <Button
-              variant={change.verb === 'Archive' ? 'destructive' : 'default'}
-              disabled={locked}
-              aria-busy={sending}
-              onClick={() => decide('save')}
+              variant="link"
+              nativeButton={false}
+              render={
+                <Link
+                  to="/$workspaceSlug/projects/$projectId"
+                  params={{ workspaceSlug, projectId: draft.outcome.projectId }}
+                />
+              }
             >
-              {`${change.verb} project`}
+              Open project
             </Button>
-            <Button variant="ghost" disabled={locked} onClick={() => decide('dismiss')}>
-              Not now
-            </Button>
-          </>
-        ) : undefined
-      }
-      status={
-        <>
-          <UnsavedChanges dirty={dirty} />
-          <div ref={result} tabIndex={-1} className="text-sm">
-            {draft.status === 'stale' && (
-              <div className="space-y-2">
-                <p role="status">
-                  {current ? 'The project changed after this draft.' : 'A project with this draft’s ID already exists.'}{' '}
-                  Nothing was {change.done}. Ask chat for a fresh draft.
-                </p>
-                {!draft.outcome && (
-                  <Button variant="ghost" disabled={locked} onClick={() => decide('dismiss')}>
-                    Dismiss draft
-                  </Button>
-                )}
-              </div>
-            )}
-            {draft.status === 'failed' && (
-              <p role="status">The project could not be {change.done}. Ask chat to retry.</p>
-            )}
-            {draft.status === 'preparing' && <p role="status">Your approval is recorded. {change.doing}</p>}
-            {draft.status === 'saved' && (
-              <>
-                <p role="status">Project {change.done}.</p>
-                {draft.outcome?.kind === 'project' && (
-                  <Button
-                    variant="link"
-                    nativeButton={false}
-                    render={
-                      <Link
-                        to="/$workspaceSlug/projects/$projectId"
-                        params={{ workspaceSlug, projectId: draft.outcome.projectId }}
-                      />
-                    }
-                  >
-                    Open project
-                  </Button>
-                )}
-              </>
-            )}
-            {draft.status === 'dismissed' && <p role="status">Draft dismissed. Nothing was {change.done}.</p>}
-          </div>
-          {feedback}
-        </>
-      }
+          ) : undefined,
+        dismissed: `Draft dismissed. Nothing was ${change.done}.`,
+      }}
     >
       <ReviewRows>
         {renamed ? (
@@ -169,16 +105,11 @@ export function ProjectDraftCard({
       {change.verb === 'Create' && (
         <p className="text-xs text-muted-foreground">You will manage the new project and can invite members later.</p>
       )}
-      <Disclosure title="Technical details">
-        <dl aria-label="Technical details" className="grid gap-2 text-xs text-muted-foreground">
-          <TechnicalDetail term="Project ID">
-            {expectedRevision === null ? proposal.targetId : `${proposal.targetId} · Revision ${expectedRevision}`}
-          </TechnicalDetail>
-          <TechnicalDetail term="Draft ID">{id}</TechnicalDetail>
-          <TechnicalDetail term="SHA-256">{draft.digest}</TechnicalDetail>
-        </dl>
-      </Disclosure>
-      {checkStatus}
-    </ReviewCard>
+      <DraftTechnicalDetails id={id} digest={draft.digest}>
+        <TechnicalDetail term="Project ID">
+          {expectedRevision === null ? proposal.targetId : `${proposal.targetId} · Revision ${expectedRevision}`}
+        </TechnicalDetail>
+      </DraftTechnicalDetails>
+    </DraftCardShell>
   );
 }

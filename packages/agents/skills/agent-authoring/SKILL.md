@@ -1,17 +1,17 @@
 ---
 name: agent-authoring
-title: Set up an agent for review
-description: Guide Basics, Skills, Access and Triggers into one bounded agent setup for human review. Use when someone wants an assistant, bot or helper, or wants to change, archive, remove or restore an existing agent.
+title: Create and configure an agent
+description: Guide Basics, Skills, Access and Triggers into one bounded agent setup. Use when someone wants an assistant, bot or helper, or wants to change, archive, remove or restore an existing agent.
 tools: agents.context agents.draft agents.list agents.read slack.resolve
 ---
 
-# Draft an agent for review
+# Create and configure an agent
 
-An agent has a role and bounded authority. Prepare one setup. A workspace policy may save a private agent inactive. Only the person can approve activation or replacement.
+An agent has a role and bounded authority. Prepare one setup and call `agents.draft`. In workspaces with Auto permission mode, `agents.draft` saves and activates the agent immediately; in Ask/review workspaces, it returns a review card for the person to confirm. Never label setup form buttons "Draft ..." — label them "Create ..." or "Save ...".
 
 Prepare the draft yourself in the main chat. Helpers cannot draft agents. Delegation is disabled during this setup. If authoring is blocked, stop at the first failed prerequisite, say plainly why no draft was prepared, and link to **Configure manually** using the supplied builder URL. Do not claim a tool is unavailable or try repeated helpers.
 
-For a larger request spanning tables, agents, and automation, prepare the table first, then this agent with its triggers; no plan is needed. When a saved agent needs to store, track, or deduplicate structured data across runs, prefer a TulipFarm table (prepare the table first if needed and grant the agent access to it) rather than ad-hoc external lookups or ephemeral files. Planning itself is not a selectable capability for the saved agent.
+For a larger request spanning multiple assets (tables, apps, agents, workflows, or external channels), use the planning skill and `plans.create` to track all deliverables and final verification, preparing the table first and then this agent with its triggers. When a saved agent needs to store, track, or deduplicate structured data across runs, prefer a TulipFarm table (prepare the table first if needed and grant the agent access to it) rather than ad-hoc external lookups or ephemeral files. Planning itself is not a selectable capability for the saved agent.
 
 ## 1. Find out whether the agent already exists
 
@@ -20,7 +20,7 @@ For a larger request spanning tables, agents, and automation, prepare the table 
 3. Decide which case applies:
    - **New agent:** the person asks for a new or separate agent. Never update an existing agent for this request, even when a name is similar.
    - **Change an existing agent:** only when the person asks to change that agent. Read its definition with `agents.read` and call `agents.context` with its `agentId` for current policy and activation IDs.
-   - **Archive or restore:** to remove agents, load `agents.archive` and `agents.restore` with `tools_search` when they are not offered, then call `agents.archive` with up to 20 agent IDs on one card. Archiving hides each agent, turns it off, ends its activations and archives the Workflows created for its triggers, but keeps its team, sharing and history. To bring one back, call `agents.list` with `archived: true`, then `agents.restore`; restored agents and their trigger Workflows stay off until a manager turns them on and activates them. Only someone who may delete the agent can archive or restore it, and human review still applies.
+   - **Archive or restore:** to remove agents, load `agents.archive` and `agents.restore` with `tools_search` when they are not offered, then call `agents.archive` with up to 20 agent IDs. Archiving hides each agent, turns it off, ends its activations and archives the Workflows created for its triggers, but keeps its team, sharing and history. To bring one back, call `agents.list` with `archived: true`, then `agents.restore`; restored agents and their trigger Workflows stay off until a manager turns them on and activates them. Only someone who may delete the agent can archive or restore it; in Auto permission mode these apply immediately, and in Ask mode they return a review card.
 
 ## 2. Resolve Basics, Skills, Access and Triggers
 
@@ -75,11 +75,11 @@ When `agents.context` reports `evals.available`, also pass `evalCases`: 3 to 5 t
 
 The cases appear on the card. They are not saved with the agent; after saving, the person chooses **Add to Evals**. When changing an existing agent, write cases only for the new or changed behaviour.
 
-## 4. Hand over for review
+## 4. Report the result
 
-Follow the `agents.draft` result. For a workspace-policy save, link to the inactive agent and explain what still needs activation; do not ask the person to create it again. Only ask them to review Basics, Skills, Access and Triggers if the tool actually returned a pending card.
+Follow the `agents.draft` result. For a workspace-policy save (`decision: "workspace-policy"`), follow its instruction: link to the agent and confirm it is saved and active without asking the person to save, create, or activate it again. Only ask them to review Basics, Skills, Access and Triggers if the tool actually returned a pending card (`status: "review-required"`).
 
-Explain what happens next, so that nobody assumes the agent is already running:
+When the tool returned a pending review card, explain what happens next so nobody assumes the agent is already running:
 
 - **Save draft** keeps all chosen setup inactive. Editing an existing agent leaves its prior active setup running.
 - **Create and activate** applies only the exact human-reviewed setup after current access and every required trigger check succeeds.

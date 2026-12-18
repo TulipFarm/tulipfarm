@@ -13,6 +13,8 @@ import {
 export const proposalMessages: Readonly<Record<string, string>> = {
   'table-activation-unavailable':
     "This table change couldn't be applied, and your table hasn't changed. Select Resume unfinished work to try again.",
+  'table-creation-definition-changed':
+    'This table could not be activated because its saved schema did not match the approved proposal. Ask the assistant for a new proposal.',
   'skill-unavailable':
     'This change uses a skill that is disabled or that you no longer have access to. Ask a workspace admin to enable it or give you access, then try again.',
   'proposal-stale':
@@ -25,6 +27,14 @@ export const proposalMessages: Readonly<Record<string, string>> = {
   'table-title-immutable':
     'Table names and titles are fixed. Ask the assistant for a new proposal that changes only the fields or records.',
   'table-name-unavailable': 'A linked table is not ready. Wait for its setup to finish, then retry.',
+  'table-unique-conflict':
+    'This change conflicts with an existing unique value or identity. Ask the assistant to check the current schema and values, then prepare a corrected proposal.',
+  'table-reference-conflict':
+    'A team, table, or record referenced by this change is no longer available. Ask the assistant to refresh those references and prepare a new proposal.',
+  'table-input-invalid':
+    'A value does not fit the current table schema. Ask the assistant to check the fields and correct the proposal.',
+  'table-schema-unavailable':
+    'Table storage needs an administrator to investigate. No further changes will be applied until the problem is resolved; check the proposal status before resuming.',
 };
 
 export function proposalApi(workspaceId: string, chatId: string, proposalId: string, admin = false) {

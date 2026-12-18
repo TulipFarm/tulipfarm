@@ -179,6 +179,16 @@ test('provider HTTP failures map to a bounded class and keep the stored model-<r
   }
 });
 
+test('Google retry timing respects the longer of the header and provider hint on both routes', () => {
+  const body = { error: { details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '3.5s' }] } };
+  for (const provider of ['google', 'byok-google'] as const) {
+    for (const seconds of [1, 5]) {
+      const error = modelHttpError(response(429, { 'Retry-After': String(seconds) }), body, provider);
+      assert.equal(error.modelDiagnostics.retryAfterMs, Math.max(3500, seconds * 1000));
+    }
+  }
+});
+
 test('provider details are kept for logs only when safe, and prompt echoes are removed', () => {
   const request = JSON.stringify({ messages: [{ role: 'user', content: 'PRIVATE launch plan for the board' }] });
   const error = modelHttpError(

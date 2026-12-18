@@ -1,10 +1,19 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronUpIcon, HelpCircleIcon } from '@tulipfarm/icons';
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, HelpCircleIcon } from '@tulipfarm/icons';
 import { Button } from '@tulipfarm/sprout/button';
 
 export type QuestionDockEntry = {
   id: string;
   prompt: string;
+};
+
+export type QuestionDockControls = {
+  index: number;
+  count: number;
+  collapsed: boolean;
+  focusRequest: number;
+  step: (delta: -1 | 1) => void;
+  collapse: () => void;
 };
 
 type QuestionDockState = {
@@ -221,6 +230,66 @@ export function QuestionDock({ onReturnFocus }: { onReturnFocus?: (() => void) |
         </div>
       )}
       <div ref={dock.setTarget} hidden={!activeEntry || dock.collapsed} />
+    </div>
+  );
+}
+
+export function QuestionDockHeader({
+  dock,
+  label = 'Question',
+  titleId,
+  minimizeTitle = 'Minimize (Esc)',
+  trailing,
+}: {
+  dock: Pick<QuestionDockControls, 'index' | 'count' | 'step' | 'collapse'>;
+  label?: string;
+  titleId?: string | undefined;
+  minimizeTitle?: string;
+  trailing?: ReactNode;
+}) {
+  const minimizeButton = (
+    <Button size="icon-sm" variant="ghost" aria-label="Minimize question" title={minimizeTitle} onClick={dock.collapse}>
+      <ChevronDownIcon size="sm" aria-hidden="true" />
+    </Button>
+  );
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+        <span id={titleId}>{label}</span>
+        {dock.count > 1 && (
+          <div className="flex items-center gap-0.5">
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Previous question"
+              title="Previous question ([)"
+              onClick={() => dock.step(-1)}
+            >
+              <ChevronLeftIcon size="sm" aria-hidden="true" />
+            </Button>
+            <span className="px-1 tabular-nums">
+              {dock.index + 1}/{dock.count}
+            </span>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Next question"
+              title="Next question (])"
+              onClick={() => dock.step(1)}
+            >
+              <ChevronRightIcon size="sm" aria-hidden="true" />
+            </Button>
+          </div>
+        )}
+      </div>
+      {trailing ? (
+        <div className="flex items-center gap-2">
+          {trailing}
+          {minimizeButton}
+        </div>
+      ) : (
+        minimizeButton
+      )}
     </div>
   );
 }

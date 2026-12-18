@@ -1,7 +1,17 @@
-import type { HumanActor } from '@tulipfarm/access';
+import type { HumanActor, SourceDependency } from '@tulipfarm/access';
 import { withHuman } from './saved-policy.ts';
 import { relation, type AgentStorage } from './store.ts';
 import type { createAgentRecordTools } from './record-tools.ts';
+import { unpublishedTableSignal } from './unpublished-table-signal.ts';
+
+export const tableMissScope =
+  'Report only that no table matched among the tables visible to you. This does not establish whether the table exists or is ready elsewhere in the workspace. Do not infer a permission denial.';
+
+const tableSources = (tables: readonly VisibleTable[]) =>
+  tables.map(table => ({ kind: 'table-schema' as const, tableId: table.id, revision: table.savedRevision }));
+
+const missingTableInstruction = (close: readonly VisibleTable[]) =>
+  `${tableMissScope} Write nothing. ${close.length ? `Ask whether they meant one of these visible tables: ${quoted(close.map(table => table.name))}.` : 'Ask them to confirm the table name or team.'} Never show the person a table ID or ask them for one.`;
 
 export const tableWords = (text: string) =>
   text
@@ -154,6 +164,7 @@ export async function chatTableDefinitions<T extends Definitions>(
   actor: HumanActor,
   name: string | undefined,
   result: T,
+  sources: SourceDependency[],
 ) {
   const ownerIds = result.tables.map(table => table.definition.owningTeamId);
   const teams = await ownerTeams(runtime, workspaceId, actor, ownerIds);
@@ -163,6 +174,7 @@ export async function chatTableDefinitions<T extends Definitions>(
   if (!tables.length) {
     const catalog = await withHuman(runtime, workspaceId, actor, 'read', catalogTables);
     const close = await closeVisibleTables(records, workspaceId, actor, catalog, name);
+    sources.push(...tableSources(close));
     const closeTeams = await ownerTeams(
       runtime,
       workspaceId,
@@ -173,7 +185,7 @@ export async function chatTableDefinitions<T extends Definitions>(
       ...result,
       tables,
       similar: close.map(table => listedTable(table, closeTeams)).map(({ name, team }) => ({ name, team })),
-      instruction: `No table you can see is called "${name}", so write nothing. Tell the person no table with that name exists or is ready${close.length ? `. Your reply must list these close names and ask whether they meant one: ${quoted(close.map(table => table.name))}` : ''}. Offer to create the table if they want one. ${rule}`,
+      instruction: missingTableInstruction(close),
     };
   }
   const labels = new Set(tables.map(table => tableWords(table.definition.label)));
@@ -249,8 +261,7 @@ export async function guessedChatTable(
     actor,
     visible.map(table => table.owningTeamId),
   );
-  const sources = (tables: readonly VisibleTable[]) =>
-    tables.map(table => ({ kind: 'table-schema' as const, tableId: table.id, revision: table.savedRevision }));
+  const sources = tableSources;
   const named = (texts: readonly string[]) => mostSpecific(visible.filter(table => namesTable(texts, table.name)));
   const target = found ? visible.find(table => table.id === tableId) : undefined;
   const latestNamed = requireNamed
@@ -269,6 +280,10 @@ export async function guessedChatTable(
     : latestNamed.length
       ? latestNamed
       : named(messages.map(message => message.text));
+  if (!target) {
+    const unpublished = await unpublishedTableSignal(runtime, workspaceId, actor, tableId);
+    if (unpublished) return { result: unpublished, sources: [] };
+  }
   if (found && !target && !requireNamed) return null;
   if (!requireNamed && target && !namesTable(latest, target.name) && !latestNamed.length) return null;
   if (target && (requireNamed ? matches.some(table => table.id === target.id) : namesTable(latest, target.name))) {
@@ -300,7 +315,7 @@ export async function guessedChatTable(
   const names = [...new Set(matches.map(table => (requireNamed ? exactName : tableWords)(table.name)))];
   const prefix = target
     ? `Nothing was written: the person did not name "${target.name}", the table you used. Never ask the person for a table ID.`
-    : 'No table has the ID you used: never make up a table ID, and never ask the person for one.';
+    : `The supplied ID did not resolve. ${tableMissScope} Never invent a table ID or ask the person for one.`;
   if (matches.length === 1) {
     const [table] = matches as [VisibleTable];
     return {
@@ -341,7 +356,7 @@ export async function guessedChatTable(
     result: {
       error: 'table-not-found',
       tables: close.map(table => listedTable(table, closeTeams)),
-      instruction: `${prefix} No table you can see has the name the person used, so write nothing. Tell them no table with that name exists or is ready${close.length ? `. Your reply must list these close names and ask whether they meant one: ${quoted(close.map(table => table.name))}` : ''}. Offer to create the table if they want one. Never show the person a table ID.`,
+      instruction: `${target ? `${prefix} ` : ''}${missingTableInstruction(close)}`,
     },
     sources: sources(close),
   };

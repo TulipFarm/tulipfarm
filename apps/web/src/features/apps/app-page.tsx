@@ -46,7 +46,7 @@ export function useWorkspaceAdmin(workspaceId: string) {
   return membership.state.kind === 'ready' && membership.state.data.role === 'admin';
 }
 
-export function AppGate({ children }: { children: (app: AppDetail) => ReactNode }) {
+export function AppGate({ children }: { children: (app: AppDetail, refresh: () => Promise<void>) => ReactNode }) {
   const { workspace } = workspaceRoute.useRouteContext();
   const appSlug = useParams({ strict: false }).appSlug;
   const list = useApps(workspace.id);
@@ -94,7 +94,7 @@ export function AppGate({ children }: { children: (app: AppDetail) => ReactNode 
   return (
     <>
       {(list.state.refreshing || detail.state.refreshing) && <RefreshingIndicator label="Refreshing app…" />}
-      {children(detail.state.data)}
+      {children(detail.state.data, detail.refresh)}
     </>
   );
 }

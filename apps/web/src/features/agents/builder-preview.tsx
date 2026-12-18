@@ -7,9 +7,9 @@ import {
   ShieldCheckIcon,
   WrenchIcon,
 } from '@tulipfarm/icons';
-import { AgentMark } from '@/components/agent-mark';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
+import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@tulipfarm/sprout/tabs';
 import { Disclosure } from '@/components/disclosure';
 import { toolLabels } from './labels';
@@ -51,7 +51,7 @@ export function AgentDraftSummary({
       {showIdentity ? (
         <div className="flex min-w-0 items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2.5">
-            <AgentMark size={32} />
+            <MonsterAvatar size={32} />
             <h3 className="min-w-0 wrap-anywhere text-base font-medium text-foreground">
               {name.trim() || 'Untitled agent'}
             </h3>
@@ -223,7 +223,7 @@ export function AgentBuilderPreview({
   return (
     <section aria-label="Draft agent" className="grid min-w-0 gap-5 rounded-xl border bg-card p-4 sm:p-5">
       <div className="flex min-w-0 items-start gap-3">
-        <AgentMark size={40} />
+        <MonsterAvatar size={40} />
         <div className="grid min-w-0 flex-1 gap-1">
           <h2 className="wrap-anywhere text-base font-medium text-foreground">{name.trim() || 'Your new agent'}</h2>
           <p className="text-sm text-muted-foreground">{team ?? 'Personal agent'}</p>

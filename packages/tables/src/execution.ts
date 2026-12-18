@@ -13,7 +13,6 @@ import {
 } from '@tulipfarm/access';
 import { errorAttributes, errorSite, log, trackEvent } from '@tulipfarm/observability';
 import { withMaintenanceTransaction } from '@tulipfarm/workspace-storage/provisioning';
-import { afterCommit } from '@tulipfarm/workspace-storage/runtime';
 import { canonicalJson } from './canonical.ts';
 import {
   proposalManifestSchema,
@@ -24,7 +23,7 @@ import {
   type TableEffect,
 } from './proposal-contracts.ts';
 import { tableProposalDigest } from './proposals.ts';
-import { tablePolicyReceipt } from '@tulipfarm/conversations/tool-activity-history';
+import { tablePlanApprovalReceipt, tablePolicyReceipt } from '@tulipfarm/conversations/tool-activity-history';
 import { readReviewPolicy, shouldAsk } from '@tulipfarm/workspace-storage/action-review';
 import {
   addedFileIds,
@@ -43,7 +42,7 @@ import {
 } from './proposal-data.ts';
 import { evaluateTransforms } from './transforms.ts';
 import { fieldIdSchema, validateRecord, type TableDefinition, type TableValues } from './definition.ts';
-import { table, type TableRuntime, type TableTransaction } from './service-store.ts';
+import { table, tableDatabaseError, type TableRuntime, type TableTransaction } from './service-store.ts';
 import * as store from './store.ts';
 import { effectiveProposalSources } from './proposal-sources.ts';
 import { requireNoMcpDerived } from '@tulipfarm/access';
@@ -145,7 +144,7 @@ async function admit(held: TableTransaction, manifest: ProposalManifest, plan: R
     throw new TableProposalError('proposal-expired');
   const admission = (
     await tx.client.query(
-      `SELECT d.decision IS NULL AS policy FROM ${table(tx, 'tf_table_proposals')} p LEFT JOIN ${table(tx, 'tf_table_proposal_decisions')} d ON d.proposal_id=p.id AND d.digest=p.digest AND d.membership_id=p.membership_id WHERE p.id=$1 AND p.expires_at>clock_timestamp()
+      `SELECT d.decision IS NULL AND NOT ${tablePlanApprovalReceipt(name => table(tx, name), tx.commonVersion, true)} AS policy FROM ${table(tx, 'tf_table_proposals')} p LEFT JOIN ${table(tx, 'tf_table_proposal_decisions')} d ON d.proposal_id=p.id AND d.digest=p.digest AND d.membership_id=p.membership_id WHERE p.id=$1 AND p.expires_at>clock_timestamp()
         AND (d.decision='approve' OR (d.decision IS NULL AND ${tablePolicyReceipt(name => table(tx, name), tx.commonVersion, true)}))`,
       [manifest.id],
     )
@@ -259,7 +258,9 @@ export function createTablePublication(
   options: ExecutionAccess & { runtime: TableRuntime; prepareRevision: PrepareTableDefinition },
 ) {
   const transaction = <T>(workspaceId: string, action: (tx: TableTransaction) => Promise<T>) =>
-    options.runtime.transaction(workspaceId, executionCompatibility, action);
+    options.runtime.transaction(workspaceId, executionCompatibility, action).catch(error => {
+      throw tableDatabaseError(error, 'tables.publication');
+    });
   return async (workspaceId: string, proposalId: string) => {
     const pending = await transaction(workspaceId, async tx => {
       const manifest = await load(tx, proposalId),
@@ -341,12 +342,44 @@ export function createTablePublication(
         job.table_id,
         prepared.commit,
       ]);
-      if (!plan.before)
-        afterCommit(tx.client, () =>
-          trackEvent('table_created', { userId: manifest.requester.userId, workspaceId }, { table_id: job.table_id }),
-        );
       return 'ready' as const;
     });
+  };
+}
+
+export function createTableProposalCompletionTelemetry(options: { runtime: TableRuntime; track?: typeof trackEvent }) {
+  const emit = options.track ?? trackEvent;
+  const transaction = <T>(workspaceId: string, action: (tx: TableTransaction) => Promise<T>) =>
+    options.runtime.transaction(workspaceId, executionCompatibility, action);
+  return async (workspaceId: string, proposalId: string) => {
+    const created = await transaction(workspaceId, async tx => {
+      const proposal = await tx.client.query<{ manifest: unknown }>(
+        `SELECT manifest FROM ${table(tx, 'tf_table_proposals')} WHERE id=$1 AND redacted_at IS NULL`,
+        [proposalId],
+      );
+      if (!proposal.rowCount) return null;
+      const manifest = proposalManifestSchema.parse(proposal.rows[0]!.manifest);
+      const newTableIds = manifest.plans.filter(plan => !plan.before).map(plan => plan.input.tableId);
+      if (!newTableIds.length) return null;
+      const applied = await tx.client.query<{ table_id: string }>(
+        `SELECT e.table_id
+         FROM ${table(tx, 'tf_table_executions')} e
+         JOIN ${table(tx, 'tf_table_catalog')} c ON c.id=e.table_id
+         WHERE e.proposal_id=$1
+           AND e.phase='completed'
+           AND e.table_id=ANY($2::uuid[])
+           AND c.applied_revision IS NOT NULL`,
+        [proposalId, newTableIds],
+      );
+      return {
+        userId: manifest.requester.userId,
+        tableIds: applied.rows.map(row => row.table_id),
+      };
+    });
+    if (!created) return;
+    for (const tableId of created.tableIds) {
+      emit('table_created', { userId: created.userId, workspaceId }, { table_id: tableId });
+    }
   };
 }
 
@@ -1015,6 +1048,15 @@ export function createTableExecution(
         },
       });
     } catch (cause) {
+      const databaseError = tableDatabaseError(cause, 'tables.execution');
+      if (
+        typeof cause === 'object' &&
+        cause !== null &&
+        'code' in cause &&
+        (['40001', '40P01', '55P03'].includes(String(cause.code)) ||
+          (cause.code === '23505' && 'constraint' in cause && cause.constraint === 'tf_table_execution_live'))
+      )
+        return 'wait';
       const creationGuardReason =
         cause instanceof Error &&
         'code' in cause &&
@@ -1052,7 +1094,9 @@ export function createTableExecution(
               ? 'table-activation-unavailable'
               : creationGuardReason === 'receipt-unattributed'
                 ? 'proposal-conflict'
-                : 'proposal-stale',
+                : creationGuardReason === 'definition-changed'
+                  ? 'table-creation-definition-changed'
+                  : 'proposal-stale',
           )
         : cause instanceof Error &&
             'code' in cause &&
@@ -1062,7 +1106,7 @@ export function createTableExecution(
             typeof cause.where === 'string' &&
             cause.where.includes('.tf_table_import_completion_current()')
           ? new TableProposalError('proposal-stale')
-          : cause;
+          : databaseError;
       const timeout =
         error instanceof ExecutionBudgetExceeded ||
         (typeof error === 'object' &&
@@ -1116,42 +1160,18 @@ export function createTableExecution(
           },
         });
       }
-      if (
-        typeof error === 'object' &&
-        error !== null &&
-        'code' in error &&
-        error.code === '23505' &&
-        'constraint' in error &&
-        error.constraint === 'tf_table_execution_live'
-      )
-        return 'wait';
       if (error instanceof store.GenerationError && error.code === 'stale-record') return 'wait';
-      const constraintFailure =
-        typeof error === 'object' &&
-        error !== null &&
-        'code' in error &&
-        ['23505', '23503', '23514', '23502'].includes(String(error.code));
-      const storageFault =
-        typeof error === 'object' && error !== null && 'code' in error && /^42[0-9A-Z]{3}$/.test(String(error.code));
       if (
         error instanceof AccessDenied ||
         error instanceof TableProposalError ||
         error instanceof store.GenerationError ||
-        error instanceof WorkspaceMemberError ||
-        constraintFailure ||
-        storageFault
+        error instanceof WorkspaceMemberError
       ) {
         if (
           error instanceof TableProposalError &&
           ['proposal-redacted', 'proposal-not-approved', 'dependency-unfinished'].includes(error.code)
         )
           return 'blocked';
-        if (storageFault)
-          log('warn', 'activity', 'call_failed', {
-            operation: 'tables.execution',
-            ...errorAttributes(error),
-            'error.site': errorSite(error),
-          });
         const blocked = await withMaintenanceTransaction({
           workspaceId,
           connectionString: await options.resolveMigrationCredential(workspaceId),
@@ -1196,9 +1216,7 @@ export function createTableExecution(
                       error instanceof store.GenerationError ||
                       error instanceof WorkspaceMemberError
                     ? error.code
-                    : storageFault
-                      ? 'storage-fault'
-                      : 'invalid-transform';
+                    : 'invalid-transform';
             await tx.client.query(
               `UPDATE ${table(tx, 'tf_table_executions')} SET phase='blocked',error_code=$2,timeout_failures=0,resumed_sequence=COALESCE((SELECT max(sequence) FROM ${table(tx, 'tf_table_proposal_controls')} WHERE proposal_id=$3),-1) WHERE id=$1`,
               [job.id, code, proposalId],

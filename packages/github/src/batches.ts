@@ -3,6 +3,7 @@ import { observeFetch } from '@tulipfarm/observability';
 import { z } from 'zod';
 import {
   AccessDenied,
+  flushDeferredRemoteSourceChecks,
   remoteSourceCheckDeadline,
   SourceAuthorizationUnavailable,
   requirePersonalGitHubSelection,
@@ -262,18 +263,18 @@ export function createGitHubBatches(options: BatchOptions) {
       for (const action of value.actions) if (action.kind === 'release.asset-upload') releaseUploadBytes(action);
       if (
         value.actions.some(
-          action =>
-            'body' in action &&
-            (action.body.length > 15900 || (rejectsBodyMarker(action) && action.body.includes('<!-- tulipfarm:'))),
+          action => 'body' in action && rejectsBodyMarker(action) && action.body.includes('<!-- tulipfarm:'),
         )
       )
-        throw new GitHubBatchError('batch-conflict');
-      if (
-        value.actions.some(
-          action => isFileWrite(action) && (action.message.length > 900 || action.message.includes('<!-- tulipfarm:')),
-        )
-      )
-        throw new GitHubBatchError('batch-conflict');
+        throw new GitHubBatchError(
+          'batch-conflict',
+          'Action body must not contain reserved markers. Clean the body and propose again.',
+        );
+      if (value.actions.some(action => isFileWrite(action) && action.message.includes('<!-- tulipfarm:')))
+        throw new GitHubBatchError(
+          'batch-conflict',
+          'Commit message must not contain reserved markers. Clean the message and propose again.',
+        );
       return access(workspaceId, actor, context, async tx => {
         await requireGitHubSources(tx, [
           'taskId' in origin
@@ -494,6 +495,7 @@ export function createGitHubBatches(options: BatchOptions) {
                     const fetcher = executionFetch(tx, claimed.actor, claimed.row.snapshot);
                     await freshBatch(tx, claimed.actor, await loadBatch(tx, claimed.actor, conversationId, id));
                     await check(tx, claimed.actor, claimed.row.snapshot);
+                    flushDeferredRemoteSourceChecks();
                     return prepareFileCommit({
                       operation,
                       credential,
@@ -534,6 +536,7 @@ export function createGitHubBatches(options: BatchOptions) {
               )
                 throw new GitHubBatchError('batch-conflict');
               await check(tx, claimed.actor, claimed.row.snapshot);
+              flushDeferredRemoteSourceChecks();
               try {
                 await requireWriteTarget(operation, credential, fetcher, true);
               } catch (error) {

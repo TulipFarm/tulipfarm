@@ -1,13 +1,16 @@
 import { z } from 'zod';
+import { creditRates } from '@tulipfarm/extensions';
 import { qualified } from './names.ts';
 import type { SqlClient } from './transactions.ts';
 import {
   usageFilterDimensions,
+  usageResourceCategorySchema,
   type UsageDimension,
   type UsageFilterDimension,
   type UsageMeasures,
   type UsagePaidBy,
   type UsageQuery,
+  type UsageResource,
 } from './model-usage-contracts.ts';
 
 type Transaction = { client: SqlClient; schema: string; commonVersion?: number };
@@ -122,6 +125,18 @@ function factsSql(tx: Transaction) {
   const recorded = hasModelUsage(tx)
     ? table(tx, 'tf_model_usage')
     : `(SELECT NULL::text AS id,NULL::timestamptz AS occurred_at,NULL::text AS activity,NULL::uuid AS membership_id,NULL::uuid AS agent_id,NULL::text AS model_id,NULL::text AS model_provider,NULL::text AS paid_by,NULL::uuid AS connection_id,NULL::bigint AS input_tokens,NULL::bigint AS output_tokens,NULL::bigint AS list_pico_usd,NULL::boolean AS fallback,NULL::text AS fallback_reason,NULL::uuid AS fallback_from_connection WHERE false)`;
+  const rates = creditRates();
+  const unitCostCases = [
+    rates.storage > 0n
+      ? `WHEN u.pricing_revision='units' AND u.activity='storage' THEN u.charged::numeric / ${rates.storage}::numeric`
+      : '',
+    rates.compute > 0n
+      ? `WHEN u.pricing_revision='units' AND u.activity IN ('compute','app-build','app-hosting') THEN u.charged::numeric / ${rates.compute}::numeric`
+      : '',
+  ].filter(Boolean);
+  const listPicoUsd = unitCostCases.length
+    ? `COALESCE(m.list_pico_usd::numeric,u.provider_pico_usd::numeric,CASE ${unitCostCases.join(' ')} ELSE 0 END)`
+    : `COALESCE(m.list_pico_usd::numeric,u.provider_pico_usd::numeric,0)`;
   const ledger = `
     SELECT COALESCE(m.occurred_at,u.created_at) AS at,
       COALESCE(m.activity,${activity}) AS activity,
@@ -134,7 +149,7 @@ function factsSql(tx: Transaction) {
       COALESCE(m.input_tokens,${attemptInput}) AS input_tokens,
       COALESCE(m.output_tokens,${tokens('output')}) AS output_tokens,
       u.charged::numeric AS charged,
-      COALESCE(m.list_pico_usd::numeric,u.provider_pico_usd::numeric,0) AS list_pico_usd,
+      ${listPicoUsd} AS list_pico_usd,
       COALESCE(m.fallback,a.role='fallback',false) AS fallback,
       COALESCE(m.fallback_reason,CASE WHEN a.role='fallback' THEN ${fallbackReasonSql(primaryReason)} END) AS fallback_reason,
       m.fallback_from_connection AS fallback_from
@@ -163,12 +178,14 @@ function factsSql(tx: Transaction) {
   return [ledger, knowledge, unmetered].filter(Boolean).join('\n UNION ALL \n');
 }
 
+const resourceActivitySql = `activity IN ('storage','compute','app-build','app-hosting')`;
+
 function visibleSql(tx: Transaction) {
   return `
   facts AS (${factsSql(tx)}),
   scoped AS (
     SELECT f.*, COALESCE($3::boolean OR f.member_id=$4::uuid,false) AS own FROM facts f
-    WHERE $3::boolean OR f.member_id=$4::uuid OR f.paid_by <> 'plan'
+    WHERE NOT (${resourceActivitySql}) AND ($3::boolean OR f.member_id=$4::uuid OR f.paid_by <> 'plan')
   ),
   v AS (
     SELECT at AT TIME ZONE $5::text AS local_at,activity,COALESCE($6::jsonb ->> model_id,model_id) AS model_id,provider,paid_by,input_tokens,output_tokens,charged,list_pico_usd,
@@ -229,6 +246,15 @@ function measures(row: z.infer<typeof measureRow>): UsageMeasures {
   };
 }
 
+const resourceRow = z.object({
+  category: usageResourceCategorySchema,
+  activity: z.string(),
+  id: z.string(),
+  events: z.string(),
+  charged: z.string(),
+  billed: z.string(),
+});
+
 const rowLimit = 2000;
 const seriesLimit = 10_000;
 
@@ -244,7 +270,7 @@ export async function modelUsageReport(
     .parse(
       (
         await tx.client.query(
-          `WITH facts AS (${factsSql(tx)}) SELECT DISTINCT model_id FROM facts WHERE model_id IS NOT NULL`,
+          `WITH facts AS (${factsSql(tx)}) SELECT DISTINCT model_id FROM facts WHERE NOT (${resourceActivitySql}) AND model_id IS NOT NULL`,
           [query.from, query.to],
         )
       ).rows,
@@ -292,6 +318,28 @@ export async function modelUsageReport(
     const dimension = option.dimension as UsageFilterDimension;
     (optionsByDimension[dimension] ??= []).push({ value: option.value ?? '', ...measures(option) });
   }
+  const resourcesSql = `WITH facts AS (${factsSql(tx)})
+    SELECT CASE WHEN activity='storage' THEN 'storage' ELSE 'compute' END AS category,
+      activity,
+      COALESCE(model_id,activity) AS id,
+      count(*)::text AS events,
+      COALESCE(sum(charged),0)::text AS charged,
+      COALESCE(sum(list_pico_usd),0)::text AS billed
+    FROM facts
+    WHERE ${resourceActivitySql}
+    GROUP BY 1,2,3
+    ORDER BY sum(charged) DESC, 3 ASC`;
+  const resources: UsageResource[] = z
+    .array(resourceRow)
+    .parse((await tx.client.query(resourcesSql, [query.from, query.to])).rows)
+    .map(row => ({
+      category: row.category,
+      activity: row.activity,
+      id: row.id,
+      events: Number(row.events),
+      credits: pico(row.charged),
+      billedUsd: pico(row.billed),
+    }));
   const detailSince = hasModelUsage(tx)
     ? z
         .object({ since: z.date().nullable() })
@@ -302,6 +350,7 @@ export async function modelUsageReport(
     rows: rows.slice(0, rowLimit).map(row => ({ keys: row.keys.map(key => key ?? ''), ...measures(row) })),
     series: series.map(row => ({ date: row.date, key: row.key ?? '', ...measures(row) })),
     options: optionsByDimension,
+    resources,
     detailSince: detailSince?.toISOString() ?? null,
     truncated: rows.length > rowLimit || series.length >= seriesLimit,
   };

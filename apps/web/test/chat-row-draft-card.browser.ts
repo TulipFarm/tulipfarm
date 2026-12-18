@@ -291,6 +291,8 @@ test('row review drafts show the exact change and act only on the member decisio
         if (path === '/v1/feature-flags') return route.fulfill({ json: {} });
         if (path.endsWith('/inbox')) return route.fulfill({ json: { items: [], open: 0 } });
         if (path.endsWith('/integrations')) return route.fulfill({ json: { integrations: [] } });
+        if (path.endsWith('/agents')) return route.fulfill({ json: { agents: [], nextCursor: null } });
+        if (path.endsWith('/workflows')) return route.fulfill({ json: [] });
         if (path.endsWith('/github/accounts')) return route.fulfill({ json: { configured: true, accounts: [] } });
         if (path.endsWith(`/github/chats/${chatId}/selection`))
           return route.fulfill({ json: { accountId: null, generation: null, version: 0 } });

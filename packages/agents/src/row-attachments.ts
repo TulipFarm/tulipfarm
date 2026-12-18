@@ -10,8 +10,11 @@ import {
 import { chargedBytes } from '@tulipfarm/files';
 import { sniffMediaType } from '@tulipfarm/media';
 import { activeGeneration } from '@tulipfarm/tables/store';
+import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { deliverRowFiles, rowExists } from './row-assignments.ts';
-import { relation, type AgentTransaction } from './store.ts';
+import type { AgentTransaction } from './store.ts';
+
+const relation = (tx: { schema: string }, name: string) => qualified(tx.schema, name);
 
 export const descriptionAttachmentLimit = 10;
 export const commentAttachmentLimit = 5;

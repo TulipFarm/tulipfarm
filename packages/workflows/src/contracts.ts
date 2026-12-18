@@ -106,7 +106,7 @@ const templatePlaceholder = /\{\{\s*([a-z][a-z0-9_]{0,47})\s*\}\}/g;
 export const slackTemplateSchema = z
   .strictObject({
     kind: z.literal('template'),
-    template: z.string().min(1).max(4000),
+    template: z.string().min(1),
     values: z
       .record(name, valueSchema)
       .refine(values => Object.keys(values).length >= 1 && Object.keys(values).length <= 16, 'Map 1 to 16 values'),
@@ -193,12 +193,20 @@ export const comparisonSchema = z.discriminatedUnion('op', [
   z.strictObject({ left: valueSchema, op: z.enum(['is-empty', 'not-empty']) }),
 ]);
 export type Comparison = z.infer<typeof comparisonSchema>;
+export const defaultTaskLimits = { toolCalls: 200, activeMilliseconds: 7200000, credits: 200 };
+export const maximumTaskLimits = { toolCalls: 2000, activeMilliseconds: 28800000, credits: 20000 };
+export const configurableMaximumTaskLimits = { toolCalls: 20000, activeMilliseconds: 86400000, credits: 200000 };
 export const agentTaskLimitsSchema = z.strictObject({
-  toolCalls: z.number().int().min(1).max(1000).default(100),
-  activeMilliseconds: z.number().int().min(1000).max(3600000).default(300000),
-  credits: z.number().int().min(1).max(10000).default(100),
+  toolCalls: z.number().int().min(1).max(configurableMaximumTaskLimits.toolCalls).default(defaultTaskLimits.toolCalls),
+  activeMilliseconds: z
+    .number()
+    .int()
+    .min(1000)
+    .max(configurableMaximumTaskLimits.activeMilliseconds)
+    .default(defaultTaskLimits.activeMilliseconds),
+  credits: z.number().int().min(1).max(configurableMaximumTaskLimits.credits).default(defaultTaskLimits.credits),
 });
-export const workflowCodingAgents = ['claude-code', 'codex', 'copilot'] as const;
+export const workflowCodingAgents = ['claude-code', 'codex', 'copilot', 'pi'] as const;
 export const workflowRepositorySchema = z
   .string()
   .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/)
@@ -239,7 +247,7 @@ export const stepSchema = z.discriminatedUnion('kind', [
     context: valueSchema.optional(),
     triggerContext: z.boolean().optional(),
     activationId: idSchema.optional(),
-    limits: agentTaskLimitsSchema.default({ toolCalls: 100, activeMilliseconds: 300000, credits: 100 }),
+    limits: agentTaskLimitsSchema.default(defaultTaskLimits),
   }),
   z.strictObject({
     id: name,
@@ -315,7 +323,7 @@ export const codingStepJobSchema = z.strictObject({
   model: codingModelSchema.nullable().default(null),
   repository: workflowRepositorySchema,
   branch: codingBranchSchema.nullable(),
-  prompt: z.string().min(1).max(16000),
+  prompt: z.string().min(1),
   pullRequest: z.boolean(),
   title: z.string().min(1).max(256).nullable(),
   githubAccount: githubLoginSchema.nullable().default(null),
@@ -328,7 +336,7 @@ export const codingStepOutputSchema = z.strictObject({
   agent: z.enum(workflowCodingAgents),
   repository: workflowRepositorySchema,
   base: z.string().max(255).nullable(),
-  message: z.string().max(4000),
+  message: z.string(),
   files: z.array(z.string().max(1024)).max(100),
   diffTruncated: z.boolean(),
   branch: z.string().max(255).nullable(),
@@ -352,8 +360,8 @@ export const codingStepResultSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('failed'),
     error: z.enum(codingStepErrors),
-    message: z.string().max(4000).default(''),
-    log: z.string().max(4096).optional(),
+    message: z.string().default(''),
+    log: z.string().optional(),
   }),
 ]);
 export type CodingStepResult = z.infer<typeof codingStepResultSchema>;
@@ -977,6 +985,7 @@ export const runSourceSchema = z.enum([
   'gmail',
   'record',
   'row',
+  'retry',
 ]);
 export const runSchema = z.object({
   id: idSchema,
@@ -1021,6 +1030,7 @@ export type RunHistoryQuery = z.infer<typeof runHistoryQuerySchema>;
 export const runHistoryPageSchema = z.object({
   runs: z.array(runSchema.extend({ steps: z.array(receiptSchema) })),
   nextCursor: runHistoryCursorSchema.nullable(),
+  totalCount: z.number().int().nonnegative().optional(),
 });
 export const definitionQuerySchema = z.strictObject({
   revision: z.union([z.enum(['saved', 'active']), idSchema]).default('saved'),

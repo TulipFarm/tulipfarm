@@ -108,8 +108,6 @@ function modelHint(model: ComposerModel, medianCost: number | null): string | nu
   const parts: string[] = [];
   if (model.isDefault) parts.push('Recommended');
   if (typeof model.speed === 'number' && model.speed >= 90) parts.push('Fast');
-  else if (/fast|flash|mini|haiku|nano/i.test(model.label)) parts.push('Fast');
-  else if (/opus|pro|o1|o3|o4|reason/i.test(model.label)) parts.push('Deep reasoning');
   if (!model.plan && typeof model.cost === 'number' && medianCost !== null && medianCost > 0) {
     if (model.cost <= medianCost * 0.5) parts.push('Low credit cost');
     else if (model.cost >= medianCost * 2.2) parts.push('Higher credit cost');

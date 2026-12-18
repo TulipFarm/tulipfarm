@@ -69,6 +69,7 @@ export function registerSecrets(
   auth: SecretsHttpAuth,
   service: { secrets: Secrets; requests: SecretRequests },
   wakeTask?: (workspaceId: string, taskId: string) => Promise<void>,
+  wakeChat?: (workspaceId: string, conversationId: string) => void,
 ) {
   app.register(async routes => {
     const validation = routeValidation({
@@ -242,9 +243,10 @@ export function registerSecrets(
 
     const requests = '/workspaces/:workspaceId/secret-requests/:requestId';
     const wake = async (workspaceId: string, user: string, requestId: string) => {
-      if (!wakeTask) return;
+      if (!wakeTask && !wakeChat) return;
       const origin = await service.requests.origin(workspaceId, user, requestId);
-      if (origin.kind === 'task') await wakeTask(workspaceId, origin.taskId);
+      if (origin.kind === 'task') await wakeTask?.(workspaceId, origin.taskId);
+      else if (origin.kind === 'chat') wakeChat?.(workspaceId, origin.conversationId);
     };
     const form = (request: FastifyRequest) => secretRequestParams.parse(request.params);
     routes.get(

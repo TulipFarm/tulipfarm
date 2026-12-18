@@ -11,6 +11,7 @@ import {
 } from '@tulipfarm/agents/authoring-assistance-contracts';
 import { draftDecisionSchema } from '@tulipfarm/agents/draft-contracts';
 import { catalogFixture } from '@/features/models/catalog-fixture';
+import { installMockFetch } from '@/lib/dev-mock-api';
 
 if (import.meta.env.DEV && /^\/agent-builder-mock(?:\/|$)/.test(window.location.pathname)) {
   const id = '12121212-1212-4212-8212-121212121212';
@@ -45,7 +46,6 @@ if (import.meta.env.DEV && /^\/agent-builder-mock(?:\/|$)/.test(window.location.
     },
   ];
   const catalog = catalogFixture(['gpt-luna', 'claude-sonnet', 'gemini-flash', 'acme-chat']);
-  const originalFetch = window.fetch.bind(window);
   const commands = new Map<string, unknown>();
   const storageKey = 'tulipfarm:agent-builder-mock:v1';
   const stored = sessionStorage.getItem(storageKey);
@@ -165,11 +165,7 @@ if (import.meta.env.DEV && /^\/agent-builder-mock(?:\/|$)/.test(window.location.
     nextBefore: null,
     hasGitHubProposals: false,
   };
-  window.fetch = async (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin);
-    if (!url.pathname.startsWith('/v1/')) return originalFetch(input, init);
-    const path = url.pathname;
-    const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+  installMockFetch(async ({ url, path, method, init }) => {
     if (path === '/v1/user/visit') return Response.json({ firstSession: false });
     if (method === 'GET') {
       if (path === '/v1/auth/get-session')
@@ -374,5 +370,5 @@ if (import.meta.env.DEV && /^\/agent-builder-mock(?:\/|$)/.test(window.location.
       return Response.json(receipt);
     }
     return Response.json({ error: 'not-available-in-agent-builder-mock' }, { status: 404 });
-  };
+  });
 }

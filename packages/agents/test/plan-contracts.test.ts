@@ -350,6 +350,54 @@ test('assignments must resolve to declared specialists and cancelling a group ca
   assert.equal(result.nodes.find(node => node.key === 'b').reason, 'Out of scope');
 });
 
+test('plan task specs validate table references and workflow steps through create and revise', () => {
+  const initial = buildInitialPlan(
+    createPlanSchema.parse({
+      title: 'Signup pipeline',
+      tasks: [
+        {
+          key: 'signups',
+          title: 'Create Signups table',
+          specs: [
+            {
+              kind: 'table',
+              name: 'Signups',
+              columns: [
+                { name: 'email', type: 'email', required: true },
+                { name: 'event_id', type: 'relationship', references: 'Webhook Events' },
+              ],
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  const created = initial.nodes.find(task => task.key === 'signups');
+  assert.equal(created?.specs?.length, 1);
+  assert.equal(created?.specs?.[0]?.kind, 'table');
+  const updated = applyPlanMutations(
+    initial.nodes,
+    [
+      {
+        op: 'revise',
+        key: 'signups',
+        specs: [
+          {
+            kind: 'workflow',
+            name: 'Signup Processor',
+            trigger: 'POST /hooks/signups',
+            steps: [{ name: 'Verify signature' }, { name: 'Upsert Signups' }],
+          },
+        ],
+      },
+    ],
+    coordinator,
+  );
+  const rewritten = updated.nodes.find(task => task.key === 'signups');
+  assert.equal(rewritten?.specs?.length, 1);
+  assert.equal(rewritten?.specs?.[0]?.kind, 'workflow');
+});
+
 test('input schemas bound text, keys, batches and specialist tools', () => {
   assert.equal(createPlanSchema.safeParse({ title: 'x', tasks: [] }).success, false);
   assert.equal(createPlanSchema.safeParse({ title: 'x', tasks: [{ key: 'Bad Key', title: 'x' }] }).success, false);
@@ -374,7 +422,7 @@ test('input schemas bound text, keys, batches and specialist tools', () => {
     false,
   );
   assert.equal(
-    createPlanSchema.safeParse({ title: 'x', tasks: [{ key: 'a', title: 'x' }], budget: { credits: 10001 } }).success,
+    createPlanSchema.safeParse({ title: 'x', tasks: [{ key: 'a', title: 'x' }], budget: { credits: 200001 } }).success,
     false,
   );
   const mutation = { op: 'retry', key: 'a' };
@@ -395,6 +443,7 @@ test('input schemas bound text, keys, batches and specialist tools', () => {
     title: 'A',
     brief: '',
     criteria: [],
+    specs: [],
     dependsOn: [],
     assignee: null,
   });
@@ -433,7 +482,7 @@ test('work blocked only by its dependencies always explains which dependency it 
     'a stored blocked reason is rebuilt, not kept',
   );
   const long = [work('a', { state: 'failed', title: 'x'.repeat(planLimits.reason) }), work('b', { dependsOn: ['a'] })];
-  assert.equal(advancePlan(long)[0].reason.length, planLimits.reason);
+  assert.equal(advancePlan(long)[0].reason, `Waiting on "${'x'.repeat(planLimits.reason)}", which failed.`);
 });
 
 test('stored blocked work without a reason gets one derived for display', () => {

@@ -1,4 +1,4 @@
-import { AccessDenied, type AuthorizationTransaction } from '@tulipfarm/access';
+import { InvestigationBoundaryDenied, type AuthorizationTransaction } from '@tulipfarm/access';
 import { investigationActive } from '@tulipfarm/github/investigation';
 
 const investigationTools = new Set([
@@ -17,5 +17,5 @@ export async function requireInvestigationToolBoundary(
 ) {
   if (investigationTools.has(tool)) return;
   if (await investigationActive(tx, 'taskId' in origin ? { taskId: origin.taskId } : origin.conversationId))
-    throw new AccessDenied();
+    throw new InvestigationBoundaryDenied();
 }

@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { lockAuthorization } from '@tulipfarm/access';
-import { qualified, type createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
+import { afterCommit, qualified, type createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
+import { publishRealtimeEvent } from '@tulipfarm/workspace-storage/realtime';
 import {
   activeRecommendationMembers,
   recordRecommendationChange,
@@ -43,10 +44,10 @@ export function createRecommendationWork(runtime: Runtime) {
   }
 
   async function notify(tx: RecommendationTransaction, workspaceId: string, membershipId: string, generation: number) {
-    await tx.client.query('SELECT pg_notify($1,$2)', [
-      recommendationEventChannel,
-      JSON.stringify({ workspaceId, membershipId, version: generation, kind: 'changed' }),
-    ]);
+    const payload = JSON.stringify({ workspaceId, membershipId, version: generation, kind: 'changed' });
+    afterCommit(tx.client, () => {
+      void publishRealtimeEvent(recommendationEventChannel, payload);
+    });
   }
   async function track(tx: RecommendationTransaction, membershipId: string, sources: RecommendationSource[]) {
     await tx.client.query(
@@ -343,6 +344,10 @@ export function createRecommendationWork(runtime: Runtime) {
 
     expireInvitations(workspaceId: string) {
       return runtime.transaction(z.uuid().parse(workspaceId), recommendationCompatibility, async tx => {
+        const due = await tx.client.query(
+          `SELECT 1 FROM ${table(tx, 'tf_recommendation_expiries')} WHERE delivered_at IS NULL AND expires_at<=clock_timestamp() LIMIT 1`,
+        );
+        if (!due.rowCount) return 0;
         await lockAuthorization(tx, 'write');
         const rows = z.array(z.object({ invitation_id: z.uuid(), expired: z.boolean() })).parse(
           (

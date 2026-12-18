@@ -87,7 +87,7 @@ export function McpToolsTab({
     off: !tool.enabled,
     badges: (
       <>
-        {tool.review === 'changed' && <Badge variant="warning">Changed</Badge>}
+        {usable(tool) && tool.review === 'changed' && <Badge variant="warning">Changed</Badge>}
         {tool.destructive && <Badge variant="destructive">Deletes</Badge>}
       </>
     ),

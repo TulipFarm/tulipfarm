@@ -13,6 +13,8 @@ TulipFarm lets people describe business operations in chat. Agents build and run
 - **TypeScript only, zero comments:** write all new code, scripts, and tests in `.ts`/`.tsx` (`tooling/check-no-new-js.ts` rejects new `.js`/`.mjs`, except `apps/web/public/sw.js`). Non-directive comments are banned by `tulipfarm/no-comments`; keep only compiler/linter directives and shebangs, and record non-obvious architectural decisions in `docs/adr/`.
 - **Pinned Sprout UI:** pin `@tulipfarm/sprout` to an exact npm version (never a tarball or git URL), check `npm view @tulipfarm/sprout@X.Y.Z version` before bumping, and keep its name-wide `minimumReleaseAgeExclude` entry in `pnpm-workspace.yaml`.
 - **Every tested workspace belongs to a CI group:** `tooling/test-groups.test.ts` fails `pnpm lint` if a new workspace is missing from `test:apps`, `test:integrations`, or `test:platform` in `package.json`.
+- **Rust/SQL behavioral parity:** table SQL changes require real-Postgres tests against the workspace migrations, covering create, publish, inspect, and row write/read for workspace admins and authorized team members. Keep Rust and TypeScript behavior aligned; mocked queries and name-only checks are not parity tests.
+- **Actionable SQL failures:** never classify PostgreSQL programming/schema defects (`42xxx`, including `42P01`, `42703`, and `42883`) as schema-pending on up-to-date workspaces (only the explicit `version < commonCompatibility.maximum` rollout window may report updating) or swallow them as opaque storage faults. Preserve structured SQLSTATE and class-`42` diagnostics in internal logs/telemetry (never raw `22xxx` user-value messages) while keeping user-facing errors safe. `pnpm lint` checks literal `tf_*` relation references against migration-defined tables/views; the migration runner owns the bootstrap `tf_common_migrations` ledger.
 
 ## Repository Layout
 
@@ -29,11 +31,11 @@ apps/
 
 packages/
   # Core platform
-  access/            Workspace/team/project authorization & access areas
+  access/            Workspace/team/project authorization & access areas (packages/access/AGENTS.md)
   agents/            Agent chat loop, tools, approvals, skills, subagents (packages/agents/AGENTS.md)
   apps/              Workspace app definitions & lifecycle
   config/            Model catalog (`catalog/models.json`) & env config
-  conversations/     Private conversation persistence
+  conversations/     Conversation runtime & tool-error boundaries (packages/conversations/AGENTS.md)
   execution/         Code/sandbox execution state, jobs & output
   execution-contract/ Shared execution protocol types
   extensions/        Runtime & web extension slot contracts (packages/extensions/README.md)
@@ -96,7 +98,7 @@ pnpm install --frozen-lockfile
 pnpm dev                        # starts Compose infra (Postgres :5432, Temporal :7233, RustFS :9000, Keep :7357) + all apps
 pnpm infra:up | pnpm infra:down # manage local Compose dependencies
 pnpm check                      # lint + typecheck + tests for files changed since origin/main (`--base=<ref>`)
-pnpm lint                       # oxfmt --check + oxlint (--deny-warnings) + tooling/*.test.ts + no-new-js + doc-links + migration-numbers + table-schemas --check
+pnpm lint                       # oxfmt --check + oxlint (--deny-warnings) + tooling/*.test.ts + no-new-js + doc-links + migration-numbers + sql-relations + tool-error-boundary + table-schemas --check
 pnpm format                     # format with Oxfmt (not Prettier)
 pnpm typecheck                  # Turborepo typecheck across all workspaces
 pnpm test                       # all unit tests (or narrow: `pnpm --filter @tulipfarm/<pkg> test`)
@@ -113,7 +115,10 @@ pnpm build                      # build all workspaces (build deps before DB tes
 
 | Area                          | Read                                                                         | Covers                                                                                      |
 | ----------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `packages/access/`            | [packages/access/AGENTS.md](packages/access/AGENTS.md)                       | Workspace/team/project authorization, source revalidation, workflow read boundaries         |
+| `packages/tables/`            | [packages/tables/AGENTS.md](packages/tables/AGENTS.md)                       | Table creation, schema proposals, mutation errors, authorization, reliability tests         |
 | `packages/agents/`            | [packages/agents/AGENTS.md](packages/agents/AGENTS.md)                       | Chat loop, tool registration, action-review approvals, subagents, skills, compaction, tests |
+| `packages/conversations/`     | [packages/conversations/AGENTS.md](packages/conversations/AGENTS.md)         | Tool-error boundaries, capability discovery, lock-free reads and SQL relation safety        |
 | `packages/workspace-storage/` | [packages/workspace-storage/AGENTS.md](packages/workspace-storage/AGENTS.md) | Common SQL migrations, `commonCompatibility` pins, workspace transactions                   |
 | `apps/api/`                   | [apps/api/AGENTS.md](apps/api/AGENTS.md)                                     | Fastify server composition, routes, auth & local dev sign-in, secret boundaries             |
 | `apps/web/`                   | [apps/web/AGENTS.md](apps/web/AGENTS.md)                                     | Vite/React structure, Sprout design-system lint rules, extensions, browser tests            |

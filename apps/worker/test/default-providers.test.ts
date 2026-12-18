@@ -3,7 +3,13 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { calculateUsageCost, isPlanProvider, legacyModels, shippedModelCatalogPath } from '@tulipfarm/config';
+import {
+  calculateUsageCost,
+  isPlanProvider,
+  loadModelCatalog,
+  servedModelBundle,
+  shippedModelCatalogPath,
+} from '@tulipfarm/config';
 import { createMemoryRouteHealth } from '@tulipfarm/agents/chat';
 import { modelEnvironment } from '@tulipfarm/agents/model-environment';
 import { conversationModel } from '../src/conversation-model.ts';
@@ -272,8 +278,8 @@ async function providerServer(t, origin) {
   return received;
 }
 
-function expectedPicoUsd(modelId) {
-  const rate = legacyModels.find(model => model.id === modelId).rates.find(item => item.promptTokensAbove === null);
+function expectedPicoUsd(bundle, modelId) {
+  const rate = bundle.models.find(model => model.id === modelId).rates.find(item => item.promptTokensAbove === null);
   return BigInt(
     Math.round((tokens.input * rate.usdPerMillionTokens.input + tokens.output * rate.usdPerMillionTokens.output) * 1e6),
   );
@@ -302,12 +308,13 @@ for (const [provider, { env, origin }] of Object.entries(providers))
     assert.deepEqual(enabled, recommended[provider]);
     const environment = modelEnvironment(env);
     const continuity = environment.continuity(createMemoryRouteHealth);
+    const { bundle } = servedModelBundle(loadModelCatalog(env));
     for (const family of enabled) {
       received.length = 0;
       const chat = conversationModel(family, env);
       const title = chatTitleModel(env);
       assert.equal(chat.route.provider, provider, family);
-      assert.equal(legacyModels.find(model => model.id === chat.price.modelId).provider, provider, family);
+      assert.equal(bundle.models.find(model => model.id === chat.price.modelId).provider, provider, family);
 
       const settled = [];
       const published = [];
@@ -345,7 +352,7 @@ for (const [provider, { env, origin }] of Object.entries(providers))
       if (provider === 'google') assert.match(chatRequest.url, /:streamGenerateContent\?alt=sse$/);
       assert.ok(received.every(request => request.kind !== 'task'));
       assert.equal(settled.length, received.length, `${family} meters every request`);
-      for (const entry of settled) assert.equal(entry.picoUsd, expectedPicoUsd(entry.modelId), family);
+      for (const entry of settled) assert.equal(entry.picoUsd, expectedPicoUsd(bundle, entry.modelId), family);
       assert.ok(settled.some(entry => entry.modelId === chat.price.modelId));
 
       received.length = 0;
@@ -377,7 +384,7 @@ for (const [provider, { env, origin }] of Object.entries(providers))
           },
           task.usage,
         ),
-        expectedPicoUsd(chat.price.modelId),
+        expectedPicoUsd(bundle, chat.price.modelId),
         family,
       );
       const credential = Object.values(env).find(value => value.endsWith('-key'));

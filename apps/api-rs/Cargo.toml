@@ -1,0 +1,36 @@
+[package]
+name = "tulipfarm-api"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum = { workspace = true, features = ["json"] }
+chrono.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+opentelemetry.workspace = true
+opentelemetry-http.workspace = true
+opentelemetry_sdk.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+temporalio-client.workspace = true
+temporalio-common.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"] }
+tokio-postgres.workspace = true
+tracing.workspace = true
+tulipfarm-config.workspace = true
+tulipfarm-telemetry.workspace = true
+tulipfarm-db.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

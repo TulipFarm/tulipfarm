@@ -1,11 +1,12 @@
-import type { ReactNode, RefObject } from 'react';
 import { DeleteIcon, EditIcon } from '@tulipfarm/icons';
-import { ReviewCard } from '@tulipfarm/sprout/review-card';
-import { Button } from '@tulipfarm/sprout/button';
-import { Disclosure } from '@/components/disclosure';
-import { UnsavedChanges } from '@/features/tables/feedback';
-import type { DraftView, MemoryProposal } from '@tulipfarm/agents/draft-contracts';
-import { TechnicalDetail } from './row-draft-card';
+import type { MemoryProposal } from '@tulipfarm/agents/draft-contracts';
+import {
+  DraftCardShell,
+  DraftTechnicalDetails,
+  draftStatusBadges,
+  TechnicalDetail,
+  type DraftCardSharedProps,
+} from './draft-card-shell';
 
 type DiffLine = { change: 'kept' | 'added' | 'removed'; text: string };
 
@@ -66,29 +67,25 @@ export function MemoryDiff({ before, after }: { before: string; after: string })
   );
 }
 
-export function MemoryDraftCard({
-  id,
-  draft,
-  proposal,
-  locked,
-  sending,
-  dirty,
-  decide,
-  result,
-  feedback,
-  checkStatus,
-}: {
-  id: string;
-  draft: DraftView;
-  proposal: MemoryProposal;
-  locked: boolean;
-  sending: boolean;
-  dirty: boolean;
-  decide: (decision: 'save' | 'dismiss') => void;
-  result: RefObject<HTMLDivElement | null>;
-  feedback: ReactNode;
-  checkStatus: ReactNode;
-}) {
+const memoryBadges = {
+  edit: draftStatusBadges({ doing: 'Saving', done: 'saved' }),
+  restore: draftStatusBadges({
+    doing: 'Restoring',
+    done: 'restored',
+    pending: { label: 'Forgotten', variant: 'info' },
+    dismissed: 'Forgotten',
+    stale: 'Can’t undo',
+  }),
+  forget: draftStatusBadges({
+    doing: 'Forgetting',
+    done: 'forgotten',
+    pending: { label: 'Needs confirmation', variant: 'warning' },
+    dismissed: 'Kept',
+  }),
+};
+
+export function MemoryDraftCard({ shared, proposal }: { shared: DraftCardSharedProps; proposal: MemoryProposal }) {
+  const { id, draft } = shared;
   const { input } = proposal;
   const operation = input.operation;
   const restore = operation === 'restore';
@@ -128,81 +125,18 @@ export function MemoryDraftCard({
       dismissed: 'Nothing was forgotten.',
     },
   }[operation];
-  const badge = restore
-    ? ({
-        pending: { label: 'Forgotten', variant: 'info' },
-        preparing: { label: 'Restoring', variant: 'secondary' },
-        saved: { label: 'Restored', variant: 'info' },
-        dismissed: { label: 'Forgotten', variant: 'secondary' },
-        stale: { label: 'Can’t undo', variant: 'warning' },
-        failed: { label: 'Not restored', variant: 'destructive' },
-        continued: { label: 'Continued in builder', variant: 'secondary' },
-      } as const)
-    : forget
-      ? ({
-          pending: { label: 'Needs confirmation', variant: 'warning' },
-          preparing: { label: 'Forgetting', variant: 'secondary' },
-          saved: { label: 'Forgotten', variant: 'info' },
-          dismissed: { label: 'Kept', variant: 'secondary' },
-          stale: { label: 'Out of date', variant: 'warning' },
-          failed: { label: 'Not forgotten', variant: 'destructive' },
-          continued: { label: 'Continued in builder', variant: 'secondary' },
-        } as const)
-      : ({
-          pending: { label: 'Needs approval', variant: 'warning' },
-          preparing: { label: 'Saving', variant: 'secondary' },
-          saved: { label: 'Saved', variant: 'info' },
-          dismissed: { label: 'Dismissed', variant: 'secondary' },
-          stale: { label: 'Out of date', variant: 'warning' },
-          failed: { label: 'Not saved', variant: 'destructive' },
-          continued: { label: 'Continued in builder', variant: 'secondary' },
-        } as const);
   return (
-    <ReviewCard
+    <DraftCardShell
+      shared={shared}
       label={copy.label}
       icon={restore || forget ? <DeleteIcon size="md" /> : <EditIcon size="md" />}
       title={copy.title}
-      badge={badge[draft.status]}
-      settled={draft.status === 'saved' || draft.status === 'dismissed' || draft.status === 'failed'}
-      actions={
-        draft.status === 'pending' ? (
-          <>
-            <Button
-              variant={restore ? 'outline' : forget ? 'destructive' : 'default'}
-              disabled={locked}
-              aria-busy={sending}
-              onClick={() => decide('save')}
-            >
-              {copy.save}
-            </Button>
-            <Button variant="ghost" disabled={locked} onClick={() => decide('dismiss')}>
-              {copy.dismiss}
-            </Button>
-          </>
-        ) : undefined
-      }
-      status={
-        <>
-          <UnsavedChanges dirty={dirty} />
-          <div ref={result} tabIndex={-1} className="text-sm">
-            {draft.status === 'stale' && (
-              <div className="space-y-2">
-                <p role="status">{copy.stale}</p>
-                {!draft.outcome && (
-                  <Button variant="ghost" disabled={locked} onClick={() => decide('dismiss')}>
-                    Dismiss
-                  </Button>
-                )}
-              </div>
-            )}
-            {draft.status === 'failed' && <p role="status">{copy.failed}</p>}
-            {draft.status === 'preparing' && <p role="status">{copy.preparing}</p>}
-            {draft.status === 'saved' && <p role="status">{copy.saved}</p>}
-            {draft.status === 'dismissed' && <p role="status">{copy.dismissed}</p>}
-          </div>
-          {feedback}
-        </>
-      }
+      badge={memoryBadges[operation][draft.status]}
+      saveLabel={copy.save}
+      saveVariant={restore ? 'outline' : forget ? 'destructive' : 'default'}
+      dismissLabel={copy.dismiss}
+      staleDismissLabel="Dismiss"
+      statusMessages={copy}
     >
       {input.operation === 'forget' ? (
         input.forgotten ? (
@@ -227,14 +161,9 @@ export function MemoryDraftCard({
       <p className="text-xs text-muted-foreground">
         Only you can see your memory. Chat uses it in your private chats outside projects.
       </p>
-      <Disclosure title="Technical details">
-        <dl aria-label="Technical details" className="grid gap-2 text-xs text-muted-foreground">
-          <TechnicalDetail term="Revision">{String(input.expectedRevision)}</TechnicalDetail>
-          <TechnicalDetail term="Draft ID">{id}</TechnicalDetail>
-          <TechnicalDetail term="SHA-256">{draft.digest}</TechnicalDetail>
-        </dl>
-      </Disclosure>
-      {checkStatus}
-    </ReviewCard>
+      <DraftTechnicalDetails id={id} digest={draft.digest}>
+        <TechnicalDetail term="Revision">{String(input.expectedRevision)}</TechnicalDetail>
+      </DraftTechnicalDetails>
+    </DraftCardShell>
   );
 }

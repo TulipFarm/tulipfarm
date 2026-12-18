@@ -1,4 +1,10 @@
-import { AccessDenied, requireTaskInvocation, type AuthorizationTransaction, type HumanActor } from '@tulipfarm/access';
+import {
+  AccessDenied,
+  requireTaskInvocation,
+  requireWorkflowAgentRead,
+  type AuthorizationTransaction,
+  type HumanActor,
+} from '@tulipfarm/access';
 import { z } from 'zod';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { idSchema, type AgentStep, type Definition } from './contracts.ts';
@@ -17,11 +23,16 @@ async function memberActor(tx: AuthorizationTransaction, membershipId: string): 
   return member ? { kind: 'human', userId: z.string().parse(member.user_id), membershipId } : null;
 }
 
-async function permitted(tx: AuthorizationTransaction, membershipId: string, definition: Definition) {
+async function permitted(
+  tx: AuthorizationTransaction,
+  membershipId: string,
+  definition: Definition,
+  check: typeof requireTaskInvocation = requireTaskInvocation,
+) {
   const actor = await memberActor(tx, membershipId);
   if (!actor) return false;
   try {
-    for (const step of agentSteps(definition)) await requireTaskInvocation(tx, actor, step.agentId);
+    for (const step of agentSteps(definition)) await check(tx, actor, step.agentId);
     return true;
   } catch (error) {
     if (error instanceof AccessDenied) return false;
@@ -34,7 +45,8 @@ export async function requireAgentStepReader(
   membershipId: string,
   definition: Definition,
 ) {
-  if (agentSteps(definition).length && !(await permitted(tx, membershipId, definition))) throw new AccessDenied();
+  if (agentSteps(definition).length && !(await permitted(tx, membershipId, definition, requireWorkflowAgentRead)))
+    throw new AccessDenied();
 }
 
 export async function requireAgentStepAuthority(

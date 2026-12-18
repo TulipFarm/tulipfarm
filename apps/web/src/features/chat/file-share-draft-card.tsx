@@ -1,13 +1,16 @@
-import type { ReactNode, RefObject } from 'react';
 import { ShareIcon } from '@tulipfarm/icons';
-import { ReviewCard, ReviewRow, ReviewRows } from '@tulipfarm/sprout/review-card';
-import { Button } from '@tulipfarm/sprout/button';
-import { Disclosure } from '@/components/disclosure';
-import { UnsavedChanges } from '@/features/tables/feedback';
-import type { DraftView, FileShareProposal } from '@tulipfarm/agents/draft-contracts';
-import { TechnicalDetail } from './row-draft-card';
+import { ReviewRow, ReviewRows } from '@tulipfarm/sprout/review-card';
+import type { FileShareProposal } from '@tulipfarm/agents/draft-contracts';
+import {
+  DraftCardShell,
+  DraftTechnicalDetails,
+  draftStatusBadges,
+  TechnicalDetail,
+  type DraftCardSharedProps,
+} from './draft-card-shell';
 
 const roles = { viewer: 'Can view', editor: 'Can edit', manager: 'Can manage' } as const;
+const badge = draftStatusBadges({ doing: 'Sharing', done: 'shared' });
 
 function People({ names, count, empty }: { names: string[]; count: number; empty: string }) {
   if (count === 0) return <span className="text-muted-foreground">{empty}</span>;
@@ -21,82 +24,29 @@ function People({ names, count, empty }: { names: string[]; count: number; empty
 }
 
 export function FileShareDraftCard({
-  id,
-  draft,
+  shared,
   proposal,
-  locked,
-  sending,
-  dirty,
-  decide,
-  result,
-  feedback,
-  checkStatus,
 }: {
-  id: string;
-  draft: DraftView;
+  shared: DraftCardSharedProps;
   proposal: FileShareProposal;
-  locked: boolean;
-  sending: boolean;
-  dirty: boolean;
-  decide: (decision: 'save' | 'dismiss') => void;
-  result: RefObject<HTMLDivElement | null>;
-  feedback: ReactNode;
-  checkStatus: ReactNode;
 }) {
+  const { id, draft } = shared;
   const { file, role, subjects, excluded, before, added } = proposal.input;
-  const badge = {
-    pending: { label: 'Needs approval', variant: 'warning' },
-    preparing: { label: 'Sharing', variant: 'secondary' },
-    saved: { label: 'Shared', variant: 'info' },
-    dismissed: { label: 'Dismissed', variant: 'secondary' },
-    stale: { label: 'Out of date', variant: 'warning' },
-    failed: { label: 'Not shared', variant: 'destructive' },
-    continued: { label: 'Continued in builder', variant: 'secondary' },
-  } as const;
   return (
-    <ReviewCard
+    <DraftCardShell
+      shared={shared}
       label="Review file sharing"
       icon={<ShareIcon size="md" />}
       title={`Share “${file.name}”`}
       badge={badge[draft.status]}
-      settled={draft.status === 'saved' || draft.status === 'dismissed' || draft.status === 'failed'}
-      actions={
-        draft.status === 'pending' ? (
-          <>
-            <Button disabled={locked} aria-busy={sending} onClick={() => decide('save')}>
-              Share
-            </Button>
-            <Button variant="ghost" disabled={locked} onClick={() => decide('dismiss')}>
-              Not now
-            </Button>
-          </>
-        ) : undefined
-      }
-      status={
-        <>
-          <UnsavedChanges dirty={dirty} />
-          <div ref={result} tabIndex={-1} className="text-sm">
-            {draft.status === 'stale' && (
-              <div className="space-y-2">
-                <p role="status">
-                  Who can open this {file.kind} changed after this draft. Nothing was shared. Ask chat for a fresh
-                  draft.
-                </p>
-                {!draft.outcome && (
-                  <Button variant="ghost" disabled={locked} onClick={() => decide('dismiss')}>
-                    Dismiss draft
-                  </Button>
-                )}
-              </div>
-            )}
-            {draft.status === 'failed' && <p role="status">Nothing was shared. Ask chat to retry.</p>}
-            {draft.status === 'preparing' && <p role="status">Your approval is recorded. Sharing…</p>}
-            {draft.status === 'saved' && <p role="status">Shared. To stop sharing, open the {file.kind} in Files.</p>}
-            {draft.status === 'dismissed' && <p role="status">Draft dismissed. Nothing was shared.</p>}
-          </div>
-          {feedback}
-        </>
-      }
+      saveLabel="Share"
+      statusMessages={{
+        stale: `Who can open this ${file.kind} changed after this draft. Nothing was shared. Ask chat for a fresh draft.`,
+        failed: 'Nothing was shared. Ask chat to retry.',
+        preparing: 'Your approval is recorded. Sharing…',
+        saved: `Shared. To stop sharing, open the ${file.kind} in Files.`,
+        dismissed: 'Draft dismissed. Nothing was shared.',
+      }}
     >
       <ReviewRows>
         <ReviewRow label={file.kind === 'folder' ? 'Folder' : 'File'}>
@@ -139,15 +89,10 @@ export function FileShareDraftCard({
       <p className="text-xs text-muted-foreground">
         This shares only this {file.kind}, not the chat or the folder it’s in.
       </p>
-      <Disclosure title="Technical details">
-        <dl aria-label="Technical details" className="grid gap-2 text-xs text-muted-foreground">
-          <TechnicalDetail term="File ID">{file.id}</TechnicalDetail>
-          {proposal.input.planId && <TechnicalDetail term="Plan ID">{proposal.input.planId}</TechnicalDetail>}
-          <TechnicalDetail term="Draft ID">{id}</TechnicalDetail>
-          <TechnicalDetail term="SHA-256">{draft.digest}</TechnicalDetail>
-        </dl>
-      </Disclosure>
-      {checkStatus}
-    </ReviewCard>
+      <DraftTechnicalDetails id={id} digest={draft.digest}>
+        <TechnicalDetail term="File ID">{file.id}</TechnicalDetail>
+        {proposal.input.planId && <TechnicalDetail term="Plan ID">{proposal.input.planId}</TechnicalDetail>}
+      </DraftTechnicalDetails>
+    </DraftCardShell>
   );
 }

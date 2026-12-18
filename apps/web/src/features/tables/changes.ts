@@ -44,8 +44,10 @@ export function useTableChanges() {
     definition: (tableId: string) => change({ keys: tableChangeKeys.definition(tableId) }),
     archived: (tableId: string) => change({ keys: tableChangeKeys.archived(tableId) }),
     proposal: (identity: ProposalIdentity) => change({ keys: tableChangeKeys.proposal(identity) }),
-    proposalResult: (identity: ProposalIdentity, result: Pick<ProposalView, 'plans'>) =>
-      change({ keys: tableChangeKeys.proposalResult(identity, result) }),
+    proposalResult: async (identity: ProposalIdentity, result: Pick<ProposalView, 'plans'>) => {
+      await change({ keys: tableChangeKeys.proposalResult(identity, result) });
+      if (current()) runtime.polling.reset(featureKey(scope, tableKeys.proposalView(identity)));
+    },
     denied: (error: unknown, keys: readonly (readonly unknown[])[]) => {
       if (!current() || !(error instanceof TableRequestError)) return;
       if (error.status === 401) runtime.revoke({ kind: 'account', userId: scope.userId }, true);

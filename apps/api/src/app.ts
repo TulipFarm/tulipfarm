@@ -58,6 +58,7 @@ import { appKeyRoot, requestHandleKey } from '@tulipfarm/apps/store';
 import { appBuilder, appHost } from '@tulipfarm/extensions';
 import type { Pool } from 'pg';
 import { registerPreviewTickets } from './app-preview-tickets.ts';
+import { registerPrivateAppApi, resolvePrivateAppViewer } from './private-app-api.ts';
 import { appDataLookupPool, registerAppData } from './app-data.ts';
 import { createIdentityPool } from './identity-pool.ts';
 import { createTableService } from '@tulipfarm/tables/service';
@@ -85,7 +86,7 @@ export function buildApp(
   const previewDomain = appHosting && process.env.TULIPFARM_APP_PREVIEW_DOMAIN?.trim();
   const preview = previewDomain ? previewHosts(previewDomain, process.env.TULIPFARM_APP_SITES_DOMAIN) : undefined;
   registerObservability(app);
-  registerSecurity(app, authConfig().webOrigin);
+  const configureAdmission = registerSecurity(app, authConfig().webOrigin);
   const temporal = createTemporalClient();
   app.addHook('onClose', async () => {
     await temporal.connection.close();
@@ -130,6 +131,7 @@ export function buildApp(
     async v1 => {
       registerHealth(v1, temporal);
       const auth = registerAuth(v1);
+      configureAdmission(auth.auth);
       protectExpectedSession(v1, auth.auth);
       registerFlagSubjectResolver(apiFlagSubjects(auth.pool));
       let workspaceStorage: ReturnType<typeof registerWorkspaces>;
@@ -166,6 +168,14 @@ export function buildApp(
           });
           if (preview)
             registerPreviewTickets(business, auth.auth, { pool: auth.pool, runtime: storage }, preview, start);
+          const privateAppViewerSecret = (process.env.TULIPFARM_PRIVATE_APP_VIEWER_SECRET ?? '').trim();
+          if (privateAppViewerSecret) {
+            registerPrivateAppApi(business, {
+              secret: Buffer.from(privateAppViewerSecret, 'utf8'),
+              resolveViewer: claim =>
+                storage.transaction(claim.workspaceId, commonCompatibility, tx => resolvePrivateAppViewer(tx, claim)),
+            });
+          }
         }
         registerFeatureFlags(
           business,

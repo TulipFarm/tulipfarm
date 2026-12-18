@@ -8,11 +8,15 @@ import {
   useSyncExternalStore,
   type ComponentProps,
   type CSSProperties,
+  type ReactNode,
 } from 'react';
 import {
   AddIcon,
   AgentIcon,
   AppsIcon,
+  BellIcon,
+  BookIcon,
+  BoxIcon,
   ChartBarIcon,
   ChatIcon,
   CheckIcon,
@@ -25,18 +29,19 @@ import {
   DatabaseIcon,
   FilesIcon,
   FolderIcon,
-  GlobeIcon,
   HelpCircleIcon,
   InboxIcon,
-  LockIcon,
+  KeyIcon,
   LogoutIcon,
   MonitorIcon,
   MoonIcon,
+  MoreIcon,
   PlugIcon,
   SearchIcon,
   SettingsIcon,
-  ShieldUserIcon,
+  ShareIcon,
   SidebarLeftIcon,
+  SlidersIcon,
   SparklesIcon,
   SunIcon,
   TasksIcon,
@@ -82,6 +87,7 @@ import {
   SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
+  SidebarMenuAction,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarProvider,
@@ -89,7 +95,7 @@ import {
   SidebarTrigger,
   useSidebar,
 } from '@tulipfarm/sprout/sidebar';
-import { SidebarRecents } from '@/features/navigation/sidebar-recents';
+import { WorkspaceSidebarContent } from '@/features/navigation/workspace-sidebar-content';
 import { TooltipProvider } from '@tulipfarm/sprout/tooltip';
 import { authClient } from '@/lib/auth';
 import { useSearchShortcut } from '@/features/search/search-shortcut';
@@ -98,17 +104,15 @@ import { PageChromeContext } from '@tulipfarm/sprout/page-header';
 import { ChatHeaderContext } from '@/features/chat/header-context';
 import { useOwnMembership } from '@/features/governance/queries';
 import { BudProvider } from '@/features/chat/bud-provider';
-import { SidebarCoach } from '@/features/coach/sidebar-coach';
 import { WorkspaceQueryProvider } from '@/lib/query';
 import { setAnalyticsWorkspace } from '@/lib/analytics';
 import { setFlagWorkspace, useFlag } from '@/lib/feature-flags';
-import { useWorkspaceSettings } from '@/features/settings/queries';
 import { useSecretsCapabilities } from '@/features/secrets/queries';
 import type { RecentSection } from '@/features/navigation/recent-queries';
 import { ReauthorizationBanner } from '@/features/integrations/reauthorization-banner';
 import { CreditsBanner } from '@/features/usage/credits-banner';
 import { ReconnectBanner } from '@/features/workspaces/reconnect-banner';
-import { InboxCount } from '@/features/inbox/inbox';
+import { HeaderInboxCoach } from '@/features/inbox/header-inbox-coach';
 
 export type WorkspacePath =
   | '/$workspaceSlug/settings/soul'
@@ -128,15 +132,18 @@ export type WorkspacePath =
   | '/$workspaceSlug/workflows'
   | '/$workspaceSlug/apps'
   | '/$workspaceSlug/settings'
-  | '/$workspaceSlug/settings/account'
-  | '/$workspaceSlug/settings/secrets'
-  | '/$workspaceSlug/settings/browser-logins'
+  | '/p/settings'
+  | '/p/settings/appearance'
+  | '/$workspaceSlug/settings/assistant'
+  | '/$workspaceSlug/settings/notifications'
+  | '/$workspaceSlug/settings/credentials'
+  | '/$workspaceSlug/settings/sharing'
   | '/$workspaceSlug/settings/code'
+  | '/$workspaceSlug/settings/sandbox'
   | '/$workspaceSlug/settings/models'
   | '/$workspaceSlug/settings/usage'
   | '/$workspaceSlug/settings/api'
   | '/$workspaceSlug/teams'
-  | '/$workspaceSlug/grants'
   | '/$workspaceSlug/members'
   | '/$workspaceSlug/tables'
   | '/$workspaceSlug/integrations'
@@ -165,12 +172,14 @@ const InviteMembersPrompt = lazy(() =>
 const QuickTask = lazy(() =>
   import('@/features/task-board/quick-task').then(module => ({ default: module.QuickTask })),
 );
-const InboxList = lazy(() => import('@/features/inbox/inbox-list').then(module => ({ default: module.InboxList })));
 const SidebarNavItem = lazy(() =>
   import('@/features/navigation/sidebar-nav-item').then(module => ({ default: module.SidebarNavItem })),
 );
 const SidebarMockNavItem = import.meta.env.DEV
   ? lazy(() => import('@/features/navigation/sidebar-mock').then(module => ({ default: module.SidebarMockNavItem })))
+  : null;
+const SidebarMockContent = import.meta.env.DEV
+  ? lazy(() => import('@/features/navigation/sidebar-mock').then(module => ({ default: module.SidebarMockContent })))
   : null;
 const SidebarMockPage = import.meta.env.DEV
   ? lazy(() => import('@/features/navigation/sidebar-mock').then(module => ({ default: module.SidebarMockPage })))
@@ -184,11 +193,26 @@ const newChat: Page = {
   keywords: ['home', 'ask', 'compose', 'prompt'],
 };
 const forYou: Page = {
-  label: 'For you',
+  label: 'Inbox',
   to: '/$workspaceSlug/hello',
-  icon: SparklesIcon,
-  detail: 'Questions, setup steps, and personalized recommendations',
-  keywords: ['hello', 'coach', 'recommendations', 'suggestions', 'questions', 'onboarding', 'setup'],
+  icon: InboxIcon,
+  detail: 'Approvals, alerts, and workspace suggestions',
+  keywords: [
+    'inbox',
+    'notifications',
+    'approvals',
+    'waiting',
+    'reviews',
+    'for you',
+    'hello',
+    'coach',
+    'needs attention',
+    'recommendations',
+    'suggestions',
+    'questions',
+    'onboarding',
+    'setup',
+  ],
 };
 const chats: Page = {
   label: 'Chats',
@@ -197,13 +221,6 @@ const chats: Page = {
   recent: 'chat',
   detail: 'Browse and continue workspace conversations',
   keywords: ['conversations', 'history', 'messages'],
-};
-const inbox: Page = {
-  label: 'Inbox',
-  to: '/$workspaceSlug/inbox',
-  icon: InboxIcon,
-  detail: 'Tasks and approvals waiting on you',
-  keywords: ['notifications', 'approvals', 'waiting', 'reviews'],
 };
 const tasks: Page = {
   label: 'Tasks',
@@ -228,25 +245,51 @@ const settings: Page = {
   shortcut: 'G S',
 };
 const account: Page = {
-  label: 'Account',
-  to: '/$workspaceSlug/settings/account',
+  label: 'Profile',
+  to: '/p/settings',
   icon: UserCircleIcon,
-  detail: 'Personal profile, memory, and assistant preferences',
-  keywords: ['profile', 'me', 'memory', 'bud', 'theme'],
+  detail: 'Your TulipFarm identity and sign-in settings across all workspaces',
+  keywords: ['profile', 'account', 'me', 'password', 'email', 'avatar'],
 };
-const secrets: Page = {
-  label: 'Secrets',
-  to: '/$workspaceSlug/settings/secrets',
-  icon: LockIcon,
-  detail: 'Encrypted API keys and credentials for agents and workflows',
-  keywords: ['api keys', 'tokens', 'credentials', 'env'],
+const appearance: Page = {
+  label: 'Appearance',
+  to: '/p/settings/appearance',
+  icon: SlidersIcon,
+  detail: 'Color mode, accent, interface/chat fonts, and code themes',
+  keywords: ['theme', 'dark', 'light', 'accent', 'font', 'code', 'typography'],
 };
-const browserLogins: Page = {
-  label: 'Browser logins',
-  to: '/$workspaceSlug/settings/browser-logins',
-  icon: GlobeIcon,
-  detail: 'Saved website sessions for browser-capable agents',
-  keywords: ['browser', 'sessions', 'cookies', 'sign in'],
+const assistant: Page = {
+  label: 'Assistant & memory',
+  to: '/$workspaceSlug/settings/assistant',
+  icon: SparklesIcon,
+  detail: 'Private Bud output style and personal memory in this workspace',
+  keywords: ['assistant', 'bud', 'output style', 'tone', 'memory', 'preferences', 'instructions'],
+};
+const notifications: Page = {
+  label: 'Notifications',
+  to: '/$workspaceSlug/settings/notifications',
+  icon: BellIcon,
+  detail: 'Choose how TulipFarm notifies you in your browser or Slack',
+  keywords: ['notifications', 'browser', 'push', 'alerts', 'slack', 'inbox', 'reminders'],
+};
+const credentials: Page = {
+  label: 'Credentials',
+  to: '/$workspaceSlug/settings/credentials',
+  icon: KeyIcon,
+  detail: 'API keys, passwords, and browser sign-ins for agents and workflows',
+  keywords: [
+    'secrets',
+    'api keys',
+    'tokens',
+    'passwords',
+    'credentials',
+    'env',
+    'browser',
+    'logins',
+    'sessions',
+    'cookies',
+    'sign in',
+  ],
 };
 const members: Page = {
   label: 'Members',
@@ -308,6 +351,13 @@ const files: Page = {
   detail: 'Shared documents, folders, and knowledge files',
   keywords: ['documents', 'uploads', 'library', 'folders', 'drive'],
 };
+const knowledge: Page = {
+  label: 'Knowledge',
+  to: '/$workspaceSlug/knowledge',
+  icon: BookIcon,
+  detail: 'Connected sources and workspace knowledge base',
+  keywords: ['docs', 'wiki', 'sources', 'library', 'rag'],
+};
 const integrations: Page = {
   label: 'Integrations',
   to: '/$workspaceSlug/integrations',
@@ -322,13 +372,21 @@ const help: Page = {
   detail: 'Guides, documentation, and support options',
   keywords: ['docs', 'support', 'contact', 'faq'],
 };
-const automatePages: Page[] = [agents, workflows, apps];
-const dataPages: Page[] = [tables, files, integrations];
-const workspaceGroups: { label: string; pages: Page[] }[] = [
-  { label: 'Automate', pages: automatePages },
-  { label: 'Data', pages: dataPages },
+const workspacePages: Page[] = [agents, workflows, apps, tables, files, knowledge, integrations];
+const moreGroups: { label?: string; items: { page: Page; label?: string }[] }[] = [
+  {
+    label: 'Data',
+    items: [{ page: files }, { page: tables, label: 'Data tables' }, { page: knowledge }, { page: integrations }],
+  },
+  {
+    label: 'Automate',
+    items: [{ page: agents }, { page: workflows }, { page: apps }],
+  },
+  {
+    items: [{ page: chats }],
+  },
 ];
-const workspacePages = workspaceGroups.flatMap(group => group.pages);
+const morePages = moreGroups.flatMap(group => group.items);
 const preloadPageCode = (page: Page, slug: string) => preloadRouteCode(page.to.replace('$workspaceSlug', slug));
 function usePreloadSidebarCode(slug: string) {
   useEffect(() => {
@@ -359,6 +417,13 @@ const codeSettingsPage: Page = {
   detail: 'Branch prefix, pull request defaults, and code reviewers',
   keywords: ['code', 'coding', 'pr', 'git', 'claude', 'codex', 'copilot'],
 };
+const sandboxSettingsPage: Page = {
+  label: 'Sandbox',
+  to: '/$workspaceSlug/settings/sandbox',
+  icon: BoxIcon,
+  detail: 'Default machine sizes for coding, browser, and execution sandboxes',
+  keywords: ['sandbox', 'machine', 'memory', 'ram', 'compute', 'size'],
+};
 const models: Page = {
   label: 'Models',
   to: '/$workspaceSlug/settings/models',
@@ -387,20 +452,32 @@ const soul: Page = {
   detail: 'Versioned workspace configuration and agent definitions',
   keywords: ['git', 'commits', 'history', 'repo'],
 };
-const tableAccess: Page = {
-  label: 'Table access',
-  to: '/$workspaceSlug/grants',
-  icon: ShieldUserIcon,
-  detail: 'Control which people and teams can read or edit tables',
-  keywords: ['grants', 'permissions', 'access control', 'security'],
+const sharingSettingsPage: Page = {
+  label: 'Permissions & sharing',
+  to: '/$workspaceSlug/settings/sharing',
+  icon: ShareIcon,
+  detail: 'Manage individual asset sharing and workspace capabilities',
+  keywords: [
+    'permissions',
+    'sharing',
+    'access',
+    'grants',
+    'capabilities',
+    'tables',
+    'agents',
+    'workflows',
+    'files',
+    'apps',
+    'skills',
+  ],
 };
-const administrationPages: Page[] = [members, teams, tableAccess];
+const administrationPages: Page[] = [members, teams];
 const settingsPages: Page[] = [
   { label: 'General', to: settings.to, icon: SettingsIcon },
   membersAndTeams,
-  tableAccess,
+  sharingSettingsPage,
   models,
-  codeSettingsPage,
+  sandboxSettingsPage,
   usage,
   externalAccess,
   soul,
@@ -411,18 +488,20 @@ const unlistedPages: Page[] = [
   agentTasks,
   { label: 'Skills', to: '/$workspaceSlug/skills' },
   { label: 'Packages', to: '/$workspaceSlug/packages' },
-  { label: 'Knowledge', to: '/$workspaceSlug/knowledge' },
 ];
 const pages = [
   newChat,
   forYou,
   chats,
-  inbox,
   tasks,
   account,
-  secrets,
-  browserLogins,
+  appearance,
+  assistant,
+  notifications,
+  credentials,
+  sharingSettingsPage,
   codeSettingsPage,
+  sandboxSettingsPage,
   models,
   usage,
   externalAccess,
@@ -436,19 +515,22 @@ const pages = [
 export const searchPages = [
   forYou,
   chats,
-  inbox,
   tasks,
   ...workspacePages,
   agentTasks,
   settings,
   ...administrationPages,
+  sharingSettingsPage,
   models,
   codeSettingsPage,
+  sandboxSettingsPage,
   usage,
   externalAccess,
   account,
-  secrets,
-  browserLogins,
+  appearance,
+  assistant,
+  notifications,
+  credentials,
   help,
 ];
 
@@ -513,7 +595,23 @@ function NavItem({ page }: { page: Page }) {
   return <StandardNavItem page={page} />;
 }
 
-function StandardNavItem({ page }: { page: Page }) {
+function pageLink(page: Page, slug: string) {
+  const preload = () => void preloadPageCode(page, slug);
+  if (page.to === '/p/settings' || page.to === '/p/settings/appearance')
+    return <Link to={page.to} preload={false} onPointerEnter={preload} onFocus={preload} />;
+  return (
+    <Link
+      to={page.to}
+      params={{ workspaceSlug: slug }}
+      activeOptions={{ exact: page === newChat }}
+      preload={false}
+      onPointerEnter={preload}
+      onFocus={preload}
+    />
+  );
+}
+
+function StandardNavItem({ page, action }: { page: Page; action?: ReactNode }) {
   const { workspace } = workspaceRoute.useRouteContext();
   const { setOpenMobile } = useSidebar();
   const current = useCurrentPage().to;
@@ -527,42 +625,93 @@ function StandardNavItem({ page }: { page: Page }) {
         isActive={active}
         aria-current={active ? 'page' : undefined}
         nativeButton={false}
-        render={
-          <Link
-            to={page.to}
-            params={{ workspaceSlug: workspace.slug }}
-            activeOptions={{ exact: page === newChat }}
-            preload={false}
-            onPointerEnter={() => void preloadPageCode(page, workspace.slug)}
-            onFocus={() => void preloadPageCode(page, workspace.slug)}
-          />
-        }
+        render={pageLink(page, workspace.slug)}
         onClick={() => setOpenMobile(false)}
       >
         {page.label}
       </SidebarMenuButton>
+      {action}
     </SidebarMenuItem>
   );
 }
 
-function InboxNavItem({ workspaceId }: { workspaceId: string }) {
-  const { workspace } = workspaceRoute.useRouteContext();
+function TasksNavItem() {
+  const { workspace, sessionId, membershipId } = workspaceRoute.useRouteContext();
   const { setOpenMobile } = useSidebar();
-  const active = useCurrentPage() === inbox;
+  const [composingTask, setComposingTask] = useState(false);
+  const closeTask = useCallback(() => setComposingTask(false), []);
+  return (
+    <>
+      <StandardNavItem
+        page={tasks}
+        action={
+          membershipId && (
+            <SidebarMenuAction
+              aria-label="New task"
+              title="New task"
+              onClick={() => {
+                setOpenMobile(false);
+                setComposingTask(true);
+              }}
+            >
+              <AddIcon size="sm" aria-hidden="true" />
+            </SidebarMenuAction>
+          )
+        }
+      />
+      {composingTask && (
+        <Suspense fallback={null}>
+          <QuickTask workspace={{ id: workspace.id, slug: workspace.slug, sessionId }} close={closeTask} />
+        </Suspense>
+      )}
+    </>
+  );
+}
+
+function MoreNavItem() {
+  const { workspace } = workspaceRoute.useRouteContext();
+  const { isMobile, setOpenMobile } = useSidebar();
+  const current = useCurrentPage().to;
+  const active = morePages.some(entry => entry.page.to === current);
+  const close = () => setOpenMobile(false);
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton
-        icon={<InboxIcon size="lg" aria-hidden="true" />}
-        tooltip={inbox.label}
-        isActive={active}
-        aria-current={active ? 'page' : undefined}
-        badge={<InboxCount workspaceId={workspaceId} />}
-        nativeButton={false}
-        render={<Link to={inbox.to} params={{ workspaceSlug: workspace.slug }} preload={false} />}
-        onClick={() => setOpenMobile(false)}
-      >
-        {inbox.label}
-      </SidebarMenuButton>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          aria-label="More pages"
+          render={
+            <SidebarMenuButton icon={<MoreIcon size="lg" aria-hidden="true" />} tooltip="More" isActive={active} />
+          }
+        >
+          More
+        </DropdownMenuTrigger>
+        <DropdownMenuContent size="menu" side={isMobile ? 'bottom' : 'right'} align="start">
+          {moreGroups.map((group, index) => (
+            <div key={group.label ?? index}>
+              {index > 0 && <DropdownMenuSeparator />}
+              <DropdownMenuGroup>
+                {group.label && <DropdownMenuLabel>{group.label}</DropdownMenuLabel>}
+                {group.items.map(({ page, label }) => {
+                  const Icon = page.icon;
+                  const itemActive = current === page.to;
+                  return (
+                    <DropdownMenuItem
+                      key={page.to}
+                      render={pageLink(page, workspace.slug)}
+                      aria-current={itemActive ? 'page' : undefined}
+                      onClick={close}
+                    >
+                      {Icon && <Icon size="sm" aria-hidden="true" />}
+                      <span className="min-w-0 flex-1 truncate">{label ?? page.label}</span>
+                      {itemActive && <CheckIcon size="sm" aria-hidden="true" />}
+                    </DropdownMenuItem>
+                  );
+                })}
+              </DropdownMenuGroup>
+            </div>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </SidebarMenuItem>
   );
 }
@@ -652,10 +801,8 @@ function WorkspacePeopleMenuItem({
 }
 
 function WorkspaceHeader() {
-  const { workspace, sessionId, membershipId } = workspaceRoute.useRouteContext();
+  const { workspace } = workspaceRoute.useRouteContext();
   const { setOpenMobile } = useSidebar();
-  const [composingTask, setComposingTask] = useState(false);
-  const closeTask = useCallback(() => setComposingTask(false), []);
   return (
     <div className="flex items-center gap-1">
       <div className="min-w-0 flex-1">
@@ -687,37 +834,18 @@ function WorkspaceHeader() {
         </DropdownMenu>
       </div>
       <div className="flex shrink-0 items-center [[data-sprout-sidebar][data-state=collapsed]_&]:hidden">
-        <DropdownMenu>
-          <DropdownMenuTrigger render={<Button variant="secondary" size="icon-sm" aria-label="New" title="New" />}>
-            <ComposeIcon size="md" aria-hidden="true" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent side="bottom" align="end">
-            <DropdownMenuItem
-              render={<Link to="/$workspaceSlug" params={{ workspaceSlug: workspace.slug }} />}
-              onClick={() => setOpenMobile(false)}
-            >
-              <ChatIcon size="sm" aria-hidden="true" />
-              New chat
-            </DropdownMenuItem>
-            {membershipId && workspace.status === 'ready' && (
-              <DropdownMenuItem
-                onClick={() => {
-                  setOpenMobile(false);
-                  setComposingTask(true);
-                }}
-              >
-                <TasksIcon size="sm" aria-hidden="true" />
-                New task
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <Button
+          variant="secondary"
+          size="icon-sm"
+          nativeButton={false}
+          render={<Link to="/$workspaceSlug" params={{ workspaceSlug: workspace.slug }} />}
+          aria-label="New chat"
+          title="New chat"
+          onClick={() => setOpenMobile(false)}
+        >
+          <ComposeIcon size="md" aria-hidden="true" />
+        </Button>
       </div>
-      {composingTask && (
-        <Suspense fallback={null}>
-          <QuickTask workspace={{ id: workspace.id, slug: workspace.slug, sessionId }} close={closeTask} />
-        </Suspense>
-      )}
     </div>
   );
 }
@@ -725,6 +853,7 @@ function WorkspaceHeader() {
 const themeOptions: { value: Theme; label: string; icon: typeof AddIcon }[] = [
   { value: 'system', label: 'System', icon: MonitorIcon },
   { value: 'light', label: 'Light', icon: SunIcon },
+  { value: 'dim', label: 'Dim', icon: MoonIcon },
   { value: 'dark', label: 'Dark', icon: MoonIcon },
 ];
 
@@ -757,12 +886,9 @@ function ProfileMenu() {
           <DropdownMenuLabel>
             <span className="block truncate">{user.email}</span>
           </DropdownMenuLabel>
-          <DropdownMenuItem
-            render={<Link to={account.to} params={{ workspaceSlug: workspace.slug }} />}
-            onClick={() => setOpenMobile(false)}
-          >
+          <DropdownMenuItem render={<Link to="/p/settings" />} onClick={() => setOpenMobile(false)}>
             <UserCircleIcon size="sm" aria-hidden="true" />
-            Account settings
+            Profile & account
           </DropdownMenuItem>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
@@ -814,25 +940,29 @@ function useSettingsMode() {
   const current = useCurrentPage();
   return (
     current === account ||
-    current === secrets ||
-    current === browserLogins ||
+    current === appearance ||
+    current === assistant ||
+    current === notifications ||
+    current === codeSettingsPage ||
+    current === credentials ||
     current === teams ||
     settingsPages.some(page => page.to === current.to)
   );
 }
 
 function SettingsNavigation({ backHref }: { backHref: string }) {
-  const { workspace } = workspaceRoute.useRouteContext();
+  const { workspace, membership: admittedMembership } = workspaceRoute.useRouteContext();
   const navigate = useNavigate();
-  const workspaceSettings = useWorkspaceSettings(workspace.id);
-  const soulVisible =
-    workspaceSettings.state.kind === 'ready' &&
-    !workspaceSettings.state.error &&
-    workspaceSettings.state.data.settings.canManage &&
-    workspaceSettings.state.data.membership.role === 'admin';
-  const capabilities = useSecretsCapabilities(workspace.id);
-  const secretsVisible = capabilities.state.kind === 'ready' && capabilities.state.data.enabled;
+  const ownMembership = useOwnMembership(workspace.id);
+  const role =
+    ownMembership.state.kind === 'ready'
+      ? ownMembership.state.data.role
+      : ownMembership.state.kind === 'unavailable'
+        ? null
+        : (admittedMembership?.role ?? null);
+  const soulVisible = role === 'admin';
   const externalAccessVisible = useFlag('external-access');
+  const codeSessionsVisible = useFlag('code-sessions');
   const { setOpenMobile } = useSidebar();
   const backLabel = `Back to ${workspace.name}`;
   return (
@@ -860,15 +990,38 @@ function SettingsNavigation({ backHref }: { backHref: string }) {
       <SidebarContent>
         <nav aria-label="Settings">
           <SidebarGroup>
-            <SidebarGroupLabel>Personal</SidebarGroupLabel>
+            <SidebarGroupLabel>
+              <span className="flex w-full items-center justify-between gap-2">
+                <span>Account</span>
+                <span className="truncate font-normal opacity-70">All workspaces</span>
+              </span>
+            </SidebarGroupLabel>
             <SidebarMenu>
               <NavItem page={account} />
-              {secretsVisible && <NavItem page={secrets} />}
-              <NavItem page={browserLogins} />
+              <NavItem page={appearance} />
             </SidebarMenu>
           </SidebarGroup>
           <SidebarGroup>
-            <SidebarGroupLabel>{workspace.name}</SidebarGroupLabel>
+            <SidebarGroupLabel>
+              <span className="flex w-full items-center justify-between gap-2">
+                <span>My settings</span>
+                <span className="truncate font-normal opacity-70">{workspace.name}</span>
+              </span>
+            </SidebarGroupLabel>
+            <SidebarMenu>
+              <NavItem page={assistant} />
+              <NavItem page={notifications} />
+              {codeSessionsVisible && <NavItem page={codeSettingsPage} />}
+              <NavItem page={credentials} />
+            </SidebarMenu>
+          </SidebarGroup>
+          <SidebarGroup>
+            <SidebarGroupLabel>
+              <span className="flex w-full items-center justify-between gap-2">
+                <span className="truncate">{workspace.name}</span>
+                <span className="shrink-0 font-normal opacity-70">Shared</span>
+              </span>
+            </SidebarGroupLabel>
             <SidebarMenu>
               {settingsPages
                 .filter(page => (page !== soul || soulVisible) && (page !== externalAccess || externalAccessVisible))
@@ -909,12 +1062,9 @@ function saveNavigationOpen(open: boolean) {
 }
 
 function WorkspaceNavigation({ onSearch, backHref }: { onSearch: () => void; backHref: string }) {
-  const { workspace, membershipId } = workspaceRoute.useRouteContext();
+  const { workspace } = workspaceRoute.useRouteContext();
   const { setOpenMobile } = useSidebar();
   const settingsMode = useSettingsMode();
-  const onHello = useLocation({
-    select: location => location.pathname === `/${workspace.slug}/hello`,
-  });
   usePreloadSidebarCode(workspace.slug);
   return (
     <Sidebar collapsible="icon" label={settingsMode ? 'Settings' : workspace.name}>
@@ -945,34 +1095,25 @@ function WorkspaceNavigation({ onSearch, backHref }: { onSearch: () => void; bac
               </SidebarMenu>
             </SidebarHeader>
             <SidebarContent>
-              <nav aria-label="Workspace navigation" data-record-links>
-                <SidebarGroup>
-                  <SidebarMenu>
-                    <StandardNavItem page={chats} />
-                    {workspace.status === 'ready' && <StandardNavItem page={forYou} />}
-                    {workspace.status === 'ready' && <InboxNavItem workspaceId={workspace.id} />}
-                    {workspace.status === 'ready' && <StandardNavItem page={tasks} />}
-                  </SidebarMenu>
-                </SidebarGroup>
-                {workspaceGroups.map(group => (
-                  <SidebarGroup key={group.label}>
-                    <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
+              {SidebarMockContent && workspace.slug === 'sidebar-mock' ? (
+                <Suspense fallback={null}>
+                  <SidebarMockContent />
+                </Suspense>
+              ) : (
+                <nav aria-label="Workspace navigation" data-record-links>
+                  <SidebarGroup>
                     <SidebarMenu>
-                      {group.pages.map(page => (
-                        <NavItem key={page.to} page={page} />
-                      ))}
+                      {workspace.status === 'ready' && <TasksNavItem />}
+                      <MoreNavItem />
                     </SidebarMenu>
                   </SidebarGroup>
-                ))}
-                {workspace.status === 'ready' && (
-                  <SidebarRecents
-                    label="Recent chats"
-                    section="chat"
+                  <WorkspaceSidebarContent
                     workspaceId={workspace.id}
-                    slug={workspace.slug}
+                    workspaceSlug={workspace.slug}
+                    workspaceReady={workspace.status === 'ready'}
                   />
-                )}
-              </nav>
+                </nav>
+              )}
             </SidebarContent>
           </>
         )}
@@ -984,9 +1125,6 @@ function WorkspaceNavigation({ onSearch, backHref }: { onSearch: () => void; bac
                 <PeopleItems />
                 <StandardNavItem page={settings} />
               </>
-            )}
-            {!settingsMode && !onHello && workspace.status === 'ready' && membershipId && (
-              <SidebarCoach key={workspace.id} workspaceId={workspace.id} workspaceSlug={workspace.slug} />
             )}
             {creditsShown && workspace.status === 'ready' && (
               <SidebarMenuItem>
@@ -1088,8 +1226,6 @@ function WorkspaceSearchWithSecrets({
   workspaceReady: boolean;
   onToggleSidebar: () => void;
 }) {
-  const capabilities = useSecretsCapabilities(workspaceId, workspaceReady);
-  const secretsEnabled = capabilities.state.kind === 'ready' && capabilities.state.data.enabled;
   return (
     <WorkspaceSearchMount
       open={open}
@@ -1097,7 +1233,6 @@ function WorkspaceSearchWithSecrets({
       workspaceId={workspaceId}
       workspaceSlug={workspaceSlug}
       workspaceReady={workspaceReady}
-      secretsEnabled={secretsEnabled}
       onToggleSidebar={onToggleSidebar}
     />
   );
@@ -1109,7 +1244,6 @@ function WorkspaceSearchMount({
   workspaceId,
   workspaceSlug,
   workspaceReady,
-  secretsEnabled,
   onToggleSidebar,
 }: {
   open: boolean;
@@ -1117,13 +1251,13 @@ function WorkspaceSearchMount({
   workspaceId: string;
   workspaceSlug: string;
   workspaceReady: boolean;
-  secretsEnabled: boolean;
   onToggleSidebar: () => void;
 }) {
   const navigate = useNavigate();
+  const codeSessionsVisible = useFlag('code-sessions');
   const visibleSearchPages = useMemo(
-    () => searchPages.filter(page => page !== secrets || secretsEnabled),
-    [secretsEnabled],
+    () => searchPages.filter(page => page !== codeSettingsPage || codeSessionsVisible),
+    [codeSessionsVisible],
   );
   return (
     <Suspense fallback={null}>
@@ -1136,7 +1270,11 @@ function WorkspaceSearchMount({
         onSelect={target => {
           switch (target.kind) {
             case 'page':
-              void navigate({ to: target.to, params: { workspaceSlug } });
+              if (target.to === '/p/settings' || target.to === '/p/settings/appearance') {
+                void navigate({ to: target.to });
+              } else {
+                void navigate({ to: target.to, params: { workspaceSlug } });
+              }
               break;
             case 'create-workspace':
               void navigate({ to: '/create-workspace' });
@@ -1189,6 +1327,7 @@ function WorkspaceSearchMount({
 
 function WorkspaceShellContent() {
   const { user, workspace, workspaceStale, membershipId } = workspaceRoute.useRouteContext();
+  useSecretsCapabilities(workspace.id, Boolean(membershipId && workspace.status === 'ready'));
   const locationHref = useLocation({ select: location => location.href });
   const settingsMode = useSettingsMode();
   const [lastWorkspaceHref, setLastWorkspaceHref] = useState(`/${workspace.slug}`);
@@ -1281,6 +1420,11 @@ function WorkspaceShellContent() {
               />
             </Suspense>
           )}
+          {!settingsMode && membershipId && workspace.status === 'ready' && (
+            <div className={onCalendar ? 'hidden sm:flex' : 'contents'}>
+              <HeaderInboxCoach key={workspace.id} workspaceId={workspace.id} workspaceSlug={workspace.slug} />
+            </div>
+          )}
           {!onCalendar && (
             <span
               title={workspace.name}
@@ -1302,6 +1446,7 @@ function WorkspaceShellContent() {
           <div
             data-scroll-restoration-id={workspacePageScroller}
             data-viewport-content=""
+            data-settings-viewport={settingsMode ? '' : undefined}
             className="flex min-h-0 flex-1 flex-col overflow-y-auto"
           >
             <Outlet />
@@ -1325,7 +1470,6 @@ function WorkspaceShellContent() {
             workspaceId={workspace.id}
             workspaceSlug={workspace.slug}
             workspaceReady={false}
-            secretsEnabled={false}
             onToggleSidebar={toggleSidebar}
           />
         ))}
@@ -1353,55 +1497,12 @@ function WorkspaceShellContent() {
         >
           <PageChromeContext value={chrome}>
             <ChatHeaderContext value={headerElement}>
-              {budActive ? (
-                <BudProvider key={workspace.id} headerActions={actionsElement}>
-                  {workspaceBody}
-                </BudProvider>
-              ) : (
-                workspaceBody
-              )}
+              {budActive ? <BudProvider key={workspace.id}>{workspaceBody}</BudProvider> : workspaceBody}
             </ChatHeaderContext>
           </PageChromeContext>
         </SidebarProvider>
       </div>
       <Toaster />
     </TooltipProvider>
-  );
-}
-
-export function InboxPage() {
-  const { workspace } = workspaceRoute.useRouteContext();
-  const params = { workspaceSlug: workspace.slug };
-  if (workspace.status === 'ready')
-    return (
-      <Suspense fallback={<p className="p-6 text-sm text-muted-foreground">Loading Inbox…</p>}>
-        <InboxList workspaceId={workspace.id} workspaceSlug={workspace.slug} />
-      </Suspense>
-    );
-  return (
-    <section aria-label={inbox.label} className="flex min-h-0 flex-1 items-center justify-center overflow-auto">
-      <StatePanel
-        heading="h1"
-        kind="unavailable"
-        title={`${inbox.label} isn’t available yet`}
-        description="There is no single inbox yet. Tasks waiting for your answer or review are listed in Tasks, workflow runs waiting for a person are in each workflow’s run history, and your conversations are in Chats."
-      >
-        <div className="flex flex-wrap justify-center gap-2">
-          <Button nativeButton={false} render={<Link to="/$workspaceSlug/agent-tasks" params={params} />}>
-            Open tasks
-          </Button>
-          <Button
-            variant="outline"
-            nativeButton={false}
-            render={<Link to="/$workspaceSlug/workflows" params={params} />}
-          >
-            Open workflows
-          </Button>
-          <Button variant="outline" nativeButton={false} render={<Link to="/$workspaceSlug/chat" params={params} />}>
-            Open chats
-          </Button>
-        </div>
-      </StatePanel>
-    </section>
   );
 }

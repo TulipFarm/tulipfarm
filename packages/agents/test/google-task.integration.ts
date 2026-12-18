@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { initialBundleModels, initialModelMapping, modelBundleSchema } from '@tulipfarm/config';
+import { syntheticOpusBundle } from './continuity-fixture.ts';
 import { AccessDenied } from '@tulipfarm/access';
 import { GoogleOperationError } from '@tulipfarm/google-workspace/operation-contracts';
 import { GoogleFileError } from '@tulipfarm/google-workspace/public-contracts';
@@ -99,17 +99,7 @@ test(
       maxOutputTokens: 4096,
       boundedDecision: true,
     };
-    const bundle = modelBundleSchema.parse({
-      format: 1,
-      id: 'google-task',
-      mapping: {
-        ...initialModelMapping,
-        revision: 'google-task',
-        families: initialModelMapping.families.filter(f => f.id === 'claude-opus'),
-      },
-      models: initialBundleModels,
-      routes: [route],
-    });
+    const bundle = syntheticOpusBundle('google-task', route);
     const prompts = [];
     const model = {
       activeBundle: () => ({ bundle, activationRevision: 1 }),

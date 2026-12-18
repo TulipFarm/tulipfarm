@@ -141,6 +141,54 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
   assert.equal(read.statusCode, 200, read.body);
   assert.equal(read.json().manifest.plans[0].after.label, 'Tickets');
   assert.equal(read.json().status, 'pending');
+  const plan = read.json().manifest.plans[0].input;
+  for (const [target, path] of [
+    [{ ...plan.target, owningTeamId: undefined }, ['plans', '0', 'target', 'owningTeamId']],
+    [
+      { ...plan.target, fields: [{ id: randomUUID(), label: 'Invalid', kind: 'unknown', required: false }] },
+      ['plans', '0', 'target', 'fields', '0', 'kind'],
+    ],
+  ]) {
+    const invalid = await app.inject({
+      method: 'PUT',
+      url: `${base}/${randomUUID()}`,
+      headers,
+      payload: { turnId: turn, input: { plans: [{ ...plan, target }] } },
+    });
+    assert.equal(invalid.statusCode, 400, invalid.body);
+    assert.equal(invalid.json().category, 'Validation');
+    assert.ok(
+      invalid.json().issues.some(issue => JSON.stringify(issue.path) === JSON.stringify(['input', ...path])),
+      invalid.body,
+    );
+    assert.ok(invalid.json().instruction);
+  }
+  const conflict = await app.inject({
+    method: 'PUT',
+    url,
+    headers,
+    payload: { turnId: turn, input: { plans: [{ ...plan, target: { ...plan.target, label: 'Changed' } }] } },
+  });
+  assert.equal(conflict.statusCode, 409, conflict.body);
+  assert.equal(conflict.json().error, 'proposal-conflict');
+  assert.equal(conflict.json().category, 'Conflict');
+  await db.platform.query(
+    `ALTER TABLE ${s}.tf_table_proposals ADD CONSTRAINT reliability_input CHECK (false) NOT VALID`,
+  );
+  try {
+    const invalid = await app.inject({
+      method: 'PUT',
+      url: `${base}/${randomUUID()}`,
+      headers,
+      payload: { turnId: turn, input: { plans: [plan] } },
+    });
+    assert.equal(invalid.statusCode, 400, invalid.body);
+    assert.equal(invalid.json().error, 'table-input-invalid');
+    assert.equal(invalid.json().category, 'Validation');
+    assert.doesNotMatch(invalid.body, /reliability_input|23514|violates/);
+  } finally {
+    await db.platform.query(`ALTER TABLE ${s}.tf_table_proposals DROP CONSTRAINT reliability_input`);
+  }
   assert.equal((await app.inject({ url: base, headers })).json().items[0].id, proposal.id);
   const effects = await app.inject({ url: `${url}/tables/${table}/effects?limit=1`, headers });
   assert.equal(effects.statusCode, 200, effects.body);
@@ -879,9 +927,10 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       CHAT_R2_ACCESS_KEY_ID: 'synthetic-test-id',
       CHAT_R2_SECRET_ACCESS_KEY: 'synthetic-test-secret',
     });
-    await composed.register(async routes => registerStorageComposition(routes, { auth, pool }, {}, runtime), {
-      prefix: '/v1',
-    });
+    await composed.register(
+      async routes => registerStorageComposition(routes, { auth, pool, invitationLinks: {} }, {}, runtime),
+      { prefix: '/v1' },
+    );
     const folder = await composed.inject({
       method: 'PUT',
       url: `/v1/workspaces/${workspace.id}/files/${randomUUID()}/folder`,

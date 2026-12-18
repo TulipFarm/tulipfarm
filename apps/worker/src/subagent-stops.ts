@@ -1,6 +1,5 @@
-import { Client } from 'pg';
-import { z } from 'zod';
 import { conversationEventChannel, conversationNotificationSchema } from '@tulipfarm/conversations/events';
+import { createRealtimeSubscriber, type RealtimeSubscriber } from '@tulipfarm/workspace-storage/realtime';
 import { log } from '@tulipfarm/observability';
 
 type Target = { workspaceId: string; conversationId: string; turnId: string; id: string };
@@ -11,12 +10,12 @@ const keyOf = (target: Target) => `${target.workspaceId}:${target.conversationId
 
 export function createSubagentStops(
   env: NodeJS.ProcessEnv = process.env,
-  connect: (url: string) => Pick<Client, 'connect' | 'query' | 'on' | 'end'> = url =>
-    new Client({ connectionString: url }),
+  connect: (url?: string) => Promise<RealtimeSubscriber> = url => createRealtimeSubscriber({ url }),
 ): SubagentStops {
   const listeners = new Map<string, Set<Listener>>();
-  let client: ReturnType<typeof connect> | undefined;
-  const url = z.url().safeParse(env.WORKSPACE_AUTHORING_DATABASE_URL);
+  let client: RealtimeSubscriber | undefined;
+  let opening = false;
+  let token = 0;
 
   function receive(payload: string | undefined) {
     let parsed: unknown;
@@ -30,26 +29,37 @@ export function createSubagentStops(
     for (const listener of listeners.get(keyOf(result.data)) ?? []) listener(result.data.key);
   }
   function close() {
+    token += 1;
     const current = client;
     client = undefined;
-    current?.end().catch(() => {});
+    opening = false;
+    void current?.close().catch(() => {});
   }
   function open() {
-    if (!url.success || client) return;
-    const current = connect(url.data);
-    client = current;
-    current.on('notification', message => {
-      if (message.channel === conversationEventChannel) receive(message.payload);
-    });
-    current.on('error', () => {
-      if (client === current) close();
-    });
+    if (client || opening) return;
+    opening = true;
+    const attempt = ++token;
     void (async () => {
-      await current.connect();
-      await current.query(`LISTEN ${conversationEventChannel}`);
+      const current = await connect(env.VALKEY_URL);
+      if (attempt !== token || !listeners.size) {
+        await current.close().catch(() => {});
+        return;
+      }
+      client = current;
+      opening = false;
+      current.on('message', (channel, payload) => {
+        if (channel === conversationEventChannel) receive(payload);
+      });
+      current.on('error', () => {
+        if (client === current) close();
+      });
+      current.on('end', () => {
+        if (client === current) close();
+      });
+      await current.subscribe([conversationEventChannel]);
     })().catch(() => {
       log('warn', 'dependency', 'database_connection_failed', { operation: 'chat.subagent-stop' });
-      if (client === current) close();
+      if (attempt === token) close();
     });
   }
   return (target, listener) => {

@@ -1628,3 +1628,141 @@ test('hosted packages provision once, send protected secrets only to the host an
     await f.close();
   }
 });
+
+test('tool isError responses succeed without pausing, paused integrations flag catalog, and reviewTools keeps unchanged policy versions', async () => {
+  const f = await mcpFixture();
+  try {
+    const integration = await f.connect(f.members[0]);
+    f.setTools([
+      ...f.getTools(),
+      {
+        name: 'read_only',
+        description: 'Read-only lookup',
+        inputSchema: { type: 'object', additionalProperties: false },
+        annotations: { readOnlyHint: true },
+      },
+      {
+        name: 'complex',
+        description: 'Unsupported tool',
+        inputSchema: { type: 'object', oneOf: [{ type: 'object' }, { type: 'string' }] },
+      },
+    ]);
+    await f.service.discover(f.one.id, f.members[0], integration.id);
+    const before = await f.service.tools(f.one.id, f.members[0], integration.id);
+    const readBefore = before.find(tool => tool.name === 'read');
+    const readOnlyBefore = before.find(tool => tool.name === 'read_only');
+    const writeBefore = before.find(tool => tool.name === 'write');
+    const complexBefore = before.find(tool => tool.name === 'complex');
+    assert.ok(complexBefore.compatibility_reason);
+
+    const reviewed = await f.service.reviewTools(
+      f.one.id,
+      f.members[0],
+      integration.id,
+      before.map(tool => ({
+        name: tool.name,
+        revision: tool.discovered_revision,
+        enabled: tool.name === 'write' ? false : tool.name === 'read_only' ? true : Boolean(tool.enabled_revision),
+        standingException: tool.name === 'write' ? false : tool.name === 'read_only' ? true : tool.standing_exception,
+      })),
+    );
+    assert.equal(reviewed.find(tool => tool.name === 'read').policy_version, readBefore.policy_version);
+    assert.equal(reviewed.find(tool => tool.name === 'complex').policy_version, complexBefore.policy_version);
+    assert.equal(reviewed.find(tool => tool.name === 'write').policy_version, writeBefore.policy_version + 1);
+    assert.equal(reviewed.find(tool => tool.name === 'read_only').policy_version, readOnlyBefore.policy_version);
+
+    const origin = await f.select(integration);
+    const initialCatalog = await f.service.catalog(f.one.id, f.members[0], origin);
+    assert.deepEqual(initialCatalog.integrations, [
+      { name: integration.name, ownership: integration.ownership, toolsOn: 2, paused: false },
+    ]);
+
+    f.setCall(async () => ({
+      isError: true,
+      content: [{ type: 'text', text: 'invalid query syntax' }],
+    }));
+    const errored = await f.propose(integration, f.members[0], origin, 'read');
+    assert.equal((await f.service.dispatch(f.one.id, errored.id)).status, 'succeeded');
+    const erroredView = await f.service.action(f.one.id, f.members[0], errored.id);
+    assert.equal(erroredView.receipt.result.isError, true);
+    assert.equal((await f.service.status(f.one.id, f.members[0], integration.id)).blocked, false);
+
+    f.setCall(async () => {
+      throw new Error('connection dropped');
+    });
+    const readUnknown = await f.propose(integration, f.members[0], { ...origin, stepId: randomUUID() }, 'read_only');
+    assert.equal((await f.service.dispatch(f.one.id, readUnknown.id)).status, 'outcome-unknown');
+    assert.equal((await f.service.status(f.one.id, f.members[0], integration.id)).blocked, false);
+    assert.deepEqual(await f.service.recoveryActions(f.one.id, f.members[0], integration.id), []);
+    const afterReadUnknown = await f.service.catalog(f.one.id, f.members[0], origin);
+    assert.deepEqual(afterReadUnknown.integrations, [
+      { name: integration.name, ownership: integration.ownership, toolsOn: 2, paused: false },
+    ]);
+
+    await f.service.reviewTools(f.one.id, f.members[0], integration.id, [
+      { name: 'write', revision: writeBefore.discovered_revision, enabled: true, standingException: false },
+    ]);
+    const writeUnknown = await f.propose(integration, f.members[0], { ...origin, stepId: randomUUID() }, 'write');
+    await f.approve(writeUnknown, f.members[0]);
+    assert.equal((await f.service.dispatch(f.one.id, writeUnknown.id)).status, 'outcome-unknown');
+    const pausedCatalog = await f.service.catalog(f.one.id, f.members[0], origin);
+    assert.deepEqual(pausedCatalog.integrations, [
+      { name: integration.name, ownership: integration.ownership, toolsOn: 0, paused: true },
+    ]);
+    assert.equal(pausedCatalog.tools.length, 0);
+
+    await f.service.reconcile(f.one.id, f.members[0], writeUnknown.id, {
+      observation: 'not-performed',
+    });
+    assert.equal((await f.service.status(f.one.id, f.members[0], integration.id)).blocked, false);
+  } finally {
+    await f.close();
+  }
+});
+
+test('workspace admin can unpause a shared integration without reading private action details', async () => {
+  const f = await mcpFixture();
+  try {
+    const shared = await f.connect(f.admin, 'shared');
+    await f.service.setGrants(f.one.id, f.admin, shared.id, {
+      expectedVersion: 1,
+      memberIds: f.members.map(member => member.membershipId),
+      teamIds: [],
+    });
+    await f.service.reviewTools(
+      f.one.id,
+      f.admin,
+      shared.id,
+      (await f.service.tools(f.one.id, f.admin, shared.id)).map(tool => ({
+        name: tool.name,
+        revision: tool.discovered_revision,
+        enabled: true,
+        standingException: false,
+      })),
+    );
+    const first = await f.propose(shared, f.members[0]);
+    await f.approve(first, f.members[0]);
+    f.setCall(async () => {
+      throw new Error('connection dropped');
+    });
+    assert.equal((await f.service.dispatch(f.one.id, first.id)).status, 'outcome-unknown');
+    const adminStatus = await f.service.status(f.one.id, f.admin, shared.id);
+    assert.equal(adminStatus.blocked, true);
+    assert.equal(adminStatus.barrierActionId, null);
+    assert.equal(adminStatus.barrierRequesterUserId, f.members[0].userId);
+
+    await assert.rejects(f.service.unpause(f.one.id, f.members[1], shared.id, {}), /Resource not found/);
+    const unpaused = await f.service.unpause(f.one.id, f.admin, shared.id, {
+      requestId: randomUUID(),
+      notes: 'Verified externally',
+    });
+    assert.deepEqual(unpaused, { unpaused: true, resolvedCount: 1 });
+    assert.equal((await f.service.status(f.one.id, f.admin, shared.id)).blocked, false);
+    await assert.rejects(f.service.action(f.one.id, f.admin, first.id), /Resource not found/);
+
+    const personal = await f.connect(f.members[0], 'personal');
+    await assert.rejects(f.service.unpause(f.one.id, f.members[0], personal.id, {}), /Resource not found/);
+  } finally {
+    await f.close();
+  }
+});

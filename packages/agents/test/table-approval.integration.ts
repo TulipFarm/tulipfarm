@@ -505,7 +505,7 @@ test('chat table approvals recheck workspace skill access under storage roles', 
     const grant = `SELECT(id,enabled) ON ${s}.tf_workspace_skills`;
     await db.platform.query(`REVOKE ${grant} FROM "${ws.names.migration}","${ws.names.customOwner}"`);
     try {
-      await expectBlocked(proposal, 'storage-fault');
+      await expectBlocked(proposal, 'table-schema-unavailable');
     } finally {
       await db.platform.query(`GRANT ${grant} TO "${ws.names.migration}","${ws.names.customOwner}"`);
     }
@@ -598,9 +598,11 @@ test('chat table approvals recheck workspace skill access under storage roles', 
           const code =
             reason === 'xmin-mismatch'
               ? 'table-activation-unavailable'
-              : ['receipt-unattributed', 'grant-collision'].includes(reason)
-                ? 'proposal-conflict'
-                : 'proposal-stale';
+              : reason === 'definition-changed'
+                ? 'table-creation-definition-changed'
+                : ['receipt-unattributed', 'grant-collision'].includes(reason)
+                  ? 'proposal-conflict'
+                  : 'proposal-stale';
           for (let attempt = 0; attempt < 2; attempt++) {
             if (attempt && reason === 'receipt-unattributed') {
               await db.platform.query(
@@ -720,7 +722,7 @@ test('chat table approvals recheck workspace skill access under storage roles', 
     const grant = `SELECT(turn_id,sources) ON ${s}.tf_conversation_model_sources`;
     await db.platform.query(`REVOKE ${grant} FROM "${ws.names.migration}","${ws.names.customOwner}"`);
     try {
-      await expectBlocked(proposal, 'storage-fault');
+      await expectBlocked(proposal, 'table-schema-unavailable');
     } finally {
       await db.platform.query(`GRANT ${grant} TO "${ws.names.migration}","${ws.names.customOwner}"`);
     }

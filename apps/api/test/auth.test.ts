@@ -26,7 +26,7 @@ before(async () => {
   const setup = new Pool({ connectionString: url.href });
   try {
     await setup.query('CREATE SCHEMA app; SET search_path TO app');
-    for (const name of ['0001_baseline.sql']) {
+    for (const name of ['0001_baseline.sql', '0022_user_blocking.sql']) {
       await setup.query(await readFile(new URL(`../../database/migrations/${name}`, import.meta.url), 'utf8'));
     }
   } finally {
@@ -421,5 +421,138 @@ test('the per-recipient auth email limit is shared by Gmail aliases', async t =>
     assert.deepEqual(statuses, [200, 200, 200, 429]);
   } finally {
     await app.close();
+  }
+});
+
+test('disposable email domains are rejected on new sign-ups while existing users and Outlook aliases are handled', async t => {
+  const env = { ...process.env };
+  Object.assign(process.env, { TURNSTILE_SITE_KEY: 'fixture-site', TURNSTILE_SECRET_KEY: 'fixture-secret' });
+  t.after(() => {
+    process.env = env;
+  });
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ success: true, hostname: 'localhost', action: 'sign_in' }),
+  );
+  const pool = new Pool({
+    connectionString: process.env.DATABASE_URL ?? 'postgresql://tulipfarm:local-tulipfarm@127.0.0.1:5432/tulipfarm',
+    options: '-c search_path=app',
+  });
+  const sent = [];
+  const auth = createAuth(pool, async message => {
+    sent.push(message);
+  });
+  const origin = 'http://localhost:5173';
+  const local = `disp${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+  const disposable = `${local}@mailinator.com`;
+  const existingDisposable = `${local}old@mailinator.com`;
+  const outlook = `${local}@outlook.com`;
+  const signIn = email =>
+    auth.handler(
+      new Request('http://localhost:3001/v1/auth/sign-in/magic-link', {
+        method: 'POST',
+        headers: { origin, 'x-captcha-response': 'fixture-token', 'content-type': 'application/json' },
+        body: JSON.stringify({ email, name: 'Disposable test', callbackURL: origin }),
+      }),
+    );
+  try {
+    const blocked = await signIn(disposable);
+    assert.equal(blocked.status, 400);
+    assert.equal((await blocked.json()).code, 'DISPOSABLE_EMAIL_NOT_ALLOWED');
+    assert.equal(sent.length, 0);
+
+    const context = await auth.$context;
+    await assert.rejects(
+      context.internalAdapter.createUser({
+        email: disposable,
+        name: 'Disposable user',
+        emailVerified: true,
+      }),
+      error => error.body?.code === 'DISPOSABLE_EMAIL_NOT_ALLOWED',
+    );
+
+    await pool.query('INSERT INTO users (name, email, email_verified) VALUES ($1, $2, true)', [
+      'Existing User',
+      existingDisposable,
+    ]);
+    const allowedExisting = await signIn(existingDisposable);
+    assert.equal(allowedExisting.status, 200);
+    assert.equal(sent.length, 1);
+
+    assert.equal((await signIn(outlook)).status, 200);
+    assert.equal((await auth.handler(new Request(sent.at(-1).url))).status, 302);
+    const outlookAlias = await signIn(`${local}+promo@outlook.com`);
+    assert.equal(outlookAlias.status, 409);
+    assert.equal((await outlookAlias.json()).code, 'ACCOUNT_EXISTS');
+  } finally {
+    await pool.query("DELETE FROM verifications WHERE value::jsonb->>'email' LIKE $1", [`%${local}%`]);
+    await pool.query('DELETE FROM users WHERE email LIKE $1', [`%${local}%`]);
+    await pool.end();
+  }
+});
+
+test('blocked users and their canonical aliases cannot sign in or create sessions', async t => {
+  const env = { ...process.env };
+  Object.assign(process.env, { TURNSTILE_SITE_KEY: 'fixture-site', TURNSTILE_SECRET_KEY: 'fixture-secret' });
+  t.after(() => {
+    process.env = env;
+  });
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ success: true, hostname: 'localhost', action: 'sign_in' }),
+  );
+  const pool = new Pool({
+    connectionString: process.env.DATABASE_URL ?? 'postgresql://tulipfarm:local-tulipfarm@127.0.0.1:5432/tulipfarm',
+    options: '-c search_path=app',
+  });
+  const sent = [];
+  const auth = createAuth(pool, async message => {
+    sent.push(message);
+  });
+  const origin = 'http://localhost:5173';
+  const local = `blk${randomUUID().replaceAll('-', '').slice(0, 12)}`;
+  const email = `${local}@outlook.com`;
+  const signIn = address =>
+    auth.handler(
+      new Request('http://localhost:3001/v1/auth/sign-in/magic-link', {
+        method: 'POST',
+        headers: { origin, 'x-captcha-response': 'fixture-token', 'content-type': 'application/json' },
+        body: JSON.stringify({ email: address, name: 'Blocked test', callbackURL: origin }),
+      }),
+    );
+  try {
+    assert.equal((await signIn(email)).status, 200);
+    const link = sent.at(-1).url;
+    assert.equal((await auth.handler(new Request(link))).status, 302);
+
+    const userRow = (await pool.query('SELECT id FROM users WHERE email = $1', [email])).rows[0];
+    await pool.query('UPDATE users SET blocked_at = CURRENT_TIMESTAMP, blocked_reason = $2 WHERE id = $1', [
+      userRow.id,
+      'abuse',
+    ]);
+
+    const blockedSignIn = await signIn(email);
+    assert.equal(blockedSignIn.status, 403);
+    assert.equal((await blockedSignIn.json()).code, 'ACCOUNT_BLOCKED');
+
+    const blockedAlias = await signIn(`${local}+new@outlook.com`);
+    assert.equal(blockedAlias.status, 403);
+    assert.equal((await blockedAlias.json()).code, 'ACCOUNT_BLOCKED');
+
+    const context = await auth.$context;
+    await assert.rejects(
+      context.internalAdapter.createUser({
+        email: `${local}+oauth@outlook.com`,
+        name: 'Blocked OAuth alias',
+        emailVerified: true,
+      }),
+      error => error.body?.code === 'ACCOUNT_BLOCKED',
+    );
+    await assert.rejects(
+      context.internalAdapter.createSession(userRow.id, true),
+      error => error.body?.code === 'ACCOUNT_BLOCKED',
+    );
+  } finally {
+    await pool.query("DELETE FROM verifications WHERE value::jsonb->>'email' LIKE $1", [`%${local}%`]);
+    await pool.query('DELETE FROM users WHERE email LIKE $1', [`%${local}%`]);
+    await pool.end();
   }
 });

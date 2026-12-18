@@ -6,11 +6,13 @@ import {
   createChatTools,
   discoverToolNames,
   discoverTools,
+  hasThirdPartyUntrustedSources,
   parseToolCall,
   readOnlyCall,
   toolObservation,
   toolOutcome,
 } from '../src/tools.ts';
+import { nativeChatTools } from '../src/native-tools.ts';
 import { createChatToolGuard } from '../src/chat-tool-guard.ts';
 import { apiCallSources, resultSources } from '../src/tool-sources.ts';
 import { keepTaskApiFile, readTaskApiFile } from '../src/task-files.ts';
@@ -99,9 +101,11 @@ test('catalog restrictions and strict invocation validation agree', () => {
   assert.deepEqual(parseToolCall({ tool: 'tables.import.attachments' }, { kind: 'chat' }), {
     tool: 'tables.import.attachments',
   });
-  assert.throws(() =>
+  assert.deepEqual(
     parseToolCall({ tool: 'tables.import.attachments' }, { kind: 'agent', tools: ['tables.import.attachments'] }),
+    { tool: 'tables.import.attachments' },
   );
+  assert.throws(() => parseToolCall({ tool: 'tables.import.attachments' }, { kind: 'agent', tools: ['tables.list'] }));
 });
 
 test('name-only discovery preserves ordered catalog admission and rereads changing access', () => {
@@ -145,6 +149,7 @@ test('chat is offered Slack tools only when this deployment enables Slack action
   const slackTools = names => names.filter(name => name.startsWith('slack.'));
   assert.deepEqual(slackTools(discoverToolNames({ kind: 'chat', slack: false })), []);
   assert.deepEqual(slackTools(discoverToolNames({ kind: 'chat', slack: true })).sort(), [
+    'slack.member.notify',
     'slack.message.send',
     'slack.reaction.add',
     'slack.resolve',
@@ -220,7 +225,7 @@ test('chat and saved agents can start bounded saved-agent tasks and read their r
     tool: 'agents.task.start',
     agentId,
     text: 'Do bounded work.',
-    limits: { toolCalls: 100, activeMilliseconds: 300000, credits: 100 },
+    limits: { toolCalls: 200, activeMilliseconds: 7200000, credits: 200 },
   });
   assert.deepEqual(parseToolCall({ tool: 'agents.task.read', taskId }, { kind: 'agent', tools }), {
     tool: 'agents.task.read',
@@ -274,7 +279,10 @@ test('chat can plan work, but cannot set the plan budget, and saved agents canno
       { kind: 'chat' },
     ),
   );
-  assert.throws(() => parseToolCall({ tool: 'plans.read' }, { kind: 'agent', tools: ['plans.read'] }));
+  assert.deepEqual(parseToolCall({ tool: 'plans.read' }, { kind: 'agent', tools: ['plans.read'] }), {
+    tool: 'plans.read',
+  });
+  assert.throws(() => parseToolCall({ tool: 'plans.read' }, { kind: 'agent', tools: ['agents.list'] }));
   assert.equal(
     discoverTools({ kind: 'agent', tools: ['agents.list'] }).some(tool => tool.name.startsWith('plans.')),
     false,
@@ -680,7 +688,7 @@ for (const format of formats)
     assert.match(result.output, /^Untrusted tool result for tables\.definitions: .*Invoices/);
   });
 
-test('tasks tools are offered only in chat, and only tasks.list and tasks.get are reads', () => {
+test('tasks tools are offered in chat and to granted agents, and only tasks.list and tasks.get are reads', () => {
   const tasks = [
     'tasks.list',
     'tasks.get',
@@ -692,7 +700,9 @@ test('tasks tools are offered only in chat, and only tasks.list and tasks.get ar
   ];
   const chat = discoverToolNames({ kind: 'chat' });
   assert.ok(tasks.every(tool => chat.includes(tool)));
-  assert.ok(!discoverToolNames({ kind: 'agent', tools: tasks, task: true }).some(tool => tasks.includes(tool)));
+  const granted = discoverToolNames({ kind: 'agent', tools: tasks, task: true });
+  assert.ok(tasks.every(tool => granted.includes(tool)));
+  assert.ok(!discoverToolNames({ kind: 'agent', tools: [], task: true }).some(tool => tasks.includes(tool)));
   assert.deepEqual(parseToolCall({ tool: 'tasks.get', key: 'tul-7' }, { kind: 'chat' }), {
     tool: 'tasks.get',
     key: 'tul-7',
@@ -798,4 +808,64 @@ test('a task keeps an api.request response file that only its own later files.re
   assert.deepEqual(await resultSources({}, call, read), [{ kind: 'unavailable' }]);
   assert.deepEqual(await resultSources({}, call, cut), [{ kind: 'public-web', url: file.url }]);
   assert.deepEqual(await resultSources({}, call, await readTaskApiFile(undefined, scope, call, 16_000)), []);
+});
+
+test('readOnlyCall classifies read-only listings and keeps browser.act sequential', () => {
+  for (const tool of ['secrets.list', 'slack.resolve', 'agents.context', 'agents.status', 'integrations.mcp.search']) {
+    assert.equal(readOnlyCall({ tool }), true, tool);
+  }
+  assert.equal(readOnlyCall({ tool: 'browser.act' }), false);
+  assert.equal(readOnlyCall({ tool: 'google.read' }), true);
+});
+
+test('hasThirdPartyUntrustedSources excludes workspace-authored kinds and keeps unresolved provenance untrusted', () => {
+  const me = randomUUID();
+  const other = randomUUID();
+  assert.equal(
+    hasThirdPartyUntrustedSources(
+      [
+        { kind: 'private-conversation', conversationId: randomUUID() },
+        { kind: 'workflow-definition', workflowId: randomUUID() },
+        { kind: 'project', projectId: randomUUID() },
+        { kind: 'personal-memory', membershipId: me },
+      ],
+      me,
+    ),
+    false,
+  );
+  assert.equal(hasThirdPartyUntrustedSources([{ kind: 'unknown' }], me), true);
+  assert.equal(hasThirdPartyUntrustedSources([{ kind: 'unavailable' }], me), true);
+  assert.equal(hasThirdPartyUntrustedSources([{ kind: 'personal-memory', membershipId: other }], me), true);
+  assert.equal(hasThirdPartyUntrustedSources([{ kind: 'public-web', url: 'https://example.com' }], me), true);
+});
+
+test('nativeChatTools normalizes coding.run GitHub URLs and provides actionable validation hints', () => {
+  const catalog = nativeChatTools(undefined, false, undefined, false, true);
+  const normalized = catalog.resolve({
+    id: '1',
+    name: 'coding_run',
+    input: {
+      activity: 'Run coding agent',
+      repository: 'https://github.com/TulipFarm/tulipfarm.git',
+      task: 'Fix bug',
+      agent: 'codex',
+    },
+  });
+  assert.equal(normalized.ok, true);
+  if (normalized.ok && normalized.call.tool === 'coding.run') {
+    assert.equal(normalized.call.repository, 'TulipFarm/tulipfarm');
+  }
+  const invalidPull = catalog.resolve({
+    id: '2',
+    name: 'github_personal_propose',
+    input: {
+      activity: 'Update PR',
+      actions: [{ kind: 'pull.update', owner: 'TulipFarm', repo: 'tulipfarm', pullNumber: 1, body: 'hi' }],
+    },
+  });
+  assert.equal(invalidPull.ok, false);
+  if (!invalidPull.ok) {
+    assert.match(invalidPull.error, /repositoryId/);
+    assert.match(invalidPull.error, /pullRequestId/);
+  }
 });

@@ -4,6 +4,13 @@ import { createServer } from 'node:http';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import { AccessDenied, SourceAuthorizationUnavailable } from '@tulipfarm/access';
+import {
+  conversationStreamKey,
+  publishRealtimeEvent,
+  readConversationStreamAfter,
+  resetInMemoryRealtimeForTests,
+} from '@tulipfarm/workspace-storage/realtime';
+import { conversationEventChannel } from '@tulipfarm/conversations/events';
 import { registerConversations } from '../src/conversations.ts';
 import { registerSecurity } from '../src/security.ts';
 
@@ -33,8 +40,8 @@ function fakeHub({ healthy = true, snapshot = [] } = {}) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    emit: event => {
-      for (const listener of listeners) listener(event);
+    emit: (event, id) => {
+      for (const listener of listeners) listener(event, id);
     },
   };
 }
@@ -280,4 +287,60 @@ test('closing the server ends open event streams', async t => {
   assert.ok(Date.now() - started < 1_000);
   assert.equal(await stream.end(), 'retry: 2000\n\n');
   assert.equal(events.listeners.size, 0);
+});
+
+test('Last-Event-ID replays missed conversation stream entries through per-viewer authorization', async t => {
+  const previousUrl = process.env.VALKEY_URL;
+  delete process.env.VALKEY_URL;
+  resetInMemoryRealtimeForTests();
+  t.after(() => {
+    resetInMemoryRealtimeForTests();
+    if (previousUrl === undefined) delete process.env.VALKEY_URL;
+    else process.env.VALKEY_URL = previousUrl;
+  });
+  const streamKey = conversationStreamKey(workspaceId, chatId);
+  await publishRealtimeEvent(
+    conversationEventChannel,
+    JSON.stringify({ kind: 'text', workspaceId, conversationId: chatId, ...preview, seq: 1, text: 'already seen' }),
+    { streamKey },
+  );
+  const entriesBefore = await readConversationStreamAfter(streamKey, '0-0');
+  assert.equal(entriesBefore?.length, 1);
+  const cursor = entriesBefore[0].id;
+  await publishRealtimeEvent(
+    conversationEventChannel,
+    JSON.stringify({ kind: 'text', workspaceId, conversationId: chatId, ...preview, seq: 2, text: 'PRIVATE SECRET' }),
+    { streamKey },
+  );
+  await publishRealtimeEvent(
+    conversationEventChannel,
+    JSON.stringify({ kind: 'changed', workspaceId, conversationId: chatId, turnId, settled: true }),
+    { streamKey },
+  );
+  const service = fakeService();
+  service.state.sourcesDenied = true;
+  const events = fakeHub();
+  const { url } = await start(t, { service, events });
+  const response = await fetch(url, {
+    headers: { cookie: 'session=valid', origin, 'last-event-id': cursor },
+  });
+  const stream = reader(response);
+  await stream.until(body => body.includes('event: changed'), 'replayed entries arrive');
+  assert.doesNotMatch(stream.body, /already seen/);
+  assert.doesNotMatch(stream.body, /PRIVATE SECRET/);
+  assert.match(stream.body, /^id: \d+-\d+\nevent: text\n/m);
+  assert.match(stream.body, /"text":"","reset":true/);
+  assert.match(stream.body, /^id: \d+-\d+\nevent: changed\n/m);
+  await stream.cancel();
+});
+
+test('live conversation events emit SSE id lines when a stream cursor is present', async t => {
+  const events = fakeHub();
+  const { url } = await start(t, { events });
+  const stream = reader(await open(url));
+  await stream.until(body => body.startsWith('retry: 2000\n\n'), 'stream opens');
+  events.emit({ event: 'text', data: preview }, '1765712345678-0');
+  await stream.until(body => body.includes('event: text'), 'live event arrives');
+  assert.equal(stream.body, `retry: 2000\n\nid: 1765712345678-0\nevent: text\ndata: ${JSON.stringify(preview)}\n\n`);
+  await stream.cancel();
 });

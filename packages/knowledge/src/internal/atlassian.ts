@@ -1,24 +1,11 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { assertDefaultSourceEnabled } from './default-source-policy.ts';
 import { effectiveSelection, type EngineClock } from './rolling.ts';
 import { systemClock } from '../host-ports.ts';
 import { z } from 'zod';
 import { createAtlassianCorpusAdapter } from '../corpus-adapters.ts';
-import {
-  AccessDenied,
-  currentMember,
-  denyMcpEgress,
-  lockAuthorization,
-  uuidSchema,
-  type AuthorizationTransaction,
-  type HumanActor,
-} from '@tulipfarm/access';
-import {
-  afterCommit,
-  qualified,
-  type createWorkspaceRuntime,
-  commonCompatibility,
-} from '@tulipfarm/workspace-storage/runtime';
+import { AccessDenied, currentMember, denyMcpEgress, uuidSchema, type HumanActor } from '@tulipfarm/access';
+import { afterCommit, qualified } from '@tulipfarm/workspace-storage/runtime';
 import { trackEvent } from '@tulipfarm/observability';
 import {
   AtlassianCorpusError,
@@ -45,19 +32,18 @@ import {
 } from '../atlassian-contracts.ts';
 import { KnowledgeParseError } from '../parser.ts';
 import { parseKnowledgeDocument } from './parse-document.ts';
-import { citationSchema, KnowledgeAccountChanged, KnowledgeError, lexicalInput, revisionInput } from './contracts.ts';
+import { KnowledgeAccountChanged, KnowledgeError, lexicalInput, revisionInput } from './contracts.ts';
 import { importStatus } from './import-status.ts';
 import { publicationSeed, recordParse } from './media.ts';
-import { createKnowledgeStore, type KnowledgeOptions, type ExternalSource } from './store.ts';
-
-type Runtime = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
-type Tx = Parameters<ReturnType<typeof createKnowledgeStore>['bind']>[0];
-const table = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, `tf_knowledge_${name}`);
-const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
-const identity = (value: string) => {
-  const h = digest(value);
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
-};
+import {
+  createProviderKnowledgeCore,
+  deterministicUuid as identity,
+  knowledgeTable as table,
+  readMarkdownOriginal,
+  sha256Digest as digest,
+  type KnowledgeRuntime as Runtime,
+  type KnowledgeTx as Tx,
+} from './provider-common.ts';
 const cursorSchema = z.strictObject({
   phase: z.enum(['listing', 'sweep']),
   index: z.number().int().min(0).max(limits.targets),
@@ -133,65 +119,24 @@ export function createAtlassianKnowledge({
   now = () => clock.now(),
 }: { runtime: Runtime; provider: AtlassianCorpusProvider } & EngineClock) {
   const corpus = createAtlassianCorpusAdapter(provider);
-  async function requireExternalSource(tx: AuthorizationTransaction, actor: HumanActor, source: ExternalSource) {
-    if (source.provider !== 'confluence' && source.provider !== 'jira') throw new AccessDenied();
-    if (
-      !(
-        await tx.client.query(
-          `SELECT 1 FROM ${table(tx, 'atlassian_readers')} WHERE source_id=$1 AND membership_id=$2 AND user_id=$3`,
-          [source.id, actor.membershipId, actor.userId],
-        )
-      ).rowCount
-    )
-      throw new AccessDenied();
-  }
-  async function requireExternalProof(tx: AuthorizationTransaction, actor: HumanActor, documentId: string) {
-    if (
-      !(
-        await tx.client.query(
-          `SELECT 1 FROM ${table(tx, 'atlassian_eligible')} WHERE document_id=$1 AND membership_id=$2 AND user_id=$3`,
-          [documentId, actor.membershipId, actor.userId],
-        )
-      ).rowCount
-    )
-      throw new KnowledgeError('permission-expired');
-  }
-  const authority = { requireExternalSource, requireExternalProof } satisfies Partial<KnowledgeOptions>;
-  const store = createKnowledgeStore({ runtime, ...authority });
-  async function transaction<T>(workspaceId: string, mode: 'read' | 'write', operation: (tx: Tx) => Promise<T>) {
-    return runtime.transaction(uuidSchema.parse(workspaceId), commonCompatibility, async raw => {
-      const tx = store.bind(raw);
-      await lockAuthorization(tx, mode);
-      return operation(tx);
-    });
-  }
-  async function memberTransaction<T>(
-    workspaceId: string,
-    userId: string,
-    operation: (tx: Tx, actor: HumanActor) => Promise<T>,
-    write: boolean,
-  ) {
-    return store.transaction(workspaceId, userId, write, async (tx, actor) => {
-      return operation(tx, actor);
-    });
-  }
-  function memberRead<T>(workspaceId: string, userId: string, operation: (tx: Tx, actor: HumanActor) => Promise<T>) {
-    return memberTransaction(workspaceId, userId, operation, false);
-  }
-  async function source(tx: Tx, sourceId: string) {
-    const row = sourceSchema
-      .optional()
-      .parse(
-        (
-          await tx.client.query(
-            `SELECT g.*,s.owner_membership_id,s.state,s.access_epoch,m.user_id AS owner_user_id FROM ${table(tx, 'atlassian_sources')} g JOIN ${table(tx, 'sources')} s ON s.id=g.source_id JOIN ${qualified(tx.schema, 'tf_memberships')} m ON m.id=s.owner_membership_id WHERE g.source_id=$1`,
-            [sourceId],
-          )
-        ).rows[0],
-      );
-    if (!row) throw new AccessDenied();
-    return { ...row, selection: effectiveSelection(row.selection, now()) };
-  }
+  const {
+    authority,
+    store,
+    transaction,
+    memberTransaction,
+    memberRead,
+    source,
+    manager,
+    listSources,
+    dueSources,
+    createReadMethods,
+  } = createProviderKnowledgeCore({
+    runtime,
+    tablePrefix: 'atlassian',
+    matchProvider: value => value === 'confluence' || value === 'jira',
+    sourceSchema,
+    normalizeSource: row => ({ ...row, selection: effectiveSelection(row.selection, now()) }),
+  });
   async function targets(tx: Tx, sourceId: string) {
     return z
       .array(targetRowSchema)
@@ -203,12 +148,6 @@ export function createAtlassianKnowledge({
           )
         ).rows,
       );
-  }
-  async function manager(tx: Tx, actor: HumanActor, sourceId: string) {
-    const value = await source(tx, sourceId);
-    if (value.owner_membership_id !== actor.membershipId || value.owner_user_id !== actor.userId)
-      throw new AccessDenied();
-    return value;
   }
   async function dto(tx: Tx, s: Source, canManage = true) {
     if (!canManage)
@@ -400,27 +339,8 @@ export function createAtlassianKnowledge({
       true,
     );
   }
-  async function list(workspaceId: string, userId: string) {
-    return memberRead(workspaceId, userId, async (tx, actor) => {
-      const rows = z
-        .array(z.object({ id: uuidSchema }))
-        .parse(
-          (
-            await tx.client.query(
-              `SELECT s.id FROM ${table(tx, 'sources')} s JOIN ${table(tx, 'atlassian_sources')} g ON g.source_id=s.id WHERE s.owner_membership_id=$1 OR (s.state<>'removed' AND EXISTS (SELECT 1 FROM ${table(tx, 'atlassian_members')} m WHERE m.source_id=s.id AND m.membership_id=$1)) ORDER BY s.id LIMIT 100`,
-              [actor.membershipId],
-            )
-          ).rows,
-        );
-      return {
-        items: await Promise.all(
-          rows.map(async r => {
-            const s = await source(tx, r.id);
-            return dto(tx, s, s.owner_membership_id === actor.membershipId && s.owner_user_id === actor.userId);
-          }),
-        ),
-      };
-    });
+  function list(workspaceId: string, userId: string) {
+    return listSources(workspaceId, userId, dto);
   }
   async function invalidate(
     tx: Tx,
@@ -448,7 +368,7 @@ export function createAtlassianKnowledge({
   }
   async function project(tx: Tx, sourceId: string, nativeIds: string[] | null, membershipId?: string) {
     await tx.client.query(
-      `INSERT INTO ${table(tx, 'access_proofs')} (id,document_id,membership_id,access_epoch,principal,acl_version,membership_version,acl_checked_at,membership_checked_at,expires_at)
+      `INSERT INTO ${table(tx, 'access_proofs')} AS proof (id,document_id,membership_id,access_epoch,principal,acl_version,membership_version,acl_checked_at,membership_checked_at,expires_at)
       SELECT gen_random_uuid(),d.id,x.membership_id,s.access_epoch,x.binding->>'atlassianAccountId',r.source_revision,x.binding->>'accountGeneration',x.observed_at,x.observed_at,x.expires_at
       FROM ${table(tx, 'atlassian_access')} x
       JOIN ${table(tx, 'atlassian_items')} i ON i.source_id=x.source_id AND i.native_id=x.native_id
@@ -457,7 +377,9 @@ export function createAtlassianKnowledge({
       JOIN ${table(tx, 'revisions')} r ON r.id=d.observed_revision_id
       JOIN ${table(tx, 'sources')} s ON s.id=x.source_id
       WHERE x.source_id=$1 AND ($2::text[] IS NULL OR x.native_id=ANY($2::text[])) AND ($3::uuid IS NULL OR x.membership_id=$3) AND x.expires_at>clock_timestamp()
-      ON CONFLICT (document_id,membership_id) DO UPDATE SET id=EXCLUDED.id,access_epoch=EXCLUDED.access_epoch,principal=EXCLUDED.principal,acl_version=EXCLUDED.acl_version,membership_version=EXCLUDED.membership_version,acl_checked_at=EXCLUDED.acl_checked_at,membership_checked_at=EXCLUDED.membership_checked_at,expires_at=EXCLUDED.expires_at`,
+      ON CONFLICT (document_id,membership_id) DO UPDATE SET id=EXCLUDED.id,access_epoch=EXCLUDED.access_epoch,principal=EXCLUDED.principal,acl_version=EXCLUDED.acl_version,membership_version=EXCLUDED.membership_version,acl_checked_at=EXCLUDED.acl_checked_at,membership_checked_at=EXCLUDED.membership_checked_at,expires_at=EXCLUDED.expires_at
+      WHERE (proof.access_epoch,proof.principal,proof.acl_version,proof.membership_version,proof.acl_checked_at,proof.membership_checked_at,proof.expires_at)
+        IS DISTINCT FROM (EXCLUDED.access_epoch,EXCLUDED.principal,EXCLUDED.acl_version,EXCLUDED.membership_version,EXCLUDED.acl_checked_at,EXCLUDED.membership_checked_at,EXCLUDED.expires_at)`,
       [sourceId, nativeIds, membershipId ?? null],
     );
   }
@@ -591,7 +513,7 @@ export function createAtlassianKnowledge({
         });
         return { s, binding, fences };
       },
-      true,
+      false,
     );
     if (!captured.fences.length) return { visible: 0, denied: 0 };
     let observed;
@@ -605,7 +527,7 @@ export function createAtlassianKnowledge({
       );
     } catch (error) {
       if (credentialDenied(error) || (error instanceof AtlassianCorpusError && itemGone.includes(error.code)))
-        await transaction(workspaceId, 'write', async tx =>
+        await transaction(workspaceId, 'read', async tx =>
           invalidate(tx, sourceId, {
             nativeIds: captured.fences.map(f => f.native_id),
             membershipId: actor.membershipId,
@@ -664,7 +586,7 @@ export function createAtlassianKnowledge({
         if (advanced.length) await project(tx, sourceId, advanced, human.membershipId);
         return { visible: advanced.length, denied: captured.fences.length - advanced.length };
       },
-      true,
+      false,
     );
   }
   async function renew(
@@ -720,34 +642,20 @@ export function createAtlassianKnowledge({
     const { after: _after, ...result } = await renew(workspaceId, userId, uuidSchema.parse(sourceId), 100, false);
     return result;
   }
-  async function due(workspaceId: string): Promise<AtlassianKnowledgeWork[]> {
-    return transaction(workspaceId, 'write', async tx => {
-      await tx.client.query(
-        `UPDATE ${table(tx, 'atlassian_sources')} SET generation=generation+1,lease_token=NULL,lease_until=NULL WHERE lease_until<=clock_timestamp()`,
-      );
-      const rows = z
-        .array(z.object({ source_id: uuidSchema, generation: z.number() }))
-        .parse(
-          (
-            await tx.client.query(
-              `SELECT g.source_id,g.generation FROM ${table(tx, 'atlassian_sources')} g JOIN ${table(tx, 'sources')} s ON s.id=g.source_id WHERE s.state IN ('active','paused') AND g.lease_token IS NULL AND g.next_attempt_at<=clock_timestamp() ORDER BY g.next_attempt_at,g.source_id LIMIT 20`,
-            )
-          ).rows,
-        );
-      return rows.map(row => ({ workspaceId, sourceId: row.source_id, generation: row.generation }));
-    });
+  function due(workspaceId: string): Promise<AtlassianKnowledgeWork[]> {
+    return dueSources(workspaceId, { mode: 'read', states: ['active', 'paused'] });
   }
   async function fenced<T>(
     work: AtlassianKnowledgeWork,
     token: string,
     operation: (tx: Tx, s: Source, actor: HumanActor) => Promise<T>,
   ) {
-    return transaction(work.workspaceId, 'write', async tx => {
-      const s = await source(tx, work.sourceId);
+    return transaction(work.workspaceId, 'read', async tx => {
       const owned = await tx.client.query(
-        `SELECT 1 FROM ${table(tx, 'atlassian_sources')} WHERE source_id=$1 AND generation=$2 AND lease_token=$3 AND lease_until>clock_timestamp()`,
+        `SELECT 1 FROM ${table(tx, 'atlassian_sources')} WHERE source_id=$1 AND generation=$2 AND lease_token=$3 AND lease_until>clock_timestamp() FOR NO KEY UPDATE`,
         [work.sourceId, work.generation, token],
       );
+      const s = await source(tx, work.sourceId);
       if (!owned.rowCount || s.state !== 'active') throw new KnowledgeError('superseded');
       const actor: HumanActor = { kind: 'human', membershipId: s.owner_membership_id, userId: s.owner_user_id };
       await currentMember(tx, actor);
@@ -1033,16 +941,16 @@ export function createAtlassianKnowledge({
     denyMcpEgress();
     const work = atlassianKnowledgeWorkSchema.parse(value);
     const token = randomUUID();
-    const claim = await transaction(work.workspaceId, 'write', async tx => {
+    const claim = await transaction(work.workspaceId, 'read', async tx => {
       const s = await source(tx, work.sourceId);
       if (s.generation !== work.generation || !['active', 'paused'].includes(s.state)) return 'stale' as const;
       if (s.lease_token) return 'busy' as const;
       if (s.next_attempt_at.getTime() > clock.now()) return 'busy' as const;
-      await tx.client.query(
-        `UPDATE ${table(tx, 'atlassian_sources')} SET lease_token=$2,lease_until=clock_timestamp()+interval '15 minutes',sync_state=CASE WHEN $3 THEN sync_state ELSE 'syncing' END WHERE source_id=$1`,
-        [s.source_id, token, s.state === 'paused'],
+      const claimed = await tx.client.query(
+        `UPDATE ${table(tx, 'atlassian_sources')} SET lease_token=$2,lease_until=clock_timestamp()+interval '15 minutes',sync_state=CASE WHEN $3 THEN sync_state ELSE 'syncing' END WHERE source_id=$1 AND generation=$4 AND lease_token IS NULL`,
+        [s.source_id, token, s.state === 'paused', work.generation],
       );
-      return s;
+      return claimed.rowCount ? s : ('busy' as const);
     });
     if (typeof claim === 'string') return { disposition: claim };
     if (claim.state === 'paused') {
@@ -1051,7 +959,7 @@ export function createAtlassianKnowledge({
         const result = await renew(work.workspaceId, claim.owner_user_id, claim.source_id, 100, true, permissionAfter);
         permissionAfter = result.after;
       } finally {
-        await transaction(work.workspaceId, 'write', tx =>
+        await transaction(work.workspaceId, 'read', tx =>
           tx.client.query(
             `UPDATE ${table(tx, 'atlassian_sources')} SET generation=generation+1,lease_token=NULL,lease_until=NULL,next_attempt_at=clock_timestamp()+interval '1 minute',cursor=jsonb_set(cursor,'{permissionAfter}',$4::jsonb) WHERE source_id=$1 AND generation=$2 AND lease_token=$3`,
             [work.sourceId, work.generation, token, JSON.stringify(permissionAfter)],
@@ -1166,7 +1074,7 @@ export function createAtlassianKnowledge({
         if (rows.length < limits.sweepBatch) {
           await fenced(work, token, async tx => {
             await tx.client.query(
-              `UPDATE ${table(tx, 'atlassian_sources')} SET cursor=$2,reconciliation=reconciliation+1,generation=generation+1,lease_token=NULL,lease_until=NULL,sync_state='ready',failure=NULL,next_attempt_at=clock_timestamp()+interval '1 minute' WHERE source_id=$1`,
+              `UPDATE ${table(tx, 'atlassian_sources')} SET cursor=$2,reconciliation=reconciliation+1,generation=generation+1,lease_token=NULL,lease_until=NULL,sync_state='ready',failure=NULL,next_attempt_at=clock_timestamp()+interval '10 minutes' WHERE source_id=$1`,
               [claim.source_id, initialCursor()],
             );
           });
@@ -1182,7 +1090,7 @@ export function createAtlassianKnowledge({
       });
       return { disposition: 'retry' };
     } catch (error) {
-      return transaction(work.workspaceId, 'write', async tx => {
+      return transaction(work.workspaceId, 'read', async tx => {
         const current = await source(tx, work.sourceId);
         if (current.generation !== work.generation || current.lease_token !== token)
           return { disposition: 'stale' as const };
@@ -1194,146 +1102,36 @@ export function createAtlassianKnowledge({
               : error instanceof AccessDenied
                 ? 'not-linked'
                 : 'provider';
-        if (credentialDenied(error) || error instanceof AccessDenied)
-          await tx.client.query(`UPDATE ${table(tx, 'sources')} SET access_epoch=access_epoch+1 WHERE id=$1`, [
-            work.sourceId,
-          ]);
         const invalidCursor = failure === 'invalid-cursor';
-        await tx.client.query(
-          `UPDATE ${table(tx, 'atlassian_sources')} SET generation=generation+1,lease_token=NULL,lease_until=NULL,sync_state='failed',failure=$2,next_attempt_at=clock_timestamp()+$3::double precision*interval '1 millisecond',cursor=CASE WHEN $4 THEN $5::jsonb ELSE cursor END,reconciliation=reconciliation+CASE WHEN $4 THEN 1 ELSE 0 END WHERE source_id=$1`,
+        const updated = await tx.client.query(
+          `UPDATE ${table(tx, 'atlassian_sources')} SET generation=generation+1,lease_token=NULL,lease_until=NULL,sync_state='failed',failure=$2,next_attempt_at=clock_timestamp()+$3::double precision*interval '1 millisecond',cursor=CASE WHEN $4 THEN $5::jsonb ELSE cursor END,reconciliation=reconciliation+CASE WHEN $4 THEN 1 ELSE 0 END WHERE source_id=$1 AND generation=$6 AND lease_token=$7`,
           [
             work.sourceId,
             failure,
             Math.max(30000, error instanceof AtlassianCorpusError ? (error.retryAfterMs ?? 0) : 0),
             invalidCursor,
             initialCursor(),
+            work.generation,
+            token,
           ],
         );
+        if (!updated.rowCount) return { disposition: 'stale' as const };
+        if (credentialDenied(error) || error instanceof AccessDenied)
+          await tx.client.query(`UPDATE ${table(tx, 'sources')} SET access_epoch=access_epoch+1 WHERE id=$1`, [
+            work.sourceId,
+          ]);
         return { disposition: 'retry' as const };
       });
     }
   }
-  async function evidence(workspaceId: string, userId: string, value: unknown) {
-    const citation = citationSchema.parse(value);
-    return memberRead(workspaceId, userId, async (tx, actor) => {
-      const { revision, origin } = await store.eligible(tx, actor, citation);
-      const row = z
-        .object({ passage: z.string(), heading: z.string(), expires_at: z.date() })
-        .parse(
-          (
-            await tx.client.query(
-              `SELECT k.passage,k.heading,e.expires_at FROM ${table(tx, 'chunks')} k JOIN ${table(tx, 'atlassian_eligible')} e ON e.document_id=$1 AND e.membership_id=$2 AND e.user_id=$5 WHERE k.publication_id=$3 AND k.ordinal=$4`,
-              [citation.documentId, actor.membershipId, citation.publicationId, citation.ordinal, actor.userId],
-            )
-          ).rows[0],
-        );
-      await requireExternalProof(tx, actor, citation.documentId);
-      return {
-        title: revision.title,
-        text: row.passage,
-        heading: row.heading,
-        citation,
-        original: { kind: atlassianProductSchema.parse(origin.provider) },
-        validUntil: row.expires_at.toISOString(),
-      };
-    });
-  }
-  async function original(workspaceId: string, userId: string, documentId: string, revisionId: string) {
-    documentId = uuidSchema.parse(documentId);
-    revisionId = uuidSchema.parse(revisionId);
-    return memberRead(workspaceId, userId, async (tx, actor) => {
-      const doc = await store.document(tx, documentId);
-      const origin = await store.source(tx, actor, doc.source_id);
-      await requireExternalProof(tx, actor, doc.id);
-      if (doc.observed_revision_id !== revisionId) throw new KnowledgeError('superseded');
-      const revision = store.revisionRow.parse(
-        (await tx.client.query(`SELECT * FROM ${table(tx, 'revisions')} WHERE id=$1`, [revisionId])).rows[0],
-      );
-      await store.dependencies(tx, actor, revision);
-      const row = z
-        .object({ markdown: z.string() })
-        .parse(
-          (
-            await tx.client.query(`SELECT markdown FROM ${table(tx, 'atlassian_originals')} WHERE revision_id=$1`, [
-              revisionId,
-            ])
-          ).rows[0],
-        );
-      const bytes = Buffer.from(row.markdown);
-      if (bytes.byteLength !== revision.original.bytes || digest(bytes) !== revision.original.sha256)
-        throw new KnowledgeError('integrity');
-      await requireExternalProof(tx, actor, doc.id);
-      return { bytes, filename: `${origin.provider}-item.md`, mediaType: 'text/markdown' };
-    });
-  }
-  async function status(workspaceId: string, userId: string, documentId: string) {
-    documentId = uuidSchema.parse(documentId);
-    return memberRead(workspaceId, userId, async (tx, actor) => {
-      const doc = await store.document(tx, documentId);
-      await store.source(tx, actor, doc.source_id);
-      await requireExternalProof(tx, actor, doc.id);
-      const revision = store.revisionRow.parse(
-        (await tx.client.query(`SELECT * FROM ${table(tx, 'revisions')} WHERE id=$1`, [doc.observed_revision_id]))
-          .rows[0],
-      );
-      await store.dependencies(tx, actor, revision);
-      const work = await importStatus(tx, 'atlassian_items', doc, revision.id);
-      await requireExternalProof(tx, actor, doc.id);
-      return atlassianKnowledgeStatusSchema.parse({
-        documentId,
-        revisionId: revision.id,
-        title: revision.title,
-        publicationId: doc.lexical_publication_id,
-        ...work,
-      });
-    });
-  }
-  async function listDocuments(workspaceId: string, userId: string, sourceId: string, cursor?: string) {
-    sourceId = uuidSchema.parse(sourceId);
-    const after = cursor === undefined ? null : uuidSchema.parse(cursor);
-    return memberRead(workspaceId, userId, async (tx, actor) => {
-      const s = await source(tx, sourceId);
-      await store.source(tx, actor, sourceId);
-      const rows = z.array(z.object({ id: uuidSchema })).parse(
-        (
-          await tx.client.query(
-            `SELECT d.id FROM ${table(tx, 'documents')} d
-        JOIN ${table(tx, 'atlassian_eligible')} e ON e.document_id=d.id AND e.membership_id=$2 AND e.user_id=$3
-        WHERE d.source_id=$1 AND ($4::uuid IS NULL OR d.id>$4) ORDER BY d.id LIMIT 21`,
-            [sourceId, actor.membershipId, actor.userId, after],
-          )
-        ).rows,
-      );
-      const items = [];
-      for (const row of rows.slice(0, 20)) {
-        const doc = await store.document(tx, row.id);
-        const revision = store.revisionRow.parse(
-          (await tx.client.query(`SELECT * FROM ${table(tx, 'revisions')} WHERE id=$1`, [doc.observed_revision_id]))
-            .rows[0],
-        );
-        await store.dependencies(tx, actor, revision);
-        const work = await importStatus(tx, 'atlassian_items', doc, revision.id);
-        const canRetry =
-          s.owner_membership_id === actor.membershipId &&
-          s.state === 'active' &&
-          work.parsing === 'failed' &&
-          work.failure === 'provider';
-        items.push({
-          documentId: doc.id,
-          revisionId: revision.id,
-          title: revision.title,
-          publicationId: doc.lexical_publication_id,
-          ...work,
-          canRetry,
-        });
-      }
-      for (const item of items) await requireExternalProof(tx, actor, item.documentId);
-      return atlassianKnowledgeDocumentsSchema.parse({
-        items,
-        nextCursor: rows.length > 20 ? items.at(-1)?.documentId : null,
-      });
-    });
-  }
+  const { evidence, original, status, listDocuments } = createReadMethods({
+    originalKind: origin => atlassianProductSchema.parse(origin.provider),
+    readOriginal: (tx, revisionId, origin) =>
+      readMarkdownOriginal(tx, 'atlassian_originals', revisionId, `${origin.provider}-item.md`),
+    readStatus: (tx, doc, revisionId) => importStatus(tx, 'atlassian_items', doc, revisionId),
+    statusSchema: atlassianKnowledgeStatusSchema,
+    documentsSchema: atlassianKnowledgeDocumentsSchema,
+  });
   return {
     sites,
     discover,

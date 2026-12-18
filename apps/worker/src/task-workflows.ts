@@ -34,18 +34,30 @@ export async function agentTaskRecovery(after: string | null = null): Promise<vo
     log.warn('Task workspace discovery will retry');
     return null;
   });
-  await Promise.all(
-    (workspaces ?? []).map(async workspaceId => {
-      try {
-        let taskAfter: string | null = null;
-        do {
-          taskAfter = await recovery.recoverAgentTaskPage(workspaceId, taskAfter ?? undefined);
-        } while (taskAfter);
-      } catch {
-        log.warn('Task recovery will retry', { workspaceId });
-      }
-    }),
-  );
+  const recoverWorkspace = async (workspaceId: string) => {
+    try {
+      let taskAfter: string | null = null;
+      do {
+        taskAfter = await recovery.recoverAgentTaskPage(workspaceId, taskAfter ?? undefined);
+      } while (taskAfter);
+    } catch {
+      log.warn('Task recovery will retry', { workspaceId });
+    }
+  };
+  if (patched('agent-task-recovery-bounded-v1')) {
+    const queue = [...(workspaces ?? [])];
+    await Promise.all(
+      Array.from({ length: Math.min(2, queue.length) }, async () => {
+        for (;;) {
+          const workspaceId = queue.shift();
+          if (!workspaceId) return;
+          await recoverWorkspace(workspaceId);
+        }
+      }),
+    );
+  } else {
+    await Promise.all((workspaces ?? []).map(recoverWorkspace));
+  }
   await sleep('1 minute');
   await continueAsNew<typeof agentTaskRecovery>(
     workspaces ? (workspaces.length === 10 ? (workspaces.at(-1) ?? null) : null) : after,

@@ -1,8 +1,14 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { formatWorkflowTime } from '@/features/workflows/format-time';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { AddIcon, BranchIcon, RefreshIcon } from '@tulipfarm/icons';
 import { z } from 'zod';
-import { statusSchema, webhookKeyIssuedSchema, workflowSchema } from '@tulipfarm/workflows/contracts';
+import {
+  runHistoryPageSchema,
+  statusSchema,
+  webhookKeyIssuedSchema,
+  workflowSchema,
+} from '@tulipfarm/workflows/contracts';
 import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { SearchField } from '@tulipfarm/sprout/search-field';
@@ -20,7 +26,14 @@ import {
   AlertDialogAction,
   AlertDialogCancel,
 } from '@tulipfarm/sprout/alert-dialog';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from '@tulipfarm/sprout/select';
 import { Status, type StatusState } from '@tulipfarm/sprout/status';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@tulipfarm/sprout/tabs';
 import { ToggleGroup, ToggleGroupItem } from '@tulipfarm/sprout/toggle-group';
@@ -39,16 +52,12 @@ import {
   useRowTableNames,
   type RunStatus,
 } from '@/features/workflows/queries';
-import {
-  WorkflowDefinition,
-  WorkflowRun,
-  WorkflowRunError,
-  WorkflowRunSteps,
-} from '@/features/workflows/workflow-detail';
+import { WorkflowDefinition, WorkflowRun } from '@/features/workflows/workflow-detail';
+import { WorkflowRunHistoryTable, isRetryableRunStatus } from '@/features/workflows/run-history-table';
 import { WorkflowRunForm } from '@/features/workflows/run-form';
 import { WorkflowSlackAction } from '@/features/workflows/slack-step';
 import { AgentStepStatus } from '@/features/workflows/agent-step-status';
-import { runIsLive, runNote, runErrorNote } from '@/features/workflows/run-notes';
+import { runIsLive, runErrorNote } from '@/features/workflows/run-notes';
 import { extractStepFailureMessage, workflowFailureGuidance } from '@/features/workflows/failure-guidance';
 import { webhookTriggers } from '@/features/workflows/webhook-status';
 import { TriggerList } from '@/features/workflows/trigger-list';
@@ -130,6 +139,7 @@ function WorkflowPage({
     [runPages, setRunPages] = useState(1),
     [runDiagram, setRunDiagram] = useState<string | null>(null);
   const [busy, setBusy] = useState(false),
+    [bulkProgress, setBulkProgress] = useState<string | null>(null),
     [pending, setPending] = useState<Command | null>(null);
   const leaving = useRef(false);
   const [message, setMessage] = useState(''),
@@ -164,7 +174,6 @@ function WorkflowPage({
     onRun: id => {
       setRunDiagram(id);
       setFocusTarget('workflow-run-diagram');
-      filterRuns(null);
     },
     onOpen: () => {
       setError('');
@@ -244,6 +253,117 @@ function WorkflowPage({
     setMessage('You have reached the end of run history.');
     loadMoreStart.current = null;
   }, [historyRead.state, olderRuns]);
+  async function retryRunIds(workflowId: string, runIds: string[], access: number) {
+    let completed = 0;
+    let succeeded = 0;
+    let failed = 0;
+    let lastError = '';
+    let denied = false;
+    setBulkProgress(`Retrying 0 of ${runIds.length}…`);
+    let cursor = 0;
+    const workerCount = Math.min(5, runIds.length);
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (cursor < runIds.length && !denied) {
+          if (access !== accessVersion.current) return;
+          const runId = runIds[cursor++]!;
+          try {
+            await request(`${base}/${workflowId}/runs/${runId}/retry`, 'POST', {});
+            succeeded++;
+          } catch (cause) {
+            if (cause instanceof RequestError && [401, 403, 404].includes(cause.status)) {
+              denied = true;
+              if (access === accessVersion.current) deny();
+              return;
+            }
+            failed++;
+            if (cause instanceof Error) lastError = cause.message;
+          } finally {
+            completed++;
+            if (!denied && access === accessVersion.current) {
+              setBulkProgress(`Retrying ${completed} of ${runIds.length}…`);
+            }
+          }
+        }
+      }),
+    );
+    if (denied || access !== accessVersion.current) return;
+    await changes.saved(workflowId);
+    if (access !== accessVersion.current) return;
+    if (failed === 0) {
+      setMessage(
+        succeeded === 1
+          ? 'Retry queued from the last completed step.'
+          : `Queued ${succeeded} retries from their last completed step.`,
+      );
+    } else if (succeeded > 0) {
+      setMessage(`Queued ${succeeded} of ${runIds.length} retries. ${failed} could not be retried.`);
+      if (lastError) setError(lastError);
+    } else {
+      setError(lastError || 'None of the selected runs could be retried.');
+    }
+  }
+  async function executeBulkRetry(workflowId: string, runIds: string[]) {
+    if (busy || !runIds.length) return;
+    const access = accessVersion.current;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      await retryRunIds(workflowId, runIds, access);
+    } finally {
+      setBulkProgress(null);
+      setBusy(false);
+    }
+  }
+  async function executeBulkRetryAllMatching(workflowId: string) {
+    if (busy || historyRead.state.kind !== 'ready') return;
+    const access = accessVersion.current;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    setBulkProgress('Loading all matching runs…');
+    try {
+      const collected = new Set<string>();
+      for (const run of historyRead.state.data.runs) {
+        if (isRetryableRunStatus(run.status)) collected.add(run.id);
+      }
+      let nextCursor = historyRead.state.data.nextCursor;
+      const seenCursors = new Set<string>();
+      while (nextCursor && !seenCursors.has(nextCursor)) {
+        if (access !== accessVersion.current) return;
+        seenCursors.add(nextCursor);
+        const params = new URLSearchParams({
+          ...(runStatus ? { status: runStatus } : {}),
+          ...(runTrigger ? { triggerId: runTrigger } : {}),
+          before: nextCursor,
+        });
+        const page = runHistoryPageSchema.parse(await request(`${base}/${workflowId}/runs?${params}`, 'GET'));
+        for (const run of page.runs) {
+          if (isRetryableRunStatus(run.status)) collected.add(run.id);
+        }
+        nextCursor = page.nextCursor;
+        setBulkProgress(`Loading matching runs (${collected.size} found)…`);
+      }
+      if (access !== accessVersion.current) return;
+      const runIds = [...collected];
+      if (!runIds.length) {
+        setMessage('No failed or blocked runs match the current filters.');
+        return;
+      }
+      await retryRunIds(workflowId, runIds, access);
+    } catch (cause) {
+      if (access !== accessVersion.current) return;
+      if (cause instanceof RequestError && [401, 403, 404].includes(cause.status)) {
+        deny();
+        return;
+      }
+      setError(cause instanceof Error ? cause.message : 'Could not load all matching runs.');
+    } finally {
+      setBulkProgress(null);
+      setBusy(false);
+    }
+  }
   async function execute(command: Command) {
     if (busy) return;
     const access = accessVersion.current;
@@ -292,8 +412,7 @@ function WorkflowPage({
         notice = workflow.enabled ? workflowLiveMessage(workflow) : 'Workflow disabled. It will not start new runs.';
       } else if (command.path.endsWith('/cancel')) notice = 'Cancellation requested. Check the run status.';
       else if (command.path.endsWith('/retry')) {
-        openRun(z.object({ runId: z.string() }).parse(result).runId);
-        notice = 'Retry queued from the last completed step. Follow its progress below.';
+        notice = 'Retry queued from the last completed step.';
       } else if (command.path.endsWith('/input')) notice = 'Your response was recorded. The run can now resume.';
       else if (command.path.endsWith('/runs')) {
         openRun(z.object({ runId: z.string() }).parse(result).runId);
@@ -983,12 +1102,23 @@ function WorkflowPage({
                           onValueChange={value => filterRuns(value ? statusSchema.parse(value) : null, runTrigger)}
                         >
                           <SelectTrigger id="workflow-run-status" size="sm">
-                            <SelectValue>{runStatus ? runStatusLabel[runStatus] : 'All runs'}</SelectValue>
+                            <SelectValue>
+                              {runStatus ? (
+                                <>
+                                  <Status state={runMark[runStatus]} size="sm" aria-hidden="true" tooltip={false} />
+                                  {runStatusLabel[runStatus]}
+                                </>
+                              ) : (
+                                'All runs'
+                              )}
+                            </SelectValue>
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value="">All runs</SelectItem>
+                            <SelectSeparator />
                             {statusSchema.options.map(status => (
                               <SelectItem key={status} value={status}>
+                                <Status state={runMark[status]} size="sm" aria-hidden="true" tooltip={false} />
                                 {runStatusLabel[status]}
                               </SelectItem>
                             ))}
@@ -1049,97 +1179,43 @@ function WorkflowPage({
                               : 'No runs yet. Activate the workflow, then choose Start a run.'}
                         </p>
                       ) : (
-                        runs.map(run => (
-                          <article
-                            key={run.id}
-                            id={`workflow-run-${run.id}`}
-                            tabIndex={-1}
-                            className="space-y-3 rounded-xl border border-border bg-card p-4"
-                          >
-                            <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-                              <div className="min-w-0 space-y-1">
-                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                  <h3 role="status" className="flex items-center gap-1.5 text-sm font-medium">
-                                    <Status state={runMark[run.status]} size="sm" aria-hidden="true" tooltip={false} />
-                                    {runStatusLabel[run.status]}
-                                  </h3>
-                                  <span className="text-xs text-muted-foreground">
-                                    {run.triggerId === null
-                                      ? runSourceLabel[run.source]
-                                      : runTriggerName(run.triggerId, triggerChoices, tableNames)}
-                                    {run.firedTriggerIds.length > 1 && ` (+${run.firedTriggerIds.length - 1} more)`}
-                                  </span>
-                                  {run.startedAt && run.finishedAt && (
-                                    <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground">
-                                      {formatDuration(run.startedAt, run.finishedAt)}
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                                  <time dateTime={run.createdAt}>Created {formatTime(run.createdAt)}</time>
-                                  {run.scheduledFor && (
-                                    <>
-                                      <span aria-hidden="true">·</span>
-                                      <time dateTime={run.scheduledFor}>Scheduled {formatTime(run.scheduledFor)}</time>
-                                    </>
-                                  )}
-                                  {run.startedAt && (
-                                    <>
-                                      <span aria-hidden="true">·</span>
-                                      <time dateTime={run.startedAt}>Started {formatTime(run.startedAt)}</time>
-                                    </>
-                                  )}
-                                  {run.finishedAt && (
-                                    <>
-                                      <span aria-hidden="true">·</span>
-                                      <time dateTime={run.finishedAt}>Finished {formatTime(run.finishedAt)}</time>
-                                    </>
-                                  )}
-                                </div>
-                              </div>
-                              <div className="flex flex-wrap gap-2">
-                                {(run.status === 'failed' || run.status === 'blocked') && !selected.archivedAt && (
-                                  <Button
-                                    variant="default"
-                                    size="sm"
-                                    disabled={blocked || !selected.capabilities.invoke}
-                                    onClick={() =>
-                                      void execute({
-                                        path: `${base}/${selected.id}/runs/${run.id}/retry`,
-                                        method: 'POST',
-                                        body: {},
-                                      })
-                                    }
-                                  >
-                                    Retry from failed step
-                                  </Button>
-                                )}
-                                {['queued', 'running', 'waiting'].includes(run.status) && !selected.archivedAt && (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    disabled={blocked || !selected.capabilities.invoke}
-                                    onClick={() =>
-                                      void execute({
-                                        path: `${base}/${selected.id}/runs/${run.id}/cancel`,
-                                        method: 'POST',
-                                        body: {},
-                                      })
-                                    }
-                                  >
-                                    Cancel run
-                                  </Button>
-                                )}
-                                <Button variant="outline" size="sm" onClick={() => openRun(run.id)}>
-                                  View run diagram
-                                </Button>
-                              </div>
-                            </div>
-                            {runNote(run) && <p className="text-sm">{runNote(run)}</p>}
-                            {run.error && run.status !== 'skipped' && (
-                              <WorkflowRunError workspaceId={workspaceId} workflowId={selected.id} run={run} />
-                            )}
-                            {run.steps
+                        <WorkflowRunHistoryTable
+                          workspaceId={workspaceId}
+                          workspaceSlug={workspaceSlug}
+                          workflowId={selected.id}
+                          filterKey={`${runStatus ?? ''}:${runTrigger ?? ''}`}
+                          runStatus={runStatus}
+                          runs={runs}
+                          hasOlderRuns={!!olderRuns}
+                          totalCount={historyRead.state.kind === 'ready' ? historyRead.state.data.totalCount : null}
+                          archived={!!selected.archivedAt}
+                          canInvoke={selected.capabilities.invoke}
+                          blocked={blocked}
+                          bulkProgress={bulkProgress}
+                          triggerChoices={triggerChoices}
+                          tableNames={tableNames}
+                          runMark={runMark}
+                          runStatusLabel={runStatusLabel}
+                          runSourceLabel={runSourceLabel}
+                          onRetry={runId =>
+                            void execute({
+                              path: `${base}/${selected.id}/runs/${runId}/retry`,
+                              method: 'POST',
+                              body: {},
+                            })
+                          }
+                          onCancel={runId =>
+                            void execute({
+                              path: `${base}/${selected.id}/runs/${runId}/cancel`,
+                              method: 'POST',
+                              body: {},
+                            })
+                          }
+                          onBulkRetry={runIds => executeBulkRetry(selected.id, runIds)}
+                          onBulkRetryAllMatching={() => executeBulkRetryAllMatching(selected.id)}
+                          onOpenRun={openRun}
+                          renderWaitingSteps={run =>
+                            run.steps
                               .filter(step => step.status === 'waiting' && runIsLive(run.status))
                               .map(step => (
                                 <div key={step.stepId} className="space-y-3 rounded-lg bg-muted/50 p-3">
@@ -1170,28 +1246,9 @@ function WorkflowPage({
                                     </p>
                                   )}
                                 </div>
-                              ))}
-                            <WorkflowRunSteps workspaceId={workspaceId} workflowId={selected.id} run={run}>
-                              <Button
-                                role="link"
-                                variant="link"
-                                size="sm"
-                                nativeButton={false}
-                                render={
-                                  <Link
-                                    to="/$workspaceSlug/workflows/$workflowId"
-                                    params={{ workspaceSlug, workflowId: selected.id }}
-                                    search={{ view: 'runs', run: run.id }}
-                                    replace
-                                    onClick={() => openRun(run.id)}
-                                  />
-                                }
-                              >
-                                Run {run.id}
-                              </Button>
-                            </WorkflowRunSteps>
-                          </article>
-                        ))
+                              ))
+                          }
+                        />
                       )}
                       {olderRuns && (
                         <Button
@@ -1439,18 +1496,9 @@ const runSourceLabel = {
   gmail: 'Started by Gmail message',
   record: 'Started by record date',
   row: 'Started by row change',
+  retry: 'Retried from failed run',
 } as const;
-function formatTime(value: string) {
-  return new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-}
-function formatDuration(startedAt: string, finishedAt: string) {
-  const seconds = Math.max(0, Math.round((Date.parse(finishedAt) - Date.parse(startedAt)) / 1000));
-  if (seconds < 60) return `${seconds} sec`;
-  const minutes = Math.floor(seconds / 60),
-    remainingSeconds = seconds % 60;
-  if (minutes < 60) return `${minutes} min ${remainingSeconds} sec`;
-  return `${Math.floor(minutes / 60)} hr ${minutes % 60} min`;
-}
+const formatTime = (value: string) => formatWorkflowTime(value);
 function disabledExplanation(workflow: Workflow) {
   if (!workflow.disabledReason && !workflow.activeRevision) return "Draft. It won't run until you activate it.";
   if (!workflow.disabledReason) return 'Disabled. Saving does not activate it.';

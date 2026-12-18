@@ -35,7 +35,9 @@ import { requireDraftSources } from './draft-sources.ts';
 import { requireNoMcpDerived } from '@tulipfarm/access';
 import { requireAgentPermission } from './saved-policy.ts';
 import { resultSources } from './tool-sources.ts';
-import { toolCallSchema, toolResultSchema } from './contracts.ts';
+import { toolResultSchema } from './contracts.ts';
+import { frameworkCallSchema, slackMemberNotifySchema } from './tools-catalog.ts';
+import { activeMembers } from './members.ts';
 import { taskRun } from './task-approval-gate.ts';
 import { requireCurrentConversationSources } from '@tulipfarm/conversations/source-access';
 import { standaloneTurn, turnRequester } from '@tulipfarm/conversations/turn-requester';
@@ -44,6 +46,12 @@ import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { createWorkflows } from '@tulipfarm/workflows';
 import { errorType, log } from '@tulipfarm/observability';
 import { claimRunImages, deliverRunImages, type DeliveredMessage, type SlackImageFiles } from './slack-images.ts';
+
+const plain = (value: string): string =>
+  value
+    .replace(/[[\]<>*_`~|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
 type Transaction = AgentTransaction & { commonVersion: number };
 type Options = Parameters<typeof createChannelProvider>[0] & {
@@ -423,7 +431,7 @@ export function createSlackActions(options: Options) {
     for (const row of derived.rows)
       await requireDraftSources(tx, actor, sourceDependenciesSchema.parse(row.sources), new Set(), undefined, true);
     const calls = z
-      .array(z.object({ call: toolCallSchema, result: toolResultSchema }))
+      .array(z.object({ call: frameworkCallSchema, result: toolResultSchema }))
       .parse(
         (
           await tx.client.query(
@@ -435,7 +443,11 @@ export function createSlackActions(options: Options) {
     for (const row of calls) {
       if (row.call.tool.startsWith('slack.')) continue;
       if (row.call.tool === 'github.issue.read' || row.call.tool.startsWith('google.')) throw new AccessDenied();
-      if ('tableId' in row.call && !(await canAccessAsset(tx, actor, row.call.tableId, 'table.row.read')))
+      if (
+        'tableId' in row.call &&
+        typeof row.call.tableId === 'string' &&
+        !(await canAccessAsset(tx, actor, row.call.tableId, 'table.row.read'))
+      )
         throw new AccessDenied();
       await requireDraftSources(
         tx,
@@ -1071,7 +1083,7 @@ export function createSlackActions(options: Options) {
                 ? 'Ask which person the requester means. Do not choose between matching people.'
                 : found.status === 'not-found'
                   ? 'No visible Slack user matched. Check the name and try again.'
-                  : 'Use the resolved user ID only for the requested purpose. User lookup does not create a permitted message destination.',
+                  : 'Use the resolved user ID only for the requested purpose. User lookup does not create a channel destination; to message a workspace member as the TulipFarm bot, resolve their membershipId with members.find and call slack.member.notify.',
           };
         const matches = [];
         for (const match of found.matches) {
@@ -1429,12 +1441,188 @@ export function createSlackActions(options: Options) {
       });
     }
   }
+  async function notifyMember(
+    context: {
+      workspaceId: string;
+      actor: HumanActor;
+      callId?: string | undefined;
+      origin?: { conversationId: string; turnId: string; sources: unknown } | undefined;
+    },
+    value: unknown,
+  ) {
+    const input = slackMemberNotifySchema.parse(value);
+    const prepared = await transaction(context.workspaceId, async tx => {
+      if (context.origin) {
+        const requester = await turnRequester(tx, context.origin.conversationId, context.origin.turnId);
+        if (requester.userId !== context.actor.userId || requester.membershipId !== context.actor.membershipId)
+          throw new AccessDenied();
+        if (context.callId) {
+          const receipt = await tx.client.query(
+            `SELECT 1 FROM ${relation(tx, 'tf_conversation_tool_calls')} c JOIN ${relation(tx, 'tf_conversation_turns')} t ON t.id=c.turn_id WHERE c.id=$1 AND c.turn_id=$2 AND c.conversation_id=$3 AND c.tool='slack.member.notify' AND c.status='running' AND t.status='processing' AND t.lease_until>clock_timestamp()`,
+            [context.callId, context.origin.turnId, context.origin.conversationId],
+          );
+          if (!receipt.rowCount) throw new AccessDenied();
+        }
+        const sources = sourceDependenciesSchema.parse(context.origin.sources);
+        await requireNoMcpDerived(tx, [
+          { kind: 'private-conversation', conversationId: context.origin.conversationId },
+          ...sources,
+        ]);
+      } else {
+        await requireNoMcpDerived(tx, []);
+      }
+      await currentMember(tx, context.actor);
+      const installed = z
+        .object({ id: z.uuid(), generation: z.number(), bot_credential: z.unknown() })
+        .optional()
+        .parse(
+          (
+            await tx.client.query(
+              `SELECT id,generation,bot_credential FROM ${relation(tx, 'tf_slack_installations')} WHERE app_id=$1 AND state='active' AND bot_credential IS NOT NULL AND 'chat:write'=ANY(scopes)`,
+              [options.appId],
+            )
+          ).rows[0],
+        );
+      if (!installed)
+        return {
+          ok: false as const,
+          response: {
+            error: 'slack-unavailable',
+            instruction:
+              'This workspace has not connected Slack with bot messaging permissions. Ask a workspace admin to connect Slack in Integrations.',
+          },
+        };
+      const recipient = z
+        .object({ id: z.uuid() })
+        .optional()
+        .parse(
+          (
+            await tx.client.query(
+              `SELECT id FROM ${relation(tx, 'tf_memberships')} WHERE id=$1 AND removed_at IS NULL`,
+              [input.membershipId],
+            )
+          ).rows[0],
+        );
+      if (!recipient)
+        return {
+          ok: false as const,
+          response: {
+            error: 'recipient-not-found',
+            instruction:
+              'No active workspace member matched that membershipId. Use members.find to resolve an active member in this workspace.',
+          },
+        };
+      const identity = z
+        .object({ slack_user_id: z.string().min(1) })
+        .optional()
+        .parse(
+          (
+            await tx.client.query(
+              `SELECT slack_user_id FROM ${relation(tx, 'tf_slack_identities')} WHERE membership_id=$1 AND installation_id=$2 AND generation=$3 AND state<>'revoked'`,
+              [recipient.id, installed.id, installed.generation],
+            )
+          ).rows[0],
+        );
+      if (!identity)
+        return {
+          ok: false as const,
+          response: {
+            error: 'recipient-slack-unavailable',
+            instruction:
+              'This workspace member does not have an active linked Slack account. Tell the requester or use another channel such as email if asked.',
+          },
+        };
+      const hasMuted = Boolean(
+        (await tx.client.query(`SELECT to_regclass($1) IS NOT NULL AS ok`, [relation(tx, 'tf_inbox_slack_muted')]))
+          .rows[0]?.ok,
+      );
+      if (hasMuted) {
+        const muted = await tx.client.query(
+          `SELECT 1 FROM ${relation(tx, 'tf_inbox_slack_muted')} WHERE membership_id=$1 AND kind='mention'`,
+          [recipient.id],
+        );
+        if (muted.rowCount)
+          return {
+            ok: false as const,
+            response: {
+              error: 'recipient-muted',
+              instruction: 'This member has muted TulipFarm Slack notifications. Do not retry; tell the requester.',
+            },
+          };
+      }
+      const sender = (await activeMembers(tx, [context.actor.membershipId]))[0];
+      const senderLabel = plain(sender?.name ?? sender?.email ?? '') || 'A workspace member';
+      const attribution = plain(
+        context.actor.membershipId === recipient.id
+          ? `Note from ${senderLabel} via TulipFarm`
+          : `Message from ${senderLabel} via TulipFarm`,
+      ).slice(0, 150);
+      return {
+        ok: true as const,
+        installed,
+        slackUserId: identity.slack_user_id,
+        attribution,
+      };
+    });
+    if (!prepared.ok) return prepared.response;
+    const token = options.cipher.decrypt(
+      {
+        workspaceId: context.workspaceId,
+        installationId: prepared.installed.id,
+        generation: prepared.installed.generation,
+        kind: 'bot',
+      },
+      prepared.installed.bot_credential,
+    );
+    let channel: string;
+    try {
+      channel = await openBotDirectMessage(token, prepared.slackUserId, options.fetcher);
+    } catch {
+      return {
+        status: 'blocked',
+        error: 'slack-dm-unavailable',
+        instruction: 'TulipFarm could not open a Slack direct message with this member. Tell the requester.',
+      };
+    }
+    const result = await postBotMessage({
+      token,
+      channel,
+      text: input.text,
+      agentName: prepared.attribution,
+      ...(options.fetcher ? { fetcher: options.fetcher } : {}),
+    });
+    if (result.kind === 'sent')
+      return {
+        status: 'sent',
+        channel: result.channel,
+        ts: result.ts,
+        recipientMembershipId: input.membershipId,
+      };
+    if (result.kind === 'retry')
+      return {
+        status: 'retry',
+        retryAfterSeconds: result.seconds,
+        instruction: 'Slack rate-limited this bot message. Do not loop; tell the requester to try again shortly.',
+      };
+    if (result.kind === 'blocked')
+      return {
+        status: 'blocked',
+        error: 'slack-dm-blocked',
+        instruction:
+          'Slack blocked bot direct messages for this member (for example, Messages tab disabled or app access restricted).',
+      };
+    return {
+      status: 'unknown',
+      instruction: 'Slack delivery outcome is uncertain. Do not resend automatically to avoid duplicates.',
+    };
+  }
   return {
     prepare,
     execute,
     read,
     decide,
     notify,
+    notifyMember,
     destinations,
     destination,
     configureDestination,

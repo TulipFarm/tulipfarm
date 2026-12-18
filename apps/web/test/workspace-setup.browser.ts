@@ -50,6 +50,22 @@ try {
         json: status === 200 ? { id: workspace.id, stage, error: setupError } : { error: 'Injected failure' },
       });
     }
+    if (path === '/v1/onboarding/drafts' && route.request().method() === 'POST') {
+      const body = route.request().postDataJSON();
+      return route.fulfill({
+        json: {
+          id: workspace.id,
+          details: { ...body.details, slug: workspace.slug },
+          expiresAt: '2099-01-01T00:00:00.000Z',
+        },
+      });
+    }
+    if (path === '/v1/onboarding/complete' && route.request().method() === 'POST') {
+      posts++;
+      return route.fulfill({ status: 202, json: workspace });
+    }
+    if (path === `/v1/workspaces/${workspace.id}/bud/onboarding`) return route.fulfill({ json: { ok: true } });
+    if (path.startsWith(`/v1/workspaces/${workspace.id}/agents/`)) return route.fulfill({ status: 404, json: {} });
     if (path === '/v1/workspaces' && route.request().method() === 'POST') {
       posts++;
       return route.fulfill({ status: 202, json: workspace });
@@ -66,10 +82,12 @@ try {
   });
   await page.goto(`${origin}create-workspace`);
   await page.getByLabel('Workspace name', { exact: true }).fill(workspace.name);
-  await page.getByText('Choose carefully. This address cannot be changed after creation.').waitFor();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
   await page.getByText('Test verification widget').waitFor();
   await page.evaluate(() => window.challenge.solve());
-  await page.getByRole('button', { name: 'Create workspace', exact: true }).click();
+  await page.getByRole('button', { name: 'Create workspace & launch agent', exact: true }).click();
   await page.waitForURL(`**/workspace-setups/${workspace.id}`);
   await page.getByRole('heading', { name: 'Setting up your workspace' }).waitFor();
   assert.equal(posts, 1);

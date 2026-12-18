@@ -10,7 +10,7 @@ export function UsagePage() {
       <PageContent>
         <PageHeader
           title="Usage"
-          description="Which models your workspace uses, how much, and what pays for it: credits, members’ plans, or API keys."
+          description="Models, compute, and storage your workspace uses, and what pays for it: credits, members’ plans, or API keys."
         />
         <UsageExplorer key={workspace.id} workspaceId={workspace.id} />
       </PageContent>

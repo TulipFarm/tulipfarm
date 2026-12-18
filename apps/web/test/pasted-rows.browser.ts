@@ -178,10 +178,9 @@ test(
         return route.fulfill({ json });
       });
       await page.goto(`${origin}/${workspace.slug}/chat/${chatId}`);
-      await page.getByRole('button', { name: 'Review changes', exact: true }).click();
       await page.waitForFunction(() =>
         [...document.querySelectorAll('button')].some(
-          button => button.textContent === 'Approve exact changes' && !button.disabled,
+          button => button.textContent === 'Apply changes' && !button.disabled,
         ),
       );
       await page.getByRole('button', { name: 'Row effects · Tasks (2)', exact: true }).click();

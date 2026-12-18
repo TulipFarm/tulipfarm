@@ -21,7 +21,7 @@ test('worker recovery pages pending tasks, skips waits, and isolates a broken ta
           schema: 'fixture',
           client: {
             query: async (sql, args) => {
-              if (sql.includes('ORDER BY id LIMIT 100')) {
+              if (sql.includes('ORDER BY t.id LIMIT 100')) {
                 pages.push(args[0]);
                 return { rows: args[0] ? [] : ids.map(id => ({ id })) };
               }
@@ -92,4 +92,28 @@ test('worker recovery redacts registry and workspace failures before Temporal st
     error =>
       error.message === 'task-recovery-unavailable' && !JSON.stringify(error).includes('PRIVATE_DATABASE_CANARY'),
   );
+});
+
+test('idle worker recovery combines image-hold recovery and pending lookup in one transaction', async () => {
+  const workspaceId = randomUUID();
+  let transactions = 0;
+  const recovery = createTaskRecovery({
+    discover: async () => [workspaceId],
+    runtime: {
+      transaction: async (workspace, _range, operation) => {
+        assert.equal(workspace, workspaceId);
+        transactions++;
+        return operation({
+          schema: 'fixture',
+          client: {
+            query: async () => ({ rows: [] }),
+          },
+        });
+      },
+    },
+    wake: async () => assert.fail('Idle recovery must not wake any task'),
+    failure: () => assert.fail('Idle recovery must not report failures'),
+  });
+  assert.equal(await recovery.recoverAgentTaskPage(workspaceId), null);
+  assert.equal(transactions, 1);
 });

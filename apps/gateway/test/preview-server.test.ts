@@ -242,9 +242,9 @@ test('a WebSocket handshake carries only the cookies a draft may set', async t =
 test('a request without a valid session never reaches the draft', async t => {
   const { port, upstream, calls } = await previewFor(t);
 
-  assert.equal((await call(port, { headers: { cookie: '' } })).status, 401);
-  assert.equal((await call(port, { headers: { cookie: '__Host-tf_preview=other' } })).status, 401);
-  assert.equal((await connect(port, { cookie: '' })).status, 401);
+  assert.equal((await call(port, { headers: { cookie: '' } })).status, 404);
+  assert.equal((await call(port, { headers: { cookie: '__Host-tf_preview=other' } })).status, 404);
+  assert.equal((await connect(port, { cookie: '' })).status, 404);
   assert.equal(upstream.requests, 0);
   assert.equal(upstream.sockets, 0);
   assert.equal(calls.connects, 0);

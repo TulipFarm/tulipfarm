@@ -1,11 +1,25 @@
 import type { ComponentType, ReactNode } from 'react';
-import { CpuIcon, KeyIcon, RepeatIcon, UserIcon, UsersIcon, WalletIcon } from '@tulipfarm/icons';
+import {
+  AppsIcon,
+  BoxIcon,
+  CpuIcon,
+  DatabaseIcon,
+  FolderIcon,
+  GlobeIcon,
+  KeyIcon,
+  RepeatIcon,
+  TerminalIcon,
+  UserIcon,
+  UsersIcon,
+  WalletIcon,
+  ZapIcon,
+} from '@tulipfarm/icons';
 import type { ModelFallbackReason } from '@tulipfarm/config/model-fallback';
 import type { UsageDimension, UsageReport } from '@tulipfarm/workspace-storage/model-usage-contracts';
-import { AgentMark } from '@/components/agent-mark';
 import { EntityAvatar } from '@tulipfarm/sprout/avatar';
 import { BrandIcon, type Brand } from '@tulipfarm/sprout/brand-icon';
-import { modelBrand, planModelVendor } from '@/features/models/model-brand';
+import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
+import { modelBrand } from '@/features/models/model-brand';
 import { planLabels } from '@/features/chat/reply-failure-copy';
 import { dateOf } from './usage-model.ts';
 
@@ -14,6 +28,7 @@ export type DimensionInfo = {
   label: string;
   name: (value: string) => string;
   icon?: (value: string) => ReactNode;
+  brand?: (value: string) => Brand | null;
 };
 
 const providers: Record<string, { name: string; brand?: Brand }> = {
@@ -63,14 +78,29 @@ const activities: Record<string, string> = {
   compute: 'Compute',
   other: 'Other',
 };
-const resourceModels: Record<string, string> = {
-  'storage-database': 'Database storage',
-  'storage-objects': 'File storage',
-  'storage-apps': 'Published app storage',
-  'compute-sandbox': 'Sandboxes',
-  'compute-runs': 'Agent and workflow runs',
-  'compute-browser': 'Browser sessions',
+const resourceEntries: Record<
+  string,
+  { name: string; icon: ComponentType<{ size?: number; 'aria-hidden'?: boolean }> }
+> = {
+  'storage-database': { name: 'Database storage', icon: DatabaseIcon },
+  'storage-objects': { name: 'File storage', icon: FolderIcon },
+  'storage-apps': { name: 'Published app storage', icon: AppsIcon },
+  'compute-sandbox': { name: 'Sandboxes', icon: TerminalIcon },
+  'compute-runs': { name: 'Agent and workflow runs', icon: ZapIcon },
+  'compute-browser': { name: 'Browser sessions', icon: GlobeIcon },
+  'app-build': { name: 'App builds', icon: BoxIcon },
+  'app-hosting': { name: 'App hosting', icon: AppsIcon },
 };
+const resourceModels: Record<string, string> = Object.fromEntries(
+  Object.entries(resourceEntries).map(([id, entry]) => [id, entry.name]),
+);
+export function resourceInfo(id: string) {
+  const entry = resourceEntries[id];
+  return {
+    name: entry?.name ?? id,
+    icon: glyph(entry?.icon ?? CpuIcon),
+  };
+}
 const activityName = (value: string) =>
   activities[value] ?? (value.startsWith('knowledge-') ? `Knowledge (${value.slice(10).replaceAll('-', ' ')})` : value);
 
@@ -118,6 +148,10 @@ export function usageDimensions(report: UsageReport, members: ReadonlyMap<string
     const owner = members.get(connection.ownerMembershipId)?.name;
     return owner ? `${owner}’s ${plan}` : plan;
   };
+  const connectionBrand = (id: string) => {
+    const connection = report.labels.connections[id];
+    return connection ? planBrands[connection.provider] : null;
+  };
   const connectionIcon = (id: string) => {
     const connection = report.labels.connections[id];
     if (connection) {
@@ -128,9 +162,9 @@ export function usageDimensions(report: UsageReport, members: ReadonlyMap<string
     if (id === 'credits') return glyph(WalletIcon);
     return glyph(UserIcon);
   };
+  const modelBrandOf = (id: string) => modelBrand(report.labels.models[id]?.vendor ?? undefined);
   const modelIcon = (id: string) => {
-    const label = report.labels.models[id];
-    const brand = modelBrand(label?.vendor ?? planModelVendor(id.split('/').at(-1) ?? id));
+    const brand = modelBrandOf(id);
     return brand ? <BrandIcon brand={brand} size="inline" /> : glyph(CpuIcon);
   };
   const dimensions: Record<UsageDimension, DimensionInfo> = {
@@ -138,6 +172,7 @@ export function usageDimensions(report: UsageReport, members: ReadonlyMap<string
       label: 'Model',
       name: id => report.labels.models[id]?.name ?? resourceModels[id] ?? (id === 'unknown' ? 'Unknown model' : id),
       icon: modelIcon,
+      brand: modelBrandOf,
     },
     provider: {
       label: 'Model provider',
@@ -146,13 +181,14 @@ export function usageDimensions(report: UsageReport, members: ReadonlyMap<string
         const brand = providers[value]?.brand;
         return brand ? <BrandIcon brand={brand} size="inline" /> : glyph(CpuIcon);
       },
+      brand: value => providers[value]?.brand ?? null,
     },
     paidBy: {
       label: 'Paid by',
       name: value => paidByLabels[value] ?? value,
       icon: value => (value === 'credits' ? glyph(WalletIcon) : value === 'key' ? glyph(KeyIcon) : glyph(UserIcon)),
     },
-    connection: { label: 'Plan or key', name: connectionName, icon: connectionIcon },
+    connection: { label: 'Plan or key', name: connectionName, icon: connectionIcon, brand: connectionBrand },
     usedBy: {
       label: 'Person or agent',
       name: value => {
@@ -161,14 +197,14 @@ export function usageDimensions(report: UsageReport, members: ReadonlyMap<string
       },
       icon: value => {
         const [kind, id = ''] = value.split(/:(.*)/s);
-        return kind === 'agent' ? <AgentMark agentId={id} size={24} /> : memberIcon(id);
+        return kind === 'agent' ? <MonsterAvatar agentId={id} size={24} /> : memberIcon(id);
       },
     },
     member: { label: 'Member', name: memberName, icon: memberIcon },
     agent: {
       label: 'Agent',
       name: agentName,
-      icon: value => (value === 'none' ? null : <AgentMark agentId={value} size={24} />),
+      icon: value => (value === 'none' ? null : <MonsterAvatar agentId={value} size={24} />),
     },
     activity: { label: 'Activity', name: activityName },
     fallback: {

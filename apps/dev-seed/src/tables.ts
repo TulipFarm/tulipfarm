@@ -333,6 +333,14 @@ export async function ensureTable(
     }
     context.log(`Created table ${label} in ${workspace.slug}`);
   }
+  await context.runtime.transaction(workspace.id, commonCompatibility, async ({ client, schema }) => {
+    await client.query(
+      `INSERT INTO "${schema}".tf_grants (team_id, asset_id, permission)
+       VALUES ($1, $2, 'table.row.read')
+       ON CONFLICT DO NOTHING`,
+      [input.teamId, tableId],
+    );
+  });
   recordEntity(workspace, 'tables', { id: tableId, label, url: workspaceUrl(workspace.slug, `tables/${tableId}`) });
   const added = prior?.applied_revision
     ? 0

@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { NodeSDK } from '@opentelemetry/sdk-node';
+import {
+  AggregationTemporality,
+  InMemoryMetricExporter,
+  PeriodicExportingMetricReader,
+} from '@opentelemetry/sdk-metrics';
 import { commonCompatibility, createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { serializeAgentDocument } from '@tulipfarm/workspaces/agent-document';
@@ -26,6 +32,7 @@ import { nativeChatTools } from '../src/native-tools.ts';
 import { use } from './native-fixture.ts';
 import { createAgentStore } from '../src/store.ts';
 import { AccessDenied, canAccessAsset, canUseAgentEnrollment } from '@tulipfarm/access';
+import { createActionReviewService } from '@tulipfarm/workspaces/action-review';
 
 const limits = { toolCalls: 10, activeMilliseconds: 60000, credits: 10 };
 async function environment(t) {
@@ -189,7 +196,16 @@ test('table enrollment requires current author membership and grants at save and
   assert.deepEqual(context.teams.find(team => team.id === teamId).tableScope, scope);
   await assert.rejects(
     service.saveDraft(f.w.id, f.user, f.agentId, await f.input({ setup: { ...setup, enrollment: [] } })),
-    error => error.code === 'agent-table-access-unavailable',
+    error => {
+      assert.equal(error.code, 'agent-table-access-unavailable');
+      assert.deepEqual(error.details, {
+        reason: 'enrolled-team-grant-incompatible',
+        assetId: tableId,
+        permission: 'table.row.read',
+        compatibleTeams: [{ id: teamId, name: 'Operations' }],
+      });
+      return true;
+    },
   );
   const draft = await service.saveDraft(f.w.id, f.user, f.agentId, await f.input({ setup }));
   const command = await service.publish(f.w.id, f.user, f.agentId, f.decision(draft));
@@ -197,12 +213,177 @@ test('table enrollment requires current author membership and grants at save and
   await f.db.platform.query(`DELETE FROM ${f.table('tf_grants')} WHERE team_id=$1`, [teamId]);
   await assert.rejects(
     service.advance(f.w.id, f.user, command.commandId),
-    error => error.code === 'agent-table-access-unavailable',
+    error => {
+      assert.equal(error.code, 'agent-table-access-unavailable');
+      assert.deepEqual(error.details, {
+        reason: 'requester-access-denied',
+        assetId: tableId,
+        permission: 'table.row.read',
+        compatibleTeams: [],
+      });
+      return true;
+    },
     'grant revocation after draft save is rechecked before activation',
   );
   assert.deepEqual((await f.state()).activations, []);
   assert.equal((await service.readDraft(f.w.id, f.user, f.agentId)).setup.enrollment[0], teamId);
 });
+
+for (const scenario of ['admin', 'member', 'incompatible-team', 'unassignable-team', 'stale'])
+  for (const mode of ['auto', 'ask'])
+    test(`chat context capabilities support ${scenario} agent creation in ${mode} mode without widening access`, async t => {
+      const f = await environment(t);
+      if (mode === 'ask') {
+        const settings = createActionReviewService({ runtime: f.runtime });
+        const rule = 'ask before creating an agent';
+        const { revision, confirmation } = await settings.preview(f.w.id, f.w.userId, { rule });
+        await settings.save(f.w.id, f.w.userId, { mode, expectedRevision: revision, confirmation, rule });
+      }
+      const isAdmin = scenario === 'admin';
+      const adminTeam = (await f.db.platform.query(`SELECT id FROM ${f.table('tf_teams')} WHERE name='_admin'`)).rows[0]
+        .id;
+      const teamId = isAdmin ? adminTeam : randomUUID();
+      if (isAdmin)
+        await f.db.platform.query(`UPDATE ${f.table('tf_memberships')} SET role='admin' WHERE id=$1`, [f.member]);
+      else await f.db.platform.query(`INSERT INTO ${f.table('tf_teams')}(id,name) VALUES($1,'Operations')`, [teamId]);
+      await f.db.platform.query(
+        `INSERT INTO ${f.table('tf_member_teams')}(membership_id,team_id,role) VALUES($1,$2,'manager')`,
+        [f.member, teamId],
+      );
+      const { tableId } = await createTableWithRows({
+        db: f.db,
+        workspace: f.w,
+        runtime: f.runtime,
+        definition: tableDefinition({ owningTeamId: teamId, label: 'Customers' }),
+      });
+      if (!isAdmin)
+        await f.db.platform.query(
+          `INSERT INTO ${f.table('tf_grants')}(team_id,asset_id,permission) VALUES($1,$2,'table.row.read')`,
+          [teamId, tableId],
+        );
+      const unassignableTeam = randomUUID();
+      await f.db.platform.query(`INSERT INTO ${f.table('tf_teams')}(id,name) VALUES($1,'Readers')`, [unassignableTeam]);
+      await f.db.platform.query(`INSERT INTO ${f.table('tf_member_teams')}(membership_id,team_id) VALUES($1,$2)`, [
+        f.member,
+        unassignableTeam,
+      ]);
+      await f.db.platform.query(
+        `INSERT INTO ${f.table('tf_grants')}(team_id,asset_id,permission) VALUES($1,$2,'table.row.update')`,
+        [unassignableTeam, tableId],
+      );
+      const incompatibleTeam = randomUUID();
+      if (scenario === 'incompatible-team') {
+        await f.db.platform.query(`INSERT INTO ${f.table('tf_teams')}(id,name) VALUES($1,'Support')`, [
+          incompatibleTeam,
+        ]);
+        await f.db.platform.query(
+          `INSERT INTO ${f.table('tf_member_teams')}(membership_id,team_id,role) VALUES($1,$2,'manager')`,
+          [f.member, incompatibleTeam],
+        );
+      }
+      const hidden = await createTableWithRows({
+        db: f.db,
+        workspace: f.w,
+        runtime: f.runtime,
+        definition: tableDefinition({ owningTeamId: adminTeam, label: 'Other records' }),
+      });
+      const chats = createConversations(f.runtime);
+      const chatId = randomUUID();
+      await chats.create(f.w.id, f.user, { chatId, commandId: randomUUID() });
+      const sent = await chats.send(f.w.id, f.user, chatId, {
+        messageId: randomUUID(),
+        commandId: randomUUID(),
+        parts: [{ kind: 'text', text: 'Create and activate a read-only customer agent.' }],
+      });
+      let result;
+      let expectedScope;
+      await createConversationExecutor(f.runtime, async ({ executeTool }) => {
+        const invoke = call =>
+          executeTool(call.tool, false, ctx =>
+            createChatTools(ctx.runtime, {
+              privateBud: { link: async (_, kind, id) => `/test/${kind}/${id}` },
+            }).invoke(ctx, call),
+          );
+        let context = await invoke({ tool: 'agents.context' });
+        const capability = context.tableCapabilities.find(entry => entry.assetId === tableId);
+        assert.ok(capability);
+        assert.equal(
+          capability.teams.some(team => team.id === unassignableTeam),
+          false,
+        );
+        if (!isAdmin) {
+          assert.deepEqual(capability.permissions, ['table.row.read']);
+          assert.deepEqual(capability.teams, [{ id: teamId, name: 'Operations', permissions: ['table.row.read'] }]);
+          assert.equal(
+            context.tableCapabilities.some(entry => entry.assetId === hidden.tableId),
+            false,
+          );
+        }
+        expectedScope = [{ assetId: capability.assetId, permissions: ['table.row.read'] }];
+        const { definition, owningTeamId, ...setup } = f.setup();
+        const input = () => ({
+          definition: { ...definition, tools: ['rows.list'] },
+          owningTeamId,
+          expectedSoulRevision: context.currentSoulRevision,
+          expectedPolicyVersion: context.expectedPolicyVersion,
+          expectedActivationIds: context.expectedActivationIds,
+          expectedWorkflowRevision: context.expectedWorkflowRevision,
+          expectedWorkflowGeneration: context.expectedWorkflowGeneration,
+          setup: {
+            ...setup,
+            enrollment: [capability.teams.find(team => team.permissions.includes('table.row.read')).id],
+            scope: expectedScope,
+            limits: expectedScope,
+          },
+        });
+        if (scenario === 'stale')
+          await f.db.platform.query(`UPDATE ${f.table('tf_soul_head')} SET revision=$1 WHERE id=1`, ['b'.repeat(40)]);
+        if (['incompatible-team', 'unassignable-team', 'stale'].includes(scenario)) {
+          const first = input();
+          if (scenario === 'incompatible-team') first.setup.enrollment = [incompatibleTeam];
+          if (scenario === 'unassignable-team') first.setup.enrollment = [unassignableTeam];
+          const denied = await invoke({ tool: 'agents.draft', agent: 'new', input: first });
+          assert.equal(
+            denied.result.error,
+            scenario === 'stale'
+              ? 'draft-stale'
+              : scenario === 'unassignable-team'
+                ? 'agent-team-assignment-required'
+                : 'agent-table-access-unavailable',
+          );
+          assert.equal(denied.result.repairable, true);
+          if (scenario === 'incompatible-team') {
+            assert.equal(denied.result.details.reason, 'enrolled-team-grant-incompatible');
+            assert.deepEqual(denied.result.details.compatibleTeams, [{ id: teamId, name: 'Operations' }]);
+          }
+          context = await invoke({ tool: 'agents.context' });
+        }
+        result = await invoke({ tool: 'agents.draft', agent: 'new', input: input() });
+        return { text: 'The agent is being saved and activated.', sources: [] };
+      }).process({ workspaceId: f.w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 });
+      assert.equal(result.status, mode === 'ask' ? 'review-required' : 'saving');
+      if (mode === 'ask')
+        assert.equal(
+          (await f.db.platform.query(`SELECT 1 FROM ${f.table('tf_agents')} WHERE id=$1`, [result.agentId])).rowCount,
+          0,
+        );
+      const publication =
+        mode === 'ask'
+          ? await createAuthoringDrafts(f.runtime).decide(f.w.id, f.user, chatId, result.draftId, {
+              commandId: randomUUID(),
+              digest: result.digest,
+              decision: 'activate',
+              consent: { replaceChannels: [] },
+            })
+          : result;
+      assert.equal((await f.worker.prepare(f.w.id, publication.receipt.commandId)).status, 'accepted');
+      const coordinator = createAgentSetup(f.runtime);
+      assert.equal((await coordinator.advance(f.w.id, f.user, publication.setupReceipt.commandId)).status, 'active');
+      const draft = await coordinator.readDraft(f.w.id, f.user, result.agentId);
+      assert.deepEqual(draft.setup.scope, expectedScope);
+      assert.deepEqual(draft.setup.enrollment, [teamId]);
+      assert.equal((await f.db.platform.query(`SELECT 1 FROM ${f.table('tf_chat_authoring_drafts')}`)).rowCount, 1);
+    });
 
 test('admin team enrollment supplies bounded table authority and keeps the activating admin current', async t => {
   const f = await environment(t),
@@ -618,6 +799,16 @@ test('table enrollment keeps existing teams when a different manager or admin sa
 test('draft choices persist inactive; publication has one Soul write and one activation across retries', async t => {
   const f = await environment(t),
     service = createAgentSetup(f.runtime);
+  const exporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+  const reader = new PeriodicExportingMetricReader({ exporter, exportIntervalMillis: 60000 });
+  const sdk = new NodeSDK({
+    autoDetectResources: false,
+    metricReaders: [reader],
+    spanProcessors: [],
+    logRecordProcessors: [],
+  });
+  sdk.start();
+  t.after(() => sdk.shutdown());
   const weekdays = () => ({
     id: randomUUID(),
     trigger: { kind: 'cron', expression: '0 9 * * 1-5', timezone: 'Asia/Kolkata' },
@@ -655,6 +846,25 @@ test('draft choices persist inactive; publication has one Soul write and one act
   assert.equal(done.status, 'active');
   assert.deepEqual(await service.advance(f.w.id, f.user, command.commandId), done);
   assert.equal((await service.publish(f.w.id, f.user, f.agentId, activationInput)).commandId, command.commandId);
+  await reader.forceFlush();
+  const points = exporter
+    .getMetrics()
+    .at(-1)
+    .scopeMetrics.flatMap(scope => scope.metrics)
+    .filter(metric => metric.descriptor.name === 'operation.duration')
+    .flatMap(metric => metric.dataPoints);
+  assert.deepEqual(
+    points.map(({ attributes, value }) => [attributes.operation, attributes.outcome, value.count]).sort(),
+    [
+      ['agent.save', 'accepted', 1],
+      ['agent.setup', 'active', 1],
+      ['agent.setup', 'saved', 1],
+    ],
+  );
+  for (const point of points) {
+    assert.ok(point.value.sum > 0);
+    t.diagnostic(`${point.attributes.operation} ${point.attributes.outcome}: ${point.value.sum}s`);
+  }
   const active = await f.state();
   assert.equal(active.agent.enabled, true);
   assert.deepEqual(active.activations, [done.activationId]);
@@ -1128,7 +1338,7 @@ test('publication resume rechecks removed membership after Soul accepted the def
   assert.deepEqual((await f.state()).workflows, []);
 });
 
-test('private chat saves a personal agent with proposed access without activating it', async t => {
+test('private chat saves and activates a personal agent with proposed access in Auto mode', async t => {
   const f = await environment(t);
   const chats = createConversations(f.runtime);
   const chatId = randomUUID();
@@ -1164,34 +1374,34 @@ test('private chat saves a personal agent with proposed access without activatin
         },
       ),
     );
-    return { text: 'Saving the inactive agent.', sources: [] };
+    return { text: 'Saving and activating the agent.', sources: [] };
   }).process({ workspaceId: f.w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 });
   assert.equal(result.status, 'saving');
   assert.equal((await f.worker.prepare(f.w.id, result.receipt.commandId)).status, 'accepted');
   const coordinator = createAgentSetup(f.runtime);
   const draft = await coordinator.readDraft(f.w.id, f.user, result.agentId);
   assert.deepEqual(draft.setup.policy, setup.policy);
-  assert.equal((await coordinator.advance(f.w.id, f.user, draft.commandId)).status, 'saved');
+  assert.equal((await coordinator.advance(f.w.id, f.user, draft.commandId)).status, 'active');
   assert.deepEqual(
     (
       await f.db.platform.query(`SELECT enabled,policy_version FROM ${f.table('tf_agents')} WHERE id=$1`, [
         result.agentId,
       ])
     ).rows[0],
-    { enabled: false, policy_version: 0 },
+    { enabled: true, policy_version: 2 },
   );
 
-  const untrustedChatId = randomUUID();
-  await chats.create(f.w.id, f.user, { chatId: untrustedChatId, commandId: randomUUID() });
-  const untrustedSent = await chats.send(f.w.id, f.user, untrustedChatId, {
+  const externalSourceChatId = randomUUID();
+  await chats.create(f.w.id, f.user, { chatId: externalSourceChatId, commandId: randomUUID() });
+  const externalSourceSent = await chats.send(f.w.id, f.user, externalSourceChatId, {
     messageId: randomUUID(),
     commandId: randomUUID(),
-    parts: [{ kind: 'text', text: 'Create a helper agent for #tech.' }],
+    parts: [{ kind: 'text', text: 'Can you create a helper agent for #tech?' }],
   });
   const nextSoulRevision = await f.head();
-  let untrustedResult;
+  let externalSourceResult;
   await createConversationExecutor(f.runtime, async ({ executeTool }) => {
-    untrustedResult = await executeTool('agents.draft', false, ctx =>
+    externalSourceResult = await executeTool('agents.draft', false, ctx =>
       createChatTools(ctx.runtime, { privateBud: { link: async (_, kind, id) => `/test/${kind}/${id}` } }).invoke(
         {
           ...ctx,
@@ -1204,9 +1414,97 @@ test('private chat saves a personal agent with proposed access without activatin
         },
       ),
     );
+    return { text: 'Saved and activated.', sources: [] };
+  }).process({
+    workspaceId: f.w.id,
+    conversationId: externalSourceChatId,
+    turnId: externalSourceSent.turnId,
+    generation: 0,
+  });
+  assert.equal(externalSourceResult.status, 'saving');
+  assert.equal(externalSourceResult.decision, 'workspace-policy');
+  assert.equal((await f.worker.prepare(f.w.id, externalSourceResult.receipt.commandId)).status, 'accepted');
+  assert.equal(
+    (await coordinator.advance(f.w.id, f.user, externalSourceResult.setupReceipt.commandId)).status,
+    'active',
+  );
+
+  const previewChatId = randomUUID();
+  await chats.create(f.w.id, f.user, { chatId: previewChatId, commandId: randomUUID() });
+  const previewSent = await chats.send(f.w.id, f.user, previewChatId, {
+    messageId: randomUUID(),
+    commandId: randomUUID(),
+    parts: [{ kind: 'text', text: 'Prepare a helper agent for my review before saving.' }],
+  });
+  const previewSoulRevision = await f.head();
+  let previewResult;
+  await createConversationExecutor(f.runtime, async ({ executeTool }) => {
+    previewResult = await executeTool('agents.draft', false, ctx =>
+      createChatTools(ctx.runtime, { privateBud: { link: async (_, kind, id) => `/test/${kind}/${id}` } }).invoke(ctx, {
+        tool: 'agents.draft',
+        agent: 'new',
+        input: { ...input, expectedSoulRevision: previewSoulRevision },
+      }),
+    );
     return { text: 'Prepared for review.', sources: [] };
-  }).process({ workspaceId: f.w.id, conversationId: untrustedChatId, turnId: untrustedSent.turnId, generation: 0 });
-  assert.equal(untrustedResult.status, 'review-required');
+  }).process({ workspaceId: f.w.id, conversationId: previewChatId, turnId: previewSent.turnId, generation: 0 });
+  assert.equal(previewResult.status, 'review-required');
+
+  const updateChatId = randomUUID();
+  await chats.create(f.w.id, f.user, { chatId: updateChatId, commandId: randomUUID() });
+  const savedAgent = (
+    await f.db.platform.query(`SELECT saved_revision,policy_version FROM ${f.table('tf_agents')} WHERE id=$1`, [
+      result.agentId,
+    ])
+  ).rows[0];
+  const activeIds = (
+    await f.db.platform.query(
+      `SELECT id FROM ${f.table('tf_agent_activations')} WHERE agent_id=$1 AND revoked_at IS NULL ORDER BY id`,
+      [result.agentId],
+    )
+  ).rows.map(row => row.id);
+  const updateSent = await chats.send(f.w.id, f.user, updateChatId, {
+    messageId: randomUUID(),
+    commandId: randomUUID(),
+    parts: [{ kind: 'text', text: 'Update the helper agent to use concise answers and activate it.' }],
+  });
+  const updateSoulRevision = await f.head();
+  let updateResult;
+  await createConversationExecutor(f.runtime, async ({ executeTool }) => {
+    updateResult = await executeTool('agents.draft', false, ctx =>
+      createChatTools(ctx.runtime, { privateBud: { link: async (_, kind, id) => `/test/${kind}/${id}` } }).invoke(
+        {
+          ...ctx,
+          origin: {
+            ...ctx.origin,
+            sources: [{ kind: 'agent-definition', agentId: result.agentId, revision: savedAgent.saved_revision }],
+          },
+        },
+        {
+          tool: 'agents.draft',
+          agent: { id: result.agentId, savedRevision: savedAgent.saved_revision },
+          input: {
+            ...input,
+            expectedPolicyVersion: savedAgent.policy_version,
+            expectedActivationIds: activeIds,
+            definition: { ...definition, instructions: 'Give concise answers.' },
+            expectedSoulRevision: updateSoulRevision,
+          },
+        },
+      ),
+    );
+    return { text: 'Updated and activated.', sources: [] };
+  }).process({ workspaceId: f.w.id, conversationId: updateChatId, turnId: updateSent.turnId, generation: 0 });
+  assert.equal(updateResult.status, 'saving');
+  assert.equal(updateResult.decision, 'workspace-policy');
+  assert.ok(updateResult.setupReceipt);
+  assert.equal((await f.worker.prepare(f.w.id, updateResult.receipt.commandId)).status, 'accepted');
+  assert.equal((await coordinator.advance(f.w.id, f.user, updateResult.setupReceipt.commandId)).status, 'active');
+  assert.equal(
+    (await f.db.platform.query(`SELECT enabled FROM ${f.table('tf_agents')} WHERE id=$1`, [result.agentId])).rows[0]
+      ?.enabled,
+    true,
+  );
 });
 
 test('chat full setup approves the same coordinator or continues in the builder; historical drafts stay save-only', async t => {

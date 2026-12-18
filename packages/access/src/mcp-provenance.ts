@@ -17,6 +17,7 @@ const referenceSchema = z.union([
   sourceDependencySchema,
   z.strictObject({ kind: z.literal('task'), taskId: uuidSchema, throughSequence: z.number().int().nonnegative() }),
   z.strictObject({ kind: z.literal('attachment'), conversationId: uuidSchema, attachmentId: uuidSchema }),
+  z.strictObject({ kind: z.literal('row-attachment'), tableId: uuidSchema, attachmentId: uuidSchema }),
   z.strictObject({ kind: z.literal('file'), fileId: uuidSchema, read: fileReadReceiptSchema.optional() }),
   taskGoogleFileSourceSchema,
 ]);
@@ -31,9 +32,14 @@ const context = new AsyncLocalStorage<readonly McpSource[]>();
 const table = (tx: AuthorizationTransaction, name: string) =>
   `${escapeIdentifier(tx.schema)}.${escapeIdentifier(name)}`;
 
-export async function mcpSourceClosure(tx: AuthorizationTransaction, sources: unknown): Promise<McpSource[]> {
+async function mcpClosure(tx: AuthorizationTransaction, sources: unknown) {
   const retained = await sourceClosure(tx, sources, false);
   const mcp = retained.filter((source): source is McpSource => source.kind === 'mcp-integration' && !source.catalog);
+  return { retained, mcp };
+}
+
+export async function mcpSourceClosure(tx: AuthorizationTransaction, sources: unknown): Promise<McpSource[]> {
+  const { retained, mcp } = await mcpClosure(tx, sources);
   if (
     mcp.length &&
     retained.some(
@@ -61,9 +67,9 @@ export async function protectedSourceClosure(
   tx: AuthorizationTransaction,
   sources: unknown,
   prefetch?: ConversationSourcePrefetch,
-  { drafts = true }: { drafts?: boolean } = {},
+  { drafts = true, savedDefinitions = true }: { drafts?: boolean; savedDefinitions?: boolean } = {},
 ): Promise<SourceDependency[]> {
-  return sourceClosure(tx, sources, true, prefetch, drafts);
+  return sourceClosure(tx, sources, true, prefetch, drafts, savedDefinitions);
 }
 
 export async function currentTableRevisions(
@@ -198,6 +204,7 @@ async function sourceClosure(
   full: boolean,
   prefetch?: ConversationSourcePrefetch,
   drafts = true,
+  savedDefinitions = true,
 ): Promise<SourceDependency[]> {
   const pending = referencesSchema.parse(sources);
   const visited = new Set<string>();
@@ -227,7 +234,12 @@ async function sourceClosure(
     )
       continue;
     if (source.kind === 'task') retained.set(`task:${source.taskId}`, { kind: 'private-task', taskId: source.taskId });
-    else if (source.kind !== 'attachment' && source.kind !== 'file' && source.kind !== 'google-drive-file')
+    else if (
+      source.kind !== 'attachment' &&
+      source.kind !== 'row-attachment' &&
+      source.kind !== 'file' &&
+      source.kind !== 'google-drive-file'
+    )
       retained.set(key, source);
     switch (source.kind) {
       case 'file':
@@ -259,7 +271,11 @@ async function sourceClosure(
           throw new AccessDenied();
         append([{ kind: 'private-conversation', conversationId: source.conversationId }]);
         break;
+      case 'row-attachment':
+        append([{ kind: 'table', tableId: source.tableId }]);
+        break;
       case 'workspace-skill': {
+        if (!savedDefinitions) break;
         const row = (
           await tx.client.query(
             `SELECT definition FROM ${table(tx, 'tf_workspace_skill_revisions')} WHERE skill_id=$1 AND revision=$2`,
@@ -278,6 +294,7 @@ async function sourceClosure(
         break;
       }
       case 'workflow-definition':
+        if (!savedDefinitions) break;
         if (drafts && (await has('tf_chat_authoring_drafts'))) {
           const drafts = await tx.client.query(
             `SELECT d.sources FROM ${table(tx, 'tf_chat_authoring_drafts')} d JOIN ${table(tx, 'tf_chat_authoring_decisions')} c ON c.draft_id=d.id WHERE d.proposal->>'kind'='workflow' AND c.outcome->>'kind'='workflow' AND c.outcome->>'workflowId'=$1 AND c.outcome->>'revision'=$2`,
@@ -287,6 +304,7 @@ async function sourceClosure(
         }
         break;
       case 'agent-definition': {
+        if (!savedDefinitions) break;
         const definitions = await tx.client.query(
           `SELECT DISTINCT d.definition FROM ${table(tx, 'tf_agent_definitions')} d LEFT JOIN ${table(tx, 'tf_agent_saved_revisions')} s ON s.agent_id=d.agent_id AND s.definition_revision=d.revision WHERE d.agent_id=$1 AND (s.soul_revision=$2 OR d.revision=$2)`,
           [source.agentId, source.revision],
@@ -338,9 +356,19 @@ async function sourceClosure(
           `SELECT soul_revision FROM ${table(tx, 'tf_agent_saved_revisions')} WHERE agent_id=$1 AND definition_revision=$2`,
           [task.agent_id, task.definition_revision],
         );
-        if (!definitions.rowCount) throw new AccessDenied();
-        for (const definition of definitions.rows)
-          append([{ kind: 'agent-definition', agentId: task.agent_id, revision: definition.soul_revision }]);
+        if (definitions.rowCount) {
+          for (const definition of definitions.rows)
+            append([{ kind: 'agent-definition', agentId: task.agent_id, revision: definition.soul_revision }]);
+        } else if (
+          !(await has('tf_private_tasks')) ||
+          !(
+            await tx.client.query(`SELECT 1 FROM ${table(tx, 'tf_agents')} WHERE id=$1 AND built_in='bud'`, [
+              task.agent_id,
+            ])
+          ).rowCount
+        ) {
+          throw new AccessDenied();
+        }
         const skills = skillReferencesSchema.parse(task.skills);
         append(
           skills
@@ -482,7 +510,8 @@ export async function withMcpSourceContext<T>(
   sources: unknown,
   operation: () => Promise<T>,
 ): Promise<T> {
-  const inherited = [...(context.getStore() ?? []), ...(await mcpSourceClosure(tx, sources))];
+  const { mcp } = await mcpClosure(tx, sources);
+  const inherited = [...(context.getStore() ?? []), ...mcp];
   return context.run(inherited, operation);
 }
 

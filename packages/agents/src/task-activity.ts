@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
+import { transientStorageError } from '@tulipfarm/workspace-storage/runtime';
 import { relation, type AgentTransaction } from './store.ts';
 import { taskTransition } from './task-telemetry.ts';
 
@@ -14,6 +16,18 @@ export type TaskActivity = z.infer<typeof activitySchema>;
 type SettlementTransaction = (operation: (tx: AgentTransaction) => Promise<boolean>) => Promise<unknown>;
 type Admission = TaskActivity | TaskWork | 'legacy' | null;
 
+async function settleWithRetry(transaction: SettlementTransaction, work: ActiveWork) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await transaction(tx => work.settle(tx));
+      return;
+    } catch (error) {
+      if (!transientStorageError(error) || attempt === 2) throw error;
+      await delay(50 * (attempt + 1));
+    }
+  }
+}
+
 class ActiveWork {
   #activity: TaskActivity | null = null;
   #started = 0;
@@ -24,7 +38,7 @@ class ActiveWork {
     try {
       return await operation(work);
     } finally {
-      if (work.#owned) await transaction(tx => work.settle(tx));
+      if (work.#owned) await settleWithRetry(transaction, work);
     }
   }
 
@@ -83,7 +97,7 @@ export async function activeTaskWork(tx: AgentTransaction, taskId: string) {
   );
 }
 
-export async function reserveTaskWork(tx: AgentTransaction, taskId: string, kind: 'files' | 'tool') {
+export async function reserveTaskWork(tx: AgentTransaction, taskId: string, kind: 'files' | 'tool' | 'compaction') {
   if (await activeTaskWork(tx, taskId)) return null;
   const reserved = await tx.client.query(
     `WITH remaining AS (SELECT id,(limits->>'activeMilliseconds')::bigint-active_milliseconds AS milliseconds FROM ${relation(tx, 'tf_agent_tasks')} WHERE id=$1 AND status IN ('pending','waiting-approval') AND active_milliseconds<(limits->>'activeMilliseconds')::bigint) UPDATE ${relation(tx, 'tf_agent_tasks')} t SET active_milliseconds=active_milliseconds+r.milliseconds FROM remaining r WHERE t.id=r.id RETURNING r.milliseconds::text`,

@@ -148,7 +148,7 @@ export function registerAgentAuthoringAssistance(
         schema: {
           operationId: 'improveAgentInstructionsV1',
           tags: ['Agents'],
-          summary: 'Request a paid Luna instruction suggestion without saving it',
+          summary: 'Request a paid instruction suggestion without saving it',
           params: json(params),
           body: json(improveAgentInstructionsSchema),
           response: { 200: json(improvedAgentInstructionsSchema), ...errors },

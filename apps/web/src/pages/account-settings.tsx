@@ -1,23 +1,22 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { GlobeIcon } from '@tulipfarm/icons';
 import { Link, useRouter } from '@tanstack/react-router';
-import { MonitorIcon, MoonIcon, SunIcon } from '@tulipfarm/icons';
-import { workspaceRoute } from '@/router';
+import { personalSettingsRoute } from '@/router';
 import { authClient } from '@/lib/auth';
 import { analytics } from '@/lib/analytics';
 import { preferencesEvent } from '@/lib/browser-analytics';
-import { readTheme, saveTheme, themes, type Theme } from '@/lib/theme';
+import { EntityAvatar } from '@tulipfarm/sprout/avatar';
+import { Badge } from '@tulipfarm/sprout/badge';
+import { Card, CardContent } from '@tulipfarm/sprout/card';
 import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { SettingsGroup, SettingsRow } from '@tulipfarm/sprout/settings-list';
 import { Button } from '@tulipfarm/sprout/button';
 import { Field } from '@tulipfarm/sprout/field';
 import { Input } from '@tulipfarm/sprout/input';
-import { ToggleGroup, ToggleGroupItem } from '@tulipfarm/sprout/toggle-group';
-import { AvatarImagePicker } from '@/features/avatar/image-picker';
+import { AvatarImageError, shrinkAvatar } from '@/lib/avatar-image';
 import { RefreshingIndicator } from '@/components/read-feedback';
 import { UnsavedChanges } from '@/features/tables/feedback';
-import { PersonalMemoryEditor } from '@/features/settings/personal-memory';
-import { OutputStyleSetting } from '@/features/settings/output-style';
 import { useFeatureRead } from '@/lib/query';
 import { accountSignInMethods } from '@/lib/account-details';
 import { newPasswordError, passwordFailureMessage, passwordLength } from '@/features/auth/form';
@@ -26,43 +25,47 @@ import { PublicAuthQueryProvider, useAuthOptions } from '@/features/auth/public-
 type Save = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved' } | { kind: 'error'; message: string };
 
 export function AccountSettingsPage() {
-  const { user, workspace } = workspaceRoute.useRouteContext();
+  const { user, workspaces } = personalSettingsRoute.useRouteContext();
   return (
     <PageContent>
-      <PageHeader
-        titleId="account-heading"
-        focusable
-        title="Account"
-        description="Manage your profile, appearance, and this workspace's personal memory."
-      />
-      <SettingsGroup title="Profile" titleId="profile-heading">
-        <ProfilePicture key={`picture:${user.id}`} />
-        <ProfileName key={`name:${user.id}`} />
-        <SettingsRow label="Email" description="Used to sign in.">
-          <span className="break-all text-sm">{user.email}</span>
-        </SettingsRow>
-        <SignInMethods />
-        <PublicAuthQueryProvider>
-          <PasswordSettings key={`password:${user.id}`} />
-        </PublicAuthQueryProvider>
-      </SettingsGroup>
-      <SettingsGroup title="Preferences" titleId="preferences-heading">
-        <ThemePreference />
-        <OutputStyleSetting key={`style:${workspace.id}:${user.id}`} workspaceId={workspace.id} />
-        {analytics.configured() && (
-          <SettingsRow label="Analytics" description="Review or change optional analytics for this browser.">
-            <Button variant="outline" onClick={() => window.dispatchEvent(new Event(preferencesEvent))}>
-              Analytics preferences
-            </Button>
+      <PageHeader titleId="account-heading" focusable title="Profile" />
+      <div className="space-y-6 pb-20 pt-2">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <p aria-hidden="true" className="text-xl font-semibold tracking-tight text-foreground">
+              Profile
+            </p>
+            <Badge variant="secondary">
+              <GlobeIcon size="xs" aria-hidden="true" />
+              All workspaces
+            </Badge>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Your TulipFarm identity and sign-in settings across every workspace.
+          </p>
+        </div>
+        <ProfileHero key={`hero:${user.id}`} workspaceCount={workspaces.length} />
+        <SettingsGroup title="Identity" titleId="identity-heading">
+          <ProfileName key={`name:${user.id}`} />
+          <SettingsRow label="Email" description="Used to sign in across all workspaces.">
+            <span className="break-all text-sm">{user.email}</span>
           </SettingsRow>
+        </SettingsGroup>
+        <SettingsGroup title="Sign-in & security" titleId="security-heading">
+          <SignInMethods />
+          <PublicAuthQueryProvider>
+            <PasswordSettings key={`password:${user.id}`} />
+          </PublicAuthQueryProvider>
+        </SettingsGroup>
+        {analytics.configured() && (
+          <SettingsGroup title="Browser" titleId="browser-heading">
+            <SettingsRow label="Analytics" description="Review or change optional analytics for this browser.">
+              <Button variant="outline" onClick={() => window.dispatchEvent(new Event(preferencesEvent))}>
+                Analytics preferences
+              </Button>
+            </SettingsRow>
+          </SettingsGroup>
         )}
-      </SettingsGroup>
-      <div className="pb-20">
-        <PersonalMemoryEditor
-          key={`memory:${workspace.id}:${user.id}`}
-          workspaceId={workspace.id}
-          workspaceName={workspace.name}
-        />
       </div>
     </PageContent>
   );
@@ -282,11 +285,19 @@ function ChangePasswordForm({ onClose }: { onClose: (done: boolean) => void }) {
   );
 }
 
-function ProfilePicture() {
-  const { user } = workspaceRoute.useRouteContext();
+function ProfileHero({ workspaceCount }: { workspaceCount: number }) {
+  const { user } = personalSettingsRoute.useRouteContext();
   const router = useRouter();
+  const chooser = useRef<HTMLInputElement>(null);
   const [state, setState] = useState<Save>({ kind: 'idle' });
+  const [problem, setProblem] = useState('');
   const [image, setImage] = useState(user.image ?? null);
+  const displayName = user.name || user.email;
+  const saving = state.kind === 'saving';
+  const workspaceSummary =
+    workspaceCount === 0
+      ? 'Your TulipFarm account'
+      : `Shared across ${workspaceCount} ${workspaceCount === 1 ? 'workspace' : 'workspaces'}`;
   async function save(next: string | null) {
     setState({ kind: 'saving' });
     const result = await authClient
@@ -303,28 +314,73 @@ function ProfilePicture() {
     setState({ kind: 'saved' });
     void router.invalidate();
   }
+  async function choose(file: File | undefined) {
+    if (!file) return;
+    setProblem('');
+    try {
+      await save(await shrinkAvatar(file));
+    } catch (error) {
+      setProblem(
+        error instanceof AvatarImageError ? error.message : 'This image could not be used. Choose another one.',
+      );
+    }
+  }
   return (
-    <>
-      <SettingsRow
-        label="Picture"
-        description="Shown beside your name in every workspace. PNG, JPEG, or WebP, up to 2 MB. It is resized to 128 px. Without one, a colored initial is shown."
-      >
-        <AvatarImagePicker
-          seed={user.id}
-          name={user.name || user.email}
-          image={image}
-          shape="circle"
-          disabled={state.kind === 'saving'}
-          onChange={next => void save(next)}
-        />
-      </SettingsRow>
-      <SaveStatus state={state} saving="Saving picture…" saved="Profile picture saved." />
-    </>
+    <Card>
+      <CardContent>
+        <div className="flex flex-wrap items-center justify-between gap-4 py-1">
+          <div className="flex min-w-0 items-center gap-4">
+            <EntityAvatar seed={user.id} name={displayName} image={image} size="lg" shape="circle" />
+            <div className="min-w-0 space-y-0.5">
+              <p className="truncate text-base font-semibold text-foreground">{displayName}</p>
+              <p className="truncate text-sm text-muted-foreground">{user.email}</p>
+              <p className="text-xs text-muted-foreground">{workspaceSummary} · PNG, JPEG, or WebP up to 2 MB.</p>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Input
+              ref={chooser}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              hidden
+              tabIndex={-1}
+              aria-hidden
+              onChange={event => {
+                void choose(event.target.files?.[0]);
+                event.target.value = '';
+              }}
+            />
+            <Button variant="outline" size="sm" disabled={saving} onClick={() => chooser.current?.click()}>
+              {image ? 'Change image' : 'Upload image'}
+            </Button>
+            {image && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={saving}
+                onClick={() => {
+                  setProblem('');
+                  void save(null);
+                }}
+              >
+                Remove
+              </Button>
+            )}
+          </div>
+        </div>
+        {problem && (
+          <p role="alert" className="pt-2 text-sm text-destructive">
+            {problem}
+          </p>
+        )}
+        <SaveStatus state={state} saving="Saving picture…" saved="Profile picture saved." />
+      </CardContent>
+    </Card>
   );
 }
 
 function ProfileName() {
-  const { user } = workspaceRoute.useRouteContext();
+  const { user } = personalSettingsRoute.useRouteContext();
   const router = useRouter();
   const [saved, setSaved] = useState(user.name);
   const [name, setName] = useState(user.name);
@@ -422,41 +478,4 @@ function SaveStatus({ state, saving, saved }: { state: Save; saving?: string; sa
       </p>
     );
   return null;
-}
-
-const themeOptions: Record<Theme, { label: string; icon: typeof SunIcon }> = {
-  system: { label: 'System', icon: MonitorIcon },
-  light: { label: 'Light', icon: SunIcon },
-  dark: { label: 'Dark', icon: MoonIcon },
-};
-
-function ThemePreference() {
-  const [theme, setTheme] = useState<Theme>(readTheme);
-  return (
-    <SettingsRow label="Theme" description="System follows your device. Saved in this browser.">
-      <ToggleGroup
-        aria-label="Theme"
-        variant="outline"
-        size="sm"
-        spacing={0}
-        value={[theme]}
-        onValueChange={value => {
-          const next = themes.find(item => item === value[0]);
-          if (!next) return;
-          saveTheme(next);
-          setTheme(next);
-        }}
-      >
-        {themes.map(value => {
-          const { label, icon: Icon } = themeOptions[value];
-          return (
-            <ToggleGroupItem key={value} value={value}>
-              <Icon size={14} aria-hidden="true" />
-              {label}
-            </ToggleGroupItem>
-          );
-        })}
-      </ToggleGroup>
-    </SettingsRow>
-  );
 }

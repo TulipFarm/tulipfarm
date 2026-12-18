@@ -17,10 +17,11 @@ import type { CodingRunRecord } from './coding-run-store.ts';
 export { codingAgents, codingModelSchema, codingRunCallSchema, type CodingAgent, type CodingRunCall };
 export type CodingPlanProvider = 'claude' | 'chatgpt' | 'copilot';
 
-export const codingAgentProviders: Record<CodingAgent, CodingPlanProvider> = {
+export const codingAgentProviders: Record<CodingAgent, CodingPlanProvider | null> = {
   'claude-code': 'claude',
   codex: 'chatgpt',
   copilot: 'copilot',
+  pi: null,
 };
 const providerLabels: Record<CodingPlanProvider, string> = {
   claude: 'Claude',
@@ -56,6 +57,9 @@ export type CodingRunServices = {
     preferredConnectionId?: string | null,
   ): Promise<CodingRunPlan | null>;
   hasPlan(workspaceId: string, membershipId: string, provider: CodingPlanProvider): Promise<boolean>;
+  builtInPiToken?(): string | null;
+  resolveMemoryMiB?(workspaceId: string): Promise<number | undefined>;
+  resolveCpuMillis?(workspaceId: string): Promise<number | undefined>;
   github(
     workspaceId: string,
     actor: HumanActor,
@@ -109,7 +113,8 @@ const commands: Record<CodingAgent, string> = {
   codex:
     'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; codex exec "${m[@]}" --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --output-last-message "$out/message.txt" -- "$task" >"$out/agent.log" 2>&1 </dev/null',
   copilot:
-    'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; copilot "${m[@]}" --prompt="$task" --silent --allow-all >"$out/message.txt" 2>"$out/agent.log" </dev/null',
+    'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; copilot "${m[@]}" --prompt="$task" --output-format json --silent --allow-all >"$out/agent.jsonl" 2>"$out/agent.log" </dev/null',
+  pi: 'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; printf %s "$task" | PI_OFFLINE=1 pi --mode json -p "${m[@]}" >"$out/agent.jsonl" 2>"$out/agent.log"',
 };
 
 const summary = `
@@ -141,6 +146,46 @@ const readText = (name, bytes) => {
 const tail = (name, bytes) => { try { const b = fs.readFileSync(out + '/' + name); return b.subarray(Math.max(0, b.length - bytes)).toString('utf8'); } catch { return ''; } };
 let message = '';
 if (agent === 'claude-code') { try { const r = JSON.parse(read('agent.json', ${outputBytes})[0]); message = typeof r.result === 'string' ? r.result : ''; } catch {} }
+else if (agent === 'copilot') {
+  const raw = readText('agent.jsonl', ${outputBytes});
+  let last = '';
+  let parsed = false;
+  for (const line of raw.split('\\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const event = JSON.parse(trimmed);
+      parsed = true;
+      if (event && event.type === 'assistant.message' && event.data && typeof event.data.content === 'string' && event.data.content.trim()) {
+        last = event.data.content;
+      }
+    } catch {}
+  }
+  message = parsed ? last : raw;
+}
+else if (agent === 'pi') {
+  const raw = readText('agent.jsonl', ${outputBytes});
+  const texts = [];
+  let parsed = false;
+  for (const line of raw.split('\\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const event = JSON.parse(trimmed);
+      parsed = true;
+      if (event && typeof event.text === 'string' && event.text.trim()) {
+        texts.push(event.text);
+      } else if (event && event.message && Array.isArray(event.message.content)) {
+        const joined = event.message.content
+          .filter(part => part && part.type === 'text' && typeof part.text === 'string')
+          .map(part => part.text)
+          .join('\\n');
+        if (joined.trim()) texts.push(joined);
+      }
+    } catch {}
+  }
+  message = parsed ? (texts.length ? texts[texts.length - 1] : '') : raw;
+}
 else message = readText('message.txt', ${outputBytes});
 const exit = read('agent.exit', 16)[0].trim();
 const [diff, diffTruncated] = read('diff.patch', ${diffBytes});
@@ -151,13 +196,14 @@ process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({
 }) + '\\n');
 `;
 
+export function copilotPrefixCommand(tokenPrefix: string): string | null {
+  if (!tokenPrefix) return null;
+  return `if [ -n "\${COPILOT_GITHUB_TOKEN:-}" ] && [[ "$COPILOT_GITHUB_TOKEN" != ${tokenPrefix}* ]]; then export COPILOT_GITHUB_TOKEN=${shellQuote(tokenPrefix)}"$COPILOT_GITHUB_TOKEN"; fi`;
+}
+
 export function codingRunScript(agent: CodingAgent, tokenPrefix = '') {
-  const prefixToken =
-    agent === 'copilot' && tokenPrefix
-      ? [
-          `if [ -n "\${COPILOT_GITHUB_TOKEN:-}" ] && [[ "$COPILOT_GITHUB_TOKEN" != ${tokenPrefix}* ]]; then export COPILOT_GITHUB_TOKEN=${shellQuote(tokenPrefix)}"$COPILOT_GITHUB_TOKEN"; fi`,
-        ]
-      : [];
+  const prefixLine = agent === 'copilot' ? copilotPrefixCommand(tokenPrefix) : null;
+  const prefixToken = prefixLine ? [prefixLine] : [];
   return [
     'repo=$1 task=$2 branch=$3 agent=$4 limit=$5 model=$6 push=$7 name=$8 email=$9 message=${10} pushRepo=${11}',
     'work=$PWD out=$PWD/.tulipfarm-run',
@@ -203,6 +249,50 @@ export function copilotTokenPrefix(token: string): string {
   return copilotTokenPrefixes.find(prefix => token.startsWith(prefix)) ?? '';
 }
 
+export function codingPlanSecret(
+  agent: CodingAgent,
+  planToken: string,
+  options?: { readonly name?: string; readonly hosts?: readonly string[] },
+): ExecutionSecret {
+  const name = options?.name ?? 'plan';
+  const copilotPrefix = agent === 'copilot' ? copilotTokenPrefix(planToken) : '';
+  const plan: Record<CodingAgent, ExecutionSecret> = {
+    'claude-code': {
+      name,
+      value: planToken,
+      env: 'CLAUDE_CODE_OAUTH_TOKEN',
+      hosts: options?.hosts ? [...options.hosts] : ['api.anthropic.com'],
+      header: 'Authorization',
+      format: 'Bearer {value}',
+    },
+    codex: {
+      name,
+      value: planToken,
+      env: 'CODEX_API_KEY',
+      hosts: options?.hosts ? [...options.hosts] : ['api.openai.com'],
+      header: 'Authorization',
+      format: 'Bearer {value}',
+    },
+    copilot: {
+      name,
+      value: copilotPrefix ? planToken.slice(copilotPrefix.length) : planToken,
+      env: 'COPILOT_GITHUB_TOKEN',
+      hosts: options?.hosts ? [...options.hosts] : ['api.github.com', 'api.githubcopilot.com', '*.githubcopilot.com'],
+      header: 'Authorization',
+      format: 'Bearer {value}',
+    },
+    pi: {
+      name,
+      value: planToken,
+      env: 'ANTHROPIC_API_KEY',
+      hosts: options?.hosts ? [...options.hosts] : ['api.anthropic.com'],
+      header: 'x-api-key',
+      format: '{value}',
+    },
+  };
+  return plan[agent];
+}
+
 export function codingRunSecrets(agent: CodingAgent, planToken: string, githubToken: string): ExecutionSecret[] {
   const git: ExecutionSecret = {
     name: 'git',
@@ -211,34 +301,7 @@ export function codingRunSecrets(agent: CodingAgent, planToken: string, githubTo
     header: 'Authorization',
     format: 'Basic {value}',
   };
-  const copilotPrefix = agent === 'copilot' ? copilotTokenPrefix(planToken) : '';
-  const plan: Record<CodingAgent, ExecutionSecret> = {
-    'claude-code': {
-      name: 'plan',
-      value: planToken,
-      env: 'CLAUDE_CODE_OAUTH_TOKEN',
-      hosts: ['api.anthropic.com'],
-      header: 'Authorization',
-      format: 'Bearer {value}',
-    },
-    codex: {
-      name: 'plan',
-      value: planToken,
-      env: 'CODEX_API_KEY',
-      hosts: ['api.openai.com'],
-      header: 'Authorization',
-      format: 'Bearer {value}',
-    },
-    copilot: {
-      name: 'plan',
-      value: copilotPrefix ? planToken.slice(copilotPrefix.length) : planToken,
-      env: 'COPILOT_GITHUB_TOKEN',
-      hosts: ['api.github.com', 'api.githubcopilot.com', '*.githubcopilot.com'],
-      header: 'Authorization',
-      format: 'Bearer {value}',
-    },
-  };
-  return [git, plan[agent]];
+  return [git, codingPlanSecret(agent, planToken)];
 }
 
 export function codingRunDigest(call: CodingRunCall, planOwnerMembershipId: string) {
@@ -256,8 +319,28 @@ export function codingRunDigest(call: CodingRunCall, planOwnerMembershipId: stri
     .digest('hex');
 }
 
-export const planRequiredMessage = (agent: CodingAgent) =>
-  `Connect your ${providerLabels[codingAgentProviders[agent]]} plan in Settings → Models and turn on Use for coding to use ${codingAgentLabels[agent]}.`;
+export const planRequiredMessage = (agent: CodingAgent) => {
+  const provider = codingAgentProviders[agent];
+  if (!provider) {
+    return `${codingAgentLabels[agent]} requires a built-in model API key configured on this deployment.`;
+  }
+  return `Connect your ${providerLabels[provider]} plan in Settings → Models and turn on Use for coding to use ${codingAgentLabels[agent]}.`;
+};
+
+export async function resolveCodingPlan(
+  services: Pick<CodingRunServices, 'plan' | 'builtInPiToken'>,
+  workspaceId: string,
+  membershipId: string,
+  agent: CodingAgent,
+  preferredConnectionId?: string | null,
+): Promise<CodingRunPlan | null> {
+  const provider = codingAgentProviders[agent];
+  if (!provider) {
+    const token = services.builtInPiToken?.()?.trim();
+    return token ? { connectionId: 'built-in-pi', ownerMembershipId: membershipId, token } : null;
+  }
+  return services.plan(workspaceId, membershipId, provider, preferredConnectionId);
+}
 
 const githubRequired = {
   status: 'github-account-required',
@@ -285,8 +368,14 @@ export function createCodingRuns(
   return {
     agents,
     async offered(workspaceId: string, membershipId: string) {
-      for (const agent of agents)
-        if (await services.hasPlan(workspaceId, membershipId, codingAgentProviders[agent])) return true;
+      for (const agent of agents) {
+        const provider = codingAgentProviders[agent];
+        if (!provider) {
+          if (services.builtInPiToken?.()?.trim()) return true;
+        } else if (await services.hasPlan(workspaceId, membershipId, provider)) {
+          return true;
+        }
+      }
       return false;
     },
     async run(
@@ -301,8 +390,7 @@ export function createCodingRuns(
           instruction:
             'githubSecret is only supported in saved-agent tasks and workflow coding steps. In interactive chat, omit githubSecret to use your connected GitHub account.',
         };
-      const provider = codingAgentProviders[call.agent];
-      const plan = await services.plan(workspaceId, actor.membershipId, provider);
+      const plan = await resolveCodingPlan(services, workspaceId, actor.membershipId, call.agent);
       if (!plan) return { status: 'plan-required', message: planRequiredMessage(call.agent) };
       const github = await services.github(workspaceId, actor, { conversationId, turnId }, call.githubAccount);
       if (!github) return call.githubAccount ? namedGitHubRequired(call.githubAccount) : githubRequired;
@@ -333,7 +421,7 @@ export function createCodingRuns(
         ...(run.branch === null ? {} : { branch: run.branch }),
       });
       if (!agents.includes(call.agent)) throw new Error('coding-run-unavailable');
-      const plan = await services.plan(workspaceId, run.actor.membershipId, codingAgentProviders[call.agent]);
+      const plan = await resolveCodingPlan(services, workspaceId, run.actor.membershipId, call.agent);
       if (!plan) return { status: 'plan-required', message: planRequiredMessage(call.agent) };
       if (codingRunDigest(call, plan.ownerMembershipId) !== run.digest)
         return {
@@ -347,6 +435,10 @@ export function createCodingRuns(
         run.githubLogin,
       );
       if (!github) return run.githubLogin ? namedGitHubRequired(run.githubLogin) : githubRequired;
+      const [memoryMiB, cpuMillis] = await Promise.all([
+        services.resolveMemoryMiB?.(workspaceId),
+        services.resolveCpuMillis?.(workspaceId),
+      ]);
       const {
         base: _base,
         pushed: _pushed,
@@ -364,6 +456,8 @@ export function createCodingRuns(
           model: call.model ?? null,
           planToken: plan.token,
           githubToken: github.token,
+          ...(memoryMiB !== undefined ? { memoryMiB } : {}),
+          ...(cpuMillis !== undefined ? { cpuMillis } : {}),
         },
         signal,
       );
@@ -382,6 +476,8 @@ export type CodingJob = {
   model?: string | null;
   planToken: string;
   githubToken: string;
+  memoryMiB?: number | undefined;
+  cpuMillis?: number | undefined;
   push?: { branch: string; name: string; email: string; message: string; repository?: string };
 };
 export type CodingJobOutcome = {
@@ -420,6 +516,8 @@ export async function runCodingJob(
     {
       workspaceId: job.workspaceId,
       areaId: job.areaId,
+      ...(job.memoryMiB !== undefined ? { memoryMiB: job.memoryMiB } : {}),
+      ...(job.cpuMillis !== undefined ? { cpuMillis: job.cpuMillis } : {}),
       command: {
         program: 'bash',
         args: [

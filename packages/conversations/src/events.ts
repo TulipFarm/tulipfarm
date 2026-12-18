@@ -109,7 +109,19 @@ export const streamLayoutCallsSchema = z.strictObject({
 });
 export type StreamLayoutCalls = z.infer<typeof streamLayoutCallsSchema>;
 
-const address = { workspaceId: id, conversationId: id };
+export const streamPresenceSchema = z.strictObject({
+  userId: id,
+  state: z.enum(['viewing', 'typing', 'idle']),
+});
+export type StreamPresence = z.infer<typeof streamPresenceSchema>;
+
+export const streamAccessRevokedSchema = z.strictObject({
+  userId: id,
+});
+export type StreamAccessRevoked = z.infer<typeof streamAccessRevokedSchema>;
+
+const streamId = z.string().regex(/^\d+-\d+$/);
+const address = { workspaceId: id, conversationId: id, streamId: streamId.optional() };
 export const conversationNotificationSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('text'), ...address, ...streamTextSchema.shape }),
   z.strictObject({ kind: z.literal('layout'), ...address, ...streamTextSchema.shape }),
@@ -125,6 +137,8 @@ export const conversationNotificationSchema = z.discriminatedUnion('kind', [
     id,
     key: subagentCardSchema.shape.key,
   }),
+  z.strictObject({ kind: z.literal('presence'), ...address, ...streamPresenceSchema.shape }),
+  z.strictObject({ kind: z.literal('access-revoked'), ...address, ...streamAccessRevokedSchema.shape }),
 ]);
 export type ConversationNotification = z.infer<typeof conversationNotificationSchema>;
 
@@ -136,6 +150,7 @@ export const conversationStreamEvents = {
   progress: 'progress',
   tool: 'tool',
   subagents: 'subagents',
+  presence: 'presence',
   resync: 'resync',
 } as const;
 

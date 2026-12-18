@@ -102,11 +102,24 @@ export default {
       create(context) {
         return {
           ImportDeclaration(node) {
-            if (node.source.value === '@/components/ui/native-select') {
+            if (
+              node.source.value === '@/components/ui/native-select' ||
+              node.source.value === '@tulipfarm/sprout/native-select'
+            ) {
               context.report({
                 node,
                 message:
                   'Use Select from @tulipfarm/sprout/select. NativeSelect opens the operating-system menu, which does not match the design system.',
+              });
+            }
+          },
+          JSXOpeningElement(node) {
+            if (node.name.type !== 'JSXIdentifier') return;
+            if (node.name.name === 'select' || node.name.name === 'option' || node.name.name === 'optgroup') {
+              context.report({
+                node,
+                message:
+                  'Use Select from @tulipfarm/sprout/select (or Combobox from @tulipfarm/sprout/combobox) instead of native <select> elements.',
               });
             }
           },

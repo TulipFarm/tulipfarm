@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { AccessDenied } from '@tulipfarm/access';
-import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
+import { AccessDenied, lockAuthorization } from '@tulipfarm/access';
+import { commonCompatibility, createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
 import { workspaceTableMigrations } from '../../workspaces/src/table-migrations.ts';
 import { createWorkflows } from '../src/service.ts';
@@ -28,6 +28,7 @@ test(
       const allowedIntegrationId = randomUUID();
       const deniedIntegrationId = randomUUID();
       let accessRevoked = false;
+      let emptyPoll = false;
 
       const messages = new Map([
         [
@@ -76,10 +77,12 @@ test(
         if (url.includes('/users/me/messages?')) {
           return new Response(
             JSON.stringify({
-              messages: [
-                { id: 'msg-customer-reply', threadId: 'thread-welcome' },
-                { id: 'msg-welcome-own', threadId: 'thread-welcome' },
-              ],
+              messages: emptyPoll
+                ? []
+                : [
+                    { id: 'msg-customer-reply', threadId: 'thread-welcome' },
+                    { id: 'msg-welcome-own', threadId: 'thread-welcome' },
+                  ],
             }),
             { status: 200, headers: { 'content-type': 'application/json' } },
           );
@@ -185,6 +188,32 @@ test(
 
       const runs = await service.history(w.id, w.userId, workflowId);
       assert.equal(runs.runs.length, 1);
+
+      let releaseReadLock!: () => void;
+      const readLockHeld = new Promise<void>(resolve => {
+        releaseReadLock = resolve;
+      });
+      let notifyReadLockAcquired!: () => void;
+      const readLockAcquired = new Promise<void>(resolve => {
+        notifyReadLockAcquired = resolve;
+      });
+      const heldRead = runtime.transaction(w.id, commonCompatibility, async tx => {
+        await lockAuthorization(tx, 'read');
+        notifyReadLockAcquired();
+        await readLockHeld;
+      });
+      emptyPoll = true;
+      await readLockAcquired;
+      try {
+        const idlePoll = await service.pollGmailTrigger(w.id, workflowId, 'inbox');
+        assert.equal(idlePoll.polled, true);
+        assert.equal(idlePoll.admitted.length, 0);
+        assert.equal(idlePoll.deduplicated, 0);
+      } finally {
+        emptyPoll = false;
+        releaseReadLock();
+        await heldRead;
+      }
 
       accessRevoked = true;
       const revokedPoll = await service.pollGmailTrigger(w.id, workflowId, 'inbox');

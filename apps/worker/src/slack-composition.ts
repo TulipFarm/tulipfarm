@@ -22,6 +22,7 @@ import { meteredReply } from './conversation-activities.ts';
 import { conversationCompactor } from './conversation-compactor.ts';
 import { conversationModel } from './conversation-model.ts';
 import { googleOperations } from './google-composition.ts';
+import { agentChatToolsComposition } from './agent-chat-tools-composition.ts';
 import { integrationCredentialKeyring, createIntegrationService } from '@tulipfarm/integrations';
 import type { ModelContinuity } from '@tulipfarm/agents/chat';
 import { slackActionSettings } from '@tulipfarm/agents/slack-environment';
@@ -86,6 +87,7 @@ export async function createSlackPromptComposition(
     ...(modelFamilyId ? { modelFamilyId } : {}),
     publicDelivery: process.env.SLACK_PUBLIC_DELIVERY_ENABLED === 'true',
     google: googleOperations,
+    chatTools: agentChatToolsComposition(runtime),
     integrations: {
       readIssue: ((workspaceId, actor, input) =>
         createIntegrationService({ runtime, keyring: integrationCredentialKeyring() }).readIssue(

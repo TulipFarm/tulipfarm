@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { layoutPreviewHasRoot } from './layout-preview-ready.ts';
 import { A2uiSurface, sproutAdapters, type A2uiAdapterProps, type A2uiOutgoingMessage } from '@tulipfarm/sprout/a2ui';
 import { sproutCatalog } from '@tulipfarm/sprout/a2ui/catalog';
-import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, PanelRightIcon } from '@tulipfarm/icons';
+import { PanelRightIcon } from '@tulipfarm/icons';
 import { Button } from '@tulipfarm/sprout/button';
 import { Kbd } from '@tulipfarm/sprout/kbd';
 import { MessageBubble } from '@tulipfarm/sprout/message';
@@ -31,7 +31,7 @@ import { useTableProposal } from '@/features/tables/hooks';
 import { proposalApi } from '@/features/tables/proposal-api';
 import { settleRendererCall, useRendererCalls } from './layout-calls';
 import { chosenLabels, optionLabels } from './layout-labels';
-import { useQuestionDockEntry } from './pending-question';
+import { QuestionDockHeader, useQuestionDockEntry } from './pending-question';
 import { useQuestionAutoFocus, useQuestionKeyboardShortcuts } from './question-dock-keyboard';
 
 const embedNames: Record<EmbedReference['kind'], { title: string; kind: ResultCardKind }> = {
@@ -369,45 +369,7 @@ function DockedLayoutForm({
       aria-labelledby={`${id}-title`}
       className="question-panel question-panel-docked space-y-2 rounded-xl border border-border bg-card px-3.5 py-2.5 text-card-foreground shadow-sm"
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-          <span id={`${id}-title`}>Question</span>
-          {dock.count > 1 && (
-            <div className="flex items-center gap-0.5">
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Previous question"
-                title="Previous question ([)"
-                onClick={() => dock.step(-1)}
-              >
-                <ChevronLeftIcon size="sm" aria-hidden="true" />
-              </Button>
-              <span className="px-1 tabular-nums">
-                {dock.index + 1}/{dock.count}
-              </span>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Next question"
-                title="Next question (])"
-                onClick={() => dock.step(1)}
-              >
-                <ChevronRightIcon size="sm" aria-hidden="true" />
-              </Button>
-            </div>
-          )}
-        </div>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Minimize question"
-          title="Minimize question (Esc)"
-          onClick={dock.collapse}
-        >
-          <ChevronDownIcon size="sm" aria-hidden="true" />
-        </Button>
-      </div>
+      <QuestionDockHeader dock={dock} titleId={`${id}-title`} minimizeTitle="Minimize question (Esc)" />
       <LayoutSurface layout={layout} chatId={chatId} size="compact" messageId={messageId} />
       {notice}
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-border/60 pt-2 text-xs text-muted-foreground">

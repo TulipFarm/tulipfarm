@@ -1,24 +1,11 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { assertDefaultSourceEnabled } from './default-source-policy.ts';
 import { effectiveSelection, type EngineClock } from './rolling.ts';
 import { systemClock } from '../host-ports.ts';
 import { z } from 'zod';
 import { createSlackCorpusAdapter } from '../corpus-adapters.ts';
-import {
-  AccessDenied,
-  currentMember,
-  denyMcpEgress,
-  lockAuthorization,
-  uuidSchema,
-  type AuthorizationTransaction,
-  type HumanActor,
-} from '@tulipfarm/access';
-import {
-  afterCommit,
-  qualified,
-  type createWorkspaceRuntime,
-  commonCompatibility,
-} from '@tulipfarm/workspace-storage/runtime';
+import { AccessDenied, currentMember, denyMcpEgress, uuidSchema, type HumanActor } from '@tulipfarm/access';
+import { afterCommit, qualified } from '@tulipfarm/workspace-storage/runtime';
 import { trackEvent } from '@tulipfarm/observability';
 import {
   SlackCorpusError,
@@ -44,19 +31,19 @@ import {
 } from '../slack-contracts.ts';
 import { KnowledgeParseError } from '../parser.ts';
 import { parseKnowledgeDocument } from './parse-document.ts';
-import { citationSchema, KnowledgeAccountChanged, KnowledgeError, lexicalInput, revisionInput } from './contracts.ts';
+import { KnowledgeAccountChanged, KnowledgeError, lexicalInput, revisionInput } from './contracts.ts';
 import { importStatus } from './import-status.ts';
 import { publicationSeed, recordParse } from './media.ts';
-import { createKnowledgeStore, type KnowledgeOptions, type ExternalSource } from './store.ts';
+import {
+  createProviderKnowledgeCore,
+  deterministicUuid as identity,
+  knowledgeTable as table,
+  readMarkdownOriginal,
+  sha256Digest as digest,
+  type KnowledgeRuntime as Runtime,
+  type KnowledgeTx as Tx,
+} from './provider-common.ts';
 
-type Runtime = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
-type Tx = Parameters<ReturnType<typeof createKnowledgeStore>['bind']>[0];
-const table = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, `tf_knowledge_${name}`);
-const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
-const identity = (value: string) => {
-  const h = digest(value);
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
-};
 const cursorSchema = z.strictObject({
   phase: z.enum(['listing', 'sweep']),
   index: z.number().int().min(0).max(slackCorpusLimits.conversations),
@@ -131,65 +118,24 @@ export function createSlackKnowledge({
   now = () => clock.now(),
 }: { runtime: Runtime; provider: SlackCorpusProvider } & EngineClock) {
   const corpus = createSlackCorpusAdapter(provider);
-  async function requireExternalSource(tx: AuthorizationTransaction, actor: HumanActor, source: ExternalSource) {
-    if (source.provider !== 'slack') throw new AccessDenied();
-    if (
-      !(
-        await tx.client.query(
-          `SELECT 1 FROM ${table(tx, 'slack_readers')} WHERE source_id=$1 AND membership_id=$2 AND user_id=$3`,
-          [source.id, actor.membershipId, actor.userId],
-        )
-      ).rowCount
-    )
-      throw new AccessDenied();
-  }
-  async function requireExternalProof(tx: AuthorizationTransaction, actor: HumanActor, documentId: string) {
-    if (
-      !(
-        await tx.client.query(
-          `SELECT 1 FROM ${table(tx, 'slack_eligible')} WHERE document_id=$1 AND membership_id=$2 AND user_id=$3`,
-          [documentId, actor.membershipId, actor.userId],
-        )
-      ).rowCount
-    )
-      throw new KnowledgeError('permission-expired');
-  }
-  const authority = { requireExternalSource, requireExternalProof } satisfies Partial<KnowledgeOptions>;
-  const store = createKnowledgeStore({ runtime, ...authority });
-  async function transaction<T>(workspaceId: string, mode: 'read' | 'write', operation: (tx: Tx) => Promise<T>) {
-    return runtime.transaction(uuidSchema.parse(workspaceId), commonCompatibility, async raw => {
-      const tx = store.bind(raw);
-      await lockAuthorization(tx, mode);
-      return operation(tx);
-    });
-  }
-  async function memberTransaction<T>(
-    workspaceId: string,
-    userId: string,
-    operation: (tx: Tx, actor: HumanActor) => Promise<T>,
-    write: boolean,
-  ) {
-    return store.transaction(workspaceId, userId, write, async (tx, actor) => {
-      return operation(tx, actor);
-    });
-  }
-  function memberRead<T>(workspaceId: string, userId: string, operation: (tx: Tx, actor: HumanActor) => Promise<T>) {
-    return memberTransaction(workspaceId, userId, operation, false);
-  }
-  async function source(tx: Tx, sourceId: string) {
-    const row = sourceSchema
-      .optional()
-      .parse(
-        (
-          await tx.client.query(
-            `SELECT g.*,s.owner_membership_id,s.state,s.access_epoch,m.user_id AS owner_user_id FROM ${table(tx, 'slack_sources')} g JOIN ${table(tx, 'sources')} s ON s.id=g.source_id JOIN ${qualified(tx.schema, 'tf_memberships')} m ON m.id=s.owner_membership_id WHERE g.source_id=$1`,
-            [sourceId],
-          )
-        ).rows[0],
-      );
-    if (!row) throw new AccessDenied();
-    return { ...row, selection: effectiveSelection(row.selection, now()) };
-  }
+  const {
+    authority,
+    store,
+    transaction,
+    memberTransaction,
+    memberRead,
+    source,
+    manager,
+    listSources,
+    dueSources,
+    createReadMethods,
+  } = createProviderKnowledgeCore({
+    runtime,
+    tablePrefix: 'slack',
+    matchProvider: value => value === 'slack',
+    sourceSchema,
+    normalizeSource: row => ({ ...row, selection: effectiveSelection(row.selection, now()) }),
+  });
   async function conversations(tx: Tx, sourceId: string) {
     return z
       .array(conversationSchema)
@@ -201,12 +147,6 @@ export function createSlackKnowledge({
           )
         ).rows,
       );
-  }
-  async function manager(tx: Tx, actor: HumanActor, sourceId: string) {
-    const value = await source(tx, sourceId);
-    if (value.owner_membership_id !== actor.membershipId || value.owner_user_id !== actor.userId)
-      throw new AccessDenied();
-    return value;
   }
   async function dto(tx: Tx, s: Source, canManage = true) {
     if (!canManage)
@@ -361,27 +301,8 @@ export function createSlackKnowledge({
       true,
     );
   }
-  async function list(workspaceId: string, userId: string) {
-    return memberRead(workspaceId, userId, async (tx, actor) => {
-      const rows = z
-        .array(z.object({ id: uuidSchema }))
-        .parse(
-          (
-            await tx.client.query(
-              `SELECT s.id FROM ${table(tx, 'sources')} s JOIN ${table(tx, 'slack_sources')} g ON g.source_id=s.id WHERE s.owner_membership_id=$1 OR (s.state<>'removed' AND EXISTS (SELECT 1 FROM ${table(tx, 'slack_members')} m WHERE m.source_id=s.id AND m.membership_id=$1)) ORDER BY s.id LIMIT 100`,
-              [actor.membershipId],
-            )
-          ).rows,
-        );
-      return {
-        items: await Promise.all(
-          rows.map(async r => {
-            const s = await source(tx, r.id);
-            return dto(tx, s, s.owner_membership_id === actor.membershipId && s.owner_user_id === actor.userId);
-          }),
-        ),
-      };
-    });
+  function list(workspaceId: string, userId: string) {
+    return listSources(workspaceId, userId, dto);
   }
   async function invalidate(tx: Tx, sourceId: string, conversationId: string | null, membershipId?: string) {
     await tx.client.query(
@@ -406,7 +327,7 @@ export function createSlackKnowledge({
   }
   async function project(tx: Tx, sourceId: string, conversationId: string, membershipId?: string, documentId?: string) {
     await tx.client.query(
-      `INSERT INTO ${table(tx, 'access_proofs')} (id,document_id,membership_id,access_epoch,principal,acl_version,membership_version,acl_checked_at,membership_checked_at,expires_at)
+      `INSERT INTO ${table(tx, 'access_proofs')} AS proof (id,document_id,membership_id,access_epoch,principal,acl_version,membership_version,acl_checked_at,membership_checked_at,expires_at)
       SELECT gen_random_uuid(),d.id,x.membership_id,s.access_epoch,x.binding->>'slackUserId',r.source_revision,x.binding->>'installationGeneration',x.observed_at,x.observed_at,x.expires_at
       FROM ${table(tx, 'slack_access')} x
       JOIN ${table(tx, 'slack_conversations')} c ON c.source_id=x.source_id AND c.conversation_id=x.conversation_id AND c.state='active'
@@ -415,7 +336,9 @@ export function createSlackKnowledge({
       JOIN ${table(tx, 'revisions')} r ON r.id=d.observed_revision_id
       JOIN ${table(tx, 'sources')} s ON s.id=x.source_id
       WHERE x.source_id=$1 AND x.conversation_id=$2 AND ($3::uuid IS NULL OR x.membership_id=$3) AND ($4::uuid IS NULL OR d.id=$4) AND x.expires_at>clock_timestamp()
-      ON CONFLICT (document_id,membership_id) DO UPDATE SET id=EXCLUDED.id,access_epoch=EXCLUDED.access_epoch,principal=EXCLUDED.principal,acl_version=EXCLUDED.acl_version,membership_version=EXCLUDED.membership_version,acl_checked_at=EXCLUDED.acl_checked_at,membership_checked_at=EXCLUDED.membership_checked_at,expires_at=EXCLUDED.expires_at`,
+      ON CONFLICT (document_id,membership_id) DO UPDATE SET id=EXCLUDED.id,access_epoch=EXCLUDED.access_epoch,principal=EXCLUDED.principal,acl_version=EXCLUDED.acl_version,membership_version=EXCLUDED.membership_version,acl_checked_at=EXCLUDED.acl_checked_at,membership_checked_at=EXCLUDED.membership_checked_at,expires_at=EXCLUDED.expires_at
+      WHERE (proof.access_epoch,proof.principal,proof.acl_version,proof.membership_version,proof.acl_checked_at,proof.membership_checked_at,proof.expires_at)
+        IS DISTINCT FROM (EXCLUDED.access_epoch,EXCLUDED.principal,EXCLUDED.acl_version,EXCLUDED.membership_version,EXCLUDED.acl_checked_at,EXCLUDED.membership_checked_at,EXCLUDED.expires_at)`,
       [sourceId, conversationId, membershipId ?? null, documentId ?? null],
     );
   }
@@ -559,7 +482,7 @@ export function createSlackKnowledge({
           ).generation;
         return { s, c, binding, fence, authorizationVersion: reader.authorization_version };
       },
-      true,
+      false,
     );
     if (!owner && captured.c.state !== 'active') return false;
     let observed;
@@ -572,7 +495,7 @@ export function createSlackKnowledge({
         throw new SlackCorpusError('wrong-kind');
     } catch (error) {
       if (denial(error))
-        await transaction(workspaceId, 'write', async tx => {
+        await transaction(workspaceId, 'read', async tx => {
           if (owner && conversationDenials.includes(error.code))
             await unavailable(tx, sourceId, conversationId, error.code);
           else await invalidate(tx, sourceId, conversationId, actor.membershipId);
@@ -636,7 +559,7 @@ export function createSlackKnowledge({
         await project(tx, sourceId, conversationId, human.membershipId);
         return true;
       },
-      true,
+      false,
     );
   }
   async function renew(workspaceId: string, userId: string, sourceId: string, limit: number, staleOnly: boolean) {
@@ -678,22 +601,8 @@ export function createSlackKnowledge({
     denyMcpEgress();
     return renew(workspaceId, userId, uuidSchema.parse(sourceId), 20, false);
   }
-  async function due(workspaceId: string): Promise<SlackKnowledgeWork[]> {
-    return transaction(workspaceId, 'read', async tx => {
-      await tx.client.query(
-        `UPDATE ${table(tx, 'slack_sources')} SET generation=generation+1,lease_token=NULL,lease_until=NULL WHERE lease_until<=clock_timestamp()`,
-      );
-      const rows = z
-        .array(z.object({ source_id: uuidSchema, generation: z.number() }))
-        .parse(
-          (
-            await tx.client.query(
-              `SELECT g.source_id,g.generation FROM ${table(tx, 'slack_sources')} g JOIN ${table(tx, 'sources')} s ON s.id=g.source_id WHERE s.state IN ('active','paused') AND g.lease_token IS NULL AND g.next_attempt_at<=clock_timestamp() ORDER BY g.next_attempt_at,g.source_id LIMIT 20`,
-            )
-          ).rows,
-        );
-      return rows.map(row => ({ workspaceId, sourceId: row.source_id, generation: row.generation }));
-    });
+  function due(workspaceId: string): Promise<SlackKnowledgeWork[]> {
+    return dueSources(workspaceId, { mode: 'read', states: ['active', 'paused'] });
   }
   const authorized = new Map<string, string>();
   async function fenced<T>(
@@ -1098,7 +1007,7 @@ export function createSlackKnowledge({
         if (rows.length < 20) {
           await fenced(work, token, async tx => {
             await tx.client.query(
-              `UPDATE ${table(tx, 'slack_sources')} SET cursor=$2,reconciliation=reconciliation+1,generation=generation+1,lease_token=NULL,lease_until=NULL,sync_state='ready',failure=NULL,next_attempt_at=clock_timestamp()+interval '1 minute' WHERE source_id=$1`,
+              `UPDATE ${table(tx, 'slack_sources')} SET cursor=$2,reconciliation=reconciliation+1,generation=generation+1,lease_token=NULL,lease_until=NULL,sync_state='ready',failure=NULL,next_attempt_at=clock_timestamp()+interval '10 minutes' WHERE source_id=$1`,
               [claim.source_id, initialCursor()],
             );
           });
@@ -1147,127 +1056,13 @@ export function createSlackKnowledge({
       });
     }
   }
-  async function evidence(workspaceId: string, userId: string, value: unknown) {
-    const citation = citationSchema.parse(value);
-    return memberRead(workspaceId, userId, async (tx, actor) => {
-      const { revision } = await store.eligible(tx, actor, citation);
-      const row = z
-        .object({ passage: z.string(), heading: z.string(), expires_at: z.date() })
-        .parse(
-          (
-            await tx.client.query(
-              `SELECT k.passage,k.heading,e.expires_at FROM ${table(tx, 'chunks')} k JOIN ${table(tx, 'slack_eligible')} e ON e.document_id=$1 AND e.membership_id=$2 WHERE k.publication_id=$3 AND k.ordinal=$4`,
-              [citation.documentId, actor.membershipId, citation.publicationId, citation.ordinal],
-            )
-          ).rows[0],
-        );
-      await requireExternalProof(tx, actor, citation.documentId);
-      return {
-        title: revision.title,
-        text: row.passage,
-        heading: row.heading,
-        citation,
-        original: { kind: 'slack' as const },
-        validUntil: row.expires_at.toISOString(),
-      };
-    });
-  }
-  async function original(workspaceId: string, userId: string, documentId: string, revisionId: string) {
-    documentId = uuidSchema.parse(documentId);
-    revisionId = uuidSchema.parse(revisionId);
-    return memberRead(workspaceId, userId, async (tx, actor) => {
-      const doc = await store.document(tx, documentId);
-      await store.source(tx, actor, doc.source_id);
-      await requireExternalProof(tx, actor, doc.id);
-      if (doc.observed_revision_id !== revisionId) throw new KnowledgeError('superseded');
-      const revision = store.revisionRow.parse(
-        (await tx.client.query(`SELECT * FROM ${table(tx, 'revisions')} WHERE id=$1`, [revisionId])).rows[0],
-      );
-      await store.dependencies(tx, actor, revision);
-      const row = z
-        .object({ markdown: z.string() })
-        .parse(
-          (
-            await tx.client.query(`SELECT markdown FROM ${table(tx, 'slack_originals')} WHERE revision_id=$1`, [
-              revisionId,
-            ])
-          ).rows[0],
-        );
-      const bytes = Buffer.from(row.markdown);
-      if (bytes.byteLength !== revision.original.bytes || digest(bytes) !== revision.original.sha256)
-        throw new KnowledgeError('integrity');
-      await requireExternalProof(tx, actor, doc.id);
-      return { bytes, filename: 'slack-thread.md', mediaType: 'text/markdown' };
-    });
-  }
-  async function status(workspaceId: string, userId: string, documentId: string) {
-    documentId = uuidSchema.parse(documentId);
-    return memberRead(workspaceId, userId, async (tx, actor) => {
-      const doc = await store.document(tx, documentId);
-      await store.source(tx, actor, doc.source_id);
-      await requireExternalProof(tx, actor, doc.id);
-      const revision = store.revisionRow.parse(
-        (await tx.client.query(`SELECT * FROM ${table(tx, 'revisions')} WHERE id=$1`, [doc.observed_revision_id]))
-          .rows[0],
-      );
-      await store.dependencies(tx, actor, revision);
-      const work = await importStatus(tx, 'slack_items', doc, revision.id);
-      await requireExternalProof(tx, actor, doc.id);
-      return slackKnowledgeStatusSchema.parse({
-        documentId,
-        revisionId: revision.id,
-        title: revision.title,
-        publicationId: doc.lexical_publication_id,
-        ...work,
-      });
-    });
-  }
-  async function listDocuments(workspaceId: string, userId: string, sourceId: string, cursor?: string) {
-    sourceId = uuidSchema.parse(sourceId);
-    const after = cursor === undefined ? null : uuidSchema.parse(cursor);
-    return memberRead(workspaceId, userId, async (tx, actor) => {
-      const s = await source(tx, sourceId);
-      await store.source(tx, actor, sourceId);
-      const rows = z.array(z.object({ id: uuidSchema })).parse(
-        (
-          await tx.client.query(
-            `SELECT d.id FROM ${table(tx, 'documents')} d
-        JOIN ${table(tx, 'slack_eligible')} e ON e.document_id=d.id AND e.membership_id=$2 AND e.user_id=$3
-        WHERE d.source_id=$1 AND ($4::uuid IS NULL OR d.id>$4) ORDER BY d.id LIMIT 21`,
-            [sourceId, actor.membershipId, actor.userId, after],
-          )
-        ).rows,
-      );
-      const items = [];
-      for (const row of rows.slice(0, 20)) {
-        const doc = await store.document(tx, row.id);
-        const revision = store.revisionRow.parse(
-          (await tx.client.query(`SELECT * FROM ${table(tx, 'revisions')} WHERE id=$1`, [doc.observed_revision_id]))
-            .rows[0],
-        );
-        await store.dependencies(tx, actor, revision);
-        const work = await importStatus(tx, 'slack_items', doc, revision.id);
-        const canRetry =
-          s.owner_membership_id === actor.membershipId &&
-          s.state === 'active' &&
-          work.parsing === 'failed' &&
-          work.failure === 'provider';
-        items.push({
-          documentId: doc.id,
-          revisionId: revision.id,
-          title: revision.title,
-          publicationId: doc.lexical_publication_id,
-          ...work,
-          canRetry,
-        });
-      }
-      for (const item of items) await requireExternalProof(tx, actor, item.documentId);
-      return slackKnowledgeDocumentsSchema.parse({
-        items,
-        nextCursor: rows.length > 20 ? items.at(-1)?.documentId : null,
-      });
-    });
-  }
+  const { evidence, original, status, listDocuments } = createReadMethods({
+    originalKind: () => 'slack' as const,
+    readOriginal: (tx, revisionId) => readMarkdownOriginal(tx, 'slack_originals', revisionId, 'slack-thread.md'),
+    readStatus: (tx, doc, revisionId) => importStatus(tx, 'slack_items', doc, revisionId),
+    statusSchema: slackKnowledgeStatusSchema,
+    documentsSchema: slackKnowledgeDocumentsSchema,
+  });
   return {
     discover,
     configure,

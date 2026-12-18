@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AccessDenied } from '@tulipfarm/access';
-import { calculateUsageCost, reserveModelCost, usageTokenCounts, type ResolvedModel } from '@tulipfarm/config';
+import { reserveModelCost, usageTokenCounts, type ResolvedModel } from '@tulipfarm/config';
 import { recordUsage } from '@tulipfarm/extensions';
 import {
   learnedKnowledgePrompt,
@@ -31,7 +31,14 @@ import {
   type LessonKind,
   type SuggestionArea,
 } from './agent-lessons.ts';
-import { inferWithSystem, isPlanRoute, type InferenceRoute, type InferenceUsage } from './inference.ts';
+import {
+  inferWithSystem,
+  isPlanRoute,
+  modelUsageQuote,
+  pricedInferenceUsage,
+  type InferenceRoute,
+  type InferenceUsage,
+} from './inference.ts';
 import { worthLearning } from './decisions.ts';
 import { modelFamilyEnabled } from './model-availability.ts';
 import type { ModelEnvironment } from './model-environment.ts';
@@ -414,30 +421,10 @@ export function createAgentLessonLearning(options: {
 }
 
 const outputTokens = 1024;
-const today = () => new Date().toISOString().slice(0, 10);
-function quoteOf(resolution: ResolvedModel, maxInputTokens: number, maxOutputTokens = outputTokens) {
-  return {
-    modelId: resolution.modelId,
-    pricingRevision: resolution.pricingRevision,
-    rates: resolution.rates,
-    maxInputTokens: Math.min(maxInputTokens, resolution.route.maxInputTokens),
-    maxOutputTokens: Math.min(maxOutputTokens, resolution.route.maxOutputTokens),
-    date: today(),
-  };
-}
-function priced(resolution: ResolvedModel, usage: InferenceUsage) {
-  if (usage.kind !== 'known') return null;
-  const { kind, ...counts } = usage;
-  try {
-    const cost = calculateUsageCost({
-      ...quoteOf(resolution, resolution.route.maxInputTokens),
-      usage: { kind, tokens: counts },
-    });
-    return cost.kind === 'known' ? cost.providerPicoUsd : null;
-  } catch {
-    return null;
-  }
-}
+const quoteOf = (resolution: ResolvedModel, maxInputTokens: number, maxOutputTokens = outputTokens) =>
+  modelUsageQuote(resolution, maxInputTokens, maxOutputTokens);
+const priced = (resolution: ResolvedModel, usage: InferenceUsage) =>
+  pricedInferenceUsage(resolution, usage, outputTokens);
 
 export function meteredLessonModel(options: {
   runtime: AgentStorage;

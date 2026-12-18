@@ -251,12 +251,18 @@ export function createStore(options: WorkspaceMcpOptions) {
       return 'A saved secret this integration sends is no longer available to everyone who uses it, or no longer names its endpoint.';
     }
   }
+  const readOnlyToolSql = `((tr.tool->'annotations'->>'readOnlyHint') IS NOT DISTINCT FROM 'true' AND (tr.tool->'annotations'->>'destructiveHint') IS DISTINCT FROM 'true')`;
+  const unresolvedBarrierSql = (tx: AuthorizationTransaction) =>
+    `(r.action_id IS NULL OR (r.status='outcome-unknown' AND NOT ${readOnlyToolSql} AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'reconciliations')} h WHERE h.action_id=c.action_id AND h.observation<>'still-unknown')))`;
   async function barrier(tx: AuthorizationTransaction, integrationId: string) {
     return Boolean(
       (
         await tx.client.query(
-          `SELECT 1 FROM ${table(tx, 'claims')} c LEFT JOIN ${table(tx, 'receipts')} r ON r.action_id=c.action_id WHERE c.integration_id=$1
-      AND (r.action_id IS NULL OR (r.status='outcome-unknown' AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'reconciliations')} h WHERE h.action_id=c.action_id AND h.observation<>'still-unknown'))) LIMIT 1`,
+          `SELECT 1 FROM ${table(tx, 'claims')} c
+      JOIN ${table(tx, 'actions')} a ON a.id=c.action_id
+      LEFT JOIN ${table(tx, 'tool_revisions')} tr ON tr.integration_id=a.integration_id AND tr.name=a.tool_name AND tr.revision=a.tool_revision
+      LEFT JOIN ${table(tx, 'receipts')} r ON r.action_id=c.action_id
+      WHERE c.integration_id=$1 AND ${unresolvedBarrierSql(tx)} LIMIT 1`,
           [integrationId],
         )
       ).rowCount,
@@ -264,14 +270,47 @@ export function createStore(options: WorkspaceMcpOptions) {
   }
   async function metadata(tx: AuthorizationTransaction, actor: HumanActor, row: IntegrationRow) {
     await permit(tx, actor, row, 'read');
-    const barrierRow = z
-      .object({ action_id: z.uuid() })
+    const viewerBarrier = z
+      .object({
+        action_id: z.uuid(),
+        tool_name: z.string(),
+        digest: z.string(),
+        created_at: z.date(),
+      })
       .optional()
       .parse(
         (
           await tx.client.query(
-            `SELECT c.action_id FROM ${table(tx, 'claims')} c JOIN ${table(tx, 'actions')} a ON a.id=c.action_id LEFT JOIN ${table(tx, 'receipts')} r ON r.action_id=c.action_id WHERE c.integration_id=$1 AND a.requester->>'membershipId'=$2 AND a.requester->>'userId'=$3 AND (r.action_id IS NULL OR (r.status='outcome-unknown' AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'reconciliations')} h WHERE h.action_id=c.action_id AND h.observation<>'still-unknown'))) ORDER BY c.created_at LIMIT 1`,
+            `SELECT c.action_id,a.tool_name,a.digest,c.created_at
+            FROM ${table(tx, 'claims')} c
+            JOIN ${table(tx, 'actions')} a ON a.id=c.action_id
+            LEFT JOIN ${table(tx, 'tool_revisions')} tr ON tr.integration_id=a.integration_id AND tr.name=a.tool_name AND tr.revision=a.tool_revision
+            LEFT JOIN ${table(tx, 'receipts')} r ON r.action_id=c.action_id
+            WHERE c.integration_id=$1 AND a.requester->>'membershipId'=$2 AND a.requester->>'userId'=$3 AND ${unresolvedBarrierSql(tx)}
+            ORDER BY c.created_at LIMIT 1`,
             [row.id, actor.membershipId, actor.userId],
+          )
+        ).rows[0],
+      );
+    const integrationBarrier = z
+      .object({ requester_user_id: z.string(), created_at: z.date(), any_in_flight: z.boolean() })
+      .optional()
+      .parse(
+        (
+          await tx.client.query(
+            `SELECT a.requester->>'userId' AS requester_user_id,c.created_at,
+              EXISTS (
+                SELECT 1 FROM ${table(tx, 'claims')} c2
+                LEFT JOIN ${table(tx, 'receipts')} r2 ON r2.action_id=c2.action_id
+                WHERE c2.integration_id=$1 AND r2.action_id IS NULL
+              ) AS any_in_flight
+            FROM ${table(tx, 'claims')} c
+            JOIN ${table(tx, 'actions')} a ON a.id=c.action_id
+            LEFT JOIN ${table(tx, 'tool_revisions')} tr ON tr.integration_id=a.integration_id AND tr.name=a.tool_name AND tr.revision=a.tool_revision
+            LEFT JOIN ${table(tx, 'receipts')} r ON r.action_id=c.action_id
+            WHERE c.integration_id=$1 AND ${unresolvedBarrierSql(tx)}
+            ORDER BY c.created_at LIMIT 1`,
+            [row.id],
           )
         ).rows[0],
       );
@@ -297,8 +336,13 @@ export function createStore(options: WorkspaceMcpOptions) {
       kind: row.kind,
       package: row.package,
       egress: row.egress,
-      blocked: await barrier(tx, row.id),
-      barrierActionId: barrierRow?.action_id ?? null,
+      blocked: Boolean(integrationBarrier),
+      barrierActionId: viewerBarrier?.action_id ?? null,
+      barrierToolName: viewerBarrier?.tool_name ?? null,
+      barrierDigest: viewerBarrier?.digest ?? null,
+      barrierRequesterUserId: row.ownership === 'shared' ? (integrationBarrier?.requester_user_id ?? null) : null,
+      barrierDispatchedAt: (viewerBarrier ?? integrationBarrier)?.created_at ?? null,
+      barrierInFlight: Boolean(integrationBarrier?.any_in_flight),
       capabilities: await capabilities(tx, actor, row),
     };
   }
@@ -309,7 +353,7 @@ export function createStore(options: WorkspaceMcpOptions) {
     );
     await tx.client.query(
       `UPDATE ${table(tx, 'tool_policies')} p SET policy_version=p.policy_version+1,standing_exception=COALESCE((
-        SELECT (r.tool->'annotations'->>'readOnlyHint')='true' AND (r.tool->'annotations'->>'destructiveHint') IS DISTINCT FROM 'true'
+        SELECT (r.tool->'annotations'->>'readOnlyHint') IS NOT DISTINCT FROM 'true' AND (r.tool->'annotations'->>'destructiveHint') IS DISTINCT FROM 'true'
         FROM ${table(tx, 'tool_revisions')} r WHERE r.integration_id=p.integration_id AND r.name=p.name AND r.revision=p.enabled_revision
       ),false) WHERE p.integration_id=$1`,
       [row.id],
@@ -444,6 +488,8 @@ export function createStore(options: WorkspaceMcpOptions) {
     checkHosted,
     secretUsers,
     cipher,
+    readOnlyToolSql,
+    unresolvedBarrierSql,
     barrier,
     metadata,
     invalidate,

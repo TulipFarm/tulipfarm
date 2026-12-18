@@ -65,25 +65,37 @@ async function isolatedNetwork() {
       `--jobs needs unprivileged network namespaces (Linux unshare and ip): ${probe.error ?? probe.stderr}`,
     );
   const env = {};
-  let server;
-  const database = process.env.TEST_ADMIN_DATABASE_URL && new URL(process.env.TEST_ADMIN_DATABASE_URL);
-  if (database) {
-    const socket = join(tmpdir(), `tulipfarm-browser-db-${process.pid}.sock`);
+  const servers = [];
+  async function expose(rawUrl, defaultPort, socketName, socketEnv, portEnv) {
+    if (!rawUrl) return;
+    const target = new URL(rawUrl);
+    const socket = join(tmpdir(), `tulipfarm-browser-${socketName}-${process.pid}.sock`);
     rmSync(socket, { force: true });
-    const port = Number(database.port || 5432);
-    server = createServer(client => {
-      const upstream = createConnection(port, database.hostname);
+    const port = Number(target.port || defaultPort);
+    const server = createServer(client => {
+      const upstream = createConnection(port, target.hostname);
       client.pipe(upstream).pipe(client);
       client.on('error', () => upstream.destroy());
       upstream.on('error', () => client.destroy());
     });
     await new Promise((resolve, reject) => server.once('error', reject).listen(socket, resolve));
     server.unref();
-    Object.assign(env, { TULIPFARM_TEST_DATABASE_SOCKET: socket, TULIPFARM_TEST_DATABASE_PORT: String(port) });
+    servers.push(server);
+    Object.assign(env, { [socketEnv]: socket, [portEnv]: String(port) });
   }
+  await expose(
+    process.env.TEST_ADMIN_DATABASE_URL,
+    5432,
+    'db',
+    'TULIPFARM_TEST_DATABASE_SOCKET',
+    'TULIPFARM_TEST_DATABASE_PORT',
+  );
+  await expose(process.env.VALKEY_URL, 6379, 'valkey', 'TULIPFARM_TEST_VALKEY_SOCKET', 'TULIPFARM_TEST_VALKEY_PORT');
   return {
     env,
-    close: () => server?.close(),
+    close: () => {
+      for (const server of servers) server.close();
+    },
   };
 }
 

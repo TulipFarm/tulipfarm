@@ -94,6 +94,18 @@ test('existing-agent instructions save and activation in the real app', { timeou
     });
     let activeContext;
     async function open(state, tab = 'instructions') {
+      function acceptSave(command, input) {
+        command.status = 'accepted';
+        state.detail = {
+          ...state.detail,
+          name: input.definition.name,
+          definition: input.definition,
+          savedRevision: command.savedRevision,
+          definitionRevision: 'd'.repeat(64),
+        };
+        state.accepted = true;
+      }
+
       await activeContext?.close();
       const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
       activeContext = context;
@@ -118,21 +130,13 @@ test('existing-agent instructions save and activation in the real app', { timeou
             savedRevision: state.saveStatus === 'accepted' ? 'c'.repeat(40) : null,
           };
           state.commands.set(command.commandId, { command, input });
+          if (command.status === 'accepted') acceptSave(command, input);
           json = command;
         } else if (method === 'GET' && path.includes('/agents/commands/')) {
           const { command, input } = state.commands.get(path.split('/').at(-1));
           state.polls++;
-          const accepted = state.saveStatus === 'accepted' && (!state.queued || state.polls > 1);
-          if (accepted) {
-            command.status = 'accepted';
-            state.detail = {
-              ...state.detail,
-              name: input.definition.name,
-              definition: input.definition,
-              savedRevision: command.savedRevision,
-              definitionRevision: 'd'.repeat(64),
-            };
-            state.accepted = true;
+          if (command.status === 'preparing' && state.saveStatus === 'accepted' && state.polls > 1) {
+            acceptSave(command, input);
           }
           json = command;
         } else if (method === 'POST' && path.endsWith(`/agents/${id}/activations/replace`)) {
@@ -216,28 +220,28 @@ test('existing-agent instructions save and activation in the real app', { timeou
       if (tab === 'instructions') await page.getByRole('textbox', { name: 'Instructions', exact: true }).waitFor();
       return { page, errors };
     }
-    const instructions = page => page.getByRole('textbox', { name: 'Instructions', exact: true });
+    const instructions = page =>
+      page.locator('#agent-definition-form').getByRole('textbox', { name: 'Instructions', exact: true });
     const save = page =>
       page.locator('#agent-definition-form').getByRole('button', { name: 'Save and activate', exact: true });
+    const saveAdvanced = page =>
+      page.locator('#agent-advanced-form').getByRole('button', { name: 'Save and activate', exact: true });
+    const openAdvanced = page => page.getByRole('button', { name: 'Advanced settings', exact: true }).click();
     const live = page =>
       page.getByText('Saved and activated. Handbook helper now uses these instructions.', { exact: true });
 
     await t.test('open Instructions, edit, save and activate: no tab change or extra confirmation', async () => {
       const state = fixture();
       const { page, errors } = await open(state, 'execution');
-      await page.getByRole('tab', { name: 'Instructions', exact: true }).click();
       await instructions(page).fill('Answer with the latest handbook instructions.');
       await save(page).click();
       await live(page).waitFor();
+      assert.equal(state.polls, 0);
       assert.deepEqual(
         state.writes.map(write => write.kind),
         ['save', 'activate'],
       );
       assert.deepEqual(state.writes[1].input.scope, scope);
-      assert.equal(
-        await page.getByRole('tab', { name: 'Instructions', exact: true }).getAttribute('aria-selected'),
-        'true',
-      );
       assert.equal(await page.getByRole('alertdialog').count(), 0);
       assert.equal(await page.locator('#agent-definition-form [role="status"]').count(), 1);
       assert.deepEqual(errors, []);
@@ -255,16 +259,17 @@ test('existing-agent instructions save and activation in the real app', { timeou
     await t.test('draft save leaves the active version unchanged and places Activate beside its hint', async () => {
       const state = fixture();
       const { page } = await open(state);
+      const basicsForm = page.locator('#agent-definition-form');
       await instructions(page).fill('A draft revision.');
-      await page.getByRole('button', { name: 'Save without activating', exact: true }).click();
-      await page
+      await basicsForm.getByRole('button', { name: 'Save without activating', exact: true }).click();
+      await basicsForm
         .getByText('This saved version is not active yet. Runs still use the earlier version.', { exact: true })
         .waitFor();
       assert.deepEqual(
         state.writes.map(write => write.kind),
         ['save'],
       );
-      await page.getByRole('button', { name: 'Activate saved instructions', exact: true }).click();
+      await basicsForm.getByRole('button', { name: 'Activate saved instructions', exact: true }).click();
       await page.getByRole('alertdialog').waitFor();
       await page.getByRole('button', { name: 'Activate this version', exact: true }).click();
       await live(page).waitFor();
@@ -277,24 +282,25 @@ test('existing-agent instructions save and activation in the real app', { timeou
     await t.test('new actions require review in place; cancel keeps edits and makes no writes', async () => {
       const state = fixture();
       const { page } = await open(state);
+      await openAdvanced(page);
       await page.getByRole('button', { name: 'Knowledge and web', exact: false }).click();
       await page.getByRole('checkbox', { name: 'Read a web page', exact: false }).check();
-      await save(page).click();
+      await saveAdvanced(page).click();
       const dialog = page.getByRole('alertdialog');
       await dialog.waitFor();
       await dialog.getByText('Permitted actions: Read a web page', { exact: true }).waitFor();
       assert.deepEqual(state.writes, []);
       await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
       await dialog.waitFor({ state: 'hidden' });
-      assert.equal(await save(page).evaluate(button => document.activeElement === button), true);
+      assert.equal(await saveAdvanced(page).evaluate(button => document.activeElement === button), true);
       assert.equal(await page.getByRole('button', { name: 'Remove Read a web page', exact: true }).count(), 1);
-      await save(page).click();
+      await saveAdvanced(page).click();
       await dialog.getByRole('button', { name: 'Save and activate', exact: true }).click();
       await live(page).waitFor();
       assert.deepEqual(state.writes[0].input.definition.tools, ['web.fetch']);
       assert.deepEqual(state.writes[1].input.scope, scope);
       assert.equal(
-        await page.getByRole('tab', { name: 'Instructions', exact: true }).getAttribute('aria-selected'),
+        await page.getByRole('tab', { name: 'Model & tools', exact: true }).getAttribute('aria-selected'),
         'true',
       );
     });
@@ -322,8 +328,9 @@ test('existing-agent instructions save and activation in the real app', { timeou
         browser: { logins: [login.id, hidden] },
       };
       const { page } = await open(state);
+      await openAdvanced(page);
       await page.getByRole('textbox', { name: /Allowed sites/ }).fill('orchid.example\npetals.example');
-      await save(page).click();
+      await saveAdvanced(page).click();
       const dialog = page.getByRole('alertdialog');
       await dialog.getByText('Sites it can open: orchid.example, petals.example', { exact: true }).waitFor();
       await dialog
@@ -354,9 +361,10 @@ test('existing-agent instructions save and activation in the real app', { timeou
       const replacedId = randomUUID();
       state.detail.replacedActivations = [{ id: replacedId, revision: '0'.repeat(64), scope }];
       const { page } = await open(state);
+      await openAdvanced(page);
       await page.getByRole('button', { name: 'Knowledge and web', exact: false }).click();
       await page.getByRole('checkbox', { name: 'Read a web page', exact: false }).check();
-      await save(page).click();
+      await saveAdvanced(page).click();
       const dialog = page.getByRole('alertdialog');
       await dialog.getByText('read rows', { exact: false }).waitFor();
       await dialog.getByText('No table access', { exact: true }).waitFor();
@@ -398,13 +406,13 @@ test('existing-agent instructions save and activation in the real app', { timeou
         await page.getByRole('alert').last().scrollIntoViewIfNeeded();
         await page.screenshot({ path: '/tmp/agent-revision-ambiguous.png' });
       }
+      await openAdvanced(page);
       await page.getByRole('tab', { name: 'Activation', exact: true }).click();
       await page.getByRole('button', { name: 'Revoke activation', exact: true }).last().click();
       await page.getByText('Activation revoked.', { exact: true }).waitFor();
       state.activationError = null;
-      await page.getByRole('tab', { name: 'Instructions', exact: true }).click();
       await page
-        .getByRole('region', { name: 'Agent editor', exact: true })
+        .locator('#agent-definition-form')
         .getByRole('button', { name: 'Activate saved instructions', exact: true })
         .click();
       await page.getByRole('alertdialog').getByRole('button', { name: 'Activate this version', exact: true }).click();

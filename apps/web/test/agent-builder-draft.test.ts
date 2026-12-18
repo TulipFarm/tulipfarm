@@ -72,7 +72,10 @@ test('builder enforces exact manual text, skill and action bounds on the owning 
   draft.definition.skills.push({ id: randomUUID(), revision: 'b'.repeat(64) });
   assert.equal(parseBuilder(draft, member, false, agent).problems[0]?.step, 'skills');
   draft.definition.skills.pop();
-  draft.definition.tools = toolNameSchema.options.slice(0, 21);
+  draft.definition.tools = Array.from(
+    { length: 201 },
+    (_, index) => toolNameSchema.options[index % toolNameSchema.options.length]!,
+  );
   assert.equal(parseBuilder(draft, member, false, agent).problems[0]?.step, 'access');
 });
 

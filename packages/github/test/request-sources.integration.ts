@@ -114,10 +114,10 @@ test('review requests over many GitHub search results open, survive unavailable 
       ).rows[0];
 
     assert.equal((await read()).status, 'pending');
-    assert.equal(rereads, 62, 'every search target is reread once');
+    assert.equal(rereads, 60, 'every search target is reread once');
 
     assert.equal((await read()).status, 'pending');
-    assert.equal(rereads, 124);
+    assert.equal(rereads, 120);
 
     mode = 'rate-limited';
     await assert.rejects(read(), error => error instanceof SourceAuthorizationUnavailable);

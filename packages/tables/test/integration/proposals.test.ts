@@ -344,6 +344,27 @@ ${await readFile(new URL('../../../../apps/database/migrations/0001_baseline.sql
         );
         assert.equal((await status(proposal)).status, 'approved');
       });
+      await t.test('matching approvals from separate tabs converge and a conflicting choice is rejected', async () => {
+        const proposal = await propose(update(r, 'two tabs'));
+        const results = await Promise.all([decide(proposal), decide(proposal)]);
+        assert.deepEqual(
+          results.map(result => result.status),
+          ['approved', 'approved'],
+        );
+        await assert.rejects(decide(proposal, 'reject'), /proposal-conflict/);
+        assert.equal((await status(proposal)).decision, 'approve');
+      });
+      await t.test('one command cannot decide two proposals concurrently', async () => {
+        const first = await propose(update(r, 'first'));
+        const second = await propose(update(r, 'second'));
+        const command = randomUUID();
+        const results = await Promise.allSettled([first, second].map(proposal => decide(proposal, 'reject', command)));
+        assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+        const failure = results.find(result => result.status === 'rejected');
+        assert.match(failure.reason.message, /proposal-conflict/);
+        const decisions = await Promise.all([status(first), status(second)]);
+        assert.equal(decisions.filter(result => result.decision === 'reject').length, 1);
+      });
       await t.test('schema effects require schema, read, update and data-removal permission', async () => {
         const target = r.definition;
         const input = {

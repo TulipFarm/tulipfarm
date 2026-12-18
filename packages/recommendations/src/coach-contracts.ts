@@ -1,4 +1,14 @@
 import { z } from 'zod';
+import {
+  recommendationPreviewItemSchema,
+  recommendationPreviewSchema,
+  type RecommendationPreview,
+  type RecommendationPreviewItem,
+} from './contracts.ts';
+
+export { recommendationPreviewItemSchema, recommendationPreviewSchema };
+export type CoachPreview = RecommendationPreview;
+export type CoachPreviewItem = RecommendationPreviewItem;
 
 export const coachBrandSchema = z.enum(['gmail', 'google-calendar', 'google-drive', 'slack', 'github', 'jira']);
 export type CoachBrand = z.infer<typeof coachBrandSchema>;
@@ -16,8 +26,38 @@ export const coachVisualSchema = z.enum([
 ]);
 export type CoachVisual = z.infer<typeof coachVisualSchema>;
 
-export const coachTopicSchema = z.enum(['focus', 'reply-style', 'workflow-goal']);
+export const coachTopicSchema = z.enum([
+  'focus',
+  'reply-style',
+  'workflow-goal',
+  'briefing-time',
+  'signal-channels',
+  'autonomy',
+]);
 export type CoachTopic = z.infer<typeof coachTopicSchema>;
+
+export const coachLearnedPreferenceSchema = z.strictObject({
+  topic: coachTopicSchema,
+  label: z.string().trim().min(1).max(60),
+  value: z.string().trim().min(1).max(240),
+});
+export type CoachLearnedPreference = z.infer<typeof coachLearnedPreferenceSchema>;
+
+export const coachBriefingAssetSchema = z.strictObject({
+  id: z.uuid(),
+  name: z.string().trim().min(1).max(120),
+  kind: z.enum(['agent', 'table', 'workflow']),
+});
+export type CoachBriefingAsset = z.infer<typeof coachBriefingAssetSchema>;
+
+export const coachTeammateBriefingSchema = z.strictObject({
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  activeMemberCount: z.number().int().positive(),
+  summary: z.string().trim().min(1).max(240),
+  highlights: z.array(coachBriefingAssetSchema).max(6),
+  topPrompt: z.string().trim().min(1).max(2000),
+});
+export type CoachTeammateBriefing = z.infer<typeof coachTeammateBriefingSchema>;
 
 export const coachGoogleAppSchema = z.enum(['gmail', 'calendar', 'drive']);
 export type CoachGoogleApp = z.infer<typeof coachGoogleAppSchema>;
@@ -30,7 +70,7 @@ export const coachActionSchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     kind: z.literal('open'),
-    destination: z.enum(['integrations', 'files', 'knowledge', 'members', 'agents', 'workflows', 'tables']),
+    destination: z.enum(['integrations', 'files', 'knowledge', 'members', 'agents', 'workflows', 'tables', 'account']),
     sourcePicker: z.enum(['github', 'slack', 'google']).optional(),
     entityId: z.uuid().optional(),
     tab: z.string().min(1).max(40).optional(),
@@ -43,6 +83,7 @@ export const coachActionSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('prompt'),
     prompt: z.string().trim().min(1).max(2000),
+    mode: z.enum(['normal', 'plan', 'code', 'app', 'diagnose']).optional(),
   }),
   z.strictObject({
     kind: z.literal('answer'),
@@ -63,10 +104,29 @@ export const coachChoiceSchema = z.strictObject({
 });
 export type CoachChoice = z.infer<typeof coachChoiceSchema>;
 
+export const coachCardCategorySchema = z.enum(['attention', 'suggestion', 'graduation', 'system']);
+export type CoachCardCategory = z.infer<typeof coachCardCategorySchema>;
+
+export const coachBundleStepSchema = z.strictObject({
+  kind: z.enum(['source', 'table', 'agent', 'workflow', 'destination']),
+  label: z.string().trim().min(1).max(40),
+  brand: coachBrandSchema.optional(),
+});
+export type CoachBundleStep = z.infer<typeof coachBundleStepSchema>;
+
+export const coachBundleSchema = z.strictObject({
+  steps: z.array(coachBundleStepSchema).min(2).max(5),
+});
+export type CoachBundle = z.infer<typeof coachBundleSchema>;
+
 export const coachCardSchema = z.strictObject({
   id: z.string().min(1).max(100),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   kind: z.enum(['action', 'question']),
+  category: coachCardCategorySchema.optional(),
+  evidence: z.string().trim().min(1).max(120).optional(),
+  bundle: coachBundleSchema.optional(),
+  preview: recommendationPreviewSchema.optional(),
   title: z.string().trim().min(1).max(120),
   description: z.string().trim().min(1).max(220),
   visual: coachVisualSchema,
@@ -136,6 +196,8 @@ export const coachStateSchema = z.strictObject({
   cooldownUntil: z.string().nullable().default(null),
   signals: coachSignalsSchema,
   context: coachContextSchema.optional(),
+  remembered: z.array(coachLearnedPreferenceSchema).default([]),
+  briefing: coachTeammateBriefingSchema.nullable().default(null),
 });
 export type CoachState = z.infer<typeof coachStateSchema>;
 

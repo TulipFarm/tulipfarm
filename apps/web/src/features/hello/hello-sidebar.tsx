@@ -63,6 +63,7 @@ const sidebarItems = [
 const themeOptions: { value: Theme; label: string; icon: typeof SunIcon }[] = [
   { value: 'system', label: 'System', icon: MonitorIcon },
   { value: 'light', label: 'Light', icon: SunIcon },
+  { value: 'dim', label: 'Dim', icon: MoonIcon },
   { value: 'dark', label: 'Dark', icon: MoonIcon },
 ];
 

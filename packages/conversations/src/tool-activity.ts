@@ -60,6 +60,8 @@ export const toolActivityLabels = {
   'agents.draft': 'Preparing agent instructions for review',
   'drafts.decide': 'Applying confirmed draft',
   'agents.status': 'Checking whether agent instructions were saved',
+  'agents.runs': 'Listing recent agent runs',
+  'agents.run': 'Inspecting an agent run',
   'agents.task.start': 'Delegating work to an agent',
   'agents.delegate': 'Running sub-agents',
   'agents.task.read': 'Checking delegated task progress',
@@ -84,10 +86,15 @@ export const toolActivityLabels = {
   'skills.import.select': 'Preparing selected skills for safety review',
   'workflows.list': 'Listing workflows',
   'workflows.read': 'Reading a workflow',
+  'workflows.runs': 'Listing workflow runs',
+  'workflows.run': 'Reading a workflow run',
   'workflows.providers': 'Reading connected workflow sources',
   'workflows.draft': 'Preparing a workflow for review',
   'workflows.archive': 'Preparing workflows to archive',
   'workflows.restore': 'Preparing workflows to restore',
+  'workflows.retry': 'Preparing workflow runs to retry',
+  'workflows.start': 'Preparing a workflow run to start',
+  'workflows.cancel': 'Preparing workflow runs to cancel',
   'projects.list': 'Listing projects',
   'projects.read': 'Reading a project',
   'projects.draft': 'Preparing a project for review',
@@ -100,6 +107,7 @@ export const toolActivityLabels = {
   'knowledge.read': 'Reading a knowledge source',
   'knowledge.retrieve': 'Reading knowledge sources',
   'knowledge.list': 'Looking through your Knowledge',
+  'knowledge.sources': 'Checking Knowledge connector status',
   'knowledge.add': 'Adding to Knowledge',
   'knowledge.update': 'Updating Knowledge',
   'knowledge.remove': 'Removing from Knowledge',
@@ -134,6 +142,7 @@ export const toolActivityLabels = {
   'slack.thread.reply': 'Replying to a Slack thread',
   'slack.reaction.add': 'Adding a Slack reaction',
   'slack.thread.react': 'Reacting in the Slack thread',
+  'slack.member.notify': 'Sending a Slack DM',
   'followups.schedule': 'Scheduling a follow-up',
   'followups.list': 'Listing follow-ups',
   'followups.cancel': 'Cancelling a follow-up',
@@ -147,15 +156,14 @@ export const toolActivityLabels = {
   'apps.list': 'Listing apps',
   'apps.create': 'Creating an app',
   'apps.status': 'Checking the app',
+  'apps.builds': 'Checking app build history',
   'apps.files.list': 'Listing app files',
   'apps.files.read': 'Reading an app file',
   'apps.files.write': 'Editing an app file',
   'apps.files.delete': 'Deleting an app file',
   // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
   'apps.preview.build': 'Building the app',
-  'apps.page.read': 'Reading app pages',
-  'apps.page.replace': 'Editing an app page',
-  'apps.page.check': 'Checking app pages',
+  'apps.code.run': 'Coding the app',
   'github.issue.read': 'Reading a GitHub issue',
   'github.personal.account': 'Checking available GitHub accounts',
   'github.investigation.account': 'Choosing a private GitHub investigation source',
@@ -541,13 +549,13 @@ export function apiCallReceipt(
 
 export const executionReceiptSchema = z.object({
   language: z.enum(['python', 'javascript', 'typescript', 'bash']),
-  code: z.string().max(32768),
+  code: z.string(),
   result: z
     .object({
       state: z.string().max(32),
       exitCode: z.int().optional(),
-      stdout: z.string().max(65536),
-      stderr: z.string().max(65536),
+      stdout: z.string(),
+      stderr: z.string(),
       truncated: z.boolean(),
     })
     .nullable(),
@@ -591,6 +599,7 @@ export function apiCallProblem(code: string | undefined) {
 }
 
 const outputSchema = z.object({
+  category: z.unknown().optional(),
   error: z.unknown().optional(),
   code: z.string().optional(),
   status: z.string().optional(),
@@ -598,13 +607,17 @@ const outputSchema = z.object({
   data: z.object({ status: z.string().optional() }).nullish(),
   actions: z.array(z.object({ status: z.string() })).optional(),
 });
-export function toolOutcomeStatus(output: unknown): z.infer<typeof activityStatusSchema> {
+export function toolOutcomeStatus(output: unknown, tool?: string): z.infer<typeof activityStatusSchema> {
   const parsed = outputSchema.safeParse(output);
   if (!parsed.success) return 'completed';
   const value = parsed.data;
   if (value.status === 'pending') return value.error === 'execution-outcome-unknown' ? 'unknown' : 'waiting';
   if (value.error === 'rows-already-added') return 'completed';
-  if (value.error != null || value.code === 'access-denied' || value.code === 'tool-failed')
+  const schemaMiss =
+    (tool === 'schema.inspect' || tool === 'schema.status') &&
+    value.error === 'table-not-found' &&
+    (value.category === undefined || value.category === 'NotFound');
+  if ((!schemaMiss && value.error != null) || value.code === 'access-denied' || value.code === 'tool-failed')
     return value.error === 'access-denied' || value.code === 'access-denied' ? 'blocked' : 'failed';
   const statuses = [
     value.status,

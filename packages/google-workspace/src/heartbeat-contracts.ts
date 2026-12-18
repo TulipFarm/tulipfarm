@@ -9,7 +9,7 @@ export const heartbeatSettingsSchema = z.strictObject({
     .regex(/^[a-zA-Z0-9_-]{1,128}$/)
     .nullable()
     .default(null),
-  instructions: z.string().max(8000).default('Summarize this email and identify any action I should consider.'),
+  instructions: z.string().default('Summarize this email and identify any action I should consider.'),
 });
 export const heartbeatCommandSchema = heartbeatSettingsSchema.extend({
   commandId: z.uuid(),

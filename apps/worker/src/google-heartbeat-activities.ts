@@ -115,7 +115,7 @@ export function heartbeatProcessor(
             providerPicoUsd: cost.providerPicoUsd,
             at: new Date(),
           });
-        }).then(answer => z.string().min(1).max(16000).parse(answer));
+        }).then(answer => z.string().min(1).parse(answer));
       });
     } catch (error) {
       if (!dispatched) {

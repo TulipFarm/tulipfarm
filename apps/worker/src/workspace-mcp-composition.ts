@@ -65,23 +65,25 @@ export function createMcpExecution(
           handle: entry.handle,
           revision: entry.revision,
           name: entry.tool.name,
-          description: `Account: ${entry.integrationName}\n${entry.tool.description}`.slice(0, 32768),
+          description: `Account: ${entry.integrationName}\n${entry.tool.description}`,
           inputSchema: entry.tool.inputSchema,
         })),
       ),
-      connected: selected.integrations.map(({ name, ownership, toolsOn }) => ({
+      connected: selected.integrations.map(({ name, ownership, toolsOn, paused }) => ({
         name: name.slice(0, 200),
         ownership,
         toolsOn,
+        ...(paused ? { paused: true } : {}),
       })),
       sources: sourceDependenciesSchema.parse(selected.sources.map(source => ({ ...source, catalog: true }))),
     };
   }
   function result(view: Awaited<ReturnType<WorkspaceMcpService['action']>>) {
-    const observation = view.reconciliations.find(item => item.observation !== 'still-unknown')?.observation;
+    const resolution = view.reconciliations.find(item => item.observation !== 'still-unknown');
+    const observation = resolution && !resolution.administrative ? resolution.observation : undefined;
     const waiting =
       ['awaiting-approval', 'ready', 'dispatched'].includes(view.status) ||
-      (view.status === 'outcome-unknown' && !view.reconciliations.some(item => item.observation !== 'still-unknown'));
+      (view.status === 'outcome-unknown' && !view.readOnly && !resolution);
     return {
       result: mcpExecutionResultSchema.parse(
         waiting

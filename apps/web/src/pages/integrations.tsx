@@ -47,7 +47,10 @@ const upcoming = (app: Integration) => app.provider === 'soon' && !mcpAppById(ap
 export const isConnected = (status: Status | null) => status?.kind === 'connected' || status?.kind === 'installed';
 export const needsAttention = (status: Status | null) => status?.kind === 'attention' || status?.kind === 'error';
 export const mcpNeedsAttention = (server: McpIntegration) =>
-  !['ready', 'disabled', 'discovering'].includes(server.status) || !!server.reauthorizationRequired;
+  !['ready', 'disabled', 'discovering'].includes(server.status) ||
+  !!server.reauthorizationRequired ||
+  !!server.paused ||
+  !!server.barrier;
 export const brandOf = (server: McpIntegration) => (server.endpoint ? mcpAppForEndpoint(server.endpoint) : undefined);
 const mcpHash = /^(?:review|reauthorize)-mcp-(.+)$/;
 
@@ -1145,9 +1148,11 @@ function ServerRow({
     (lapsed || ['setup', 'oauth-pending'].includes(server.status));
   const failed = flow.command.state.kind === 'error' ? flow.command.state.message : null;
   const label =
-    server.reauthorizationRequired && server.status !== 'review-required'
-      ? 'Sign-in expired'
-      : mcpStatusLabel[server.status];
+    server.paused || server.barrier
+      ? 'Paused'
+      : server.reauthorizationRequired && server.status !== 'review-required'
+        ? 'Sign-in expired'
+        : mcpStatusLabel[server.status];
   const about = !server.canManage
     ? 'Shared with you'
     : [

@@ -2,8 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, HelpCircleIcon } from '@tulipfarm/icons';
-import { useQuestionDockEntry } from './pending-question';
+import { CheckIcon, HelpCircleIcon } from '@tulipfarm/icons';
+import { QuestionDockHeader, useQuestionDockEntry, type QuestionDockControls } from './pending-question';
 import { useQuestionAutoFocus, useQuestionKeyboardShortcuts } from './question-dock-keyboard';
 import { useResultAttention } from './canvas-state';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
@@ -195,18 +195,7 @@ export function InteractionCard({
                   locked={locked}
                   blockedReason={blockedReason}
                   sending={write.state.kind === 'sending'}
-                  dock={
-                    dock
-                      ? {
-                          index: dock.index,
-                          count: dock.count,
-                          collapsed: dock.collapsed,
-                          focusRequest: dock.focusRequest,
-                          step: dock.step,
-                          collapse: dock.collapse,
-                        }
-                      : undefined
-                  }
+                  dock={dock ?? undefined}
                   submit={answer =>
                     submit({
                       kind: 'answer',
@@ -231,18 +220,7 @@ export function InteractionCard({
               ) : (
                 <SecretRequestCard
                   request={interaction.request}
-                  dock={
-                    dock
-                      ? {
-                          index: dock.index,
-                          count: dock.count,
-                          collapsed: dock.collapsed,
-                          focusRequest: dock.focusRequest,
-                          step: dock.step,
-                          collapse: dock.collapse,
-                        }
-                      : undefined
-                  }
+                  dock={dock ?? undefined}
                   onSettled={async () => {
                     await read.refresh();
                   }}
@@ -341,15 +319,6 @@ function confirmationState(
   return { kind: 'pending' };
 }
 
-type QuestionDockProps = {
-  index: number;
-  count: number;
-  collapsed: boolean;
-  focusRequest: number;
-  step: (delta: -1 | 1) => void;
-  collapse: () => void;
-};
-
 function InformationCard({
   request,
   locked,
@@ -363,7 +332,7 @@ function InformationCard({
   locked: boolean;
   blockedReason: string;
   sending: boolean;
-  dock?: QuestionDockProps | undefined;
+  dock?: QuestionDockControls | undefined;
   submit: (answer: Extract<InteractionCommand, { kind: 'answer' }>['answer']) => void;
   cancel: () => void;
 }) {
@@ -485,47 +454,7 @@ function InformationCard({
       }
     >
       <UnsavedChanges dirty={!!text || choices.length > 0} />
-      {dock && (
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-            <span>Question</span>
-            {dock.count > 1 && (
-              <div className="flex items-center gap-0.5">
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label="Previous question"
-                  title="Previous question ([)"
-                  onClick={() => dock.step(-1)}
-                >
-                  <ChevronLeftIcon size="sm" aria-hidden="true" />
-                </Button>
-                <span className="px-1 tabular-nums">
-                  {dock.index + 1}/{dock.count}
-                </span>
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label="Next question"
-                  title="Next question (])"
-                  onClick={() => dock.step(1)}
-                >
-                  <ChevronRightIcon size="sm" aria-hidden="true" />
-                </Button>
-              </div>
-            )}
-          </div>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Minimize question"
-            title="Minimize (Esc)"
-            onClick={dock.collapse}
-          >
-            <ChevronDownIcon size="sm" aria-hidden="true" />
-          </Button>
-        </div>
-      )}
+      {dock && <QuestionDockHeader dock={dock} />}
       <h4 id={`${id}-title`} className="min-w-0 whitespace-pre-wrap break-words text-sm font-medium">
         <QuestionPrompt>{request.prompt}</QuestionPrompt>
       </h4>

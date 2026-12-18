@@ -389,6 +389,10 @@ try {
       } else json = agent;
     } else if (path.endsWith('/chat/availability') || path.endsWith(`/agents/${agentId}/chat`))
       json = { configured: true };
+    else if (path.endsWith('/projects')) json = [];
+    else if (path.endsWith('/agents')) json = { agents: [], nextCursor: null };
+    else if (path.endsWith('/workflows')) json = [];
+    else if (path.endsWith('/conversations')) json = { chats: [], nextCursor: null };
     else if (path.includes('/conversations/'))
       json = path.endsWith('/messages')
         ? {
@@ -618,10 +622,13 @@ try {
   await page.getByRole('button', { name: `Turn ${integration.name} off`, exact: true }).waitFor();
   assert.equal(details.get(integration.id).integration.status, 'ready');
   await go(`/integrations/mcp-${shared.id}?tab=access`);
-  const people = page.getByRole('region', { name: 'People and teams' });
-  await people.getByRole('checkbox', { name: 'Ada', exact: true }).check();
-  await people.getByRole('checkbox', { name: 'Operations · team', exact: true }).check();
-  await people.getByRole('listitem').filter({ hasText: 'Ada' }).getByRole('checkbox', { name: 'Can manage' }).check();
+  const grantPicker = page.getByRole('combobox', { name: 'Add people and teams', exact: true });
+  await grantPicker.click();
+  await page.getByRole('option', { name: /Ada/ }).click();
+  await grantPicker.click();
+  await page.getByRole('option', { name: /Operations/ }).click();
+  await page.getByRole('combobox', { name: 'Access for Ada', exact: true }).click();
+  await page.getByRole('option', { name: 'Can manage', exact: true }).click();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.getByRole('button', { name: 'Save', exact: true }).and(page.locator(':disabled')).waitFor();
   assert.equal(details.get(shared.id).grants.length, 2);
@@ -667,15 +674,8 @@ try {
   await page.getByText('Outcome unknown', { exact: true }).waitFor();
   assert.equal(writes.length, before + 1);
   assert.equal(await page.getByRole('button', { name: /retry|execute|approve/i }).count(), 0);
-  await page.getByLabel('Evidence and notes').fill('External service still unavailable.');
-  await page.getByRole('button', { name: 'Record reconciliation' }).click();
-  await page.getByRole('region', { name: 'Human reconciliation' }).waitFor();
-  assert.equal(actions[0].integrationPaused, true);
-  await page.reload();
-  await page.getByText('Outcome unknown', { exact: true }).waitFor();
-  await select('Observed outcome', 'Confirmed not performed');
-  await page.getByLabel('Evidence and notes').fill('Provider audit log confirms no operation.');
-  await page.getByRole('button', { name: 'Record reconciliation' }).click();
+  await page.getByLabel('Optional note').fill('Provider audit log confirms no operation.');
+  await page.getByRole('button', { name: 'Didn’t run — resume' }).click();
   await page
     .getByRole('region', { name: 'Human reconciliation' })
     .getByText('Provider audit log confirms no operation.', { exact: true })
@@ -700,14 +700,13 @@ try {
   assert.equal(await page.getByText(/The requester has left/).count(), 0);
   assert.equal(await page.getByText('Provider audit log confirms no operation.', { exact: true }).count(), 0);
   await page.getByText(/Arguments, results, and previous notes are concealed/).waitFor();
-  await select('Observed outcome', 'Confirmed not performed');
-  await page.getByLabel('Evidence and notes').fill('Independent private recovery evidence');
-  await page.getByRole('button', { name: 'Record reconciliation' }).click();
+  await page.getByLabel('Optional note').fill('Independent private recovery evidence');
+  await page.getByRole('button', { name: 'Didn’t run — resume' }).click();
   await page
     .getByRole('region', { name: 'Human reconciliation' })
     .getByText(/not-performed/)
     .waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Record reconciliation' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Didn’t run — resume' }).count(), 0);
   assert.equal(await page.getByText('Independent private recovery evidence', { exact: true }).count(), 0);
   assert.equal(actions[0].integrationPaused, false);
   actions = [{ ...structuredClone(action), expiresAt: new Date(Date.now() + 600).toISOString() }];
@@ -751,7 +750,7 @@ try {
   actions = [];
   await page.setViewportSize({ width: 1440, height: 1000 });
   await go(`/agents/${agentId}/edit`);
-  await page.getByRole('tab', { name: 'Instructions', exact: true }).click();
+  await page.getByRole('button', { name: 'Advanced settings', exact: true }).click();
   await page.getByRole('button', { name: 'Custom MCP permissions', exact: true }).click();
   await page.getByRole('region', { name: 'Agent MCP allowlist' }).waitFor();
   const allowlist = page.getByRole('region', { name: 'Agent MCP allowlist' });
@@ -762,15 +761,16 @@ try {
   assert.deepEqual(permissions.slots, [slot]);
   assert.equal(JSON.stringify(writes.at(-1).body).includes(integration.id), false);
   await page.reload();
-  await page.getByRole('tab', { name: 'Instructions', exact: true }).click();
-  await page
+  const basicsForm = page.locator('#agent-definition-form');
+  await basicsForm
     .getByRole('textbox', { name: 'Instructions', exact: true })
     .fill('Inspect carefully without changing MCP permissions.');
-  await page.getByRole('button', { name: 'Save agent', exact: true }).click();
-  await page.getByText('Saved. Runs still use the active version.', { exact: true }).waitFor();
+  await basicsForm.getByRole('button', { name: 'Save agent', exact: true }).click();
+  await basicsForm.getByText('Saved. Runs still use the active version.', { exact: true }).waitFor();
   assert.deepEqual(writes.find(write => write.suffix === '/ordinary-agent-save').body.definition.mcp, [
     { id: slot.slotId, serverIdentity: slot.serverIdentity, tools: slot.tools },
   ]);
+  await page.getByRole('button', { name: 'Advanced settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Single-step request test', exact: true }).click();
   await page.getByRole('region', { name: 'Agent chat', exact: true }).waitFor();

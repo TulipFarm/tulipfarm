@@ -257,16 +257,85 @@ test(
         lastUpdatedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
       };
 
+      const attentionCard: NonNullable<CoachState['card']> = {
+        id: 'ops-workflow-failed-1',
+        fingerprint: '9'.repeat(64),
+        kind: 'action',
+        category: 'attention',
+        title: 'Fix failing workflow: Nightly Sync',
+        description: 'Latest run failed: Provider token expired. Inspect the run or ask Bud to diagnose it.',
+        visual: 'workflow',
+        brands: [],
+        ctaLabel: 'Review workflow',
+        action: { kind: 'open', destination: 'workflows' },
+      };
+
+      const graduationCard: NonNullable<CoachState['card']> = {
+        id: 'graduate-invoices',
+        fingerprint: '8'.repeat(64),
+        kind: 'action',
+        category: 'graduation',
+        evidence: 'Asked 4× across 3 chats',
+        preview: {
+          kind: 'dry-run',
+          sourceLabel: 'Sample schedule',
+          summary: 'Sample automated brief for overdue customer invoices',
+          items: [{ title: 'Overdue accounts digest', subtitle: 'Grouped by days past due', meta: 'Output' }],
+        },
+        title: 'Automate: Summarize overdue customer invoices',
+        description: 'You asked Bud about this 4 times across 3 chats. Turn it into a reusable workflow.',
+        visual: 'workflow',
+        brands: [],
+        ctaLabel: 'Turn into workflow',
+        action: { kind: 'prompt', prompt: 'Turn overdue invoice summaries into a workflow.' },
+      };
+
+      const systemCard: NonNullable<CoachState['card']> = {
+        id: 'system-engineering-release',
+        fingerprint: 'a'.repeat(64),
+        kind: 'action',
+        category: 'system',
+        title: 'Engineering Release System',
+        description: 'Stand up a connected Release Tracker table, Release Notes agent, and weekly digest workflow.',
+        visual: 'workflow',
+        brands: ['github', 'slack'],
+        bundle: {
+          steps: [
+            { kind: 'source', label: 'GitHub PRs', brand: 'github' },
+            { kind: 'table', label: 'Release Tracker' },
+            { kind: 'agent', label: 'Release Notes Agent' },
+            { kind: 'workflow', label: 'Weekly Slack Brief', brand: 'slack' },
+          ],
+        },
+        preview: {
+          kind: 'live',
+          sourceLabel: 'GitHub · last 7 days',
+          summary: 'Sampled 1 active open item involving you',
+          items: [{ title: 'Fix billing retry race', subtitle: 'acme/api', meta: 'PR #412' }],
+          sampledAt: '2026-12-12T10:00:00.000Z',
+        },
+        ctaLabel: 'Build system',
+        action: { kind: 'prompt', prompt: 'Set up an Engineering Release System.' },
+      };
+
       const pausedHubState: CoachState = {
         mode: 'quiet',
         progress: { completed: 3, total: 3 },
         starter: [],
         card: null,
-        cards: [questionCard, slackCard, googleKnowledgeCard],
+        cards: [attentionCard, graduationCard, systemCard, questionCard, slackCard, googleKnowledgeCard],
         dismissed: [dismissedCard],
         cooldownUntil: new Date(Date.now() + 3_600_000).toISOString(),
         signals: { signedInWithGoogle: true, emailDomainKind: 'business' },
         context: coachContext,
+        remembered: [{ topic: 'focus', label: 'Focus', value: 'Engineering and PR workflows' }],
+        briefing: {
+          fingerprint: '8'.repeat(64),
+          activeMemberCount: 4,
+          summary: 'Here is what your team already runs in Acme.',
+          highlights: [{ id: agentId, name: 'Ticket Agent', kind: 'agent' }],
+          topPrompt: 'Give me a 60-second briefing on Acme.',
+        },
       };
 
       const quietState: CoachState = {
@@ -315,6 +384,7 @@ test(
               preferences: [],
             },
           });
+        if (path.endsWith('/inbox')) return route.fulfill({ json: { items: [], open: 0 } });
         if (path.endsWith('/coach')) return route.fulfill({ json: currentCoach });
         if (path.endsWith('/coach/starter')) {
           coachCalls.push({ path: '/coach/starter', body: request.postDataJSON() });
@@ -407,37 +477,34 @@ test(
       });
 
       await page.goto(`${origin}/acme/chat`);
-      const starter = page.getByRole('region', { name: 'Getting started' });
+      const header = page.locator('header[aria-label="Workspace header"]');
+      const inboxTrigger = header.getByRole('button', { name: /^Inbox/ });
+      await inboxTrigger.waitFor();
+      await inboxTrigger.click();
+
+      const inboxPopover = page.getByRole('dialog', { name: 'Inbox', exact: true });
+      await inboxPopover.waitFor();
+      const starter = inboxPopover.getByRole('region', { name: 'Getting started' });
       await starter.waitFor();
       await starter.getByText('1/3', { exact: true }).waitFor();
 
       await starter.getByRole('button', { name: 'Connect your Google apps' }).click();
-      const popover = page.getByRole('dialog');
-      await popover.waitFor();
-      await popover.getByText('Connect Gmail', { exact: true }).waitFor();
-      await popover.getByText('Connect Google Calendar', { exact: true }).waitFor();
-      await popover.getByText('Connect Google Drive', { exact: true }).waitFor();
+      const choicePopover = page.getByRole('dialog').last();
+      await choicePopover.waitFor();
+      await choicePopover.getByText('Connect Gmail', { exact: true }).waitFor();
+      await choicePopover.getByText('Connect Google Calendar', { exact: true }).waitFor();
+      await choicePopover.getByText('Connect Google Drive', { exact: true }).waitFor();
 
-      await popover.getByRole('button', { name: 'Start' }).first().click();
+      await choicePopover.getByRole('button', { name: 'Start' }).first().click();
       await page.waitForURL('**/acme/integrations');
       assert.deepEqual(googleBegins, ['gmail'], 'clicking Connect Gmail starts real Google OAuth for gmail');
 
+      currentCoach = ongoingActionState;
       await page.goto(`${origin}/acme/chat`);
-      await starter.waitFor();
-      await starter.getByRole('button', { name: 'Getting started options' }).click();
-      await page.getByRole('menuitem', { name: 'Hide checklist' }).click();
-
-      const coachRegion = page.getByRole('region', { name: 'Workspace coach' });
-      await coachRegion.waitFor();
-      await coachRegion.getByText('What are you focused on here?', { exact: true }).waitFor();
-      await coachRegion.getByRole('button', { name: 'Engineering', exact: true }).click();
-      await coachRegion.getByText('Connect Ticket Agent to Slack', { exact: true }).waitFor();
-      assert.equal(
-        coachCalls.some(call => call.path === '/coach/answer'),
-        true,
-      );
-      await coachRegion.getByRole('button', { name: 'Pick channel', exact: true }).click();
-      const slackPopover = page.getByRole('dialog');
+      await inboxTrigger.click();
+      await inboxPopover.getByText('Connect Ticket Agent to Slack', { exact: true }).waitFor();
+      await inboxPopover.getByRole('button', { name: 'Pick channel', exact: true }).click();
+      const slackPopover = page.getByRole('dialog').last();
       await slackPopover.waitFor();
       await slackPopover.getByText('Connect Ticket Agent to Slack', { exact: true }).waitFor();
       await slackPopover.getByRole('combobox', { name: 'Slack channel' }).click();
@@ -447,29 +514,26 @@ test(
       await connectBtn.click();
       await slackPopover.getByText('Connected to #engineering', { exact: true }).waitFor();
       assert.deepEqual(slackAttachCalls, [{ channel: 'C01ENG', body: { agentId, expectedVersion: 1 } }]);
-      await page.keyboard.press('Escape');
-      await coachRegion.waitFor({ state: 'hidden' });
-      assert.equal(
-        coachCalls.some(call => call.path === '/coach/snooze' && (call.body as { hours?: number }).hours === 1),
-        true,
-        'completing Slack bind from sidebar triggers 1-hour sidebar pause',
-      );
 
-      await page.getByRole('link', { name: 'For you', exact: true }).click();
+      currentCoach = pausedHubState;
+      await page.goto(`${origin}/acme/inbox`);
       await page.waitForURL('**/acme/hello');
-      await page.getByRole('heading', { name: 'For you', exact: true }).waitFor();
-      await page.getByText('Focus: Engineering', { exact: true }).waitFor();
-      await page.getByRole('button', { name: 'Resume in sidebar', exact: true }).waitFor();
+      await page.getByRole('heading', { name: 'Inbox', exact: true }).waitFor();
+      await page.getByText('Remembered in Keep', { exact: true }).waitFor();
+      await page.getByRole('link', { name: 'Edit memory', exact: true }).waitFor();
+      await page.getByRole('heading', { name: 'Welcome to Acme', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Get 60-second briefing', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Resume', exact: true }).waitFor();
       await Promise.all([
         page.waitForResponse(res => res.url().endsWith('/coach/refresh') && res.status() === 200),
-        page.getByRole('button', { name: 'Check for suggestions', exact: true }).click(),
+        page.getByRole('button', { name: 'Refresh', exact: true }).click(),
       ]);
       assert.equal(
         coachCalls.some(call => call.path === '/coach/refresh'),
         true,
-        'clicking Check for suggestions triggers /coach/refresh',
+        'clicking Refresh triggers /coach/refresh',
       );
-      await page.getByRole('button', { name: /Dismissed suggestions/ }).click();
+      await page.getByRole('button', { name: /Dismissed \(1\)/ }).click();
       await page.getByText('Summarize weekly PRs', { exact: true }).waitFor();
       await Promise.all([
         page.waitForResponse(res => res.url().endsWith('/coach/restore') && res.status() === 200),
@@ -484,12 +548,22 @@ test(
         true,
         'clicking Restore calls /coach/restore with the card fingerprint',
       );
-      await page.getByRole('heading', { name: 'Quick questions', exact: true }).waitFor();
-      await page.getByRole('heading', { name: 'Recommended next steps', exact: true }).waitFor();
+      await page.getByRole('heading', { name: 'Needs action', exact: true }).waitFor();
+      await page.getByText('Fix failing workflow: Nightly Sync', { exact: true }).waitFor();
+      await page.getByRole('heading', { name: 'Suggestions', exact: true }).waitFor();
+      await page.getByText('Asked 4× across 3 chats', { exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Sample', exact: true }).click();
+      await page.getByText('Dry-run sample', { exact: true }).waitFor();
+      await page.getByText('Overdue accounts digest', { exact: true }).waitFor();
+      await page.getByText('Engineering Release System', { exact: true }).waitFor();
+      await page.getByText('Release Tracker', { exact: true }).waitFor();
+      await page.getByText('Live 7-day sample', { exact: true }).waitFor();
+      await page.getByText('Fix billing retry race', { exact: true }).waitFor();
+      await page.getByRole('button', { name: /Show \d+ more/ }).click();
       await page.getByRole('button', { name: 'Choose sources', exact: true }).click();
       await page.waitForURL('**/acme/integrations/google-drive?tab=knowledge');
       await page.goto(`${origin}/acme/hello`);
-      await page.getByRole('heading', { name: 'Quick questions', exact: true }).waitFor();
+      await page.getByRole('button', { name: /Personalize Bud \(1\)/ }).click();
       await Promise.all([
         page.waitForResponse(res => res.url().endsWith('/coach/answer') && res.status() === 200),
         page.getByRole('button', { name: 'Operations', exact: true }).click(),
@@ -502,18 +576,16 @@ test(
         'answering a question on /hello passes pauseSidebar: false',
       );
 
-      currentCoach = questionState;
-      await page.goto(`${origin}/acme/chat`);
-      await coachRegion.waitFor();
-      await coachRegion.getByRole('button', { name: 'Coach options', exact: true }).click();
-      await page.getByRole('menuitem', { name: 'See all suggestions' }).click();
-      await page.waitForURL('**/acme/hello');
-
       currentCoach = ongoingActionState;
       await page.goto(`${origin}/acme/chat`);
-      await coachRegion.waitFor();
-      await coachRegion.getByRole('button', { name: 'Dismiss', exact: true }).click();
-      await coachRegion.waitFor({ state: 'hidden' });
+      await inboxTrigger.click();
+      await inboxPopover.getByRole('link', { name: 'Full page', exact: true }).click();
+      await page.waitForURL('**/acme/hello');
+
+      await page.goto(`${origin}/acme/chat`);
+      await inboxTrigger.click();
+      await inboxPopover.getByText('Connect Ticket Agent to Slack', { exact: true }).waitFor();
+      await inboxPopover.getByRole('button', { name: 'Dismiss', exact: true }).click();
       assert.equal(
         coachCalls.some(call => call.path === '/coach/dismiss'),
         true,
@@ -527,13 +599,6 @@ test(
         version: 2,
       });
       await starter.waitFor();
-
-      await page.getByRole('button', { name: 'Toggle sidebar', exact: true }).click();
-      await page.locator('[data-sprout-sidebar][data-state="collapsed"]').waitFor();
-      const collapsedTrigger = page.getByRole('button', { name: 'Getting started (1/3)', exact: true });
-      await collapsedTrigger.waitFor();
-      await collapsedTrigger.click();
-      await page.getByRole('dialog').getByText('Getting started', { exact: true }).waitFor();
 
       assert.deepEqual(errors, [], 'no uncaught page errors');
     } finally {

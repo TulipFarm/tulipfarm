@@ -134,10 +134,10 @@ export function agentApi(workspaceId: string) {
         );
       return slackActionViewSchema.parse(await readJson(response));
     },
-    list: async (signal: AbortSignal, after?: string, search = '', archived = false) =>
+    list: async (signal: AbortSignal, after?: string, search = '', archived = false, summaries = false) =>
       agentListSchema.parse(
         await request(
-          `?${new URLSearchParams({ ...(after ? { after } : {}), ...(search ? { search } : {}), ...(archived ? { archived: 'true' } : {}) })}`,
+          `?${new URLSearchParams({ ...(after ? { after } : {}), ...(search ? { search } : {}), ...(archived ? { archived: 'true' } : {}), ...(summaries ? { summaries: 'true' } : {}) })}`,
           'GET',
           undefined,
           signal,

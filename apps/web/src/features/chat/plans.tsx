@@ -1,8 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { z } from 'zod';
 import { Link } from '@tanstack/react-router';
-import { PauseIcon, PlayIcon, TasksIcon } from '@tulipfarm/icons';
-import { planListItemSchema, planReceiptSchema, planViewSchema, type PlanView } from '@tulipfarm/agents/plan-contracts';
+import {
+  AgentIcon,
+  BookOpenIcon,
+  BranchIcon,
+  ChevronRightIcon,
+  DatabaseIcon,
+  PauseIcon,
+  PlayIcon,
+  SidebarRightIcon,
+  TasksIcon,
+} from '@tulipfarm/icons';
+import {
+  planListItemSchema,
+  planReceiptSchema,
+  planViewSchema,
+  type PlanTaskSpec,
+  type PlanView,
+} from '@tulipfarm/agents/plan-contracts';
 import { maximumTaskLimits } from '@tulipfarm/agents/contracts';
 import { formatDateTime } from '@tulipfarm/plan-documents/stamp';
 import { Alert, AlertDescription, AlertTitle } from '@tulipfarm/sprout/alert';
@@ -27,10 +43,19 @@ import {
   type PlanOutlineTask,
   type PlanOutlineTone,
 } from '@tulipfarm/sprout/plan-outline';
+import { SchemaDiagram, type SchemaField, type SchemaLink, type SchemaTable } from '@tulipfarm/sprout/schema-diagram';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
+import { Spinner } from '@tulipfarm/sprout/spinner';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import type { StatusState } from '@tulipfarm/sprout/status';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@tulipfarm/sprout/tabs';
+import {
+  WorkflowDiagram,
+  type WorkflowDiagramEdge,
+  type WorkflowDiagramNode,
+  type WorkflowNodeKind,
+} from '@/components/workflow-diagram';
+import { layoutRowSpacing } from '@/features/workflows/diagram-layout';
 import type { TaskTreeTask } from '@tulipfarm/sprout/task-tree';
 import { lazyCard } from '@/components/lazy-card';
 import { RefreshingIndicator } from '@/components/read-feedback';
@@ -39,8 +64,10 @@ import { apiOrigin } from '@/lib/auth';
 import { jsonResponse, readJson } from '@/lib/http';
 import { useFeatureChanges, useFeatureRead } from '@/lib/query';
 import { workspaceRoute } from '@/router';
+import { useApprovalDockNeedsAttention } from './approval-dock';
 import { useCanvas, useResultAttention, type CanvasItem } from './canvas-state';
 import { conversationKeys } from './queries';
+import { blockedPrerequisiteChecks } from './plan-prerequisites';
 import { PlanDocument } from './plan-document';
 import type { ConversationMessage } from './conversation-api';
 import { toolPresentation } from '@tulipfarm/conversations/tool-activity';
@@ -230,18 +257,239 @@ function planTree(view: PlanView): TaskTreeTask[] {
   return (children.get(null) ?? []).sort((a, b) => a.position - b.position).map(row);
 }
 
-function assignee(task: PlanTask) {
+function assignee(task: PlanTask, hideCoordinator: boolean) {
   if (!task.assignee) return undefined;
-  if (task.assignee.kind === 'coordinator') return 'Main agent';
+  if (task.assignee.kind === 'coordinator') return hideCoordinator ? undefined : 'Main agent';
   return task.assignee.kind === 'agent'
     ? (task.assignee.name ?? 'Saved agent')
     : `${task.assignee.name} · created for this plan`;
+}
+
+function specIcon(spec: PlanTaskSpec) {
+  switch (spec.kind) {
+    case 'table':
+      return { icon: <DatabaseIcon size="sm" aria-hidden="true" />, label: 'Table' };
+    case 'workflow':
+      return { icon: <BranchIcon size="sm" aria-hidden="true" />, label: 'Workflow' };
+    case 'agent':
+      return { icon: <AgentIcon size="sm" aria-hidden="true" />, label: 'Agent' };
+    case 'skill':
+      return { icon: <BookOpenIcon size="sm" aria-hidden="true" />, label: 'Skill' };
+  }
+}
+
+type TablePlanSpec = Extract<PlanTaskSpec, { kind: 'table' }>;
+type WorkflowPlanSpec = Extract<PlanTaskSpec, { kind: 'workflow' }>;
+
+function planTablesDiagram(specs: readonly TablePlanSpec[]) {
+  const tables: SchemaTable[] = specs.map((spec, index) => {
+    const id = `plan-table-${index}`;
+    const fields: SchemaField[] = spec.columns.map(column => ({
+      id: `${id}:${column.name}`,
+      label: column.name,
+      type: column.type,
+      required: Boolean(column.required),
+      ...(column.description ? { detail: column.description } : {}),
+    }));
+    return { id, label: spec.name, state: 'new', fields };
+  });
+  const links: SchemaLink[] = [];
+  for (let i = 0; i < specs.length; i++) {
+    const sourceSpec = specs[i];
+    const sourceTable = tables[i];
+    if (!sourceSpec || !sourceTable) continue;
+    for (const column of sourceSpec.columns) {
+      if (!column.references) continue;
+      const targetName = column.references.toLowerCase();
+      const targetIndex = specs.findIndex(
+        (candidate, candidateIndex) => candidateIndex !== i && candidate.name.toLowerCase() === targetName,
+      );
+      if (targetIndex < 0) continue;
+      const targetTable = tables[targetIndex];
+      if (!targetTable) continue;
+      links.push({
+        id: `${sourceTable.id}:${column.name}->${targetTable.id}`,
+        source: sourceTable.id,
+        field: `${sourceTable.id}:${column.name}`,
+        target: targetTable.id,
+        label: 'link',
+      });
+    }
+  }
+  return { tables, links };
+}
+
+function inferWorkflowNodeKind(name: string, description?: string): WorkflowNodeKind {
+  const text = `${name} ${description ?? ''}`;
+  if (/\b(?:slack|notify)\b/i.test(text)) return 'slack-message';
+  if (/\b(?:webhook|http|api)\b/i.test(text)) return 'http';
+  if (/\b(?:verify|check|validate|branch)\b/i.test(text)) return 'condition';
+  if (/\b(?:upsert|create|insert)\b/i.test(text)) return 'create-row';
+  if (/\bupdate\b/i.test(text)) return 'update-row';
+  if (/\b(?:find|lookup|query)\b/i.test(text)) return 'find-rows';
+  if (/\b(?:wait|delay)\b/i.test(text)) return 'delay';
+  if (/\b(?:approve|review)\b/i.test(text)) return 'human';
+  if (/\b(?:agent|ai)\b/i.test(text)) return 'agent';
+  if (/\b(?:code|script)\b/i.test(text)) return 'code';
+  return 'transform';
+}
+
+function planWorkflowDiagram(spec: WorkflowPlanSpec) {
+  const nodes: WorkflowDiagramNode[] = [
+    {
+      id: 'trigger',
+      kind: 'trigger',
+      title: 'Trigger',
+      summary: spec.trigger,
+      actor: spec.name,
+      ordinal: 0,
+      state: 'definition',
+      position: { x: 0, y: 0 },
+    },
+    ...spec.steps.map((step, index): WorkflowDiagramNode => ({
+      id: `step-${index}`,
+      kind: inferWorkflowNodeKind(step.name, step.description),
+      title: step.name,
+      summary: step.description ?? '',
+      actor: spec.name,
+      ordinal: index + 1,
+      state: 'definition',
+      position: { x: 0, y: (index + 1) * layoutRowSpacing },
+    })),
+  ];
+  const edges: WorkflowDiagramEdge[] = nodes.slice(1).map((node, index) => ({
+    id: `edge-${index}`,
+    source: nodes[index]!.id,
+    target: node.id,
+    kind: 'order',
+    state: 'default',
+  }));
+  return { nodes, edges };
+}
+
+function PlanWorkflowPreview({ spec }: { spec: WorkflowPlanSpec }) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const { nodes, edges } = useMemo(() => planWorkflowDiagram(spec), [spec]);
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <div className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
+          <BranchIcon size="sm" aria-hidden="true" />
+          <span className="truncate">{spec.name}</span>
+        </div>
+        <Badge variant="outline">
+          {spec.steps.length} {spec.steps.length === 1 ? 'step' : 'steps'}
+        </Badge>
+      </div>
+      {spec.description && <p className="text-xs text-muted-foreground">{spec.description}</p>}
+      <WorkflowDiagram
+        nodes={nodes}
+        edges={edges}
+        selected={selected}
+        onInspect={id => setSelected(current => (current === id ? null : id))}
+        surface="canvas"
+      />
+    </div>
+  );
+}
+
+function PlanTaskSpecs({ specs }: { specs: readonly PlanTaskSpec[] }) {
+  const tableSpecs = useMemo(() => specs.filter((spec): spec is TablePlanSpec => spec.kind === 'table'), [specs]);
+  const otherSpecs = useMemo(() => specs.filter(spec => spec.kind !== 'table'), [specs]);
+  const tableDiagram = useMemo(() => (tableSpecs.length ? planTablesDiagram(tableSpecs) : null), [tableSpecs]);
+  if (!specs.length) return null;
+  const totalColumns = tableSpecs.reduce((sum, spec) => sum + spec.columns.length, 0);
+  const tableTitle = tableSpecs.map(spec => spec.name).join(', ');
+  return (
+    <div className="mt-2.5 space-y-3">
+      {tableDiagram && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <div className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
+              <DatabaseIcon size="sm" aria-hidden="true" />
+              <span className="truncate">{tableTitle}</span>
+            </div>
+            <Badge variant="outline">
+              {tableSpecs.length} {tableSpecs.length === 1 ? 'table' : 'tables'} · {totalColumns}{' '}
+              {totalColumns === 1 ? 'column' : 'columns'}
+            </Badge>
+          </div>
+          <SchemaDiagram
+            tables={tableDiagram.tables}
+            links={tableDiagram.links}
+            label={`Schema diagram for ${tableTitle}`}
+          />
+        </div>
+      )}
+      {otherSpecs.map((spec, index) => {
+        if (spec.kind === 'workflow') {
+          return <PlanWorkflowPreview key={`workflow-${spec.name}-${index}`} spec={spec} />;
+        }
+        const meta = specIcon(spec);
+        return (
+          <div
+            key={`${spec.kind}-${spec.name}-${index}`}
+            className="overflow-hidden rounded-md border border-border/70 bg-muted/20"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-muted/30 px-3 py-1.5">
+              <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
+                <span className="shrink-0 text-muted-foreground">{meta.icon}</span>
+                <span className="truncate">{spec.name}</span>
+              </div>
+              <Badge variant="outline">{meta.label}</Badge>
+            </div>
+            {spec.kind === 'agent' && (
+              <div className="space-y-1.5 px-3 py-2 text-xs">
+                <p className="text-muted-foreground">{spec.role}</p>
+                {!!spec.tools?.length && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="font-medium text-muted-foreground">Tools:</span>
+                    {spec.tools.map(tool => (
+                      <Badge key={tool} variant="secondary">
+                        {tool}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+                {!!spec.sources?.length && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="font-medium text-muted-foreground">Sources:</span>
+                    {spec.sources.map(source => (
+                      <Badge key={source} variant="outline">
+                        {source}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {spec.kind === 'skill' && (
+              <div className="space-y-1.5 px-3 py-2 text-xs">
+                <p className="text-muted-foreground">{spec.summary}</p>
+                {!!spec.triggers?.length && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="font-medium text-muted-foreground">Triggers:</span>
+                    {spec.triggers.map(trigger => (
+                      <Badge key={trigger} variant="outline">
+                        {trigger}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 export function planOutline(view: PlanView, slug: string): PlanOutlineTask[] {
   const byKey = new Map(view.tasks.map(task => [task.key, task]));
   const children = new Map<string | null, PlanTask[]>();
   for (const task of view.tasks) children.set(task.parent, [...(children.get(task.parent) ?? []), task]);
+  const hasSpecialist = view.tasks.some(task => task.assignee && task.assignee.kind !== 'coordinator');
   const row = (task: PlanTask): PlanOutlineTask => {
     if (task.kind === 'group') {
       const counts = task.summary?.counts;
@@ -254,7 +502,11 @@ export function planOutline(view: PlanView, slug: string): PlanOutlineTask[] {
         id: task.id,
         title: task.title,
         mark,
-        label: counts?.total ? `${counts.completed} of ${counts.total} done` : 'No tasks yet',
+        label: counts?.total
+          ? `${counts.completed} of ${counts.total} done`
+          : counts?.cancelled
+            ? `${counts.cancelled} cancelled`
+            : 'No tasks yet',
         brief: task.brief || undefined,
         children: (children.get(task.key) ?? []).sort((a, b) => a.position - b.position).map(row),
       };
@@ -265,7 +517,8 @@ export function planOutline(view: PlanView, slug: string): PlanOutlineTask[] {
       mark: taskMarks[task.state],
       label:
         task.state === 'completed' && task.report?.outcome === 'passed' ? 'Verified' : taskLabel(task, view.canControl),
-      assignee: assignee(task),
+      typeIcon: task.specs[0] ? specIcon(task.specs[0]) : undefined,
+      assignee: assignee(task, !hasSpecialist),
       brief: task.brief || undefined,
       criteria: task.criteria,
       reason: task.reason ?? undefined,
@@ -282,8 +535,9 @@ export function planOutline(view: PlanView, slug: string): PlanOutlineTask[] {
           : [];
       }),
       action:
-        task.waitingTaskId || task.report ? (
+        task.specs.length || task.waitingTaskId || task.report ? (
           <>
+            <PlanTaskSpecs specs={task.specs} />
             {task.waitingTaskId && (
               <Button
                 variant="outline"
@@ -374,7 +628,7 @@ export function planStatus(
 }
 
 export function planProgress(counts: PlanView['counts']) {
-  if (counts.total === 0) return 'No tasks yet';
+  if (counts.total === 0) return counts.cancelled ? `${counts.cancelled} cancelled` : 'No tasks yet';
   const parts = [`${counts.completed} of ${counts.total} done`];
   if (counts.running) parts.push(`${counts.running} working`);
   if (counts.verifying) parts.push(`${counts.verifying} need verification`);
@@ -386,6 +640,8 @@ export function planProgress(counts: PlanView['counts']) {
 
 function PlanNotice({ view }: { view: PlanView }) {
   const waiting = view.tasks.filter(task => task.waitingTaskId).length;
+  const waitingApprovals = view.tasks.filter(task => task.state === 'waiting-approval' && !task.waitingTaskId).length;
+  const blockedPrereqs = blockedPrerequisiteChecks(view);
   const notice =
     view.lifecycle === 'paused'
       ? view.pause === 'awaiting-approval'
@@ -404,10 +660,15 @@ function PlanNotice({ view }: { view: PlanView }) {
                 body: 'The person who started this plan can no longer use this chat, so no new work starts.',
               }
             : view.pause === 'progress'
-              ? {
-                  title: 'Needs attention',
-                  body: 'Work stopped before all requirements were verified. Check the task details and existing action results before resuming.',
-                }
+              ? blockedPrereqs.length > 0
+                ? {
+                    title: 'Blocked by a missing prerequisite',
+                    body: blockedPrereqs.map(check => check.reason ?? check.title).join(' '),
+                  }
+                : {
+                    title: 'Needs attention',
+                    body: 'Work stopped before all requirements were verified. Check the task details and existing action results before resuming.',
+                  }
               : view.pause === 'sources-unavailable'
                 ? {
                     title: 'Needs attention',
@@ -420,7 +681,7 @@ function PlanNotice({ view }: { view: PlanView }) {
       : view.lifecycle === 'draft'
         ? {
             title: 'Plan only',
-            body: `Research and the plan are saved. No setup work has started. Approve and start this plan when you want to act; each business action still needs its own permission or review.`,
+            body: 'Research and the plan are saved. Nothing has been created yet. Expand any step to inspect its schema or setup, then start the plan to apply it.',
           }
         : view.lifecycle === 'stopped'
           ? { title: 'Stopped', body: 'Unfinished tasks were cancelled. Finished work is kept.' }
@@ -431,7 +692,12 @@ function PlanNotice({ view }: { view: PlanView }) {
                   title: waiting === 1 ? 'A task needs your input' : `${waiting} tasks need your input`,
                   body: 'Open the task from the list to answer or review it. Other tasks keep running.',
                 }
-              : null;
+              : waitingApprovals > 0 && view.lifecycle === 'active'
+                ? {
+                    title: 'Waiting for your approval',
+                    body: 'Review and approve the pending card in chat to continue this plan.',
+                  }
+                : null;
   if (!notice) return null;
   return (
     <Alert variant={view.lifecycle === 'failed' ? 'destructive' : 'default'}>
@@ -493,90 +759,116 @@ export function PlanCanvas({
     );
   const view = state.data;
   const { status, tone } = planStatus(view);
+  const dockNeedsAttention = useApprovalDockNeedsAttention();
   const verification = view.tasks.find(task => task.key === view.planning?.verificationTask)?.report;
-  const checks = view.planning && (
-    <div className="space-y-4">
-      <section aria-label="Original requirements">
-        <h3 className="text-sm font-medium text-foreground">What this plan must achieve</h3>
-        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
-          {view.planning.requirements.map(item => {
-            const checked = verification?.requirements.find(check => check.key === item.key);
-            return (
-              <li key={item.key}>
-                {item.description}
-                {checked && (
-                  <span className="ml-2 text-xs text-muted-foreground">
-                    {checked.outcome === 'passed' ? 'Verified' : checked.outcome}
-                  </span>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      </section>
-      {view.planning.prerequisites.length > 0 && (
-        <section aria-label="Prerequisite checks">
-          <h3 className="text-sm font-medium text-foreground">Before work starts</h3>
-          <ul className="mt-2 space-y-2">
-            {view.planning.prerequisites.map(check => (
-              <li key={check.key}>
-                <div className="flex flex-wrap items-center gap-2 text-sm">
-                  <span>{check.title}</span>
-                  <Badge variant={check.status === 'verified' ? 'success' : 'warning'}>
-                    {check.status === 'verified' ? 'Checked' : check.status === 'unknown' ? 'Not checked' : 'Blocked'}
-                  </Badge>
-                  {check.optional && check.status !== 'verified' && <Badge variant="outline">Optional</Badge>}
-                </div>
-                {check.reason && check.status !== 'verified' && (
-                  <p className="mt-1 text-sm text-muted-foreground">{check.reason}</p>
-                )}
-                {check.evidence.length > 0 && (
-                  <div className="mt-1 text-xs text-muted-foreground">
-                    <Collapsible>
-                      <CollapsibleTrigger render={<Button variant="ghost" size="sm" />}>Details</CollapsibleTrigger>
-                      <CollapsibleContent>
-                        <ul className="mt-1 space-y-1">
-                          {check.evidence.map(item => (
-                            <li key={item.callId}>
-                              {item.summary} <code className="break-all">{item.callId}</code>
-                            </li>
-                          ))}
-                        </ul>
-                      </CollapsibleContent>
-                    </Collapsible>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-    </div>
-  );
+  const prerequisites = view.planning?.prerequisites ?? [];
+  const requirements = view.planning?.requirements ?? [];
+  const checkedPrereqs = prerequisites.filter(check => check.status === 'verified').length;
+  const hasUncheckedPrereqs = prerequisites.some(check => check.status !== 'verified');
+  const scopeParts = [
+    requirements.length > 0 ? `${requirements.length} ${requirements.length === 1 ? 'goal' : 'goals'}` : null,
+    prerequisites.length > 0 ? `${checkedPrereqs}/${prerequisites.length} checks passed` : null,
+  ].filter(Boolean);
+  const scopeAndChecks =
+    view.planning && (requirements.length > 0 || prerequisites.length > 0) ? (
+      <div className="rounded-lg border border-border/70 bg-muted/20 px-3 py-2">
+        <Collapsible defaultOpen={hasUncheckedPrereqs}>
+          <div className="flex items-center justify-between gap-2">
+            <CollapsibleTrigger render={<Button variant="ghost" size="sm" />}>
+              <ChevronRightIcon size="sm" aria-hidden="true" />
+              Requirements &amp; checks
+            </CollapsibleTrigger>
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              <span>{scopeParts.join(' · ')}</span>
+              {prerequisites.length > 0 && !hasUncheckedPrereqs && <Badge variant="success">Ready</Badge>}
+            </div>
+          </div>
+          <CollapsibleContent>
+            <div className="mt-3 space-y-4 border-t border-border/60 pt-3">
+              {requirements.length > 0 && (
+                <section aria-label="Original requirements">
+                  <h4 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Goals</h4>
+                  <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-foreground">
+                    {requirements.map(item => {
+                      const checked = verification?.requirements.find(check => check.key === item.key);
+                      return (
+                        <li key={item.key}>
+                          {item.description}
+                          {checked && (
+                            <span className="ml-2 text-muted-foreground">
+                              {checked.outcome === 'passed' ? 'Verified' : checked.outcome}
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              )}
+              {prerequisites.length > 0 && (
+                <section aria-label="Prerequisite checks">
+                  <h4 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Pre-checks</h4>
+                  <ul className="mt-1.5 divide-y divide-border/50">
+                    {prerequisites.map(check => (
+                      <li key={check.key} className="py-1.5">
+                        <Collapsible>
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="min-w-0 flex-1 text-foreground">{check.title}</span>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <Badge variant={check.status === 'verified' ? 'success' : 'warning'}>
+                                {check.status === 'verified'
+                                  ? 'Checked'
+                                  : check.status === 'unknown'
+                                    ? 'Not checked'
+                                    : 'Blocked'}
+                              </Badge>
+                              {check.optional && check.status !== 'verified' && (
+                                <Badge variant="outline">Optional</Badge>
+                              )}
+                              {check.evidence.length > 0 && (
+                                <CollapsibleTrigger render={<Button variant="ghost" size="sm" />}>
+                                  Details
+                                </CollapsibleTrigger>
+                              )}
+                            </div>
+                          </div>
+                          {check.reason && check.status !== 'verified' && (
+                            <p className="mt-1 text-xs text-muted-foreground">{check.reason}</p>
+                          )}
+                          {check.evidence.length > 0 && (
+                            <CollapsibleContent>
+                              <ul className="mt-1.5 space-y-1 pl-2 text-xs text-muted-foreground">
+                                {check.evidence.map(item => (
+                                  <li key={item.callId}>
+                                    {item.summary} <code className="break-all">{item.callId}</code>
+                                  </li>
+                                ))}
+                              </ul>
+                            </CollapsibleContent>
+                          )}
+                        </Collapsible>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
+      </div>
+    ) : null;
   const outline = (
-    <>
-      <TaskTree title={view.title} tasks={planTree(view)} summary={planProgress(view.counts)} />
-      <Collapsible>
-        <CollapsibleTrigger render={<Button variant="ghost" size="sm" />}>
-          Plan details and verification
-        </CollapsibleTrigger>
-        <CollapsibleContent>
-          <PlanOutline
-            title={view.title}
-            brief={view.brief}
-            status={status}
-            tone={tone}
-            progress={planProgress(view.counts)}
-            notice={checks}
-            tasks={planOutline(view, workspaceSlug)}
-          />
-        </CollapsibleContent>
-      </Collapsible>
-    </>
+    <PlanOutline
+      title={view.title}
+      brief={view.brief}
+      status={status}
+      tone={tone}
+      progress={planProgress(view.counts)}
+      tasks={planOutline(view, workspaceSlug)}
+    />
   );
   return (
     <CanvasSection>
-      <PlanNotice view={view} />
       {state.error && (
         <Alert>
           <AlertTitle>Showing the last loaded plan</AlertTitle>
@@ -594,7 +886,14 @@ export function PlanCanvas({
           <TabsTrigger value="document">Document</TabsTrigger>
         </TabsList>
         <TabsContent value="outline">
-          <div className="flex flex-col gap-4 pt-4">{outline}</div>
+          <div className="flex flex-col gap-4 pt-3">
+            {outline}
+            <PlanNotice view={view} />
+            {view.canControl && open(view) && (
+              <PlanControls api={api} chatId={chatId} view={view} demotePrimary={dockNeedsAttention} />
+            )}
+            {scopeAndChecks}
+          </div>
         </TabsContent>
         <TabsContent value="document">
           <div className="pt-4">
@@ -701,6 +1000,7 @@ function PlanReference({
   tools: ConversationMessage['tools'];
 }) {
   const canvas = useCanvas();
+  const dockNeedsAttention = useApprovalDockNeedsAttention();
   const read = usePlan(api, chatId, plan.id);
   const view = read.state.kind === 'ready' ? read.state.data : null;
   const retryable = read.state.kind === 'error' || (read.state.kind === 'ready' && read.state.error !== null);
@@ -709,6 +1009,8 @@ function PlanReference({
   const current = latest ?? plan;
   const controlled = latest ?? (view || failed ? plan : null);
   const { status, tone } = planStatus({ ...current, pause: latest?.pause ?? null });
+  const viewingInCanvas = canvas.open && canvas.activeId === `plan:${plan.id}` && view !== null;
+  const activeTask = view?.tasks.find(task => task.state === 'running');
   useResultAttention(`plan:${plan.id}`, tone === 'attention', 'A plan needs your attention');
   const evidence = new Set(
     view?.tasks.flatMap(task =>
@@ -727,6 +1029,38 @@ function PlanReference({
         presentation: tool.presentation ?? toolPresentation(tool.tool, undefined, tool.activity),
       })),
   );
+  if (viewingInCanvas) {
+    const toneVariant =
+      tone === 'done'
+        ? 'success'
+        : tone === 'failed'
+          ? 'destructive'
+          : tone === 'active'
+            ? 'info'
+            : tone === 'attention'
+              ? 'warning'
+              : 'secondary';
+    return (
+      <div className="flex items-center gap-3 rounded-xl border border-border bg-card px-3.5 py-2.5">
+        <span className="shrink-0 text-muted-foreground">
+          {tone === 'active' ? <Spinner aria-hidden="true" /> : <TasksIcon size="md" aria-hidden="true" />}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="truncate text-sm font-medium text-foreground">{current.title}</p>
+            <Badge variant={toneVariant}>{status}</Badge>
+          </div>
+          <p className="mt-0.5 truncate text-xs text-muted-foreground tabular-nums">
+            {activeTask ? `Working on: ${activeTask.title}` : planProgress(current.counts)}
+          </p>
+        </div>
+        <span className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground sm:inline-flex">
+          <SidebarRightIcon size="sm" aria-hidden="true" />
+          Open in canvas
+        </span>
+      </div>
+    );
+  }
   return (
     <ResultCard
       title={current.title}
@@ -761,7 +1095,9 @@ function PlanReference({
           )}
         </div>
       )}
-      {controlled?.canControl && open(controlled) && <PlanControls api={api} chatId={chatId} view={controlled} />}
+      {controlled?.canControl && open(controlled) && (
+        <PlanControls api={api} chatId={chatId} view={controlled} demotePrimary={dockNeedsAttention} />
+      )}
     </ResultCard>
   );
 }
@@ -784,13 +1120,25 @@ function PlanControls({
   api,
   chatId,
   view,
+  demotePrimary = false,
 }: {
   api: PlanApi;
   chatId: string;
   view: Pick<PlanView, 'id' | 'lifecycle' | 'version'> &
     Partial<
-      Pick<PlanView, 'pause' | 'budget' | 'contentRevision' | 'approval' | 'awaitingApproval' | 'changesSinceApproval'>
+      Pick<
+        PlanView,
+        | 'pause'
+        | 'budget'
+        | 'contentRevision'
+        | 'approval'
+        | 'awaitingApproval'
+        | 'changesSinceApproval'
+        | 'planning'
+        | 'tasks'
+      >
     >;
+  demotePrimary?: boolean;
 }) {
   const { change } = useFeatureChanges();
   const revision = view.contentRevision;
@@ -835,6 +1183,7 @@ function PlanControls({
     }
   };
   const paused = view.lifecycle === 'paused';
+  const blockedByPrerequisite = blockedPrerequisiteChecks(view).length > 0;
   return (
     <div className="flex flex-col gap-2 border-t pt-3">
       {paused && budget && (
@@ -865,29 +1214,35 @@ function PlanControls({
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
         {view.lifecycle === 'draft' || awaiting ? (
-          <>
-            <Button size="sm" disabled={!!busy || !revision} aria-busy={busy === 'approve'} onClick={approve}>
-              <PlayIcon size="sm" aria-hidden="true" />
-              {busy === 'approve'
-                ? 'Approving…'
-                : view.lifecycle === 'draft'
-                  ? 'Approve and start'
-                  : 'Approve and resume'}
-            </Button>
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {revision ? `Revision ${revision}` : 'Loading revision…'}
-            </span>
-          </>
-        ) : paused ? (
           <Button
             size="sm"
-            disabled={!!busy || atMaximum || view.pause === 'starter-access'}
-            aria-busy={busy === 'resume'}
-            onClick={() => void run(budget ? { action: 'resume', budget } : { action: 'resume' })}
+            variant={demotePrimary ? 'outline' : 'default'}
+            disabled={!!busy || !revision}
+            aria-busy={busy === 'approve'}
+            onClick={approve}
           >
             <PlayIcon size="sm" aria-hidden="true" />
-            {busy === 'resume' ? 'Resuming…' : budget ? 'Add budget and resume' : 'Resume plan'}
+            {busy === 'approve'
+              ? view.lifecycle === 'draft'
+                ? 'Starting…'
+                : 'Resuming…'
+              : view.lifecycle === 'draft'
+                ? 'Start plan'
+                : 'Resume plan'}
           </Button>
+        ) : paused ? (
+          blockedByPrerequisite ? null : (
+            <Button
+              size="sm"
+              variant={demotePrimary ? 'outline' : 'default'}
+              disabled={!!busy || atMaximum || view.pause === 'starter-access'}
+              aria-busy={busy === 'resume'}
+              onClick={() => void run(budget ? { action: 'resume', budget } : { action: 'resume' })}
+            >
+              <PlayIcon size="sm" aria-hidden="true" />
+              {busy === 'resume' ? 'Resuming…' : budget ? 'Add budget and resume' : 'Resume plan'}
+            </Button>
+          )
         ) : (
           <Button
             size="sm"

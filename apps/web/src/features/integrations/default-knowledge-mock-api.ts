@@ -1,4 +1,5 @@
 import type { DefaultKnowledgeIntent } from './default-knowledge-api';
+import { installMockEventSource, installMockFetch, mockEmptyWorkspaceShell } from '@/lib/dev-mock-api';
 
 if (
   import.meta.env.DEV &&
@@ -193,162 +194,130 @@ if (
   };
   let listReads = 0,
     accountReads = 0;
-  const originalFetch = window.fetch.bind(window);
-  class MockEvents extends EventTarget {
-    readyState = 1;
-    close() {
-      this.readyState = 2;
-    }
-  }
-  window.EventSource = MockEvents as unknown as typeof EventSource;
-  window.fetch = async (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin);
-    if (!['localhost', '127.0.0.1'].includes(url.hostname) || !url.pathname.startsWith('/v1/'))
-      return originalFetch(input, init);
-    const path = url.pathname,
-      method = init?.method ?? (input instanceof Request ? input.method : 'GET');
-    await new Promise(resolve => window.setTimeout(resolve, 80));
-    if (path === '/v1/user/visit') return Response.json({ firstSession: false });
-    if (path === '/v1/auth/get-session')
-      return Response.json({
-        session: { id: 'default-knowledge-mock', userId: 'demo' },
-        user: { id: 'demo', name: 'Ada Lovelace', email: 'ada@example.test' },
-      });
-    if (path === '/v1/workspaces') return Response.json([workspace]);
-    if (path === `/v1/workspaces/${workspace.slug}`) return Response.json(workspace);
-    if (path.endsWith('/governance/me'))
-      return Response.json({
-        membershipId: id,
-        role: 'member',
-        teams: [],
-        capabilities: { manageGovernance: false, canLeave: true },
-      });
-    if (path.endsWith('/knowledge/defaults')) {
-      listReads++;
-      if (scenario === 'loading') await new Promise(() => undefined);
-      if (scenario === 'error' && listReads <= 3)
-        return Response.json({ error: 'knowledge-unavailable' }, { status: 503 });
-      return Response.json({ enabled: scenario !== 'off', items: scenario === 'off' ? [] : intents });
-    }
-    const managed = path.match(/\/knowledge\/defaults\/([^/]+)\/manage$/);
-    if (managed && method === 'POST') {
-      const target = intents.find(item => item.intentId === managed[1]);
-      if (!target) return Response.json({ error: 'knowledge-not-found' }, { status: 404 });
-      const { action } = JSON.parse(String(init?.body)) as { action: string };
-      await new Promise(resolve => window.setTimeout(resolve, 1200));
-      if (action === 'opt-out') target.state = 'opted-out';
-      else {
-        target.state = 'active';
-        target.syncState = 'queued';
-        target.failure = null;
-        target.nextAttemptAt = new Date().toISOString();
-        if (target.ingestion.state === 'failed')
-          target.ingestion = { state: 'pending', pending: target.ingestion.failed, failed: 0, failure: null };
+  installMockEventSource({ openAsync: false });
+  installMockFetch(
+    async ({ url, path, method, init }) => {
+      if (path === '/v1/user/visit') return Response.json({ firstSession: false });
+      if (path === '/v1/auth/get-session')
+        return Response.json({
+          session: { id: 'default-knowledge-mock', userId: 'demo' },
+          user: { id: 'demo', name: 'Ada Lovelace', email: 'ada@example.test' },
+        });
+      if (path === '/v1/workspaces') return Response.json([workspace]);
+      if (path === `/v1/workspaces/${workspace.slug}`) return Response.json(workspace);
+      if (path.endsWith('/governance/me'))
+        return Response.json({
+          membershipId: id,
+          role: 'member',
+          teams: [],
+          capabilities: { manageGovernance: false, canLeave: true },
+        });
+      if (path.endsWith('/knowledge/defaults')) {
+        listReads++;
+        if (scenario === 'loading') await new Promise(() => undefined);
+        if (scenario === 'error' && listReads <= 3)
+          return Response.json({ error: 'knowledge-unavailable' }, { status: 503 });
+        return Response.json({ enabled: scenario !== 'off', items: scenario === 'off' ? [] : intents });
       }
-      return Response.json(target);
-    }
-    if (path === '/v1/google-workspace/availability') return Response.json({ configured: true });
-    if (path.endsWith('/google-workspace')) return Response.json(google);
-    if (path.endsWith('/google-workspace/begin') && method === 'POST')
-      return Response.json({
-        authorizationUrl: `https://accounts.google.com/o/oauth2/v2/auth?client_id=tulipfarm-demo&app=${url.searchParams.get('app')}`,
-      });
-    if (path.endsWith('/slack/install') && method === 'POST')
-      return Response.json({ url: 'https://slack.com/oauth/v2/authorize?client_id=tulipfarm-demo' });
-    const reconnect = path.match(/\/(github|atlassian)\/accounts\/([^/]+)\/reconnect$/);
-    if (reconnect && method === 'POST')
-      return Response.json({
-        accountId: reconnect[2],
-        url:
-          reconnect[1] === 'github'
-            ? `https://github.com/login/oauth/authorize?client_id=tulipfarm-demo&account=${reconnect[2]}`
-            : `https://auth.atlassian.com/authorize?client_id=tulipfarm-demo&account=${reconnect[2]}`,
-      });
-    if (path.endsWith('/slack/status'))
-      return Response.json({
-        state: slackCase === 'workspace' || slackCase === 'admin' ? 'reconnect-required' : 'active',
-        teamId: 'TACME',
-        canManage: slackCase === 'workspace',
-        linked: slackCase !== 'recovery',
-        scopes: [],
-        ...(slackCase === 'recovery' ? { recoveryEventId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' } : {}),
-      });
-    if (path.endsWith('/github/accounts'))
-      return Response.json({
-        configured: true,
-        accounts: [
-          ...(twoGitHub
-            ? [
-                {
-                  id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-                  state: 'active',
-                  configured: true,
-                  identity: { id: '102', login: 'ada-work' },
-                  generation: 1,
-                  scopes: ['repo', 'read:user'],
-                },
-              ]
-            : []),
-          {
-            id: devId,
-            state: 'active',
-            configured: true,
-            identity: { id: '101', login: 'ada-dev' },
-            generation: 1,
-            scopes: ['repo', 'read:user'],
-          },
-        ],
-      });
-    if (path.endsWith('/atlassian/accounts')) {
-      accountReads++;
-      if (scenario === 'atlassian-loading') await new Promise(() => undefined);
-      if ((scenario === 'atlassian-error' || params.get('atlassian') === 'check-failed') && accountReads <= 3)
-        return Response.json({ error: 'atlassian-unavailable' }, { status: 503 });
-    }
-    if (path.endsWith('/atlassian/accounts'))
-      return Response.json({
-        accounts: atlassianAccounts,
-        providers: [
-          { protocol: 'atlassian-mcp', configured: true },
-          { protocol: 'atlassian-rest', configured: true },
-          { protocol: 'trello', configured: false },
-        ],
-      });
-    if (path.endsWith('/knowledge/atlassian/sources')) return Response.json({ items: jiraSources() });
-    if (/\/knowledge\/atlassian\/sources\/[^/]+\/documents$/.test(path))
-      return Response.json({ items: [], nextCursor: null });
-    if (path.endsWith('/atlassian/sources'))
-      return Response.json({
-        sources: [],
-        mcp: { enabled: true, explanation: 'Jira and Confluence tools are available in chat.' },
-      });
-    if (/\/knowledge\/(?:google|slack|github|atlassian)\/sources$/.test(path)) return Response.json({ items: [] });
-    if (path.endsWith('/integrations')) return Response.json({ integrations: [] });
-    if (path.endsWith('/workspace-mcp/capabilities'))
-      return Response.json({
-        enabled: false,
-        canManageShared: false,
-        integrationsEnabled: false,
-        dispatchEnabled: false,
-      });
-    if (path.endsWith('/bud'))
-      return Response.json({
-        conversationId: null,
-        onboarding: 'skipped',
-        bubblesEnabled: false,
-        outputStyle: 'plain',
-        outputStyleCustom: null,
-        snoozedUntil: null,
-        nudge: null,
-        preferences: [],
-      });
-    if (path.endsWith('/conversations')) return Response.json({ chats: [], nextCursor: null });
-    if (path.endsWith('/skills')) return Response.json({ workspace: [], nextCursor: null });
-    if (path.endsWith('/tables')) return Response.json({ tables: [], nextCursor: null });
-    if (path.endsWith('/last-used') || path.endsWith('/recommendations/events'))
-      return new Response(null, { status: 204 });
-    return Response.json({ error: 'not-available-in-default-knowledge-demo' }, { status: 404 });
-  };
+      const managed = path.match(/\/knowledge\/defaults\/([^/]+)\/manage$/);
+      if (managed && method === 'POST') {
+        const target = intents.find(item => item.intentId === managed[1]);
+        if (!target) return Response.json({ error: 'knowledge-not-found' }, { status: 404 });
+        const { action } = JSON.parse(String(init?.body)) as { action: string };
+        await new Promise(resolve => window.setTimeout(resolve, 1200));
+        if (action === 'opt-out') target.state = 'opted-out';
+        else {
+          target.state = 'active';
+          target.syncState = 'queued';
+          target.failure = null;
+          target.nextAttemptAt = new Date().toISOString();
+          if (target.ingestion.state === 'failed')
+            target.ingestion = { state: 'pending', pending: target.ingestion.failed, failed: 0, failure: null };
+        }
+        return Response.json(target);
+      }
+      if (path === '/v1/google-workspace/availability') return Response.json({ configured: true });
+      if (path.endsWith('/google-workspace')) return Response.json(google);
+      if (path.endsWith('/google-workspace/begin') && method === 'POST')
+        return Response.json({
+          authorizationUrl: `https://accounts.google.com/o/oauth2/v2/auth?client_id=tulipfarm-demo&app=${url.searchParams.get('app')}`,
+        });
+      if (path.endsWith('/slack/install') && method === 'POST')
+        return Response.json({ url: 'https://slack.com/oauth/v2/authorize?client_id=tulipfarm-demo' });
+      const reconnect = path.match(/\/(github|atlassian)\/accounts\/([^/]+)\/reconnect$/);
+      if (reconnect && method === 'POST')
+        return Response.json({
+          accountId: reconnect[2],
+          url:
+            reconnect[1] === 'github'
+              ? `https://github.com/login/oauth/authorize?client_id=tulipfarm-demo&account=${reconnect[2]}`
+              : `https://auth.atlassian.com/authorize?client_id=tulipfarm-demo&account=${reconnect[2]}`,
+        });
+      if (path.endsWith('/slack/status'))
+        return Response.json({
+          state: slackCase === 'workspace' || slackCase === 'admin' ? 'reconnect-required' : 'active',
+          teamId: 'TACME',
+          canManage: slackCase === 'workspace',
+          linked: slackCase !== 'recovery',
+          scopes: [],
+          ...(slackCase === 'recovery' ? { recoveryEventId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' } : {}),
+        });
+      if (path.endsWith('/github/accounts'))
+        return Response.json({
+          configured: true,
+          accounts: [
+            ...(twoGitHub
+              ? [
+                  {
+                    id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+                    state: 'active',
+                    configured: true,
+                    identity: { id: '102', login: 'ada-work' },
+                    generation: 1,
+                    scopes: ['repo', 'read:user'],
+                  },
+                ]
+              : []),
+            {
+              id: devId,
+              state: 'active',
+              configured: true,
+              identity: { id: '101', login: 'ada-dev' },
+              generation: 1,
+              scopes: ['repo', 'read:user'],
+            },
+          ],
+        });
+      if (path.endsWith('/atlassian/accounts')) {
+        accountReads++;
+        if (scenario === 'atlassian-loading') await new Promise(() => undefined);
+        if ((scenario === 'atlassian-error' || params.get('atlassian') === 'check-failed') && accountReads <= 3)
+          return Response.json({ error: 'atlassian-unavailable' }, { status: 503 });
+      }
+      if (path.endsWith('/atlassian/accounts'))
+        return Response.json({
+          accounts: atlassianAccounts,
+          providers: [
+            { protocol: 'atlassian-mcp', configured: true },
+            { protocol: 'atlassian-rest', configured: true },
+            { protocol: 'trello', configured: false },
+          ],
+        });
+      if (path.endsWith('/knowledge/atlassian/sources')) return Response.json({ items: jiraSources() });
+      if (/\/knowledge\/atlassian\/sources\/[^/]+\/documents$/.test(path))
+        return Response.json({ items: [], nextCursor: null });
+      if (path.endsWith('/atlassian/sources'))
+        return Response.json({
+          sources: [],
+          mcp: { enabled: true, explanation: 'Jira and Confluence tools are available in chat.' },
+        });
+      if (/\/knowledge\/(?:google|slack|github|atlassian)\/sources$/.test(path)) return Response.json({ items: [] });
+      const shell = mockEmptyWorkspaceShell(path);
+      if (shell) return shell;
+      return Response.json({ error: 'not-available-in-default-knowledge-demo' }, { status: 404 });
+    },
+    { loopbackOnly: true, delayMs: 80 },
+  );
 }
 
 const jiraCloud = '7f0c2a4e-1b3d-4c5e-8f6a-9b0c1d2e3f4a';

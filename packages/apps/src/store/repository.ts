@@ -180,6 +180,63 @@ export function appRepositories(options: { readonly root: string; readonly stora
       }
     },
 
+    async exportBundle(repository: string, head: GitCommit): Promise<Buffer> {
+      const scratch = await mkdtemp(join(dirname(repository), '.export-'));
+      try {
+        const own = join(scratch, 'export.git');
+        await git(scratch, ['init', '--quiet', '--bare', '--object-format=sha1', own]);
+        await writeFile(join(own, 'objects', 'info', 'alternates'), `${join(repository, 'objects')}\n`);
+        await git(own, ['update-ref', 'refs/heads/main', head]);
+        const file = join(scratch, 'export.bundle');
+        await git(own, ['bundle', 'create', '--quiet', file, 'refs/heads/main']);
+        return await readFile(file);
+      } finally {
+        await rm(scratch, { recursive: true, force: true });
+      }
+    },
+
+    async importBundle(
+      repository: string,
+      input: {
+        readonly head: GitCommit | null;
+        readonly bundle: Uint8Array;
+      },
+    ): Promise<{ readonly commit: GitCommit; readonly sizes: Map<string, number>; readonly bundle: Buffer }> {
+      if (input.bundle.byteLength > maxBundleBytes) throw new Error('Source bundle exceeds size limit');
+      const scratch = await mkdtemp(join(dirname(repository), '.import-'));
+      try {
+        const incoming = join(scratch, 'incoming.bundle');
+        await writeFile(incoming, input.bundle);
+        await git(repository, ['bundle', 'verify', '--quiet', incoming]);
+        await git(repository, ['fetch', '--quiet', '--no-auto-gc', incoming, '+refs/heads/main:refs/heads/incoming']);
+        const commit = (await git(repository, ['rev-parse', 'refs/heads/incoming'])) as GitCommit;
+        if (input.head && (await contains(repository, input.head)) && input.head !== commit) {
+          try {
+            await git(repository, ['merge-base', '--is-ancestor', input.head, commit]);
+          } catch {
+            await git(repository, ['update-ref', '-d', 'refs/heads/incoming']).catch(() => undefined);
+            throw new Error('Incoming bundle does not descend from the current draft head');
+          }
+        }
+        await git(repository, ['update-ref', 'refs/heads/main', commit]);
+        await git(repository, ['update-ref', '-d', 'refs/heads/incoming']).catch(() => undefined);
+        const sizes = await treeSizes(repository, commit);
+        const own = join(scratch, 'save.git');
+        await git(scratch, ['init', '--quiet', '--bare', '--object-format=sha1', own]);
+        await writeFile(join(own, 'objects', 'info', 'alternates'), `${join(repository, 'objects')}\n`);
+        await git(own, ['update-ref', 'refs/heads/main', commit]);
+        const out = join(scratch, 'save.bundle');
+        const range =
+          input.head && (await contains(repository, input.head)) && input.head !== commit
+            ? `${input.head}..refs/heads/main`
+            : 'refs/heads/main';
+        await git(own, ['bundle', 'create', '--quiet', out, range]);
+        return { commit, sizes, bundle: await readFile(out) };
+      } finally {
+        await rm(scratch, { recursive: true, force: true });
+      }
+    },
+
     async upload(workspaceId: string, appId: AppId, seq: number, body: Buffer) {
       const sha256 = createHash('sha256').update(body).digest('hex');
       const objectKey = `apps/${workspaceId}/${appId}/source/${String(seq).padStart(8, '0')}-${randomUUID()}.bundle`;

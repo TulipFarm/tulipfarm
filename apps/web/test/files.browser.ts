@@ -116,6 +116,8 @@ test(
             [`/v1/workspaces/${workspace.id}/conversations/pinned`, { chats: [] }],
             [`/v1/workspaces/${workspace.id}/conversations`, { chats: [], nextCursor: null }],
             [`/v1/workspaces/${workspace.id}/agents/recent`, []],
+            [`/v1/workspaces/${workspace.id}/agents`, { agents: [], nextCursor: null }],
+            [`/v1/workspaces/${workspace.id}/workflows`, []],
             ['/v1/auth/get-session', session],
             ['/v1/user/visit', { firstSession: false }],
             ['/v1/workspaces', [workspace]],
@@ -565,10 +567,13 @@ test(
       await page.getByRole('button', { name: 'More actions for Region 02' }).click();
       await page.getByRole('menuitem', { name: 'Share' }).click();
       await dialog.getByText('Files owner (you)', { exact: true }).waitFor();
-      await chooseOption(page, dialog.getByLabel('Person or team'), `Milo Member (${miloEmail})`);
-      await chooseOption(page, dialog.getByLabel('Access', { exact: true }), 'Can edit');
-      await dialog.getByRole('button', { name: 'Share', exact: true }).click();
+      await dialog.getByRole('combobox', { name: 'Add people and teams', exact: true }).click();
+      await page
+        .getByRole('option', { name: new RegExp(`Milo Member.*${miloEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) })
+        .click();
       await dialog.getByText('Shared with Milo Member.').waitFor();
+      await chooseOption(page, dialog.getByLabel('Access for Milo Member', { exact: true }), 'Can edit');
+      await dialog.getByText('Milo Member can now edit.').waitFor();
       assert.deepEqual(
         await miloShared(),
         ['Region 02'],
@@ -585,7 +590,7 @@ test(
       await chooseOption(page, dialog.getByLabel('Access for Milo Member', { exact: true }), 'Can manage');
       await dialog.getByText('Milo Member can now manage.').waitFor();
       await page.screenshot({ path: `${shots}/sharing-1280.png` });
-      await dialog.getByRole('button', { name: 'Remove access for Milo Member' }).click();
+      await chooseOption(page, dialog.getByLabel('Access for Milo Member', { exact: true }), 'Remove access');
       await dialog.getByText('Removed access for Milo Member.').waitFor();
       assert.deepEqual(
         await miloShared(),

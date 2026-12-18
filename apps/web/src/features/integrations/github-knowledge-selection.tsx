@@ -10,8 +10,9 @@ import { Popover, PopoverContent, PopoverTrigger } from '@tulipfarm/sprout/popov
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import { SearchField } from '@tulipfarm/sprout/search-field';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
+import { ReadersPicker } from '@/components/sharing';
 import type { GitHubAccount } from '@/lib/github';
-import { useFeatureRead, useFeatureScope } from '@/lib/query';
+import { useFeatureRead } from '@/lib/query';
 import {
   GitHubKnowledgeError,
   githubConcealKeys,
@@ -25,6 +26,7 @@ import {
   type GitHubSource,
 } from './github-knowledge-api';
 import { discoverGitHubRepositories, filterGitHubRepositories } from './github-repositories';
+import { useKnowledgeAudience } from './knowledge-selection-shared';
 import { CommandFeedback, ReadResult, useCommand } from './slack-knowledge-shared';
 import {
   checkGitHubContent,
@@ -69,16 +71,12 @@ export function GitHubSelectionForm({
   const [selected, setSelected] = useState<GitHubRepositoryChoice[]>([]);
   const [mode, setMode] = useState<'all' | 'chosen'>('all');
   const [content, setContent] = useState(defaultGitHubContent);
-  const [shared, setShared] = useState(false);
-  const [memberIds, setMemberIds] = useState<string[]>([]);
-  const [memberSearch, setMemberSearch] = useState('');
   const [search, setSearch] = useState('');
   const [owner, setOwner] = useState('');
   const [limit, setLimit] = useState(50);
   const [attempted, setAttempted] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const searchRegion = useRef<HTMLDivElement>(null);
-  const scope = useFeatureScope();
   const discovery = useFeatureRead({
     key: [...githubSourceKeys, 'discover-all', accountId],
     staleTime: 0,
@@ -93,7 +91,7 @@ export function GitHubSelectionForm({
         },
       ),
   });
-  const members = useFeatureRead({ key: [...githubSourceKeys, 'members'], load: api.members, enabled: shared });
+  const audience = useKnowledgeAudience({ sourceKeys: githubSourceKeys, loadMembers: api.members });
   const command = useCommand<ConfigureGitHub, GitHubSource>(
     (input, signal) => api.configure(input, signal),
     onSaved,
@@ -108,19 +106,6 @@ export function GitHubSelectionForm({
     ...(checked.excludePaths.length ? { excludePaths: checked.excludePaths } : {}),
     ...(checked.after ? { after: checked.after } : {}),
   });
-  const candidates =
-    members.state.kind === 'ready'
-      ? members.state.data.members.filter(member => scope.kind !== 'workspace' || member.id !== scope.membershipId)
-      : [];
-  const visibleMembers = candidates.filter(member =>
-    `${member.name} ${member.email}`.toLowerCase().includes(memberSearch.toLowerCase()),
-  );
-  const audienceReady =
-    !shared ||
-    (members.state.kind === 'ready' &&
-      !members.state.error &&
-      memberIds.length > 0 &&
-      memberIds.every(id => candidates.some(member => member.id === id)));
   const discoveryReady = discovery.state.kind === 'ready' && !discovery.state.error && !discovery.state.data.blocked;
   const busy = command.state.kind === 'sending';
   function changeAccount(id: string) {
@@ -159,51 +144,25 @@ export function GitHubSelectionForm({
                 <h4 className="text-sm font-medium">Who can access this content?</h4>
                 <CheckboxField
                   label="Share with selected workspace members"
-                  checked={shared}
-                  onCheckedChange={setShared}
+                  checked={audience.shared}
+                  onCheckedChange={audience.setShared}
                   helper="Selected readers must also have their own GitHub access to each repository."
                   error={
-                    attempted && !audienceReady
+                    attempted && !audience.ready
                       ? 'Load the current workspace members and select at least one reader, or turn off sharing to keep this source private.'
                       : undefined
                   }
                 />
-                {shared && (
-                  <ReadResult state={members.state} retry={members.refresh} label="workspace members">
+                {audience.shared && (
+                  <ReadResult state={audience.members.state} retry={audience.members.refresh} label="workspace members">
                     {() => (
-                      <div className="space-y-3">
-                        <SearchField label="Find source readers" value={memberSearch} onChange={setMemberSearch} />
-                        {!candidates.length ? (
-                          <p className="text-sm">No other current workspace members are available.</p>
-                        ) : !visibleMembers.length ? (
-                          <StatePanel
-                            kind="empty"
-                            heading="h3"
-                            title="No members match"
-                            description="Try another name or email."
-                          >
-                            <Button variant="outline" onClick={() => setMemberSearch('')}>
-                              Clear member search
-                            </Button>
-                          </StatePanel>
-                        ) : (
-                          <ChoiceGroup
-                            type="checkbox"
-                            legend="Readers"
-                            required
-                            value={memberIds}
-                            onValueChange={setMemberIds}
-                            options={visibleMembers.map(member => ({
-                              value: member.id,
-                              label: `${member.name || member.email} (${member.email})`,
-                              disabled: memberIds.length >= 100 && !memberIds.includes(member.id),
-                            }))}
-                          />
-                        )}
-                        <p className="text-xs text-muted-foreground">
-                          {memberIds.length} readers selected, plus you. Workspace admins get no automatic access.
-                        </p>
-                      </div>
+                      <ReadersPicker
+                        workspaceId={audience.workspaceId}
+                        candidates={audience.candidates}
+                        selectedIds={audience.memberIds}
+                        onChange={audience.setMemberIds}
+                        footerNote="Workspace admins get no automatic access."
+                      />
                     )}
                   </ReadResult>
                 )}
@@ -215,7 +174,7 @@ export function GitHubSelectionForm({
       {!settingsOpen && (
         <p className="text-xs leading-relaxed text-muted-foreground">
           {content.kinds.length ? describeGitHubContent(checked) : 'Choose content'} ·{' '}
-          {shared ? `${memberIds.length} readers + you` : 'only you'}
+          {audience.shared ? `${audience.memberIds.length} readers + you` : 'only you'}
         </p>
       )}
     </div>
@@ -244,7 +203,7 @@ export function GitHubSelectionForm({
               : { kind: 'ready' },
         }}
         error={
-          attempted && (!selection.success || !checked.valid || !audienceReady)
+          attempted && (!selection.success || !checked.valid || !audience.ready)
             ? 'Review the highlighted choices before adding to Knowledge.'
             : undefined
         }
@@ -269,15 +228,15 @@ export function GitHubSelectionForm({
         onSubmit={() => {
           if (command.locked || pendingAccount || !discoveryReady || !accountId) return;
           setAttempted(true);
-          if (!selection.success || !checked.valid || !audienceReady) {
-            if (!checked.valid || !audienceReady) setSettingsOpen(true);
+          if (!selection.success || !checked.valid || !audience.ready) {
+            if (!checked.valid || !audience.ready) setSettingsOpen(true);
             return 'invalid';
           }
           void command.send({
             commandId: crypto.randomUUID(),
             accountId,
             selection: selection.data,
-            memberIds: shared ? memberIds : [],
+            memberIds: audience.shared ? audience.memberIds : [],
           });
         }}
       >

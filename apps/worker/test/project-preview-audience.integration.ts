@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import pg from 'pg';
 import { createFiles } from '@tulipfarm/files';
 import { createKnowledge, createLocalKnowledge, withKnowledgeSourceAuthorization } from '@tulipfarm/knowledge';
+import { createRealtimeSubscriber } from '@tulipfarm/workspace-storage/realtime';
 import { createConversationActivities } from '../src/conversation-activities.ts';
 import { createKnowledgeTools } from '../src/knowledge-tools-composition.ts';
 import { conversationFixture } from '../../../packages/conversations/test/fixture.ts';
@@ -50,7 +50,7 @@ const streamed = text =>
 
 test('project chats stream no answer text from sources other members cannot read', { timeout: 120000 }, async t => {
   const f = await conversationFixture();
-  const listener = new pg.Client({ connectionString: f.db.connectionString });
+  const subscriber = await createRealtimeSubscriber();
   const previous = process.env.ANTHROPIC_API_KEY;
   process.env.ANTHROPIC_API_KEY = 'synthetic-test-key';
   t.after(() => {
@@ -104,11 +104,10 @@ test('project chats stream no answer text from sources other members cannot read
     });
 
     const received = [];
-    await listener.connect();
-    listener.on('notification', message => {
-      if (message.channel === conversationEventChannel) received.push(JSON.parse(message.payload));
+    subscriber.on('message', (channel, payload) => {
+      if (channel === conversationEventChannel) received.push(JSON.parse(payload));
     });
-    await listener.query(`LISTEN ${conversationEventChannel}`);
+    await subscriber.subscribe([conversationEventChannel]);
     t.mock.method(globalThis, 'fetch', async (url, options) => {
       assert.equal(url, 'https://api.anthropic.com/v1/messages');
       const body = JSON.parse(options.body);
@@ -168,7 +167,7 @@ test('project chats stream no answer text from sources other members cannot read
     );
     assert.equal(personal.answer, `Your vendor code is ${sentinel}.`);
   } finally {
-    await listener.end().catch(() => {});
+    await subscriber.close().catch(() => {});
     await f.close();
   }
 });

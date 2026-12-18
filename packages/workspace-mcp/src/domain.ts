@@ -268,12 +268,24 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
           )
         ).rows,
       );
+    const toolRevision = z
+      .object({ read_only: z.boolean() })
+      .optional()
+      .parse(
+        (
+          await tx.client.query(
+            `SELECT ${store.readOnlyToolSql} AS read_only FROM ${table(tx, 'tool_revisions')} tr WHERE tr.integration_id=$1 AND tr.name=$2 AND tr.revision=$3`,
+            [action.integration_id, action.tool_name, action.tool_revision],
+          )
+        ).rows[0],
+      );
     return {
       id: action.id,
       origin: action.origin,
       integrationId: action.integration_id,
       toolName: action.tool_name,
       toolRevision: action.tool_revision,
+      readOnly: Boolean(toolRevision?.read_only),
       arguments: action.arguments,
       sources: action.sources,
       digest: action.digest,
@@ -988,9 +1000,15 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
                   (!tool.enabled && tool.standingException)
                 )
                   throw new McpError('incompatible-tool');
+                const nextEnabledRevision = tool.enabled ? tool.revision : null;
+                if (
+                  policy.enabled_revision === nextEnabledRevision &&
+                  policy.standing_exception === tool.standingException
+                )
+                  continue;
                 await tx.client.query(
                   `UPDATE ${table(tx, 'tool_policies')} SET enabled_revision=$3,standing_exception=$4,policy_version=policy_version+1 WHERE integration_id=$1 AND name=$2`,
-                  [id, tool.name, tool.enabled ? tool.revision : null, tool.standingException],
+                  [id, tool.name, nextEnabledRevision, tool.standingException],
                 );
               }
               await tx.client.query(`UPDATE ${table(tx, 'integrations')} SET version=version+1 WHERE id=$1`, [id]);
@@ -1060,9 +1078,12 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
           store.active(row);
           if (binding.authorizationEpoch !== row.authorization_epoch) throw new AccessDenied();
           const before = tools.length;
-          const listed = { name: row.name, ownership: row.ownership, toolsOn: 0 };
+          const listed = { name: row.name, ownership: row.ownership, toolsOn: 0, paused: false };
           integrations.push(listed);
-          if (await store.barrier(tx, row.id)) continue;
+          if (await store.barrier(tx, row.id)) {
+            listed.paused = true;
+            continue;
+          }
           for (const policy of await policies(tx, row.id))
             if (
               policy.present &&
@@ -1457,8 +1478,7 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
         bounded(response, mcpLimits.responseBytes);
         rejectReflectedSecrets(response, claimed.credential, claimed.values);
         const parsed = mcpResultSchema.parse(response);
-        if (parsed.isError) throw new Error();
-        validateOutput(claimed.tool, parsed.structuredContent);
+        if (!parsed.isError) validateOutput(claimed.tool, parsed.structuredContent);
         result = parsed;
       } catch {
         result = null;
@@ -1534,9 +1554,8 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
           .parse(
             (
               await tx.client.query(
-                `SELECT a.id,coalesce(r.status,'dispatched') AS status,c.created_at,(a.requester->>'membershipId'<>$2) AS administrative FROM ${table(tx, 'claims')} c JOIN ${table(tx, 'actions')} a ON a.id=c.action_id LEFT JOIN ${table(tx, 'receipts')} r ON r.action_id=c.action_id
-          WHERE c.integration_id=$1 AND (r.action_id IS NULL OR r.status='outcome-unknown')
-          AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'reconciliations')} h WHERE h.action_id=a.id AND h.observation<>'still-unknown')
+                `SELECT a.id,coalesce(r.status,'dispatched') AS status,c.created_at,(a.requester->>'membershipId'<>$2) AS administrative FROM ${table(tx, 'claims')} c JOIN ${table(tx, 'actions')} a ON a.id=c.action_id LEFT JOIN ${table(tx, 'tool_revisions')} tr ON tr.integration_id=a.integration_id AND tr.name=a.tool_name AND tr.revision=a.tool_revision LEFT JOIN ${table(tx, 'receipts')} r ON r.action_id=c.action_id
+          WHERE c.integration_id=$1 AND ${store.unresolvedBarrierSql(tx)}
           AND a.requester->>'membershipId'=$2 AND a.requester->>'userId'=$3 ORDER BY c.created_at,a.id LIMIT 100`,
                 [integrationId, actor.membershipId, actor.userId],
               )
@@ -1550,11 +1569,17 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
           requestId: z.uuid().optional(),
           digest: z.string().optional(),
           observation: z.enum(['completed', 'not-performed', 'still-unknown']),
-          notes: z.string().min(1).max(8192),
+          notes: z.string().max(8192).default(''),
         })
         .refine(value => !value.requestId || !!value.digest)
         .parse(input);
-      if (Buffer.byteLength(value.notes) > 8192) throw new McpError('limit');
+      const defaultNotes = {
+        completed: 'Confirmed completed',
+        'not-performed': 'Confirmed not performed',
+        'still-unknown': 'Still unknown',
+      } as const;
+      const notes = value.notes.trim() || defaultNotes[value.observation];
+      if (Buffer.byteLength(notes) > 8192) throw new McpError('limit');
       return store.confirmation(workspaceId, principal, 'write', async (tx, actor) => {
         const action = await store.action(tx, id);
         const administrative =
@@ -1565,7 +1590,7 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
           actor,
           value.requestId,
           'reconcile',
-          { id, ...value },
+          { id, ...value, notes },
           z.object({
             id: z.uuid(),
             actionId: z.uuid(),
@@ -1592,9 +1617,63 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
             const observationId = randomUUID();
             await tx.client.query(
               `INSERT INTO ${table(tx, 'reconciliations')} (id,action_id,membership_id,observation,administrative,notes) VALUES ($1,$2,$3,$4,$5,$6)`,
-              [observationId, id, actor.membershipId, value.observation, administrative, value.notes],
+              [observationId, id, actor.membershipId, value.observation, administrative, notes],
             );
             return { id: observationId, actionId: id, observation: value.observation, administrative };
+          },
+        );
+      });
+    },
+    unpause(workspaceId: string, principal: McpPrincipal, integrationId: string, input: unknown = {}) {
+      const value = z
+        .strictObject({
+          requestId: z.uuid().optional(),
+          notes: z.string().max(8192).default(''),
+        })
+        .parse(input);
+      const notes = value.notes.trim() || 'Resumed by workspace admin';
+      if (Buffer.byteLength(notes) > 8192) throw new McpError('limit');
+      return store.confirmation(workspaceId, principal, 'write', async (tx, actor) => {
+        const integration = await store.load(tx, integrationId);
+        await store.permit(tx, actor, integration, 'manage');
+        if (integration.ownership !== 'shared') throw new AccessDenied();
+        return store.command(
+          tx,
+          actor,
+          value.requestId,
+          'unpause',
+          { integrationId, notes },
+          z.object({ unpaused: z.literal(true), resolvedCount: z.number().int().min(0) }),
+          async () => {
+            const inFlight = (
+              await tx.client.query(
+                `SELECT 1 FROM ${table(tx, 'claims')} c LEFT JOIN ${table(tx, 'receipts')} r ON r.action_id=c.action_id WHERE c.integration_id=$1 AND r.action_id IS NULL LIMIT 1`,
+                [integrationId],
+              )
+            ).rowCount;
+            if (inFlight) throw new McpError('conflict');
+            const actions = z.array(z.object({ action_id: z.uuid() })).parse(
+              (
+                await tx.client.query(
+                  `SELECT c.action_id FROM ${table(tx, 'claims')} c
+                    JOIN ${table(tx, 'actions')} a ON a.id=c.action_id
+                    LEFT JOIN ${table(tx, 'tool_revisions')} tr ON tr.integration_id=a.integration_id AND tr.name=a.tool_name AND tr.revision=a.tool_revision
+                    JOIN ${table(tx, 'receipts')} r ON r.action_id=c.action_id
+                    WHERE c.integration_id=$1 AND r.status='outcome-unknown'
+                      AND NOT ${store.readOnlyToolSql}
+                      AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'reconciliations')} h WHERE h.action_id=c.action_id AND h.observation<>'still-unknown')
+                    ORDER BY c.created_at,c.action_id`,
+                  [integrationId],
+                )
+              ).rows,
+            );
+            if (!actions.length) throw new McpError('conflict');
+            for (const row of actions)
+              await tx.client.query(
+                `INSERT INTO ${table(tx, 'reconciliations')} (id,action_id,membership_id,observation,administrative,notes) VALUES ($1,$2,$3,'not-performed',true,$4)`,
+                [randomUUID(), row.action_id, actor.membershipId, notes],
+              );
+            return { unpaused: true as const, resolvedCount: actions.length };
           },
         );
       });

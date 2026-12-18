@@ -8,7 +8,8 @@ import {
   type HumanActor,
   lockAndResolveHuman,
 } from '@tulipfarm/access';
-import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
+import { afterCommit, commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
+import { publishRealtimeEvent } from '@tulipfarm/workspace-storage/realtime';
 import { notifyConversationChange } from './event-publisher.ts';
 import { recordConversationActivity } from './activity.ts';
 import {
@@ -74,11 +75,15 @@ export function preferenceText(previous: string, topic: keyof typeof topics, val
 }
 
 async function notifyBudChange(tx: AuthorizationTransaction, workspaceId: string, membershipId: string) {
-  await tx.client.query(
-    `SELECT pg_notify($1,json_build_object('workspaceId',$2::uuid,'membershipId',$3::uuid,
-    'version',COALESCE((SELECT generation FROM ${table(tx, 'tf_recommendation_refresh')} WHERE membership_id=$3),0),'kind','changed')::text)`,
-    [recommendationEventChannel, workspaceId, membershipId],
+  const result = await tx.client.query(
+    `SELECT COALESCE((SELECT generation FROM ${table(tx, 'tf_recommendation_refresh')} WHERE membership_id=$1),0) AS version`,
+    [membershipId],
   );
+  const version = z.object({ version: z.coerce.number().int().nonnegative() }).parse(result.rows[0]).version;
+  const payload = JSON.stringify({ workspaceId, membershipId, version, kind: 'changed' });
+  afterCommit(tx.client, () => {
+    void publishRealtimeEvent(recommendationEventChannel, payload);
+  });
 }
 
 export async function clearBudConversation(

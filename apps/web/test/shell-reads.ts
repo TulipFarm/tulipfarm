@@ -10,7 +10,20 @@ export function shellRead(method, path, workspace) {
     };
   if (/^\/v1\/workspaces\/[^/]+\/assignment-limits$/.test(path))
     return { json: { workspace: 10, timeZone: 'UTC', dailyCredits: null, agents: [] } };
+  if (/^\/v1\/workspaces\/[^/]+\/settings\/execution-budgets$/.test(path))
+    return {
+      json: {
+        revision: 0,
+        taskToolCalls: 2000,
+        taskActiveMilliseconds: 7200000,
+        taskCredits: 20000,
+        planSliceToolCalls: 32,
+      },
+    };
   if (path.endsWith('/conversations/pinned')) return { json: { chats: [] } };
+  if (/^\/v1\/workspaces\/[^/]+\/projects$/.test(path)) return { json: [] };
+  if (/^\/v1\/workspaces\/[^/]+\/agents$/.test(path)) return { json: { agents: [], nextCursor: null } };
+  if (/^\/v1\/workspaces\/[^/]+\/workflows$/.test(path)) return { json: [] };
   if (/\/(agents|tasks|workflows)\/recent$/.test(path)) return { json: [] };
   if (path === '/v1/google-workspace/availability') return { json: { configured: false } };
   if (path.endsWith('/google-workspace')) return { json: { status: 'disconnected' } };
@@ -23,6 +36,7 @@ export function shellRead(method, path, workspace) {
   if (/^\/v1\/workspaces\/[^/]+\/integrations$/.test(path)) return { json: { integrations: [] } };
   if (path.endsWith('/atlassian/accounts')) return { json: { accounts: [], providers: [] } };
   if (path.endsWith('/workspace-mcp/capabilities')) return { status: 404, json: { error: 'not-found' } };
+  if (path.endsWith('/secrets/capabilities')) return { json: { enabled: false } };
   if (/^\/v1\/workspaces\/[^/]+\/workspace-members$/.test(path)) return { status: 404, json: { error: 'not-found' } };
   if (/^\/v1\/workspaces\/[^/]+\/workspace-members\/identities\/search$/.test(path)) return { json: { matches: [] } };
   if (/^\/v1\/workspaces\/[^/]+\/workspace-members\/[^/]+\/identities$/.test(path))

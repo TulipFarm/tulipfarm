@@ -347,11 +347,13 @@ const file = (name, text = `${name} text`) => ({
 });
 
 async function projectChat(run, options = {}) {
+  const { seed, ...contextOptions } = options;
   const api = projectServer();
+  seed?.(api);
   const context = await browser.newContext({
     viewport: { width: 1280, height: 900 },
     reducedMotion: 'reduce',
-    ...options,
+    ...contextOptions,
   });
   await context.route('**/v1/**', api.handle);
   try {
@@ -509,18 +511,20 @@ test(
   },
 );
 test('project chat drafts do not move to a different project', { timeout: 60000 }, async () => {
-  await projectChat(async ({ page, editor, api }) => {
-    const otherId = '88888888-8888-4888-8888-888888888888';
-    api.state.created.push({ ...api.state.project, id: otherId, name: 'Other project' });
-    await editor.fill('Only for Spring launch.');
-    await page.getByRole('link', { name: 'Back to projects', exact: true }).click();
-    await page.getByRole('button', { name: 'Discard changes', exact: true }).click();
-    await page.locator(`a[href="/${workspace.slug}/projects/${otherId}"]`).click();
-    await page.locator('[contenteditable=true]').first().waitFor();
-    assert.equal(await page.locator('[contenteditable=true]').first().textContent(), '');
-    assert.equal(api.state.chatCreates.length, 0);
-    assert.equal(api.state.sends.length, 0);
-  });
+  const otherId = '88888888-8888-4888-8888-888888888888';
+  await projectChat(
+    async ({ page, editor, api }) => {
+      await editor.fill('Only for Spring launch.');
+      await page.getByRole('link', { name: 'Back to projects', exact: true }).click();
+      await page.getByRole('button', { name: 'Discard changes', exact: true }).click();
+      await page.locator(`a[href="/${workspace.slug}/projects/${otherId}"]`).click();
+      await page.locator('[contenteditable=true]').first().waitFor();
+      assert.equal(await page.locator('[contenteditable=true]').first().textContent(), '');
+      assert.equal(api.state.chatCreates.length, 0);
+      assert.equal(api.state.sends.length, 0);
+    },
+    { seed: api => api.state.created.push({ ...api.state.project, id: otherId, name: 'Other project' }) },
+  );
 });
 for (const width of [320, 375, 414, 768, 1440])
   test(`project chat recovery at ${width}px preserves keyboard editing`, { timeout: 60000 }, async () => {
@@ -548,18 +552,21 @@ test('project member selectors show labels and submit selected roles', { timeout
   await context.route('**/v1/**', api.handle);
   try {
     const { page, errors } = await open(context, settingsPath);
-    const person = page.getByRole('combobox', { name: 'Person', exact: true });
+    const person = page.getByRole('combobox', { name: 'Add people', exact: true });
     await person.click();
-    await page.getByRole('option', { name: 'Grace (grace@example.test)', exact: true }).click();
-    assert.equal((await person.innerText()).trim(), 'Grace (grace@example.test)');
-
-    const addRole = page.getByRole('combobox', { name: 'Role', exact: true });
-    await addRole.click();
-    await page.getByRole('option', { name: 'Manager', exact: true }).last().click();
-    assert.equal((await addRole.innerText()).trim(), 'Manager');
-    await page.getByRole('button', { name: 'Add member', exact: true }).click();
-    await page.getByRole('combobox', { name: 'Role for Grace', exact: true }).waitFor();
+    await page.getByRole('option', { name: /Grace/ }).click();
+    const graceRole = page.getByRole('combobox', { name: 'Role for Grace', exact: true });
+    await graceRole.waitFor();
     assert.deepEqual(api.state.memberWrites[0], {
+      membershipId: '55555555-5555-4555-8555-555555555555',
+      role: 'member',
+      removed: false,
+    });
+
+    await graceRole.click();
+    await page.getByRole('option', { name: 'Manager', exact: true }).click();
+    await page.getByText('Grace is now a manager.', { exact: true }).waitFor();
+    assert.deepEqual(api.state.memberWrites[1], {
       membershipId: '55555555-5555-4555-8555-555555555555',
       role: 'manager',
       removed: false,
@@ -569,7 +576,7 @@ test('project member selectors show labels and submit selected roles', { timeout
     await adaRole.click();
     await page.getByRole('option', { name: 'Member', exact: true }).click();
     await page.getByText('Ada is now a member.', { exact: true }).waitFor();
-    assert.deepEqual(api.state.memberWrites[1], {
+    assert.deepEqual(api.state.memberWrites[2], {
       membershipId: membership.membershipId,
       role: 'member',
       removed: false,
@@ -856,7 +863,7 @@ test('archive and upload results reach cached project views after the page close
     const { page, errors } = await open(context, `${workspace.slug}/projects`);
     const project = page.getByRole('link', { name: 'Spring launch' });
     const back = page.getByRole('link', { name: 'Back to projects' });
-    await page.getByRole('button', { name: 'New project' }).click();
+    await page.getByRole('main').getByRole('button', { name: 'New project' }).click();
     await page.getByRole('textbox', { name: 'Project name' }).fill('Autumn launch');
     await page.getByRole('button', { name: 'Create project' }).click();
     await page.getByRole('heading', { name: 'Autumn launch', level: 1 }).waitFor();
@@ -1240,7 +1247,8 @@ test('removing a member names the lost access and offers a real undo', { timeout
   await context.route('**/v1/**', api.handle);
   try {
     const { page, errors } = await open(context, settingsPath);
-    await page.getByRole('button', { name: 'Remove Grace', exact: true }).click();
+    await page.getByRole('combobox', { name: 'Role for Grace', exact: true }).click();
+    await page.getByRole('option', { name: 'Remove access', exact: true }).click();
     await evidence(page, 'a11-remove-member-undo', async () => {
       await page
         .getByText("Grace removed. They can no longer open this project's chats, files, or instructions.", {

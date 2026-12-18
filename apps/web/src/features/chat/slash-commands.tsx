@@ -1,19 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { Editor, Range } from '@tiptap/core';
-import {
-  ArrowLeftIcon,
-  BookOpenIcon,
-  CheckIcon,
-  CpuIcon,
-  MapIcon,
-  MinimizeIcon,
-  PaperclipIcon,
-  TerminalIcon,
-} from '@tulipfarm/icons';
+import { ArrowLeftIcon, BookOpenIcon, CheckIcon, CpuIcon, MinimizeIcon, PaperclipIcon } from '@tulipfarm/icons';
 import { BrandIcon } from '@tulipfarm/sprout/brand-icon';
 import type { RichTextEditorHandle } from '@tulipfarm/sprout/rich-text-editor';
 import { requestSignal } from '@/lib/http';
 import { skillApi } from '@/features/skills/api';
+import { chatModeToneClass, matchingActiveChatModes } from './chat-modes';
 import { compactCommandName } from './compaction-copy';
 import type { ChatMode, ComposerModel } from './composer';
 import type { SkillReference } from './conversation-api';
@@ -202,38 +194,26 @@ export function useSlashCommandPicker(options: SlashCommandPickerOptions) {
             });
           }
 
-          if (state.mode && matchesQuery(filter, 'plan')) {
-            const active = state.mode.value === 'plan';
-            builtIns.push({
-              id: 'add:plan',
-              group: 'Add',
-              title: 'Plan',
-              description: active ? 'Active · Leave plan mode' : 'Enter or leave plan mode',
-              media: (
-                <span className="flex text-info">
-                  <MapIcon size="md" aria-hidden="true" />
-                </span>
-              ),
-              apply: (target, range) => {
-                target.chain().focus().deleteRange(range).run();
-                state.mode?.onChange(active ? 'normal' : 'plan');
-              },
-            });
-          }
-
-          if (state.mode && matchesQuery(filter, 'code', 'coding')) {
-            const active = state.mode.value === 'code';
-            builtIns.push({
-              id: 'add:code',
-              group: 'Add',
-              title: 'Code',
-              description: active ? 'Active · Leave code mode' : 'Enter or leave code mode',
-              media: <TerminalIcon size="md" aria-hidden="true" />,
-              apply: (target, range) => {
-                target.chain().focus().deleteRange(range).run();
-                state.mode?.onChange(active ? 'normal' : 'code');
-              },
-            });
+          if (state.mode) {
+            for (const spec of matchingActiveChatModes(filter)) {
+              const active = state.mode.value === spec.id;
+              const Icon = spec.icon;
+              builtIns.push({
+                id: `add:${spec.id}`,
+                group: 'Add',
+                title: spec.label,
+                description: active ? spec.slashActiveDescription : spec.slashDescription,
+                media: (
+                  <span className={chatModeToneClass[spec.tone]}>
+                    <Icon size="md" aria-hidden="true" />
+                  </span>
+                ),
+                apply: (target, range) => {
+                  target.chain().focus().deleteRange(range).run();
+                  state.mode?.onChange(active ? 'normal' : spec.id);
+                },
+              });
+            }
           }
 
           if (state.canCompact && !stagedRef.current && leading && matchesQuery(filter, compactCommandName)) {

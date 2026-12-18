@@ -18,7 +18,7 @@ import { turnRequester } from '@tulipfarm/conversations/turn-requester';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { knowledgeTaskSpend } from '@tulipfarm/workspace-storage/knowledge-credits';
 import { creditUnitsForProviderCost, reserveCredits } from '@tulipfarm/workspace-storage/credits';
-import { maximumTaskLimits } from './contracts.ts';
+import { readExecutionBudgetSettings } from '@tulipfarm/workspace-storage/execution-budgets';
 import {
   advancePlan,
   applyPlanningPrerequisites,
@@ -60,7 +60,7 @@ import { requireDraftSources } from './draft-sources.ts';
 const creditUnit = 1000000000000n;
 class AttemptClosed extends Error {}
 export const specialistLeaseMilliseconds = 120000;
-export const specialistAttemptLimits = { toolCalls: 16, activeMilliseconds: 600000 } as const;
+export const specialistAttemptLimits = { toolCalls: 32, activeMilliseconds: 1200000 } as const;
 export const planTaskAttempts = 3;
 export const sourceCheckBackoff = { minimumSeconds: 30, maximumSeconds: 1800, pauseSeconds: 3600 } as const;
 const minimumAllowance = { toolCalls: 1, activeMilliseconds: 1000, credits: 1 } as const;
@@ -701,6 +701,7 @@ export function createPlanRuntime(
           node =>
             node.kind === 'work' && node.state === 'ready' && node.assignee && node.assignee.kind !== 'coordinator',
         );
+        const workspaceBudgets = await readExecutionBudgetSettings(tx);
         let claimed = 0;
         for (const node of ready) {
           if (claimed >= slots) break;
@@ -708,15 +709,17 @@ export function createPlanRuntime(
           const allowance = {
             toolCalls: Math.min(
               share(headroom.toolCalls, parts),
-              node.assignee?.kind === 'specialist' ? specialistAttemptLimits.toolCalls : maximumTaskLimits.toolCalls,
+              node.assignee?.kind === 'specialist'
+                ? workspaceBudgets.planSliceToolCalls
+                : workspaceBudgets.taskToolCalls,
             ),
             activeMilliseconds: Math.min(
               share(headroom.activeMilliseconds, parts),
               node.assignee?.kind === 'specialist'
                 ? specialistAttemptLimits.activeMilliseconds
-                : maximumTaskLimits.activeMilliseconds,
+                : workspaceBudgets.taskActiveMilliseconds,
             ),
-            credits: Math.min(share(headroom.credits, parts), maximumTaskLimits.credits),
+            credits: Math.min(share(headroom.credits, parts), workspaceBudgets.taskCredits),
           };
           if (
             allowance.toolCalls < minimumAllowance.toolCalls ||
@@ -806,6 +809,9 @@ export function createPlanRuntime(
       if (
         lifecycle === 'active' &&
         plan.planning &&
+        !finalNodes.some(
+          node => node.kind === 'work' && node.assignee?.kind === 'coordinator' && node.state === 'waiting-approval',
+        ) &&
         (await loadAttempts(tx, plan.id, true)).length === 0 &&
         (await ownerEnded(tx, plan))
       ) {
@@ -1047,7 +1053,10 @@ export function createPlanRuntime(
         if (
           !task ||
           task.prerequisiteBlock ||
-          !((task.state === 'ready' && task.assignee?.kind === 'coordinator') || task.state === 'verifying')
+          !(
+            ((task.state === 'ready' || task.state === 'waiting-approval') && task.assignee?.kind === 'coordinator') ||
+            task.state === 'verifying'
+          )
         )
           throw new PlanGraphError('invalid-transition', command.task);
         for (const check of plan.planning.prerequisites)
@@ -1145,17 +1154,23 @@ export function createPlanRuntime(
             if (task.key === plan.planning.verificationTask || check.tasks.includes(task.key))
               await requirePlanEvidence(tx, actor, plan, check.evidence);
           }
-        const passed = command.report.outcome === 'passed';
+        const coordinatorOutcome = {
+          passed: { attempt: 'completed' as const, task: 'completed' as const },
+          'waiting-approval': { attempt: 'yielded' as const, task: 'waiting-approval' as const },
+          blocked: { attempt: 'failed' as const, task: 'failed' as const },
+          failed: { attempt: 'failed' as const, task: 'failed' as const },
+          unknown: { attempt: 'failed' as const, task: 'failed' as const },
+        }[command.report.outcome];
         await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_plan_attempts')} SET report=$2 WHERE id=$1`, [
           command.attemptId,
           command.report,
         ]);
-        await settle(tx, command.attemptId, passed ? 'completed' : 'failed', {
+        await settle(tx, command.attemptId, coordinatorOutcome.attempt, {
           result: command.report.summary,
           sources,
         });
-        task.state = passed ? 'completed' : 'failed';
-        task.reason = passed ? null : command.report.summary.slice(0, planLimits.reason);
+        task.state = coordinatorOutcome.task;
+        task.reason = command.report.outcome === 'passed' ? null : command.report.summary.slice(0, planLimits.reason);
         const version = await coordinatorChange(tx, workspaceId, plan, before, nodes);
         return recorded.save({ planId: plan.id, attemptId: command.attemptId, task: task.key, version });
       });

@@ -18,7 +18,8 @@ import {
 import { qualified, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { requireAgentPermission } from './saved-policy.ts';
 import { currentActivation } from './store.ts';
-import { scopeSchema, toolCallSchema, toolResultSchema } from './contracts.ts';
+import { scopeSchema, toolResultSchema } from './contracts.ts';
+import { frameworkCallSchema } from './tools-catalog.ts';
 import { createAgentChat, type ModelContinuity } from './chat.ts';
 import { requireDraftSources } from './draft-sources.ts';
 import { requireNoMcpDerived } from '@tulipfarm/access';
@@ -122,6 +123,7 @@ export function createSlackChannelAgents(options: {
   publicDelivery?: boolean;
   integrations?: Parameters<typeof createAgentChat>[2];
   google?: Parameters<typeof createAgentChat>[3];
+  chatTools?: Parameters<typeof createAgentChat>[6];
 }) {
   const { runtime } = options;
   const provider = createChannelProvider(options);
@@ -210,7 +212,7 @@ export function createSlackChannelAgents(options: {
         await requireDraftSources(tx, actor, sources, new Set(), undefined, publicOnly);
       }
     const calls = z
-      .array(z.object({ id: z.uuid(), call: toolCallSchema, result: toolResultSchema, status: z.string() }))
+      .array(z.object({ id: z.uuid(), call: frameworkCallSchema, result: toolResultSchema, status: z.string() }))
       .parse(
         (
           await tx.client.query(
@@ -229,7 +231,7 @@ export function createSlackChannelAgents(options: {
           undefined,
           publicOnly,
         );
-      if ('tableId' in call) {
+      if ('tableId' in call && typeof call.tableId === 'string') {
         if (!(await canAccessTable(tx, actor, call.tableId, 'table.row.read'))) throw new AccessDenied();
       } else if (call.tool === 'tables.list') {
         const resources = z.object({ tables: z.array(z.object({ id: z.uuid() })) }).parse(result);
@@ -860,7 +862,7 @@ export function createSlackChannelAgents(options: {
       throw new AccessDenied();
     await requireRequests(tx, workspaceId, actor, row.root, [runId, ...row.history_run_ids]);
     const calls = z
-      .array(z.object({ id: z.uuid(), call: toolCallSchema, result: toolResultSchema, status: z.string() }))
+      .array(z.object({ id: z.uuid(), call: frameworkCallSchema, result: toolResultSchema, status: z.string() }))
       .parse(
         (
           await tx.client.query(
@@ -871,7 +873,7 @@ export function createSlackChannelAgents(options: {
       );
     for (const { id, call, result, status } of calls) {
       if (status === 'completed') await requireDraftSources(tx, actor, await resultSources(tx, call, result, actor));
-      if ('tableId' in call) {
+      if ('tableId' in call && typeof call.tableId === 'string') {
         for (const principal of [actor, { kind: 'agent' as const, runId }])
           if (!(await canAccessTable(tx, principal, call.tableId, 'table.row.read'))) throw new AccessDenied();
       } else if (call.tool === 'tables.list') {
@@ -944,7 +946,15 @@ export function createSlackChannelAgents(options: {
             delivery.sources(tx, workspaceId, actor, runId, new Set(), true),
         })
     : undefined;
-  const chat = createAgentChat(runtime, options.model, options.integrations, options.google, guard, slack);
+  const chat = createAgentChat(
+    runtime,
+    options.model,
+    options.integrations,
+    options.google,
+    guard,
+    slack,
+    options.chatTools,
+  );
   async function openDm(
     tx: AuthorizationTransaction,
     workspaceId: string,
@@ -1208,7 +1218,7 @@ export function createSlackChannelAgents(options: {
         await admit(workspaceId, candidate.id);
       } catch (error) {
         if (error instanceof AccessDenied && !(error instanceof SourceAuthorizationUnavailable)) {
-          const target = await transaction(workspaceId, 'write', tx => recordSlackRejection(tx, candidate.id));
+          const target = await transaction(workspaceId, 'read', tx => recordSlackRejection(tx, candidate.id));
           await announceSlackRejection({
             surface: 'channel',
             workspaceId,
@@ -1226,7 +1236,7 @@ export function createSlackChannelAgents(options: {
               : reauthorize
                 ? 300
                 : 30;
-          await transaction(workspaceId, 'write', tx =>
+          await transaction(workspaceId, 'read', tx =>
             tx.client.query(
               `INSERT INTO ${table(tx, 'tf_slack_agent_admission_waits')} (event_id,state,next_attempt_at) VALUES ($1,$2,clock_timestamp()+$3*interval '1 second') ON CONFLICT (event_id) DO UPDATE SET state=EXCLUDED.state,next_attempt_at=EXCLUDED.next_attempt_at,attempts=tf_slack_agent_admission_waits.attempts+1`,
               [candidate.id, reauthorize ? 'reauthorization-required' : 'retry', seconds],
@@ -1251,7 +1261,7 @@ export function createSlackChannelAgents(options: {
   async function process(work: { workspaceId: string; eventId: string }) {
     const { workspaceId, eventId } = work;
     if (!(await slackCredentialsReady(runtime, work))) return 'idle';
-    const ready = await transaction(workspaceId, 'write', async tx => {
+    const ready = await transaction(workspaceId, 'read', async tx => {
       const row = z
         .object({ model_started: z.boolean(), status: z.string() })
         .optional()
@@ -1281,7 +1291,7 @@ export function createSlackChannelAgents(options: {
     if (!ready) return 'idle';
     try {
       if (options.publicDelivery && ready.replyPending)
-        await transaction(workspaceId, 'write', async tx => {
+        await transaction(workspaceId, 'read', async tx => {
           await guard(tx, workspaceId, eventId);
           const row = z
             .object({ root: rootSchema, bot_credential: z.unknown(), request_snapshot: messageSchema })
@@ -1313,7 +1323,7 @@ export function createSlackChannelAgents(options: {
     } catch (error) {
       if (!(error instanceof AccessDenied)) throw error;
       blockedReply();
-      await transaction(workspaceId, 'write', tx =>
+      await transaction(workspaceId, 'read', tx =>
         tx.client.query(
           `UPDATE ${table(tx, 'tf_slack_agent_turns')} SET state='blocked' WHERE event_id=$1 AND state IN ('pending','retry')`,
           [eventId],
@@ -1321,7 +1331,7 @@ export function createSlackChannelAgents(options: {
       );
       return 'blocked';
     }
-    await transaction(workspaceId, 'write', tx =>
+    await transaction(workspaceId, 'read', tx =>
       tx.client.query(
         `UPDATE ${table(tx, 'tf_slack_agent_turns')} SET next_attempt_at=clock_timestamp() WHERE event_id=$1 AND state IN ('pending','retry')`,
         [eventId],
@@ -1329,7 +1339,7 @@ export function createSlackChannelAgents(options: {
     );
     const status = await transaction(
       workspaceId,
-      'write',
+      'read',
       async tx =>
         (await tx.client.query(`SELECT status FROM ${table(tx, 'tf_agent_chat_turns')} WHERE id=$1`, [eventId])).rows[0]
           ?.status,
@@ -1338,7 +1348,7 @@ export function createSlackChannelAgents(options: {
     const attempt = randomUUID();
     const claimed = await transaction(
       workspaceId,
-      'write',
+      'read',
       async tx =>
         (
           await tx.client.query(
@@ -1348,7 +1358,7 @@ export function createSlackChannelAgents(options: {
         ).rowCount,
     );
     if (!claimed) return 'idle';
-    return transaction(workspaceId, 'write', async tx => {
+    return transaction(workspaceId, 'read', async tx => {
       const row = z
         .object({
           root: rootSchema,

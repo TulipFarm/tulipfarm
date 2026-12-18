@@ -18,6 +18,7 @@ import { BrowserSettingsReview } from './browser-settings';
 
 export function RevisionReview({
   workspaceId,
+  formId = 'agent-definition-form',
   definition,
   scopes,
   confirm,
@@ -25,6 +26,7 @@ export function RevisionReview({
   saved,
 }: {
   workspaceId: string;
+  formId?: string;
   definition: AgentDetail['definition'] | null;
   scopes: AgentDetail['activations'][number]['scope'][];
   confirm: () => void;
@@ -38,9 +40,7 @@ export function RevisionReview({
     <AlertDialog open={definition !== null} onOpenChange={open => !open && close()}>
       <AlertDialogContent
         initialFocus={title}
-        finalFocus={() =>
-          document.querySelector<HTMLElement>('#agent-definition-form button[type="submit"]:last-child')
-        }
+        finalFocus={() => document.querySelector<HTMLElement>(`#${formId} button[type="submit"]:last-child`)}
       >
         <AlertDialogTitle ref={title} tabIndex={-1}>
           Review new access before activating

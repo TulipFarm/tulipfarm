@@ -3,9 +3,9 @@ import { z } from 'zod';
 import { browserSessionStateSchema, browserSiteOf } from '@tulipfarm/browser/contracts';
 import { grantSchema, type SecretGrant } from '@/features/secrets/contracts';
 import { apiOrigin } from '@/lib/auth';
-import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { useFeatureChanges, useFeatureRead } from '@/lib/query';
 import { TableRequestError } from '@/features/tables/request-state';
+import { createTableRequester } from '@/features/tables/table-request';
 
 const browserLoginSummarySchema = z.object({
   id: z.uuid(),
@@ -41,21 +41,24 @@ export function browserLoginErrorMessage(error: unknown) {
 }
 
 const listSchema = z.object({ enabled: z.boolean(), logins: z.array(browserLoginSummarySchema) });
+const profileSummarySchema = z.object({
+  sites: z.array(z.string()),
+  savedAt: z.string().nullable(),
+});
+const profileSchema = profileSummarySchema.extend({ enabled: z.boolean() });
+export type BrowserProfileState = z.infer<typeof profileSchema>;
 const stateSchema = z.object({ browser: browserSessionStateSchema });
 
 export function browserLoginsApi(workspaceId: string) {
   const workspace = `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}`;
   const base = `${workspace}/browser-logins`;
+  const profileBase = `${workspace}/browser-profile`;
   const chat = (chatId: string) => `${workspace}/conversations/${encodeURIComponent(chatId)}/browser/logins`;
-  async function request(url: string, signal: AbortSignal, method = 'GET', body?: unknown) {
-    const response = await jsonResponse(url, { method, cache: 'no-store', signal, body });
-    const value = await readJson(response, true);
-    if (!response.ok) {
-      const code = responseError(value, 'browser-logins-unavailable');
-      throw new TableRequestError(response.status, code, messages[code] ?? messages['browser-logins-unavailable']!);
-    }
-    return value;
-  }
+  const request = createTableRequester({
+    fallbackCode: 'browser-logins-unavailable',
+    messages,
+    fallbackMessage: messages['browser-logins-unavailable']!,
+  });
   const login = (id: string) => `${base}/${encodeURIComponent(id)}`;
   const timeout = () => AbortSignal.timeout(15_000);
   return {
@@ -74,12 +77,23 @@ export function browserLoginsApi(workspaceId: string) {
       stateSchema.parse(
         await request(`${chat(chatId)}/${encodeURIComponent(id)}/load`, AbortSignal.timeout(30_000), 'POST'),
       ).browser,
+    profile: async (signal: AbortSignal) => profileSchema.parse(await request(profileBase, signal)),
+    clearProfile: async () => {
+      await request(profileBase, timeout(), 'DELETE');
+    },
+    removeProfileSite: async (site: string) =>
+      profileSummarySchema.parse(
+        await request(`${profileBase}/sites/${encodeURIComponent(site)}`, timeout(), 'DELETE'),
+      ),
+    shareProfileSite: async (input: { name: string; site: string; grants?: SecretGrant[] }) =>
+      browserLoginSummarySchema.parse(await request(`${profileBase}/share`, timeout(), 'POST', input)),
   };
 }
 
 export const browserLoginKeys = {
   all: ['browser-logins'] as const,
   list: (site?: string) => ['browser-logins', 'list', site ?? ''] as const,
+  profile: ['browser-logins', 'profile'] as const,
 };
 
 export function useBrowserLoginsApi(workspaceId: string) {
@@ -89,6 +103,11 @@ export function useBrowserLoginsApi(workspaceId: string) {
 export function useBrowserLogins(workspaceId: string, site?: string, enabled = true) {
   const api = useBrowserLoginsApi(workspaceId);
   return useFeatureRead({ key: browserLoginKeys.list(site), load: signal => api.list(signal, site), enabled });
+}
+
+export function useBrowserProfile(workspaceId: string, enabled = true) {
+  const api = useBrowserLoginsApi(workspaceId);
+  return useFeatureRead({ key: browserLoginKeys.profile, load: signal => api.profile(signal), enabled });
 }
 
 export function useBrowserLoginChanges() {

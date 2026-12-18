@@ -9,7 +9,15 @@ import {
   type SubagentCard,
 } from './events.ts';
 import type { ConversationRuntime, ReplyFence } from './runtime.ts';
-import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
+import { afterCommit, commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
+import {
+  appendConversationStream,
+  conversationStreamKey,
+  getTurnStreamBuffer,
+  publishRealtimeEvent,
+  setTurnStreamBuffer,
+  turnStreamKey,
+} from '@tulipfarm/workspace-storage/realtime';
 import { log } from '@tulipfarm/observability';
 import type { SourceDependency } from '@tulipfarm/access';
 
@@ -21,12 +29,26 @@ export const stoppedReplyVersion = 47;
 export const notificationPayloadLimit = 7000;
 const payloadBytes = (payload: unknown) => Buffer.byteLength(JSON.stringify(payload));
 
+async function publishConversationNotification(payload: ConversationNotification) {
+  const serialized = JSON.stringify(payload);
+  const streamId = await appendConversationStream(
+    conversationStreamKey(payload.workspaceId, payload.conversationId),
+    serialized,
+  );
+  return publishRealtimeEvent(
+    conversationEventChannel,
+    streamId ? JSON.stringify({ ...payload, streamId }) : serialized,
+  );
+}
+
 export async function notifyConversationChange(
   tx: Pick<AuthorizationTransaction, 'client'>,
   change: Address & { turnId?: string; settled?: boolean; planId?: string },
 ) {
   const payload: ConversationNotification = { kind: 'changed', ...change };
-  await tx.client.query('SELECT pg_notify($1, $2)', [conversationEventChannel, JSON.stringify(payload)]);
+  afterCommit(tx.client, () => {
+    void publishConversationNotification(payload);
+  });
 }
 
 export async function notifyLayoutCalls(
@@ -34,8 +56,11 @@ export async function notifyLayoutCalls(
   update: Address & StreamLayoutCalls,
 ) {
   const payload: ConversationNotification = { kind: 'layout-calls', ...update };
-  if (payloadBytes(payload) < notificationPayloadLimit)
-    await tx.client.query('SELECT pg_notify($1, $2)', [conversationEventChannel, JSON.stringify(payload)]);
+  if (payloadBytes(payload) < notificationPayloadLimit) {
+    afterCommit(tx.client, () => {
+      void publishConversationNotification(payload);
+    });
+  }
 }
 
 export async function notifyConversationTool(
@@ -43,7 +68,9 @@ export async function notifyConversationTool(
   update: Address & StreamTool,
 ) {
   const payload: ConversationNotification = { kind: 'tool', ...update };
-  await tx.client.query('SELECT pg_notify($1, $2)', [conversationEventChannel, JSON.stringify(payload)]);
+  afterCommit(tx.client, () => {
+    void publishConversationNotification(payload);
+  });
 }
 
 export function streamTextPayloads(
@@ -112,6 +139,45 @@ export function createReplyTextPublisher(
   const subagentCards = new Map<string, { seq: number; cards: readonly SubagentCard[] | null }>();
   let subagentTimer: ReturnType<typeof setTimeout> | null = null;
 
+  const bufferKey = turnStreamKey(fence.workspaceId, fence.conversationId, fence.turnId, fence.generation, fence.epoch);
+  let firstTextRecorded = false;
+  let lastBufferedText = '';
+  let bufferChain: Promise<void> = Promise.resolve();
+
+  function writeBuffer(nextText?: string): Promise<void> {
+    const step = bufferChain.then(async () => {
+      if (nextText !== undefined) lastBufferedText = nextText;
+      let bufferedText = lastBufferedText;
+      if (!bufferedText && nextText === undefined) {
+        const existingRaw = await getTurnStreamBuffer(bufferKey);
+        if (existingRaw) {
+          try {
+            const parsed = JSON.parse(existingRaw) as { generation?: unknown; epoch?: unknown; text?: unknown };
+            if (
+              parsed.generation === fence.generation &&
+              parsed.epoch === fence.epoch &&
+              typeof parsed.text === 'string'
+            ) {
+              bufferedText = parsed.text;
+              lastBufferedText = bufferedText;
+            }
+          } catch {}
+        }
+      }
+      await setTurnStreamBuffer(
+        bufferKey,
+        JSON.stringify({
+          generation: fence.generation,
+          epoch: fence.epoch,
+          text: bufferedText,
+          sources: sources(),
+        }),
+      );
+    });
+    bufferChain = step.catch(() => {});
+    return step;
+  }
+
   function flushSubagents() {
     subagentTimer = null;
     const payloads: ConversationNotification[] = [];
@@ -132,12 +198,9 @@ export function createReplyTextPublisher(
     const fitting = payloads.filter(payload => payloadBytes(payload) < notificationPayloadLimit);
     if (!fitting.length) return;
     progressed = progressed
-      .then(() =>
-        runtime.transaction(fence.workspaceId, commonCompatibility, async tx => {
-          for (const payload of fitting)
-            await tx.client.query('SELECT pg_notify($1, $2)', [conversationEventChannel, JSON.stringify(payload)]);
-        }),
-      )
+      .then(async () => {
+        for (const payload of fitting) await publishConversationNotification(payload);
+      })
       .catch(() => {});
   }
 
@@ -166,18 +229,8 @@ export function createReplyTextPublisher(
     layoutSent = { step, json: null, seq: current.seq + payloads.length };
     layoutStartedAt = Date.now();
     try {
-      await runtime.transaction(fence.workspaceId, commonCompatibility, async tx => {
-        if (tx.commonVersion < stoppedReplyVersion) return;
-        await tx.client.query(
-          `UPDATE ${qualified(tx.schema, 'tf_conversation_turns')} SET streamed=CASE
-            WHEN (streamed->>'generation')::integer=$3 AND (streamed->>'epoch')::integer=$4 THEN jsonb_set(streamed,'{sources}',$5::jsonb)
-            ELSE jsonb_build_object('generation',$3::integer,'epoch',$4::integer,'text','','sources',$5::jsonb) END
-          WHERE id=$1 AND conversation_id=$2 AND generation=$3 AND attempt_epoch=$4 AND status='processing'`,
-          [fence.turnId, fence.conversationId, fence.generation, fence.epoch, JSON.stringify(sources())],
-        );
-        for (const payload of payloads)
-          await tx.client.query('SELECT pg_notify($1, $2)', [conversationEventChannel, JSON.stringify(payload)]);
-      });
+      await writeBuffer();
+      for (const payload of payloads) await publishConversationNotification(payload);
       layoutSent = { step, json, seq: layoutSent.seq };
     } catch {
       log('warn', 'activity', 'call_failed', { operation: 'chat.layout-stream', 'error.type': 'publish-failed' });
@@ -213,23 +266,24 @@ export function createReplyTextPublisher(
     sent = { step, text: null, seq: current.seq + payloads.length };
     startedAt = Date.now();
     try {
-      await runtime.transaction(fence.workspaceId, commonCompatibility, async tx => {
-        if (tx.commonVersion >= 1 && text.trim())
-          await tx.client.query(
-            `UPDATE ${qualified(tx.schema, 'tf_conversation_turns')} SET timing_first_text_at=clock_timestamp()
+      if (!firstTextRecorded && text.trim()) {
+        firstTextRecorded = true;
+        try {
+          await runtime.transaction(fence.workspaceId, commonCompatibility, async tx => {
+            if (tx.commonVersion >= 1)
+              await tx.client.query(
+                `UPDATE ${qualified(tx.schema, 'tf_conversation_turns')} SET timing_first_text_at=clock_timestamp()
           WHERE id=$1 AND conversation_id=$2 AND generation=$3 AND attempt_epoch=$4 AND status='processing'
             AND lease_until>clock_timestamp() AND timing_started_at IS NOT NULL AND timing_first_text_at IS NULL`,
-            [fence.turnId, fence.conversationId, fence.generation, fence.epoch],
-          );
-        if (tx.commonVersion >= stoppedReplyVersion)
-          await tx.client.query(
-            `UPDATE ${qualified(tx.schema, 'tf_conversation_turns')} SET streamed=jsonb_build_object('generation',$3::integer,'epoch',$4::integer,'text',$5::text,'sources',$6::jsonb)
-          WHERE id=$1 AND conversation_id=$2 AND generation=$3 AND attempt_epoch=$4 AND status='processing'`,
-            [fence.turnId, fence.conversationId, fence.generation, fence.epoch, text, JSON.stringify(sources())],
-          );
-        for (const payload of payloads)
-          await tx.client.query('SELECT pg_notify($1, $2)', [conversationEventChannel, JSON.stringify(payload)]);
-      });
+                [fence.turnId, fence.conversationId, fence.generation, fence.epoch],
+              );
+          });
+        } catch {
+          log('warn', 'activity', 'call_failed', { operation: 'chat.text-stream', 'error.type': 'first-text-timing' });
+        }
+      }
+      await writeBuffer(text);
+      for (const payload of payloads) await publishConversationNotification(payload);
       sent = { step, text, seq: sent.seq };
     } catch {
       log('warn', 'activity', 'call_failed', { operation: 'chat.text-stream', 'error.type': 'publish-failed' });
@@ -284,13 +338,7 @@ export function createReplyTextPublisher(
         ...(status ? { status, toolRounds: toolRounds ?? 0, seq: progressSeq++ } : {}),
         ...(status === 'tool' && tool ? { tool: tool.slice(0, 64) } : {}),
       };
-      progressed = progressed
-        .then(() =>
-          runtime.transaction(fence.workspaceId, commonCompatibility, async tx => {
-            await tx.client.query('SELECT pg_notify($1, $2)', [conversationEventChannel, JSON.stringify(payload)]);
-          }),
-        )
-        .catch(() => {});
+      progressed = progressed.then(() => publishConversationNotification(payload)).catch(() => {});
     },
     async close() {
       if (closed) return;

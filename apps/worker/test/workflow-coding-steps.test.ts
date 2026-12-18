@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   allowsGitHubSecretDestinations,
   canPushRepository,
+  codingStepPrompt,
   completedCodingStepResult,
   ensureFork,
   ensureForkResult,
@@ -11,6 +12,7 @@ import {
   formatGitHubPullRequestFailure,
   openPullRequest,
   openPullRequestResult,
+  pullRequestBody,
   repositoryAccount,
   secretGitHubAccount,
 } from '../src/workflow-coding-steps.ts';
@@ -175,7 +177,7 @@ test('ensureFork creates a fork, waits until its branches exist, and returns nul
   assert.equal(await canPushRepository('t', 'private/blocked'), false);
 });
 
-test('coding step results preserve opening text and trailing RESULT_JSON footer for >4000-char messages', () => {
+test('coding step results preserve full >4000-char messages without truncation', () => {
   const opening = 'Investigated the failing workflow step and updated the handler.\n';
   const footer = '\nRESULT_JSON: {"outcome":"fixed","filesChanged":2}';
   const longMessage = `${opening}${'m'.repeat(5500)}${footer}`;
@@ -193,17 +195,11 @@ test('coding step results preserve opening text and trailing RESULT_JSON footer 
 
   const completed = completedCodingStepResult(job, baseOutcome, null, null);
   assert.equal(completed.kind, 'completed');
-  assert.equal(Array.from(completed.output.message).length, 4000);
-  assert.ok(completed.output.message.startsWith(opening));
-  assert.ok(completed.output.message.includes('\n…[truncated]…\n'));
-  assert.ok(completed.output.message.endsWith(footer));
+  assert.equal(completed.output.message, longMessage);
 
   const failed = failedCodingStepResult({ ...baseOutcome, status: 'failed', exitCode: 1 });
   assert.ok(failed && failed.kind === 'failed');
-  assert.equal(Array.from(failed.message).length, 4000);
-  assert.ok(failed.message.startsWith(opening));
-  assert.ok(failed.message.includes('\n…[truncated]…\n'));
-  assert.ok(failed.message.endsWith(footer));
+  assert.equal(failed.message, longMessage);
 });
 
 test('fork and pull request failure results include GitHub status, message, and githubSecret guidance on 403 integration errors', async t => {
@@ -284,4 +280,17 @@ test('secretGitHubAccount returns null when secrets are disabled or lookup fails
     ),
     null,
   );
+});
+
+test('codingStepPrompt instructs the agent not to push or open a PR when pullRequest is enabled', () => {
+  assert.equal(codingStepPrompt({ prompt: 'Inspect the repo.', pullRequest: false }), 'Inspect the repo.');
+  const withPr = codingStepPrompt({ prompt: 'Add entry to README.md.', pullRequest: true });
+  assert.ok(withPr.startsWith('Add entry to README.md.'));
+  assert.match(withPr, /Do not run git push/);
+  assert.match(withPr, /ready-to-publish pull request description/);
+});
+
+test('pullRequestBody uses only the trimmed final message without appending an internal workflow footer', () => {
+  assert.equal(pullRequestBody('  Adds TulipFarm to README.md.  \n'), 'Adds TulipFarm to README.md.');
+  assert.equal(pullRequestBody('   \n  '), 'Automated changes from a coding agent.');
 });

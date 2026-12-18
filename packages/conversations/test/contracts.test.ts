@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   chatTitleSchema,
   displayPartSchema,
+  extractPromptText,
   initialTitle,
   sendMessageSchema,
   shortenTitle,
@@ -197,6 +198,20 @@ test('ordered exact text stays unchanged while titles collapse whitespace and pr
   assert.equal(initialTitle([{ kind: 'text', text: ' \n ' }]), 'New chat');
 });
 
+test('extractPromptText collapses text parts, ignores non-text parts, and truncates long prompts', () => {
+  assert.equal(
+    extractPromptText([
+      { kind: 'text', text: '  Hello\n\tworld\uFFFC' },
+      { kind: 'file', fileId: randomUUID() },
+      { kind: 'text', text: '  again ' },
+    ]),
+    'Hello world again',
+  );
+  assert.equal(extractPromptText([{ kind: 'file', fileId: randomUUID() }]), '');
+  const long = extractPromptText([{ kind: 'text', text: 'a'.repeat(600) }], 20);
+  assert.equal(long, `${'a'.repeat(19)}…`);
+});
+
 test('a fallback title that is too long ends at the last whole word with an ellipsis', () => {
   const title = initialTitle([
     { kind: 'text', text: 'Count the rows in Leads where the stage is Won. Reply only with the word done.' },
@@ -233,7 +248,7 @@ test('chat titles allow 50 visible characters and reject invalid Unicode', () =>
   for (const title of ['', '  ', '\0', '\ud800']) assert.equal(chatTitleSchema.safeParse(title).success, false);
 });
 
-test('untrusted input cannot select authors, cards, attachments, invalid Unicode or oversized text', () => {
+test('untrusted input cannot select authors, cards, attachments, or invalid Unicode while accepting long text', () => {
   const input = { commandId: randomUUID(), messageId: randomUUID(), parts: [{ kind: 'text', text: 'valid' }] };
   for (const parts of [
     [],
@@ -241,10 +256,13 @@ test('untrusted input cannot select authors, cards, attachments, invalid Unicode
     [{ kind: 'attachment', id: randomUUID() }],
     [{ kind: 'text', text: '\0' }],
     [{ kind: 'text', text: '\ud800' }],
-    [{ kind: 'text', text: '😀'.repeat(20000) }],
   ]) {
     assert.equal(sendMessageSchema.safeParse({ ...input, parts }).success, false);
   }
+  assert.equal(
+    sendMessageSchema.safeParse({ ...input, parts: [{ kind: 'text', text: '😀'.repeat(20000) }] }).success,
+    true,
+  );
   assert.equal(sendMessageSchema.safeParse({ ...input, author: 'assistant' }).success, false);
   assert.equal(
     renameChatSchema.parse({ commandId: randomUUID(), expectedRevision: 0, title: '  My title  ' }).title,

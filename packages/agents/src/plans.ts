@@ -33,6 +33,7 @@ import {
   planListItemSchema,
   planDocumentSchema,
   planReceiptSchema,
+  planTaskSpecSchema,
   planTaskStateSchema,
   planViewSchema,
   PlanGraphError,
@@ -58,6 +59,7 @@ import {
 export const planCompatibility = Object.freeze({ minimum: 19, maximum: commonCompatibility.maximum });
 export const planApprovalVersion = 33;
 export const planDocumentsVersion = 34;
+export const planTaskSpecsVersion = 149;
 export type PlanTransaction = AgentTransaction & { commonVersion: number };
 
 const planRowSchema = z.object({
@@ -94,6 +96,7 @@ const taskRowSchema = z.object({
   title: z.string(),
   brief: z.string(),
   criteria: z.array(z.string()),
+  specs: z.array(planTaskSpecSchema).default([]),
   agentId: uuidSchema.nullable(),
   agentName: z.string().nullable(),
   coordinator: z.boolean(),
@@ -125,14 +128,17 @@ export const toNode = (task: TaskRow): PlanNode => ({
   title: task.title,
   brief: task.brief,
   criteria: task.criteria,
+  specs: task.specs,
   reason: task.reason,
 });
 
-export async function loadTasks(tx: AgentTransaction, planId: string) {
+export async function loadTasks(tx: AgentTransaction & { commonVersion?: number }, planId: string) {
+  const hasSpecs = (tx.commonVersion ?? 0) >= planTaskSpecsVersion;
   return z.array(taskRowSchema).parse(
     (
       await tx.client.query(
         `SELECT t.id, t.key, t.parent_key AS parent, t.position, t.kind, t.order_mode AS "order", t.title, t.brief, t.criteria,
+      ${hasSpecs ? 't.specs' : `'[]'::jsonb AS specs`},
       t.agent_id AS "agentId", t.coordinator, t.specialist_key AS specialist, t.state, t.reason,
       COALESCE((SELECT array_agg(d.depends_on_key ORDER BY d.depends_on_key) FROM ${relation(tx, 'tf_agent_plan_dependencies')} d WHERE d.plan_id=t.plan_id AND d.task_key=t.key), '{}') AS "dependsOn",
       (SELECT f.definition->>'name' FROM ${relation(tx, 'tf_agent_activations')} a JOIN ${relation(tx, 'tf_agent_definitions')} f ON f.agent_id=a.agent_id AND f.revision=a.definition_revision
@@ -217,12 +223,13 @@ export async function pausePlanWork(tx: AgentTransaction, planId: string, nodes:
   }
 }
 export async function persist(
-  tx: AgentTransaction,
+  tx: AgentTransaction & { commonVersion?: number },
   planId: string,
   version: number,
   before: ReadonlyMap<string, PlanNode>,
   after: readonly PlanNode[],
 ) {
+  const hasSpecs = (tx.commonVersion ?? 0) >= planTaskSpecsVersion;
   const changes: unknown[] = [];
   for (const node of after) {
     const agentId = node.assignee?.kind === 'agent' ? node.assignee.agentId : null;
@@ -231,7 +238,10 @@ export async function persist(
     const prior = before.get(node.key);
     if (!prior) {
       await tx.client.query(
-        `INSERT INTO ${relation(tx, 'tf_agent_plan_tasks')} (id,plan_id,key,parent_key,position,kind,order_mode,title,brief,criteria,agent_id,specialist_key,state,reason,created_version,coordinator)
+        hasSpecs
+          ? `INSERT INTO ${relation(tx, 'tf_agent_plan_tasks')} (id,plan_id,key,parent_key,position,kind,order_mode,title,brief,criteria,agent_id,specialist_key,state,reason,created_version,coordinator,specs)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`
+          : `INSERT INTO ${relation(tx, 'tf_agent_plan_tasks')} (id,plan_id,key,parent_key,position,kind,order_mode,title,brief,criteria,agent_id,specialist_key,state,reason,created_version,coordinator)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
         [
           randomUUID(),
@@ -250,6 +260,7 @@ export async function persist(
           node.reason ?? null,
           version,
           coordinator,
+          ...(hasSpecs ? [JSON.stringify(node.specs ?? [])] : []),
         ],
       );
       changes.push({ op: 'add', key: node.key, state: node.state });
@@ -257,12 +268,15 @@ export async function persist(
       prior.title !== node.title ||
       prior.brief !== node.brief ||
       canonicalJson(prior.criteria) !== canonicalJson(node.criteria) ||
+      canonicalJson(prior.specs ?? []) !== canonicalJson(node.specs ?? []) ||
       canonicalJson(prior.assignee) !== canonicalJson(node.assignee) ||
       (node.kind === 'work' && prior.state !== node.state) ||
       (prior.reason ?? null) !== (node.reason ?? null)
     ) {
       await tx.client.query(
-        `UPDATE ${relation(tx, 'tf_agent_plan_tasks')} SET title=$3,brief=$4,criteria=$5,agent_id=$6,specialist_key=$7,state=$8,reason=$9,coordinator=$10,updated_at=clock_timestamp() WHERE plan_id=$1 AND key=$2`,
+        hasSpecs
+          ? `UPDATE ${relation(tx, 'tf_agent_plan_tasks')} SET title=$3,brief=$4,criteria=$5,agent_id=$6,specialist_key=$7,state=$8,reason=$9,coordinator=$10,specs=$11,updated_at=clock_timestamp() WHERE plan_id=$1 AND key=$2`
+          : `UPDATE ${relation(tx, 'tf_agent_plan_tasks')} SET title=$3,brief=$4,criteria=$5,agent_id=$6,specialist_key=$7,state=$8,reason=$9,coordinator=$10,updated_at=clock_timestamp() WHERE plan_id=$1 AND key=$2`,
         [
           planId,
           node.key,
@@ -274,6 +288,7 @@ export async function persist(
           node.kind === 'group' ? 'pending' : node.state,
           node.reason ?? null,
           coordinator,
+          ...(hasSpecs ? [JSON.stringify(node.specs ?? [])] : []),
         ],
       );
       changes.push({
@@ -395,6 +410,7 @@ export async function contentDigest(tx: PlanTransaction, planId: string) {
       title: task.title,
       brief: task.brief,
       criteria: task.criteria,
+      ...(task.specs.length ? { specs: task.specs } : {}),
       dependsOn: task.dependsOn,
       assignee: task.coordinator
         ? 'Main agent'
@@ -695,6 +711,7 @@ export function createAgentPlans(
         title: task.title,
         brief: task.brief,
         criteria: task.criteria,
+        specs: task.specs,
         dependsOn: task.dependsOn,
         state: task.state,
         reason: task.state === 'blocked' && !task.reason ? (blockReasons.get(task.key) ?? null) : task.reason,
@@ -1055,10 +1072,32 @@ export function createAgentPlans(
           }
           lifecycleChanges.push({ op: 'lifecycle', to: 'active' });
           if (plan.planning) {
-            const turnId =
-              sourceTurnId ??
-              (
-                await createConversations(boundRuntime(tx, workspaceId)).send(workspaceId, user, plan.chatId, {
+            let turnId = sourceTurnId;
+            if (!turnId) {
+              const conversations = createConversations(boundRuntime(tx, workspaceId));
+              await tx.client.query(`SELECT id FROM ${relation(tx, 'tf_conversations')} WHERE id=$1 FOR UPDATE`, [
+                plan.chatId,
+              ]);
+              const failed = z.array(z.object({ id: uuidSchema, generation: z.number().int() })).parse(
+                (
+                  await tx.client.query(
+                    `SELECT t.id, t.generation FROM ${relation(tx, 'tf_conversation_turns')} t
+                      WHERE t.conversation_id=$1 AND t.status='failed'
+                        AND (t.plan_id=$2 OR t.id=(SELECT source_turn_id FROM ${relation(tx, 'tf_agent_plans')} WHERE id=$2)
+                          OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_attempts')} a WHERE a.plan_id=$2 AND a.turn_id=t.id)
+                          OR (t.error_code='plan-budget' AND EXISTS (SELECT 1 FROM ${relation(tx, 'tf_conversation_messages')} m WHERE m.id=t.source_message_id AND m.membership_id=$3)))
+                      ORDER BY t.accepted_sequence FOR UPDATE OF t`,
+                    [plan.chatId, plan.id, actor.membershipId],
+                  )
+                ).rows,
+              );
+              for (const turn of failed)
+                await conversations.cancel(workspaceId, user, plan.chatId, turn.id, {
+                  commandId: randomUUID(),
+                  expectedGeneration: turn.generation,
+                });
+              turnId = (
+                await conversations.send(workspaceId, user, plan.chatId, {
                   commandId: requestId,
                   messageId: requestId,
                   mode: 'normal',
@@ -1073,6 +1112,7 @@ export function createAgentPlans(
                   ],
                 })
               ).turnId;
+            }
             const linked = await tx.client.query(
               `UPDATE ${relation(tx, 'tf_conversation_turns')} t SET plan_id=$2
               FROM ${relation(tx, 'tf_conversation_messages')} m WHERE t.id=$1 AND t.conversation_id=$3

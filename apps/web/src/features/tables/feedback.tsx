@@ -125,10 +125,12 @@ export function UnsavedChanges({
   dirty,
   allowNavigation,
   keepsEdits: own,
+  onDiscard,
 }: {
   dirty: boolean;
   allowNavigation?: { current: boolean };
   keepsEdits?: KeepsEdits;
+  onDiscard?: () => void;
 }) {
   const keepsEdits = own ?? use(KeepsEditsContext);
   const blocker = useBlocker({
@@ -148,7 +150,13 @@ export function UnsavedChanges({
         <AlertDialogDescription>Your unsaved edits will be lost if you leave this page.</AlertDialogDescription>
         <AlertDialogFooter>
           <AlertDialogCancel onClick={() => blocker.reset?.()}>Keep editing</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" onClick={() => blocker.proceed?.()}>
+          <AlertDialogAction
+            variant="destructive"
+            onClick={() => {
+              onDiscard?.();
+              blocker.proceed?.();
+            }}
+          >
             Discard changes
           </AlertDialogAction>
         </AlertDialogFooter>

@@ -1,4 +1,9 @@
 import { canonicalEmail } from '@tulipfarm/workspaces/canonical-email';
+import {
+  disposableEmailBlockingEnabled,
+  disposableEmailDomains,
+  isDisposableEmail,
+} from '@tulipfarm/workspaces/disposable-email';
 import { avatarImageSchema } from '@tulipfarm/workspaces/contracts';
 import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
@@ -15,6 +20,24 @@ export const authMethods = ['password', 'magic-link', 'google'] as const;
 export type AuthMethod = (typeof authMethods)[number];
 
 const loopbackHosts = ['127.0.0.1', 'localhost', '::1'];
+
+function isLoopbackUrl(value: string | undefined) {
+  if (!value?.trim()) return true;
+  if (!URL.canParse(value)) return false;
+  const host = new URL(value).hostname.replace(/^\[(.*)\]$/, '$1').toLowerCase();
+  return loopbackHosts.includes(host);
+}
+
+export function localModeAllowed(env: NodeJS.ProcessEnv = process.env) {
+  return (
+    env.TULIPFARM_LOCAL_MODE?.trim().toLowerCase() === 'true' &&
+    !env.EMAIL_PROVIDER &&
+    !env.ACS_CONNECTION_STRING &&
+    !env.SMTP_HOST &&
+    isLoopbackUrl(env.BETTER_AUTH_URL) &&
+    isLoopbackUrl(env.WEB_ORIGIN)
+  );
+}
 
 export function devSessionsAllowed(env: NodeJS.ProcessEnv = process.env) {
   return (
@@ -89,6 +112,18 @@ export function authConfig() {
 const accountExists = () =>
   new APIError('CONFLICT', { code: 'ACCOUNT_EXISTS', message: 'An account already exists for this address.' });
 
+const disposableEmailNotAllowed = () =>
+  new APIError('BAD_REQUEST', {
+    code: 'DISPOSABLE_EMAIL_NOT_ALLOWED',
+    message: 'Temporary or disposable email addresses are not allowed. Use a permanent email address.',
+  });
+
+const accountBlocked = () =>
+  new APIError('FORBIDDEN', {
+    code: 'ACCOUNT_BLOCKED',
+    message: 'This account has been suspended.',
+  });
+
 export function emailTransportConfigured(env: NodeJS.ProcessEnv = process.env) {
   return Boolean(env.EMAIL_PROVIDER || env.ACS_CONNECTION_STRING || env.SMTP_HOST);
 }
@@ -121,6 +156,35 @@ export function createAuth(
     );
     return result.rows.length > 0 && !result.rows.some(row => row.exact);
   }
+  async function rejectDisposableEmail(email: string) {
+    if (!disposableEmailBlockingEnabled()) return;
+    if (!isDisposableEmail(email, disposableEmailDomains())) return;
+    const address = email.trim().toLowerCase();
+    const existing = await pool.query('SELECT 1 FROM users WHERE lower(email) = $1 LIMIT 1', [address]);
+    if (existing.rowCount === 0) throw disposableEmailNotAllowed();
+  }
+  async function isEmailBlocked(email: string) {
+    const address = email.trim().toLowerCase();
+    try {
+      const result = await pool.query(
+        'SELECT 1 FROM users WHERE blocked_at IS NOT NULL AND (lower(email) = $1 OR canonical_email = $2) LIMIT 1',
+        [address, canonicalEmail(address)],
+      );
+      return (result.rowCount ?? 0) > 0;
+    } catch (error) {
+      if ((error as { code?: string }).code === '42703') return false;
+      throw error;
+    }
+  }
+  async function isUserBlocked(userId: string) {
+    try {
+      const result = await pool.query('SELECT 1 FROM users WHERE id = $1 AND blocked_at IS NOT NULL LIMIT 1', [userId]);
+      return (result.rowCount ?? 0) > 0;
+    } catch (error) {
+      if ((error as { code?: string }).code === '42703') return false;
+      throw error;
+    }
+  }
   return betterAuth({
     appName: 'TulipFarm',
     baseURL: config.baseURL,
@@ -151,14 +215,27 @@ export function createAuth(
         if (ctx.path === '/request-password-reset' && !ctx.request) return;
         await verifyChallenge(ctx.headers?.get('x-captcha-response') ?? null, ctx.headers?.get('origin') ?? undefined);
         const email: unknown = ctx.body?.email;
+        if (typeof email === 'string' && (await isEmailBlocked(email))) throw accountBlocked();
         if (ctx.path === '/sign-in/email' || ctx.path === '/request-password-reset') return;
-        if (typeof email === 'string' && (await aliasOfAnotherUser(email))) throw accountExists();
+        if (typeof email === 'string') {
+          await rejectDisposableEmail(email);
+          if (await aliasOfAnotherUser(email)) throw accountExists();
+        }
       }),
     },
     databaseHooks: {
+      session: {
+        create: {
+          before: async session => {
+            if (await isUserBlocked(session.userId)) throw accountBlocked();
+          },
+        },
+      },
       user: {
         create: {
           before: async user => {
+            if (await isEmailBlocked(user.email)) throw accountBlocked();
+            await rejectDisposableEmail(user.email);
             if (await aliasOfAnotherUser(user.email)) throw accountExists();
             return { data: { ...user, name: user.name.trim(), canonicalEmail: canonicalEmail(user.email) } };
           },

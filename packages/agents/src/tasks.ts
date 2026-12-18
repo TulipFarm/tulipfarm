@@ -7,6 +7,7 @@ import { storedToolPresentation, storedToolStatus } from '@tulipfarm/conversatio
 import {
   AccessDenied,
   canAccessAsset,
+  deferRemoteSourceChecks,
   githubTaskContext,
   type HumanActor,
   lockAndResolveHuman,
@@ -17,7 +18,11 @@ import {
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { isBudAgent } from '@tulipfarm/tables/tasks-table';
 import { privateTasksInstalled } from '@tulipfarm/tables/task-privacy';
-import { agentDefinitionSchema, maximumTaskLimits, scopeSchema, toolNameSchema } from './contracts.ts';
+import {
+  readExecutionBudgetSettings,
+  taskLimitsFromExecutionBudgets,
+} from '@tulipfarm/workspace-storage/execution-budgets';
+import { agentDefinitionSchema, scopeSchema, toolNameSchema } from './contracts.ts';
 import {
   protectedSourceClosure,
   requireProtectedSource,
@@ -143,6 +148,14 @@ export function createAgentTasks(
     if (!row) throw new AccessDenied();
     return row;
   }
+  async function reader<T>(
+    workspaceId: string,
+    user: string,
+    operation: (tx: AgentTransaction & { commonVersion: number }, actor: HumanActor) => Promise<T>,
+  ) {
+    const read = () => transaction(workspaceId, user, (tx, actor) => operation({ ...tx, readOnly: true }, actor));
+    return runtime.transactionBound ? read() : deferRemoteSourceChecks(read);
+  }
   async function eligible(tx: AgentTransaction, actor: HumanActor, agentId: string, activationId?: string) {
     const bud = isBudAgent(agentId);
     if (!bud) await requireTaskInvocation(tx, actor, agentId);
@@ -201,7 +214,9 @@ export function createAgentTasks(
     runId?: string,
   ) {
     if (depth > 8) throw new AgentTaskError('context-limit');
-    const direct = sources.filter(source => source.kind !== 'task' && source.kind !== 'private-task');
+    const direct = sources.filter(
+      source => source.kind !== 'task' && source.kind !== 'private-task' && source.kind !== 'row-attachment',
+    );
     for (const source of await protectedSourceClosure(tx, direct))
       await requireProtectedSource(tx, actor, source, runId);
     for (const source of sources) {
@@ -211,6 +226,7 @@ export function createAgentTasks(
           throw new AccessDenied();
       } else if (source.kind === 'row-attachment') {
         if (!(await canAccessAsset(tx, actor, source.tableId, 'table.row.read'))) throw new AccessDenied();
+        if (runId) await requireMcpTaskRun(tx, actor, runId);
       } else if (source.kind === 'attachment') {
         const allowed = await tx.client.query(
           `SELECT 1 FROM ${relation(tx, 'tf_conversation_attachments')} a JOIN ${relation(tx, 'tf_conversations')} c ON c.id=a.conversation_id JOIN ${relation(tx, 'tf_conversation_parts')} p ON p.conversation_id=c.id AND p.message_id=a.message_id AND p.attachment_id=a.id WHERE a.id=$1 AND c.id=$2 AND c.kind='private' AND c.owner_user_id=$3 AND c.owner_membership_id=$4 AND a.state='bound'`,
@@ -361,10 +377,12 @@ export function createAgentTasks(
     return eligible(tx, actor, agentId, activationId ? await resolveActivationId(tx, activationId) : undefined);
   }
   async function clampLimits(tx: AgentTransaction, agentId: string, limits: TaskLimits) {
-    const configured = taskLimitsSchema.parse(
-      (await tx.client.query(`SELECT task_limits FROM ${relation(tx, 'tf_agent_limits')} WHERE agent_id=$1`, [agentId]))
-        .rows[0]?.task_limits ?? maximumTaskLimits,
-    );
+    const rowLimits = (
+      await tx.client.query(`SELECT task_limits FROM ${relation(tx, 'tf_agent_limits')} WHERE agent_id=$1`, [agentId])
+    ).rows[0]?.task_limits;
+    const configured = rowLimits
+      ? taskLimitsSchema.parse(rowLimits)
+      : taskLimitsFromExecutionBudgets(await readExecutionBudgetSettings(tx));
     return {
       toolCalls: Math.min(limits.toolCalls, configured.toolCalls),
       activeMilliseconds: Math.min(limits.activeMilliseconds, configured.activeMilliseconds),
@@ -668,7 +686,7 @@ export function createAgentTasks(
   async function readResult(workspaceId: string, user: string, id: string, parentId?: string) {
     id = uuidSchema.parse(id);
     if (parentId) parentId = uuidSchema.parse(parentId);
-    return transaction(workspaceId, user, async (tx, actor) => {
+    return reader(workspaceId, user, async (tx, actor) => {
       const task = await owned(tx, actor, id);
       if (parentId) {
         const parent = await owned(tx, actor, parentId);
@@ -777,10 +795,19 @@ export function createAgentTasks(
             ).rows[0],
           );
         if (!candidate || candidate.status !== 'waiting-clarification') throw new AccessDenied();
+        const linkedRow = (await relationInstalled(tx.client, relation(tx, 'tf_row_assignments')))
+          ? (
+              await tx.client.query<{ table_id: string; row_id: string }>(
+                `SELECT table_id, row_id FROM ${relation(tx, 'tf_row_assignments')} WHERE current_task_id=$1 OR last_task_id=$1 LIMIT 1`,
+                [id],
+              )
+            ).rows[0]
+          : undefined;
         const check = await isAuthorizedEscalationResponder(tx, actor, {
           sponsorMembershipId: candidate.owner_membership_id,
           agentId: candidate.agentId,
           definitionRevision: candidate.definitionRevision,
+          ...(linkedRow ? { tableId: linkedRow.table_id, rowId: linkedRow.row_id } : {}),
           sourceId: id,
         });
         if (!check.authorized) throw new AccessDenied();
@@ -856,7 +883,7 @@ export function createAgentTasks(
   }
   async function read(workspaceId: string, user: string, id: string) {
     id = uuidSchema.parse(id);
-    return transaction(workspaceId, user, async (tx, actor) => {
+    return reader(workspaceId, user, async (tx, actor) => {
       const task = await owned(tx, actor, id);
       await retainedSources(tx, actor, id);
       const value = await summary(tx, task);
@@ -935,13 +962,13 @@ export function createAgentTasks(
       )
     )
       return;
-    await sourcesAllowed(tx, actor, [{ kind: 'task', taskId: id, throughSequence: row?.sequence }]);
+    await sourcesAllowed(tx, actor, [{ kind: 'task', taskId: id, throughSequence: row?.sequence }, ...retained]);
   }
   async function list(workspaceId: string, user: string, value: unknown = {}) {
     const query = taskListQuerySchema.parse(value);
     const position = query.after ? readTaskListCursor(query.after) : null;
     const scanLimit = query.search ? 1000 : query.limit + 1;
-    return transaction(workspaceId, user, async (tx, actor) => {
+    return reader(workspaceId, user, async (tx, actor) => {
       const rows = z
         .array(storedSchema.extend({ cursorCreatedAt: z.iso.datetime({ precision: 6 }) }))
         .parse(
@@ -1006,7 +1033,7 @@ export function createAgentTasks(
   async function history(workspaceId: string, user: string, id: string, value: unknown = {}) {
     id = uuidSchema.parse(id);
     const query = taskHistoryQuerySchema.parse(value);
-    return transaction(workspaceId, user, (tx, actor) => readHistory(tx, actor, id, query));
+    return reader(workspaceId, user, (tx, actor) => readHistory(tx, actor, id, query));
   }
   async function readHistory(
     tx: AgentTransaction,
@@ -1033,7 +1060,7 @@ export function createAgentTasks(
     return { messages, nextCursor: rows.length > query.limit ? (messages.at(-1)?.sequence ?? null) : null };
   }
   async function recent(workspaceId: string, user: string) {
-    return transaction(workspaceId, user, async (tx, actor) => {
+    return reader(workspaceId, user, async (tx, actor) => {
       const tasks = relation(tx, 'tf_agent_tasks');
       const titles = new Map<string, string>();
       const page = await visiblePage(
@@ -1065,7 +1092,7 @@ export function createAgentTasks(
   async function attachment(workspaceId: string, user: string, id: string, attachmentId: string) {
     id = uuidSchema.parse(id);
     attachmentId = uuidSchema.parse(attachmentId);
-    return transaction(workspaceId, user, async (tx, actor) => {
+    return reader(workspaceId, user, async (tx, actor) => {
       await owned(tx, actor, id);
       await retainedSources(tx, actor, id);
       const rows = z

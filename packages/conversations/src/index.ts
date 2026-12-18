@@ -30,6 +30,7 @@ import { mergeSources, sourceDependenciesSchema } from './results.ts';
 import { requireCredits, CreditsExhausted } from '@tulipfarm/workspace-storage/credits';
 import { pipelinedAll } from '@tulipfarm/workspace-storage/transaction-reads';
 import { recordFileUse } from '@tulipfarm/files';
+import { emitHook } from '@tulipfarm/extensions';
 import { observeChatDetail, trackEvent } from '@tulipfarm/observability';
 import {
   AccessDenied,
@@ -51,6 +52,7 @@ import {
   commonCompatibility,
   type createWorkspaceRuntime,
 } from '@tulipfarm/workspace-storage/runtime';
+import { getTurnStreamBuffer, publishRealtimeEvent, turnStreamKey } from '@tulipfarm/workspace-storage/realtime';
 import { AttachmentError } from './attachments.ts';
 import { cancelExecutionTurn, chatExecutionVersion, deleteChatExecution, hasExecutionWork } from './execution.ts';
 import { interruptToolReceipts } from './tool-receipts.ts';
@@ -95,6 +97,7 @@ import {
   integrationCardSchema,
   ConversationConflict,
   createChatSchema,
+  extractPromptText,
   moveChatSchema,
   historyQuerySchema,
   initialTitle,
@@ -144,10 +147,10 @@ function chatModel(latest: string | null) {
 }
 const latestModel = `CASE WHEN t.status = 'completed' AND t.error_code ~ '^${modelFallbackCodePrefix}[a-z][a-z0-9-]*:(${stickyFallbackReasons.join('|')})(:|$)'
   THEN split_part(t.error_code, ':', 2) ELSE t.responder END`;
-const chatColumns = `id, title, title_revision AS "titleRevision", title_manual AS "titleManual", archived_at IS NOT NULL AS archived, COALESCE((to_jsonb(c)->>'is_closed')::boolean,false) AS "isClosed",
+const chatColumns = `c.id, c.title, c.title_revision AS "titleRevision", c.title_manual AS "titleManual", c.archived_at IS NOT NULL AS archived, COALESCE((to_jsonb(c)->>'is_closed')::boolean,false) AS "isClosed",
   (to_jsonb(c)->>'agent_id')::uuid AS "agentId",
-  to_char(activity_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "activityAt",
-  to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"`;
+  to_char(c.activity_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "activityAt",
+  to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"`;
 const identitySchema = z.object({ id: uuidSchema });
 const sentSchema = z.object({
   messageId: uuidSchema,
@@ -226,6 +229,13 @@ const turnSequenceColumn = (tx: AuthorizationTransaction) => `COALESCE(t.accepte
   (SELECT min(rt.accepted_sequence) FROM ${table(tx, 'tf_conversation_parts')} p
     JOIN ${table(tx, 'tf_conversation_compactions')} c ON c.id = (to_jsonb(p)->>'compaction_id')::uuid
     JOIN ${table(tx, 'tf_conversation_turns')} rt ON rt.id = c.turn_id WHERE p.message_id = m.id AND p.kind = 'compaction'))`;
+const lastMessagePreviewColumn = (tx: AuthorizationTransaction) =>
+  `(SELECT LEFT(regexp_replace(p.text, E'[\\r\\n\\t]+', ' ', 'g'), 140)
+    FROM ${table(tx, 'tf_conversation_messages')} m
+    JOIN ${table(tx, 'tf_conversation_parts')} p ON p.conversation_id = m.conversation_id AND p.message_id = m.id
+    WHERE m.conversation_id = c.id AND p.kind = 'text' AND p.text IS NOT NULL AND btrim(p.text) <> ''
+    ORDER BY m.sequence DESC, p.ordinal ASC LIMIT 1) AS "lastMessagePreview"`;
+
 const pinnedColumn = (tx: AuthorizationTransaction, membership: string) =>
   hasPins(tx)
     ? `EXISTS (SELECT 1 FROM ${table(tx, 'tf_conversation_pins')} pin WHERE pin.conversation_id = c.id AND pin.membership_id = ${membership}) AS pinned`
@@ -727,6 +737,18 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
           `INSERT INTO ${table(tx, 'tf_conversation_turns')} (${columns.join(', ')}) VALUES (${expressions.join(',')})`,
           values,
         );
+        if (!chat.projectId && input.mode) {
+          const requiredVersion = input.mode === 'app' || input.mode === 'diagnose' ? 141 : 115;
+          if (tx.commonVersion >= requiredVersion) {
+            await tx.client.query(
+              `INSERT INTO ${table(tx, 'tf_conversation_turn_modes')} (conversation_id, membership_id, mode, updated_at)
+               VALUES ($1, $2, $3, clock_timestamp())
+               ON CONFLICT (conversation_id, membership_id) DO UPDATE
+               SET mode = EXCLUDED.mode, updated_at = clock_timestamp()`,
+              [chatId, actor.membershipId, input.mode],
+            );
+          }
+        }
         if (!packageInstall && !codeStart && admission.pinTurn && tx.commonVersion >= turnImageModelsVersion) {
           const pinned = await admission.pinTurn(
             tx,
@@ -831,7 +853,19 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
         }
         await notifyConversationChange(tx, { workspaceId, conversationId: chatId, turnId });
         recorded?.();
-        afterCommit(tx.client, () => trackEvent('message_sent', { userId: actor.userId, workspaceId }));
+        const prompt = extractPromptText(input.parts);
+        afterCommit(tx.client, () => {
+          trackEvent('message_sent', { userId: actor.userId, workspaceId });
+          if (prompt) {
+            void emitHook('chat.message-sent', {
+              workspaceId,
+              conversationId: chatId,
+              userId: actor.userId,
+              sequence: chat.nextSequence,
+              prompt,
+            });
+          }
+        });
         return {
           messageId: input.messageId,
           turnId,
@@ -1089,7 +1123,10 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
         sources => requireKnowledgeSources(tx, actor, sources),
       );
       await conceal(
-        'This reply is unavailable because its selected GitHub account or access changed. Select an active account to start fresh context.',
+        error =>
+          'code' in error && error.code === 'source-changed'
+            ? 'This reply is unavailable because a GitHub source it used changed. Make a new request to use current GitHub data.'
+            : 'This reply is unavailable because its selected GitHub account or access changed. Select an active account to start fresh context.',
         false,
         sources => requireGitHubSources(tx, actor, sources),
       );
@@ -1309,13 +1346,23 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
           chat.projectId ? chatId : undefined,
         );
       }
+      let streamedSource: unknown = null;
+      const bufferedRaw = await getTurnStreamBuffer(
+        turnStreamKey(workspaceId, chatId, input.turnId, input.generation, input.epoch),
+      );
+      if (bufferedRaw) {
+        try {
+          streamedSource = JSON.parse(bufferedRaw);
+        } catch {}
+      }
+      if (streamedSource === null) streamedSource = row.streamed;
       const streamed = z
         .object({
           generation: z.literal(input.generation),
           epoch: z.literal(input.epoch),
           sources: sourceDependenciesSchema,
         })
-        .safeParse(row.streamed);
+        .safeParse(streamedSource);
       const modelSources = z.array(sourceDependenciesSchema).safeParse(row.model_sources ?? []);
       if (!streamed.success || !modelSources.success) return false;
       return canReadToolDetails(
@@ -1331,13 +1378,68 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
   async function list(workspaceId: string, userId: string, value: unknown = {}) {
     const input = listQuerySchema.parse(value);
     return human(workspaceId, userId, async (tx, actor) => {
+      if (input.scope === 'all') {
+        const [found] = await pipelinedAll(tx.client, [
+          () =>
+            tx.client.query(
+              `SELECT ${chatColumns}, c.project_id AS "projectId",
+            ${pinnedColumn(tx, '$2')},
+            ${lastMessagePreviewColumn(tx)}
+          FROM ${table(tx, 'tf_conversations')} c
+          LEFT JOIN ${table(tx, 'tf_projects')} p ON p.id = c.project_id
+          WHERE c.kind = 'private' AND c.deleted_at IS NULL AND (c.archived_at IS NOT NULL) = $3
+          AND ((c.project_id IS NULL AND c.owner_user_id = $1 AND c.owner_membership_id = $2)
+            OR (c.project_id IS NOT NULL AND p.archived_at IS NULL AND EXISTS (SELECT 1 FROM ${table(tx, 'tf_project_members')} pm WHERE pm.project_id = p.id AND pm.membership_id = $2 AND pm.removed_at IS NULL)))
+          AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_slack_default_turns')} s WHERE s.conversation_id = c.id)
+          AND ($4 = '' OR position(lower($4) in lower(c.title)) > 0
+            OR (p.name IS NOT NULL AND position(lower($4) in lower(p.name)) > 0)
+            OR EXISTS (SELECT 1 FROM ${table(tx, 'tf_agent_definitions')} ad WHERE ad.agent_id = (to_jsonb(c)->>'agent_id')::uuid AND position(lower($4) in lower(COALESCE(ad.definition->>'name', ''))) > 0))
+          AND ($5::timestamptz IS NULL OR (c.activity_at, c.id) < ($5::timestamptz, $6::uuid))
+          ORDER BY c.activity_at DESC, c.id DESC LIMIT 51`,
+              [
+                actor.userId,
+                actor.membershipId,
+                input.archived,
+                input.query,
+                input.cursor?.activityAt ?? null,
+                input.cursor?.id ?? null,
+              ],
+            ),
+          () => warmConversationSources(tx),
+        ]);
+        const rows = z.array(chatSchema).parse(found.rows);
+        const page = rows.slice(0, 50);
+        const agentAccess = new Map<string, boolean>();
+        const authorized: z.infer<typeof chatSchema>[] = [];
+        for (const chat of page) {
+          if (chat.agentId) {
+            let allowed = agentAccess.get(chat.agentId);
+            if (allowed === undefined) {
+              try {
+                await requireAgentGrant(tx, actor, chat.agentId, 'invoke');
+                allowed = true;
+              } catch (error) {
+                if (!(error instanceof AccessDenied)) throw error;
+                allowed = false;
+              }
+              agentAccess.set(chat.agentId, allowed);
+            }
+            if (!allowed) continue;
+          }
+          authorized.push(chat);
+        }
+        const chats = await listable(tx, actor, authorized);
+        const last = page.at(-1);
+        return { chats, nextCursor: rows.length > 50 && last ? { activityAt: last.activityAt, id: last.id } : null };
+      }
       if (input.projectId) await requireProjectAccess(tx, actor, input.projectId);
       if (input.agentId) await requireAgentGrant(tx, actor, input.agentId, 'invoke');
       const [found] = await pipelinedAll(tx.client, [
         () =>
           tx.client.query(
             `SELECT ${chatColumns}, project_id AS "projectId",
-          ${pinnedColumn(tx, '$2')}
+          ${pinnedColumn(tx, '$2')},
+          ${lastMessagePreviewColumn(tx)}
         FROM ${table(tx, 'tf_conversations')} c
         WHERE kind = 'private' AND deleted_at IS NULL AND (archived_at IS NOT NULL) = $3
         AND project_id IS NOT DISTINCT FROM $7::uuid AND ($7::uuid IS NOT NULL OR (owner_user_id = $1 AND owner_membership_id = $2))
@@ -1675,7 +1777,9 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
         id: input.id,
         key: input.key,
       };
-      await tx.client.query('SELECT pg_notify($1, $2)', [conversationEventChannel, JSON.stringify(payload)]);
+      afterCommit(tx.client, () => {
+        void publishRealtimeEvent(conversationEventChannel, JSON.stringify(payload));
+      });
       return { requested: true };
     });
   }

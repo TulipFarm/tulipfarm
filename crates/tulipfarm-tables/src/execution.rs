@@ -200,6 +200,21 @@ fn attempt<'a>(
         };
 
         let recovery = recovery_slot.lock().await.clone();
+        if let Some(db) = err.pg_error().and_then(tokio_postgres::Error::as_db_error) {
+            let pg_code = db.code().code();
+            let pg_message = pg_code.starts_with("42").then(|| db.message());
+            tracing::warn!(
+                operation = "tables.execution",
+                %workspace_id,
+                %proposal_id,
+                pg_code,
+                pg_message,
+                pg_schema = db.schema(),
+                pg_table = db.table(),
+                pg_column = db.column(),
+                "table-execution-database-failed"
+            );
+        }
 
         if let Some(reason) = creation_guard_reason(&err) {
             tracing::warn!(
@@ -224,6 +239,9 @@ fn attempt<'a>(
             let mapped = match reason {
                 "xmin-mismatch" => TableError::Proposal("table-activation-unavailable".to_owned()),
                 "receipt-unattributed" => TableError::Proposal("proposal-conflict".to_owned()),
+                "definition-changed" => {
+                    TableError::Proposal("table-creation-definition-changed".to_owned())
+                }
                 _ => TableError::Proposal("proposal-stale".to_owned()),
             };
             return handle_failure(
@@ -1083,7 +1101,7 @@ async fn run_execution_tx(
         tx.execute(
             &format!(
                 "UPDATE {} f SET authority_epoch=a.lock_version \
-                 FROM {} a, jsonb_to_recordset($2::jsonb) AS checked(row_id uuid,file_id uuid) \
+                 FROM {} a, jsonb_to_recordset($2::text::jsonb) AS checked(row_id uuid,file_id uuid) \
                  WHERE a.id=1 AND f.execution_id=$1 AND f.row_id=checked.row_id AND f.file_id=checked.file_id",
                 qualified(schema, "tf_table_execution_files"),
                 qualified(schema, "tf_authorization_lock"),
@@ -1221,23 +1239,47 @@ async fn select_plan(
     Ok(None)
 }
 
+fn table_plan_approval_receipt_sql(schema: &str, common_version: i32) -> String {
+    if common_version < 149 {
+        return "false".to_owned();
+    }
+    format!(
+        "EXISTS (SELECT 1 FROM {} receipt \
+         WHERE receipt.call_id=p.id AND receipt.conversation_id=p.conversation_id AND receipt.turn_id=p.turn_id \
+           AND receipt.action='create-table' AND receipt.result->>'digest'=p.digest \
+           AND receipt.result->>'decision'='plan-approval' \
+           AND jsonb_array_length(p.manifest->'plans')=1 \
+           AND p.manifest#>>'{{plans,0,input,kind}}' IN ('schema','import') \
+           AND EXISTS (SELECT 1 FROM {} ap \
+             JOIN {} apa ON apa.plan_id=ap.id AND apa.revision=ap.content_revision \
+             WHERE ap.conversation_id=p.conversation_id AND ap.starter_user_id=p.user_id \
+               AND ap.starter_membership_id=p.membership_id AND ap.lifecycle='active'))",
+        qualified(schema, "tf_action_review_receipts"),
+        qualified(schema, "tf_agent_plans"),
+        qualified(schema, "tf_agent_plan_approvals"),
+    )
+}
+
 fn table_policy_receipt_sql(schema: &str, common_version: i32) -> String {
     if common_version < 113 {
         return "false".to_owned();
     }
-    format!(
+    let workspace_policy = format!(
         "EXISTS (SELECT 1 FROM {} receipt \
          JOIN {} policy ON policy.id=1 AND policy.revision=receipt.revision \
            AND (policy.mode='auto' OR (policy.mode='ask' AND NOT ('create-table'=ANY(policy.actions)))) \
          WHERE receipt.call_id=p.id AND receipt.conversation_id=p.conversation_id AND receipt.turn_id=p.turn_id \
            AND receipt.action='create-table' AND receipt.result->>'digest'=p.digest \
            AND jsonb_array_length(p.manifest->'plans')=1 \
-           AND p.manifest#>>'{{plans,0,input,kind}}'='schema' \
-           AND p.manifest#>'{{\"plans\",0,\"input\",\"expectedRevision\"}}'='null'::jsonb \
-           AND p.manifest#>'{{\"plans\",0,\"before\"}}'='null'::jsonb)",
+           AND p.manifest#>>'{{plans,0,input,kind}}' IN ('schema','import'))",
         qualified(schema, "tf_action_review_receipts"),
         qualified(schema, "tf_action_review"),
-    )
+    );
+    if common_version < 149 {
+        return workspace_policy;
+    }
+    let plan_approval = table_plan_approval_receipt_sql(schema, common_version);
+    format!("({workspace_policy} OR {plan_approval})")
 }
 
 async fn admit(
@@ -1285,10 +1327,11 @@ async fn admit(
     }
 
     let policy_sql = table_policy_receipt_sql(schema, common_version);
+    let plan_sql = table_plan_approval_receipt_sql(schema, common_version);
     let admission = tx
         .query_opt(
             &format!(
-                "SELECT d.decision IS NULL AS policy FROM {} p \
+                "SELECT d.decision IS NULL AND NOT {plan_sql} AS policy FROM {} p \
                  LEFT JOIN {} d ON d.proposal_id=p.id AND d.digest=p.digest AND d.membership_id=p.membership_id \
                  WHERE p.id=$1 AND p.expires_at>clock_timestamp() \
                    AND (d.decision='approve' OR (d.decision IS NULL AND {policy_sql}))",
@@ -1955,7 +1998,7 @@ async fn handle_failure(
                         .await
                         .map_err(pack_error)?;
                     let status: Option<String> = tx
-                        .query_one("SELECT pg_xact_status($1::xid8) AS status", &[&xid])
+                        .query_one("SELECT pg_xact_status($1::text::xid8) AS status", &[&xid])
                         .await?
                         .try_get("status")?;
                     let cur_row = tx
@@ -2067,6 +2110,13 @@ async fn handle_failure(
             "proposal-redacted" | "proposal-not-approved" | "dependency-unfinished"
         )
     {
+        tracing::warn!(
+            operation = "table.proposal.advance",
+            %workspace_id,
+            %proposal_id,
+            error_code = %code,
+            "table-execution-blocked"
+        );
         return Ok(AdvanceOutcome::Blocked);
     }
 
@@ -2079,6 +2129,16 @@ async fn handle_failure(
         _ if storage_fault => "storage-fault".to_owned(),
         _ => "invalid-transform".to_owned(),
     };
+
+    tracing::warn!(
+        operation = "table.proposal.advance",
+        %workspace_id,
+        %proposal_id,
+        error_code = %err_code,
+        pg_code = error.pg_code().unwrap_or(""),
+        error = %error,
+        "table-execution-blocked"
+    );
 
     let ws_id = workspace_id.to_owned();
     let blocked = with_maintenance_transaction(
@@ -2120,7 +2180,7 @@ async fn handle_failure(
                     .map_err(pack_error)?;
                 if let Some(ref rec) = recovery {
                     let status: Option<String> = tx
-                        .query_one("SELECT pg_xact_status($1::xid8) AS status", &[&rec.xid])
+                        .query_one("SELECT pg_xact_status($1::text::xid8) AS status", &[&rec.xid])
                         .await?
                         .try_get("status")?;
                     let cur_repr = existing

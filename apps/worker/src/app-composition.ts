@@ -7,6 +7,7 @@ import { appBuilder, appHost, creditGate } from '@tulipfarm/extensions';
 import { errorAttributes, log } from '@tulipfarm/observability';
 import { objectStorageClient } from '@tulipfarm/workspaces/object-storage';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
 import { Pool } from 'pg';
 import { databasePools } from '@tulipfarm/config/database-connections';
 import { z } from 'zod';
@@ -17,7 +18,7 @@ type WorkspaceRuntime = {
   transaction<T>(
     workspaceId: string,
     compatibility: { readonly minimum: number; readonly maximum: number },
-    action: (tx: AppTransaction) => Promise<T>,
+    action: (tx: AppTransaction & { readonly commonVersion: number }) => Promise<T>,
   ): Promise<T>;
 };
 
@@ -64,6 +65,10 @@ export function createAppComposition(options: {
       }
       yield* seen;
     },
+    resolveMemoryMiB: workspaceId =>
+      loadWorkspaceMachineSizes(options.runtime, workspaceId).then(settings => settings.executionMemoryMiB),
+    resolveCpuMillis: workspaceId =>
+      loadWorkspaceMachineSizes(options.runtime, workspaceId).then(settings => settings.executionCpuMillis),
   };
   const { reconcileApps, meterAppTraffic, meterAppUsage: _meterWindow, ...activities } = createAppActivities(work);
   const { reconcileAppServers, sweepServerArtifacts, ...serverActivities } = createAppServerActivities(work);

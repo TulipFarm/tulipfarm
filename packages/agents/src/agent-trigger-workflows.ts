@@ -2,7 +2,13 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { createWorkflows, type GmailTriggerAccess } from '@tulipfarm/workflows';
 import { hasGrant } from '@tulipfarm/workflows/authorization';
-import { definitionSchema, type Definition, type Trigger, type Work } from '@tulipfarm/workflows/contracts';
+import {
+  defaultTaskLimits,
+  definitionSchema,
+  type Definition,
+  type Trigger,
+  type Work,
+} from '@tulipfarm/workflows/contracts';
 import type { GitHubSubscriptions } from '@tulipfarm/workflows/github-triggers';
 import { nextOccurrence } from '@tulipfarm/workflows/schedule';
 import { afterCommit } from '@tulipfarm/workspace-storage/runtime';
@@ -72,7 +78,7 @@ export function requireAgentTriggerCadence(trigger: AgentTrigger) {
   if (trigger.kind === 'interval' || trigger.kind === 'cron') previewAgentTriggerCadence(trigger);
 }
 
-const defaultRunLimits = { toolCalls: 100, activeMilliseconds: 300000, credits: 100 };
+const defaultRunLimits = defaultTaskLimits;
 const workflowName = (agentName: string) => (agentName.length > 100 ? `${agentName.slice(0, 99)}…` : agentName);
 
 function agentStep(

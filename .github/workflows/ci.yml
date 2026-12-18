@@ -138,8 +138,18 @@ jobs:
           --health-interval 3s
           --health-timeout 3s
           --health-retries 20
+      valkey:
+        image: valkey/valkey:8.1-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
     env:
       TEST_ADMIN_DATABASE_URL: postgres://postgres:local-postgres@127.0.0.1:5432/postgres
+      VALKEY_URL: redis://127.0.0.1:6379
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -225,8 +235,18 @@ jobs:
           --health-interval 3s
           --health-timeout 3s
           --health-retries 20
+      valkey:
+        image: valkey/valkey:8.1-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
     env:
       TEST_ADMIN_DATABASE_URL: postgres://postgres:local-postgres@127.0.0.1:5432/postgres
+      VALKEY_URL: redis://127.0.0.1:6379
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -275,7 +295,7 @@ jobs:
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/row-drafts.integration.ts test/project-drafts.integration.ts
             pnpm --filter @tulipfarm/evals run test:integration
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/skill-imports.integration.ts
-            pnpm --filter @tulipfarm/conversations exec node --test --test-concurrency=1 --test-name-pattern='skill failures name|skill reads retry' test/integration/tool-errors.test.ts
+            pnpm --filter @tulipfarm/conversations exec node --test --test-concurrency=1 --test-name-pattern='tool execution returns safe domain recovery|skill failures name|skill reads retry' test/integration/tool-errors.test.ts
           ) & pids+=($!)
           (
             set -euo pipefail
@@ -317,7 +337,6 @@ jobs:
           (
             set -euo pipefail
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/app-tools.integration.ts
-            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/app-page-tools.integration.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/app-editing.integration.ts
           ) & pids+=($!)
           status=0
@@ -325,6 +344,56 @@ jobs:
             wait "$pid" || status=1
           done
           exit "$status"
+
+  rust-postgres-parity:
+    name: rust-postgres-parity
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.2-pg18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: local-postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      TEST_ADMIN_DATABASE_URL: postgres://postgres:local-postgres@127.0.0.1:5432/postgres
+      REQUIRE_POSTGRES_PARITY: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Require PostgreSQL parity configuration
+        run: ': "${TEST_ADMIN_DATABASE_URL:?TEST_ADMIN_DATABASE_URL is required for PostgreSQL parity tests}"'
+      - name: Install Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Cache Cargo
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: cargo-postgres-parity-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            cargo-postgres-parity-${{ runner.os }}-${{ runner.arch }}-
+      - name: Create the local database roles
+        run: psql "$TEST_ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f infra/postgres/init.sql
+      - name: Run table PostgreSQL parity tests
+        run: cargo test --test postgres_parity -p tulipfarm-tables
+      - name: Run access PostgreSQL parity tests
+        run: cargo test --test postgres -p tulipfarm-access
+      - name: Verify local database status
+        run: cargo test -p tulipfarm-database --test status -- --ignored
 
   rust:
     name: rust

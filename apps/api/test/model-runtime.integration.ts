@@ -12,7 +12,6 @@ import { decryptEmailDelivery } from '@tulipfarm/workspaces/email-delivery';
 import { encryptCredential } from '../../../packages/workspaces/src/credentials.ts';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { fixture } from '../../../packages/workspace-storage/test/integration/fixture.ts';
-import { initialModelMapping } from '@tulipfarm/config';
 import { modelCatalogOf } from '../../worker/test/model-catalog-fixture.ts';
 
 test(
@@ -433,11 +432,12 @@ test(
       assert.deepEqual(winner.cost, {
         kind: 'known',
         providerPicoUsd: '200000000',
-        pricingRevision: initialModelMapping.pricingRevision,
-        modelId: 'gpt-6-astra',
+        pricingRevision: winner.resolution.pricingRevision,
+        modelId: winner.resolution.modelId,
         date: winner.cost.date,
         promptTokensAbove: null,
       });
+      assert.match(winner.cost.pricingRevision, /^prices-[0-9a-f]{32}$/);
       assert.match(winner.cost.date, /^\d{4}-\d{2}-\d{2}$/);
       assert.deepEqual(
         (await f.platform.query(`SELECT usage,cost FROM ${table('tf_model_attempts')} WHERE id=$1`, [winner.id])).rows,

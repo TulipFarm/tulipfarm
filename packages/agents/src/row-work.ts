@@ -20,7 +20,25 @@ import {
   taskNumberOf,
 } from '@tulipfarm/tables/task-keys';
 import { isBudAgent, runStateOf, TaskTableError, taskFields } from '@tulipfarm/tables/tasks-table';
-import { hiddenPrivateTaskIds, privateTasksInstalled, privateTaskVisible } from '@tulipfarm/tables/task-privacy';
+import {
+  autoWatchTask,
+  canWriteTask,
+  grantTaskMemberAccess,
+  hiddenPrivateTaskIds,
+  listTaskWatchers,
+  privateTasksInstalled,
+  privateTaskVisible,
+  readTaskAccessSummaries,
+  readTaskSharing,
+  readTaskWatchersMap,
+  setTaskSharing,
+  setTaskWatching,
+  taskAccessSummarySchema,
+  taskRoleSchema,
+  taskSharingInputSchema,
+  taskSharingSchema,
+} from '@tulipfarm/tables/task-privacy';
+import { resolveTaskWaitingRecipients } from './escalation-recipients.ts';
 import { deliverComment, deliverRowFiles, rowExists, wakeRow } from './row-assignments.ts';
 import {
   cancelReminder,
@@ -114,9 +132,25 @@ export const taskActivitySchema = z.object({
     }),
   ),
   comments: z.array(z.object({ rowId: z.uuid(), count: z.number().int().positive() })),
+  access: z.record(z.uuid(), taskAccessSummarySchema).default({}),
+  watchers: z.record(z.uuid(), z.array(z.uuid())).default({}),
+  needsMe: z.record(z.uuid(), z.boolean()).default({}),
   me: z.uuid(),
 });
 export type TaskActivity = z.infer<typeof taskActivitySchema>;
+
+export const taskWatchSchema = z.object({
+  watching: z.boolean(),
+  watchers: z.array(z.uuid()),
+});
+export type TaskWatch = z.infer<typeof taskWatchSchema>;
+
+export const taskGrantMemberInputSchema = z.strictObject({
+  membershipId: z.uuid(),
+  role: taskRoleSchema.default('write'),
+});
+
+export { taskAccessSummarySchema, taskSharingInputSchema, taskSharingSchema };
 
 export const taskDetailSchema = z.object({
   key: z.string(),
@@ -126,6 +160,9 @@ export const taskDetailSchema = z.object({
   record: z.object({ id: z.uuid(), token: z.uuid(), values: valuesSchema }),
   runState: z.enum(['queued', 'working', 'waiting', 'done', 'failed']).nullable(),
   canEdit: z.boolean(),
+  watching: z.boolean().default(false),
+  watchers: z.array(z.uuid()).default([]),
+  sharing: taskSharingSchema.optional(),
   thread: rowThreadSchema,
   reminders: remindersSchema,
   attachments: z.array(rowAttachmentSchema),
@@ -142,7 +179,7 @@ export { reminderSchema, remindersSchema, TaskReminderError };
 export { reminderInputSchema } from './task-reminders.ts';
 
 export const commentInputSchema = z.strictObject({
-  body: z.string().trim().min(1).max(20000),
+  body: z.string().trim().min(1),
   mentions: z.array(z.uuid()).max(50).default([]),
   attachmentIds: z.array(z.uuid()).max(commentAttachmentLimit).default([]),
 });
@@ -189,20 +226,41 @@ export const assignmentLimitsSchema = z.object({
   ),
 });
 const inboxKinds = ['assigned', 'waiting', 'finished', 'failed', 'mention', 'reminder'] as const;
+const inboxKindsSchema = z.object(
+  Object.fromEntries(inboxKinds.map(kind => [kind, z.boolean()])) as Record<(typeof inboxKinds)[number], z.ZodBoolean>,
+);
+const inboxKindsInputSchema = z.strictObject({
+  kinds: inboxKindsSchema.extend({ reminder: z.boolean().optional(), failed: z.boolean().optional() }).strict(),
+});
+
 export const inboxSlackSchema = z.object({
   connected: z.boolean(),
-  kinds: z.object(
-    Object.fromEntries(inboxKinds.map(kind => [kind, z.boolean()])) as Record<
-      (typeof inboxKinds)[number],
-      z.ZodBoolean
-    >,
-  ),
+  kinds: inboxKindsSchema,
 });
 export type InboxSlack = z.infer<typeof inboxSlackSchema>;
-export const inboxSlackInputSchema = z.strictObject({
-  kinds: inboxSlackSchema.shape.kinds
-    .extend({ reminder: z.boolean().optional(), failed: z.boolean().optional() })
-    .strict(),
+export const inboxSlackInputSchema = inboxKindsInputSchema;
+
+export const inboxPushSchema = z.object({
+  subscribed: z.boolean(),
+  subscriptionCount: z.number().int().nonnegative(),
+  endpoints: z.array(z.string()),
+  kinds: inboxKindsSchema,
+});
+export type InboxPush = z.infer<typeof inboxPushSchema>;
+export const inboxPushInputSchema = inboxKindsInputSchema;
+
+export const webPushSubscriptionInputSchema = z.strictObject({
+  endpoint: z
+    .url()
+    .max(2048)
+    .refine(value => new URL(value).protocol === 'https:', { message: 'Push endpoint must use HTTPS' }),
+  p256dh: z.string().min(1).max(512),
+  auth: z.string().min(1).max(256),
+  userAgent: z.string().max(500).optional(),
+});
+
+export const webPushUnsubscribeInputSchema = z.strictObject({
+  endpoint: z.url().max(2048),
 });
 
 export const assignmentLimitsInputSchema = z.strictObject({
@@ -249,14 +307,22 @@ async function mayInvoke(tx: AgentTransaction, actor: HumanActor, agentId: strin
   );
 }
 
-async function canEditRow(tx: AgentTransaction, actor: HumanActor, tableId: string) {
-  return requireTablePermission(tx, actor, tableId, 'table.row.update').then(
+async function requireRowWrite(tx: AgentTransaction, actor: HumanActor, tableId: string, rowId: string) {
+  await requireRow(tx, actor, tableId, rowId);
+  if (!(await canWriteTask(tx, actor.membershipId, tableId, rowId))) throw new AccessDenied();
+}
+
+async function canEditRow(tx: AgentTransaction, actor: HumanActor, tableId: string, rowId?: string) {
+  const tableAllowed = await requireTablePermission(tx, actor, tableId, 'table.row.update').then(
     () => true,
     error => {
       if (error instanceof AccessDenied) return false;
       throw error;
     },
   );
+  if (!tableAllowed) return false;
+  if (rowId) return canWriteTask(tx, actor.membershipId, tableId, rowId);
+  return true;
 }
 
 async function readThread(tx: AgentTransaction, actor: HumanActor, tableId: string, rowId: string): Promise<RowThread> {
@@ -311,7 +377,8 @@ async function readThread(tx: AgentTransaction, actor: HumanActor, tableId: stri
             runState: assignment.run_state,
             reason: assignment.reason,
             wakeAt: assignment.wake_at ? iso(assignment.wake_at) : null,
-            canRunNow: (await canEditRow(tx, actor, tableId)) && (await mayInvoke(tx, actor, assignment.agent_id)),
+            canRunNow:
+              (await canEditRow(tx, actor, tableId, rowId)) && (await mayInvoke(tx, actor, assignment.agent_id)),
           }
         : null,
     runs,
@@ -339,6 +406,7 @@ async function notifyMentions(
       () => false,
     );
     if (!readable) continue;
+    if (!(await privateTaskVisible(tx, member.id, tableId, rowId))) continue;
     await tx.client.query(
       `INSERT INTO ${relation(tx, 'tf_inbox_items')}(id,membership_id,kind,table_id,row_id,source_id,summary) VALUES($1,$2,'mention',$3,$4,$5,'You were mentioned in a comment') ON CONFLICT DO NOTHING`,
       [randomUUID(), member.id, tableId, rowId, itemId],
@@ -464,7 +532,52 @@ export function createRowWork(
         ).rows
           .filter(row => !hidden.has(row.row_id))
           .map(row => ({ rowId: row.row_id, count: row.count }));
-        return taskActivitySchema.parse({ tableId, tasks: visibleTasks, comments, me: actor.membershipId });
+        const accessMap = await readTaskAccessSummaries(tx, tableId, actor.membershipId);
+        const access: Record<string, z.infer<typeof taskAccessSummarySchema>> = {};
+        for (const [rowId, summary] of accessMap) {
+          if (!hidden.has(rowId)) access[rowId] = summary;
+        }
+        const watchersMap = await readTaskWatchersMap(tx, tableId);
+        const watchers: Record<string, string[]> = {};
+        for (const [rowId, list] of watchersMap) {
+          if (!hidden.has(rowId)) watchers[rowId] = list;
+        }
+        const needsMe: Record<string, boolean> = {};
+        const hasInbox = await relationInstalled(tx.client, relation(tx, 'tf_inbox_items'));
+        const openWaitingRows = hasInbox
+          ? new Set(
+              (
+                await tx.client.query<{ row_id: string }>(
+                  `SELECT DISTINCT row_id FROM ${relation(tx, 'tf_inbox_items')}
+                   WHERE table_id=$1 AND kind='waiting' AND resolved_at IS NULL`,
+                  [tableId],
+                )
+              ).rows.map(row => row.row_id),
+            )
+          : null;
+        for (const task of visibleTasks) {
+          if (task.runState !== 'waiting') continue;
+          if (openWaitingRows && !openWaitingRows.has(task.rowId)) {
+            needsMe[task.rowId] = false;
+            continue;
+          }
+          const resolved = await resolveTaskWaitingRecipients(tx, {
+            tableId,
+            rowId: task.rowId,
+            sponsorMembershipId: task.sponsorMembershipId,
+            agentId: task.agentId,
+          });
+          needsMe[task.rowId] = resolved.recipients.includes(actor.membershipId);
+        }
+        return taskActivitySchema.parse({
+          tableId,
+          tasks: visibleTasks,
+          comments,
+          access,
+          watchers,
+          needsMe,
+          me: actor.membershipId,
+        });
       }),
 
     taskKeys: (workspaceId: string, userId: string) =>
@@ -515,9 +628,16 @@ export function createRowWork(
         return readThread(tx, actor, tableId, rowId);
       }),
 
-    comment: (workspaceId: string, userId: string, tableId: string, rowId: string, value: unknown) =>
+    comment: (
+      workspaceId: string,
+      userId: string,
+      tableId: string,
+      rowId: string,
+      value: unknown,
+      authorAgentId?: string,
+    ) =>
       as(workspaceId, userId, async (tx, actor) => {
-        await postComment(tx, actor, tableId, rowId, commentInputSchema.parse(value));
+        await postComment(tx, actor, tableId, rowId, commentInputSchema.parse(value), undefined, authorAgentId);
         return readThread(tx, actor, tableId, rowId);
       }),
 
@@ -568,7 +688,7 @@ export function createRowWork(
     setAttachments: (workspaceId: string, userId: string, tableId: string, rowId: string, value: unknown) =>
       detaching(workspaceId, userId, async (tx, actor, removed) => {
         const input = rowAttachmentsInputSchema.parse(value);
-        await requireRow(tx, actor, tableId, rowId);
+        await requireRowWrite(tx, actor, tableId, rowId);
         await requireTablePermission(tx, actor, tableId, 'table.row.update');
         const change = await changeRowAttachments(tx, actor.membershipId, { tableId, rowId, itemId: null }, input);
         removed.push(...change.removed);
@@ -578,7 +698,7 @@ export function createRowWork(
 
     runNow: (workspaceId: string, userId: string, tableId: string, rowId: string) =>
       as(workspaceId, userId, async (tx, actor) => {
-        await requireRow(tx, actor, tableId, rowId);
+        await requireRowWrite(tx, actor, tableId, rowId);
         const assignment = (
           await tx.client.query(
             `SELECT agent_id FROM ${relation(tx, 'tf_row_assignments')} WHERE table_id=$1 AND row_id=$2 AND run_state<>'stopped' FOR UPDATE`,
@@ -594,7 +714,7 @@ export function createRowWork(
 
     clearWake: (workspaceId: string, userId: string, tableId: string, rowId: string) =>
       as(workspaceId, userId, async (tx, actor) => {
-        await requireRow(tx, actor, tableId, rowId);
+        await requireRowWrite(tx, actor, tableId, rowId);
         await requireTablePermission(tx, actor, tableId, 'table.row.update');
         await tx.client.query(
           `UPDATE ${relation(tx, 'tf_row_assignments')} SET wake_at=NULL,updated_at=clock_timestamp() WHERE table_id=$1 AND row_id=$2`,
@@ -605,7 +725,7 @@ export function createRowWork(
 
     completeTask: (workspaceId: string, userId: string, tableId: string, rowId: string) =>
       as(workspaceId, userId, async (tx, actor) => {
-        await requireRow(tx, actor, tableId, rowId);
+        await requireRowWrite(tx, actor, tableId, rowId);
         await requireTablePermission(tx, actor, tableId, 'table.row.update');
         const assignment = (
           await tx.client.query<{ current_task_id: string | null }>(
@@ -631,7 +751,7 @@ export function createRowWork(
 
     reopenTask: (workspaceId: string, userId: string, tableId: string, rowId: string) =>
       as(workspaceId, userId, async (tx, actor) => {
-        await requireRow(tx, actor, tableId, rowId);
+        await requireRowWrite(tx, actor, tableId, rowId);
         await requireTablePermission(tx, actor, tableId, 'table.row.update');
         const assigned = await tx.client.query(
           `SELECT 1 FROM ${relation(tx, 'tf_row_assignments')} WHERE table_id=$1 AND row_id=$2 AND run_state<>'stopped' FOR UPDATE`,
@@ -641,6 +761,54 @@ export function createRowWork(
         await writeRunState(tx, { tableId, recordId: rowId, state: null });
         await threadEvent(tx, actor, tableId, rowId, 'reopened');
         return readThread(tx, actor, tableId, rowId);
+      }),
+
+    sharing: (workspaceId: string, userId: string, tableId: string, rowId: string) =>
+      as(workspaceId, userId, async (tx, actor) => {
+        await requireRow(tx, actor, tableId, rowId);
+        const isAdmin = (await currentMember(tx, actor)).role === 'admin';
+        return readTaskSharing(tx, tableId, rowId, actor.membershipId, { isAdmin });
+      }),
+
+    setSharing: (workspaceId: string, userId: string, tableId: string, rowId: string, value: unknown) =>
+      as(workspaceId, userId, async (tx, actor) => {
+        await requireRowWrite(tx, actor, tableId, rowId);
+        await requireTablePermission(tx, actor, tableId, 'table.row.update');
+        const isAdmin = (await currentMember(tx, actor)).role === 'admin';
+        const input = taskSharingInputSchema.parse(value);
+        return setTaskSharing(tx, {
+          tableId,
+          rowId,
+          actorMembershipId: actor.membershipId,
+          allowUnownedClaim: isAdmin,
+          visibility: input.visibility,
+          workspaceRole: input.workspaceRole,
+          grants: input.grants,
+        });
+      }),
+
+    grantAccess: (workspaceId: string, userId: string, tableId: string, rowId: string, value: unknown) =>
+      as(workspaceId, userId, async (tx, actor) => {
+        await requireRowWrite(tx, actor, tableId, rowId);
+        await requireTablePermission(tx, actor, tableId, 'table.row.update');
+        const isAdmin = (await currentMember(tx, actor)).role === 'admin';
+        const input = taskGrantMemberInputSchema.parse(value);
+        return grantTaskMemberAccess(tx, {
+          tableId,
+          rowId,
+          actorMembershipId: actor.membershipId,
+          allowUnownedClaim: isAdmin,
+          targetMembershipId: input.membershipId,
+          role: input.role,
+        });
+      }),
+
+    setWatching: (workspaceId: string, userId: string, tableId: string, rowId: string, watching: boolean) =>
+      as(workspaceId, userId, async (tx, actor) => {
+        await requireRow(tx, actor, tableId, rowId);
+        await setTaskWatching(tx, tableId, rowId, actor.membershipId, watching);
+        const watchers = await listTaskWatchers(tx, tableId, rowId);
+        return taskWatchSchema.parse({ watching: watchers.includes(actor.membershipId), watchers });
       }),
 
     inbox: (workspaceId: string, userId: string) =>
@@ -725,6 +893,61 @@ export function createRowWork(
         return readSlackPreferences(tx, actor.membershipId);
       }),
 
+    pushPreferences: (workspaceId: string, userId: string) =>
+      as(workspaceId, userId, (tx, actor) => readPushPreferences(tx, actor.membershipId)),
+
+    setPushPreferences: (workspaceId: string, userId: string, value: unknown) =>
+      as(workspaceId, userId, async (tx, actor) => {
+        const { kinds } = inboxPushInputSchema.parse(value);
+        if (!(await relationInstalled(tx.client, relation(tx, 'tf_inbox_push_muted'))))
+          return readPushPreferences(tx, actor.membershipId);
+        const known = inboxKinds.filter(
+          kind =>
+            (kind !== 'reminder' || kinds.reminder !== undefined) && (kind !== 'failed' || kinds.failed !== undefined),
+        );
+        await tx.client.query(
+          `DELETE FROM ${relation(tx, 'tf_inbox_push_muted')} WHERE membership_id=$1 AND kind=ANY($2::text[])`,
+          [actor.membershipId, known],
+        );
+        const muted = known.filter(kind => kinds[kind] === false);
+        if (muted.length)
+          await tx.client.query(
+            `INSERT INTO ${relation(tx, 'tf_inbox_push_muted')}(membership_id,kind) SELECT $1,unnest($2::text[])`,
+            [actor.membershipId, muted],
+          );
+        return readPushPreferences(tx, actor.membershipId);
+      }),
+
+    upsertPushSubscription: (workspaceId: string, userId: string, value: unknown) =>
+      as(workspaceId, userId, async (tx, actor) => {
+        const input = webPushSubscriptionInputSchema.parse(value);
+        if (!(await relationInstalled(tx.client, relation(tx, 'tf_web_push_subscriptions'))))
+          return readPushPreferences(tx, actor.membershipId);
+        await tx.client.query(
+          `INSERT INTO ${relation(tx, 'tf_web_push_subscriptions')}(id,membership_id,endpoint,p256dh,auth,user_agent)
+           VALUES($1,$2,$3,$4,$5,$6)
+           ON CONFLICT (membership_id, endpoint) DO UPDATE SET
+             p256dh=EXCLUDED.p256dh,
+             auth=EXCLUDED.auth,
+             user_agent=EXCLUDED.user_agent,
+             updated_at=clock_timestamp()`,
+          [randomUUID(), actor.membershipId, input.endpoint, input.p256dh, input.auth, input.userAgent ?? null],
+        );
+        return readPushPreferences(tx, actor.membershipId);
+      }),
+
+    deletePushSubscription: (workspaceId: string, userId: string, value: unknown) =>
+      as(workspaceId, userId, async (tx, actor) => {
+        const input = webPushUnsubscribeInputSchema.parse(value);
+        if (await relationInstalled(tx.client, relation(tx, 'tf_web_push_subscriptions'))) {
+          await tx.client.query(
+            `DELETE FROM ${relation(tx, 'tf_web_push_subscriptions')} WHERE membership_id=$1 AND endpoint=$2`,
+            [actor.membershipId, input.endpoint],
+          );
+        }
+        return readPushPreferences(tx, actor.membershipId);
+      }),
+
     limits: (workspaceId: string, userId: string) =>
       as(workspaceId, userId, async (tx, actor) => {
         if ((await currentMember(tx, actor)).role !== 'admin') throw new AccessDenied();
@@ -778,6 +1001,7 @@ export async function readTaskDetail(
   const number = await taskNumberOf(tx, tableId, rowId);
   if (number === null) throw new AccessDenied();
   const state = record.values[taskFields.runState];
+  const watchers = await listTaskWatchers(tx, tableId, rowId);
   return taskDetailSchema.parse({
     key: formatTaskKey(number),
     number,
@@ -785,7 +1009,12 @@ export async function readTaskDetail(
     rowId,
     record: { id: record.id, token: record.token, values: record.values },
     runState: runStateOf(state?.kind === 'single-select' ? state.optionId : undefined),
-    canEdit: await canEditRow(tx, actor, tableId),
+    canEdit: await canEditRow(tx, actor, tableId, rowId),
+    watching: watchers.includes(actor.membershipId),
+    watchers,
+    sharing: await readTaskSharing(tx, tableId, rowId, actor.membershipId, {
+      isAdmin: (await currentMember(tx, actor)).role === 'admin',
+    }),
     thread: await readThread(tx, actor, tableId, rowId),
     reminders: await listReminders(tx, actor, tableId, rowId),
     attachments: (await listRowAttachments(tx, tableId, rowId)).description,
@@ -799,15 +1028,17 @@ export async function postComment(
   rowId: string,
   input: z.infer<typeof commentInputSchema>,
   id: string = randomUUID(),
+  authorAgentId?: string,
 ) {
-  await requireRow(tx, actor, tableId, rowId);
+  await requireRowWrite(tx, actor, tableId, rowId);
   await tx.client.query(
-    `INSERT INTO ${relation(tx, 'tf_row_thread_items')}(id,table_id,row_id,kind,author_membership_id,body,mentions) VALUES($1,$2,$3,'comment',$4,$5,$6)`,
-    [id, tableId, rowId, actor.membershipId, input.body, input.mentions],
+    `INSERT INTO ${relation(tx, 'tf_row_thread_items')}(id,table_id,row_id,kind,author_membership_id,author_agent_id,body,mentions) VALUES($1,$2,$3,'comment',$4,$5,$6,$7)`,
+    [id, tableId, rowId, authorAgentId ? null : actor.membershipId, authorAgentId ?? null, input.body, input.mentions],
   );
+  if (!authorAgentId) await autoWatchTask(tx, tableId, rowId, actor.membershipId, 'commented');
   await setRowAttachments(tx, actor.membershipId, { tableId, rowId, itemId: id }, input.attachmentIds);
   await notifyMentions(tx, actor, tableId, rowId, id, input.mentions);
-  await deliverComment(tx, tableId, rowId, actor.membershipId, input.body, input.attachmentIds);
+  await deliverComment(tx, tableId, rowId, actor.membershipId, input.body, input.attachmentIds, authorAgentId);
   await stopReminders(tx, tableId, rowId, 'commented', actor.membershipId);
   return id;
 }
@@ -855,6 +1086,39 @@ async function readSlackPreferences(tx: AgentTransaction, membershipId: string):
   );
   return inboxSlackSchema.parse({
     connected,
+    kinds: Object.fromEntries(inboxKinds.map(kind => [kind, !muted.has(kind)])),
+  });
+}
+
+async function readPushPreferences(tx: AgentTransaction, membershipId: string): Promise<InboxPush> {
+  const hasPush =
+    (await relationInstalled(tx.client, relation(tx, 'tf_inbox_push_muted'))) &&
+    (await relationInstalled(tx.client, relation(tx, 'tf_web_push_subscriptions')));
+  if (!hasPush) {
+    return inboxPushSchema.parse({
+      subscribed: false,
+      subscriptionCount: 0,
+      endpoints: [],
+      kinds: Object.fromEntries(inboxKinds.map(kind => [kind, true])),
+    });
+  }
+  const muted = new Set(
+    (
+      await tx.client.query(`SELECT kind FROM ${relation(tx, 'tf_inbox_push_muted')} WHERE membership_id=$1`, [
+        membershipId,
+      ])
+    ).rows.map(row => String(row.kind)),
+  );
+  const endpoints = (
+    await tx.client.query(
+      `SELECT endpoint FROM ${relation(tx, 'tf_web_push_subscriptions')} WHERE membership_id=$1 ORDER BY updated_at DESC`,
+      [membershipId],
+    )
+  ).rows.map(row => String(row.endpoint));
+  return inboxPushSchema.parse({
+    subscribed: endpoints.length > 0,
+    subscriptionCount: endpoints.length,
+    endpoints,
     kinds: Object.fromEntries(inboxKinds.map(kind => [kind, !muted.has(kind)])),
   });
 }

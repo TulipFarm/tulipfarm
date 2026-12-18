@@ -742,17 +742,17 @@ try {
   await page.keyboard.press('Escape');
   await page.goto(`${origin}/acme/chat/${chatId}`);
   const card = page.getByRole('region', { name: 'Table change proposal' });
-  await page.getByRole('button', { name: 'Review changes', exact: true }).click();
+  await page.getByRole('button', { name: 'Review', exact: true }).click();
   await card.getByText('Could not load tables', { exact: true }).waitFor();
-  assert.equal(await card.getByRole('button', { name: /^Approve/ }).count(), 0);
+  assert.equal(await card.getByRole('button', { name: 'Apply changes', exact: true }).count(), 0);
   await card.getByRole('button', { name: 'Try again', exact: true }).click();
   await card.getByText('Could not load tables', { exact: true }).waitFor({ state: 'detached' });
   await card.getByText('Could not load tables', { exact: true }).waitFor();
   readStatus = 200;
   effectsStatus = 503;
   await card.getByRole('button', { name: 'Try again', exact: true }).click();
-  await card.getByRole('button', { name: /^Approve/ }).waitFor();
-  assert.equal(await card.getByRole('button', { name: /^Approve/ }).isDisabled(), true);
+  await card.getByRole('button', { name: 'Apply changes', exact: true }).waitFor();
+  assert.equal(await card.getByRole('button', { name: 'Apply changes', exact: true }).isDisabled(), true);
   await card.getByRole('button', { name: 'Approval details', exact: true }).click();
   await card.getByRole('button', { name: /^Row effects/ }).click();
   await card.getByRole('button', { name: 'Try again', exact: true }).waitFor();
@@ -798,7 +798,7 @@ try {
   await page.getByRole('button', { name: 'Close canvas' }).click();
   liveTurn = false;
   await page.reload();
-  await card.getByRole('button', { name: /^Approve/ }).waitFor();
+  await card.getByRole('button', { name: 'Apply changes', exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Close canvas' }).count(), 0);
   for (const theme of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme: theme });
@@ -824,12 +824,14 @@ try {
   });
   if (process.env.TABLE_UI_SCREENSHOTS)
     await page.screenshot({ path: `${process.env.TABLE_UI_SCREENSHOTS}/table-review-desktop.png`, fullPage: true });
-  await card.getByRole('button', { name: /^Approve/ }).focus();
+  await card.getByRole('button', { name: 'Apply changes', exact: true }).focus();
   assert.equal(
-    await card.getByRole('button', { name: /^Approve/ }).evaluate(node => document.activeElement === node),
+    await card
+      .getByRole('button', { name: 'Apply changes', exact: true })
+      .evaluate(node => document.activeElement === node),
     true,
   );
-  await card.getByRole('button', { name: /^Approve/ }).dblclick();
+  await card.getByRole('button', { name: 'Apply changes', exact: true }).dblclick();
   await card.getByRole('button', { name: 'Retry same operation' }).waitFor();
   await card.getByRole('heading', { name: 'Outcome not confirmed', exact: true }).waitFor();
   assert.equal(
@@ -841,22 +843,22 @@ try {
   await card.getByRole('button', { name: 'Retry same operation' }).click();
   await card.getByRole('heading', { name: 'Approval recorded', exact: true }).waitFor();
   assert.deepEqual(writes[1], writes[0], 'Unknown outcome retry retains command ID and digest');
-  const recorded = card.getByText('0 of 1 table changes completed · Waiting for execution.', { exact: true });
+  const recorded = card.getByText('0 of 1 table changes completed · Waiting to start', { exact: true });
   await recorded.waitFor();
   if (process.env.TABLE_UI_SCREENSHOTS) {
     await recorded.scrollIntoViewIfNeeded();
     await page.screenshot({ path: `${process.env.TABLE_UI_SCREENSHOTS}/table-review-recorded.png` });
   }
-  await card.getByRole('button', { name: 'Cancel unfinished work' }).click();
+  await card.getByRole('button', { name: 'Cancel', exact: true }).click();
   await card.getByText('Cancelled at a safe checkpoint', { exact: true }).waitFor();
   await card.getByRole('button', { name: 'Resume unfinished work' }).click();
   await card.getByRole('heading', { name: 'Approval recorded', exact: true }).waitFor();
   view.status = 'completed';
   view.plans[0].receipt = { status: 'completed', executionId: randomUUID(), revision: 'b'.repeat(40) };
   await card.getByRole('button', { name: 'Check proposal status' }).click();
-  await card.getByText('1 of 1 table changes completed.', { exact: true }).waitFor();
+  await card.getByText('1 of 1 table changes completed', { exact: true }).waitFor();
   assert.equal(
-    await card.getByRole('button', { name: /^Approve/ }).count(),
+    await card.getByRole('button', { name: 'Apply changes', exact: true }).count(),
     0,
     'A completed review no longer offers approval',
   );
@@ -866,7 +868,7 @@ try {
   view.freshness = 'stale';
   await card.getByRole('button', { name: 'Check proposal status' }).click();
   await card.getByText(/Affected data or permissions changed/).waitFor();
-  assert.equal(await card.getByRole('button', { name: /^Approve/ }).isDisabled(), true);
+  assert.equal(await card.getByRole('button', { name: 'Apply changes', exact: true }).isDisabled(), true);
   view.freshness = 'current';
   view.expired = true;
   await card.getByRole('button', { name: 'Check proposal status' }).click();
@@ -875,10 +877,10 @@ try {
   view.manifest.requester.userId = 'other';
   await card.getByRole('button', { name: 'Check proposal status' }).click();
   await card.getByText(/Only the person who requested/).waitFor();
-  assert.equal(await card.getByRole('button', { name: /^Approve/ }).count(), 0);
+  assert.equal(await card.getByRole('button', { name: 'Apply changes', exact: true }).count(), 0);
   view.manifest.requester.userId = 'ada';
   await card.getByRole('button', { name: 'Check proposal status' }).click();
-  await card.getByRole('button', { name: 'Reject proposal' }).click();
+  await card.getByRole('button', { name: 'Decline', exact: true }).click();
   await card.getByText('Rejected', { exact: true }).waitFor();
   assert.equal(writes.at(-1).body.decision, 'reject');
   const schemaPlan = view.manifest.plans[0];
@@ -906,7 +908,7 @@ try {
   await card.getByRole('button', { name: 'Check proposal status' }).click();
   await card
     .getByText(
-      'Failed. Access to this change or one of its sources was denied. Check that you can still read its sources and that any skills it uses are enabled, then retry. 8 of 21 rows imported. 13 not yet imported.',
+      'Access to this change or one of its sources was denied. Check that you can still read its sources and that any skills it uses are enabled, then retry. 8 of 21 rows imported. 13 not yet imported.',
       { exact: true },
     )
     .waitFor();
@@ -965,7 +967,7 @@ try {
   assert.equal(await card.getByText('First subject', { exact: true }).count(), 0);
   assert.equal(await card.getByText(digest, { exact: true }).count(), 1);
   await page.reload();
-  await page.getByRole('button', { name: 'Review changes', exact: true }).click();
+  await page.getByRole('button', { name: 'Review', exact: true }).click();
   await card.getByText(/History values expired/).waitFor();
   assert.equal(effectRequests.length, effectCountBeforeRedaction);
   assert.equal(writes.length, writesBeforeRedaction);
@@ -974,6 +976,7 @@ try {
   await card.getByRole('button', { name: 'Retry refresh', exact: true }).waitFor();
   readStatus = 200;
   await card.getByRole('button', { name: 'Retry refresh', exact: true }).click();
+  await card.getByText(/The last loaded data is still shown\./).waitFor({ state: 'detached' });
   await card.getByText(/History values expired/).waitFor();
   readStatus = 404;
   await card.getByRole('button', { name: 'Check proposal status' }).click();
@@ -1551,11 +1554,13 @@ try {
     .getByRole('region', { name: 'Definition status', exact: true })
     .getByText(/The person who approved the change can review it in their originating chat/)
     .waitFor();
-  await schemas.getByRole('button', { name: 'Check schema history', exact: true }).click();
   await schemas.getByText('Migrating rows', { exact: true }).waitFor();
   await schemas.getByText(/come from a source you can’t access/).waitFor();
   savedDefinition = { ...savedDefinition, definitionWithheld: 'retention' };
-  await schemas.getByRole('button', { name: 'Check schema history', exact: true }).click();
+  await Promise.all([
+    page.waitForResponse(response => response.url().includes(`/tables/${tableId}/schema-history`)),
+    schemas.getByRole('button', { name: 'Check schema history', exact: true }).click(),
+  ]);
   await schemas.getByText(/removed after their retention period/).waitFor();
   savedDefinition = {
     ...savedDefinition,

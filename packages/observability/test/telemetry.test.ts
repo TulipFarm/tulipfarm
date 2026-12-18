@@ -80,6 +80,36 @@ const grafana = {
 };
 const enabled = { NODE_ENV: 'production', CLOUD_TELEMETRY_ENABLED: 'true' };
 
+test('internal logs retain bounded SQL diagnostics without accepting queries or invalid fields', t => {
+  const lines: string[] = [];
+  t.mock.method(process.stdout, 'write', line => {
+    lines.push(String(line));
+    return true;
+  });
+  const diagnostic = {
+    'db.sqlstate': '42P01',
+    'db.message': 'relation "tf_missing" does not exist',
+    'db.schema': 'ws_test',
+    'db.table': 'tf_missing',
+    'db.column': 'membership_id',
+  };
+  log('error', 'dependency', 'call_failed', { ...diagnostic, 'db.query': 'SELECT secret FROM records' });
+  const record = JSON.parse(lines[0]);
+  for (const [key, value] of Object.entries(diagnostic)) assert.equal(record[key], value);
+  assert.equal(record['db.query'], undefined);
+  log('error', 'dependency', 'call_failed', {
+    'db.sqlstate': 'not-a-state',
+    'db.message': 'x'.repeat(1025),
+    'db.schema': 'invalid schema',
+    'db.table': 'invalid.table',
+    'db.column': 'invalid\ncolumn',
+  });
+  assert.equal(
+    Object.keys(JSON.parse(lines[1])).some(key => key.startsWith('db.')),
+    false,
+  );
+});
+
 test('existing Grafana Cloud configuration exports to the same URLs with the same header', () => {
   assert.deepEqual(telemetryConfig(grafana), {
     ratio: 0.1,
@@ -477,6 +507,7 @@ test('HTTP, nested work and inference export counts, seconds, status and correla
     const aborted = startHttp('GET', 'unmatched');
     aborted.finish(499, true, 'internal-error', storageFailure);
     const chatSnapshot = {
+      publication: { buckets: [0, 0, 1, 1, 1, 1, 1, 1, 1, 1], count: 1, total: 4 },
       durations: [{ phase: 'active', buckets: [0, 0, 0, 0, 0, 1, 1, 1, 1, 1], count: 1, total: 45 }],
       states: [{ state: 'completed', count: 1 }],
       oldest: [{ phase: 'active', seconds: 0 }],
@@ -847,6 +878,8 @@ test('HTTP, nested work and inference export counts, seconds, status and correla
       'rescanning must not double count turns',
     );
     const chatBuckets = data.find(metric => metric.descriptor.name === 'cloud_chat_latency_window_bucket');
+    const publications = data.find(metric => metric.descriptor.name === 'table_publication_window_bucket');
+    assert.equal(publications.dataPoints.find(p => p.attributes.le === '+Inf').value, 1);
     assert.equal(chatBuckets.dataPoints.find(p => p.attributes.le === '+Inf').value, 1);
     assert.equal(data.find(metric => metric.descriptor.name === 'cloud_chat_attempts_window').dataPoints[0].value, 2);
     const stages = data.find(metric => metric.descriptor.name === 'cloud_chat_stage_duration');
@@ -1490,6 +1523,30 @@ test('observeTool logs one rich failure record and marks thrown errors as logged
   assert.ok(records.every(record => typeof record.duration_ms === 'number'));
   assert.deepEqual(records[1]['error.issues'], ['values.0:invalid_type']);
   assert.doesNotMatch(lines.join(''), /PRIVATE|private user text/);
+});
+
+test('observeTool rethrows authorization-lock-upgrade without logging a tool failure', async t => {
+  const lines = [];
+  t.mock.method(process.stdout, 'write', line => {
+    lines.push(line);
+    return true;
+  });
+  const upgrade = Object.assign(new Error('Authorization lock upgrade required'), {
+    name: 'AuthorizationLockUpgradeError',
+    code: 'authorization-lock-upgrade',
+  });
+  await assert.rejects(
+    observeTool('tables.propose', 'chat', async () => {
+      throw upgrade;
+    }),
+    e => e === upgrade,
+  );
+  t.mock.restoreAll();
+  assert.equal(toolFailureLogged(upgrade), false);
+  assert.deepEqual(
+    lines.map(line => JSON.parse(line)).filter(record => record.event === 'call_failed'),
+    [],
+  );
 });
 
 test('a service name override replaces tulipfarm-<app> and must stay a bounded tulipfarm label', () => {

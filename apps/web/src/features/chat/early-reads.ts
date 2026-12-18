@@ -13,11 +13,15 @@ import { ownRecentSections, recentItemsSchema, recentKey } from '@/features/navi
 import { persistedDetailReads } from '@/features/navigation/persisted-details';
 import { persistedPanelReads } from '@/features/navigation/persisted-panels';
 import { persistedListReads } from '@/features/navigation/persisted-lists';
+import { secretsApi } from '@/features/secrets/api';
+import { capabilitiesSchema as secretsCapabilitiesSchema } from '@/features/secrets/contracts';
+import { secretsKeys } from '@/features/secrets/queries';
 import { chatHistorySchema, chatListSchema, conversationApi } from './conversation-api';
 import { conversationKeys } from './queries';
 
 const chatId = z.uuid();
 const projectId = z.uuid();
+const settingsPages = new Set(['settings', 'members', 'teams', 'grants']);
 
 export function workspacePageReads(
   workspaceId: string,
@@ -27,6 +31,8 @@ export function workspacePageReads(
 ): EarlyRead[] {
   const [first, page, id, ...rest] = pathname.replace(/\/+$/, '').split('/').slice(1);
   if (first !== slug) return [];
+  if (page !== undefined && settingsPages.has(page))
+    return [{ key: secretsKeys.capabilities, load: secretsApi(workspaceId).capabilities }];
   const conversations = conversationApi(workspaceId, () => {});
   const projects = { key: projectKeys.list(), load: projectApi(workspaceId).list };
   if (page === undefined || page === 'projects') return id === undefined ? [projects] : [];
@@ -70,6 +76,7 @@ const creditsKey = JSON.stringify(creditKeys.balance());
 const recentKeys = new Set(ownRecentSections.map(section => JSON.stringify(recentKey(section))));
 const chatGptKey = z.tuple([z.literal('models'), z.literal('chatgpt-connection')]);
 const tokenPlanKey = z.tuple([z.literal('models'), z.enum(['claude-connection', 'copilot-connection'])]);
+const secretsCapabilitiesKey = z.tuple([z.literal('secrets'), z.literal('capabilities')]);
 const matches = (schema: z.ZodType) => (key: QueryKey) => schema.safeParse(key).success;
 
 export const persistedPageReads: PersistedRead[] = [
@@ -86,6 +93,12 @@ export const persistedPageReads: PersistedRead[] = [
   { name: 'credits', limit: 1, match: key => JSON.stringify(key) === creditsKey, schema: creditSummarySchema },
   { name: 'chatgpt-connection', limit: 1, match: matches(chatGptKey), schema: chatGptConnectionsSchema.nullable() },
   { name: 'token-plan-connection', limit: 2, match: matches(tokenPlanKey), schema: tokenConnectionsSchema.nullable() },
+  {
+    name: 'secrets-capabilities',
+    limit: 1,
+    match: matches(secretsCapabilitiesKey),
+    schema: secretsCapabilitiesSchema,
+  },
   ...integrationDirectoryPersistedReads,
   ...persistedListReads,
   ...persistedDetailReads,

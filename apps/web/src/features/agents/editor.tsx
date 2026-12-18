@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Button, type ButtonState } from '@tulipfarm/sprout/button';
-import { AgentMark } from '@/components/agent-mark';
-import { Input } from '@tulipfarm/sprout/input';
+import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { Textarea } from '@tulipfarm/sprout/textarea';
 import { ChoiceGroup, Field } from '@tulipfarm/sprout/field';
 import { Form, FormFooter, FormSection } from '@tulipfarm/sprout/form';
+import { Spinner } from '@tulipfarm/sprout/spinner';
 import { webAgentDefinitionSchema } from './definition';
 import { agentDraftErrors, agentDraftFooterError } from './draft';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import { useTableWrite } from '@/features/tables/use-table-write';
-import { useAgentCommand, useAgentPolicy } from './queries';
+import { useAgentChanges, useAgentCommand, useAgentPolicy } from './queries';
 import { WriteFeedback, UnsavedChanges } from '@/features/tables/feedback';
 import { AgentRead } from './feedback';
 import { AgentModelPicker } from '@/features/models/agent-model-picker';
@@ -34,6 +34,7 @@ import { usePeople } from '@/features/models/subscription-sharing';
 import { googleApi, type GoogleAccountSummary } from '@/lib/google-workspace';
 import { apiOrigin } from '@/lib/auth';
 import { AgentBrowserSettingsSection, browserSettings, parseBrowserSites } from './browser-settings';
+import { AgentAvatarNameRow } from './agent-avatar-field';
 import { Disclosure } from '@/components/disclosure';
 
 const responseRules = [
@@ -52,7 +53,7 @@ const commandStatus: Record<AgentCommand['status'], string> = {
   accepted: 'Agent saved.',
   preparing: 'Save queued. It continues if you leave this page.',
   conflict: 'Another save finished first. Your input is retained. Refresh the definition before trying again.',
-  failed: 'Save was not accepted. Check your current permissions.',
+  failed: 'The agent could not be saved. Review your settings or permissions and try again.',
 };
 const instructionLimit = 32000;
 
@@ -68,6 +69,7 @@ const googleAutonomousWriteLabels: Record<GoogleAutonomousWriteKind, string> = {
 
 type DefinitionDraft = {
   name: string;
+  avatarSeed: string | undefined;
   instructions: string;
   tools: ToolName[];
   skills: SkillSelections;
@@ -101,6 +103,7 @@ function savedDraft(detail: AgentDetail | null): DefinitionDraft {
       : 'owner';
   return {
     name: definition?.name ?? '',
+    avatarSeed: definition?.avatarSeed,
     instructions: definition?.instructions ?? '',
     tools: definition?.tools ?? [],
     skills: definition?.skills ?? [],
@@ -134,6 +137,7 @@ export function AgentEditor({
   refresh,
   onAccepted,
   suggestedModel,
+  section = 'all',
 }: {
   api: ReturnType<typeof agentApi>;
   workspaceId: string;
@@ -145,6 +149,7 @@ export function AgentEditor({
   refresh: () => Promise<void>;
   onAccepted?: ((receipt: AgentCommand) => void) | undefined;
   suggestedModel?: { id: string; at: number } | null | undefined;
+  section?: 'basics' | 'advanced' | 'all' | undefined;
 }) {
   const [draft, setDraft] = useState(() => savedDraft(detail));
   const browsing = draft.tools.includes('browser.act');
@@ -179,6 +184,7 @@ export function AgentEditor({
     },
   );
   const handled = useRef<string | null>(null);
+  const changed = useAgentChanges();
   const write = useTableWrite(
     (input: AgentInput) => api.save(id, input),
     value => {
@@ -186,26 +192,25 @@ export function AgentEditor({
       setFinished(false);
     },
   );
-  const status = useAgentCommand(api, id, command, !concealed);
+  const needsPoll = !!command && command.status === 'preparing';
+  const status = useAgentCommand(api, id, command, needsPoll && !concealed);
+  const latestCommand = needsPoll ? (status.state.kind === 'ready' ? status.state.data : command) : command;
   const catalog = useModelCatalog(workspaceId);
   const familyName = (id: string) =>
     modelName(catalog.state.kind === 'ready' ? catalog.state.data.families : undefined, id);
   useEffect(() => {
-    if (
-      status.state.kind === 'ready' &&
-      status.state.data.status === 'accepted' &&
-      handled.current !== status.state.data.commandId
-    ) {
-      handled.current = status.state.data.commandId;
-      setBaseRevision(status.state.data.savedRevision);
+    if (latestCommand?.status === 'accepted' && handled.current !== latestCommand.commandId) {
+      handled.current = latestCommand.commandId;
+      if (!needsPoll) void changed(id);
+      setBaseRevision(latestCommand.savedRevision);
       setFinished(true);
       const intent = activateAfterSave.current;
       activateAfterSave.current = null;
-      if (intent && status.state.data.savedRevision)
-        void activation.submit({ ...intent, savedRevision: status.state.data.savedRevision });
-      if (onAccepted) onAccepted(status.state.data);
+      if (intent && latestCommand.savedRevision)
+        void activation.submit({ ...intent, savedRevision: latestCommand.savedRevision });
+      if (onAccepted) onAccepted(latestCommand);
     }
-  }, [status.state, refresh, onAccepted]);
+  }, [latestCommand, needsPoll, changed, id, refresh, onAccepted]);
   const update = (change: Partial<DefinitionDraft>) => setDraft(current => ({ ...current, ...change }));
   const continueEditing = () => {
     setCommand(null);
@@ -216,9 +221,9 @@ export function AgentEditor({
     void refresh();
   };
   const commandPending =
-    !!command &&
+    needsPoll &&
     (status.state.kind === 'loading' || (status.state.kind === 'ready' && status.state.data.status === 'preparing'));
-  const commandUnknown = !!command && (status.state.kind === 'error' || status.state.kind === 'unavailable');
+  const commandUnknown = needsPoll && (status.state.kind === 'error' || status.state.kind === 'unavailable');
   const changedElsewhere = !finished && baseRevision !== (detail?.savedRevision ?? null);
   const save: ButtonState =
     write.state.kind === 'sending' || commandPending || activation.state.kind === 'sending'
@@ -295,10 +300,10 @@ export function AgentEditor({
         ? 'Saving is taking longer than expected. Automatic checks have stopped.'
         : 'Saving…'
       : (activatedText ??
-        (command && status.state.kind === 'ready'
-          ? status.state.data.status === 'accepted' && detail
+        (latestCommand && latestCommand.status === 'accepted'
+          ? detail
             ? savedText
-            : commandStatus[status.state.data.status]
+            : commandStatus[latestCommand.status]
           : null));
   const showSavedActivation = () => {
     const next = activationContext();
@@ -347,6 +352,7 @@ export function AgentEditor({
     }
     setShowErrors(false);
     const {
+      avatarSeed: _savedAvatarSeed,
       modelFamilyId: _savedFamily,
       browser: _savedBrowser,
       defaults: savedDefaults,
@@ -354,6 +360,7 @@ export function AgentEditor({
       ...savedDefinition
     } = detail?.definition ?? {};
     const {
+      avatarSeed,
       modelFamilyId,
       browserSites,
       browserLogins,
@@ -429,6 +436,7 @@ export function AgentEditor({
     const parsed = webAgentDefinitionSchema.safeParse({
       ...savedDefinition,
       ...definition,
+      ...(avatarSeed ? { avatarSeed } : {}),
       ...(modelFamilyId === undefined ? {} : { modelFamilyId }),
       ...(browser ? { browser } : {}),
       ...(defaults ? { defaults } : {}),
@@ -459,131 +467,153 @@ export function AgentEditor({
     void write.submit(input);
   }
 
-  const name = (
-    <Field id="agent-name" label="Agent name" required error={errors.name}>
-      <Input
-        value={draft.name}
-        maxLength={120}
-        placeholder="Invoice follow-up"
-        onChange={event => update({ name: event.target.value })}
-      />
-    </Field>
-  );
   const hasDefaults =
     !!draft.defaultContext.trim() ||
     !!draft.defaultGitHubRepository.trim() ||
     !!draft.defaultTeamGitHubId.trim() ||
     !!draft.defaultGoogleIntegrationId.trim();
   const hasEscalation = !!draft.escalationRules.trim();
-  const sections = (
+  const showBasics = section === 'basics' || section === 'all';
+  const showAdvanced = section === 'advanced' || section === 'all';
+  const basicsFields = (
     <>
-      <FormSection title="Role" description="Who this agent is and the job it does.">
-        {detail ? (
-          name
-        ) : (
-          <div className="grid gap-5 sm:grid-cols-2">
-            {name}
-            <Field
-              id="agent-owner"
-              label="Team placement"
-              optional
-              helper="Private to you when created. You can share it with people or teams later."
-            >
-              <Select
-                value={teamId}
-                onValueChange={value => {
-                  if (value) setTeamId(value);
-                }}
-              >
-                <SelectTrigger>
-                  <SelectValue>{team?.name ?? 'Personal agent'}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="personal">Personal agent</SelectItem>
-                  {context.teams.map(item => (
-                    <SelectItem key={item.id} value={item.id}>
-                      {item.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-          </div>
-        )}
-        <Field
-          id="agent-instructions"
-          label="Instructions"
-          required
-          counter={`${draft.instructions.length.toLocaleString()} / ${instructionLimit.toLocaleString()}`}
-          helper="Describe the job, what good work looks like, and when to ask a person."
-          error={errors.instructions}
-        >
-          <Textarea
-            value={draft.instructions}
-            maxLength={instructionLimit}
-            rows={8}
-            onChange={event => update({ instructions: event.target.value })}
-          />
-        </Field>
-      </FormSection>
-      <AgentModelPicker
-        workspaceId={workspaceId}
-        value={draft.modelFamilyId}
-        onChange={modelFamilyId => update({ modelFamilyId })}
-      />
-      <AgentSkillPicker
-        workspaceId={workspaceId}
-        value={draft.skills}
-        onChange={skills => update({ skills })}
+      <AgentAvatarNameRow
+        agentId={id}
+        avatarSeed={draft.avatarSeed}
+        name={draft.name}
+        error={errors.name}
         disabled={locked}
+        placeholder="Invoice follow-up"
+        onNameChange={name => update({ name })}
+        onShuffleAvatar={avatarSeed => update({ avatarSeed })}
       />
-      <FormSection
-        title="Permitted actions"
-        meta={`${draft.tools.length} selected`}
-        description="What this agent may do when it runs. Each app lists actions that only read first, then actions that change data."
-      >
-        <AgentToolPicker
-          value={draft.tools}
-          error={errors.tools}
-          disabled={locked}
-          onChange={tools => update({ tools })}
-        />
-      </FormSection>
-      {browsing && (
-        <AgentBrowserSettingsSection
+      {!detail && (
+        <Field
+          id="agent-owner"
+          label="Team placement"
+          optional
+          helper="Private to you when created. You can share it with people or teams later."
+        >
+          <Select
+            value={teamId}
+            onValueChange={value => {
+              if (value) setTeamId(value);
+            }}
+          >
+            <SelectTrigger>
+              <SelectValue>{team?.name ?? 'Personal agent'}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="personal">Personal agent</SelectItem>
+              {context.teams.map(item => (
+                <SelectItem key={item.id} value={item.id}>
+                  {item.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      )}
+      {section === 'basics' && (
+        <AgentModelPicker
           workspaceId={workspaceId}
-          sites={draft.browserSites}
-          logins={draft.browserLogins}
-          error={browserError}
+          value={draft.modelFamilyId}
+          onChange={modelFamilyId => update({ modelFamilyId })}
           disabled={locked}
-          onChange={update}
+          compact
         />
       )}
-      <div className="grid gap-3">
-        <Disclosure title="Default context & connections" defaultOpen={hasDefaults}>
-          <AgentDefaultsSection workspaceId={workspaceId} draft={draft} disabled={locked} onChange={update} />
-        </Disclosure>
-        <Disclosure title="Escalation & human check-ins" defaultOpen={hasEscalation}>
-          <AgentEscalationSection workspaceId={workspaceId} draft={draft} disabled={locked} onChange={update} />
-        </Disclosure>
-        <Disclosure title="Slack response rule" defaultOpen={draft.responseRule === 'every-message'}>
+      <Field
+        id="agent-instructions"
+        label="Instructions"
+        required
+        counter={`${draft.instructions.length.toLocaleString()} / ${instructionLimit.toLocaleString()}`}
+        helper="Describe the job, what good work looks like, and when to ask a person."
+        error={errors.instructions}
+      >
+        <Textarea
+          value={draft.instructions}
+          maxLength={instructionLimit}
+          rows={10}
+          onChange={event => update({ instructions: event.target.value })}
+        />
+      </Field>
+    </>
+  );
+  const sections = (
+    <>
+      {showBasics &&
+        (section === 'basics' ? (
+          basicsFields
+        ) : (
+          <FormSection title="Agent" description="Name, avatar, and instructions for this agent.">
+            {basicsFields}
+          </FormSection>
+        ))}
+      {showAdvanced && (
+        <>
+          {section === 'all' && (
+            <AgentModelPicker
+              workspaceId={workspaceId}
+              value={draft.modelFamilyId}
+              onChange={modelFamilyId => update({ modelFamilyId })}
+            />
+          )}
+          <AgentSkillPicker
+            workspaceId={workspaceId}
+            value={draft.skills}
+            onChange={skills => update({ skills })}
+            disabled={locked}
+          />
           <FormSection
-            title="Slack trigger"
-            description="Choose which messages in attached Slack channels start this agent."
+            title="Permitted actions"
+            meta={`${draft.tools.length} selected`}
+            description="What this agent may do when it runs. Each app lists actions that only read first, then actions that change data."
           >
-            <ChoiceGroup
-              id="agent-slack-response"
-              type="radio"
-              layout="columns"
-              required
-              legend="When should Slack start this agent?"
-              options={responseRules}
-              value={draft.responseRule}
-              onValueChange={responseRule => update({ responseRule })}
+            <AgentToolPicker
+              value={draft.tools}
+              error={errors.tools}
+              disabled={locked}
+              onChange={tools => update({ tools })}
             />
           </FormSection>
-        </Disclosure>
-      </div>
+          {browsing && (
+            <AgentBrowserSettingsSection
+              workspaceId={workspaceId}
+              sites={draft.browserSites}
+              logins={draft.browserLogins}
+              error={browserError}
+              disabled={locked}
+              onChange={update}
+            />
+          )}
+          <div className="grid gap-3">
+            <Disclosure title="Default context & connections" defaultOpen={hasDefaults}>
+              <AgentDefaultsSection workspaceId={workspaceId} draft={draft} disabled={locked} onChange={update} />
+            </Disclosure>
+            <Disclosure title="Escalation & human check-ins" defaultOpen={hasEscalation}>
+              <AgentEscalationSection workspaceId={workspaceId} draft={draft} disabled={locked} onChange={update} />
+            </Disclosure>
+            <Disclosure title="Slack response rule" defaultOpen={draft.responseRule === 'every-message'}>
+              <FormSection
+                title="Slack trigger"
+                description="Choose which messages in attached Slack channels start this agent."
+              >
+                <ChoiceGroup
+                  id="agent-slack-response"
+                  type="radio"
+                  layout="columns"
+                  required
+                  legend="When should Slack start this agent?"
+                  options={responseRules}
+                  value={draft.responseRule}
+                  onValueChange={responseRule => update({ responseRule })}
+                />
+              </FormSection>
+            </Disclosure>
+          </div>
+        </>
+      )}
     </>
   );
   const footer = (
@@ -663,21 +693,31 @@ export function AgentEditor({
         checkStatus={() => void refresh()}
         retry={input => void write.submit(input)}
       />
-      <p role="status" className="text-sm">
-        {progressText}
-      </p>
+      {saving || activating ? (
+        <div role="status" aria-live="polite" className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+          <Spinner size="sm" aria-hidden="true" />
+          <span>{progressText}</span>
+        </div>
+      ) : (
+        progressText && (
+          <p role="status" className="text-sm">
+            {progressText}
+          </p>
+        )
+      )}
       {commandUnknown && (
         <AgentRead state={status.state} refresh={status.refresh}>
           {() => null}
         </AgentRead>
       )}
-      {command &&
-        status.state.kind === 'ready' &&
-        (status.state.data.status === 'conflict' || status.state.data.status === 'failed') && (
+      {latestCommand && (latestCommand.status === 'conflict' || latestCommand.status === 'failed') && (
+        <Alert variant="destructive">
+          <AlertDescription>{commandStatus[latestCommand.status]}</AlertDescription>
           <Button variant="outline" onClick={continueEditing}>
             Continue editing
           </Button>
-        )}
+        </Alert>
+      )}
       {canActivate &&
         (policy.state.kind === 'error' ||
           policy.state.kind === 'unavailable' ||
@@ -689,7 +729,7 @@ export function AgentEditor({
             </Button>
           </Alert>
         )}
-      {command && (
+      {(needsPoll || commandUnknown) && (
         <div>
           <Button variant="outline" onClick={() => void status.refresh()}>
             Check save status
@@ -724,10 +764,12 @@ export function AgentEditor({
       )}
     </FormFooter>
   );
+  const formId = section === 'advanced' ? 'agent-advanced-form' : 'agent-definition-form';
   return (
     <section aria-label="Agent editor" className="space-y-6">
       <RevisionReview
         workspaceId={workspaceId}
+        formId={formId}
         definition={review?.kind === 'save' ? review.input.definition : review ? (detail?.definition ?? null) : null}
         scopes={
           detail?.activations.length
@@ -746,9 +788,15 @@ export function AgentEditor({
         }}
       />
       <UnsavedChanges dirty={dirty || write.state.kind === 'uncertain'} />
-      <Form id="agent-definition-form" disabled={locked} onSubmit={submit}>
+      <Form id={formId} disabled={locked} onSubmit={submit}>
         {detail ? (
-          <div className="grid gap-6">
+          <div
+            className={
+              section === 'basics'
+                ? 'grid min-w-0 gap-5 rounded-xl border border-border bg-card p-5 sm:p-6'
+                : 'grid gap-6'
+            }
+          >
             {sections}
             {footer}
           </div>
@@ -760,7 +808,7 @@ export function AgentEditor({
               className="grid min-w-0 content-start gap-5 rounded-xl border bg-card p-4 lg:sticky lg:top-4 lg:w-68 lg:shrink-0"
             >
               <div className="flex min-w-0 items-center gap-3">
-                <AgentMark agentId={id} size={40} />
+                <MonsterAvatar agentId={id} size={40} />
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium text-foreground">
                     {draft.name.trim() || 'Untitled agent'}
@@ -829,7 +877,7 @@ export function AgentEditor({
           </Button>
         </section>
       )}
-      {detail && (
+      {detail && showAdvanced && (
         <Disclosure title="Custom MCP permissions">
           <McpAgentPermissions
             workspaceId={workspaceId}

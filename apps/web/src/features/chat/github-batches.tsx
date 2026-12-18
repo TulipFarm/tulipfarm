@@ -129,7 +129,7 @@ export function GitHubBatches({
   }
   if (state.kind === 'loading')
     return (
-      <p role="status" className="text-sm text-muted-foreground">
+      <p role="status" className={task ? 'text-xs text-muted-foreground' : 'text-sm text-muted-foreground'}>
         Checking GitHub approvals…
       </p>
     );

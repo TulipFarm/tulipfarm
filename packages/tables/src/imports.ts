@@ -5,12 +5,14 @@ import { parse } from 'csv-parse';
 import { fromBuffer, type Entry } from 'yauzl';
 import {
   AccessDenied,
+  ToolExecutionError,
   currentMember,
   lockAuthorization,
   requireNoMcpDerived,
   sourceDependenciesSchema,
   type HumanActor,
   type SourceDependency,
+  type ToolErrorCategory,
 } from '@tulipfarm/access';
 import type { AttachmentBytes } from '@tulipfarm/conversations/attachments';
 import { mergeSources } from '@tulipfarm/conversations/results';
@@ -31,29 +33,32 @@ export const importLimits = Object.freeze({
   cellCharacters: 10000,
   archiveEntries: 1024,
 });
-export class TableImportError extends Error {
+const importErrorCategories = {
+  'invalid-selection': 'Validation',
+  'ambiguous-selection': 'Validation',
+  'attachment-unknown': 'NotFound',
+  'snapshot-unavailable': 'Retryable',
+  'snapshot-conflict': 'Conflict',
+  'digest-mismatch': 'Conflict',
+  'byte-limit': 'Validation',
+  'row-limit': 'Validation',
+  'column-limit': 'Validation',
+  'duplicate-header': 'Validation',
+  'invalid-header': 'Validation',
+  'malformed-row': 'Validation',
+  'malformed-file': 'Validation',
+  'unsupported-cell': 'Validation',
+  'invalid-value': 'Validation',
+  'import-unavailable': 'Retryable',
+} satisfies Record<string, ToolErrorCategory>;
+
+export class TableImportError extends ToolExecutionError {
   constructor(
-    readonly code:
-      | 'invalid-selection'
-      | 'ambiguous-selection'
-      | 'attachment-unknown'
-      | 'snapshot-unavailable'
-      | 'snapshot-conflict'
-      | 'digest-mismatch'
-      | 'byte-limit'
-      | 'row-limit'
-      | 'column-limit'
-      | 'duplicate-header'
-      | 'invalid-header'
-      | 'malformed-row'
-      | 'malformed-file'
-      | 'unsupported-cell'
-      | 'invalid-value'
-      | 'import-unavailable',
+    readonly code: keyof typeof importErrorCategories,
     readonly location?: ImportFailureLocation,
     readonly candidates?: { sheet?: string; row: number }[],
   ) {
-    super(code);
+    super(importErrorCategories[code], `table-import-${code}`, code);
   }
 }
 export type ImportFailureLocation = {

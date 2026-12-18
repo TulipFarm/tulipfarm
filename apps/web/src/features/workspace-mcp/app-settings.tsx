@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import {
@@ -13,8 +13,16 @@ import {
 } from '@tulipfarm/sprout/alert-dialog';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
-import { Checkbox } from '@tulipfarm/sprout/checkbox';
-import { Label } from '@tulipfarm/sprout/label';
+import { SearchField } from '@tulipfarm/sprout/search-field';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from '@tulipfarm/sprout/select';
+import { AudienceAvatar, AudiencePicker, GeneralAccess, type AudienceOption } from '@/components/sharing';
 import type { McpApp } from '@/features/integrations/mcp-apps';
 import { UnsavedChanges } from '@/features/tables/feedback';
 import { McpActions } from './actions';
@@ -57,6 +65,8 @@ function Feedback({ command, refresh }: { command: ReturnType<typeof useMcpComma
   );
 }
 
+const removeValue = '__remove__';
+
 export function McpAccessTab({
   api,
   detail,
@@ -73,8 +83,51 @@ export function McpAccessTab({
     workspace: boolean;
     managers: Grant[];
   } | null>(null);
+  const [filterQuery, setFilterQuery] = useState('');
   const command = useMcpCommand();
   const integration = detail.integration;
+
+  const current = draft ?? { grants: detail.grants, workspace: detail.workspace, managers: detail.managers };
+
+  const activeRows = useMemo(() => {
+    return detail.grantOptions
+      .map(option => {
+        const grant: Grant = { kind: option.kind, id: option.id };
+        const isManager = current.managers.some(item => same(item, grant));
+        const hasGrant = current.grants.some(item => same(item, grant));
+        if (!isManager && !hasGrant) return null;
+        return {
+          key: `${option.kind}/${option.id}`,
+          grant,
+          label: option.label,
+          subtitle: option.kind === 'team' ? 'Team' : (option.detail ?? 'Person'),
+          role: isManager ? ('manage' as const) : ('use' as const),
+        };
+      })
+      .filter((row): row is NonNullable<typeof row> => row !== null);
+  }, [current.grants, current.managers, detail.grantOptions]);
+
+  const pickerOptions = useMemo<AudienceOption[]>(() => {
+    const activeKeys = new Set(activeRows.map(row => row.key));
+    return detail.grantOptions
+      .filter(option => !activeKeys.has(`${option.kind}/${option.id}`))
+      .map(option => ({
+        key: `${option.kind === 'team' ? 'team' : 'person'}:${option.id}`,
+        id: option.id,
+        kind: option.kind === 'team' ? 'team' : 'person',
+        label: option.label,
+        subtitle: option.detail ?? undefined,
+      }));
+  }, [activeRows, detail.grantOptions]);
+
+  const visibleRows = useMemo(() => {
+    const needle = filterQuery.trim().toLowerCase();
+    if (!needle) return activeRows;
+    return activeRows.filter(
+      row => row.label.toLowerCase().includes(needle) || row.subtitle.toLowerCase().includes(needle),
+    );
+  }, [activeRows, filterQuery]);
+
   if (integration.ownership === 'personal')
     return <p className="max-w-prose">Only you can use this connection. Workspace admins can’t see or use it.</p>;
   if (!integration.canManage)
@@ -83,64 +136,118 @@ export function McpAccessTab({
         Your workspace shared this connection with you. Only the people who manage it can change who can use it.
       </p>
     );
-  const current = draft ?? { grants: detail.grants, workspace: detail.workspace, managers: detail.managers };
+
   const locked = blocked || command.blocked;
   const edit = (patch: Partial<typeof current>) => setDraft({ ...current, ...patch });
+
   return (
-    <div className="max-w-2xl space-y-6">
+    <div className="max-w-2xl space-y-5">
       <UnsavedChanges dirty={!!draft || command.busy} />
       <p className="text-sm text-muted-foreground">
-        Everyone you choose uses {integration.accountLabel ?? 'the account it’s signed in with'}. They can’t see its
+        Everyone with access uses {integration.accountLabel ?? 'the account it’s signed in with'}. They can’t see its
         sign-in details.
       </p>
-      <Label>
-        <Checkbox
+
+      {pickerOptions.length > 0 && (
+        <AudiencePicker
+          workspaceId={integration.id}
+          options={pickerOptions}
+          onSelect={option => {
+            const grant: Grant = { kind: option.kind === 'team' ? 'team' : 'member', id: option.id };
+            edit({ grants: toggle(current.grants, grant, true) });
+          }}
           disabled={locked}
-          checked={current.workspace}
-          onCheckedChange={checked => edit({ workspace: checked === true })}
         />
-        Everyone in this workspace, including people who join later
-      </Label>
-      {detail.grantOptions.length > 0 && (
-        <section aria-labelledby="mcp-people" className="space-y-2">
-          <h3 id="mcp-people" className="text-sm font-medium">
-            People and teams
-          </h3>
-          <ul className="divide-y divide-border rounded-xl border border-border bg-card">
-            {detail.grantOptions.map(option => {
-              const grant = { kind: option.kind, id: option.id };
-              return (
-                <li
-                  key={`${option.kind}/${option.id}`}
-                  className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-2.5"
-                >
-                  <Label>
-                    <Checkbox
-                      disabled={locked || current.workspace}
-                      checked={current.workspace || current.grants.some(item => same(item, grant))}
-                      onCheckedChange={checked => edit({ grants: toggle(current.grants, grant, checked === true) })}
-                    />
-                    {option.label}
-                    {option.detail && <span className="text-muted-foreground"> · {option.detail}</span>}
-                    {option.kind === 'team' && <span className="text-muted-foreground"> · team</span>}
-                  </Label>
-                  <Label>
-                    <Checkbox
-                      disabled={locked}
-                      checked={current.managers.some(item => same(item, grant))}
-                      onCheckedChange={checked => edit({ managers: toggle(current.managers, grant, checked === true) })}
-                    />
-                    Can manage
-                  </Label>
-                </li>
-              );
-            })}
-          </ul>
-          <p className="text-sm text-muted-foreground">
-            Managers can sign in again, change tools and choose who can use it.
-          </p>
-        </section>
       )}
+
+      <section aria-labelledby="mcp-people" className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 id="mcp-people" className="text-sm font-medium">
+            People with access
+          </h3>
+          {activeRows.length > 5 && (
+            <div className="w-48">
+              <SearchField
+                label="Filter people with access"
+                placeholder="Filter"
+                value={filterQuery}
+                onChange={setFilterQuery}
+              />
+            </div>
+          )}
+        </div>
+
+        {visibleRows.length > 0 ? (
+          <ul className="space-y-1">
+            {visibleRows.map(row => (
+              <li key={row.key} className="flex items-center justify-between gap-3 py-1.5">
+                <div className="flex min-w-0 items-center gap-3">
+                  <AudienceAvatar
+                    kind={row.grant.kind === 'team' ? 'team' : 'person'}
+                    id={row.grant.id}
+                    name={row.label}
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">{row.label}</p>
+                    <p className="truncate text-xs text-muted-foreground">{row.subtitle}</p>
+                  </div>
+                </div>
+                <div className="shrink-0">
+                  <Select<string>
+                    value={row.role}
+                    disabled={locked}
+                    onValueChange={next => {
+                      if (next === removeValue) {
+                        edit({
+                          grants: toggle(current.grants, row.grant, false),
+                          managers: toggle(current.managers, row.grant, false),
+                        });
+                        return;
+                      }
+                      if (next === 'manage') {
+                        edit({
+                          grants: toggle(current.grants, row.grant, true),
+                          managers: toggle(current.managers, row.grant, true),
+                        });
+                        return;
+                      }
+                      if (next === 'use') {
+                        edit({
+                          grants: toggle(current.grants, row.grant, true),
+                          managers: toggle(current.managers, row.grant, false),
+                        });
+                      }
+                    }}
+                  >
+                    <SelectTrigger size="sm" aria-label={`Access for ${row.label}`}>
+                      <SelectValue>{row.role === 'manage' ? 'Can manage' : 'Can use'}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="use">Can use</SelectItem>
+                      <SelectItem value="manage">Can manage</SelectItem>
+                      <SelectSeparator />
+                      <SelectItem value={removeValue}>Remove access</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            {activeRows.length > 0 ? 'No people or teams match your filter.' : 'No specific people or teams added yet.'}
+          </p>
+        )}
+      </section>
+
+      <GeneralAccess
+        value={current.workspace ? 'workspace' : 'restricted'}
+        onChange={mode => edit({ workspace: mode === 'workspace' })}
+        disabled={locked}
+        roleLabel="Can use"
+        workspaceDescription="Anyone in this workspace, including people who join later, can use this connection"
+      />
+
       {!current.managers.length && <p className="text-sm text-destructive">Choose at least one manager.</p>}
       <div className="flex flex-wrap items-center gap-3">
         <Button

@@ -13,13 +13,7 @@ import { Client } from 'pg';
 import { provisionWorkspace } from '@tulipfarm/workspace-storage/provisioning';
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
-import {
-  initialBundleModels,
-  initialModelMapping,
-  loadModelCatalog,
-  modelBundleSchema,
-  servedModelBundle,
-} from '@tulipfarm/config';
+import { loadModelCatalog, modelBundleSchema, servedModelBundle } from '@tulipfarm/config';
 import { AccessDenied } from '@tulipfarm/access';
 import { createAgentChat, createModelRouteHealth } from '../dist/chat.js';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
@@ -63,15 +57,28 @@ const routes = [
   maxOutputTokens: 4096,
   boundedDecision: true,
 }));
+const baseBundle = servedModelBundle(
+  loadModelCatalog({
+    ANTHROPIC_API_KEY: 'test',
+    AZURE_FOUNDRY_API_KEY: 'test',
+    AZURE_FOUNDRY_ENDPOINT: 'https://example.services.ai.azure.com',
+  }),
+).bundle;
+const opusModel = { ...baseBundle.models.find(model => model.familyId === 'claude-opus')!, id: 'claude-opus-5-5' };
+const astraModel = { ...baseBundle.models.find(model => model.familyId === 'gpt-astra')!, id: 'gpt-6-astra' };
 const bundle = modelBundleSchema.parse({
   format: 1,
   id: 'synthetic-bundle',
   mapping: {
-    ...initialModelMapping,
+    format: 1,
     revision: 'synthetic-mapping',
-    families: initialModelMapping.families.filter(family => ['claude-opus', 'gpt-astra'].includes(family.id)),
+    pricingRevision: baseBundle.mapping.pricingRevision,
+    families: [
+      { id: 'claude-opus', modelId: opusModel.id },
+      { id: 'gpt-astra', modelId: astraModel.id },
+    ],
   },
-  models: initialBundleModels,
+  models: [opusModel, astraModel],
   routes,
 });
 

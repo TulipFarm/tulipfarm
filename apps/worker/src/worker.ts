@@ -27,14 +27,16 @@ import { loadModelCatalog } from '@tulipfarm/config';
 import { readBuildInfo } from '@tulipfarm/build-info/node';
 import * as activities from './activities.ts';
 import { isolatedStorageEnabled } from '@tulipfarm/workspaces/storage';
+import { closeRealtimePublisher } from '@tulipfarm/workspace-storage/realtime';
 import { createTableAuthoringComposition } from './table-authoring-composition.ts';
 import { createAgentComposition } from './agent-composition.ts';
 import { createEmailDeliveryComposition, emailDeliveryEnabled } from './email-delivery-composition.ts';
 import { createConversationActivities } from './conversation-activities.ts';
 import { createConversationMaintenanceActivities } from './conversation-maintenance-activities.ts';
 import { createGoogleHeartbeatActivities } from './google-heartbeat-activities.ts';
+import { createGoogleWorkspaceService } from '@tulipfarm/google-workspace';
 import { createWorkflows } from '@tulipfarm/workflows';
-import { createWorkflowGmailAccess } from './workflow-gmail-access.ts';
+import { createWorkflowGmailAccess } from '@tulipfarm/workflows/gmail-trigger-access';
 import type { SnippetClient } from '@tulipfarm/workflow-snippets/protocol';
 import type { SkillClient } from '@tulipfarm/workflow-snippets/skill-protocol';
 import { createExecutionSnippetClient } from './workflow-code-steps.ts';
@@ -42,6 +44,7 @@ import { createExecutionSkillClient } from './skill-execution-client.ts';
 import { createTaskComposition } from './task-composition.ts';
 import { createModelBundleRegistry } from './model-bundle-registry.ts';
 import { createTaskDispatcher, createTaskRecovery } from './task-dispatch.ts';
+import { createWorkflowDispatcher } from './workflow-dispatch.ts';
 import { createPlanComposition, createPlanDispatcher } from './plan-composition.ts';
 import { createPlanDocumentComposition, createPlanDocumentDispatcher } from './plan-document-composition.ts';
 import { createKnowledgeTools } from './knowledge-tools-composition.ts';
@@ -71,12 +74,14 @@ import { createEvalActivities } from './eval-activities.ts';
 import { createWorkspaceMcpDiscoveryActivities, createWorkspaceMcpHostedSweep } from './workspace-mcp-composition.ts';
 import { createSkillExecutionFactory } from '@tulipfarm/agents/skill-execution';
 import { createChatExecution, type ChatExecution } from '@tulipfarm/agents/chat-execution';
+import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
 import { codingRunsFactory, createCodingRunActivities, createCodingRunDispatcher } from './coding-runs.ts';
 import { createCodeSessionActivities } from './code-sessions.ts';
 import { createWorkflowCodingActivities, createWorkflowCodingDispatcher } from './workflow-coding-steps.ts';
 import { slackActionsFromEnvironment } from '@tulipfarm/agents/slack-environment';
 import { createRecommendationComposition } from './recommendation-activities.ts';
 import { createRowAssignmentComposition } from './row-assignment-composition.ts';
+import { createInboxPushComposition } from './inbox-push-composition.ts';
 import { createMemberProfileComposition } from './member-profile-composition.ts';
 import { createAgentLessonComposition } from './agent-lesson-composition.ts';
 import { createSocialPublisherComposition } from './social-publisher-composition.ts';
@@ -95,15 +100,30 @@ let chatExecution: ChatExecution | undefined;
 let coding: { backend: ExecutionBackend; configuration: Exclude<ExecutionConfiguration, { mode: 'off' }> } | undefined;
 let snippets: SnippetClient | undefined;
 let skillClient: SkillClient | undefined;
+let resolveExecutionMemoryMiB: ((workspaceId: string) => Promise<number | undefined>) | undefined;
+let resolveExecutionCpuMillis: ((workspaceId: string) => Promise<number | undefined>) | undefined;
+const executionMemoryMiB = (workspaceId: string) =>
+  resolveExecutionMemoryMiB?.(workspaceId) ?? Promise.resolve(undefined);
+const executionCpuMillis = (workspaceId: string) =>
+  resolveExecutionCpuMillis?.(workspaceId) ?? Promise.resolve(undefined);
 if (role !== 'knowledge') {
   try {
     const configuration = executionConfiguration();
     const backend = configuredExecutionBackend(configuration);
     if (backend && configuration.mode !== 'off') {
-      chatExecution = createChatExecution(backend, configuration);
+      chatExecution = createChatExecution(backend, configuration, {
+        resolveMemoryMiB: executionMemoryMiB,
+        resolveCpuMillis: executionCpuMillis,
+      });
       coding = { backend, configuration };
-      snippets = createExecutionSnippetClient(backend, configuration);
-      skillClient = createExecutionSkillClient(backend, configuration);
+      snippets = createExecutionSnippetClient(backend, configuration, {
+        resolveMemoryMiB: executionMemoryMiB,
+        resolveCpuMillis: executionCpuMillis,
+      });
+      skillClient = createExecutionSkillClient(backend, configuration, {
+        resolveMemoryMiB: executionMemoryMiB,
+        resolveCpuMillis: executionCpuMillis,
+      });
     }
   } catch (error) {
     await shutdownExtensions();
@@ -141,6 +161,7 @@ async function run() {
   let tasks: ReturnType<typeof createTaskComposition> | undefined;
   let modelBundles: ReturnType<typeof createModelBundleRegistry> | undefined;
   let taskDispatch: ReturnType<typeof createTaskDispatcher> | undefined;
+  let workflowDispatch: ReturnType<typeof createWorkflowDispatcher> | undefined;
   let codingDispatch: ReturnType<typeof createCodingRunDispatcher> | undefined;
   let workflowCoding: ReturnType<typeof createWorkflowCodingDispatcher> | undefined;
   let appBuilds: ReturnType<typeof createAppBuildDispatcher> | undefined;
@@ -163,6 +184,7 @@ async function run() {
   let memberProfiles: ReturnType<typeof createMemberProfileComposition> | undefined;
   let agentLessons: ReturnType<typeof createAgentLessonComposition> | undefined;
   let rowAssignments: ReturnType<typeof createRowAssignmentComposition> | undefined;
+  let inboxPush: ReturnType<typeof createInboxPushComposition> | undefined;
   let socialPublisher: ReturnType<typeof createSocialPublisherComposition> | undefined;
   try {
     email = emailEnabled && role !== 'knowledge' ? await createEmailDeliveryComposition() : undefined;
@@ -172,6 +194,10 @@ async function run() {
     const coreResources = role === 'knowledge' ? undefined : resources;
     const knowledgeResources = role === 'core' ? undefined : resources;
     if (coreResources) {
+      resolveExecutionMemoryMiB = workspaceId =>
+        loadWorkspaceMachineSizes(coreResources.runtime, workspaceId).then(settings => settings.executionMemoryMiB);
+      resolveExecutionCpuMillis = workspaceId =>
+        loadWorkspaceMachineSizes(coreResources.runtime, workspaceId).then(settings => settings.executionCpuMillis);
       memberProfiles = createMemberProfileComposition({
         runtime: coreResources.runtime,
         source: coreResources.memberProfiles,
@@ -408,6 +434,13 @@ async function run() {
             wake: taskDispatch.wake,
           })
         : undefined;
+    inboxPush = coreResources
+      ? createInboxPushComposition({
+          runtime: coreResources.runtime,
+          discover: coreResources.readyTaskWorkspaces,
+          workspaceSlug: async workspaceId => (await coreResources.flagContext({ workspaceId })).workspace?.slug,
+        })
+      : undefined;
     const planFailure = (workspaceId: string, planId: string) =>
       Runtime.instance().logger.error('Plan dispatch will retry', { workspaceId, planId });
     planDispatch = coreResources ? createPlanDispatcher(planFailure) : undefined;
@@ -465,6 +498,11 @@ async function run() {
         ? codingRunsFactory(coding.backend, coding.configuration, codingDispatch.start)
         : undefined;
     appBuilds = coreResources ? createAppBuildDispatcher() : undefined;
+    workflowDispatch = coreResources
+      ? createWorkflowDispatcher((workspaceId, runId) =>
+          Runtime.instance().logger.error('Workflow wake will retry', { workspaceId, runId }),
+        )
+      : undefined;
     const conversations = coreResources
       ? createConversationActivities(
           coreResources.runtime,
@@ -489,10 +527,12 @@ async function run() {
             },
             process.env,
             apps?.platform,
+            coding ?? undefined,
           ),
           undefined,
           coreResources.githubSubscriptions,
           chatObjects ?? undefined,
+          workflowDispatch?.wake,
         )
       : undefined;
     const gmail = coreResources ? createGoogleHeartbeatActivities(coreResources.runtime) : undefined;
@@ -517,7 +557,13 @@ async function run() {
     const workflowService = coreResources
       ? createWorkflows(coreResources.runtime, {
           decide: evaluateWorkflowDecision,
-          gmailAccess: createWorkflowGmailAccess(coreResources.runtime),
+          gmailAccess: createWorkflowGmailAccess(
+            coreResources.runtime,
+            createGoogleWorkspaceService({
+              runtime: coreResources.runtime,
+              keyring: integrationCredentialKeyring(),
+            }),
+          ),
           ...(workflowSlack ? { slackActions: workflowSlack } : {}),
           ...(snippets ? { snippets } : {}),
           ...(workflowCoding ? { codingRuns: workflowCoding.runner } : {}),
@@ -536,7 +582,13 @@ async function run() {
         repeatFromStart(async () => {
           let cursor: string | null = null;
           while (!appAbort.signal.aborted) {
-            const batch = await coreResources.readyTaskWorkspaces(cursor);
+            const batch: readonly string[] = await coreResources.readyTaskWorkspaces(cursor).catch(error => {
+              Runtime.instance().logger.error(
+                'Workflow Gmail trigger workspace discovery failed',
+                errorAttributes(error),
+              );
+              return [];
+            });
             if (!batch.length) break;
             for (const workspaceId of batch) {
               if (appAbort.signal.aborted) break;
@@ -558,8 +610,13 @@ async function run() {
         }
       : undefined;
     recommendations = coreResources
-      ? createRecommendationComposition(coreResources.runtime, (event, workspaceId, membershipId) =>
-          Runtime.instance().logger.info('Recommendation background work', { event, workspaceId, membershipId }),
+      ? createRecommendationComposition(coreResources.runtime, (event, workspaceId, membershipId, detail) =>
+          Runtime.instance().logger.info('Recommendation background work', {
+            event,
+            workspaceId,
+            membershipId,
+            ...(detail ? { detail } : {}),
+          }),
         )
       : undefined;
     const worker =
@@ -664,6 +721,7 @@ async function run() {
     const failure = outcomes.find(outcome => outcome.status === 'rejected');
     if (failure?.status === 'rejected') throw failure.reason;
   } finally {
+    await inboxPush?.close();
     await rowAssignments?.close();
     await memberProfiles?.close();
     await agentLessons?.close();
@@ -687,11 +745,13 @@ async function run() {
     await tasks?.close();
     await modelBundles?.close();
     await taskDispatch?.close();
+    await workflowDispatch?.close();
     await codingDispatch?.close();
     await workflowCoding?.close();
     await appBuilds?.close();
     await planDispatch?.close();
     await documentDispatch?.close();
+    await closeRealtimePublisher();
   }
 }
 

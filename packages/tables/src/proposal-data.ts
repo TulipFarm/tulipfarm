@@ -196,15 +196,13 @@ export async function planAuthority(
   } else {
     await requireTablePermission(tx, actor, plan.tableId, 'table.row.read');
     if (plan.kind === 'schema') await requireTablePermission(tx, actor, plan.tableId, 'table.schema.manage');
-    const owner = z
-      .uuid()
-      .parse(
-        (
-          await tx.client.query(`SELECT owning_team_id FROM ${table(tx, 'tf_table_catalog')} WHERE id=$1 FOR SHARE`, [
-            plan.tableId,
-          ])
-        ).rows[0]?.owning_team_id,
-      );
+    const row = (
+      await tx.client.query(`SELECT owning_team_id FROM ${table(tx, 'tf_table_catalog')} WHERE id=$1 FOR SHARE`, [
+        plan.tableId,
+      ])
+    ).rows[0];
+    if (!row) throw new TableProposalError('proposal-stale');
+    const owner = z.uuid().parse(row.owning_team_id);
     if (before && before.owningTeamId !== owner) throw new TableProposalError('proposal-stale');
   }
   if (plan.kind === 'schema') {

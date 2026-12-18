@@ -293,15 +293,25 @@ test(
       const canvas = panel.locator('.sprout-canvas-body');
       assert.equal(await panel.count(), 0, 'saved plans remain in chat until opened');
       await reference.getByText('2 of 6 done · 1 working · 1 waiting for input').waitFor();
+      await reference.locator('.sprout-task-tree-flow[data-drawn]').waitFor();
+      await page.emulateMedia({ colorScheme: 'dark' });
+      assert.equal(
+        await reference.locator('.sprout-task-tree-canvas').evaluate(el => getComputedStyle(el).backgroundColor),
+        'rgba(0, 0, 0, 0)',
+        'TaskTree canvas stays transparent in dark mode',
+      );
+      await page.emulateMedia({ colorScheme: null });
 
       await reference.getByRole('button', { name: 'Open plan' }).click();
       await canvas.getByRole('heading', { name: 'Build a waitlist' }).waitFor();
       await canvas.getByText('A task needs your input').waitFor();
-      await canvas.locator('[data-slot="task-tree"]').waitFor();
-      const details = canvas.getByRole('button', { name: 'Plan details and verification' });
-      assert.equal(await details.getAttribute('aria-expanded'), 'false');
-      await details.click();
       const outline = canvas.locator('[data-slot="plan-outline"]');
+      await outline.waitFor();
+      assert.equal(
+        await canvas.locator('[data-slot="task-tree"]').count(),
+        0,
+        'the plan canvas renders PlanOutline directly without duplicating TaskTree',
+      );
       assert.equal(
         await canvas
           .locator('input, textarea, select, [role=checkbox], [contenteditable=true], [draggable=true]')
@@ -340,8 +350,8 @@ test(
       );
       if (shots) await page.screenshot({ path: `${shots}/plan-desktop.png` });
 
-      await reference.getByRole('button', { name: 'Pause plan' }).click();
-      await reference.getByRole('button', { name: 'Resume plan' }).waitFor();
+      await canvas.getByRole('button', { name: 'Pause plan' }).click();
+      await canvas.getByRole('button', { name: 'Resume plan' }).waitFor();
       await page.getByRole('region', { name: 'Plan: Draft the launch email' }).waitFor();
       assert.equal(
         await panel.getByRole('tab', { name: 'Draft the launch email' }).count(),
@@ -351,15 +361,15 @@ test(
       assert.equal(await panel.getByRole('tab', { name: 'Build a waitlist' }).getAttribute('aria-selected'), 'true');
       await canvas.getByText('Paused', { exact: true }).first().waitFor();
 
-      await reference.getByRole('button', { name: 'Stop plan' }).click();
+      await canvas.getByRole('button', { name: 'Stop plan' }).click();
       const confirm = page.getByRole('alertdialog');
       await confirm.getByRole('button', { name: 'Keep running' }).click();
       await confirm.waitFor({ state: 'detached' });
-      await reference.getByRole('button', { name: 'Stop plan' }).click();
+      await canvas.getByRole('button', { name: 'Stop plan' }).click();
       await confirm.getByRole('button', { name: 'Stop plan' }).click();
       await canvas.getByText('Unfinished tasks were cancelled. Finished work is kept.').waitFor();
       assert.equal(
-        await reference.getByRole('button', { name: /Pause plan|Stop plan|Resume plan/ }).count(),
+        await canvas.getByRole('button', { name: /Pause plan|Stop plan|Resume plan/ }).count(),
         0,
         'a stopped plan has no controls',
       );
@@ -387,6 +397,8 @@ test(
       failRead = null;
       await canvas.getByRole('button', { name: 'Load plan again' }).click();
       await canvas.getByRole('heading', { name: 'Draft the launch email' }).waitFor();
+      await panel.getByRole('button', { name: 'Close canvas' }).click();
+      await panel.waitFor({ state: 'detached' });
 
       const later = page.getByRole('region', { name: 'Plan: Draft the launch email' });
       const laterVersion = plans.later.version;
@@ -467,7 +479,6 @@ test(
       await reference.getByRole('button', { name: 'Open plan' }).click();
       const sheet = page.getByRole('dialog', { name: 'Canvas' });
       await canvas.getByRole('heading', { name: 'Build a waitlist' }).waitFor();
-      await canvas.getByRole('button', { name: 'Plan details and verification' }).click();
       await sheet.getByRole('button', { name: /Build the signup form/ }).click();
       assert.equal(
         await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),

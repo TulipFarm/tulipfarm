@@ -7,6 +7,7 @@ import { withGitHubSourceAuthorization } from '@tulipfarm/github/source-runtime'
 import { createFiles } from '@tulipfarm/files';
 import { createLocalKnowledge } from '@tulipfarm/knowledge';
 import { createWorkspaceTableAuthoring } from '@tulipfarm/workspaces/table-authoring';
+import { commonCompatibility } from '@tulipfarm/workspaces/storage';
 import { createWorkflows } from '@tulipfarm/workflows';
 import type { SeedContext } from './context.ts';
 import { ensureDefaultKnowledge } from './default-knowledge.ts';
@@ -107,35 +108,44 @@ async function ensureAgents(context: SeedContext, target: Target, count: number)
         label: name,
         url: workspaceUrl(workspace.slug, `agents/${agentId}`),
       });
-      if (existing.has(agentId)) continue;
-      const { currentSoulRevision } = await service.context(workspace.id, owner.id);
-      const definition = { name, instructions: template.instructions, tools: ['rows.list', 'schema.inspect'] };
-      const command = await authoring.save(workspace.id, owner.id, agentId, {
-        requestId: stableId(agentId, 'save'),
-        expectedSoulRevision: currentSoulRevision,
-        expectedSavedRevision: null,
-        owningTeamId: teamId,
-        definition,
-      });
-      let status = command.status;
-      for (let attempt = 0; status === 'preparing' && attempt < 5; attempt++)
-        status = await prepare.prepare(workspace.id, command.commandId).then(result => result.status);
-      if (status !== 'accepted') throw new Error(`Agent ${name} save ended as ${status}`);
-      const saved = (await service.list(workspace.id, owner.id, { limit: 100 })).agents.find(
-        agent => agent.id === agentId,
-      );
-      if (!saved) throw new Error(`Agent ${name} is missing after save`);
-      await service.activate(workspace.id, owner.id, agentId, {
-        revision: saved.definitionRevision,
-        scope: [],
-        requestId: stableId(agentId, 'activate'),
-      });
-      const policy = await service.policy(workspace.id, owner.id, agentId);
-      await service.configure(workspace.id, owner.id, agentId, {
-        version: policy.version,
-        enabled: true,
-        teamIds: [teamId],
-        limits: [],
+      if (!existing.has(agentId)) {
+        const { currentSoulRevision } = await service.context(workspace.id, owner.id);
+        const definition = { name, instructions: template.instructions, tools: ['rows.list', 'schema.inspect'] };
+        const command = await authoring.save(workspace.id, owner.id, agentId, {
+          requestId: stableId(agentId, 'save'),
+          expectedSoulRevision: currentSoulRevision,
+          expectedSavedRevision: null,
+          owningTeamId: teamId,
+          definition,
+        });
+        let status = command.status;
+        for (let attempt = 0; status === 'preparing' && attempt < 5; attempt++)
+          status = await prepare.prepare(workspace.id, command.commandId).then(result => result.status);
+        if (status !== 'accepted') throw new Error(`Agent ${name} save ended as ${status}`);
+        const saved = (await service.list(workspace.id, owner.id, { limit: 100 })).agents.find(
+          agent => agent.id === agentId,
+        );
+        if (!saved) throw new Error(`Agent ${name} is missing after save`);
+        await service.activate(workspace.id, owner.id, agentId, {
+          revision: saved.definitionRevision,
+          scope: [],
+          requestId: stableId(agentId, 'activate'),
+        });
+        const policy = await service.policy(workspace.id, owner.id, agentId);
+        await service.configure(workspace.id, owner.id, agentId, {
+          version: policy.version,
+          enabled: true,
+          teamIds: [teamId],
+          limits: [],
+        });
+      }
+      await context.runtime.transaction(workspace.id, commonCompatibility, async ({ client, schema }) => {
+        await client.query(
+          `INSERT INTO "${schema}".tf_agent_grants (agent_id, team_id, permission)
+           VALUES ($1, $2, 'read'), ($1, $2, 'invoke')
+           ON CONFLICT DO NOTHING`,
+          [agentId, teamId],
+        );
       });
     }
   } finally {

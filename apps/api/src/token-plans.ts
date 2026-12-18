@@ -1,7 +1,7 @@
 import type { FastifyError, FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AccessDenied, uuidSchema } from '@tulipfarm/access';
-import { planModelName } from '@tulipfarm/config';
+import { comparableProviderModel, planModelName, readModelCatalog } from '@tulipfarm/config';
 import { integrationCredentialKeyring } from '@tulipfarm/integrations';
 import {
   copilotGitHubClient,
@@ -33,35 +33,77 @@ function vendorFailure(provider: TokenPlanProvider, error: unknown): 'limited' {
   throw new TokenPlanError(provider, 'unavailable');
 }
 
-const rateLimitedFallbackModels: Record<TokenPlanProvider, readonly { slug: string; label: string }[]> = {
-  claude: [
-    { slug: 'claude-sonnet-5.5', label: 'Claude Sonnet 5.5' },
-    { slug: 'claude-opus-5.5', label: 'Claude Opus 5.5' },
-    { slug: 'claude-haiku-5.5', label: 'Claude Haiku 5.5' },
-  ],
-  copilot: [
-    { slug: 'claude-sonnet-5.5', label: 'Claude Sonnet 5.5' },
-    { slug: 'claude-opus-5.5', label: 'Claude Opus 5.5' },
-    { slug: 'gpt-6-sol', label: 'GPT-6 Sol' },
-    { slug: 'gpt-6-luna', label: 'GPT-6 Luna' },
-  ],
-};
+const isClaudeRoute = (route: { provider: string }) => route.provider === 'claude' || route.provider === 'anthropic';
 
-function catalogModels(provider: TokenPlanProvider) {
-  return [...rateLimitedFallbackModels[provider]];
+function catalogModels(provider: TokenPlanProvider, env: NodeJS.ProcessEnv = process.env) {
+  const { catalog } = readModelCatalog(env);
+  const models: { slug: string; label: string }[] = [];
+  const seen = new Set<string>();
+  const add = (slug: string, label: string) => {
+    if (seen.has(slug)) return;
+    seen.add(slug);
+    models.push({ slug, label });
+  };
+  const selectable = catalog.models.filter(model => model.selectable && !model.paused);
+  if (provider === 'claude') {
+    for (const model of selectable) {
+      const route = model.routes.find(isClaudeRoute);
+      if (route) add(route.model, model.name);
+    }
+    return models;
+  }
+  for (const model of selectable) {
+    const route = model.routes.find(item => item.provider === 'copilot' || item.provider === 'github-copilot');
+    if (route) add(route.model, model.name);
+  }
+  if (models.length) return models;
+  for (const model of selectable) {
+    const route = model.routes.find(
+      item =>
+        item.provider === 'anthropic' ||
+        item.provider === 'openai' ||
+        (item.provider === 'azure' && model.vendor === 'openai'),
+    );
+    if (route) add(route.model, model.name);
+  }
+  return models;
+}
+
+function claudeProbeModel(
+  models: readonly { slug: string; label: string }[],
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const { catalog } = readModelCatalog(env);
+  const preferred = catalog.models.filter(
+    model => model.selectable && !model.paused && model.routes.some(isClaudeRoute),
+  );
+  const ordered = [
+    ...preferred.filter(model => model.roles.includes('title')),
+    ...preferred.filter(model => !model.roles.includes('title')),
+  ];
+  for (const candidate of ordered) {
+    const route = candidate.routes.find(isClaudeRoute);
+    if (!route) continue;
+    const target = comparableProviderModel(route.model);
+    const match = models.find(model => comparableProviderModel(model.slug) === target);
+    if (match) return match.slug;
+  }
+  return models[0]?.slug;
 }
 
 export function claudeVerifier(
-  check: (token: string, model?: string) => Promise<void> = checkClaudePlan,
+  check: (token: string, model: string) => Promise<void> = checkClaudePlan,
   list: (token: string) => Promise<readonly { id: string; name: string }[]> = claudePlanModels,
+  env: NodeJS.ProcessEnv = process.env,
 ): TokenPlanVerifier {
   return async token => {
     const listed = await list(token).catch(error => vendorFailure('claude', error));
     const fallback = listed === 'limited' || !listed.length;
     const models = fallback
-      ? catalogModels('claude')
+      ? catalogModels('claude', env)
       : listed.map(model => ({ slug: model.id, label: planModelName(model.id, model.name) }));
-    const probe = models.find(model => model.slug.includes('haiku'))?.slug;
+    const probe = claudeProbeModel(models, env);
+    if (!probe) throw new TokenPlanError('claude', 'unavailable');
     await check(token, probe).catch(error => vendorFailure('claude', error));
     return { models, ...(fallback ? { fallback } : {}) };
   };
@@ -70,12 +112,13 @@ export function claudeVerifier(
 export function copilotVerifier(
   list: (token: string) => Promise<readonly (string | { id: string; name: string })[]> = copilotPlanModels,
   fetcher: typeof fetch = fetch,
+  env: NodeJS.ProcessEnv = process.env,
 ): TokenPlanVerifier {
   return async token => {
     const listed = await list(token).catch(error => vendorFailure('copilot', error));
     const fallback = listed === 'limited';
     const models = fallback
-      ? catalogModels('copilot')
+      ? catalogModels('copilot', env)
       : listed
           .map(model => (typeof model === 'string' ? { id: model, name: '' } : model))
           .filter(model => model.id !== 'auto')
@@ -94,7 +137,9 @@ export function tokenPlan(
   provider: TokenPlanProvider,
   runtime: TokenPlanRuntime | undefined,
   env: NodeJS.ProcessEnv = process.env,
-  verify: TokenPlanVerifier = provider === 'claude' ? claudeVerifier() : copilotVerifier(),
+  verify: TokenPlanVerifier = provider === 'claude'
+    ? claudeVerifier(undefined, undefined, env)
+    : copilotVerifier(undefined, undefined, env),
   githubAccountToken?: (workspaceId: string, membershipId: string, accountId: string) => Promise<string>,
 ): TokenPlan | null {
   if (!runtime) return null;

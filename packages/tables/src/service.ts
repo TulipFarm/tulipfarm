@@ -7,6 +7,7 @@ import {
   canAccessTable,
   lockAndResolveActor,
   lockAuthorization,
+  parseToolInput,
   queryHumanContext,
   requireNoMcpDerived,
   requireTablePermission,
@@ -15,7 +16,7 @@ import {
 } from '@tulipfarm/access';
 import { pipelinedAll } from '@tulipfarm/workspace-storage/runtime';
 import type { TableRuntime, TableTransaction } from './service-store.ts';
-import { table } from './service-store.ts';
+import { table, tableDatabaseError } from './service-store.ts';
 import {
   tableIdSchema,
   recordIdSchema,
@@ -57,7 +58,7 @@ import {
 import { bindCurrentMemberQuery, runRowsQuery, runSummaryQuery } from './query-execution.ts';
 import { workspaceMemberFields, workspaceMemberMutationSchema, WorkspaceMemberError } from './workspace-members.ts';
 import { tasksTable } from './task-mutations.ts';
-import { hiddenPrivateTaskIds, privateTasksInstalled, privateTaskVisible } from './task-privacy.ts';
+import { canWriteTask, hiddenPrivateTaskIds, privateTaskVisible, visibleTaskSqlPredicate } from './task-privacy.ts';
 
 export const listPageCountLimit = 10000;
 
@@ -293,7 +294,7 @@ export function createTableService(
     principal: string | Actor,
     input: { tableId: string; revision: string; recordId: string },
   ) {
-    const request = baseSchema.parse(input);
+    const request = parseToolInput(baseSchema, input);
     return authorized(workspaceId, principal, async (tx, actor) => {
       const generation = await activeFor(tx, actor, request.tableId);
       if (generation.revision !== request.revision) throw new store.GenerationError('stale-generation');
@@ -314,15 +315,16 @@ export function createTableService(
     principal: string | Actor,
     input: { tableId: string; revision: string; after?: string; ids?: string[]; limit?: number },
   ) {
-    const request = z
-      .object({
+    const request = parseToolInput(
+      z.object({
         tableId: tableIdSchema,
         revision: revisionSchema,
         after: recordIdSchema.optional(),
         ids: z.array(recordIdSchema).min(1).max(100).optional(),
         limit: z.int().min(1).max(1000).default(100),
-      })
-      .parse(input);
+      }),
+      input,
+    );
     return authorized(workspaceId, principal, async (tx, actor) => {
       const generation = await activeFor(tx, actor, request.tableId);
       if (generation.revision !== request.revision) throw new store.GenerationError('stale-generation');
@@ -340,8 +342,10 @@ export function createTableService(
   }
 
   async function mutate(workspaceId: string, principal: string | Actor, input: unknown) {
-    const mutation = mutationSchema.parse(input);
-    return authorized(workspaceId, principal, (tx, actor) => applyMutation(tx, actor, mutation));
+    const mutation = parseToolInput(mutationSchema, input);
+    return authorized(workspaceId, principal, (tx, actor) => applyMutation(tx, actor, mutation)).catch(error => {
+      throw tableDatabaseError(error);
+    });
   }
 
   async function applyMutation(tx: TableTransaction, actor: Actor, mutation: RecordMutation, reservedToken?: string) {
@@ -351,7 +355,7 @@ export function createTableService(
     if (
       mutation.kind !== 'create' &&
       (await isTasksTable(tx, mutation.tableId)) &&
-      !(await privateTaskVisible(tx, await viewerMembershipId(tx, actor), mutation.tableId, mutation.recordId))
+      !(await canWriteTask(tx, await viewerMembershipId(tx, actor), mutation.tableId, mutation.recordId))
     )
       throw new AccessDenied();
     if (actor.kind === 'agent' && !hooks.admitMutation) throw new AccessDenied();
@@ -432,7 +436,7 @@ export function createTableService(
   }
 
   async function mutateMember(workspaceId: string, principal: string | Actor, input: unknown) {
-    const mutation = workspaceMemberMutationSchema.parse(input);
+    const mutation = parseToolInput(workspaceMemberMutationSchema, input);
     return runtime.transaction(workspaceId, compatibility, async tx => {
       const actor = await lockAndResolveActor(tx, principal, mutation.kind === 'member-repair' ? 'write' : 'read');
       if (actor.kind !== 'human') throw new AccessDenied();
@@ -470,7 +474,7 @@ export function createTableService(
   }
 
   async function createBatch(workspaceId: string, principal: string | Actor, input: unknown) {
-    const batch = createBatchSchema.parse(input);
+    const batch = parseToolInput(createBatchSchema, input);
     return authorized(workspaceId, principal, async (tx, actor) => {
       if (actor.kind !== 'human') throw new AccessDenied();
       const bound: TableRuntime = { transaction: async (_workspace, _range, operation) => operation(tx) };
@@ -494,20 +498,22 @@ export function createTableService(
     principal: string | Actor,
     input: { tableId: string; revision: string; query: unknown },
   ) {
-    const request = z
-      .object({ tableId: tableIdSchema, revision: revisionSchema, query: recordQuerySchema })
-      .parse(input);
+    const request = parseToolInput(
+      z.object({ tableId: tableIdSchema, revision: revisionSchema, query: recordQuerySchema }),
+      input,
+    );
     return authorized(workspaceId, principal, async (tx, actor) => {
       const generation = await activeFor(tx, actor, request.tableId);
       if (generation.revision !== request.revision) throw new store.GenerationError('stale-generation');
       const predicates: string[] = [];
       const parameters: unknown[] = [];
-      if ((await isTasksTable(tx, request.tableId)) && (await privateTasksInstalled(tx))) {
-        const membershipId = await viewerMembershipId(tx, actor);
-        parameters.push(request.tableId, membershipId);
-        predicates.push(
-          `NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_private_tasks')} pt WHERE pt.table_id=$1 AND pt.row_id=id AND ($2::uuid IS NULL OR pt.owner_membership_id<>$2))`,
-        );
+      if (await isTasksTable(tx, request.tableId)) {
+        const predicate = await visibleTaskSqlPredicate(tx, '$1', '$2');
+        if (predicate) {
+          const membershipId = await viewerMembershipId(tx, actor);
+          parameters.push(request.tableId, membershipId);
+          predicates.push(predicate);
+        }
       }
       const page = await queryPage(tx, generation, request.query, {
         fields: generation.definition.fields,
@@ -523,14 +529,15 @@ export function createTableService(
     principal: string | Actor,
     input: { tableId: string; recordId: string; after?: string; limit?: number },
   ) {
-    const request = z
-      .object({
+    const request = parseToolInput(
+      z.object({
         tableId: tableIdSchema,
         recordId: recordIdSchema,
         after: z.uuid().optional(),
         limit: z.int().min(1).max(100).default(50),
-      })
-      .parse(input);
+      }),
+      input,
+    );
     return authorized(workspaceId, principal, async (tx, actor) => {
       await permit(tx, actor, request.tableId, 'table.row.read');
       if (
@@ -574,9 +581,14 @@ export function createTableService(
     principal: string | Actor,
     input: { tableId: string; after?: string; limit?: number },
   ) {
-    const request = z
-      .object({ tableId: tableIdSchema, after: recordIdSchema.optional(), limit: z.int().min(1).max(100).default(50) })
-      .parse(input);
+    const request = parseToolInput(
+      z.object({
+        tableId: tableIdSchema,
+        after: recordIdSchema.optional(),
+        limit: z.int().min(1).max(100).default(50),
+      }),
+      input,
+    );
     return authorized(workspaceId, principal, async (tx, actor) => {
       await permit(tx, actor, request.tableId, 'table.row.read');
       const rows = z
@@ -618,15 +630,16 @@ export function createTableService(
     principal: string | Actor,
     input: { tableId: string; recordId: string; fieldId: string; after?: string; limit?: number },
   ) {
-    const request = z
-      .object({
+    const request = parseToolInput(
+      z.object({
         tableId: tableIdSchema,
         recordId: recordIdSchema,
         fieldId: fieldIdSchema,
         after: recordIdSchema.optional(),
         limit: z.int().min(1).max(1000).default(100),
-      })
-      .parse(input);
+      }),
+      input,
+    );
     return authorized(workspaceId, principal, async (tx, actor) => {
       await permit(tx, actor, request.tableId, 'table.row.read');
       const getDefinition = async () =>
@@ -686,9 +699,10 @@ export function createTableService(
     principal: string | Actor,
     input: { tableId: string; after?: string; limit?: number },
   ) {
-    const request = z
-      .object({ tableId: tableIdSchema, after: fieldIdSchema.optional(), limit: z.int().min(1).max(100).default(50) })
-      .parse(input);
+    const request = parseToolInput(
+      z.object({ tableId: tableIdSchema, after: fieldIdSchema.optional(), limit: z.int().min(1).max(100).default(50) }),
+      input,
+    );
     return authorized(workspaceId, principal, async (tx, actor) => {
       await permit(tx, actor, request.tableId, 'table.row.read');
       const rows = z
@@ -742,8 +756,8 @@ export function createTableService(
       excludeMembers?: boolean;
     } = {},
   ) {
-    const query = z
-      .object({
+    const query = parseToolInput(
+      z.object({
         excludeTasks: z.boolean().default(false),
         excludeMembers: z.boolean().default(false),
         after: z.string().max(40).optional(),
@@ -752,8 +766,9 @@ export function createTableService(
         limit: z.int().min(1).max(100).default(50),
         sort: z.enum(tableSorts).optional(),
         direction: z.enum(['asc', 'desc']).default('asc'),
-      })
-      .parse(input);
+      }),
+      input,
+    );
     const pattern = query.search ? likePattern(query.search) : null;
     return authorized(workspaceId, principal, async (tx, actor) => {
       const select = `SELECT g.*,c.owning_team_id FROM ${table(tx, 'tf_table_generations')} g JOIN ${table(tx, 'tf_table_catalog')} c ON c.id=g.table_id WHERE g.state='active' AND (c.archived_at IS NOT NULL)=$1 AND ($2::text IS NULL OR g.definition->>'label' ILIKE $2)`;
@@ -975,7 +990,7 @@ export function createTableService(
   }
 
   async function describe(workspaceId: string, principal: string | Actor, input: { tableId: string }) {
-    const request = z.object({ tableId: tableIdSchema }).parse(input);
+    const request = parseToolInput(z.object({ tableId: tableIdSchema }), input);
     return authorized(workspaceId, principal, async (tx, actor) => {
       const generation = await activeFor(tx, actor, request.tableId);
       return { id: request.tableId, revision: generation.revision, definition: generation.definition };
@@ -983,7 +998,7 @@ export function createTableService(
   }
 
   async function capabilities(workspaceId: string, principal: string | Actor, input: { tableId: string }) {
-    const request = z.object({ tableId: tableIdSchema }).parse(input);
+    const request = parseToolInput(z.object({ tableId: tableIdSchema }), input);
     return authorized(workspaceId, principal, async (tx, actor) => {
       const [generation, registration] = await pipelinedAll(tx.client, [
         () => activeFor(tx, actor, request.tableId),
@@ -1004,7 +1019,10 @@ export function createTableService(
     principal: string | Actor,
     input: { tableId: string; revision: string; request: unknown },
   ) {
-    const request = z.object({ tableId: tableIdSchema, revision: revisionSchema, request: z.unknown() }).parse(input);
+    const request = parseToolInput(
+      z.object({ tableId: tableIdSchema, revision: revisionSchema, request: z.unknown() }),
+      input,
+    );
     return authorized(workspaceId, principal, async (tx, actor) => {
       const generation = await activeFor(tx, actor, request.tableId, request.revision);
       const result = await normalized(tx, actor, generation, request.request);
@@ -1018,7 +1036,10 @@ export function createTableService(
     principal: string | Actor,
     input: { tableId: string; revision: string; request: unknown },
   ) {
-    const request = z.object({ tableId: tableIdSchema, revision: revisionSchema, request: z.unknown() }).parse(input);
+    const request = parseToolInput(
+      z.object({ tableId: tableIdSchema, revision: revisionSchema, request: z.unknown() }),
+      input,
+    );
     return authorized(workspaceId, principal, async (tx, actor) => {
       const generation = await activeFor(tx, actor, request.tableId, request.revision);
       const { query, rsql } = await normalized(tx, actor, generation, request.request);
@@ -1049,15 +1070,16 @@ export function createTableService(
     principal: string | Actor,
     input: { tableId: string; fieldId: string; search?: string; ids?: string[]; limit?: number },
   ) {
-    const request = z
-      .object({
+    const request = parseToolInput(
+      z.object({
         tableId: tableIdSchema,
         fieldId: fieldIdSchema,
         search: z.string().trim().min(1).max(255).optional(),
         ids: z.array(recordIdSchema).min(1).max(100).optional(),
         limit: z.int().min(1).max(50).default(20),
-      })
-      .parse(input);
+      }),
+      input,
+    );
     return authorized(workspaceId, principal, async (tx, actor) => {
       const generation = await activeFor(tx, actor, request.tableId);
       const lookup: Lookup = request.ids ? { ids: request.ids } : request.search ? { search: request.search } : {};
@@ -1079,13 +1101,14 @@ export function createTableService(
     principal: string | Actor,
     input: { tableId: string; search?: string; limit?: number },
   ) {
-    const request = z
-      .object({
+    const request = parseToolInput(
+      z.object({
         tableId: tableIdSchema,
         search: z.string().trim().max(255).optional(),
         limit: z.int().min(1).max(50).default(20),
-      })
-      .parse(input);
+      }),
+      input,
+    );
     return authorized(workspaceId, principal, async (tx, actor) => ({
       choices: await namedRecords(
         tx,
@@ -1102,9 +1125,10 @@ export function createTableService(
     principal: string | Actor,
     input: { search?: string; limit?: number },
   ) {
-    const request = z
-      .object({ search: z.string().trim().max(255).optional(), limit: z.int().min(1).max(50).default(20) })
-      .parse(input);
+    const request = parseToolInput(
+      z.object({ search: z.string().trim().max(255).optional(), limit: z.int().min(1).max(50).default(20) }),
+      input,
+    );
     return authorized(workspaceId, principal, async (tx, actor) => {
       const members = await store.workspaceMembersTable(tx);
       if (!members) return { choices: [] };
@@ -1169,7 +1193,7 @@ export function createTableService(
   });
 
   async function readThroughView(workspaceId: string, actor: AppActor, input: unknown) {
-    const request = viewRequestSchema.extend({ recordId: recordIdSchema }).parse(input);
+    const request = parseToolInput(viewRequestSchema.extend({ recordId: recordIdSchema }), input);
     return throughView(workspaceId, actor, request.viewId, async (tx, _actor, view, generation) => {
       const scope = dataViewScope(view, generation.definition, 'read', request.parameters);
       if (!(await inView(tx, generation, scope, request.recordId, { lock: true }))) return null;
@@ -1179,7 +1203,7 @@ export function createTableService(
   }
 
   async function listThroughView(workspaceId: string, actor: AppActor, input: unknown) {
-    const request = viewRequestSchema.extend({ query: recordQuerySchema }).parse(input);
+    const request = parseToolInput(viewRequestSchema.extend({ query: recordQuerySchema }), input);
     return throughView(workspaceId, actor, request.viewId, async (tx, _actor, view, generation) => {
       const scope = dataViewScope(view, generation.definition, 'read', request.parameters);
       requireViewQuery(scope, request.query);
@@ -1203,7 +1227,7 @@ export function createTableService(
   }
 
   async function mutateThroughView(workspaceId: string, actor: AppActor, input: unknown) {
-    const request = viewMutationSchema.parse(input);
+    const request = parseToolInput(viewMutationSchema, input);
     return throughView(workspaceId, actor, request.viewId, async (tx, actor, view, generation) => {
       const scope = dataViewScope(view, generation.definition, request.kind, request.parameters);
       if (request.kind !== 'delete') requireViewWrite(scope, request.values);

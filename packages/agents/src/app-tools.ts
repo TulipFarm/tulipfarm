@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { escapeIdentifier } from 'pg';
 import { z } from 'zod';
@@ -13,6 +12,8 @@ import {
   type AppId,
   type AppKind,
   type AppSlug,
+  appSlugFromTitle,
+  derivedAppId as derivedId,
   type GitCommit,
   type MembershipId,
 } from '@tulipfarm/apps';
@@ -29,12 +30,14 @@ import {
   readSourceBundles,
   readStagedChanges,
   saveDraft,
+  saveHarnessBundle,
   stageDraftChange,
   type AppDraft,
   type AppRepositories,
   type AppTransaction,
 } from '@tulipfarm/apps/store';
 import { listDataViews, type DataViewEntry } from '@tulipfarm/tables/data-view-store';
+import { appHarnesses, type AppHarnessKind, type AppHarnessTurnResult } from './app-coding-harness.ts';
 import { activeMembers } from './members.ts';
 import { withHuman } from './saved-policy.ts';
 import type { AgentStorage, AgentTransaction } from './store.ts';
@@ -66,6 +69,11 @@ export type WorkspaceAppToolName = WorkspaceAppToolCall['tool'];
 export const appToolCallSchemas = [
   z.strictObject({ tool: z.literal('apps.status'), appId: optionalAppId }),
   z.strictObject({
+    tool: z.literal('apps.builds'),
+    appId: optionalAppId,
+    limit: z.number().int().min(1).max(20).optional().describe('Most recent builds to return (1–20, default 10).'),
+  }),
+  z.strictObject({
     tool: z.literal('apps.files.list'),
     appId: optionalAppId,
     prefix: z.string().max(512).optional().describe('Only paths that start with this text, such as "src/".'),
@@ -86,6 +94,20 @@ export const appToolCallSchemas = [
   z.strictObject({ tool: z.literal('apps.files.delete'), appId: optionalAppId, path: appFilePathSchema }),
   // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
   z.strictObject({ tool: z.literal('apps.preview.build'), appId: optionalAppId }),
+  z.strictObject({
+    tool: z.literal('apps.code.run'),
+    appId: optionalAppId,
+    prompt: z
+      .string()
+      .trim()
+      .min(1)
+      .max(16_000)
+      .describe('Clear coding instructions for the app harness to build or update the app.'),
+    harness: z
+      .enum(appHarnesses)
+      .optional()
+      .describe('Optional preferred harness (claude-code, codex, copilot, or pi); defaults to connected plan or pi.'),
+  }),
 ] as const;
 const appToolCallSchema = z.discriminatedUnion('tool', appToolCallSchemas);
 export type AppToolCall = z.infer<typeof appToolCallSchema>;
@@ -132,24 +154,27 @@ export const workspaceAppToolDescriptions: Record<WorkspaceAppToolName, string> 
   'apps.list':
     'List TulipFarm apps in this workspace that the user can open or edit, with their IDs, slugs, kinds (public or private), roles and links. Changes nothing.',
   'apps.create':
-    // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
-    'Create a new TulipFarm app. Use kind "public" for a hosted web app built from HTML/CSS/JS or Node server files (then write files with apps.files.write and build & publish live with apps.preview.build, passing appId). Use kind "private" for an internal workspace app built from structured pages (then write pages with apps.page.replace, passing appId, which publishes live automatically when valid). After publishing, reply in 1-2 short sentences with the live link; the chat card already renders the live app.',
+    'Create a new TulipFarm app (kind "public" for a hosted public web app or "private" for a signed-in internal workspace app). Read skills.read(app-authoring) first. After creating the app, call apps.code.run with its appId to build the app in the coding harness.',
 };
 
 export const appToolDescriptions: Record<AppToolName, string> = {
   'apps.status': `Read the state of an app (this chat's app, or the given appId): its draft (empty, editing, building, built, failed or saved), draft revision, live release and edge status, the newest build of the draft, its files with sizes including changes not yet saved, and the data views the app may use. Changes nothing. ${dataGuide}`,
+  'apps.builds':
+    "List recent builds of an app (this chat's app, or the given appId) with each build ID, commit, status, failure detail and timestamp. Changes nothing.",
   'apps.files.list':
     "List the files of an app (this chat's app, or the given appId), with their sizes: the saved draft plus changes not yet saved. Pass prefix to list one folder. Changes nothing.",
   'apps.files.read':
     "Read one text file of an app (this chat's app, or the given appId), including changes not yet saved. A binary file reports only its size. Long files return nextOffset; pass it as offset to continue. Changes nothing.",
   // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
-  'apps.files.write': `Create or replace one text file in a public app (this chat's app, or the given appId). Call apps.preview.build after writing files to build and publish the app live. Only one chat edits an app at a time; draft-busy means another chat holds it. ${recipeGuide}`,
+  'apps.files.write': `Create or replace one text file in an app (this chat's app, or the given appId). Prefer apps.code.run for building or multi-file changes; use apps.files.write only for small single-file edits, then call apps.preview.build. Only one chat edits an app at a time; draft-busy means another chat holds it. ${recipeGuide}`,
   'apps.files.delete':
     // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
-    "Delete one file from a public app (this chat's app, or the given appId). Call apps.preview.build to publish the updated app live. draft-busy means another chat is editing the app.",
+    "Delete one file from an app (this chat's app, or the given appId). Call apps.preview.build to rebuild the draft. draft-busy means another chat is editing the app.",
   // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
   'apps.preview.build':
-    "Save, build, and publish a public app (this chat's app, or the given appId) live immediately. Waits up to two minutes and returns the build status, published flag, and liveUrl. Keep your reply after publishing to 1-2 short sentences with the live link; never tell the user to open an app editor.",
+    "Save and build an app (this chat's app, or the given appId). Waits up to two minutes and returns the build status, published flag, and liveUrl.",
+  'apps.code.run':
+    'Run the coding harness (connected Claude Code / Codex / Copilot plan, or built-in Pi fallback) in an isolated sandbox to build or edit a public or private app, verify typecheck/build, save the draft, and build the app. Read skills.read(app-authoring) first and pass a clear brief. Prefer this over manual apps.files.write loops whenever creating or meaningfully changing an app.',
 };
 
 export type AppChat = {
@@ -176,6 +201,18 @@ export type AppEditingOptions = {
     readonly requestedBy: MembershipId;
     readonly signal?: AbortSignal | undefined;
   }) => Promise<{ readonly published: boolean; readonly liveUrl: string | null; readonly error?: string | undefined }>;
+  readonly runHarness?: (input: {
+    readonly workspaceId: string;
+    readonly appId: AppId;
+    readonly appTitle: string;
+    readonly appKind: AppKind;
+    readonly actor: HumanActor;
+    readonly conversationId: string;
+    readonly prompt: string;
+    readonly preferredHarness?: AppHarnessKind | undefined;
+    readonly initialBundle?: Uint8Array | undefined;
+    readonly signal?: AbortSignal | undefined;
+  }) => Promise<AppHarnessTurnResult>;
   readonly buildWaitMs?: number;
   readonly buildPollMs?: number;
 };
@@ -210,7 +247,7 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
     const appId = bound ?? (requestedAppId as AppId | undefined) ?? null;
     if (!appId) return null;
     const app = await readApp(tx, appId);
-    if (!app || app.kind !== 'public' || app.archivedAt !== null) return null;
+    if (!app || app.archivedAt !== null) return null;
     return (await appRole(tx, appId, membership(chat.actor))) === 'edit' ? appId : null;
   }
 
@@ -332,6 +369,46 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
     });
   }
 
+  async function builds(chat: AppChat, requestedAppId: string | undefined, limit = 10) {
+    return withApp(chat, requestedAppId, async (tx, appId) => {
+      const clamped = Math.min(Math.max(limit, 1), 20);
+      const rows = (
+        await tx.client.query(
+          `SELECT id, commit, created_at::text AS "createdAt"
+           FROM ${table(tx, 'tf_app_builds')}
+           WHERE app_id = $1
+           ORDER BY created_at DESC, id DESC
+           LIMIT $2`,
+          [appId, clamped],
+        )
+      ).rows as { id: AppBuildId; commit: string; createdAt: string }[];
+      const items = await Promise.all(
+        rows.map(async row => {
+          const build = await readBuild(tx, row.id);
+          const status = build?.status ?? null;
+          const failure =
+            status && 'failure' in status && status.failure
+              ? {
+                  code: status.failure.code,
+                  message:
+                    status.failure.message.length > 1500
+                      ? `${status.failure.message.slice(0, 1499)}…`
+                      : status.failure.message,
+                }
+              : undefined;
+          return {
+            id: row.id,
+            commit: row.commit,
+            status: status?.status ?? 'unknown',
+            ...(failure ? { failure } : {}),
+            createdAt: row.createdAt,
+          };
+        }),
+      );
+      return { appId, builds: items };
+    });
+  }
+
   async function list(chat: AppChat, requestedAppId: string | undefined, prefix = '') {
     return withApp(chat, requestedAppId, async (tx, appId) => {
       const { sizes } = await workingTree(chat, tx, appId, (await readDraft(tx, appId))!);
@@ -416,6 +493,95 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
     }
   }
 
+  async function codeRun(
+    chat: AppChat,
+    requestedAppId: string | undefined,
+    prompt: string,
+    preferredHarness: AppHarnessKind | undefined,
+  ) {
+    if (!options.runHarness) {
+      return failure({
+        code: 'build-failed',
+        message: 'App coding harness is not configured in this environment.',
+        retryable: false,
+      });
+    }
+    const target = await withApp(chat, requestedAppId, async (tx, appId) => ({
+      appId,
+      app: (await readApp(tx, appId))!,
+      draft: (await readDraft(tx, appId))!,
+      bundles: await readSourceBundles(tx, appId),
+    }));
+    if ('error' in target) return target;
+    let initialBundle: Uint8Array | undefined;
+    if (target.draft.headCommit) {
+      const repo = await repositories.open(chat.workspaceId, target.appId, target.draft.headCommit, target.bundles);
+      initialBundle = await repositories.exportBundle(repo, target.draft.headCommit);
+    }
+    const turn = await options.runHarness({
+      workspaceId: chat.workspaceId,
+      appId: target.appId,
+      appTitle: target.app.title,
+      appKind: target.app.kind,
+      actor: chat.actor,
+      conversationId: chat.conversationId,
+      prompt,
+      preferredHarness,
+      initialBundle,
+      signal: chat.signal,
+    });
+    if (!turn.bundle || !turn.commitSha) {
+      return {
+        appId: target.appId,
+        slug: target.app.slug,
+        title: target.app.title,
+        kind: target.app.kind,
+        harness: turn.harness,
+        status: turn.status === 'completed' ? 'succeeded' : 'failed',
+        summary: turn.summary,
+        changedFiles: turn.changedFiles,
+        buildPassed: turn.buildPassed,
+        usage: turn.usage,
+        ...(turn.error ? { error: turn.error } : {}),
+      };
+    }
+    const saved = await saveHarnessBundle(
+      action => withHuman(runtime, chat.workspaceId, chat.actor, 'read', raw => action(appTx(raw))),
+      repositories,
+      { workspaceId: chat.workspaceId, appId: target.appId, bundle: turn.bundle },
+    );
+    if (!saved.ok) return failure(saved.failure);
+    const buildId = await options.requestBuild({
+      workspaceId: chat.workspaceId,
+      appId: target.appId,
+      commit: saved.commit,
+      requestedBy: membership(chat.actor),
+    });
+    const deadline = Date.now() + buildWaitMs;
+    for (;;) {
+      const current = await withApp(chat, target.appId, tx => readBuild(tx, buildId));
+      if (current && 'error' in current) return current;
+      const finished = current?.status.status === 'succeeded' || current?.status.status === 'failed';
+      if (finished || Date.now() >= deadline || chat.signal?.aborted) {
+        return {
+          appId: target.appId,
+          slug: target.app.slug,
+          title: target.app.title,
+          kind: target.app.kind,
+          harness: turn.harness,
+          buildId,
+          commit: saved.commit,
+          summary: turn.summary,
+          changedFiles: turn.changedFiles,
+          buildPassed: turn.buildPassed && current?.status.status === 'succeeded',
+          usage: turn.usage,
+          ...(current?.status ?? { status: 'queued' }),
+        };
+      }
+      await sleep(buildPollMs, undefined, chat.signal ? { signal: chat.signal } : undefined).catch(() => undefined);
+    }
+  }
+
   return {
     async admitted(chat: AppChat) {
       return !('error' in (await withApp(chat, undefined, async () => ({ admitted: true }))));
@@ -425,6 +591,8 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
       switch (call.tool) {
         case 'apps.status':
           return status(chat, call.appId);
+        case 'apps.builds':
+          return builds(chat, call.appId, call.limit);
         case 'apps.files.list':
           return list(chat, call.appId, call.prefix);
         case 'apps.files.read':
@@ -436,6 +604,8 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
         // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
         case 'apps.preview.build':
           return build(chat, call.appId);
+        case 'apps.code.run':
+          return codeRun(chat, call.appId, call.prompt, call.harness);
       }
     },
 
@@ -446,7 +616,7 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
         const toSave: { appId: AppId; draft: AppDraft }[] = [];
         for (const appId of ids) {
           const app = await readApp(tx, appId);
-          if (!app || app.kind !== 'public') continue;
+          if (!app) continue;
           const draft = await readDraft(tx, appId);
           if (!draft?.lease || draft.lease.conversationId !== chat.conversationId) continue;
           if (outcome === 'completed' && (await editedApp(tx, chat, appId)) === appId) toSave.push({ appId, draft });
@@ -472,23 +642,6 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
   };
 }
 export type AppEditing = ReturnType<typeof createAppEditing>;
-
-function derivedId(...parts: string[]) {
-  const hex = createHash('sha256').update(parts.join('\n')).digest('hex');
-  const variant = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
-
-function slugFrom(title: string) {
-  const base = title
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40)
-    .replace(/-+$/, '');
-  return appSlugSchema.safeParse(base).success ? base : 'app';
-}
 
 export type AppDirectoryOptions = {
   readonly publicAppsEnabled?: boolean;
@@ -564,7 +717,7 @@ export function createAppDirectory(runtime: AgentStorage, options: AppDirectoryO
     const created = await withHuman(runtime, chat.workspaceId, chat.actor, 'read', async raw => {
       const tx = appTx(raw);
       const id = derivedId('app', membership(chat.actor), callId) as AppId;
-      const base = input.slug ?? slugFrom(input.title);
+      const base = input.slug ?? appSlugFromTitle(input.title);
       const candidates = input.slug ? [base] : [base, ...[2, 3, 4, 5, 6, 7, 8, 9].map(n => `${base}-${n}`)];
       let lastFailure: AppFailure = {
         code: 'name-taken',

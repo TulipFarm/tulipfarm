@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { humanActorSchema, sourceDependenciesSchema } from '@tulipfarm/access';
+import {
+  humanActorSchema,
+  sourceDependenciesSchema,
+  ToolExecutionError,
+  type ToolErrorCategory,
+} from '@tulipfarm/access';
 import { definitionSchema, tableDefinitionRules, valueSchema, valuesSchema, type TableRule } from './definition.ts';
 import { transformsSchema, transformErrorSchema } from './transforms.ts';
 
@@ -277,31 +282,43 @@ export type ProposalPlan = z.infer<typeof proposalPlanSchema>;
 export type ProposalManifest = z.infer<typeof proposalManifestSchema>;
 export type TableEffect = z.infer<typeof effectSchema>;
 export type ReviewedPlan = z.infer<typeof reviewedPlanSchema>;
-export class TableProposalError extends Error {
-  readonly code:
-    | 'proposal-redacted'
-    | 'proposal-conflict'
-    | 'proposal-stale'
-    | 'proposal-expired'
-    | 'proposal-not-approved'
-    | 'proposal-cancelled'
-    | 'proposal-superseded'
-    | 'dependency-unfinished'
-    | 'invalid-transform'
-    | 'invalid-import'
-    | 'import-adapter-required'
-    | 'import-reference-unknown'
-    | 'proposal-storage-unavailable'
-    | 'table-activation-unavailable'
-    | 'proposal-too-large'
-    | 'unsupported-definition'
-    | 'table-linked'
-    | 'workflow-active'
-    | 'table-title-immutable'
-    | 'table-name-unavailable';
+const proposalErrorCategories = {
+  'proposal-redacted': 'Denied',
+  'proposal-conflict': 'Conflict',
+  'proposal-stale': 'Conflict',
+  'proposal-expired': 'Conflict',
+  'proposal-not-approved': 'Denied',
+  'proposal-cancelled': 'Denied',
+  'proposal-superseded': 'Conflict',
+  'dependency-unfinished': 'Conflict',
+  'invalid-transform': 'Validation',
+  'invalid-import': 'Validation',
+  'import-adapter-required': 'Validation',
+  'import-reference-unknown': 'NotFound',
+  'proposal-storage-unavailable': 'Retryable',
+  'table-activation-unavailable': 'Conflict',
+  'table-creation-definition-changed': 'Conflict',
+  'proposal-too-large': 'Validation',
+  'unsupported-definition': 'Validation',
+  'table-linked': 'Conflict',
+  'workflow-active': 'Conflict',
+  'table-title-immutable': 'Validation',
+  'table-name-unavailable': 'Conflict',
+  'table-unique-conflict': 'Conflict',
+  'table-reference-conflict': 'Conflict',
+  'table-input-invalid': 'Validation',
+  'table-schema-unavailable': 'Retryable',
+} satisfies Record<string, ToolErrorCategory>;
+
+export class TableProposalError extends ToolExecutionError {
+  readonly code: keyof typeof proposalErrorCategories;
   constructor(code: TableProposalError['code']) {
-    super(code);
+    super(proposalErrorCategories[code], code);
     this.code = code;
+  }
+
+  get status(): 400 | 409 | 503 {
+    return this.code === 'table-input-invalid' ? 400 : this.failure?.category === 'Retryable' ? 503 : 409;
   }
 }
 

@@ -56,6 +56,11 @@ test('UI policies reject overrides and native controls while accepting variants 
         ['custom-select'],
       ],
       [
+        'native-select-element',
+        'export const Demo = () => <select aria-label="Team"><option value="a">A</option></select>;',
+        ['shared-controls', 'custom-select'],
+      ],
+      [
         'primitive',
         'import { Button } from "@base-ui/react/button"; export const Demo = () => <Button>Save</Button>;',
         ['shared-controls'],

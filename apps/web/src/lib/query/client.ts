@@ -8,7 +8,7 @@ import { createPolling } from './polling';
 import { deniedStatus, freshness, retryDelay, retryRead } from './policy';
 import { featureKey, scopeKey, type FeatureScope, type SessionIdentity, type WorkspaceScope } from './scope';
 
-export type FeatureChange = { kind?: 'change' | 'conceal'; keys: readonly QueryKey[] };
+export type FeatureChange = { kind?: 'change' | 'conceal'; keys: readonly QueryKey[]; background?: boolean };
 
 const persistDelay = 2000;
 
@@ -99,7 +99,7 @@ export function createFeatureClient(
     scope.userId === identity.userId &&
     !denied.has(hashKey(scopeKey(account))) &&
     !denied.has(hashKey(scopeKey(scope)));
-  const pending = new Map<string, QueryKey>();
+  const pending = new Map<string, { key: QueryKey; background: boolean }>();
   let changeTask: Promise<void> | undefined;
 
   function applyChange(scope: FeatureScope, input: FeatureChange) {
@@ -128,28 +128,38 @@ export function createFeatureClient(
       );
       void persistedReads.remove(scope, input.keys, shown);
     }
-    return invalidate(keys);
+    return invalidate(keys, input.background);
   }
 
-  function invalidate(keys: readonly QueryKey[]) {
-    for (const key of keys) pending.set(hashKey(key), key);
+  function invalidate(keys: readonly QueryKey[], background = false) {
+    for (const key of keys) {
+      const hash = hashKey(key);
+      const existing = pending.get(hash);
+      pending.set(hash, { key, background: (existing?.background ?? false) || background });
+    }
     changeTask ??= Promise.resolve().then(async () => {
       const batch = [...pending.values()];
       pending.clear();
       changeTask = undefined;
       if (!active) return;
-      const hashes = new Set(
-        batch.flatMap(key =>
-          client
-            .getQueryCache()
-            .findAll({ queryKey: key })
-            .map(query => query.queryHash),
-        ),
-      );
+      const hashes = new Set<string>();
+      const backgroundHashes = new Set<string>();
+      for (const item of batch) {
+        for (const query of client.getQueryCache().findAll({ queryKey: item.key })) {
+          hashes.add(query.queryHash);
+          if (item.background) backgroundHashes.add(query.queryHash);
+        }
+      }
       const predicate = (query: { queryHash: string }) => hashes.has(query.queryHash);
       await client.cancelQueries({ predicate });
       await client.invalidateQueries({ predicate, refetchType: 'none' });
-      if (active && visible() && online()) await client.refetchQueries({ predicate, type: 'active' });
+      if (!active || !online()) return;
+      if (visible()) await client.refetchQueries({ predicate, type: 'active' });
+      else if (backgroundHashes.size > 0)
+        await client.refetchQueries({
+          predicate: query => backgroundHashes.has(query.queryHash),
+          type: 'active',
+        });
     });
     return changeTask;
   }

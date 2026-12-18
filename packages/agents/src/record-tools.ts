@@ -44,6 +44,7 @@ import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { agentRowClassificationResultSchema, createRecordBatchSchema, updateRecordBatchSchema } from './contracts.ts';
 import { classifyTableRows, MAX_CLASSIFY_ROWS_BATCH } from './decisions.ts';
 import { visiblePage } from './visible-page.ts';
+import { readEffectiveCapabilities } from './data-scope.ts';
 
 type Transaction = AgentTransaction & { workspaceId: string; commonVersion: number };
 type RecordView = z.infer<typeof agentRecordSchema>;
@@ -551,6 +552,15 @@ export function createAgentRecordTools(runtime: AgentStorage, taskCapability?: o
           tables,
           total: named.length,
           nextCursor: page.length > query.limit ? (tables.at(-1)?.id ?? null) : null,
+          ...(actor.kind === 'human'
+            ? {
+                capabilities: await readEffectiveCapabilities(
+                  tx,
+                  actor,
+                  tables.map(table => table.id),
+                ),
+              }
+            : {}),
         };
       });
     },

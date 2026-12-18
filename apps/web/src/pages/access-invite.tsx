@@ -6,6 +6,7 @@ import {
   createdInvitationSchema,
   invitationSchema,
   type PolicyPermission,
+  type WorkspaceCapability,
 } from '@tulipfarm/workspaces/governance-contracts';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
@@ -38,6 +39,7 @@ import { tableKeys } from '@/features/tables/queries';
 import { TableRequestError } from '@/features/tables/request-state';
 import { useInvitations } from '@/features/governance/invitations';
 import { joinList, permissionSummary, scopeTarget, type PolicyRow } from '@/features/access/policies';
+import { workspaceCapabilityList } from '@/features/access/capabilities';
 import { PolicyEditor, PolicyTable, scopeChoices, type ScopeChoice } from '@/features/access/policy-table';
 import type { AccessPage } from './governance';
 
@@ -84,6 +86,7 @@ export function InviteMembers({
   const [error, setError] = useState<string>();
   const [suggesting, setSuggesting] = useState(false);
   const [role, setRole] = useState<'member' | 'admin'>('member');
+  const [capabilities, setCapabilities] = useState<WorkspaceCapability[]>([]);
   const [teams, setTeams] = useState<TeamChoice[]>([]);
   const [policies, setPolicies] = useState<DraftPolicy[]>([]);
   const [editor, setEditor] = useState<{ initial: DraftPolicy | null } | null>(null);
@@ -101,6 +104,7 @@ export function InviteMembers({
     if (!target || loaded) return;
     setLoaded(true);
     setRole(target.role);
+    setCapabilities(target.capabilities ?? []);
     setTeams(
       target.teams
         .filter(team => data.teams.some(live => live.id === team.id))
@@ -209,6 +213,7 @@ export function InviteMembers({
     const choicesBody = {
       role,
       teams,
+      capabilities: role === 'admin' ? [] : capabilities,
       policies: policies.map(policy => ({
         scope: { kind: policy.scope.kind, id: policy.scope.id },
         permissions: policy.permissions,
@@ -326,6 +331,7 @@ export function InviteMembers({
         await governanceRequest(`${governancePath(workspaceId)}/invitations/${target.id}/choices`, 'PUT', {
           role,
           teams,
+          capabilities: role === 'admin' ? [] : capabilities,
           policies: policies.map(policy => ({
             scope: { kind: policy.scope.kind, id: policy.scope.id },
             permissions: policy.permissions,
@@ -563,6 +569,44 @@ export function InviteMembers({
             ))}
           </div>
         </RadioGroup>
+      </fieldset>
+
+      <fieldset className="flex flex-col gap-3">
+        <legend className="mb-1 font-medium">Workspace capabilities</legend>
+        <p className="text-sm text-muted-foreground">
+          {role === 'admin'
+            ? 'Admins automatically have all workspace capabilities.'
+            : 'Choose what they can create or administer in this workspace, beyond team and item-level access.'}
+        </p>
+        {role !== 'admin' && (
+          <ul className="flex flex-col divide-y rounded-lg border">
+            {workspaceCapabilityList.map(item => {
+              const checked = capabilities.includes(item.id);
+              return (
+                <li key={item.id} className="flex items-start gap-3 px-3 py-2.5">
+                  <Checkbox
+                    id={`invite-capability-${item.id}`}
+                    checked={checked}
+                    disabled={locked}
+                    onCheckedChange={next =>
+                      setCapabilities(current =>
+                        next
+                          ? current.includes(item.id)
+                            ? current
+                            : [...current, item.id]
+                          : current.filter(entry => entry !== item.id),
+                      )
+                    }
+                  />
+                  <div className="flex flex-col gap-0.5">
+                    <Label htmlFor={`invite-capability-${item.id}`}>{item.label}</Label>
+                    <p className="text-xs text-muted-foreground">{item.description}</p>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </fieldset>
 
       <fieldset className="flex flex-col gap-3">

@@ -175,7 +175,24 @@ async function main() {
       await owner.end();
     }
     step('Configuring isolated workspace storage logins');
-    await retryCatalogContention(() => configureReleaseLogins(appAdmin, 'tulipfarm', state.releaseLogins));
+    const started = performance.now();
+    let attempt = 0;
+    try {
+      await retryCatalogContention(() => {
+        attempt++;
+        return configureReleaseLogins(
+          appAdmin,
+          'tulipfarm',
+          state.releaseLogins,
+          ({ capability, elapsedMs, succeeded }) =>
+            step(
+              `Storage login ${capability} attempt ${attempt} ${succeeded ? 'completed' : 'failed'} in ${elapsedMs} ms`,
+            ),
+        );
+      });
+    } finally {
+      step(`Storage login setup elapsed ${Math.round(performance.now() - started)} ms over ${attempt} attempt(s)`);
+    }
     step('Configuring the email delivery login');
     await retryCatalogContention(async () => {
       if ((await inspectEmailLogin(appAdmin)) === 'absent') await createEmailLogin(appAdmin, state.roles.email);

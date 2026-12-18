@@ -51,9 +51,10 @@ import {
   ScheduleFields,
   type ScheduleDraft,
 } from './reminders';
-import { browserTimeZone, readTaskKeys, reminderApi, taskKeysKey } from './task-api';
+import { browserTimeZone, readTaskKeys, reminderApi, taskKeysKey, taskSharingApi } from './task-api';
 import { ActorMenu, ChipMenu, ParentMenu, statusIcon } from './task-chips';
 import type { TaskOption } from './task-data';
+import { ComposerSharingChip, type TaskSharingDraft } from './task-sharing';
 
 const lockedFields = new Set<string>(Object.values(taskFields));
 
@@ -91,6 +92,13 @@ export function TaskComposer({
   const [assignee, setAssignee] = useState<Actor | null>(null);
   const [reporter, setReporter] = useState<Actor | null>(me ? { type: 'member', id: me } : null);
   const [parent, setParent] = useState<string | null>(initialParent);
+  const [sharing, setSharing] = useState<TaskSharingDraft>({
+    visibility: 'restricted',
+    workspaceRole: 'write',
+    grants: [],
+  });
+  const [sharingTouched, setSharingTouched] = useState(false);
+  const inheritingParent = Boolean(parent) && !sharingTouched;
   const [reminder, setReminder] = useState<ScheduleDraft>(scheduleDraft);
   const [reminding, setReminding] = useState(false);
   const [custom, setCustom] = useState<TableValues>({});
@@ -132,6 +140,12 @@ export function TaskComposer({
 
   const finish = async (id: string) => {
     const problems: string[] = [];
+    const shouldSaveSharing =
+      sharingTouched || (!parent && (sharing.visibility !== 'restricted' || sharing.grants.length > 0));
+    if (shouldSaveSharing)
+      await taskSharingApi(workspace.id, table.id, id)
+        .save(sharing)
+        .catch(() => problems.push('Visibility settings weren’t saved. Update them from the task.'));
     const files = uploads.ids();
     if (files.length)
       await rowAttachmentsApi(workspace.id, table.id)
@@ -309,7 +323,22 @@ export function TaskComposer({
               look="chip"
               name="Assignee"
               value={assignee}
-              change={setAssignee}
+              change={next => {
+                setAssignee(next);
+                if (
+                  next?.type === 'member' &&
+                  next.id !== me &&
+                  !inheritingParent &&
+                  sharing.visibility === 'restricted' &&
+                  !sharing.grants.some(g => g.principalType === 'member' && g.principalId === next.id)
+                ) {
+                  setSharing(prev => ({
+                    ...prev,
+                    grants: [...prev.grants, { principalType: 'member', principalId: next.id, role: 'write' }],
+                  }));
+                  setSharingTouched(true);
+                }
+              }}
               disabled={busy}
             />
             <ActorMenu
@@ -321,6 +350,17 @@ export function TaskComposer({
               disabled={busy}
             />
             <ParentMenu look="chip" tasks={tasks} value={parent} change={setParent} disabled={busy} />
+            <ComposerSharingChip
+              workspaceId={workspace.id}
+              me={me}
+              value={sharing}
+              inheritingParent={inheritingParent}
+              onChange={next => {
+                setSharing(next);
+                setSharingTouched(true);
+              }}
+              disabled={busy}
+            />
             <Popover open={reminderOpen} onOpenChange={setReminderOpen}>
               <PopoverTrigger
                 render={

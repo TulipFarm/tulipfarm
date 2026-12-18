@@ -24,7 +24,7 @@ const conversationSchema = z.strictObject({
   kind: z.literal('conversation'),
   id: z.uuid(),
   expires: z.number().int(),
-  messages: z.array(z.strictObject({ role: z.enum(['user', 'assistant']), content: z.string().max(8000) })).max(8),
+  messages: z.array(z.strictObject({ role: z.enum(['user', 'assistant']), content: z.string() })).max(8),
 });
 const googleSchema = z.strictObject({
   kind: z.literal('google'),

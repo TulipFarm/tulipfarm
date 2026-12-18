@@ -195,6 +195,49 @@ test('activation replacement swaps new admissions without changing running tasks
     }
   });
   await t.test(
+    'replacement fails error-paused tasks on superseded activations while keeping approval pauses and allowing unbounded task messages',
+    async () => {
+      const modelPaused = await tasks.start(w.id, user, {
+        requestId: randomUUID(),
+        agentId: agent.agentId,
+        activationId: replacement,
+        text: 'x'.repeat(40000),
+      });
+      const approvalPaused = await start(replacement);
+      const storedLength = (
+        await db.platform.query(
+          `SELECT char_length(text) AS len FROM ${table('tf_agent_task_messages')} WHERE task_id=$1`,
+          [modelPaused.id],
+        )
+      ).rows[0].len;
+      assert.equal(storedLength, 40000);
+      await db.platform.query(
+        `UPDATE ${table('tf_agent_tasks')} SET status='paused',pause_reason='model' WHERE id=$1`,
+        [modelPaused.id],
+      );
+      await db.platform.query(
+        `UPDATE ${table('tf_agent_tasks')} SET status='paused',pause_reason='approval' WHERE id=$1`,
+        [approvalPaused.id],
+      );
+      const next = { ...input, requestId: randomUUID(), expectedActivationIds: await currentIds() };
+      replacement = (await store.replaceActivation(w.id, manager, next)).activationId;
+      const afterModel = (
+        await db.platform.query(
+          `SELECT status,pause_reason,failure_reason FROM ${table('tf_agent_tasks')} WHERE id=$1`,
+          [modelPaused.id],
+        )
+      ).rows[0];
+      assert.deepEqual(afterModel, { status: 'failed', pause_reason: null, failure_reason: 'authority-revoked' });
+      const afterApproval = (
+        await db.platform.query(
+          `SELECT status,pause_reason,failure_reason FROM ${table('tf_agent_tasks')} WHERE id=$1`,
+          [approvalPaused.id],
+        )
+      ).rows[0];
+      assert.deepEqual(afterApproval, { status: 'paused', pause_reason: 'approval', failure_reason: null });
+    },
+  );
+  await t.test(
     'revocation still stops original running authority and does not fall back to superseded versions',
     async () => {
       for (const activationId of await currentIds())

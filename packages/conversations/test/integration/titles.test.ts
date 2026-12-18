@@ -1,29 +1,27 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createConversationExecutor } from '../../src/runtime.ts';
 import { createConversationTitles } from '../../src/titles.ts';
 import { conversationEventChannel, conversationNotificationSchema } from '../../src/events.ts';
 import { conversationFixture } from '../fixture.ts';
+import { createRealtimeSubscriber } from '@tulipfarm/workspace-storage/realtime';
 
-const { Client } = createRequire(new URL('../../../workspace-storage/package.json', import.meta.url))('pg');
 const placeholder = 'Help me track customer follow-ups';
 
 test('a first reply is delivered before its title, which then saves once and never overwrites a manual title', async () => {
   const f = await conversationFixture();
-  const listener = new Client({ connectionString: f.db.connectionString });
+  const subscriber = await createRealtimeSubscriber();
   try {
     const { workspace: w, store } = f;
     const titles = createConversationTitles(f.runtime);
     const received = [];
-    await listener.connect();
-    listener.on('notification', message => {
-      if (message.channel === conversationEventChannel)
-        received.push(conversationNotificationSchema.parse(JSON.parse(message.payload)));
+    subscriber.on('message', (channel, payload) => {
+      if (channel === conversationEventChannel)
+        received.push(conversationNotificationSchema.parse(JSON.parse(payload)));
     });
-    await listener.query(`LISTEN ${conversationEventChannel}`);
+    await subscriber.subscribe([conversationEventChannel]);
     async function create() {
       const id = randomUUID();
       await store.create(w.id, w.userId, { chatId: id, commandId: randomUUID() });
@@ -133,7 +131,7 @@ test('a first reply is delivered before its title, which then saves once and nev
     assert.equal(result.outcome, 'completed');
     if (result.title) assert.equal(await titles.request({ ...silent, ...result.title }), null);
   } finally {
-    await listener.end();
+    await subscriber.close();
     await f.close();
   }
 });

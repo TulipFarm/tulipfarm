@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import {
   CheckCircleIcon,
@@ -28,7 +28,7 @@ import { useBud } from '@/features/chat/bud-context';
 import { runCoachAction } from './coach-actions';
 import { useCoach } from './coach-api';
 import { CoachSlackBindPopoverBody } from './coach-slack-popover';
-import { coachBrandNames, CoachStepGlyph, CoachVisualTile } from './coach-visuals';
+import { coachBrandNames, CoachBundleStrip, CoachPreviewPanel, CoachStepGlyph, CoachVisualTile } from './coach-visuals';
 
 export function ChoiceCardsPopoverBody({
   card,
@@ -246,7 +246,30 @@ function OngoingCoachCard({
               <CoachStepGlyph visual={card.visual} />
             </span>
           )}
-          <span className="line-clamp-2 text-xs leading-snug font-semibold text-foreground">{card.title}</span>
+          <div className="flex min-w-0 flex-col gap-1">
+            {card.category === 'attention' && (
+              <div>
+                <Badge variant="warning" size="chip">
+                  Needs attention
+                </Badge>
+              </div>
+            )}
+            {card.category === 'graduation' && (
+              <div>
+                <Badge variant="info" size="chip">
+                  {card.evidence ?? 'Ready to automate'}
+                </Badge>
+              </div>
+            )}
+            {card.category === 'system' && (
+              <div>
+                <Badge variant="secondary" size="chip">
+                  Mini-system
+                </Badge>
+              </div>
+            )}
+            <span className="line-clamp-2 text-xs leading-snug font-semibold text-foreground">{card.title}</span>
+          </div>
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger
@@ -281,6 +304,9 @@ function OngoingCoachCard({
       </div>
 
       <p className="text-xs leading-relaxed text-muted-foreground">{card.description}</p>
+
+      {card.bundle && <CoachBundleStrip steps={card.bundle.steps} />}
+      {card.preview && <CoachPreviewPanel preview={card.preview} defaultOpen={false} />}
 
       {card.kind === 'question' && choices.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
@@ -391,11 +417,18 @@ export function SidebarCoach({ workspaceId, workspaceSlug }: { workspaceId: stri
   const bud = useBud();
   const [running, setRunning] = useState(false);
   const [collapsedOpen, setCollapsedOpen] = useState(false);
+  const [rememberedToast, setRememberedToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!rememberedToast) return;
+    const timer = window.setTimeout(() => setRememberedToast(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [rememberedToast]);
 
   const busy = coach.busy || running;
   const data = coach.state;
 
-  const execute = (card: CoachCard, action: CoachAction) => {
+  const execute = (card: CoachCard, action: CoachAction, choiceLabel?: string) => {
     setRunning(true);
     void runCoachAction({
       workspaceId,
@@ -403,7 +436,13 @@ export function SidebarCoach({ workspaceId, workspaceSlug }: { workspaceId: stri
       card,
       action,
       navigate,
-      onAnswer: coach.answer,
+      onAnswer: async (fingerprint, suggestionId, topic, value) => {
+        const next = await coach.answer(fingerprint, suggestionId, topic, value);
+        if (next) {
+          setRememberedToast(choiceLabel ?? value);
+        }
+        return next;
+      },
       onCloseMobile: () => setOpenMobile(false),
     })
       .then(() => {
@@ -415,7 +454,7 @@ export function SidebarCoach({ workspaceId, workspaceSlug }: { workspaceId: stri
   };
 
   const handleChoice = (card: CoachCard, choice: CoachChoice) => {
-    execute(card, choice.action);
+    execute(card, choice.action, choice.label);
   };
 
   const handleSlackConnected = () => {
@@ -428,7 +467,34 @@ export function SidebarCoach({ workspaceId, workspaceSlug }: { workspaceId: stri
 
   const hasBudFallback = !hasCoachContent && !!bud?.state?.nudge?.presented;
 
-  if (!hasCoachContent && !hasBudFallback) return null;
+  if (!hasCoachContent && !hasBudFallback) {
+    if (!rememberedToast || sidebarState === 'collapsed') return null;
+    return (
+      <SidebarMenuItem>
+        <div className="px-1 py-1.5">
+          <div
+            role="status"
+            className="flex items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 text-xs shadow-xs"
+          >
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="shrink-0 text-success">
+                <CheckCircleIcon size="sm" aria-hidden="true" />
+              </span>
+              <span className="truncate font-medium text-foreground">Remembered in Keep</span>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              nativeButton={false}
+              render={<Link to="/$workspaceSlug/settings/assistant" params={{ workspaceSlug }} />}
+            >
+              View
+            </Button>
+          </div>
+        </div>
+      </SidebarMenuItem>
+    );
+  }
 
   if (sidebarState === 'collapsed') {
     const tooltipLabel =

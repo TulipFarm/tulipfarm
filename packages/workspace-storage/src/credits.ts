@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   creditGate,
   creditPricing,
+  creditRates,
   creditUnitsForProviderCost,
   emitHook,
   type CreditBalance,
@@ -110,9 +111,12 @@ export async function chargeCredits(
 ) {
   if (input.units < 0n) throw new Error('credit-charge-negative');
   await lockCredits(tx);
+  const rates = creditRates();
+  const rate = input.activity === 'storage' ? rates.storage : rates.compute;
+  const providerPicoUsd = rate > 0n ? (input.units / rate).toString() : null;
   const inserted = await tx.client.query(
-    `INSERT INTO ${table(tx, 'tf_credit_usage')} (id,flow_id,model_id,agent_id,activity,reserved,charged,pricing_revision) VALUES ($1,$2,$3,NULL,$4,$5,$5,'units') ON CONFLICT (id) DO NOTHING`,
-    [input.id, input.flowId, input.modelId ?? input.activity, input.activity, input.units.toString()],
+    `INSERT INTO ${table(tx, 'tf_credit_usage')} (id,flow_id,model_id,agent_id,activity,reserved,charged,provider_pico_usd,pricing_revision) VALUES ($1,$2,$3,NULL,$4,$5,$5,$6,'units') ON CONFLICT (id) DO NOTHING`,
+    [input.id, input.flowId, input.modelId ?? input.activity, input.activity, input.units.toString(), providerPicoUsd],
   );
   if (!inserted.rowCount) return false;
   await creditGate().debit(tx, input.units, { id: input.id, activity: input.activity });

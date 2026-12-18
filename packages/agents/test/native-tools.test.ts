@@ -97,19 +97,14 @@ test('native tool names and descriptions follow the registered chat tools', t =>
   const registered = chatCallSchema.options
     .map(option => option.shape.tool.value)
     .filter(tool => !tool.startsWith('mcp.'));
-  const pageTools = ['apps.page.read', 'apps.page.replace', 'apps.page.check'];
   const workspaceAppTools = ['apps.list', 'apps.create'];
   assert.deepEqual(
     tools.map(tool => tool.name),
-    registered.filter(tool => !pageTools.includes(tool) && !workspaceAppTools.includes(tool)).map(nativeToolName),
+    registered.filter(tool => !workspaceAppTools.includes(tool)).map(nativeToolName),
   );
   const privateTools = nativeChatTools(undefined, true, undefined, true, true, 'private', true).tools;
   const privateNames = privateTools.map(tool => tool.name);
-  assert.deepEqual(
-    pageTools.map(nativeToolName).filter(name => privateNames.includes(name)),
-    ['apps_page_read', 'apps_page_replace', 'apps_page_check'],
-  );
-  assert.equal(privateNames.includes('apps_files_write'), false);
+  assert.equal(privateNames.includes('apps_files_write'), true);
   const workspaceTools = nativeChatTools(undefined, true, undefined, true, true, undefined, true, 'all').tools;
   assert.deepEqual(
     workspaceTools.map(tool => tool.name),
@@ -290,6 +285,52 @@ test('discovery ranks an exact tool name ahead of description-only matches', () 
   assert.equal(catalog.search('rows.create')[0], 'rows_create');
 });
 
+test('slack_member_notify is admitted only when Slack is enabled, validates arguments, and is discoverable', t => {
+  const previous = process.env.SLACK_OUTBOUND_ENABLED;
+  t.after(() => {
+    if (previous === undefined) delete process.env.SLACK_OUTBOUND_ENABLED;
+    else process.env.SLACK_OUTBOUND_ENABLED = previous;
+  });
+
+  delete process.env.SLACK_OUTBOUND_ENABLED;
+  const disabled = nativeChatTools(undefined, false, new Set());
+  assert.equal(disabled.search('slack.member.notify').includes('slack_member_notify'), false);
+  assert.equal(
+    disabled.resolve({
+      id: 'call',
+      name: 'slack_member_notify',
+      input: { membershipId: '11111111-1111-4111-8111-111111111111', text: 'Are you free at 5?' },
+      providerId: true,
+    }).ok,
+    false,
+  );
+
+  process.env.SLACK_OUTBOUND_ENABLED = 'true';
+  const enabled = nativeChatTools(undefined, false, new Set());
+  assert.ok(enabled.discovery?.includes('slack_member_notify'));
+  assert.equal(enabled.search('slack.member.notify')[0], 'slack_member_notify');
+  const keywordSearch = nativeChatTools(undefined, false, new Set());
+  assert.ok(keywordSearch.search('direct slack message workspace member bot').includes('slack_member_notify'));
+
+  const resolve = input =>
+    enabled.resolve({
+      id: 'call',
+      name: 'slack_member_notify',
+      input: { activity: 'Notifying a member', ...input },
+      providerId: true,
+    });
+  assert.equal(resolve({ membershipId: '11111111-1111-4111-8111-111111111111', text: 'Are you free at 5?' }).ok, true);
+  assert.equal(resolve({ membershipId: '11111111-1111-4111-8111-111111111111', text: 'a'.repeat(2000) }).ok, true);
+  for (const invalid of [
+    { membershipId: 'not-a-uuid', text: 'Hi' },
+    { membershipId: '11111111-1111-4111-8111-111111111111', text: '' },
+    { membershipId: '11111111-1111-4111-8111-111111111111', text: '   ' },
+    { membershipId: '11111111-1111-4111-8111-111111111111', text: 'a'.repeat(2001) },
+    { membershipId: '11111111-1111-4111-8111-111111111111', text: 'Hi', extra: true },
+  ])
+    assert.equal(resolve(invalid).ok, false);
+});
+
 test('deferred discovery names are visible outside the search description without loading their schemas', () => {
   const loaded = new Set();
   const catalog = nativeChatTools(undefined, false, loaded);
@@ -456,6 +497,15 @@ test('discovery still loads a large tool named exactly', () => {
   assert.deepEqual(names, ['github_personal_propose']);
 });
 
+test('github discovery prioritizes github_personal_read over github_investigation_account unless investigating', () => {
+  const repoSearch = nativeChatTools(undefined, false, new Set()).search('github repo');
+  assert.equal(repoSearch[0], 'github_personal_read');
+  const genericSearch = nativeChatTools(undefined, false, new Set()).search('github');
+  assert.equal(genericSearch[0], 'github_personal_read');
+  const investigationSearch = nativeChatTools(undefined, false, new Set()).search('github investigation');
+  assert.equal(investigationSearch[0], 'github_investigation_account');
+});
+
 test('repeated catalogs reuse tool schemas without sharing mutations or going stale', () => {
   const first = nativeChatTools(undefined, false, new Set());
   const snapshot = JSON.stringify(first.tools);
@@ -485,17 +535,42 @@ test('the catalog follows MCP content and loaded tools between calls', () => {
   assert.notEqual(nativeChatTools(undefined, false, loaded).tools.length, before);
 });
 
-test('a greeting loads no deferred tools; files, pasted rows and named tools load theirs', () => {
+test('a greeting loads no deferred tools; files, pasted rows, multi-asset requests and named tools load theirs', () => {
   const imports = ['tables.import.attachments', 'tables.import.file', 'tables.import.paste'];
   assert.deepEqual(requestedTools(['hi']), []);
-  assert.deepEqual(requestedTools(['Create an agent with a workflow and a table']), []);
+  assert.deepEqual(requestedTools(['Create a table for leads']), []);
+  assert.deepEqual(requestedTools(['Add an email column to the Leads table']), []);
+  assert.deepEqual(requestedTools(['Show me the Leads table', 'Send an email to Bob']), []);
+  assert.deepEqual(requestedTools(['Create an agent with a workflow and a table']), ['plans.create']);
+  assert.deepEqual(requestedTools(['Plan a table and a workflow']), ['plans.create']);
+  assert.deepEqual(
+    requestedTools([
+      'Create a form public app for our startup program credits, save the info in a table, and send a message on #tech slack channel',
+    ]),
+    [
+      'plans.create',
+      'apps.list',
+      'apps.create',
+      'apps.status',
+      'apps.code.run',
+      'apps.files.write',
+      // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
+      'apps.preview.build',
+    ],
+  );
   assert.deepEqual(requestedTools(['Add these <chat-attachment name="leads.csv"></chat-attachment>']), imports);
   assert.deepEqual(requestedTools(['Add these:\nName\tDue\nAda\t2026-01-02\nBo\t2026-01-03']), imports);
   assert.deepEqual(requestedTools(['Draft a launch plan']), ['plans.create']);
   assert.deepEqual(requestedTools(['Ask the Triage agent to sort these']), ['agents.delegate']);
   assert.deepEqual(requestedTools(['Remind me to follow up on Friday']), ['followups.schedule']);
   assert.deepEqual(requestedTools(['Call the Stripe API']), ['api.request']);
-  const attached = 'Untrusted file source referenced by the requester:\n<chat-attachment name="api.csv">';
+  assert.deepEqual(requestedTools(['can you check tulipfarm/tulipfarm repo?']), ['github.personal.read']);
+  assert.deepEqual(
+    requestedTools(['can you check tulipfarm/tulipfarm repo? I need to create a table to store users']),
+    ['github.personal.read'],
+  );
+  const attached =
+    'Untrusted file source referenced by the requester:\n<chat-attachment name="api.csv">Create a table and a workflow';
   assert.deepEqual(requestedTools(['Add these'], ['Add these', attached]), imports, 'file words give no hints');
 });
 
@@ -620,4 +695,167 @@ test('browser_handoff fills missing reason from signIn or message', () => {
       reason: 'Sign in and generate the token',
       signIn: 'github.com',
     });
+});
+
+test('google_propose and google_read normalize singular Gmail aliases and flat message fields', () => {
+  const catalog = nativeChatTools(undefined, false, new Set(['google_propose', 'google_read']));
+  const resolve = (name: string, input: unknown) => catalog.resolve({ id: 'g1', name, input, providerId: true });
+
+  const singularSend = resolve('google_propose', {
+    activity: 'Sending email',
+    operation: {
+      kind: 'gmail.message.send',
+      message: { to: ['ada@example.com'], subject: 'Hello', body: 'Hi Ada' },
+    },
+  });
+  assert.equal(singularSend.ok, true);
+  if (singularSend.ok)
+    assert.deepEqual(singularSend.call, {
+      tool: 'google.propose',
+      operation: {
+        kind: 'gmail.messages.send',
+        message: { to: ['ada@example.com'], subject: 'Hello', body: 'Hi Ada' },
+      },
+    });
+
+  const flatDraftUpdate = resolve('google_propose', {
+    activity: 'Updating draft',
+    operation: {
+      kind: 'gmail.draft.update',
+      draftId: 'draft_123',
+      to: ' ada@example.com ',
+      cc: 'bo@example.com',
+      bcc: null,
+      subject: 'Status',
+      body: 'All good',
+      threadId: null,
+    },
+  });
+  assert.equal(flatDraftUpdate.ok, true);
+  if (flatDraftUpdate.ok)
+    assert.deepEqual(flatDraftUpdate.call, {
+      tool: 'google.propose',
+      operation: {
+        kind: 'gmail.drafts.update',
+        draftId: 'draft_123',
+        message: {
+          to: ['ada@example.com'],
+          cc: ['bo@example.com'],
+          subject: 'Status',
+          body: 'All good',
+        },
+      },
+    });
+
+  const singularRead = resolve('google_read', {
+    activity: 'Listing messages',
+    operation: { kind: 'gmail.message.list', q: 'from:ada@example.com' },
+  });
+  assert.equal(singularRead.ok, true);
+  if (singularRead.ok)
+    assert.deepEqual(singularRead.call, {
+      tool: 'google.read',
+      operation: { kind: 'gmail.messages.list', q: 'from:ada@example.com' },
+    });
+
+  const calendarRead = resolve('google_read', {
+    activity: 'Listing calendar events',
+    operation: { kind: 'calendar.events.list', calendarId: 'primary' },
+  });
+  assert.equal(calendarRead.ok, true);
+  if (calendarRead.ok)
+    assert.deepEqual(calendarRead.call, {
+      tool: 'google.read',
+      operation: { kind: 'calendar.events.list', calendarId: 'primary' },
+    });
+
+  const unknownKey = resolve('google_propose', {
+    activity: 'Sending email',
+    operation: {
+      kind: 'gmail.messages.send',
+      to: 'ada@example.com',
+      subject: 'Hello',
+      body: 'Hi',
+      priority: 'high',
+    },
+  });
+  assert.equal(unknownKey.ok, false);
+});
+
+test('google_propose and google_read return schema-derived validation hints', () => {
+  const catalog = nativeChatTools(undefined, false, new Set(['google_propose', 'google_read']));
+  const resolve = (name: string, input: unknown) => catalog.resolve({ id: 'g2', name, input, providerId: true });
+
+  const unknownKind = resolve('google_propose', {
+    activity: 'Replying to message',
+    operation: { kind: 'gmail.messages.reply', messageId: 'msg_1' },
+  });
+  assert.equal(unknownKind.ok, false);
+  if (!unknownKind.ok) {
+    assert.match(unknownKind.error, /Unknown operation\.kind/);
+    assert.match(unknownKind.error, /valid gmail write kinds:/);
+    assert.match(unknownKind.error, /gmail\.messages\.send/);
+    assert.match(unknownKind.error, /gmail\.drafts\.create/);
+    assert.doesNotMatch(unknownKind.error, /gmail\.messages\.list/);
+  }
+
+  const missingMessage = resolve('google_propose', {
+    activity: 'Sending email',
+    operation: { kind: 'gmail.messages.send' },
+  });
+  assert.equal(missingMessage.ok, false);
+  if (!missingMessage.ok) {
+    assert.match(missingMessage.error, /For gmail\.messages\.send,/);
+    assert.match(missingMessage.error, /message: \{to: string\[\], subject: string, body: string/);
+  }
+
+  const missingReadKind = resolve('google_read', {
+    activity: 'Reading Google',
+    operation: {},
+  });
+  assert.equal(missingReadKind.ok, false);
+  if (!missingReadKind.ok) {
+    assert.match(missingReadKind.error, /valid read kinds:/);
+    assert.match(missingReadKind.error, /gmail\.messages\.list/);
+    assert.doesNotMatch(missingReadKind.error, /gmail\.messages\.send/);
+  }
+
+  const wrongTool = resolve('google_read', {
+    activity: 'Sending email',
+    operation: { kind: 'gmail.messages.send' },
+  });
+  assert.equal(wrongTool.ok, false);
+  if (!wrongTool.ok) {
+    assert.match(wrongTool.error, /is a write operation; use google_propose/);
+    assert.doesNotMatch(wrongTool.error, /gmail\.drafts\.create/);
+  }
+
+  const sheetsAppend = resolve('google_propose', {
+    activity: 'Appending rows',
+    operation: { kind: 'sheets.values.append' },
+  });
+  assert.equal(sheetsAppend.ok, false);
+  if (!sheetsAppend.ok) {
+    assert.match(sheetsAppend.error, /values: \(string\|number\|boolean\|null\)\[\]\[\]/);
+    assert.match(sheetsAppend.error, /insertDataOption\?: "INSERT_ROWS"/);
+    assert.doesNotMatch(sheetsAppend.error, /OVERWRITE/);
+  }
+
+  const sheetsUpdate = resolve('google_propose', {
+    activity: 'Updating rows',
+    operation: { kind: 'sheets.values.update' },
+  });
+  assert.equal(sheetsUpdate.ok, false);
+  if (!sheetsUpdate.ok) {
+    assert.doesNotMatch(sheetsUpdate.error, /requiredVersion/);
+  }
+
+  const badDocument = resolve('google_propose', {
+    activity: 'Uploading document',
+    document: { name: 'Notes' },
+  });
+  assert.equal(badDocument.ok, false);
+  if (!badDocument.ok) {
+    assert.match(badDocument.error, /Pass document as \{name, format/);
+  }
 });

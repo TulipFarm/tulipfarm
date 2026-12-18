@@ -1,7 +1,7 @@
 import type { BudState } from '@tulipfarm/conversations/bud-contracts';
 import { budStateSchema } from '@tulipfarm/conversations/bud-contracts';
 import { apiOrigin } from '@/lib/auth';
-import { jsonResponse, readJson, requestSignal, responseError } from '@/lib/http';
+import { requestJson, requestSignal, responseError } from '@/lib/http';
 import type { BudCommand } from './bud-context';
 
 export class BudRequestError extends Error {
@@ -14,12 +14,13 @@ export class BudRequestError extends Error {
 }
 
 export async function request(workspaceId: string, signal: AbortSignal, command?: BudCommand): Promise<BudState> {
-  const response = await jsonResponse(`${apiOrigin}/v1/workspaces/${workspaceId}/bud`, {
-    signal: requestSignal(signal),
-    cache: 'no-store',
-    ...(command ? { method: 'POST', body: command } : {}),
-  });
-  const body = await readJson(response);
-  if (!response.ok) throw new BudRequestError(response.status, responseError(body, 'bud-unavailable'));
-  return budStateSchema.parse(body);
+  return budStateSchema.parse(
+    await requestJson(`${apiOrigin}/v1/workspaces/${workspaceId}/bud`, {
+      signal: requestSignal(signal),
+      cache: 'no-store',
+      tolerateInvalid: false,
+      ...(command ? { method: 'POST', body: command } : {}),
+      onError: (response, body) => new BudRequestError(response.status, responseError(body, 'bud-unavailable')),
+    }),
+  );
 }

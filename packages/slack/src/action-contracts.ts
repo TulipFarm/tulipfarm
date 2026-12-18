@@ -3,12 +3,12 @@ import { z } from 'zod';
 const destination = { destinationId: z.uuid() };
 const timestamp = z.string().regex(/^\d{1,16}\.\d{6}$/);
 export const slackActionSchema = z.discriminatedUnion('tool', [
-  z.strictObject({ tool: z.literal('slack.message.send'), ...destination, text: z.string().min(1).max(4000) }),
+  z.strictObject({ tool: z.literal('slack.message.send'), ...destination, text: z.string().min(1).max(40000) }),
   z.strictObject({
     tool: z.literal('slack.thread.reply'),
     ...destination,
     threadTs: timestamp,
-    text: z.string().min(1).max(4000),
+    text: z.string().min(1).max(40000),
   }),
   z.strictObject({
     tool: z.literal('slack.reaction.add'),

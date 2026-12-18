@@ -10,7 +10,7 @@ import { qualified } from '@tulipfarm/workspace-storage/runtime';
 type BrowserHostTarget = Parameters<typeof createBrowserHostClient>[0];
 
 const browserSetupInstruction =
-  'A live browser panel is available and the member needs a new token or API key. Do NOT give manual instructions to open another tab. First call browser.act to open the provider token or API-key creation page in the live browser panel (for GitHub PATs, open https://github.com/settings/tokens/new?scopes=public_repo&description=TulipFarm). If sign-in is required, call browser.handoff with signIn set to the site host so the member logs in once and their login session is preserved automatically. Once the browser is open, call secrets.request (with requireNew: true when replacing an existing failing or wrong-type token) to collect the new token safely.';
+  'A live browser panel is available and the member needs a new token or API key. Do NOT give manual instructions to open another tab. First call browser.act to open the provider token or API-key creation page in the live browser panel (for GitHub PATs, open https://github.com/settings/tokens/new?scopes=public_repo&description=TulipFarm). If sign-in is required, call browser.handoff with signIn set to the site host and stop your turn to wait for the member to sign in — do NOT call secrets.request in the same turn as a sign-in browser.handoff. Only once the member is signed in and ready to generate or paste the token, call secrets.request (with requireNew: true when replacing an existing failing or wrong-type token) to collect the new token safely.';
 
 export function needsBrowserAssistedSetup(request: SecretRequestInput) {
   return request.fields.some(

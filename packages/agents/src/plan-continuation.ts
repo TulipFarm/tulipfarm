@@ -53,7 +53,11 @@ export const coordinatorContext: NonNullable<ConversationPlanning['context']> = 
         [plan.id, fence.turnId],
       )
     ).rows[0] ?? null;
-  return `Existing saved plan and main-agent claim. Continue the same plan when this request asks to act on it; a changed user request takes priority. Plan-only mode never permits execution. Claim ready work with plans.claim, use normal tools, and submit plans.report with fresh receipt evidence. Do not say the request is complete until final verification passes.\n${JSON.stringify({ plan: view, attempt })}`;
+  const autoApplyNote =
+    plan.lifecycle === 'active' && view.approval && view.approval.revision === view.contentRevision
+      ? ' This plan is approved and active: table, workflow, agent, and skill creations apply automatically without asking for per-step approval. Propose one table per tables.propose call so each applies immediately.'
+      : '';
+  return `Existing saved plan and main-agent claim. Continue the same plan when this request asks to act on it; a changed user request takes priority. Plan-only mode never permits execution. Claim ready work with plans.claim, use normal tools, and submit plans.report with fresh receipt evidence. Do not say the request is complete until final verification passes.${autoApplyNote}\n${JSON.stringify({ plan: view, attempt })}`;
 };
 
 export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = async (tx, fence) => {
@@ -73,6 +77,7 @@ export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = 
       newer: z.boolean(),
       ready: z.boolean(),
       workers: z.boolean(),
+      waitingApproval: z.boolean(),
     })
     .parse(
       (
@@ -86,7 +91,9 @@ export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = 
       EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_tasks')} w WHERE w.plan_id=$2
         AND (w.state='verifying' OR w.coordinator AND w.state IN ('ready','running','failed'))) AS ready,
       (EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_attempts')} a WHERE a.plan_id=$2 AND NOT a.coordinator AND a.settled_at IS NULL)
-        OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_tasks')} w WHERE w.plan_id=$2 AND w.kind='work' AND NOT w.coordinator AND w.state='ready')) AS workers
+        OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_tasks')} w WHERE w.plan_id=$2 AND w.kind='work' AND NOT w.coordinator AND w.state='ready')) AS workers,
+      EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_tasks')} w WHERE w.plan_id=$2
+        AND w.coordinator AND w.state='waiting-approval') AS "waitingApproval"
       FROM ${relation(tx, 'tf_conversation_turns')} t WHERE t.id=$1`,
           [fence.turnId, plan.id],
         )
@@ -112,6 +119,7 @@ export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = 
     );
     return { kind: 'continue' };
   }
+  if (state.waitingApproval && !state.ready && !state.newer && !state.incomplete) return { kind: 'complete' };
   const version = plan.version + 1;
   const before = (await loadTasks(tx, plan.id)).map(toNode),
     nodes = before.map(node => ({ ...node }));

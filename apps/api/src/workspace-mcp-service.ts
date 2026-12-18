@@ -32,6 +32,7 @@ import {
   type mcpGrantsSchema,
   type mcpLifecycleSchema,
   type mcpDescriptorSchema,
+  type mcpUnpauseSchema,
 } from './workspace-mcp-contracts.ts';
 
 type Options = {
@@ -71,7 +72,7 @@ export function createWorkspaceMcpApi(options: Options) {
       return operation(tx, actor);
     });
   }
-  function integration(row: Metadata) {
+  function integration(row: Metadata, requesterName?: string | null) {
     return mcpIntegrationSchema.parse({
       id: row.id,
       name: row.name,
@@ -100,7 +101,23 @@ export function createWorkspaceMcpApi(options: Options) {
                     : row.lifecycle,
       canManage: row.capabilities.manage,
       canUse: row.capabilities.use,
-      barrier: row.barrierActionId ? { actionId: row.barrierActionId } : null,
+      paused: row.blocked,
+      barrier: row.barrierActionId
+        ? {
+            actionId: row.barrierActionId,
+            ...(row.barrierDigest ? { digest: row.barrierDigest } : {}),
+            ...(row.barrierToolName ? { toolName: row.barrierToolName } : {}),
+            dispatchedAt: row.barrierDispatchedAt ? row.barrierDispatchedAt.toISOString() : null,
+          }
+        : null,
+      pause: row.blocked
+        ? {
+            requesterName: requesterName ?? null,
+            dispatchedAt: row.barrierDispatchedAt ? row.barrierDispatchedAt.toISOString() : null,
+            inFlight: Boolean(row.barrierInFlight),
+            canAdminUnpause: row.ownership === 'shared' && row.capabilities.manage && !row.barrierInFlight,
+          }
+        : null,
       statusReason: row.blocked
         ? 'An unresolved action pauses this integration.'
         : row.lifecycle === 'reconnect-required'
@@ -112,7 +129,12 @@ export function createWorkspaceMcpApi(options: Options) {
     });
   }
   async function readyIntegration(workspaceId: string, userId: string, row: Metadata) {
-    const metadata = integration(row);
+    const requester =
+      row.blocked && row.barrierRequesterUserId
+        ? (await profiles([row.barrierRequesterUserId])).get(row.barrierRequesterUserId)
+        : undefined;
+    const requesterName = requester?.name.trim() || requester?.email || null;
+    const metadata = integration(row, requesterName);
     if (row.lifecycle === 'active' && metadata.status === 'review-required') {
       if (!(await discovery.validated(workspaceId, userId, row))) {
         metadata.status = 'setup';
@@ -202,8 +224,9 @@ export function createWorkspaceMcpApi(options: Options) {
           outputSchema: tool.tool.outputSchema ?? null,
           compatibility: tool.compatibility_reason ? 'unsupported' : 'compatible',
           reason: tool.compatibility_reason,
-          review:
-            tool.enabled_revision === tool.discovered_revision
+          review: tool.compatibility_reason
+            ? 'new'
+            : tool.enabled_revision === tool.discovered_revision
               ? 'reviewed'
               : tool.policy_version > 1
                 ? 'changed'
@@ -437,6 +460,11 @@ export function createWorkspaceMcpApi(options: Options) {
       if (input.operation === 'enable') admitted();
       await service.setLifecycle(workspaceId, userId, id, input);
       return { saved: true as const };
+    },
+    async unpause(workspaceId: string, userId: string, id: string, input: z.infer<typeof mcpUnpauseSchema>) {
+      await service.recover(workspaceId);
+      await service.unpause(workspaceId, userId, id, input);
+      return detail(workspaceId, userId, id);
     },
   };
 }

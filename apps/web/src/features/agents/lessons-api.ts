@@ -1,9 +1,8 @@
 import { useMemo } from 'react';
 import { agentLessonsViewSchema, type AgentLessonsView } from '@tulipfarm/agents/agent-lesson-contracts';
 import { apiOrigin } from '@/lib/auth';
-import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { useFeatureRead } from '@/lib/query';
-import { TableRequestError } from '@/features/tables/request-state';
+import { createTableRequester } from '@/features/tables/table-request';
 
 export type AgentLessonsData = AgentLessonsView;
 export type AgentLesson = AgentLessonsView['lessons'][number];
@@ -18,27 +17,17 @@ const messages: Partial<Record<string, string>> = {
 
 export function lessonsApi(workspaceId: string, agentId: string) {
   const base = `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/lessons`;
-  async function request(path: string, method = 'GET', body?: unknown, signal?: AbortSignal) {
-    const response = await jsonResponse(`${base}${path}`, {
-      method,
-      cache: 'no-store',
-      signal: signal ?? AbortSignal.timeout(15000),
-      body,
-    });
-    const value = await readJson(response);
-    if (!response.ok) {
-      const code = responseError(value, 'agent-operation-failed');
-      throw new TableRequestError(
-        response.status,
-        code,
-        messages[code] ??
-          (response.status === 404
-            ? 'This item was deleted, or you can no longer edit this agent. Reload the page to see the latest.'
-            : "Your change wasn't saved. Try again."),
-      );
-    }
-    return agentLessonsViewSchema.parse(value);
-  }
+  const send = createTableRequester({
+    fallbackCode: 'agent-operation-failed',
+    messages,
+    tolerateInvalid: false,
+    fallbackMessage: status =>
+      status === 404
+        ? 'This item was deleted, or you can no longer edit this agent. Reload the page to see the latest.'
+        : "Your change wasn't saved. Try again.",
+  });
+  const request = async (path: string, method = 'GET', body?: unknown, signal?: AbortSignal) =>
+    agentLessonsViewSchema.parse(await send(`${base}${path}`, signal, method, body));
   return {
     read: (signal: AbortSignal) => request('', 'GET', undefined, signal),
     edit: (lessonId: string, text: string) => request(`/${encodeURIComponent(lessonId)}`, 'PUT', { text }),

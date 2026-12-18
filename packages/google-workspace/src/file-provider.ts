@@ -8,6 +8,7 @@ import {
   googleFileByteLimit,
   googleFileMetadataSchema,
   googleSheetRangeSchema,
+  sheetColumn,
   type GoogleFileContent,
   type GoogleFileContentRequest,
   type GoogleFileText,
@@ -118,21 +119,12 @@ export function getGoogleFile(fileId: string, credential: Credential) {
   url.searchParams.set('fields', fields);
   return json(url, credential, googleFileMetadataSchema);
 }
-function column(index: number): string {
-  let name = '';
-  while (index > 0) {
-    index--;
-    name = String.fromCharCode(65 + (index % 26)) + name;
-    index = Math.floor(index / 26);
-  }
-  return name;
-}
 export async function readGoogleFile(
   input: GoogleFileContentRequest,
   credential: Credential,
 ): Promise<GoogleFileContent> {
   if (input.kind === 'sheet-range') {
-    const range = `'${input.sheetName.replaceAll("'", "''")}'!${column(input.startColumn)}${input.startRow}:${column(input.startColumn + input.columnCount - 1)}${input.startRow + input.rowCount - 1}`;
+    const range = `'${input.sheetName.replaceAll("'", "''")}'!${sheetColumn(input.startColumn)}${input.startRow}:${sheetColumn(input.startColumn + input.columnCount - 1)}${input.startRow + input.rowCount - 1}`;
     const url = new URL(
       `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(input.fileId)}/values/${encodeURIComponent(range)}`,
     );

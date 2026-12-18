@@ -3,6 +3,7 @@ import type { Readable } from 'node:stream';
 import { GetObjectCommand, NoSuchKey } from '@aws-sdk/client-s3';
 import type { AppFailure } from '../app.ts';
 import type { AppBuildId, AppId, MembershipId } from '../ids.ts';
+import { livePreviewKeyOf } from '../names.ts';
 import { draftServerOf, type DraftHost, type DraftServer } from './draft-hosts.ts';
 import { appRole } from './grants.ts';
 import type { AppSourceStorage } from './repository.ts';
@@ -15,10 +16,13 @@ export { previewKeyPattern } from '../names.ts';
 
 export type PreviewHost = { readonly previewKey: string; readonly workspaceId: string; readonly appId: AppId };
 
+export type PreviewMode = 'draft' | 'live';
+
 export type PreviewSession = {
   readonly workspaceId: string;
   readonly appId: AppId;
   readonly membershipId: MembershipId;
+  readonly previewKey?: string;
 };
 
 const digest = (secret: string) => createHash('sha256').update(secret).digest('hex');
@@ -44,23 +48,32 @@ export async function admitPreview(
   tx: AppTransaction,
   appId: AppId,
   userId: string,
-): Promise<AppResult<{ readonly membershipId: MembershipId; readonly previewKey: string }>> {
+  mode: PreviewMode = 'draft',
+): Promise<
+  AppResult<{ readonly membershipId: MembershipId; readonly previewKey: string; readonly mode: PreviewMode }>
+> {
   const [member] = await rows<{ id: MembershipId }>(
     tx,
     `SELECT id FROM ${table(tx, 'tf_memberships')} WHERE user_id = $1 AND removed_at IS NULL`,
     [userId],
   );
   if (!member) return failed('not-found', 'App not found');
-  const [app] = await rows<{ preview_key: string | null }>(
+  const [app] = await rows<{ kind: 'private' | 'public'; preview_key: string | null }>(
     tx,
-    `SELECT preview_key FROM ${table(tx, 'tf_apps')} WHERE id = $1 AND archived_at IS NULL`,
+    `SELECT kind, preview_key FROM ${table(tx, 'tf_apps')} WHERE id = $1 AND archived_at IS NULL`,
     [appId],
   );
   const role = app ? await appRole(tx, appId, member.id) : null;
   if (!app || !role) return failed('not-found', 'App not found');
+  if (mode === 'live') {
+    if (app.kind !== 'private') return failed('not-found', 'Only private apps use isolated viewer origins');
+    if (role !== 'edit' && role !== 'use') return failed('forbidden', 'You do not have access to this app');
+    if (app.preview_key === null) return failed('not-found', 'This app has no isolated host');
+    return { ok: true, membershipId: member.id, previewKey: livePreviewKeyOf(app.preview_key), mode };
+  }
   if (role !== 'edit') return failed('forbidden', 'Only editors can open the draft of this app');
   if (app.preview_key === null) return failed('not-found', 'This app has no draft host');
-  return { ok: true, membershipId: member.id, previewKey: app.preview_key };
+  return { ok: true, membershipId: member.id, previewKey: app.preview_key, mode };
 }
 
 export async function issuePreviewTicket(
@@ -127,6 +140,7 @@ export async function readPreviewSession(
         workspaceId: row.workspace_id,
         appId: row.app_id as AppId,
         membershipId: row.membership_id as MembershipId,
+        previewKey,
       }
     : null;
 }
@@ -141,8 +155,68 @@ export async function readPreviewTarget(
   tx: AppTransaction,
   session: PreviewSession,
 ): Promise<AppResult<{ readonly target: PreviewTarget }>> {
-  if ((await appRole(tx, session.appId, session.membershipId)) !== 'edit')
-    return failed('forbidden', 'Only editors can open the draft of this app');
+  const role = await appRole(tx, session.appId, session.membershipId);
+  const [appRow] = await rows<{
+    kind: 'private' | 'public';
+    preview_key: string | null;
+    live_release_id: string | null;
+    budget_paused: boolean;
+  }>(
+    tx,
+    `SELECT kind, preview_key, live_release_id, budget_paused_at IS NOT NULL AS budget_paused
+     FROM ${table(tx, 'tf_apps')}
+     WHERE id = $1 AND archived_at IS NULL AND disabled_at IS NULL`,
+    [session.appId],
+  );
+  if (!appRow) return failed('not-found', 'App not found');
+  const isLive =
+    session.previewKey !== undefined &&
+    appRow.preview_key !== null &&
+    session.previewKey === livePreviewKeyOf(appRow.preview_key);
+  if (isLive) {
+    if (appRow.kind !== 'private') return failed('not-found', 'App not found');
+    if (role !== 'edit' && role !== 'use') return failed('forbidden', 'You do not have access to this app');
+    if (!appRow.live_release_id) return { ok: true, target: { kind: 'files', build: null } };
+    const [live] = await rows<{
+      build_id: string;
+      manifest_key: string | null;
+      recipe_kind: string | null;
+      host_ref: string | null;
+    }>(
+      tx,
+      `SELECT b.id AS build_id, b.manifest_key, b.recipe->>'kind' AS recipe_kind, r.host_ref
+       FROM ${table(tx, 'tf_app_releases')} l
+       JOIN ${table(tx, 'tf_app_builds')} b ON b.id = l.build_id AND b.status = 'succeeded'
+       LEFT JOIN ${table(tx, 'tf_app_runtimes')} r ON r.app_id = l.app_id AND r.live_release_id = l.id
+       WHERE l.id = $1 AND l.app_id = $2`,
+      [appRow.live_release_id, session.appId],
+    );
+    if (!live) return { ok: true, target: { kind: 'files', build: null } };
+    if (live.recipe_kind === 'server') {
+      const host: DraftServer = appRow.budget_paused
+        ? {
+            state: 'failed',
+            failure: {
+              code: 'budget-exhausted',
+              message: 'This app is paused until it has credits to run.',
+              retryable: false,
+            },
+          }
+        : live.host_ref !== null
+          ? { state: 'ready', hostRef: live.host_ref }
+          : { state: 'stopped' };
+      return { ok: true, target: { kind: 'server', host } };
+    }
+    return {
+      ok: true,
+      target: {
+        kind: 'files',
+        build:
+          live.manifest_key === null ? null : { buildId: live.build_id as AppBuildId, manifestKey: live.manifest_key },
+      },
+    };
+  }
+  if (role !== 'edit') return failed('forbidden', 'Only editors can open the draft of this app');
   const [row] = await rows<{
     id: string | null;
     manifest_key: string | null;

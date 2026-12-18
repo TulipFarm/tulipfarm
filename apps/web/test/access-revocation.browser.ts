@@ -384,10 +384,7 @@ test('private workspace views respect revocation across concurrent refreshes', {
       );
     await t.test('Agents and account identity are concealed on background session 401', () =>
       fixture(async f => {
-        await f.page
-          .getByRole('navigation', { name: 'Workspace navigation' })
-          .getByRole('link', { name: 'Agents', exact: true })
-          .click();
+        await f.page.goto(`${origin}/qa-integrations/agents`, { timeout: 30_000 });
         const agents = f.page.getByRole('heading', { name: 'Agents', exact: true });
         await agents.waitFor();
         assert.equal(await f.page.getByRole('button', { name: 'A, account menu', exact: true }).innerText(), 'A');

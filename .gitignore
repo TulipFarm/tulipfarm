@@ -27,6 +27,7 @@ __pycache__/
 /docs/evidence/visual-consistency/
 /apps/web/.impeccable/critique/
 apps/*/version.json
+apps/cli/templates/
 /.audit/workspace-mcp/
 
 # Local mock-data manifest written by pnpm seed

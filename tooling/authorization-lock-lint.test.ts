@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { readWorkspaces } from './check.ts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -80,6 +81,51 @@ const cases = {
     false,
   ],
 };
+
+test('the shipped authorization-lock configuration covers every workspace and TypeScript extension', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'tulip-lock-workspaces-'));
+  try {
+    const config = JSON.parse(await readFile(path.join(root, '.oxlintrc.json'), 'utf8'));
+    config.jsPlugins = [
+      fileURLToPath(import.meta.resolve('@shadcn/lint')),
+      path.join(root, 'tooling/design-system-lint.ts'),
+    ];
+    await writeFile(path.join(directory, '.oxlintrc.json'), JSON.stringify(config));
+    const files: string[] = [];
+    for (const workspace of await readWorkspaces(root)) {
+      for (const extension of ['ts', 'tsx', 'mts', 'cts']) {
+        const relative = `${workspace.directory}/src/nested/lock-guard.${extension}`;
+        const filename = path.join(directory, relative);
+        await mkdir(path.dirname(filename), { recursive: true });
+        await writeFile(filename, `export ${cases['hard-coded-around-callback'][0]}`);
+        files.push(relative);
+      }
+    }
+    assert.ok(files.length > 0);
+    const result = spawnSync(
+      process.execPath,
+      [
+        path.join(root, 'node_modules/oxlint/bin/oxlint'),
+        '--config',
+        path.join(directory, '.oxlintrc.json'),
+        '-f',
+        'unix',
+        path.join(directory, 'apps'),
+        path.join(directory, 'packages'),
+      ],
+      { cwd: directory, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 },
+    );
+    const output = result.stdout + result.stderr;
+    assert.equal(result.status, 1, output);
+    for (const file of files)
+      assert.ok(
+        output.split('\n').some(line => line.includes(`${file}:`) && line.includes('authorization-lock-mode')),
+        `${file} was not checked:\n${output}`,
+      );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test('helpers that run callbacks must take the authorization lock mode from their callers', async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'tulip-lock-lint-'));

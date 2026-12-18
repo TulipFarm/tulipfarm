@@ -3,8 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Client, Connection } from '@temporalio/client';
-import { createAppPages, type AppPages } from '@tulipfarm/agents/app-page-tools';
+import { resolveAppHarness, runAppHarnessTurn, type AppHarnessKind } from '@tulipfarm/agents/app-coding-harness';
 import { createAppEditing, type AppEditing, type AppTurnOutcome } from '@tulipfarm/agents/app-tools';
+import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
+import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
+import { codingRunServices } from './coding-runs.ts';
 import {
   appBuildWorkflowId,
   appNameSchema,
@@ -120,16 +123,81 @@ async function ensurePublicName(
   return null;
 }
 
+const harnessPlanProviders: Partial<Record<AppHarnessKind, 'claude' | 'chatgpt' | 'copilot'>> = {
+  'claude-code': 'claude',
+  codex: 'chatgpt',
+  copilot: 'copilot',
+};
+
+export type AppCodingExecution = {
+  readonly backend: ExecutionBackend;
+  readonly configuration: Exclude<ExecutionConfiguration, { mode: 'off' }>;
+};
+
 export function workerAppEditing(
   runtime: ConversationRuntime,
   repositories: AppRepositories,
   builds: AppBuilds,
-  options: { readonly platform?: Pool | undefined; readonly sitesDomain?: string | null | undefined } = {},
+  options: {
+    readonly platform?: Pool | undefined;
+    readonly sitesDomain?: string | null | undefined;
+    readonly coding?: AppCodingExecution | undefined;
+    readonly env?: NodeJS.ProcessEnv | undefined;
+  } = {},
 ): AppEditing {
   const transact = <T>(workspaceId: string, action: (tx: AppTransaction) => Promise<T>) =>
     runtime.transaction(workspaceId, commonCompatibility, tx => action({ client: tx.client, schema: tx.schema }));
+  const planServices = options.coding ? codingRunServices(runtime) : undefined;
   return createAppEditing(runtime, {
     repositories,
+    ...(options.coding && planServices
+      ? {
+          async runHarness(input) {
+            const coding = options.coding!;
+            const [hasClaude, hasCodex, hasCopilot] = await Promise.all([
+              planServices.hasPlan(input.workspaceId, input.actor.membershipId, 'claude').catch(() => false),
+              planServices.hasPlan(input.workspaceId, input.actor.membershipId, 'chatgpt').catch(() => false),
+              planServices.hasPlan(input.workspaceId, input.actor.membershipId, 'copilot').catch(() => false),
+            ]);
+            let harness = resolveAppHarness(
+              { 'claude-code': hasClaude, codex: hasCodex, copilot: hasCopilot },
+              input.preferredHarness,
+            );
+            let harnessToken: string | undefined;
+            const provider = harnessPlanProviders[harness];
+            if (provider) {
+              const plan = await planServices
+                .plan(input.workspaceId, input.actor.membershipId, provider)
+                .catch(() => null);
+              if (plan?.token) {
+                harnessToken = plan.token;
+              } else {
+                harness = 'pi';
+              }
+            }
+            if (harness === 'pi') {
+              const env = options.env ?? process.env;
+              harnessToken = env.ANTHROPIC_API_KEY || undefined;
+            }
+            const machineSizes = await loadWorkspaceMachineSizes(runtime, input.workspaceId);
+            return runAppHarnessTurn(coding.backend, {
+              workspaceId: input.workspaceId,
+              appId: input.appId,
+              appName: input.appTitle,
+              visibility: input.appKind,
+              harness,
+              prompt: input.prompt,
+              configuration: coding.configuration,
+              memoryMiB: machineSizes.codingMemoryMiB,
+              cpuMillis: machineSizes.codingCpuMillis,
+              timeoutMs: 6 * 60_000,
+              ...(input.initialBundle ? { initialBundle: input.initialBundle } : {}),
+              ...(harnessToken ? { harnessToken } : {}),
+              ...(input.signal ? { signal: input.signal } : {}),
+            });
+          },
+        }
+      : {}),
     async requestBuild({ workspaceId, appId, commit, requestedBy }) {
       const repository = await repositories.open(
         workspaceId,
@@ -201,15 +269,12 @@ export function workerAppEditing(
   });
 }
 
-export function workerAppPages(runtime: ConversationRuntime): AppPages {
-  return createAppPages(runtime);
-}
-
 export function appEditingFromEnvironment(
   runtime: ConversationRuntime,
   builds: AppBuilds,
   env: NodeJS.ProcessEnv = process.env,
   platform?: Pool,
+  coding?: AppCodingExecution,
 ) {
   const bucket = env.TULIPFARM_OBJECT_STORAGE_APPS_BUCKET;
   if (!bucket) return undefined;
@@ -218,7 +283,7 @@ export function appEditingFromEnvironment(
     runtime,
     appRepositories({ root, storage: { client: objectStorageClient(env), bucket } }),
     builds,
-    { platform, sitesDomain: env.TULIPFARM_APP_SITES_DOMAIN },
+    { platform, sitesDomain: env.TULIPFARM_APP_SITES_DOMAIN, coding, env },
   );
 }
 
@@ -232,11 +297,11 @@ const turnEndings: Partial<Record<string, AppTurnOutcome>> = {
 
 export async function finishAppTurn(
   runtime: ConversationRuntime,
-  editing: { readonly apps?: AppEditing | undefined; readonly pages?: AppPages | undefined },
+  editing: { readonly apps?: AppEditing | undefined },
   work: { readonly workspaceId: string; readonly conversationId: string; readonly turnId: string },
 ) {
   try {
-    if (!editing.apps && !editing.pages) return;
+    if (!editing.apps) return;
     const settled = await runtime.transaction(work.workspaceId, commonCompatibility, async tx => {
       const [turn] = (
         await tx.client.query(
@@ -258,10 +323,9 @@ export async function finishAppTurn(
     });
     if (!settled) return;
     const chat = { workspaceId: work.workspaceId, actor: settled.actor, conversationId: work.conversationId };
-    const finished = await editing.apps?.finishTurn(chat, settled.outcome);
+    const finished = await editing.apps.finishTurn(chat, settled.outcome);
     if (finished && 'error' in finished)
       log('warn', 'activity', 'call_failed', { operation: 'app.finish-turn', 'error.code': finished.error });
-    await editing.pages?.finishTurn(chat);
   } catch (error) {
     log('warn', 'activity', 'call_failed', { ...errorAttributes(error), operation: 'app.finish-turn' });
   }

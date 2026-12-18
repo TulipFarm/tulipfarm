@@ -1,70 +1,12 @@
-import { z } from 'zod';
+import { agentToolNameSchema, agentToolNames } from '@tulipfarm/workspaces/agent-document';
 
-const sharedTools = [
-  'schema.inspect',
-  'schema.status',
-  'rows.list',
-  'rows.summarize',
-  'rows.classify',
-  'rows.resolveReference',
-  'rows.reverse',
-  'rows.get',
-  'tables.list',
-  'skills.list',
-  'skills.read',
-  'web.fetch',
-  'web.search',
-  'slack.message.send',
-  'slack.thread.reply',
-  'slack.reaction.add',
-] as const;
+export const toolNameSchema = agentToolNameSchema;
 
-const taskOnlyTools = [
-  'agents.task.start',
-  'agents.task.read',
-  'skills.execute',
-  'skills.files.read',
-  'github.personal.account',
-  'github.personal.read',
-  'github.personal.download',
-  'github.personal.propose',
-  'github.investigation.account',
-  'github.investigation.repositories',
-  'github.investigation.read',
-  'mcp.call',
-  'mcp.search',
-  'mcp.describe',
-  'knowledge.search',
-  'knowledge.read',
-  'knowledge.retrieve',
-  'images.generate',
-  'browser.act',
-  'coding.run',
-] as const;
-
-const taskProposalTools = ['rows.create', 'rows.update', 'rows.delete'] as const;
-const slackChannelOnlyTools = [
-  'github.issue.read',
-  'google.read',
-  'google.propose',
-  'google.status',
-  'google.execute',
-] as const;
-const slackChannelToolNames = [...sharedTools, ...slackChannelOnlyTools] as const;
-
-export const toolNameSchema = z.enum([
-  ...sharedTools,
-  ...taskOnlyTools,
-  ...taskProposalTools,
-  ...slackChannelOnlyTools,
-]);
-
-export const taskDirectToolNames = [...sharedTools, ...taskOnlyTools] as const;
-const taskToolNames = [...taskDirectToolNames, ...taskProposalTools] as const;
+export const taskDirectToolNames = agentToolNames;
 export const agentRuntimeToolNames = {
-  task: taskToolNames,
-  workflowStep: taskToolNames,
-  slackChannel: slackChannelToolNames,
+  task: agentToolNames,
+  workflowStep: agentToolNames,
+  slackChannel: agentToolNames,
 } as const;
 
 const runtimeLabels = {

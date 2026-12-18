@@ -4,10 +4,11 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { Pool } from 'pg';
 import Fastify from 'fastify';
-import { readAppRecipe } from '@tulipfarm/apps';
+import { readAppRecipe, type AppId, type MembershipId } from '@tulipfarm/apps';
 import { finishBuild, requestBuild, stageDraftChange } from '@tulipfarm/apps/store';
 import { createAuth } from '../src/auth.ts';
 import { registerApps } from '../src/apps.ts';
+import { resolvePrivateAppViewer } from '../src/private-app-api.ts';
 import {
   fixture,
   loadPlatformBaseline,
@@ -122,6 +123,20 @@ test('app routes answer members by role and repeat safely', { timeout: 60000 }, 
   assert.deepEqual(created.body.approval, { state: 'not-requested' });
   assert.equal(created.body.webAddress, null);
   const appId = created.body.id;
+  const privateViewer = (membershipId: string, id = appId) =>
+    runtime.transaction(workspace.id, commonCompatibility, tx =>
+      resolvePrivateAppViewer(tx, {
+        workspaceId: workspace.id,
+        appId: id as AppId,
+        membershipId: membershipId as MembershipId,
+        mode: 'live',
+        mintedAt: Math.floor(Date.now() / 1000),
+      }),
+    );
+  assert.equal((await privateViewer(workspace.membershipId))?.appRole, 'edit');
+  assert.equal((await privateViewer(editorMembership))?.appRole, 'edit');
+  assert.equal(await privateViewer(readerMembership), null);
+  assert.equal(await privateViewer(workspace.membershipId, randomUUID()), null);
   const again = await http(editor, 'POST', '', create);
   assert.equal(again.body.id, appId);
   assert.equal(again.body.chatId, created.body.chatId);
@@ -148,6 +163,10 @@ test('app routes answer members by role and repeat safely', { timeout: 60000 }, 
     'use',
   ]);
   assert.equal((await http(reader, 'GET', `/${appId}`)).body.role, 'use');
+  assert.equal((await privateViewer(readerMembership))?.appRole, 'use');
+  await db.platform.query(`UPDATE ${schema}.tf_memberships SET removed_at=now() WHERE id=$1`, [readerMembership]);
+  assert.equal(await privateViewer(readerMembership), null);
+  await db.platform.query(`UPDATE ${schema}.tf_memberships SET removed_at=NULL WHERE id=$1`, [readerMembership]);
   const team = randomUUID();
   await db.platform.query(`INSERT INTO ${schema}.tf_teams(id,name) VALUES($1,'Purchasing')`, [team]);
   assert.deepEqual((await http(editor, 'PUT', `/${appId}/grants/team:${team}`, { role: 'use' })).body.grantee, {
@@ -159,7 +178,15 @@ test('app routes answer members by role and repeat safely', { timeout: 60000 }, 
     (await http(editor, 'GET', `/${appId}/grants`)).body.grants.find(grant => grant.grantee.kind === 'team').grantee,
     { kind: 'team', teamId: team, name: 'Purchasing' },
   );
+  await db.platform.query(`INSERT INTO ${schema}.tf_member_teams(membership_id,team_id) VALUES($1,$2)`, [
+    readerMembership,
+    team,
+  ]);
+  assert.equal((await http(editor, 'DELETE', `/${appId}/grants/member:${readerMembership}`)).status, 204);
+  assert.equal((await privateViewer(readerMembership))?.appRole, 'use');
   assert.equal((await http(editor, 'DELETE', `/${appId}/grants/team:${team}`)).status, 204);
+  assert.equal(await privateViewer(readerMembership), null);
+  assert.equal((await http(editor, 'PUT', `/${appId}/grants/member:${readerMembership}`, { role: 'use' })).status, 200);
   const forbidden = await http(reader, 'PATCH', `/${appId}`, { title: 'Mine now' });
   assert.equal(forbidden.status, 403);
   assert.equal(forbidden.body.failure.code, 'forbidden');

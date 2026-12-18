@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useRouterState, useSearch } from '@tanstack/react-router';
 import { Button } from '@tulipfarm/sprout/button';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
+import { provisionFirstAgent, takePendingFirstAgent } from '@/features/onboarding/first-agent';
 import { useWorkspaceSetup, useWorkspaceListCommand } from '@/features/workspaces/queries';
 
 type SetupState =
@@ -92,21 +93,32 @@ export function WorkspaceSetupStatusPage() {
     setOpening('opening');
     restoreFocus.current = true;
     try {
+      const pendingAgent = takePendingFirstAgent(setupId);
+      let targetSlug = read.state.kind === 'ready' ? read.state.data.slug : undefined;
+      if (!targetSlug) {
+        const workspace = (await list()).find(item => item.id === setupId);
+        if (!workspace) {
+          setOpening('unavailable');
+          return;
+        }
+        targetSlug = workspace.slug;
+      }
+      if (pendingAgent) {
+        const provisioned = await provisionFirstAgent(setupId, pendingAgent);
+        if (provisioned) {
+          await navigate({
+            to: '/$workspaceSlug/agents/$agentId',
+            params: { workspaceSlug: targetSlug, agentId: provisioned.agentId },
+            replace: true,
+          });
+          return;
+        }
+      }
       if (redirect) {
         await navigate({ href: redirect, replace: true });
         return;
       }
-      const readySlug = read.state.kind === 'ready' ? read.state.data.slug : undefined;
-      if (readySlug) {
-        await navigate({ to: '/$workspaceSlug', params: { workspaceSlug: readySlug }, replace: true });
-        return;
-      }
-      const workspace = (await list()).find(item => item.id === setupId);
-      if (!workspace) {
-        setOpening('unavailable');
-        return;
-      }
-      await navigate({ to: '/$workspaceSlug', params: { workspaceSlug: workspace.slug }, replace: true });
+      await navigate({ to: '/$workspaceSlug', params: { workspaceSlug: targetSlug }, replace: true });
     } catch {
       setOpening('error');
     }

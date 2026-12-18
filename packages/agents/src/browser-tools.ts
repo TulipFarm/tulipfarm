@@ -141,6 +141,11 @@ export type ChatBrowser = {
   secrets?:
     | ((holder: { workspaceId: string; actor: HumanActor; conversationId: string }) => BrowserSecrets)
     | undefined;
+  opened?:
+    | ((origin: { workspaceId: string; conversationId: string; actor: HumanActor; sessionId: string }) => Promise<void>)
+    | undefined;
+  resolveMemoryMiB?: ((workspaceId: string) => Promise<number | undefined>) | undefined;
+  resolveCpuMillis?: ((workspaceId: string) => Promise<number | undefined>) | undefined;
 };
 
 type Output = {
@@ -161,6 +166,10 @@ export type BrowserSessionContext = {
   secrets?: (() => BrowserSecrets) | undefined;
   opened?: (() => Promise<void>) | undefined;
   files?: BrowserFiles | undefined;
+  memoryMiB?: number | undefined;
+  cpuMillis?: number | undefined;
+  resolveMemoryMiB?: (() => Promise<number | undefined>) | undefined;
+  resolveCpuMillis?: (() => Promise<number | undefined>) | undefined;
 };
 
 const taskRecovery: Partial<Record<BrowserHostError['code'], string>> = {
@@ -430,6 +439,7 @@ export async function invokeBrowser(
   files?: BrowserFiles,
 ): Promise<Output> {
   const holder = browser.secrets;
+  const opened = browser.opened;
   const sessionId = browserSessionId(origin.workspaceId, { conversationId: origin.conversationId });
   const step = await runBrowserCall(
     {
@@ -440,7 +450,10 @@ export async function invokeBrowser(
       mode: 'chat',
       imageInput: browser.imageInput,
       secrets: holder ? () => holder(origin) : undefined,
+      opened: opened ? () => opened({ ...origin, sessionId }) : undefined,
       files,
+      resolveMemoryMiB: browser.resolveMemoryMiB ? () => browser.resolveMemoryMiB!(origin.workspaceId) : undefined,
+      resolveCpuMillis: browser.resolveCpuMillis ? () => browser.resolveCpuMillis!(origin.workspaceId) : undefined,
     },
     call,
   );
@@ -465,9 +478,15 @@ export async function runBrowserCall(browser: BrowserSessionContext, call: Brows
     }
     const refused = await meter?.admit();
     if (refused) return admissionRefusal(refused, browser.mode);
+    const [memoryMiB, cpuMillis] = await Promise.all([
+      browser.memoryMiB !== undefined ? Promise.resolve(browser.memoryMiB) : browser.resolveMemoryMiB?.(),
+      browser.cpuMillis !== undefined ? Promise.resolve(browser.cpuMillis) : browser.resolveCpuMillis?.(),
+    ]);
     const state = await client.open(sessionId, {
       allowedSites: browser.allowedSites,
       workspaceId: browser.workspaceId,
+      ...(memoryMiB !== undefined ? { memoryMiB } : {}),
+      ...(cpuMillis !== undefined ? { cpuMillis } : {}),
     });
     await meter?.record(state);
     await browser.opened?.();

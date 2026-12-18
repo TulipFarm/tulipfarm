@@ -46,9 +46,27 @@ function releaseLoginUrl(
   return databaseUrl(endpoint, role, passwords[role]!);
 }
 
-export async function configureReleaseLogins(admin: Client, database: string, passwords: Record<string, string>) {
+export async function configureReleaseLogins(
+  admin: Client,
+  database: string,
+  passwords: Record<string, string>,
+  report?: (timing: {
+    capability: (typeof releaseLogins)[number]['capability'];
+    elapsedMs: number;
+    succeeded: boolean;
+  }) => void,
+) {
   await admin.query(`REVOKE ALL ON DATABASE ${escapeIdentifier(database)} FROM PUBLIC`);
-  for (const login of releaseLogins) await configureStorageReleaseLogin(admin, login, passwords[login.role]!);
+  for (const login of releaseLogins) {
+    const started = performance.now();
+    let succeeded = false;
+    try {
+      await configureStorageReleaseLogin(admin, login, passwords[login.role]!);
+      succeeded = true;
+    } finally {
+      report?.({ capability: login.capability, elapsedMs: Math.round(performance.now() - started), succeeded });
+    }
+  }
 }
 
 function connection(storage: ObjectStorage): Record<string, string> {

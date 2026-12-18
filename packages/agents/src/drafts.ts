@@ -19,6 +19,7 @@ import { currentActivation, relation, type AgentStorage, type AgentTransaction }
 import { createAgentAuthoring } from './authoring.ts';
 import { resolveProcedures } from './workspace-skills.ts';
 import { requireAgentCreation, requireAgentPermission } from './saved-policy.ts';
+import { requireTableEnrollment } from './data-scope.ts';
 import { AgentError } from './saved-contracts.ts';
 import type { ModelFamilyEligibility } from './model-policy-contracts.ts';
 import { agentDefinitionSchema } from './contracts.ts';
@@ -29,6 +30,7 @@ import {
   draftViewSchema,
   isDefinitionLifecycle,
   isWorkflowLifecycle,
+  isWorkflowRun,
   type AgentDraftChange,
   type AuthoringProposal,
   type DraftOutcome,
@@ -232,6 +234,7 @@ export function createAuthoringDrafts(
     if (isWorkflow(proposal)) return createWorkflowDrafts(bound, workspaceId).writable(actor, proposal);
     if (isWorkflowLifecycle(proposal))
       return createWorkflowDrafts(bound, workspaceId).lifecycleWritable(actor, proposal);
+    if (isWorkflowRun(proposal)) return createWorkflowDrafts(bound, workspaceId).runActionWritable(actor, proposal);
     if (isDefinitionLifecycle(proposal))
       return createDefinitionLifecycleDrafts(bound, workspaceId).writable(tx, actor, proposal);
     if (proposal.kind === 'project') return createProjectDrafts(bound, workspaceId).writable(tx, actor, proposal);
@@ -264,6 +267,14 @@ export function createAuthoringDrafts(
       if (proposal.input.expectedSavedRevision === null)
         await requireAgentCreation(tx, actor, proposal.input.owningTeamId);
       else await requireAgentPermission(tx, actor, proposal.targetId, 'edit');
+      if (proposal.input.setup)
+        await requireTableEnrollment(
+          tx,
+          actor,
+          proposal.input.setup.enrollment,
+          proposal.input.setup.scope,
+          proposal.targetId,
+        );
     } else {
       const current = (
         await tx.client.query(`SELECT creator_id FROM ${relation(tx, 'tf_workspace_skills')} WHERE id=$1`, [
@@ -316,6 +327,7 @@ export function createAuthoringDrafts(
         (await superseded(tx, id, proposal.targetId)) || createWorkflowDrafts(bound, workspaceId).stale(actor, proposal)
       );
     if (isWorkflowLifecycle(proposal)) return createWorkflowDrafts(bound, workspaceId).lifecycleStale(actor, proposal);
+    if (isWorkflowRun(proposal)) return createWorkflowDrafts(bound, workspaceId).runActionStale(actor, proposal);
     if (isDefinitionLifecycle(proposal)) return createDefinitionLifecycleDrafts(bound, workspaceId).stale(tx, proposal);
     if (proposal.kind === 'project') return createProjectDrafts(bound, workspaceId).stale(tx, proposal);
     if (proposal.kind === 'files') return createFileDrafts(bound, workspaceId).stale(tx, proposal);
@@ -601,10 +613,11 @@ export function createAuthoringDrafts(
       await owned(tx, actor, origin.conversationId);
       if (parsed.kind === 'memory') await requireMemoryChat(tx, actor, origin.conversationId);
       const proposal = parsed.kind === 'workflow' ? await chatWorkflow(tx, origin.conversationId, parsed) : parsed;
-      await requireNoMcpDerived(tx, [
-        { kind: 'private-conversation', conversationId: origin.conversationId },
-        ...sources,
-      ]);
+      if (proposal.kind !== 'workflow')
+        await requireNoMcpDerived(tx, [
+          { kind: 'private-conversation', conversationId: origin.conversationId },
+          ...sources,
+        ]);
       await requireSources(tx, workspaceId, actor, proposal, sources);
       await writable(tx, actor, proposal, bound, workspaceId);
       if (proposal.kind === 'row' && proposal.input.tool === 'rows.update.batch') {
@@ -764,6 +777,29 @@ export function createAuthoringDrafts(
           instruction: `No ${noun} has been ${restoring ? 'restored' : 'archived'} yet. The human can approve on the card or confirm in a later chat message (call drafts.decide only on a later turn).${agent ? (restoring ? ' Restored agents, and the trigger Workflows their archive took down, stay turned off until a manager turns them on and activates them again.' : ' Archiving an agent also archives the Workflows created for its triggers.') : ''}`,
         };
       }
+      if (isWorkflowRun(proposal)) {
+        if (proposal.kind === 'workflow-run-start')
+          return {
+            draftId: id,
+            digest,
+            status: 'review-required',
+            workflowId: proposal.targetId,
+            instruction:
+              'No workflow run has been started yet. The human can approve on the card or confirm in a later chat message (call drafts.decide only on a later turn).',
+          };
+        const retrying = proposal.kind === 'workflow-run-retry';
+        return {
+          draftId: id,
+          digest,
+          status: 'review-required',
+          workflowId: proposal.targetId,
+          runIds: proposal.input.runs.map(item => item.id),
+          ...(retrying ? { willEnableWorkflow: proposal.input.willEnableWorkflow } : {}),
+          instruction: retrying
+            ? `No workflow run has been retried yet. The human can approve on the card or confirm in a later chat message (call drafts.decide only on a later turn).${proposal.input.willEnableWorkflow ? ' Tell the human that approving this retry will also re-enable the disabled workflow.' : ''}`
+            : 'No workflow run has been cancelled yet. The human can approve on the card or confirm in a later chat message (call drafts.decide only on a later turn).',
+        };
+      }
       const change = proposal.input.expectedSavedRevision === null ? 'create' : 'update';
       if (proposal.input.setup)
         return {
@@ -902,6 +938,9 @@ export function createAuthoringDrafts(
                     outcome.kind === 'workflow' ||
                     outcome.kind === 'workflow-archive' ||
                     outcome.kind === 'workflow-restore' ||
+                    outcome.kind === 'workflow-run-retry' ||
+                    outcome.kind === 'workflow-run-start' ||
+                    outcome.kind === 'workflow-run-cancel' ||
                     outcome.kind === 'agent-archive' ||
                     outcome.kind === 'agent-restore' ||
                     outcome.kind === 'skill-archive' ||
@@ -1017,7 +1056,7 @@ export function createAuthoringDrafts(
         outcome = { kind: 'builder', agentId: row.proposal.targetId };
       } else if (input.decision !== 'dismiss') {
         if (row.proposal.kind === 'skill') throw new AgentError('draft-stale');
-        await requireNoMcpDerived(tx, row.sources);
+        if (row.proposal.kind !== 'workflow') await requireNoMcpDerived(tx, row.sources);
         if (await stale(tx, row.proposal, actor, bound, workspaceId, id)) throw new AgentError('draft-stale');
         const proposal = row.proposal;
         if (proposal.kind === 'agent') await resolveProcedures(tx, proposal.input.definition.skills, actor);
@@ -1072,6 +1111,13 @@ export function createAuthoringDrafts(
             },
             ...(githubSubscriptions ? { githubSubscriptions } : {}),
           }).applyLifecycle(actor, input.commandId, proposal);
+        else if (isWorkflowRun(proposal))
+          outcome = await createWorkflowDrafts(bound, workspaceId, {
+            wake: async work => {
+              woken.push(work);
+            },
+            ...(githubSubscriptions ? { githubSubscriptions } : {}),
+          }).applyRunAction(actor, input.commandId, proposal);
         else if (isDefinitionLifecycle(proposal))
           outcome = await createDefinitionLifecycleDrafts(bound, workspaceId).apply(actor, input.commandId, proposal);
         else if (proposal.kind === 'project')

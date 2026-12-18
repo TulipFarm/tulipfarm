@@ -212,6 +212,10 @@ test('each rejected tool request is logged, and after three the reply ends in pl
       ['warn', 'activity', 'write-batch', 'rows.create', 3],
     ],
   );
+  assert.ok(Array.isArray(lines[0]['error.issues']) && lines[0]['error.issues'].length > 0);
+  assert.ok(lines[0]['error.issues'].some(issue => issue.startsWith('tableId:')));
+  assert.equal(lines[1]['error.issues'], undefined);
+  assert.equal(lines[2]['error.issues'], undefined);
   assert.doesNotMatch(JSON.stringify(lines), /secret_customer_tool|not a table/);
 });
 

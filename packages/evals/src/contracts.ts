@@ -1,11 +1,6 @@
 import { z } from 'zod';
 
-import {
-  completionStatuses,
-  evalCaseInputSchema,
-  evalCheckSchema,
-  evalLimits,
-} from '@tulipfarm/agents/eval-case-contracts';
+import { completionStatuses, evalCaseInputSchema, evalCheckSchema } from '@tulipfarm/agents/eval-case-contracts';
 
 export {
   completionStatuses,
@@ -94,9 +89,9 @@ export const workspaceEvalErrorCodes = {
 export type WorkspaceEvalErrorCode = keyof typeof workspaceEvalErrorCodes;
 
 export const runRequestSchema = z.strictObject({
-  caseIds: z.array(z.uuid()).min(1).max(evalLimits.casesPerSet).optional(),
+  caseIds: z.array(z.uuid()).min(1).optional(),
   repeats: z.union([z.literal(1), z.literal(3)]).default(1),
-  models: z.array(z.string().min(1).max(200)).min(1).max(evalLimits.modelsCompared).optional(),
+  models: z.array(z.string().min(1)).min(1).optional(),
 });
 export type RunRequest = z.input<typeof runRequestSchema>;
 

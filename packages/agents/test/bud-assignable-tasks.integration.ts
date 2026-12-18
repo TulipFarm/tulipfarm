@@ -121,6 +121,80 @@ test('built-in Bud is assignable, starts runs without saved-agent setup, and sta
   assert.equal(thread.assignment?.canRunNow, true);
 });
 
+test('built-in Bud starts and checks sources when an assigned task has a row attachment', async t => {
+  const { runtime, workspace, tableId, tableRevision, tables, query, s } = await setup(t);
+  const recordId = randomUUID();
+  await tables.mutate(workspace.id, workspace.userId, {
+    tableId,
+    revision: tableRevision,
+    kind: 'create',
+    recordId,
+    values: {
+      [taskFields.title]: { kind: 'text', value: 'Fix inbox layout' },
+      [taskFields.assignee]: { kind: 'actor', actor: budAgentActor },
+    },
+  });
+  const attachmentId = randomUUID();
+  await query(
+    `INSERT INTO ${s}.tf_row_attachments(id,table_id,row_id,thread_item_id,object_key,filename,media_type,size,sha256,creator_membership_id)
+      VALUES($1,$2,$3,NULL,gen_random_uuid(),'screenshot.png','image/png',10,$4,$5)`,
+    [attachmentId, tableId, recordId, 'a'.repeat(64), workspace.membershipId],
+  );
+
+  const agentTasks = createAgentTasks(runtime);
+  const woken: string[] = [];
+  const assignments = createRowAssignments({
+    runtime,
+    start: (wsId, userId, input) => agentTasks.startForWorkflow(wsId, userId, input),
+    pause: async () => {},
+    wake: async (_wsId, taskId) => {
+      woken.push(taskId);
+    },
+  });
+
+  await assignments.step(workspace.id);
+  assert.equal(woken.length, 1);
+
+  const taskId = woken[0]!;
+  const task = await agentTasks.read(workspace.id, workspace.userId, taskId);
+  const [message] = (await query(
+    `SELECT sources FROM ${s}.tf_agent_task_messages WHERE task_id=$1 ORDER BY sequence LIMIT 1`,
+    [taskId],
+  )) as [{ sources: unknown }];
+  assert.deepEqual(message.sources, [{ kind: 'row-attachment', tableId, attachmentId }]);
+
+  const runId = randomUUID();
+  await query(
+    `INSERT INTO ${s}.tf_agent_runs (id,agent_id,activation_id,definition_revision,kind,user_id,membership_id,status,scope,task_id,task_generation)
+      VALUES ($1,$2,$3,$4,'delegated',$5,$6,'ready','[]',$7,$8)`,
+    [
+      runId,
+      task.agentId,
+      task.activationId,
+      task.definitionRevision,
+      workspace.userId,
+      workspace.membershipId,
+      taskId,
+      task.generation,
+    ],
+  );
+  await agentTasks.checkSources(
+    workspace.id,
+    workspace.userId,
+    [{ kind: 'row-attachment', tableId, attachmentId }],
+    runId,
+  );
+  await assert.rejects(
+    agentTasks.checkSources(
+      workspace.id,
+      workspace.userId,
+      [{ kind: 'row-attachment', tableId, attachmentId }],
+      randomUUID(),
+    ),
+    AccessDenied,
+  );
+});
+
 test('private tasks are visible only to their creator across tables, task tools, and row work', async t => {
   const { runtime, workspace, otherUserId, tableId, tableRevision, tables } = await setup(t);
   const privateId = randomUUID();

@@ -16,6 +16,7 @@ import { draftViewSchema, draftOutcomeSchema, type draftDecisionSchema } from '@
 import type { CodeSessionStartInput } from '@tulipfarm/agents/code-session-contracts';
 import { chatDocumentSchema } from '@tulipfarm/conversations/rich-content';
 import { layoutActionResultSchema, type LayoutActionRequest } from '@tulipfarm/conversations/layout-contracts';
+import type { ConversationTurnMode } from '@tulipfarm/conversations/turn-modes';
 import {
   compactCommandPartSchema,
   compactionDetailSchema,
@@ -262,8 +263,14 @@ export type ConversationCommand =
       planConnectionId?: string;
       parts: ConversationPart[];
       timeZone?: string;
-      mode?: 'normal' | 'plan' | 'code';
+      mode?: ConversationTurnMode;
       code?: CodeSessionStartInput;
+      app?: {
+        appId?: string;
+        title?: string;
+        visibility?: 'private' | 'public';
+        harness?: 'claude-code' | 'codex' | 'copilot' | 'pi';
+      };
     }
   | ({ kind: 'layout-action'; chatId: string; commandId: string; replyId: string } & Omit<
       LayoutActionRequest,
@@ -568,6 +575,7 @@ export function conversationApi(workspaceId: string, denied: (status: number) =>
                 timeZone: command.timeZone,
                 mode: command.mode,
                 ...(command.code ? { code: command.code } : {}),
+                ...(command.app ? { app: command.app } : {}),
               }),
             );
         case 'layout-action': {

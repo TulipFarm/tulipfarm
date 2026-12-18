@@ -170,6 +170,62 @@ test('expected-session admission leaves public operations and hidden entry route
   }
 });
 
+test('registerSecrets wakes chat conversations immediately on submit and decline', async t => {
+  const app = Fastify();
+  t.after(() => app.close());
+  const auth = { api: { getSession: async () => ({ session: { id: 'sess' }, user: { id: 'user-1' } }) } };
+  const workspaceId = '11111111-1111-4111-8111-111111111111';
+  const conversationId = '22222222-2222-4222-8222-222222222222';
+  const wokenTasks: [string, string][] = [];
+  const wokenChats: [string, string][] = [];
+  registerSecrets(
+    app,
+    auth as Parameters<typeof registerSecrets>[1],
+    {
+      secrets: {} as Parameters<typeof registerSecrets>[2]['secrets'],
+      requests: {
+        submit: async () => ({ status: 'provided', references: [] }),
+        decline: async () => ({ status: 'declined', references: [] }),
+        origin: async () => ({
+          kind: 'chat',
+          conversationId,
+          turnId: workspaceId,
+          conversationRequestId: workspaceId,
+        }),
+      } as unknown as Parameters<typeof registerSecrets>[2]['requests'],
+    },
+    async (wsId, taskId) => {
+      wokenTasks.push([wsId, taskId]);
+    },
+    (wsId, chatId) => {
+      wokenChats.push([wsId, chatId]);
+    },
+  );
+  const submit = await app.inject({
+    method: 'POST',
+    url: `/workspaces/${workspaceId}/secret-requests/${workspaceId}/submit`,
+    headers: { origin: authConfig().webOrigin },
+    payload: {
+      requestId: workspaceId,
+      expectedRevision: 1,
+      fields: [{ fieldId: 'token', value: { value: 'synthetic-token' }, lifetime: 'conversation' }],
+    },
+  });
+  assert.equal(submit.statusCode, 200, submit.body);
+  const decline = await app.inject({
+    method: 'POST',
+    url: `/workspaces/${workspaceId}/secret-requests/${workspaceId}/decline`,
+    headers: { origin: authConfig().webOrigin },
+    payload: { requestId: workspaceId, expectedRevision: 1 },
+  });
+  assert.equal(decline.statusCode, 200, decline.body);
+  assert.deepEqual(wokenTasks, []);
+  assert.deepEqual(wokenChats, [
+    [workspaceId, conversationId],
+    [workspaceId, conversationId],
+  ]);
+});
+
 for (const path of ['credits', 'recommendations', 'recommendations/events']) {
   test(`workspace admission conceals removal caught inline by ${path}`, async t => {
     const workspaceId = '22222222-2222-4222-8222-222222222222';

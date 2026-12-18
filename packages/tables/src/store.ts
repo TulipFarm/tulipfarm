@@ -3,6 +3,8 @@ import { escapeIdentifier, escapeLiteral } from 'pg';
 import { z } from 'zod';
 import {
   lockAuthorization,
+  ToolExecutionError,
+  type ToolErrorCategory,
   requireTablePermission,
   type AuthorizationTransaction,
   type HumanActor,
@@ -54,21 +56,23 @@ export const generationSchema = z.object({
 });
 export type Generation = z.infer<typeof generationSchema>;
 export type LogicalRecord = { id: string; token: string; values: TableValues };
-type GenerationErrorCode =
-  | 'not-active'
-  | 'not-found'
-  | 'stale-record'
-  | 'stale-generation'
-  | 'duplicate-key'
-  | 'linked-record'
-  | 'invalid-generation'
-  | 'reverse-conflict'
-  | 'recovery-expired';
-export class GenerationError extends Error {
+const generationErrorCategories = {
+  'not-active': 'NotFound',
+  'not-found': 'NotFound',
+  'stale-record': 'Conflict',
+  'stale-generation': 'Conflict',
+  'duplicate-key': 'Conflict',
+  'linked-record': 'Conflict',
+  'invalid-generation': 'Validation',
+  'reverse-conflict': 'Conflict',
+  'recovery-expired': 'Conflict',
+} satisfies Record<string, ToolErrorCategory>;
+type GenerationErrorCode = keyof typeof generationErrorCategories;
+export class GenerationError extends ToolExecutionError {
   readonly code: GenerationErrorCode;
   readonly fieldIds: string[] | undefined;
   constructor(code: GenerationErrorCode, fieldIds?: string[]) {
-    super(code);
+    super(generationErrorCategories[code], `table-${code}`, code);
     this.code = code;
     this.fieldIds = fieldIds;
   }

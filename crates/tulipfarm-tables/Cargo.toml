@@ -23,3 +23,6 @@ tulipfarm-access.workspace = true
 tulipfarm-db.workspace = true
 tulipfarm-workspace-storage.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }

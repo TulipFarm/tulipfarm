@@ -1,24 +1,11 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { assertDefaultSourceEnabled } from './default-source-policy.ts';
 import { effectiveSelection, type EngineClock } from './rolling.ts';
 import { systemClock } from '../host-ports.ts';
 import { z } from 'zod';
 import { createGoogleCorpusAdapter } from '../corpus-adapters.ts';
-import {
-  AccessDenied,
-  currentMember,
-  denyMcpEgress,
-  lockAuthorization,
-  uuidSchema,
-  type AuthorizationTransaction,
-  type HumanActor,
-} from '@tulipfarm/access';
-import {
-  afterCommit,
-  qualified,
-  type createWorkspaceRuntime,
-  commonCompatibility,
-} from '@tulipfarm/workspace-storage/runtime';
+import { AccessDenied, currentMember, denyMcpEgress, uuidSchema, type HumanActor } from '@tulipfarm/access';
+import { afterCommit, qualified } from '@tulipfarm/workspace-storage/runtime';
 import { trackEvent } from '@tulipfarm/observability';
 import {
   GoogleCorpusError,
@@ -40,16 +27,16 @@ import {
 } from '../google-contracts.ts';
 import { KnowledgeParseError } from '../parser.ts';
 import { parseKnowledgeDocument } from './parse-document.ts';
-import {
-  citationSchema,
-  knowledgeLimits,
-  KnowledgeAccountChanged,
-  KnowledgeError,
-  lexicalInput,
-  revisionInput,
-} from './contracts.ts';
-import { createKnowledgeStore, type KnowledgeOptions, type ExternalSource } from './store.ts';
+import { knowledgeLimits, KnowledgeAccountChanged, KnowledgeError, lexicalInput, revisionInput } from './contracts.ts';
 import { tracksKnowledgeUsage } from '../storage-ports.ts';
+import {
+  createProviderKnowledgeCore,
+  deterministicUuid as identity,
+  knowledgeTable as table,
+  sha256Digest as digest,
+  type KnowledgeRuntime as Runtime,
+  type KnowledgeTx as Tx,
+} from './provider-common.ts';
 import {
   externalRecognitionDue,
   googleRecognitionDue,
@@ -63,14 +50,6 @@ import {
   type KnowledgeRecognitionPort,
 } from './media.ts';
 
-type Runtime = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
-type Tx = Parameters<ReturnType<typeof createKnowledgeStore>['bind']>[0];
-const table = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, `tf_knowledge_${name}`);
-const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
-const identity = (value: string) => {
-  const h = digest(value);
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
-};
 const cursorSchema = z.strictObject({
   phase: z.enum(['listing', 'sweep']),
   page: googleCorpusCursorSchema.nullable(),
@@ -128,71 +107,24 @@ export function createGoogleKnowledge({
   recognitionAvailable?: KnowledgeRecognitionAvailability;
 } & EngineClock) {
   const corpus = createGoogleCorpusAdapter(provider);
-  async function requireExternalSource(tx: AuthorizationTransaction, actor: HumanActor, source: ExternalSource) {
-    if (source.provider !== 'google') throw new AccessDenied();
-    if (
-      !(
-        await tx.client.query(
-          `SELECT 1 FROM ${table(tx, 'google_readers')} WHERE source_id=$1 AND membership_id=$2 AND user_id=$3`,
-          [source.id, actor.membershipId, actor.userId],
-        )
-      ).rowCount
-    )
-      throw new AccessDenied();
-  }
-  async function requireExternalProof(tx: AuthorizationTransaction, actor: HumanActor, documentId: string) {
-    if (
-      !(
-        await tx.client.query(
-          `SELECT 1 FROM ${table(tx, 'google_eligible')} WHERE document_id=$1 AND membership_id=$2 AND user_id=$3`,
-          [documentId, actor.membershipId, actor.userId],
-        )
-      ).rowCount
-    )
-      throw new KnowledgeError('permission-expired');
-  }
-  const authority = { requireExternalSource, requireExternalProof } satisfies Partial<KnowledgeOptions>;
-  const store = createKnowledgeStore({ runtime, ...authority });
-  async function transaction<T>(workspaceId: string, mode: 'read' | 'write', operation: (tx: Tx) => Promise<T>) {
-    return runtime.transaction(uuidSchema.parse(workspaceId), commonCompatibility, async raw => {
-      const tx = store.bind(raw);
-      await lockAuthorization(tx, mode);
-      return operation(tx);
-    });
-  }
-  async function memberTransaction<T>(
-    workspaceId: string,
-    userId: string,
-    operation: (tx: Tx, actor: HumanActor) => Promise<T>,
-    write: boolean,
-  ) {
-    return store.transaction(workspaceId, userId, write, async (tx, actor) => {
-      return operation(tx, actor);
-    });
-  }
-  function memberRead<T>(workspaceId: string, userId: string, operation: (tx: Tx, actor: HumanActor) => Promise<T>) {
-    return memberTransaction(workspaceId, userId, operation, false);
-  }
-  async function source(tx: Tx, sourceId: string) {
-    const row = sourceSchema
-      .optional()
-      .parse(
-        (
-          await tx.client.query(
-            `SELECT g.*,s.owner_membership_id,s.state,s.access_epoch,m.user_id AS owner_user_id FROM ${table(tx, 'google_sources')} g JOIN ${table(tx, 'sources')} s ON s.id=g.source_id JOIN ${qualified(tx.schema, 'tf_memberships')} m ON m.id=s.owner_membership_id WHERE g.source_id=$1`,
-            [sourceId],
-          )
-        ).rows[0],
-      );
-    if (!row) throw new AccessDenied();
-    return { ...row, selection: effectiveSelection(row.selection, now()) };
-  }
-  async function manager(tx: Tx, actor: HumanActor, sourceId: string) {
-    const value = await source(tx, sourceId);
-    if (value.owner_membership_id !== actor.membershipId || value.owner_user_id !== actor.userId)
-      throw new AccessDenied();
-    return value;
-  }
+  const {
+    authority,
+    store,
+    transaction,
+    memberTransaction,
+    memberRead,
+    source,
+    manager,
+    listSources,
+    dueSources,
+    createReadMethods,
+  } = createProviderKnowledgeCore({
+    runtime,
+    tablePrefix: 'google',
+    matchProvider: value => value === 'google',
+    sourceSchema,
+    normalizeSource: row => ({ ...row, selection: effectiveSelection(row.selection, now()) }),
+  });
   async function dto(tx: Tx, s: Source, canManage = true) {
     if (!canManage)
       return googleKnowledgeSourceSchema.parse({
@@ -302,27 +234,8 @@ export function createGoogleKnowledge({
       true,
     );
   }
-  async function list(workspaceId: string, userId: string) {
-    return memberRead(workspaceId, userId, async (tx, actor) => {
-      const rows = z
-        .array(z.object({ id: uuidSchema }))
-        .parse(
-          (
-            await tx.client.query(
-              `SELECT s.id FROM ${table(tx, 'sources')} s JOIN ${table(tx, 'google_sources')} g ON g.source_id=s.id WHERE s.owner_membership_id=$1 OR (s.state<>'removed' AND EXISTS (SELECT 1 FROM ${table(tx, 'google_members')} m WHERE m.source_id=s.id AND m.membership_id=$1)) ORDER BY s.id LIMIT 100`,
-              [actor.membershipId],
-            )
-          ).rows,
-        );
-      return {
-        items: await Promise.all(
-          rows.map(async r => {
-            const s = await source(tx, r.id);
-            return dto(tx, s, s.owner_membership_id === actor.membershipId && s.owner_user_id === actor.userId);
-          }),
-        ),
-      };
-    });
+  function list(workspaceId: string, userId: string) {
+    return listSources(workspaceId, userId, dto);
   }
   async function manage(workspaceId: string, userId: string, sourceId: string, value: unknown) {
     denyMcpEgress();
@@ -477,14 +390,14 @@ export function createGoogleKnowledge({
           );
         return { s, binding, fence: fence.generation };
       },
-      true,
+      false,
     );
     let observed: GoogleCorpusObservation;
     try {
       observed = await corpus.permissions(workspaceId, actor.userId, captured.binding, captured.s.selection, nativeId);
     } catch (error) {
       if (denial(error))
-        await transaction(workspaceId, 'write', async tx => {
+        await transaction(workspaceId, 'read', async tx => {
           const manager = actor.membershipId === captured.s.owner_membership_id;
           await invalidate(tx, documentId, manager ? undefined : actor.membershipId);
           if (manager && error instanceof GoogleCorpusError && ['not-found', 'outside-selection'].includes(error.code))
@@ -539,7 +452,7 @@ export function createGoogleKnowledge({
           return false;
         }
         await tx.client.query(
-          `INSERT INTO ${table(tx, 'access_proofs')} (id,document_id,membership_id,access_epoch,principal,acl_version,membership_version,acl_checked_at,membership_checked_at,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9) ON CONFLICT(document_id,membership_id) DO UPDATE SET id=EXCLUDED.id,access_epoch=EXCLUDED.access_epoch,principal=EXCLUDED.principal,acl_version=EXCLUDED.acl_version,membership_version=EXCLUDED.membership_version,acl_checked_at=EXCLUDED.acl_checked_at,membership_checked_at=EXCLUDED.membership_checked_at,expires_at=EXCLUDED.expires_at`,
+          `INSERT INTO ${table(tx, 'access_proofs')} AS proof (id,document_id,membership_id,access_epoch,principal,acl_version,membership_version,acl_checked_at,membership_checked_at,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9) ON CONFLICT(document_id,membership_id) DO UPDATE SET id=EXCLUDED.id,access_epoch=EXCLUDED.access_epoch,principal=EXCLUDED.principal,acl_version=EXCLUDED.acl_version,membership_version=EXCLUDED.membership_version,acl_checked_at=EXCLUDED.acl_checked_at,membership_checked_at=EXCLUDED.membership_checked_at,expires_at=EXCLUDED.expires_at WHERE (proof.access_epoch,proof.principal,proof.acl_version,proof.membership_version,proof.acl_checked_at,proof.membership_checked_at,proof.expires_at) IS DISTINCT FROM (EXCLUDED.access_epoch,EXCLUDED.principal,EXCLUDED.acl_version,EXCLUDED.membership_version,EXCLUDED.acl_checked_at,EXCLUDED.membership_checked_at,EXCLUDED.expires_at)`,
           [
             randomUUID(),
             documentId,
@@ -558,34 +471,38 @@ export function createGoogleKnowledge({
         );
         return true;
       },
-      true,
+      false,
     );
   }
-  async function refresh(workspaceId: string, userId: string, sourceId: string) {
+  async function renew(workspaceId: string, userId: string, sourceId: string, staleOnly: boolean) {
     denyMcpEgress();
     sourceId = uuidSchema.parse(sourceId);
     const captured = await memberTransaction(
       workspaceId,
       userId,
       async (tx, actor) => {
+        const s = await source(tx, sourceId);
         await store.source(tx, actor, sourceId);
         await tx.client.query(
           `INSERT INTO ${table(tx, 'google_refresh')} (source_id,membership_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
           [sourceId, actor.membershipId],
         );
-        const rows = z
-          .array(z.object({ id: uuidSchema, native_id: z.string() }))
-          .parse(
-            (
-              await tx.client.query(
-                `SELECT d.id,d.native_id FROM ${table(tx, 'documents')} d JOIN ${table(tx, 'google_refresh')} f ON f.source_id=d.source_id AND f.membership_id=$2 WHERE d.source_id=$1 AND d.tombstoned_at IS NULL AND (f.after_id IS NULL OR d.id>f.after_id) AND f.next_attempt_at<=clock_timestamp() ORDER BY d.id LIMIT 20`,
-                [sourceId, actor.membershipId],
-              )
-            ).rows,
-          );
+        const rows = z.array(z.object({ id: uuidSchema, native_id: z.string() })).parse(
+          (
+            await tx.client.query(
+              `SELECT d.id,d.native_id FROM ${table(tx, 'documents')} d
+                  JOIN ${table(tx, 'google_refresh')} f ON f.source_id=d.source_id AND f.membership_id=$2
+                  LEFT JOIN ${table(tx, 'access_proofs')} p ON p.document_id=d.id AND p.membership_id=$2 AND p.access_epoch=$4
+                  WHERE d.source_id=$1 AND d.tombstoned_at IS NULL AND ($3 OR f.after_id IS NULL OR d.id>f.after_id) AND f.next_attempt_at<=clock_timestamp()
+                    AND (NOT $3 OR p.expires_at IS NULL OR p.expires_at<clock_timestamp()+interval '2 minutes')
+                  ORDER BY CASE WHEN $3 AND f.after_id IS NOT NULL AND d.id<=f.after_id THEN 1 ELSE 0 END, d.id LIMIT 20`,
+              [sourceId, actor.membershipId, staleOnly, s.access_epoch],
+            )
+          ).rows,
+        );
         return { actor, rows };
       },
-      true,
+      false,
     );
     let refreshed = 0,
       unavailable = 0;
@@ -602,7 +519,7 @@ export function createGoogleKnowledge({
           throw error;
         unavailable++;
         if (error instanceof GoogleCorpusError && error.code === 'rate-limited') {
-          await transaction(workspaceId, 'write', tx =>
+          await transaction(workspaceId, 'read', tx =>
             tx.client.query(
               `UPDATE ${table(tx, 'google_refresh')} SET next_attempt_at=clock_timestamp()+$3::double precision*interval '1 millisecond' WHERE source_id=$1 AND membership_id=$2`,
               [sourceId, captured.actor.membershipId, Math.max(30000, error.retryAfterMs ?? 0)],
@@ -612,43 +529,40 @@ export function createGoogleKnowledge({
         }
       }
     }
-    await transaction(workspaceId, 'write', tx =>
-      tx.client.query(`UPDATE ${table(tx, 'google_refresh')} SET after_id=$3 WHERE source_id=$1 AND membership_id=$2`, [
-        sourceId,
-        captured.actor.membershipId,
-        captured.rows.length === 20 ? captured.rows.at(-1)?.id : null,
-      ]),
-    );
+    if (captured.rows.length || !staleOnly)
+      await transaction(workspaceId, 'read', tx =>
+        tx.client.query(
+          `UPDATE ${table(tx, 'google_refresh')} SET after_id=$3 WHERE source_id=$1 AND membership_id=$2`,
+          [
+            sourceId,
+            captured.actor.membershipId,
+            staleOnly
+              ? (captured.rows.at(-1)?.id ?? null)
+              : captured.rows.length === 20
+                ? captured.rows.at(-1)?.id
+                : null,
+          ],
+        ),
+      );
     return { refreshed, unavailable, bounded: true };
   }
-  async function due(workspaceId: string): Promise<GoogleKnowledgeWork[]> {
-    return transaction(workspaceId, 'write', async tx => {
-      await tx.client.query(
-        `UPDATE ${table(tx, 'google_sources')} SET generation=generation+1,lease_token=NULL,lease_until=NULL WHERE lease_until<=clock_timestamp()`,
-      );
-      const rows = z
-        .array(z.object({ source_id: uuidSchema, generation: z.number() }))
-        .parse(
-          (
-            await tx.client.query(
-              `SELECT g.source_id,g.generation FROM ${table(tx, 'google_sources')} g JOIN ${table(tx, 'sources')} s ON s.id=g.source_id WHERE s.state='active' AND g.lease_token IS NULL AND g.next_attempt_at<=clock_timestamp() ORDER BY g.next_attempt_at,g.source_id LIMIT 20`,
-            )
-          ).rows,
-        );
-      return rows.map(row => ({ workspaceId, sourceId: row.source_id, generation: row.generation }));
-    });
+  function refresh(workspaceId: string, userId: string, sourceId: string) {
+    return renew(workspaceId, userId, sourceId, false);
+  }
+  function due(workspaceId: string): Promise<GoogleKnowledgeWork[]> {
+    return dueSources(workspaceId, { mode: 'read', states: ['active'] });
   }
   async function fenced<T>(
     work: GoogleKnowledgeWork,
     token: string,
     operation: (tx: Tx, s: Source, actor: HumanActor) => Promise<T>,
   ) {
-    return transaction(work.workspaceId, 'write', async tx => {
-      const s = await source(tx, work.sourceId);
+    return transaction(work.workspaceId, 'read', async tx => {
       const owned = await tx.client.query(
-        `SELECT 1 FROM ${table(tx, 'google_sources')} WHERE source_id=$1 AND generation=$2 AND lease_token=$3 AND lease_until>clock_timestamp()`,
+        `SELECT 1 FROM ${table(tx, 'google_sources')} WHERE source_id=$1 AND generation=$2 AND lease_token=$3 AND lease_until>clock_timestamp() FOR NO KEY UPDATE`,
         [work.sourceId, work.generation, token],
       );
+      const s = await source(tx, work.sourceId);
       if (!owned.rowCount || s.state !== 'active') throw new KnowledgeError('superseded');
       const actor: HumanActor = { kind: 'human', membershipId: s.owner_membership_id, userId: s.owner_user_id };
       await currentMember(tx, actor);
@@ -987,21 +901,21 @@ export function createGoogleKnowledge({
     denyMcpEgress();
     const work = googleKnowledgeWorkSchema.parse(value);
     const token = randomUUID();
-    const claim = await transaction(work.workspaceId, 'write', async tx => {
+    const claim = await transaction(work.workspaceId, 'read', async tx => {
       const s = await source(tx, work.sourceId);
       if (s.generation !== work.generation || s.state !== 'active') return 'stale';
       if (s.lease_token) return 'busy';
       if (s.next_attempt_at.getTime() > clock.now()) return 'busy';
-      await tx.client.query(
-        `UPDATE ${table(tx, 'google_sources')} SET lease_token=$2,lease_until=clock_timestamp()+interval '15 minutes',sync_state='syncing' WHERE source_id=$1`,
-        [s.source_id, token],
+      const claimed = await tx.client.query(
+        `UPDATE ${table(tx, 'google_sources')} SET lease_token=$2,lease_until=clock_timestamp()+interval '15 minutes',sync_state='syncing' WHERE source_id=$1 AND generation=$3 AND lease_token IS NULL`,
+        [s.source_id, token, work.generation],
       );
-      return s;
+      return claimed.rowCount ? s : 'busy';
     });
     if (typeof claim === 'string') return { disposition: claim };
     try {
       await fenced(work, token, async () => undefined);
-      await refresh(work.workspaceId, claim.owner_user_id, claim.source_id);
+      await renew(work.workspaceId, claim.owner_user_id, claim.source_id, true);
       await recognizeWaiting(work, token, claim);
       const cursor = claim.cursor;
       if (cursor.phase === 'listing') {
@@ -1089,7 +1003,7 @@ export function createGoogleKnowledge({
         if (rows.length < 20) {
           await fenced(work, token, async tx => {
             await tx.client.query(
-              `UPDATE ${table(tx, 'google_sources')} SET cursor=$2,reconciliation=reconciliation+1,generation=generation+1,lease_token=NULL,lease_until=NULL,sync_state='ready',failure=NULL,next_attempt_at=clock_timestamp()+interval '1 minute' WHERE source_id=$1`,
+              `UPDATE ${table(tx, 'google_sources')} SET cursor=$2,reconciliation=reconciliation+1,generation=generation+1,lease_token=NULL,lease_until=NULL,sync_state='ready',failure=NULL,next_attempt_at=clock_timestamp()+interval '10 minutes' WHERE source_id=$1`,
               [claim.source_id, initialCursor()],
             );
           });
@@ -1105,155 +1019,53 @@ export function createGoogleKnowledge({
       });
       return { disposition: 'retry' };
     } catch (error) {
-      return transaction(work.workspaceId, 'write', async tx => {
+      return transaction(work.workspaceId, 'read', async tx => {
         const current = await source(tx, work.sourceId);
         if (current.generation !== work.generation || current.lease_token !== token) return { disposition: 'stale' };
         const failure =
           error instanceof GoogleCorpusError ? error.code : error instanceof KnowledgeError ? error.code : 'provider';
-        if (denial(error))
-          await tx.client.query(`UPDATE ${table(tx, 'sources')} SET access_epoch=access_epoch+1 WHERE id=$1`, [
-            work.sourceId,
-          ]);
         const invalidCursor = failure === 'invalid-cursor';
-        await tx.client.query(
-          `UPDATE ${table(tx, 'google_sources')} SET generation=generation+1,lease_token=NULL,lease_until=NULL,sync_state='failed',failure=$2,next_attempt_at=clock_timestamp()+$3::double precision*interval '1 millisecond',cursor=CASE WHEN $4 THEN $5::jsonb ELSE cursor END,reconciliation=reconciliation+CASE WHEN $4 THEN 1 ELSE 0 END WHERE source_id=$1`,
+        const updated = await tx.client.query(
+          `UPDATE ${table(tx, 'google_sources')} SET generation=generation+1,lease_token=NULL,lease_until=NULL,sync_state='failed',failure=$2,next_attempt_at=clock_timestamp()+$3::double precision*interval '1 millisecond',cursor=CASE WHEN $4 THEN $5::jsonb ELSE cursor END,reconciliation=reconciliation+CASE WHEN $4 THEN 1 ELSE 0 END WHERE source_id=$1 AND generation=$6 AND lease_token=$7`,
           [
             work.sourceId,
             failure,
             Math.max(30000, error instanceof GoogleCorpusError ? (error.retryAfterMs ?? 0) : 0),
             invalidCursor,
             initialCursor(),
+            work.generation,
+            token,
           ],
         );
+        if (!updated.rowCount) return { disposition: 'stale' };
+        if (denial(error))
+          await tx.client.query(`UPDATE ${table(tx, 'sources')} SET access_epoch=access_epoch+1 WHERE id=$1`, [
+            work.sourceId,
+          ]);
         return { disposition: 'retry' };
       });
     }
   }
-  async function evidence(workspaceId: string, userId: string, value: unknown) {
-    const citation = citationSchema.parse(value);
-    return memberRead(workspaceId, userId, async (tx, actor) => {
-      const { revision } = await store.eligible(tx, actor, citation);
-      const row = z
-        .object({ passage: z.string(), heading: z.string(), expires_at: z.date() })
-        .parse(
-          (
-            await tx.client.query(
-              `SELECT k.passage,k.heading,e.expires_at FROM ${table(tx, 'chunks')} k JOIN ${table(tx, 'google_eligible')} e ON e.document_id=$1 AND e.membership_id=$2 WHERE k.publication_id=$3 AND k.ordinal=$4`,
-              [citation.documentId, actor.membershipId, citation.publicationId, citation.ordinal],
-            )
-          ).rows[0],
-        );
-      await requireExternalProof(tx, actor, citation.documentId);
-      return {
-        title: revision.title,
-        text: row.passage,
-        heading: row.heading,
-        citation,
-        original: { kind: 'google' as const },
-        validUntil: row.expires_at.toISOString(),
-      };
-    });
-  }
-  async function original(workspaceId: string, userId: string, documentId: string, revisionId: string) {
-    documentId = uuidSchema.parse(documentId);
-    revisionId = uuidSchema.parse(revisionId);
-    return memberRead(workspaceId, userId, async (tx, actor) => {
-      const doc = await store.document(tx, documentId);
-      await store.source(tx, actor, doc.source_id);
-      await requireExternalProof(tx, actor, doc.id);
-      if (doc.observed_revision_id !== revisionId) throw new KnowledgeError('superseded');
-      const revision = store.revisionRow.parse(
-        (await tx.client.query(`SELECT * FROM ${table(tx, 'revisions')} WHERE id=$1`, [revisionId])).rows[0],
-      );
-      await store.dependencies(tx, actor, revision);
+  const { evidence, original, status, listDocuments } = createReadMethods({
+    originalKind: () => 'google' as const,
+    readOriginal: async (tx, revisionId) => {
       const row = z
         .object({ bytes: z.instanceof(Uint8Array), filename: z.string(), media_type: z.string() })
         .parse(
           (await tx.client.query(`SELECT * FROM ${table(tx, 'google_originals')} WHERE revision_id=$1`, [revisionId]))
             .rows[0],
         );
-      if (row.bytes.byteLength !== revision.original.bytes || digest(row.bytes) !== revision.original.sha256)
-        throw new KnowledgeError('integrity');
-      await requireExternalProof(tx, actor, doc.id);
       return { bytes: row.bytes, filename: row.filename, mediaType: row.media_type };
-    });
-  }
-  async function status(workspaceId: string, userId: string, documentId: string) {
-    documentId = uuidSchema.parse(documentId);
-    return memberRead(workspaceId, userId, async (tx, actor) => {
-      const doc = await store.document(tx, documentId);
-      await store.source(tx, actor, doc.source_id);
-      await requireExternalProof(tx, actor, doc.id);
-      const revision = store.revisionRow.parse(
-        (await tx.client.query(`SELECT * FROM ${table(tx, 'revisions')} WHERE id=$1`, [doc.observed_revision_id]))
-          .rows[0],
-      );
-      await store.dependencies(tx, actor, revision);
-      const work = z
+    },
+    readStatus: async (tx, _doc, revisionId) =>
+      z
         .object({ parsing: z.string(), failure: z.string().nullable() })
         .parse(
-          (await tx.client.query(`SELECT * FROM ${table(tx, 'work')} WHERE revision_id=$1`, [revision.id])).rows[0],
-        );
-      await requireExternalProof(tx, actor, doc.id);
-      return googleKnowledgeStatusSchema.parse({
-        documentId,
-        revisionId: revision.id,
-        title: revision.title,
-        publicationId: doc.lexical_publication_id,
-        ...work,
-      });
-    });
-  }
-  async function listDocuments(workspaceId: string, userId: string, sourceId: string, cursor?: string) {
-    sourceId = uuidSchema.parse(sourceId);
-    const after = cursor === undefined ? null : uuidSchema.parse(cursor);
-    return memberRead(workspaceId, userId, async (tx, actor) => {
-      const s = await source(tx, sourceId);
-      await store.source(tx, actor, sourceId);
-      const rows = z.array(z.object({ id: uuidSchema })).parse(
-        (
-          await tx.client.query(
-            `SELECT d.id FROM ${table(tx, 'documents')} d
-        JOIN ${table(tx, 'google_eligible')} e ON e.document_id=d.id AND e.membership_id=$2 AND e.user_id=$3
-        WHERE d.source_id=$1 AND ($4::uuid IS NULL OR d.id>$4) ORDER BY d.id LIMIT 21`,
-            [sourceId, actor.membershipId, actor.userId, after],
-          )
-        ).rows,
-      );
-      const items = [];
-      for (const row of rows.slice(0, 20)) {
-        const doc = await store.document(tx, row.id);
-        const revision = store.revisionRow.parse(
-          (await tx.client.query(`SELECT * FROM ${table(tx, 'revisions')} WHERE id=$1`, [doc.observed_revision_id]))
-            .rows[0],
-        );
-        await store.dependencies(tx, actor, revision);
-        const work = z
-          .object({ parsing: z.string(), failure: z.string().nullable() })
-          .parse(
-            (await tx.client.query(`SELECT * FROM ${table(tx, 'work')} WHERE revision_id=$1`, [revision.id])).rows[0],
-          );
-        const canRetry =
-          s.owner_membership_id === actor.membershipId &&
-          s.state === 'active' &&
-          work.parsing === 'failed' &&
-          work.failure === 'provider';
-        items.push({
-          documentId: doc.id,
-          revisionId: revision.id,
-          title: revision.title,
-          publicationId: doc.lexical_publication_id,
-          ...work,
-          canRetry,
-        });
-      }
-      for (const item of items) await requireExternalProof(tx, actor, item.documentId);
-      return googleKnowledgeDocumentsSchema.parse({
-        items,
-        nextCursor: rows.length > 20 ? items.at(-1)?.documentId : null,
-      });
-    });
-  }
+          (await tx.client.query(`SELECT * FROM ${table(tx, 'work')} WHERE revision_id=$1`, [revisionId])).rows[0],
+        ),
+    statusSchema: googleKnowledgeStatusSchema,
+    documentsSchema: googleKnowledgeDocumentsSchema,
+  });
   return {
     discover,
     configure,

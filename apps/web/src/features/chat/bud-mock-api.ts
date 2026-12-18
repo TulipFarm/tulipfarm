@@ -6,6 +6,7 @@ import { createGoogleResultsMock } from './google-results-mock-api';
 import { createConnectorResultsMock } from './connector-results-mock-api';
 import type { ConversationMessage } from './conversation-api';
 import { catalogFixture } from '@/features/models/catalog-fixture';
+import { installMockEventSource, installMockFetch } from '@/lib/dev-mock-api';
 
 function installBudMock() {
   const start = new URLSearchParams(window.location.search).get('start');
@@ -154,40 +155,8 @@ function installBudMock() {
     message('assistant', 'I have kept those points in the working summary. Your earlier messages stay in this chat.');
     compacted('manual');
   }
-  class DemoEventSource extends EventTarget {
-    static readonly CONNECTING = 0;
-    static readonly OPEN = 1;
-    static readonly CLOSED = 2;
-    readonly CONNECTING = 0;
-    readonly OPEN = 1;
-    readonly CLOSED = 2;
-    readonly withCredentials = false;
-    readonly url: string;
-    readyState = 0;
-    onopen: EventSource['onopen'] = null;
-    onmessage: EventSource['onmessage'] = null;
-    onerror: EventSource['onerror'] = null;
-    constructor(url: string | URL) {
-      super();
-      this.url = String(url);
-      queueMicrotask(() => {
-        if (this.readyState === 2) return;
-        this.readyState = 1;
-        const event = new Event('open');
-        this.dispatchEvent(event);
-      });
-    }
-    close() {
-      this.readyState = 2;
-    }
-  }
-  window.EventSource = DemoEventSource as typeof EventSource;
-  const originalFetch = window.fetch.bind(window);
-  window.fetch = async (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin);
-    if (!url.pathname.startsWith('/v1/')) return originalFetch(input, init);
-    const path = url.pathname;
-    const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+  installMockEventSource();
+  installMockFetch(async ({ url, path, method, input, init }) => {
     const chatsResponse = await chatsMock?.(url, method, input, init);
     if (chatsResponse) return chatsResponse;
     const workflowResponse = await workflowMock?.(url, method, input, init);
@@ -519,7 +488,7 @@ function installBudMock() {
         nextCursor: null,
       });
     return Response.json({ error: 'not-available-in-bud-demo' }, { status: 404 });
-  };
+  });
 }
 
 if (

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ConversationTurnMode } from './turn-modes.ts';
 import {
   marketplaceInstallRequest,
   marketplacePackage,
@@ -352,11 +353,11 @@ export function textLayout(
 
 export function packageInstallRequest(
   parts: readonly z.infer<typeof inputPartSchema>[],
-  mode?: 'normal' | 'plan' | 'code',
+  mode?: ConversationTurnMode,
   projectId?: string | null,
 ): MarketplacePackage | null {
   const part = parts[0];
-  if (projectId || mode === 'plan' || mode === 'code' || parts.length !== 1 || part?.kind !== 'text') return null;
+  if (projectId || (mode && mode !== 'normal') || parts.length !== 1 || part?.kind !== 'text') return null;
   if (part.content) {
     const blocks = part.content.doc.content;
     const block = blocks[0];

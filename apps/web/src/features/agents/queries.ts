@@ -31,7 +31,11 @@ export const agentKeys = {
 export const agentReads = {
   list: (api: Api, after?: string, search = '', archived = false) => ({
     key: agentKeys.list(after, search, archived),
-    load: (signal: AbortSignal) => api.list(signal, after, search, archived),
+    load: (signal: AbortSignal) => api.list(signal, after, search, archived, true),
+  }),
+  sidebar: (api: Api) => ({
+    key: [...agentKeys.list(), 'sidebar'] as const,
+    load: (signal: AbortSignal) => api.list(signal),
   }),
   context: (api: Api) => ({ key: agentKeys.context, load: (signal: AbortSignal) => api.context(signal) }),
   detail: (api: Api, id: string) => ({

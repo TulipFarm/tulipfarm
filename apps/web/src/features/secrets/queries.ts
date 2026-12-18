@@ -20,7 +20,7 @@ export function useSecretsApi(workspaceId: string) {
 
 export function useSecretsCapabilities(workspaceId: string, enabled = true) {
   const api = useSecretsApi(workspaceId);
-  return useFeatureRead({ key: secretsKeys.capabilities, load: api.capabilities, enabled });
+  return useFeatureRead({ key: secretsKeys.capabilities, load: api.capabilities, enabled, staleTime: Infinity });
 }
 
 export function useSecrets(workspaceId: string, enabled: boolean) {

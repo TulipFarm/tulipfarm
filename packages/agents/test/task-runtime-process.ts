@@ -1,6 +1,6 @@
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { Client } from 'pg';
-import { initialBundleModels, initialModelMapping, modelBundleSchema } from '@tulipfarm/config';
+import { syntheticOpusBundle } from './continuity-fixture.ts';
 import { createTaskRuntime } from '../dist/task-runtime.js';
 import { createModelRouteHealth } from '../dist/model-health.js';
 const input = JSON.parse(process.env.TASK_PROCESS_INPUT);
@@ -12,17 +12,7 @@ const runtime = createWorkspaceRuntime({
 });
 const registry = new Client({ connectionString: input.registry });
 await registry.connect();
-const bundle = modelBundleSchema.parse({
-  format: 1,
-  id: 'task-process',
-  mapping: {
-    ...initialModelMapping,
-    revision: 'task-process',
-    families: initialModelMapping.families.filter(f => f.id === 'claude-opus'),
-  },
-  models: initialBundleModels,
-  routes: [input.route],
-});
+const bundle = syntheticOpusBundle('task-process', input.route);
 const model = {
   activeBundle: () => ({ bundle, activationRevision: 1 }),
   trustedBundle: () => bundle,

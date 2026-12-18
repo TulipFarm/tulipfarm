@@ -488,7 +488,12 @@ export function registerSlack(
             return reply.code(403).send({ error: 'untrusted-origin' });
           const session = await requestSession(request, auth);
           if (!session) return reply.code(401).send({ error: 'sign-in-required' });
-          if (!dependencies) return reply.code(503).send({ error: 'slack-release-disabled' });
+          if (!dependencies) {
+            if (action === 'status') {
+              return { state: 'unavailable', teamId: null, canManage: false, linked: false, scopes: [] };
+            }
+            return reply.code(503).send({ error: 'slack-release-disabled' });
+          }
           const { workspaceId } = z.object({ workspaceId: z.uuid() }).parse(request.params);
           if (action === 'status') return dependencies.installations.status(workspaceId, session.user.id);
           if (action === 'install')

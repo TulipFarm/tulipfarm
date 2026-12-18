@@ -115,6 +115,8 @@ export function mcpApi(workspaceId: string, accessLost: (status: number) => void
       input: { requestId: string; expectedVersion: number; operation: 'enable' | 'disable' | 'disconnect' | 'delete' },
     ) =>
       z.object({ saved: z.literal(true) }).parse(await request(`/integrations/${part(id)}/lifecycle`, 'POST', input)),
+    unpause: async (id: string, input: { requestId: string; notes?: string }) =>
+      integrationDetailSchema.parse(await request(`/integrations/${part(id)}/unpause`, 'POST', input)),
     prepareSelection: async (origin: SelectionOrigin, signal: AbortSignal, prepareChat: PrepareMcpChat) => {
       if (origin.kind === 'chat' && prepareChat)
         await prepareChat(signal, async requestId =>

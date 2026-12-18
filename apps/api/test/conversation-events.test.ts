@@ -7,29 +7,28 @@ import { createConversationEventHub } from '../src/conversation-events.ts';
 
 const channel = 'tf_conversation_events';
 
-function fakeDatabase({ echoProbe = true } = {}) {
+function fakeSubscriber({ echoProbe = true } = {}) {
   const clients = [];
   return {
     clients,
     connect: async () => {
       const client = new EventEmitter();
-      client.queries = [];
-      client.released = false;
-      client.query = async (text, values) => {
-        client.queries.push(values ? [text, ...values] : [text]);
-        if (echoProbe && text.startsWith('SELECT pg_notify'))
-          setImmediate(() => client.emit('notification', { channel: values[0], payload: values[1] }));
-        return { rows: [] };
+      client.subscribed = [];
+      client.published = [];
+      client.closed = false;
+      client.subscribe = async channels => {
+        client.subscribed.push([...channels]);
       };
-      client.release = () => {
-        client.released = true;
+      client.publish = async (targetChannel, payload) => {
+        client.published.push([targetChannel, payload]);
+        if (echoProbe) setImmediate(() => client.emit('message', targetChannel, payload));
+      };
+      client.close = async () => {
+        client.closed = true;
         client.emit('end');
       };
       client.notify = payload =>
-        client.emit('notification', {
-          channel,
-          payload: typeof payload === 'string' ? payload : JSON.stringify(payload),
-        });
+        client.emit('message', channel, typeof payload === 'string' ? payload : JSON.stringify(payload));
       clients.push(client);
       return client;
     },
@@ -45,7 +44,7 @@ async function until(check, message) {
 }
 
 async function healthyHub(t, options = {}) {
-  const database = fakeDatabase();
+  const database = fakeSubscriber();
   const hub = createConversationEventHub({
     connect: database.connect,
     backoffMs: { initial: 5, maximum: 20 },
@@ -75,7 +74,7 @@ const text = fields => ({
 });
 
 test('the hub reports healthy only after its own probe notification returns', async t => {
-  const silent = fakeDatabase({ echoProbe: false });
+  const silent = fakeSubscriber({ echoProbe: false });
   const stuck = createConversationEventHub({
     connect: silent.connect,
     probeTimeoutMs: 20,
@@ -84,13 +83,12 @@ test('the hub reports healthy only after its own probe notification returns', as
   t.after(() => stuck.close());
   await until(() => silent.clients.length >= 2, 'a missing probe causes a reconnect');
   assert.equal(stuck.healthy(), false);
-  assert.equal(silent.clients[0].released, true);
+  assert.equal(silent.clients[0].closed, true);
 
   const { client } = await healthyHub(t);
-  assert.deepEqual(client.queries[0], ['LISTEN tf_conversation_events']);
-  assert.deepEqual(client.queries[1], ['LISTEN tulipfarm_recommendations_v1']);
-  assert.equal(client.queries[2][0], 'SELECT pg_notify($1, $2)');
-  assert.equal(client.queries[2][1], channel);
+  assert.deepEqual(client.subscribed, [['tf_conversation_events', 'tulipfarm_recommendations_v1']]);
+  assert.equal(client.published.length, 1);
+  assert.equal(client.published[0][0], channel);
 });
 
 test('notifications reach only subscribers of the same conversation', async t => {
@@ -153,23 +151,20 @@ test('recommendation signals share the listener but remain member-scoped and res
   hub.subscribeRecommendations(randomUUID(), membershipId, event => other.push(event));
   hub.subscribe(workspaceId, membershipId, event => conversations.push(event));
   const event = { kind: 'invalidated', workspaceId, membershipId, version: 4 };
-  const notify = value =>
-    client.emit('notification', { channel: 'tulipfarm_recommendations_v1', payload: JSON.stringify(value) });
+  const notify = value => client.emit('message', 'tulipfarm_recommendations_v1', JSON.stringify(value));
   notify(event);
   notify({ ...event, text: 'private output must not enter the stream' });
   assert.deepEqual(mine, [event]);
   assert.deepEqual(other, []);
   assert.deepEqual(conversations, []);
-  assert.equal(database.clients.length, 1, 'both streams use one held database connection');
+  assert.equal(database.clients.length, 1, 'both streams use one held subscriber connection');
   client.emit('error', new Error('fixture disconnect'));
   assert.deepEqual(mine.at(-1), { kind: 'resync' });
   await until(() => hub.healthy(), 'recommendation stream reconnects');
   assert.deepEqual(mine.at(-1), { kind: 'resync' });
   unsubscribe();
   const count = mine.length;
-  database.clients
-    .at(-1)
-    .emit('notification', { channel: 'tulipfarm_recommendations_v1', payload: JSON.stringify(event) });
+  database.clients.at(-1).emit('message', 'tulipfarm_recommendations_v1', JSON.stringify(event));
   assert.equal(mine.length, count);
 });
 
@@ -239,7 +234,7 @@ test('invalid payloads and other channels are ignored', async t => {
   client.notify(text({ text: 'extra', unexpected: true }));
   client.notify({ kind: 'deleted', workspaceId, conversationId });
   client.notify(text({ workspaceId: 'not-a-uuid', text: 'bad id' }));
-  client.emit('notification', { channel: 'other_channel', payload: JSON.stringify(text({ text: 'elsewhere' })) });
+  client.emit('message', 'other_channel', JSON.stringify(text({ text: 'elsewhere' })));
   client.notify(text({ text: 'valid' }));
   assert.deepEqual(received, ['valid']);
 });
@@ -254,9 +249,22 @@ test('a lost connection sends resync, clears buffered text, and reconnects', asy
   await until(() => received.length === 2, 'loss sends resync');
   assert.deepEqual(hub.snapshot(workspaceId, conversationId), []);
   await until(() => hub.healthy(), 'hub reconnects');
-  assert.equal(client.released, true);
+  assert.equal(client.closed, true);
   assert.equal(database.clients.length, 2);
   assert.deepEqual(received, ['text', 'resync', 'resync']);
+});
+
+test('presence and access-revoked notifications fan out to conversation subscribers', async t => {
+  const { hub, client } = await healthyHub(t);
+  const received = [];
+  hub.subscribe(workspaceId, conversationId, event => received.push(event));
+  const userId = randomUUID();
+  client.notify({ kind: 'presence', workspaceId, conversationId, userId, state: 'typing' });
+  client.notify({ kind: 'access-revoked', workspaceId, conversationId, userId });
+  assert.deepEqual(received, [
+    { event: 'presence', data: { userId, state: 'typing' } },
+    { event: 'resync', data: {} },
+  ]);
 });
 
 test('idle reply text expires and the buffer count stays bounded', async t => {
@@ -270,11 +278,23 @@ test('idle reply text expires and the buffer count stays bounded', async t => {
   await until(() => hub.snapshot(workspaceId, conversationId).length === 0, 'idle reply text expires');
 });
 
+test('live notifications forward validated streamId cursors to subscribers', async t => {
+  const { hub, client } = await healthyHub(t);
+  const received = [];
+  hub.subscribe(workspaceId, conversationId, (event, id) => received.push({ event, id }));
+  client.notify({ ...text({ text: 'hello' }), streamId: '1765712345678-0' });
+  client.notify({ ...text({ seq: 2, text: ' world', offset: 5, reset: false }), streamId: 'not-a-stream-id' });
+  client.notify(text({ seq: 3, text: '!', offset: 11, reset: false }));
+  assert.equal(received.length, 2);
+  assert.equal(received[0].id, '1765712345678-0');
+  assert.equal(received[1].id, undefined);
+});
+
 test('closing the hub releases its integration and stops reconnecting', async t => {
   const { hub, database, client } = await healthyHub(t);
   hub.close();
   assert.equal(hub.healthy(), false);
-  assert.equal(client.released, true);
+  assert.equal(client.closed, true);
   await delay(40);
   assert.equal(database.clients.length, 1);
 });

@@ -8,7 +8,7 @@ import {
   updateCreationGrantsSchema,
 } from '@tulipfarm/integrations/contracts';
 import { apiOrigin } from './auth';
-import { jsonResponse, readJson, requestSignal } from './http';
+import { requestJson, requestSignal } from './http';
 import { loadCollaborationDirectory } from './governance';
 
 const creationContextSchema = integrationMetadataSchema
@@ -24,18 +24,14 @@ export class IntegrationRequestError extends Error {
   }
 }
 
-async function request(workspaceId: string, path: string, method: string, body?: unknown, signal?: AbortSignal) {
-  const response = await jsonResponse(
-    `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}/integrations${path}`,
-    {
-      method,
-      cache: 'no-store',
-      signal: requestSignal(signal),
-      body,
-    },
-  );
-  if (!response.ok) throw new IntegrationRequestError(response.status);
-  return readJson(response);
+function request(workspaceId: string, path: string, method: string, body?: unknown, signal?: AbortSignal) {
+  return requestJson(`${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}/integrations${path}`, {
+    method,
+    cache: 'no-store',
+    signal: requestSignal(signal),
+    body,
+    onError: response => new IntegrationRequestError(response.status),
+  });
 }
 
 export const integrationsApi = {

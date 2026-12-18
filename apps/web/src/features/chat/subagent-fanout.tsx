@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { AgentMark } from '@/components/agent-mark';
 import { AgentFanout } from '@tulipfarm/sprout/agent-fanout';
 import { Button } from '@tulipfarm/sprout/button';
+import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@tulipfarm/sprout/collapsible';
 import { MessageResponse } from '@tulipfarm/sprout/message-response';
 import type { LiveSubagents } from './conversation-stream';
@@ -15,7 +15,7 @@ import {
   type FanoutMarks,
 } from './subagent-fanout-state';
 
-const avatar: FanoutMarks['avatar'] = agentId => <AgentMark agentId={agentId} size={24} />;
+const avatar: FanoutMarks['avatar'] = agentId => <MonsterAvatar agentId={agentId} size={24} />;
 
 export function SubagentFanout({
   tool,

@@ -398,7 +398,8 @@ function slackBlocksToA2ui(input: SlackRenderInput) {
   ] as ReplyRenderInput['messages'];
 }
 
-const reason = (error: unknown) => (error instanceof SlackPayloadError ? error.reason : String(error));
+const reason = (error: unknown) =>
+  error instanceof SlackPayloadError ? error.reason : 'The Slack payload could not be validated.';
 const failed = (errors: string[]): ReplyRender => ({
   ok: false,
   error: `Invalid Slack blocks. Fix these and call ${slackRenderToolName} again:\n${errors

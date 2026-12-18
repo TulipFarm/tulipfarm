@@ -26,7 +26,7 @@ import {
   type GoogleGrantsUpdate,
 } from '@tulipfarm/google-workspace/public-contracts';
 import { apiOrigin } from './auth';
-import { jsonResponse, readJson, requestSignal, responseError } from './http';
+import { requestJson, requestSignal, responseError } from './http';
 
 export type { GoogleAccountSummary, GoogleBeginOptions, GoogleGrantsUpdate };
 export type GoogleProposal = z.infer<typeof googleProposalSchema>;
@@ -78,15 +78,15 @@ export function googleError(error: unknown): string {
   return 'The response could not be confirmed. Check status before making another change.';
 }
 async function request<T>(path: string, schema: z.ZodType<T>, method = 'GET', body?: unknown, signal?: AbortSignal) {
-  const response = await jsonResponse(`${apiOrigin}/v1${path}`, {
-    method,
-    body,
-    cache: 'no-store',
-    signal: requestSignal(signal),
-  });
-  const value = await readJson(response, !response.ok);
-  if (!response.ok) throw new GoogleRequestError(response.status, responseError(value, 'unavailable'));
-  return schema.parse(value);
+  return schema.parse(
+    await requestJson(`${apiOrigin}/v1${path}`, {
+      method,
+      body,
+      cache: 'no-store',
+      signal: requestSignal(signal),
+      onError: (response, value) => new GoogleRequestError(response.status, responseError(value, 'unavailable')),
+    }),
+  );
 }
 const base = (id: string) => `/workspaces/${encodeURIComponent(id)}/google-workspace`;
 export const googleApi = {

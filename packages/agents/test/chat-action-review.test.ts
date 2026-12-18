@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chatDraftConfirmation, explicitCreation, explicitUpdate } from '../src/chat-action-review.ts';
+import {
+  chatDraftConfirmation,
+  explicitCreation,
+  explicitUpdate,
+  isPlanAutoApprovalAction,
+} from '../src/chat-action-review.ts';
 
 test('explicitCreation accepts direct creation requests with normal descriptions and punctuation', () => {
   assert.equal(explicitCreation('Create a table named Orders.', 'table'), true);
@@ -28,6 +33,10 @@ test('explicitCreation accepts direct creation requests with normal descriptions
   assert.equal(explicitCreation('Build an agent in Slack using GPT-5.6.', 'agent'), true);
   assert.equal(explicitCreation('Add a triage skill for reviewing support tickets.', 'skill'), true);
   assert.equal(explicitCreation('Create an agent that asks for approval before deleting rows.', 'agent'), true);
+  assert.equal(explicitCreation('Draft Coding Knight with these setup choices.', 'agent'), true);
+  assert.equal(explicitCreation('Create and activate a support agent.', 'agent'), true);
+  assert.equal(explicitCreation('Create a shared PR review agent.', 'agent'), true);
+  assert.equal(explicitCreation('Create an active weekday review workflow.', 'workflow'), true);
 });
 
 test('explicitCreation keeps non-saving, draft, question, and wrong-kind requests on review cards', () => {
@@ -52,11 +61,43 @@ test('explicitCreation keeps non-saving, draft, question, and wrong-kind request
 
 test('explicitUpdate accepts direct fix and update requests and rejects questions or draft-only requests', () => {
   assert.equal(explicitUpdate('Help me fix workflow 20220560-1202-4d89-be43-03c71c8d4e9f.', 'workflow'), true);
+  assert.equal(
+    explicitUpdate(
+      'Help me fix workflow 20220560-1202-4d89-be43-03c71c8d4e9f. Open https://github.com/settings/tokens/new?scopes=public_repo&description=TulipFarm to create a token.',
+      'workflow',
+    ),
+    true,
+  );
+  assert.equal(
+    explicitUpdate(
+      'Should I fix this workflow using https://github.com/settings/tokens/new?scopes=public_repo?',
+      'workflow',
+    ),
+    false,
+  );
+  assert.equal(
+    explicitCreation('Create a workflow that fetches https://api.example.com/items?limit=10.', 'workflow'),
+    true,
+  );
+  assert.equal(
+    explicitCreation('Can you create a workflow that fetches https://api.example.com/items?limit=10?', 'workflow'),
+    false,
+  );
   assert.equal(explicitUpdate('Update the workflow to attach the GitHub token and activate it.', 'workflow'), true);
   assert.equal(explicitUpdate('Re-enable this workflow now.', 'workflow'), true);
+  assert.equal(explicitUpdate('In the awesome-list workflow, post to #github-notify after open_pr.', 'workflow'), true);
+  assert.equal(explicitUpdate('Update it to use Claude Opus 5.5.', 'agent'), true);
+  assert.equal(explicitUpdate('Make it reply in threads.', 'agent'), true);
+  assert.equal(explicitUpdate('Turn it on.', 'workflow'), true);
+  assert.equal(explicitUpdate('For the support agent, add #general.', 'agent'), true);
+  assert.equal(explicitUpdate('Send me a summary.', 'workflow'), false);
+  assert.equal(explicitUpdate('Post the summary in #general.', 'workflow'), false);
   assert.equal(explicitUpdate('Should I update this workflow?', 'workflow'), false);
   assert.equal(explicitUpdate('Update this workflow for my review first.', 'workflow'), false);
   assert.equal(explicitUpdate("Fix the workflow, don't save it yet.", 'workflow'), false);
+  assert.equal(explicitUpdate("Don't update the workflow.", 'workflow'), false);
+  assert.equal(explicitUpdate('What does this workflow do.', 'workflow'), false);
+  assert.equal(explicitUpdate('Summarize my inbox.', 'workflow'), false);
 });
 
 test('chatDraftConfirmation accepts explicit save and activate replies', () => {
@@ -100,4 +141,14 @@ test('chatDraftConfirmation accepts dismissal and modification requests only for
   assert.equal(chatDraftConfirmation('Change the trigger to PRs only instead.', 'dismiss'), true);
   assert.equal(chatDraftConfirmation('Change the trigger to PRs only instead.', 'save'), false);
   assert.equal(chatDraftConfirmation('Yes, create it.', 'dismiss'), false);
+});
+
+test('isPlanAutoApprovalAction allows creation actions and excludes row mutations', () => {
+  assert.equal(isPlanAutoApprovalAction('create-table'), true);
+  assert.equal(isPlanAutoApprovalAction('create-workflow'), true);
+  assert.equal(isPlanAutoApprovalAction('create-agent'), true);
+  assert.equal(isPlanAutoApprovalAction('create-skill'), true);
+  assert.equal(isPlanAutoApprovalAction('create-row'), false);
+  assert.equal(isPlanAutoApprovalAction('update-row'), false);
+  assert.equal(isPlanAutoApprovalAction('delete-row'), false);
 });

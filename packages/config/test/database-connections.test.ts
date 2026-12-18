@@ -15,9 +15,9 @@ const hosted = {
 };
 
 test('every task of a service adds its declared pools and its workspace pools', () => {
-  assert.equal(fleetConnections(hosted), 170);
-  assert.equal(fleetConnections({ ...hosted, api: { tasks: 2, connectionsPerPool: 3 } }), 170 + 34 + 24);
-  assert.equal(fleetConnections({ ...hosted, worker: { tasks: 3 } }), 170 + 2 * (14 + 16));
+  assert.equal(fleetConnections(hosted), 169);
+  assert.equal(fleetConnections({ ...hosted, api: { tasks: 2, connectionsPerPool: 3 } }), 169 + 34 + 24);
+  assert.equal(fleetConnections({ ...hosted, worker: { tasks: 3 } }), 169 + 2 * (13 + 16));
   assert.equal(fleetConnections({ 'storage-worker': { tasks: 2 } }), 14);
   assert.equal(fleetConnections({ gateway: { tasks: 0 } }), 0);
   assert.equal(fleetConnections({ 'api-jobs': { tasks: 1, maxPools: 4, connectionsPerPool: 1 } }), 15 + 4);

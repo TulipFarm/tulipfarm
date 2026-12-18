@@ -5,6 +5,7 @@ import { apiOrigin } from '@/lib/auth';
 import { jsonResponse, readJson } from '@/lib/http';
 import { TableRequestError } from '@/features/tables/request-state';
 import { agentKeys, useAgentAccessChanges } from './queries';
+import { useSlackIntegration } from '@/features/integrations/queries';
 import {
   slackKnowledgeApi,
   SlackKnowledgeError,
@@ -104,11 +105,17 @@ export function useAgentSlackChannel(api: Api, channel: string, enabled: boolean
 
 export function useAgentSlackChoices(workspaceId: string, cursor: string | null, enabled: boolean) {
   const api = useMemo(() => slackKnowledgeApi(workspaceId), [workspaceId]);
+  const slack = useSlackIntegration(workspaceId, enabled);
+  const unavailable = slack.state.kind === 'ready' && slack.state.data === 'unavailable';
+  const statusResolved = slack.state.kind !== 'loading';
   return useFeatureRead({
-    key: [...slackSourceKeys, 'agent-channel-choices', cursor],
-    enabled,
+    key: [...slackSourceKeys, 'agent-channel-choices', cursor, unavailable ? 'unavailable' : 'available'],
+    enabled: enabled && statusResolved,
     staleTime: 0,
     load: async signal => {
+      if (unavailable) {
+        return { kind: 'unavailable' as const, message: slackErrorMessages['slack-not-configured'] };
+      }
       try {
         return { kind: 'available' as const, ...(await api.discover('channels', cursor, signal)) };
       } catch (error) {

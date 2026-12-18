@@ -1,7 +1,7 @@
 import { codingRunViewSchema, type CodingRunDecision } from '@tulipfarm/agents/coding-run-contracts';
 import { apiOrigin } from '@/lib/auth';
-import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { TableRequestError } from '@/features/tables/request-state';
+import { createTableRequester } from '@/features/tables/table-request';
 
 export type { CodingRunView } from '@tulipfarm/agents/coding-run-contracts';
 
@@ -19,19 +19,7 @@ export function codingRunErrorMessage(error: unknown) {
 
 export function codingRunsApi(workspaceId: string) {
   const workspace = `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}`;
-  async function request(url: string, signal: AbortSignal, method = 'GET', body?: unknown) {
-    const response = await jsonResponse(url, { method, cache: 'no-store', signal, body });
-    const value = await readJson(response, true);
-    if (!response.ok) {
-      const code = responseError(value, 'coding-runs-unavailable');
-      throw new TableRequestError(
-        response.status,
-        code,
-        messages[code] ?? 'Could not complete the request. Check your connection and try again.',
-      );
-    }
-    return value;
-  }
+  const request = createTableRequester({ fallbackCode: 'coding-runs-unavailable', messages });
   const run = (id: string) => `${workspace}/coding-runs/${encodeURIComponent(id)}`;
   return {
     get: async (id: string, signal: AbortSignal) => codingRunViewSchema.parse(await request(run(id), signal)),

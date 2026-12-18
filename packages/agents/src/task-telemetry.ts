@@ -80,6 +80,7 @@ export function taskTelemetryCheckpoint(tx: AgentTransaction) {
 
 export function withTaskTelemetry(runtime: AgentStorage): AgentStorage {
   return {
+    ...runtime,
     transaction: async (workspaceId, compatibility, operation) => {
       let transitions: Recorded[] | undefined;
       const result = await runtime.transaction(workspaceId, compatibility, async tx => {
