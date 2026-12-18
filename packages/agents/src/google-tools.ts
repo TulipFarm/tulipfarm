@@ -336,7 +336,12 @@ export async function invokeGoogleTool(
           data = await service.execute(workspaceId, actor.userId, call.proposalId);
         } catch (error) {
           if (error instanceof GoogleLifecycleError && error.code === 'operation-approval-required' && context.origin) {
-            const createdAt = await service.proposalCreatedAt?.(workspaceId, actor.userId, call.proposalId);
+            const createdAt = await service.proposalCreatedAt(
+              workspaceId,
+              actor.userId,
+              call.proposalId,
+              context.origin.conversationId,
+            );
             if (
               await verifyChatActionConfirmation(runtime, workspaceId, actor, context.origin, createdAt ?? undefined)
             ) {

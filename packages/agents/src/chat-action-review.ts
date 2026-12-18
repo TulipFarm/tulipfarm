@@ -266,7 +266,7 @@ async function activeAuthoringTurn(
   return (
     await tx.client.query<{ text: string; sequence: number; createdAt: string }>(
       `SELECT string_agg(p.text,' ' ORDER BY p.ordinal) AS text, m.sequence,
-      to_char(t.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"
+      to_char(m.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"
       FROM ${name('tf_conversations')} c JOIN ${name('tf_conversation_turns')} t ON t.conversation_id=c.id
       JOIN ${name('tf_conversation_messages')} m ON m.id=t.source_message_id AND m.conversation_id=c.id AND m.sequence=t.accepted_sequence
       JOIN ${name('tf_conversation_parts')} p ON p.message_id=m.id AND p.kind='text'
@@ -282,7 +282,7 @@ async function activeAuthoringTurn(
       AND t.id=$2 AND t.status NOT IN ('completed','blocked','cancelled','failed') AND NOT COALESCE((to_jsonb(t)->>'planning_mode')::boolean,false)
       AND m.author_kind='human' AND m.membership_id=$3 AND NOT EXISTS (SELECT 1 FROM ${name('tf_slack_dm_roots')} WHERE conversation_id=c.id)
       AND NOT EXISTS (SELECT 1 FROM ${name('tf_slack_default_turns')} WHERE conversation_id=c.id)
-      GROUP BY t.id, m.sequence, t.created_at`,
+      GROUP BY t.id, m.sequence, m.created_at`,
       [conversationId, turnId, actor.membershipId, actor.userId, allowProjectChat],
     )
   ).rows[0];
