@@ -142,6 +142,14 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
           );
         if (path === `${base}/assignment-limits`)
           return send({ workspace: 10, timeZone: 'UTC', dailyCredits: null, agents: [] });
+        if (path === `${base}/settings/execution-budgets`)
+          return send({
+            revision: 0,
+            taskToolCalls: 2000,
+            taskActiveMilliseconds: 7200000,
+            taskCredits: 20000,
+            planSliceToolCalls: 32,
+          });
         if (path === '/v1/auth/options') return send({ turnstileSiteKey: null, google: true, magicLink: true });
         if (path === '/v1/google-workspace/availability') return send({ configured: false });
         if (path === `${base}/google-workspace`) return send({ status: 'disconnected' });

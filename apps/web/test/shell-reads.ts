@@ -10,6 +10,16 @@ export function shellRead(method, path, workspace) {
     };
   if (/^\/v1\/workspaces\/[^/]+\/assignment-limits$/.test(path))
     return { json: { workspace: 10, timeZone: 'UTC', dailyCredits: null, agents: [] } };
+  if (/^\/v1\/workspaces\/[^/]+\/settings\/execution-budgets$/.test(path))
+    return {
+      json: {
+        revision: 0,
+        taskToolCalls: 2000,
+        taskActiveMilliseconds: 7200000,
+        taskCredits: 20000,
+        planSliceToolCalls: 32,
+      },
+    };
   if (path.endsWith('/conversations/pinned')) return { json: { chats: [] } };
   if (/^\/v1\/workspaces\/[^/]+\/projects$/.test(path)) return { json: [] };
   if (/^\/v1\/workspaces\/[^/]+\/agents$/.test(path)) return { json: { agents: [], nextCursor: null } };
