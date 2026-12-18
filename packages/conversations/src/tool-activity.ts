@@ -549,13 +549,13 @@ export function apiCallReceipt(
 
 export const executionReceiptSchema = z.object({
   language: z.enum(['python', 'javascript', 'typescript', 'bash']),
-  code: z.string().max(32768),
+  code: z.string(),
   result: z
     .object({
       state: z.string().max(32),
       exitCode: z.int().optional(),
-      stdout: z.string().max(65536),
-      stderr: z.string().max(65536),
+      stdout: z.string(),
+      stderr: z.string(),
       truncated: z.boolean(),
     })
     .nullable(),

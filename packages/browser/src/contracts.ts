@@ -17,7 +17,7 @@ export const browserActionSchema = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('type'),
     ref: browserRefSchema,
-    text: z.string().max(4000),
+    text: z.string(),
     submit: z.boolean().default(false),
   }),
   z.strictObject({ action: z.literal('press'), key: z.string().min(1).max(64) }),

@@ -511,7 +511,7 @@ export function createGmailHeartbeat(options: {
             });
             continue;
           }
-          const answer = z.string().min(1).max(16000).parse(result);
+          const answer = z.string().min(1).parse(result);
           await authorized(async tx => {
             await publicationGuard(tx);
             await tx.client.query(

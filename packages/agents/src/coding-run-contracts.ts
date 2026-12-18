@@ -40,7 +40,7 @@ export const codingRunCallSchema = z.strictObject({
     .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/)
     .refine(value => !['.', '..'].includes(value.split('/')[1]!), 'Expected owner/name')
     .describe('GitHub repository as owner/name.'),
-  task: z.string().trim().min(1).max(16000).describe('What the coding agent should do, in full.'),
+  task: z.string().trim().min(1).describe('What the coding agent should do, in full.'),
   agent: z
     .enum(codingAgents)
     .describe(

@@ -50,7 +50,7 @@ const sessionParams = workspaceParams.extend({ sessionId: z.uuid() });
 const requestParams = sessionParams.extend({ requestId: z.uuid() });
 
 const startSessionBody = z.strictObject({
-  request: z.string().trim().min(1).max(16000),
+  request: z.string().trim().min(1),
   title: z.string().trim().min(1).max(240).optional(),
   tableId: z.uuid().optional(),
   rowId: z.uuid().optional(),

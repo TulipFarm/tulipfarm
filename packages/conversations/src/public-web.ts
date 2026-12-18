@@ -25,7 +25,7 @@ export const webSourceSchema = z.object({
   publishedAt: z.string().max(100).nullable(),
 });
 export const webPageSchema = z.discriminatedUnion('status', [
-  webSourceSchema.extend({ status: z.literal('read'), text: z.string().max(20000) }),
+  webSourceSchema.extend({ status: z.literal('read'), text: z.string() }),
   z.object({
     status: z.literal('failed'),
     url: publicWebUrlSchema,

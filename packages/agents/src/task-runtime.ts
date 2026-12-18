@@ -1255,7 +1255,7 @@ export function createTaskRuntime(
               }
               return prepare(workspaceId, taskId, materializing);
             }
-            const text = z.strictObject({ filename: z.string().max(255), text: z.string().max(16000) });
+            const text = z.strictObject({ filename: z.string().max(255), text: z.string() });
             for (const source of preparation.sources) {
               if (source.kind === 'row-attachment') continue;
               if (!(source.kind === 'attachment' ? attachments : source.kind === 'file' ? files : google)) {

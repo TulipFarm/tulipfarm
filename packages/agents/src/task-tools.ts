@@ -86,7 +86,7 @@ export const taskToolCallSchemas = [
   z.strictObject({
     tool: z.literal('tasks.comment'),
     key: taskKeyInput,
-    body: z.string().trim().min(1).max(20000).describe('Markdown.'),
+    body: z.string().trim().min(1).describe('Markdown.'),
     attachments: attachmentsInput.max(5).optional(),
     mentions: z.array(z.uuid()).max(50).optional().describe('Membership IDs from members.find to notify.'),
   }),

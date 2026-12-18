@@ -259,7 +259,7 @@ export const authoringProposalSchema = z.discriminatedUnion('kind', [
       tableId: uuidSchema,
       rowId: uuidSchema,
       key: z.string().regex(/^TUL-\d{1,10}$/),
-      body: z.string().trim().min(1).max(20000),
+      body: z.string().trim().min(1),
       mentions: z.array(uuidSchema).max(50),
       attachments: z.array(uuidSchema).max(5),
     }),

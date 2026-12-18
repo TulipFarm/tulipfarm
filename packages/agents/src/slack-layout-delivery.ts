@@ -6,7 +6,7 @@ import { parseSlackSurface, type SlackMessage } from '@tulipfarm/slack-presentat
 
 export const followUpSchema = z.strictObject({
   parentEventId: z.uuid(),
-  text: z.string().min(1).max(4000),
+  text: z.string().min(1).max(40000),
 });
 export type FollowUp = z.infer<typeof followUpSchema>;
 

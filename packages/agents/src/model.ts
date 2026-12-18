@@ -24,19 +24,19 @@ const modelToolSchema = z.strictObject({
 export const modelDecisionSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('answer'),
-    text: z.string().min(1).max(4000),
+    text: z.string().min(1),
     incomplete: z.boolean().optional(),
   }),
-  z.strictObject({ kind: z.literal('tool'), text: z.string().min(1).max(4000), call: chatToolSchema }),
+  z.strictObject({ kind: z.literal('tool'), text: z.string().min(1), call: chatToolSchema }),
   z.strictObject({
     kind: z.literal('tools'),
-    text: z.string().min(1).max(4000),
+    text: z.string().min(1),
     calls: z.array(modelToolSchema).min(2).max(8),
   }),
-  z.strictObject({ kind: z.literal('clarify'), text: z.string().min(1).max(4000) }),
+  z.strictObject({ kind: z.literal('clarify'), text: z.string().min(1) }),
   z.strictObject({
     kind: z.literal('propose'),
-    text: z.string().min(1).max(4000),
+    text: z.string().min(1),
     calls: z.array(taskMutationSchema).min(1).max(50),
   }),
 ]);

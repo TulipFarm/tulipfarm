@@ -167,7 +167,7 @@ export const codeSessionReviewVerdictSchema = z.strictObject({
   reviewerAgent: z.enum(codingAgents),
   reviewerModel: z.string().optional(),
   verdict: z.enum(['approved', 'changes-requested']),
-  summary: z.string().max(4000),
+  summary: z.string(),
   commentUrl: z.string().url().optional(),
 });
 export type CodeSessionReviewVerdict = z.infer<typeof codeSessionReviewVerdictSchema>;
@@ -190,8 +190,8 @@ export const codeSessionRequestPayloadSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('plan-approval'),
     planTitle: z.string().min(1).max(240),
-    planSummary: z.string().min(1).max(4000),
-    planMarkdown: z.string().min(1).max(60000),
+    planSummary: z.string().min(1),
+    planMarkdown: z.string().min(1),
     repository: z.string(),
     baseBranch: z.string(),
     sessionBranch: z.string(),
@@ -207,13 +207,13 @@ export const codeSessionRequestPayloadSchema = z.discriminatedUnion('kind', [
     baseBranch: z.string(),
     sessionBranch: z.string(),
     draft: z.boolean(),
-    summary: z.string().max(4000),
+    summary: z.string(),
   }),
   z.strictObject({
     kind: z.literal('merge-approval'),
     pullRequestNumber: z.number().int().positive(),
     pullRequestUrl: z.string().url(),
-    diffSummary: z.string().max(8000),
+    diffSummary: z.string(),
     checks: z.array(codeSessionCheckSchema),
     screenshots: z.array(z.string().max(500)),
     reviews: z.array(codeSessionReviewVerdictSchema),
@@ -221,7 +221,7 @@ export const codeSessionRequestPayloadSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('stuck'),
     reason: z.enum(['verify-failed', 'review-rounds', 'agent-blocked']),
-    summary: z.string().max(4000),
+    summary: z.string(),
   }),
   z.strictObject({
     kind: z.literal('budget'),
@@ -236,12 +236,12 @@ export const codeSessionRequestAnswerSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('question'),
     optionNumber: z.number().int().min(1).max(10).optional(),
-    text: z.string().trim().min(1).max(4000),
+    text: z.string().trim().min(1),
   }),
   z.strictObject({
     kind: z.literal('plan-approval'),
     decision: z.enum(['approve', 'revise', 'stop']),
-    feedback: z.string().trim().max(4000).optional(),
+    feedback: z.string().trim().optional(),
   }),
   z.strictObject({
     kind: z.literal('pr-approval'),
@@ -251,12 +251,12 @@ export const codeSessionRequestAnswerSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('merge-approval'),
     decision: z.enum(['merge', 'request-changes', 'stop']),
-    feedback: z.string().trim().max(4000).optional(),
+    feedback: z.string().trim().optional(),
   }),
   z.strictObject({
     kind: z.literal('stuck'),
     decision: z.enum(['retry', 'switch-agent', 'stop']),
-    guidance: z.string().trim().max(4000).optional(),
+    guidance: z.string().trim().optional(),
     agent: z.enum(codingAgents).optional(),
   }),
   z.strictObject({
@@ -389,21 +389,21 @@ export const codeSessionStageOutcomeSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('plan'),
     title: z.string().min(1).max(240),
-    summary: z.string().min(1).max(4000),
-    markdown: z.string().min(1).max(60000),
+    summary: z.string().min(1),
+    markdown: z.string().min(1),
   }),
   z.strictObject({
     kind: z.literal('done'),
-    summary: z.string().min(1).max(8000),
+    summary: z.string().min(1),
     changedFiles: z.array(z.string()).default([]),
-    diffSummary: z.string().max(8000).optional(),
+    diffSummary: z.string().optional(),
     checks: z.array(codeSessionCheckSchema).default([]),
     screenshots: z.array(z.string()).default([]),
     reviewVerdict: z.enum(['approved', 'changes-requested']).optional(),
   }),
   z.strictObject({
     kind: z.literal('blocked'),
-    reason: z.string().min(1).max(4000),
+    reason: z.string().min(1),
   }),
   z.strictObject({
     kind: z.literal('limit'),

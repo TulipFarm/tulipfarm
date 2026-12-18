@@ -90,7 +90,7 @@ const color = z
   .regex(/^#?[0-9a-fA-F]{6}$/)
   .transform(value => value.replace('#', '').toUpperCase());
 const run = z.strictObject({
-  text: z.string().max(20000),
+  text: z.string(),
   bold: z.boolean().optional(),
   italic: z.boolean().optional(),
   underline: z.boolean().optional(),
@@ -99,7 +99,7 @@ const run = z.strictObject({
   color: color.optional(),
   link: z.url().optional(),
 });
-const text = z.union([z.string().max(20000), z.array(z.union([z.string().max(20000), run])).max(200)]);
+const text = z.union([z.string(), z.array(z.union([z.string(), run])).max(200)]);
 type Text = z.infer<typeof text>;
 type ListItem = Text | { text: Text; items?: ListItem[] | undefined };
 const listItem: z.ZodType<ListItem> = z.lazy(() =>
@@ -267,7 +267,7 @@ export const presentationSpecSchema = z.strictObject({
         content: z.array(slideBlock).max(20).optional(),
         left: z.array(slideBlock).max(20).optional(),
         right: z.array(slideBlock).max(20).optional(),
-        notes: z.string().max(20000).optional(),
+        notes: z.string().optional(),
         background: color.optional(),
       }),
     )

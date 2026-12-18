@@ -100,7 +100,7 @@ export const knowledgeToolResultSchema = z.union([
     title: z.string(),
     heading: z.string(),
     source: kinds,
-    text: z.string().max(4000),
+    text: z.string(),
     truncated: z.boolean(),
     ...freshness,
     location: z.string().optional(),

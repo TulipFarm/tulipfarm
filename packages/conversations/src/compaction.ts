@@ -49,16 +49,16 @@ export type ConversationCompactor = Summarizer<AuthorizationTransaction, Compact
   ) => Promise<readonly T[]>;
 };
 
-const line = z.string().trim().max(1000);
+const line = z.string().trim();
 export const workingSummarySchema = z.object({
-  goal: z.string().trim().max(2000).default(''),
-  state: z.string().trim().max(4000).default(''),
+  goal: z.string().trim().default(''),
+  state: z.string().trim().default(''),
   decisions: z.array(line).max(40).default([]),
   completedWork: z.array(line).max(40).default([]),
   openWork: z.array(line).max(40).default([]),
   constraints: z.array(line).max(40).default([]),
   references: z
-    .array(z.object({ messageId: z.uuid(), note: z.string().trim().max(500) }))
+    .array(z.object({ messageId: z.uuid(), note: z.string().trim() }))
     .max(40)
     .default([]),
   protectedMessageIds: z.array(z.uuid()).max(16).default([]),

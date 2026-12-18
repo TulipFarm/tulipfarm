@@ -9,7 +9,7 @@ const answerText = z.string().trim().min(1).max(300);
 export const onboardingFirstAgentSchema = z
   .object({
     name: z.string().trim().min(1).max(120),
-    instructions: z.string().trim().min(1).max(4000),
+    instructions: z.string().trim().min(1),
     templateId: z.string().trim().min(1).max(60).nullable().optional(),
   })
   .strict();

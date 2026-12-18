@@ -165,7 +165,7 @@ const agentSetupDetailsObject = z.strictObject({
       detach: z.boolean().optional(),
     }),
   ),
-  prompt: z.string().trim().min(1).max(8000).optional(),
+  prompt: z.string().trim().min(1).optional(),
   runLimits: agentTaskLimitsSchema.optional(),
   triggers: z.array(agentSetupTriggerSchema).max(20),
 });

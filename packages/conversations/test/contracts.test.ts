@@ -248,7 +248,7 @@ test('chat titles allow 50 visible characters and reject invalid Unicode', () =>
   for (const title of ['', '  ', '\0', '\ud800']) assert.equal(chatTitleSchema.safeParse(title).success, false);
 });
 
-test('untrusted input cannot select authors, cards, attachments, invalid Unicode or oversized text', () => {
+test('untrusted input cannot select authors, cards, attachments, or invalid Unicode while accepting long text', () => {
   const input = { commandId: randomUUID(), messageId: randomUUID(), parts: [{ kind: 'text', text: 'valid' }] };
   for (const parts of [
     [],
@@ -256,10 +256,13 @@ test('untrusted input cannot select authors, cards, attachments, invalid Unicode
     [{ kind: 'attachment', id: randomUUID() }],
     [{ kind: 'text', text: '\0' }],
     [{ kind: 'text', text: '\ud800' }],
-    [{ kind: 'text', text: '😀'.repeat(20000) }],
   ]) {
     assert.equal(sendMessageSchema.safeParse({ ...input, parts }).success, false);
   }
+  assert.equal(
+    sendMessageSchema.safeParse({ ...input, parts: [{ kind: 'text', text: '😀'.repeat(20000) }] }).success,
+    true,
+  );
   assert.equal(sendMessageSchema.safeParse({ ...input, author: 'assistant' }).success, false);
   assert.equal(
     renameChatSchema.parse({ commandId: randomUUID(), expectedRevision: 0, title: '  My title  ' }).title,

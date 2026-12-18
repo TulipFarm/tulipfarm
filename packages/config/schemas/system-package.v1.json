@@ -1223,8 +1223,7 @@
                   },
                   "instructions": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 32000
+                    "minLength": 1
                   },
                   "tools": {
                     "maxItems": 200,
@@ -1426,8 +1425,7 @@
                     "properties": {
                       "context": {
                         "type": "string",
-                        "minLength": 1,
-                        "maxLength": 4000
+                        "minLength": 1
                       },
                       "githubRepository": {
                         "type": "string",

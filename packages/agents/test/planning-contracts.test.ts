@@ -312,33 +312,33 @@ test('legacy plans remain valid without claiming structured verification', () =>
   assert.equal(buildInitialPlan(legacy).nodes.length, 1);
 });
 
-test('report and prerequisite evidence are bounded before reaching database JSON limits', () => {
-  const oversized = Array.from({ length: 100 }, (_, index) => ({
+test('report and prerequisite evidence accept large payloads without JSON size caps', () => {
+  const large = Array.from({ length: 100 }, (_, index) => ({
     key: `requirement-${index}`,
     outcome: 'passed',
     evidence: Array.from({ length: 16 }, () => ({ ...evidence[0], summary: 'x'.repeat(600) })),
   }));
-  assert.throws(
-    () => planReportSchema.parse({ outcome: 'passed', summary: 'Checked', checks: [], requirements: oversized }),
-    /128 KiB/,
+  assert.equal(
+    planReportSchema.parse({ outcome: 'passed', summary: 'Checked', checks: [], requirements: large }).requirements
+      .length,
+    100,
   );
   const plan = input();
-  assert.throws(
-    () =>
-      createPlanSchema.parse({
-        ...plan,
-        planning: {
-          ...plan.planning,
-          prerequisites: oversized.map(check => ({
-            key: check.key,
-            title: 'Check access',
-            tasks: ['agent'],
-            status: 'verified',
-            evidence: check.evidence,
-          })),
-        },
-      }),
-    /256 KiB/,
+  assert.equal(
+    createPlanSchema.parse({
+      ...plan,
+      planning: {
+        ...plan.planning,
+        prerequisites: large.map(check => ({
+          key: check.key,
+          title: 'Check access',
+          tasks: ['agent'],
+          status: 'verified',
+          evidence: check.evidence,
+        })),
+      },
+    }).planning?.prerequisites.length,
+    100,
   );
 });
 

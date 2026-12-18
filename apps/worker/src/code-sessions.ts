@@ -392,11 +392,7 @@ export function createCodeSessionActivities(
       }
 
       const parsed = parseCodeStageMarker(job.message);
-      const failureDetail = (
-        job.log?.trim() ||
-        readableMessage ||
-        `Stage ${stage} ended with status ${job.status}.`
-      ).slice(-2000);
+      const failureDetail = job.log?.trim() || readableMessage || `Stage ${stage} ended with status ${job.status}.`;
       const outcome: CodeSessionStageOutcome = (() => {
         if (parsed?.kind === 'limit') return parsed;
         if (job.status !== 'completed') {
@@ -410,7 +406,7 @@ export function createCodeSessionActivities(
                   : '';
           return {
             kind: 'blocked',
-            reason: `${prefix}${failureDetail}`.slice(0, 4000),
+            reason: `${prefix}${failureDetail}`,
           };
         }
         if (stage === 'verify') {
@@ -418,7 +414,7 @@ export function createCodeSessionActivities(
           if (parsed?.kind === 'blocked') return parsed;
           return {
             kind: 'blocked',
-            reason: readableMessage.slice(-2000) || 'Verification finished without a structured verification result.',
+            reason: readableMessage || 'Verification finished without a structured verification result.',
           };
         }
         if (parsed) {
@@ -426,16 +422,16 @@ export function createCodeSessionActivities(
             return {
               ...parsed,
               changedFiles: parsed.changedFiles.length > 0 ? parsed.changedFiles : job.files,
-              diffSummary: parsed.diffSummary ?? (job.diff ? job.diff.slice(0, 8000) : undefined),
+              diffSummary: parsed.diffSummary ?? (job.diff || undefined),
             };
           }
           return parsed;
         }
         return {
           kind: 'done',
-          summary: readableMessage.slice(-2000) || `${stage} completed.`,
+          summary: readableMessage || `${stage} completed.`,
           changedFiles: job.files,
-          ...(job.diff ? { diffSummary: job.diff.slice(0, 8000) } : {}),
+          ...(job.diff ? { diffSummary: job.diff } : {}),
           checks: [],
           screenshots: [],
         };
@@ -507,7 +503,7 @@ export function createCodeSessionActivities(
       const bodyLines = [
         session.summary || session.title,
         '',
-        session.planMarkdown ? `### Plan\n${session.planMarkdown.slice(0, 6000)}` : '',
+        session.planMarkdown ? `### Plan\n${session.planMarkdown}` : '',
         '',
         CODE_SESSION_COMMIT_TRAILER,
       ]
@@ -641,8 +637,7 @@ export function createCodeSessionActivities(
             ? parsed.summary
             : parsed?.kind === 'blocked'
               ? parsed.reason
-              : (job.log?.trim() || readable).slice(-1200) ||
-                `Review by ${codingAgentLabels[reviewer.agent]} did not approve.`;
+              : job.log?.trim() || readable || `Review by ${codingAgentLabels[reviewer.agent]} did not approve.`;
         verdicts.push({
           reviewerAgent: reviewer.agent,
           reviewerModel: reviewer.model,

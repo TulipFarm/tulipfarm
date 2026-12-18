@@ -215,7 +215,6 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     const text = z
       .string()
       .min(1)
-      .max(4000)
       .parse(resolveSlackText(next.step.text, payloadSchema.parse(run.input), outputs));
     return {
       actor: {

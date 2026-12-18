@@ -88,7 +88,7 @@ export const taskClarificationViewSchema = z.strictObject({
 export type TaskClarificationView = z.infer<typeof taskClarificationViewSchema>;
 
 export const taskClarificationAnswerInputSchema = z.strictObject({
-  answers: z.record(fieldIdSchema, z.string().max(4000)),
+  answers: z.record(fieldIdSchema, z.string()),
 });
 
 export type TaskClarificationAnswerInput = z.infer<typeof taskClarificationAnswerInputSchema>;

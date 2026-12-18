@@ -202,7 +202,7 @@ export const agentDefinitionSchema = z.strictObject({
     .optional(),
   defaults: z
     .strictObject({
-      context: z.string().trim().min(1).max(4000).optional(),
+      context: z.string().trim().min(1).optional(),
       githubRepository: z
         .string()
         .trim()

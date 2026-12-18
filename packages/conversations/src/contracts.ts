@@ -31,10 +31,7 @@ const unicodeText = z
 export const textPartSchema = z
   .strictObject({
     kind: z.literal('text'),
-    text: unicodeText
-      .min(1)
-      .max(65536)
-      .refine(value => Buffer.byteLength(value) <= 65536, 'Text part exceeds 64 KiB'),
+    text: unicodeText.min(1),
     content: chatDocumentSchema.optional(),
   })
   .refine(

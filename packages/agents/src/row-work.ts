@@ -179,7 +179,7 @@ export { reminderSchema, remindersSchema, TaskReminderError };
 export { reminderInputSchema } from './task-reminders.ts';
 
 export const commentInputSchema = z.strictObject({
-  body: z.string().trim().min(1).max(20000),
+  body: z.string().trim().min(1),
   mentions: z.array(z.uuid()).max(50).default([]),
   attachmentIds: z.array(z.uuid()).max(commentAttachmentLimit).default([]),
 });

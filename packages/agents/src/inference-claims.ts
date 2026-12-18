@@ -155,7 +155,7 @@ export const completionCheckSchema = z.strictObject({
 export const completionCheckSchemaBytes = Buffer.byteLength(JSON.stringify(z.toJSONSchema(completionCheckSchema)));
 export const rowReadAnswerSchema = z.strictObject({
   decision: z.strictObject({
-    answer: z.string().max(65536),
+    answer: z.string(),
     grounded: z.boolean(),
     rowOrCardClaim: z.boolean(),
   }),

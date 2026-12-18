@@ -30,7 +30,7 @@ export const createRowsSchema = z.strictObject({
 export const updateRowSchema = z.strictObject({ expectedToken: z.uuid(), values: valuesSchema });
 export const deleteRowSchema = z.strictObject({ expectedToken: z.uuid() });
 export const queryRowsSchema = recordQuerySchema;
-export const runAgentSchema = z.strictObject({ text: z.string().trim().min(1).max(8000) });
+export const runAgentSchema = z.strictObject({ text: z.string().trim().min(1) });
 
 export function derivedId(...parts: string[]) {
   const hex = createHash('sha256')

@@ -482,7 +482,7 @@ test('work blocked only by its dependencies always explains which dependency it 
     'a stored blocked reason is rebuilt, not kept',
   );
   const long = [work('a', { state: 'failed', title: 'x'.repeat(planLimits.reason) }), work('b', { dependsOn: ['a'] })];
-  assert.equal(advancePlan(long)[0].reason.length, planLimits.reason);
+  assert.equal(advancePlan(long)[0].reason, `Waiting on "${'x'.repeat(planLimits.reason)}", which failed.`);
 });
 
 test('stored blocked work without a reason gets one derived for display', () => {

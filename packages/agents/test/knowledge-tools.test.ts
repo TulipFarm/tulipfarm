@@ -85,7 +85,7 @@ test('knowledge tool schemas are strict, bounded and admitted only where granted
   );
 });
 
-test('task results keep their knowledge dependencies and reject oversize passages', () => {
+test('task results keep their knowledge dependencies and accept long passages', () => {
   const search = {
     provider: 'knowledge',
     mode: 'hybrid',
@@ -116,7 +116,7 @@ test('task results keep their knowledge dependencies and reject oversize passage
       instruction: '',
       sources: [],
     }).success,
-    false,
+    true,
   );
 });
 

@@ -35,7 +35,7 @@ export type EvalCheck = z.infer<typeof evalCheckSchema>;
 
 export const evalTurnSchema = z.strictObject({
   role: z.enum(['user', 'assistant']),
-  text: z.string().trim().min(1).max(8000),
+  text: z.string().trim().min(1),
 });
 export type EvalTurn = z.infer<typeof evalTurnSchema>;
 
@@ -48,7 +48,7 @@ export type ToolResultPin = z.infer<typeof toolResultPinSchema>;
 
 export const evalCaseInputSchema = z.strictObject({
   name: z.string().trim().min(1).max(120),
-  message: z.string().trim().min(1).max(8000),
+  message: z.string().trim().min(1),
   priorTurns: z.array(evalTurnSchema).max(evalLimits.priorTurns).default([]),
   checks: z.array(evalCheckSchema).min(1).max(evalLimits.checksPerCase),
   pinnedReads: z.array(toolResultPinSchema).max(evalLimits.pinsPerCase).default([]),
@@ -58,7 +58,7 @@ export type EvalCaseInput = z.input<typeof evalCaseInputSchema>;
 
 export const draftEvalCaseSchema = z.strictObject({
   name: z.string().trim().min(1).max(120),
-  message: z.string().trim().min(1).max(8000),
+  message: z.string().trim().min(1),
   checks: z
     .array(
       z.discriminatedUnion('kind', [

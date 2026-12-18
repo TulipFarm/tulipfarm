@@ -38,20 +38,15 @@ const savedSubagentSchema = z.strictObject({
   agentId: z.uuid().describe('An activated saved agent from agents.list.'),
   activationId: z.uuid().optional(),
   role: z.string().trim().min(1).max(80).describe('A short role shown to the user, such as "Market researcher".'),
-  task: z.string().trim().min(1).max(8000).describe('A self-contained task with every detail the agent needs.'),
+  task: z.string().trim().min(1).describe('A self-contained task with every detail the agent needs.'),
   credits: z.number().int().min(1).max(100).optional().describe('Most credits this agent may spend.'),
 });
 const helperSubagentSchema = z.strictObject({
   kind: z.literal('helper'),
   name: z.string().trim().min(1).max(60).describe('A short name, such as "Pricing scout".'),
   role: z.string().trim().min(1).max(80).describe('A short role shown to the user, such as "Researcher".'),
-  task: z.string().trim().min(1).max(8000).describe('A self-contained task with every detail the helper needs.'),
-  instructions: z
-    .string()
-    .trim()
-    .max(4000)
-    .optional()
-    .describe('How the helper should work and what its report must contain.'),
+  task: z.string().trim().min(1).describe('A self-contained task with every detail the helper needs.'),
+  instructions: z.string().trim().optional().describe('How the helper should work and what its report must contain.'),
   tools: z
     .array(z.enum(helperToolNames))
     .min(1)

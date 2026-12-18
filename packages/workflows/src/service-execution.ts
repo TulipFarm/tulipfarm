@@ -252,7 +252,6 @@ export function createWorkflowExecution(deps: {
           try {
             z.string()
               .min(1)
-              .max(4000)
               .parse(resolveSlackText(step.text, payloadSchema.parse(raw.input), outputs));
           } catch {
             return fail('slack-message-text-invalid');
@@ -457,7 +456,6 @@ export function createWorkflowExecution(deps: {
               .string()
               .trim()
               .min(1)
-              .max(8000)
               .parse(resolveValue(step.prompt, input, outputs));
             const context = step.context ? resolveValue(step.context, input, outputs) : input;
             if (step.triggerContext) text = withAgentContext(text, triggerContext(startedBy, context));
@@ -533,7 +531,12 @@ export function createWorkflowExecution(deps: {
                 [work.runId, step.id, JSON.stringify(output)],
               );
             }
-            if (agent.result.status === 'failed') return fail('agent-task-failed');
+            if (
+              agent.result.status === 'failed' ||
+              (agent.result.status === 'paused' &&
+                (agent.result.pauseReason === 'model' || agent.result.pauseReason === 'decision'))
+            )
+              return fail('agent-task-failed');
             return { kind: 'wait', seconds: 2 };
           }
           return task;

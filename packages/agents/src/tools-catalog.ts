@@ -285,7 +285,7 @@ export const frameworkCallSchema = z.discriminatedUnion('tool', [
       .optional()
       .describe('The exact revision from projects.read; required with projectId.'),
     name: z.string().trim().min(1).max(160).optional().describe('Required when creating.'),
-    instructions: z.string().max(65536).optional().describe('The full replacement instructions, not a diff.'),
+    instructions: z.string().optional().describe('The full replacement instructions, not a diff.'),
     archived: z.boolean().optional().describe('true archives, false restores; only with projectId.'),
   }),
   z.strictObject({

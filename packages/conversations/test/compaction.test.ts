@@ -44,14 +44,10 @@ test('working summaries keep only identifiers that name covered requester messag
   assert.deepEqual(parsed.completedWork, []);
 });
 
-test('empty, malformed, and oversized summaries are rejected as invalid', () => {
-  for (const text of [
-    'not json',
-    '{}',
-    JSON.stringify({ goal: 'x'.repeat(2001) }),
-    JSON.stringify({ decisions: 'one' }),
-  ])
+test('empty and malformed summaries are rejected as invalid while long summaries parse', () => {
+  for (const text of ['not json', '{}', JSON.stringify({ decisions: 'one' })])
     assert.throws(() => parseWorkingSummary(text, new Set(), new Set()), /compaction-invalid-summary/u);
+  assert.equal(parseWorkingSummary(JSON.stringify({ goal: 'x'.repeat(2001) }), new Set(), new Set()).goal.length, 2001);
 });
 
 test('transcript chunks stay within budget and split oversized messages instead of dropping them', () => {

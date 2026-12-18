@@ -106,7 +106,7 @@ const templatePlaceholder = /\{\{\s*([a-z][a-z0-9_]{0,47})\s*\}\}/g;
 export const slackTemplateSchema = z
   .strictObject({
     kind: z.literal('template'),
-    template: z.string().min(1).max(4000),
+    template: z.string().min(1),
     values: z
       .record(name, valueSchema)
       .refine(values => Object.keys(values).length >= 1 && Object.keys(values).length <= 16, 'Map 1 to 16 values'),
@@ -322,7 +322,7 @@ export const codingStepJobSchema = z.strictObject({
   model: codingModelSchema.nullable().default(null),
   repository: workflowRepositorySchema,
   branch: codingBranchSchema.nullable(),
-  prompt: z.string().min(1).max(16000),
+  prompt: z.string().min(1),
   pullRequest: z.boolean(),
   title: z.string().min(1).max(256).nullable(),
   githubAccount: githubLoginSchema.nullable().default(null),
@@ -335,7 +335,7 @@ export const codingStepOutputSchema = z.strictObject({
   agent: z.enum(workflowCodingAgents),
   repository: workflowRepositorySchema,
   base: z.string().max(255).nullable(),
-  message: z.string().max(4000),
+  message: z.string(),
   files: z.array(z.string().max(1024)).max(100),
   diffTruncated: z.boolean(),
   branch: z.string().max(255).nullable(),
@@ -359,8 +359,8 @@ export const codingStepResultSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('failed'),
     error: z.enum(codingStepErrors),
-    message: z.string().max(4000).default(''),
-    log: z.string().max(4096).optional(),
+    message: z.string().default(''),
+    log: z.string().optional(),
   }),
 ]);
 export type CodingStepResult = z.infer<typeof codingStepResultSchema>;

@@ -7,7 +7,7 @@ const maximumSources = 4;
 
 export const generateImagesCallSchema = z.strictObject({
   tool: z.literal('images.generate'),
-  prompt: z.string().min(1).max(4000),
+  prompt: z.string().min(1),
   count: z.number().int().min(1).max(4).default(1),
   aspect: z.enum(imageAspects).optional().describe('Default: square.'),
   preset: z.enum(imagePresetNames).optional().describe('Instead of aspect'),

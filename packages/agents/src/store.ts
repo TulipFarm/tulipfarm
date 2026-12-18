@@ -31,6 +31,10 @@ import { isMcpCall } from './mcp-contracts.ts';
 import { requireAgentGrant, requireAgentRunHistory, requireTeamAssignment } from '@tulipfarm/access';
 import { requireAgentPermission } from './saved-policy.ts';
 import { definitionRecommendationAudience, recordDefinitionRecommendationChanges } from './recommendations.ts';
+import type { TaskPauseReason } from './task-contracts.ts';
+import { recordsTaskFailure } from './task-pause.ts';
+
+const supersededTaskPauseReasons: TaskPauseReason[] = ['model', 'decision', 'context', 'file'];
 
 export type AgentStorage = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'> & {
   transactionBound?: boolean;
@@ -439,12 +443,18 @@ export function createAgentStore(storage: AgentStorage, externalGuard?: External
             ...(attributed ? [actor.membershipId] : []),
           ],
         );
-        if (original.id)
+        if (original.id) {
           await transaction.client.query(
             `UPDATE ${relation(transaction, 'tf_agent_activations')} SET superseded_by_activation_id=$2,superseded_at=clock_timestamp()
             WHERE agent_id=$1 AND id=$3`,
             [value.agentId, id, original.id],
           );
+          await transaction.client.query(
+            `UPDATE ${relation(transaction, 'tf_agent_tasks')} SET status='failed',pause_reason=NULL${recordsTaskFailure(transaction) ? ",failure_reason='authority-revoked'" : ''}
+            WHERE agent_id=$1 AND activation_id=$2 AND status='paused' AND pause_reason = ANY($3::text[])`,
+            [value.agentId, original.id, supersededTaskPauseReasons],
+          );
+        }
       }
       await transaction.client.query(
         `INSERT INTO ${relation(transaction, 'tf_audit_events')}(id,actor_id,operation,subject_id) VALUES($1,$2,'agent.activate',$3)`,

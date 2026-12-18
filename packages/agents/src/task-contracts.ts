@@ -61,7 +61,7 @@ const ownerTaskSourceSchema = z.discriminatedUnion('kind', [
 ]);
 export type OwnerTaskSource = z.infer<typeof ownerTaskSourceSchema>;
 const messageInput = {
-  text: z.string().trim().min(1).max(8000),
+  text: z.string().trim().min(1),
   sources: z.array(ownerTaskSourceSchema).max(20).default([]),
 };
 export const startTaskSchema = z.strictObject({
@@ -78,7 +78,7 @@ export const delegatedTaskInputSchema = z.strictObject({
   activationId: uuidSchema.optional(),
   scope: scopeSchema.optional(),
   limits: taskLimitsSchema.default(defaultTaskLimits),
-  text: z.string().trim().min(1).max(8000),
+  text: z.string().trim().min(1),
 });
 export const reopenTaskSchema = z.strictObject({
   requestId: uuidSchema,

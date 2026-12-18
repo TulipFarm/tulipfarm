@@ -58,7 +58,9 @@ export async function planSessionFetch(
     if (streamed) return await streamStep(provider, claimed, conversation, signal);
     const step = await raceAbort(claimed.advance(conversation), signal, () => claimed.close());
     claimed.release();
-    return Response.json(provider === 'claude' ? toAnthropic(step, conversation.model) : toChatCompletions(step));
+    return Response.json(
+      provider === 'claude' ? toAnthropic(step, conversation.model) : toChatCompletions(step, conversation.model),
+    );
   } catch (error) {
     session?.close();
     if (signal?.aborted) throw signal.reason;
@@ -102,7 +104,7 @@ async function streamStep(
   conversation: Conversation,
   signal: AbortSignal | undefined,
 ): Promise<Response> {
-  const events = provider === 'claude' ? anthropicEvents(conversation.model) : chatCompletionEvents();
+  const events = provider === 'claude' ? anthropicEvents(conversation.model) : chatCompletionEvents(conversation.model);
   const encoder = new TextEncoder();
   let controller!: ReadableStreamDefaultController<Uint8Array>;
   const stream = new ReadableStream<Uint8Array>({
@@ -234,11 +236,16 @@ function anthropicEvents(model: string): StepEvents {
   };
 }
 
-function chatCompletionEvents(): StepEvents {
+function chatCompletionEvents(model: string): StepEvents {
   const id = `chatcmpl-${randomUUID()}`;
   let sent = '';
   const chunk = (delta: Json, finish: string | null = null) =>
-    sse(undefined, { id, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: finish }] });
+    sse(undefined, {
+      id,
+      object: 'chat.completion.chunk',
+      model,
+      choices: [{ index: 0, delta, finish_reason: finish }],
+    });
   const text = (words: string) => {
     if (!words) return '';
     const first = !sent;
@@ -260,7 +267,7 @@ function chatCompletionEvents(): StepEvents {
           })),
         });
       out += chunk({}, step.kind === 'calls' ? 'tool_calls' : 'stop');
-      out += sse(undefined, { id, object: 'chat.completion.chunk', choices: [], usage: chatUsage(step.usage) });
+      out += sse(undefined, { id, object: 'chat.completion.chunk', model, choices: [], usage: chatUsage(step.usage) });
       return out + sse(undefined, '[DONE]');
     },
     fail(error) {
@@ -396,10 +403,11 @@ function toAnthropic(step: Step, model: string) {
   };
 }
 
-function toChatCompletions(step: Step) {
+function toChatCompletions(step: Step, model: string) {
   return {
     id: `chatcmpl-${randomUUID()}`,
     object: 'chat.completion',
+    model,
     choices: [
       {
         index: 0,

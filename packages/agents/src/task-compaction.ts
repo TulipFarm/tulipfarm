@@ -4,10 +4,10 @@ import { modelNativeTools, type agentModelInputSchema } from './model.ts';
 import { relation, type AgentTransaction } from './store.ts';
 import type { TaskReadingFamily } from './task-files.ts';
 
-const summaryLine = z.string().trim().max(1000);
+const summaryLine = z.string().trim();
 export const taskWorkingSummarySchema = z.object({
-  goal: z.string().trim().max(2000).default(''),
-  state: z.string().trim().max(4000).default(''),
+  goal: z.string().trim().default(''),
+  state: z.string().trim().default(''),
   decisions: z.array(summaryLine).max(40).default([]),
   completedWork: z.array(summaryLine).max(40).default([]),
   findings: z.array(summaryLine).max(40).default([]),

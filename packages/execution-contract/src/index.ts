@@ -157,14 +157,7 @@ export const executionCommandSchema = z.strictObject({
     .min(1)
     .max(4096)
     .refine(value => !value.includes('\0')),
-  args: z
-    .array(
-      z
-        .string()
-        .max(65536)
-        .refine(value => !value.includes('\0')),
-    )
-    .max(256),
+  args: z.array(z.string().refine(value => !value.includes('\0'))).max(256),
   cwd: executionPathSchema.optional(),
 });
 export type ExecutionCommand = z.infer<typeof executionCommandSchema>;

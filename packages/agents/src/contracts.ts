@@ -77,7 +77,7 @@ export const agentBrowserSettingsSchema = z.strictObject({
 });
 export type AgentBrowserSettings = z.infer<typeof agentBrowserSettingsSchema>;
 export const agentDefaultsSchema = z.strictObject({
-  context: z.string().trim().min(1).max(4000).optional(),
+  context: z.string().trim().min(1).optional(),
   githubRepository: z
     .string()
     .trim()
@@ -110,7 +110,7 @@ export type AgentEscalationPolicy = z.infer<typeof agentEscalationPolicySchema>;
 export const agentDefinitionSchema = z.strictObject({
   name: z.string().trim().min(1).max(120),
   avatarSeed: z.string().trim().min(1).max(120).optional(),
-  instructions: z.string().min(1).max(32000),
+  instructions: z.string().min(1),
   tools: z.array(toolNameSchema).max(200),
   modelFamilyId: modelFamilyIdSchema.optional(),
   skills: procedureSelectionsSchema.optional(),
@@ -319,7 +319,7 @@ export const toolCallSchema = z.discriminatedUnion('tool', [
     activationId: uuidSchema.optional(),
     scope: scopeSchema.optional(),
     limits: taskLimitsSchema.default(defaultTaskLimits),
-    text: z.string().trim().min(1).max(8000),
+    text: z.string().trim().min(1),
   }),
   z.strictObject({ tool: z.literal('agents.task.read'), taskId: uuidSchema }),
 ]);
