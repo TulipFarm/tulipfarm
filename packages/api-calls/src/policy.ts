@@ -5,7 +5,7 @@ import {
   parsePrivateHosts,
   type PrivateHost,
 } from '@tulipfarm/workspace-mcp-transport';
-import { API_CALL_LIMITS, ApiCallError, type ApiRequestBody, type ApiRequestCall } from './contracts.ts';
+import { ApiCallError, type ApiRequestBody, type ApiRequestCall } from './contracts.ts';
 
 export const API_CALL_USER_AGENT = 'TulipFarm-ApiCall/1';
 const defaultAccept = 'application/json, text/*;q=0.9, */*;q=0.8';
@@ -55,18 +55,11 @@ export function normalizeApiUrl(
     if (isCredentialName(name)) throw new ApiCallError('credential-in-request', credentialMessage(name));
     url.searchParams.append(name, value);
   }
-  if ([...url.searchParams.keys()].length > API_CALL_LIMITS.queryPairs)
-    throw new ApiCallError('invalid-request', `query has more than ${API_CALL_LIMITS.queryPairs} parameters.`);
-  if (url.href.length > API_CALL_LIMITS.urlCharacters)
-    throw new ApiCallError('invalid-request', `url is longer than ${API_CALL_LIMITS.urlCharacters} characters.`);
   return url;
 }
 
 export function requestHeaders(input: ApiRequestCall['headers'] = {}): Record<string, string> {
   const entries = Object.entries(input);
-  if (entries.length > API_CALL_LIMITS.headers)
-    throw new ApiCallError('invalid-request', `headers has more than ${API_CALL_LIMITS.headers} entries.`);
-  let bytes = 0;
   const headers: Record<string, string> = {};
   for (const [raw, value] of entries) {
     if (isCredentialName(raw)) throw new ApiCallError('credential-in-request', credentialMessage(raw));
@@ -74,13 +67,10 @@ export function requestHeaders(input: ApiRequestCall['headers'] = {}): Record<st
     if (name !== 'accept' && (!headerNameSchema.safeParse(name).success || /method-override/.test(name)))
       throw new ApiCallError('invalid-request', `Header "${raw}" cannot be set by the agent.`);
     if (name in headers) throw new ApiCallError('invalid-request', `Header "${raw}" is set twice.`);
-    if (value.length > API_CALL_LIMITS.headerValueCharacters || !/^[\x20-\x7e]*$/.test(value))
-      throw new ApiCallError('invalid-request', `Header "${raw}" must be printable ASCII of at most 8192 characters.`);
-    bytes += Buffer.byteLength(name) + Buffer.byteLength(value);
+    if (!/^[\x20-\x7e]*$/.test(value))
+      throw new ApiCallError('invalid-request', `Header "${raw}" must be printable ASCII.`);
     headers[name] = value;
   }
-  if (bytes > API_CALL_LIMITS.headerBytes)
-    throw new ApiCallError('invalid-request', 'headers are larger than 16 KiB together.');
   headers.accept ??= defaultAccept;
   headers['user-agent'] = API_CALL_USER_AGENT;
   return headers;
@@ -121,7 +111,5 @@ export function encodeBody(body: ApiRequestBody): { body: string; contentType: s
       break;
     }
   }
-  if (Buffer.byteLength(encoded.body) > API_CALL_LIMITS.bodyBytes)
-    throw new ApiCallError('too-large', 'The request body is over 1 MiB. Nothing was sent.');
   return encoded;
 }

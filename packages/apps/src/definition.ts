@@ -74,14 +74,14 @@ export const appPageSchema = z.strictObject({
   slug: pageSlugSchema,
   title: z.string().trim().min(1).max(120),
   row: z.strictObject({ tableId: uuidSchema }).optional(),
-  sources: z.array(appSourceSchema).max(appDefinitionLimits.sources),
-  actions: z.array(appActionSchema).max(appDefinitionLimits.actions),
+  sources: z.array(appSourceSchema),
+  actions: z.array(appActionSchema),
   surface: appSurfaceSchema,
 });
 export type AppPage = z.infer<typeof appPageSchema>;
 
 export const appDefinitionSchema = z.strictObject({
-  pages: z.array(appPageSchema).min(1).max(appDefinitionLimits.pages),
+  pages: z.array(appPageSchema).min(1),
 });
 export type AppDefinition = z.infer<typeof appDefinitionSchema>;
 

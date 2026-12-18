@@ -9,12 +9,7 @@ import type { AgentStorage } from './store.ts';
 import { createWorkspaceSkills } from './workspace-skills.ts';
 import { createSkillObjects } from './skill-objects.ts';
 import { createSkillImports } from './skill-imports.ts';
-import {
-  skillPackageLimits,
-  skillPackageSchema,
-  skillPathSchema,
-  SkillPackageError,
-} from './skill-package-contracts.ts';
+import { skillPackageSchema, skillPathSchema, SkillPackageError } from './skill-package-contracts.ts';
 import { workspaceSkillDefinitionSchema } from './workspace-skill-contracts.ts';
 import type { SkillPackageFile } from './skill-packages.ts';
 import { inspectSkillFiles } from './skill-package-review.ts';
@@ -27,12 +22,11 @@ export const skillDraftInputSchema = z
       .array(
         z.strictObject({
           path: skillPathSchema,
-          content: z.string().max(1048576).nullable(),
+          content: z.string().nullable(),
           encoding: z.enum(['utf8', 'base64']).default('utf8'),
         }),
       )
       .min(1)
-      .max(skillPackageLimits.files)
       .optional(),
   })
   .refine(

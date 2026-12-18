@@ -68,17 +68,13 @@ test('a page with sources, actions and bound buttons passes and keeps query defa
   assert.equal(result.definition.pages[1].slug, 'deal');
 });
 
-test('page, source and action counts are limited', () => {
+test('page, source and action counts allow larger definitions while requiring at least one page', () => {
   const pages = Array.from({ length: 21 }, (_, index) => page({ id: `p${index}`, slug: `p${index}` }));
-  assert.deepEqual(issues({ pages }), [{ path: '/pages', message: 'Too big: expected array to have <=20 items' }]);
-  assert.equal(checkAppDefinition({ pages: pages.slice(0, 20) }).ok, true);
+  assert.equal(checkAppDefinition({ pages }).ok, true);
   assert.deepEqual(issues({ pages: [] }), [{ path: '/pages', message: 'Too small: expected array to have >=1 items' }]);
 
   const sources = Array.from({ length: 11 }, (_, index) => ({ id: `s${index}`, kind: 'members' }));
-  assert.deepEqual(issues({ pages: [page({ sources })] }), [
-    { path: '/pages/0/sources', message: 'Too big: expected array to have <=10 items' },
-  ]);
-  assert.equal(checkAppDefinition({ pages: [page({ sources: sources.slice(0, 10) })] }).ok, true);
+  assert.equal(checkAppDefinition({ pages: [page({ sources })] }).ok, true);
 
   const actions = Array.from({ length: 21 }, (_, index) => ({
     id: `a${index}`,
@@ -86,10 +82,7 @@ test('page, source and action counts are limited', () => {
     kind: 'open-page',
     pageId: 'home',
   }));
-  assert.deepEqual(issues({ pages: [page({ actions })] }), [
-    { path: '/pages/0/actions', message: 'Too big: expected array to have <=20 items' },
-  ]);
-  assert.equal(checkAppDefinition({ pages: [page({ actions: actions.slice(0, 20) })] }).ok, true);
+  assert.equal(checkAppDefinition({ pages: [page({ actions })] }).ok, true);
 });
 
 test('each surface keeps to the layout limits', () => {

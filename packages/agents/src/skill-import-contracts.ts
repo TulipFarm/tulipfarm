@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { uuidSchema } from '@tulipfarm/access/contracts';
-import { skillDigestSchema, skillPackageLimits } from './skill-package-contracts.ts';
+import { skillDigestSchema } from './skill-package-contracts.ts';
 import { workspaceSkillDefinitionSchema, workspaceSkillReceiptSchema } from './workspace-skill-contracts.ts';
 
 export const skillFindingSchema = z.strictObject({
@@ -20,7 +20,7 @@ export const skillSafetyReportSchema = z.strictObject({
       .array(skillFindingSchema.omit({ severity: true }).extend({ severity: z.enum(['high', 'medium', 'low']) }))
       .max(40),
   }),
-  unreviewedFiles: z.array(z.string().max(512)).max(skillPackageLimits.files),
+  unreviewedFiles: z.array(z.string().max(512)),
 });
 export const skillImportInputSchema = z
   .strictObject({
@@ -85,13 +85,13 @@ export const skillImportViewSchema = z.strictObject({
     'expired',
     'unchanged',
   ]),
-  candidates: z.array(skillImportCandidateSchema).max(skillPackageLimits.candidates),
-  selected: z.array(uuidSchema).max(skillPackageLimits.selection),
-  links: z.array(z.string()).max(skillPackageLimits.candidates),
+  candidates: z.array(skillImportCandidateSchema),
+  selected: z.array(uuidSchema),
+  links: z.array(z.string()),
   digest: skillDigestSchema.nullable(),
   error: z.string().nullable(),
   expiresAt: z.string(),
-  receipts: z.array(workspaceSkillReceiptSchema).max(skillPackageLimits.selection),
+  receipts: z.array(workspaceSkillReceiptSchema),
 });
 export const skillImportDecisionSchema = z.strictObject({
   commandId: uuidSchema,
@@ -99,7 +99,6 @@ export const skillImportDecisionSchema = z.strictObject({
   selected: z
     .array(uuidSchema)
     .min(1)
-    .max(skillPackageLimits.selection)
     .refine(ids => new Set(ids).size === ids.length, 'Select each skill once'),
   acknowledgeWarnings: z.boolean(),
   replaceLocalChanges: z.boolean().default(false),

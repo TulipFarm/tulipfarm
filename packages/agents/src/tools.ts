@@ -521,15 +521,13 @@ export function createChatTools(
             return {
               ...prepared,
               reason:
-                prepared.error === 'row-limit'
-                  ? `No review prepared: ${prepared.count.toLocaleString('en-US')} rows were pasted, and one review holds up to 1,000. Paste up to 1,000 rows at a time.`
-                  : prepared.error === 'empty-paste'
-                    ? 'No review prepared: no rows were pasted. Paste the rows with a header row.'
-                    : prepared.total === 1
-                      ? 'No review prepared: 1 value in the pasted rows doesn’t fit the table.'
-                      : `No review prepared: ${prepared.total.toLocaleString('en-US')} values in the pasted rows don’t fit the table.`,
+                prepared.error === 'empty-paste'
+                  ? 'No review prepared: no rows were pasted. Paste the rows with a header row.'
+                  : prepared.total === 1
+                    ? 'No review prepared: 1 value in the pasted rows doesn’t fit the table.'
+                    : `No review prepared: ${prepared.total.toLocaleString('en-US')} values in the pasted rows don’t fit the table.`,
               instruction:
-                'No review was created and no rows changed. Report the listed limit or each row label, column, value and problem. Ask for corrected pasted data, never a file. Do not omit, replace or guess values.',
+                'No review was created and no rows changed. Report each row label, column, value and problem. Ask for corrected pasted data, never a file. Do not omit, replace or guess values.',
             };
           return {
             ...prepared,

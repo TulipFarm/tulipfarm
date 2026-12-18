@@ -61,7 +61,7 @@ const markSchema = z.strictObject({
 });
 const cursorSchema = z.strictObject({
   phase: z.enum(['listing', 'sweep']),
-  index: z.number().int().min(0).max(githubCorpusLimits.repositories),
+  index: z.number().int().min(0),
   page: githubCorpusCursorTokenSchema.nullable(),
   after: z.string().max(1200).nullable(),
   pages: z.number().int().min(0),
@@ -1438,8 +1438,7 @@ export function createGitHubKnowledge({
         if (current?.source_revision === read.sourceRevision && current.lexical_publication_id) return;
       }
       const bytes = Buffer.from(read.markdown);
-      if (read.title.length > 512 || bytes.byteLength > githubCorpusLimits.markdownBytes)
-        throw new GitHubCorpusError('too-large');
+      if (read.title.length > 512) throw new GitHubCorpusError('too-large');
       const revisionId = identity(`${documentId}:${read.sourceRevision}`);
       await fenced(work, token, async (tx, _s, human) => {
         const prior = z

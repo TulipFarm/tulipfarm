@@ -302,7 +302,7 @@ export async function transmitApiCall(
       {
         redirects: 'manual',
         timeoutMs: Math.max(1, options.deadline - Date.now()),
-        maximumBytes: API_CALL_LIMITS.fileBytes,
+        maximumBytes: Number.MAX_SAFE_INTEGER,
         ...(prepared.privateHost ? { addresses: { privateHosts: prepared.privateHosts } } : {}),
         ...(options.dependencies ? { dependencies: options.dependencies } : {}),
       },

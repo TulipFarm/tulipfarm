@@ -655,8 +655,7 @@ export function createGoogleKnowledge({
     try {
       const read = await corpus.fetch(work.workspaceId, s.owner_user_id, s.binding, s.selection, item.nativeId);
       if (read.sourceRevision !== item.sourceRevision) throw new GoogleCorpusError('source-changed');
-      if (read.title.length > 512 || read.bytes.byteLength > knowledgeLimits.originalBytes)
-        throw new KnowledgeError('quota');
+      if (read.title.length > 512) throw new KnowledgeError('quota');
       const revisionId = identity(`${documentId}:${read.sourceRevision}`);
       await fenced(work, token, async (tx, _s, human) => {
         const prior = z

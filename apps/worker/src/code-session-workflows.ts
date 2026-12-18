@@ -81,7 +81,7 @@ const MAX_FIX_ATTEMPTS = 20;
 const MAX_REVIEW_ROUNDS = 20;
 
 const acts = proxyActivities<CodeSessionActivities>({
-  startToCloseTimeout: '45 minutes',
+  startToCloseTimeout: '4 hours',
   heartbeatTimeout: '5 minutes',
   retry: { maximumAttempts: 2 },
 });

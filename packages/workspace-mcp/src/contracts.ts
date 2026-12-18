@@ -69,15 +69,13 @@ export const mcpSourceDependencySchema = z.strictObject({
   integrationId: z.uuid(),
   authorizationEpoch: z.number().int().positive(),
 });
-export const mcpSourcesSchema = z
-  .array(
-    z.union([
-      mcpSourceDependencySchema,
-      z.strictObject({ kind: z.literal('private-task'), taskId: z.uuid() }),
-      sourceDependencySchema,
-    ]),
-  )
-  .max(1000);
+export const mcpSourcesSchema = z.array(
+  z.union([
+    mcpSourceDependencySchema,
+    z.strictObject({ kind: z.literal('private-task'), taskId: z.uuid() }),
+    sourceDependencySchema,
+  ]),
+);
 export type McpSourceDependency = z.infer<typeof mcpSourcesSchema>[number];
 export const mcpOriginSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('private-chat'), conversationId: z.uuid(), turnId: z.uuid(), stepId: z.uuid() }),
@@ -111,15 +109,7 @@ export const mcpPackageSchema = z
     registry: z.enum(['npm', 'pypi']),
     name: z.string().min(1).max(214),
     version: z.string().min(1).max(128),
-    arguments: z
-      .array(
-        z
-          .string()
-          .max(512)
-          .regex(/^[^\0]*$/),
-      )
-      .max(16)
-      .optional(),
+    arguments: z.array(z.string().regex(/^[^\0]*$/)).optional(),
   })
   .refine(value =>
     value.registry === 'npm'
@@ -139,17 +129,12 @@ export const mcpHostedEnvSchema = z
     z.union([
       z.strictObject({
         name: envName,
-        value: z
-          .string()
-          .regex(/^[^\0]*$/)
-          .refine(value => Buffer.byteLength(value) <= 4096),
+        value: z.string().regex(/^[^\0]*$/),
       }),
       z.strictObject({ name: envName, secretId: z.uuid(), reveal: z.boolean().optional() }),
     ]),
   )
-  .max(20)
-  .refine(env => new Set(env.map(entry => entry.name)).size === env.length)
-  .refine(env => env.filter(entry => 'secretId' in entry).length <= 20);
+  .refine(env => new Set(env.map(entry => entry.name)).size === env.length);
 export type McpHostedEnv = z.infer<typeof mcpHostedEnvSchema>;
 export const mcpEgressSchema = z
   .array(
@@ -159,7 +144,6 @@ export const mcpEgressSchema = z
       .max(253)
       .regex(/^(?=.*[a-z])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/),
   )
-  .max(20)
   .refine(hosts => new Set(hosts).size === hosts.length);
 export const mcpCredentialSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('none') }),

@@ -11,7 +11,7 @@ export { googleCorpusSelectionSchema, googleCorpusKindSchema };
 export const googleKnowledgeConfigureSchema = z.strictObject({
   commandId: z.uuid(),
   selection: googleCorpusSelectionSchema,
-  memberIds: z.array(z.uuid()).max(100),
+  memberIds: z.array(z.uuid()),
   accountId: z.string().min(1).max(255).optional(),
 });
 export const googleKnowledgeManageSchema = z.strictObject({
@@ -29,17 +29,15 @@ export const googleKnowledgeDiscoverSchema = z.strictObject({
 });
 export const googleKnowledgeDiscoverySchema = z.strictObject({
   binding: googleCorpusBindingSchema,
-  items: z
-    .array(
-      z.strictObject({ nativeId: googleCorpusIdSchema, title: z.string().max(2048), kind: googleCorpusKindSchema }),
-    )
-    .max(10000),
+  items: z.array(
+    z.strictObject({ nativeId: googleCorpusIdSchema, title: z.string().max(2048), kind: googleCorpusKindSchema }),
+  ),
   nextCursor: googleCorpusPageTokenSchema.nullable(),
 });
 export const googleKnowledgeSourceSchema = z.strictObject({
   sourceId: z.uuid(),
   selection: googleCorpusSelectionSchema.nullable(),
-  memberIds: z.array(z.uuid()).max(101),
+  memberIds: z.array(z.uuid()),
   title: z.string().max(2048),
   canManage: z.boolean(),
   state: z.enum(['active', 'paused', 'disconnected', 'removed']),

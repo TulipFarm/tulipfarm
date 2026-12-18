@@ -16,7 +16,7 @@ const { dueKnowledgeKeep, recordKnowledgeKeepFailure } = proxyActivities<Activit
   retry: { maximumAttempts: 3 },
 });
 const { syncKnowledgeKeep } = proxyActivities<Activities>({
-  startToCloseTimeout: '30 minutes',
+  startToCloseTimeout: '60 minutes',
   heartbeatTimeout: '2 minutes',
   retry: { initialInterval: '10 seconds', backoffCoefficient: 2, maximumInterval: '1 minute', maximumAttempts: 3 },
 });

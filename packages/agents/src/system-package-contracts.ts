@@ -17,7 +17,7 @@ import {
   recordFilterSchema,
 } from '@tulipfarm/workflows/contracts';
 import { agentDefinitionSchema, taskLimitsSchema } from './contracts.ts';
-import { skillPackageLimits, skillPathSchema } from './skill-package-contracts.ts';
+import { skillPathSchema } from './skill-package-contracts.ts';
 import { skillSelectionSchema } from './skill-ids.ts';
 import { agentPermissionSchema } from './saved-contracts.ts';
 
@@ -286,10 +286,7 @@ export const packageResourceSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     key: packageKeySchema,
     kind: z.literal('skill'),
-    files: z
-      .array(z.strictObject({ path: skillPathSchema, asset: packageKeySchema }))
-      .min(1)
-      .max(skillPackageLimits.files),
+    files: z.array(z.strictObject({ path: skillPathSchema, asset: packageKeySchema })).min(1),
     requestedState: z.enum(['saved', 'enabled']),
     sharing: sharing(z.enum(['read', 'use', 'manage'])).optional(),
   }),
@@ -392,24 +389,21 @@ export const systemPackageSchema = z.strictObject({
   }),
   inputs: z.array(packageInputSchema).max(100),
   resources: z.array(packageResourceSchema).min(1).max(100),
-  assets: z
-    .array(
-      z.strictObject({
-        key: packageKeySchema,
-        path: skillPathSchema,
-        encoding: z.enum(['utf8', 'base64']),
-        content: z
-          .string()
-          .max(Math.ceil(skillPackageLimits.bytes / 3) * 4)
-          .refine(
-            value => !/[\uD800-\uDFFF]/u.test(value) && !value.includes('\0'),
-            'Asset text must be well-formed Unicode without null bytes',
-          ),
-        size: z.number().int().min(0).max(skillPackageLimits.bytes),
-        sha256: digest,
-      }),
-    )
-    .max(skillPackageLimits.files),
+  assets: z.array(
+    z.strictObject({
+      key: packageKeySchema,
+      path: skillPathSchema,
+      encoding: z.enum(['utf8', 'base64']),
+      content: z
+        .string()
+        .refine(
+          value => !/[\uD800-\uDFFF]/u.test(value) && !value.includes('\0'),
+          'Asset text must be well-formed Unicode without null bytes',
+        ),
+      size: z.number().int().min(0),
+      sha256: digest,
+    }),
+  ),
   outputs: z
     .array(
       z.strictObject({

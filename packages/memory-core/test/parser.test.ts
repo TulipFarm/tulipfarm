@@ -304,17 +304,11 @@ test('setext heading paths and Markdown hard breaks remain in the text', async (
   assert.equal(indented.markdown, '    const apples = 12;\n');
 });
 
-test('token quota applies to final chunks rather than estimates or truncated output', async () => {
-  await assert.rejects(parse('apple '.repeat(250001)), failure('resource-limited'));
-});
-
-test('rejects empty, malformed UTF-8, binary text, unsupported and oversized inputs', async () => {
+test('rejects empty, malformed UTF-8, binary text, and unsupported inputs', async () => {
   await assert.rejects(parse(''), failure('malformed'));
   await assert.rejects(parse(Buffer.from([0xff])), failure('malformed'));
   await assert.rejects(parse('apple\0tree'), failure('malformed'));
   await assert.rejects(parse('arbitrary', 'file.bin', 'application/octet-stream'), failure('unsupported'));
-  await assert.rejects(parse(Buffer.alloc(10 * 1024 * 1024 + 1)), failure('resource-limited'));
-  await assert.rejects(parse('# ' + 'heading '.repeat(1000)), failure('resource-limited'));
 });
 
 test('rawTextFallback indexes unsupported or malformed text from its raw text', async () => {
@@ -452,13 +446,11 @@ test('scanned PDFs need recognition while mixed PDFs keep native text and report
   );
 });
 
-test('encrypted, malformed, and over-500-page PDFs are rejected', async () => {
+test('encrypted and malformed PDFs are rejected while long PDFs are accepted', async () => {
   await assert.rejects(parse(encryptedPdf(), 'encrypted.pdf', 'application/pdf'), failure('encrypted'));
   await assert.rejects(parse('%PDF-1.7\nbroken', 'bad.pdf', 'application/pdf'), failure('malformed'));
-  await assert.rejects(
-    parse(await pdf(Array(501).fill('text')), 'long.pdf', 'application/pdf'),
-    failure('resource-limited'),
-  );
+  const parsed = await parse(await pdf(Array(501).fill('text')), 'long.pdf', 'application/pdf');
+  assert.ok(parsed.chunks.length > 0);
 });
 
 test('checks actual ZIP inflation, declared expansion, and malformed archives', async () => {

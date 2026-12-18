@@ -1089,7 +1089,6 @@
               },
               "files": {
                 "minItems": 1,
-                "maxItems": 256,
                 "type": "array",
                 "items": {
                   "type": "object",
@@ -7243,7 +7242,6 @@
       }
     },
     "assets": {
-      "maxItems": 256,
       "type": "array",
       "items": {
         "type": "object",
@@ -7262,13 +7260,12 @@
             "enum": ["utf8", "base64"]
           },
           "content": {
-            "type": "string",
-            "maxLength": 13981016
+            "type": "string"
           },
           "size": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 10485760
+            "maximum": 9007199254740991
           },
           "sha256": {
             "type": "string",

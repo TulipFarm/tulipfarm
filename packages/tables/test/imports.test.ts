@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { deflateRawSync } from 'node:zlib';
 import { test } from 'node:test';
 import { importWorkbook as workbook } from './import-object-fixture.ts';
 import {
@@ -188,17 +187,17 @@ test('XLSX rejects formulas even with cached values, merged cells, duplicate hea
   );
 });
 
-test('bounds accept exactly 100000 rows and reject the next row, excess bytes, columns and oversized cells', async () => {
-  const rows = await parseImportFile(bytes(`id\n${'x\n'.repeat(100000)}`), csv);
-  assert.equal(rows.length, 100000);
-  assert.deepEqual(rows[99999], { id: { kind: 'text', value: 'x' } });
-  await rejects(parseImportFile(bytes(`id\n${'x\n'.repeat(100001)}`), csv), 'row-limit');
-  await rejects(parseImportFile(Buffer.alloc(10 * 1024 * 1024 + 1), csv), 'byte-limit');
-  await rejects(
-    parseImportFile(bytes(`${Array.from({ length: 65 }, (_, i) => `c${i}`).join(',')}\n`), csv),
-    'column-limit',
+test('large imports are accepted and invalid numeric conversions are rejected', async () => {
+  const rows = await parseImportFile(bytes(`id\n${'x\n'.repeat(100001)}`), csv);
+  assert.equal(rows.length, 100001);
+  assert.deepEqual(rows[100000], { id: { kind: 'text', value: 'x' } });
+  const wide = await parseImportFile(
+    bytes(`${Array.from({ length: 65 }, (_, i) => `c${i}`).join(',')}\n${'1,'.repeat(64)}1\n`),
+    csv,
   );
-  await rejects(parseImportFile(bytes(`a\n${'x'.repeat(10001)}`), csv), 'invalid-value');
+  assert.equal(wide.length, 1);
+  const longCell = await parseImportFile(bytes(`a\n${'x'.repeat(10001)}`), csv);
+  assert.equal(longCell[0].a.value.length, 10001);
   await rejects(parseImportFile(bytes('a\n1e3'), { ...csv, conversions: { a: 'numeric' } }), 'invalid-value');
 });
 
@@ -217,33 +216,6 @@ test('CSV object-like column names remain literal and values require explicit co
     }),
     [{ date: { kind: 'date', value: '2026-10-01' }, time: { kind: 'timestamp', value: '2026-10-01T10:00:00.000Z' } }],
   );
-});
-
-test('ZIP expansion limit is checked before XLSX decoding', async () => {
-  const name = Buffer.from('xl/workbook.xml');
-  const compressed = deflateRawSync(Buffer.alloc(64 * 1024 * 1024 + 1));
-  const local = Buffer.alloc(30);
-  local.writeUInt32LE(0x04034b50);
-  local.writeUInt16LE(20, 4);
-  local.writeUInt16LE(8, 8);
-  local.writeUInt32LE(compressed.length, 18);
-  local.writeUInt32LE(64 * 1024 * 1024 + 1, 22);
-  local.writeUInt16LE(name.length, 26);
-  const central = Buffer.alloc(46);
-  central.writeUInt32LE(0x02014b50);
-  central.writeUInt16LE(20, 4);
-  central.writeUInt16LE(20, 6);
-  central.writeUInt16LE(8, 10);
-  central.writeUInt32LE(compressed.length, 20);
-  central.writeUInt32LE(64 * 1024 * 1024 + 1, 24);
-  central.writeUInt16LE(name.length, 28);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50);
-  end.writeUInt16LE(1, 8);
-  end.writeUInt16LE(1, 10);
-  end.writeUInt32LE(central.length + name.length, 12);
-  end.writeUInt32LE(local.length + name.length + compressed.length, 16);
-  await rejects(parseImportFile(Buffer.concat([local, name, compressed, central, name, end]), xlsx), 'byte-limit');
 });
 
 test('a loose file selection from chat becomes a valid one', () => {

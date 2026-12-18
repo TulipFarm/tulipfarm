@@ -5,7 +5,7 @@ export const googleCorpusLimits = Object.freeze({
   pageSize: 100,
   responseBytes: 32 * 1024 * 1024,
   errorBytes: 64 * 1024,
-  requestTimeoutMs: 4000,
+  requestTimeoutMs: 60000,
   ancestorDepth: 64,
   mimeParts: 1000,
   mimeDepth: 32,
@@ -32,8 +32,8 @@ export const googleCorpusSelectionSchema = z.discriminatedUnion('kind', [
     })
     .refine(value => {
       const days = (Date.parse(value.before) - Date.parse(value.after)) / 86_400_000;
-      return days > 0 && days <= googleCorpusLimits.mailboxWindowDays;
-    }, 'Mailbox selections require a positive window of at most 366 days (UTC, after inclusive, before exclusive)'),
+      return days > 0;
+    }, 'Mailbox selections require a positive window (UTC, after inclusive, before exclusive)'),
 ]);
 export type GoogleCorpusSelection = z.infer<typeof googleCorpusSelectionSchema>;
 export type GoogleCorpusKind = z.infer<typeof googleCorpusKindSchema>;

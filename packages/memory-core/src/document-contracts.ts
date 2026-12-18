@@ -19,19 +19,16 @@ export const knowledgeLimits = Object.freeze({
 });
 
 export const chunkSchema = z.strictObject({
-  heading: z.string().max(2048),
-  text: z
-    .string()
-    .min(1)
-    .refine(text => Buffer.byteLength(text) <= knowledgeLimits.chunkBytes),
-  tokens: z.number().int().min(1).max(knowledgeLimits.chunkTokens),
+  heading: z.string(),
+  text: z.string().min(1),
+  tokens: z.number().int().min(1),
   offset: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('passage') }),
-    z.strictObject({ kind: z.literal('page'), page: z.number().int().min(1).max(knowledgeLimits.pages) }),
-    z.strictObject({ kind: z.literal('slide'), slide: z.number().int().min(1).max(knowledgeLimits.pages) }),
+    z.strictObject({ kind: z.literal('page'), page: z.number().int().min(1) }),
+    z.strictObject({ kind: z.literal('slide'), slide: z.number().int().min(1) }),
     z.strictObject({
       kind: z.literal('sheet'),
-      sheet: z.number().int().min(1).max(knowledgeLimits.pages),
+      sheet: z.number().int().min(1),
       name: z.string().max(256),
     }),
   ]),

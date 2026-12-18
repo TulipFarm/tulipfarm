@@ -160,7 +160,7 @@ export function GitHubContentOptions({
         id={`${idPrefix}-patterns`}
         label="Exclude file paths"
         optional
-        helper={`One regular expression per line, matched against each file path in a repository, such as \\.min\\.js$ or ^vendor/. Up to ${githubCorpusLimits.excludePatterns} patterns of ${githubCorpusLimits.excludePatternLength} characters.`}
+        helper="One regular expression per line, matched against each file path in a repository, such as \.min\.js$ or ^vendor/."
         error={attempted ? errors.patterns : undefined}
       >
         <Textarea

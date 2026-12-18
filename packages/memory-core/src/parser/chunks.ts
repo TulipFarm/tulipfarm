@@ -58,8 +58,6 @@ export function normalizeMarkdown(text: string): string {
   if (/\p{Cc}/u.test(normalized.replace(/[\n\t]/g, '')) || !normalized.trim()) {
     throw new KnowledgeParseError('malformed');
   }
-  if (Buffer.byteLength(normalized) > knowledgeLimits.normalizedBytes)
-    throw new KnowledgeParseError('resource-limited');
   return normalized.endsWith('\n') ? normalized : `${normalized}\n`;
 }
 
@@ -75,7 +73,6 @@ export async function chunkMarkdown(markdown: string): Promise<{ chunks: Knowled
 }
 
 function chunkLoaded(markdown: string): { chunks: KnowledgeChunk[]; tokens: number } {
-  if (!fitsTokens(markdown, knowledgeLimits.tokens)) throw new KnowledgeParseError('resource-limited');
   const sections: Section[] = [];
   const headings: { level: number; text: string }[] = [];
   let current: Section = { heading: '', prefix: '', lines: [] };
@@ -116,13 +113,7 @@ function chunkLoaded(markdown: string): { chunks: KnowledgeChunk[]; tokens: numb
     const text = [section.prefix, body.trim()].filter(Boolean).join('\n\n');
     const measured = countTokens(text);
     tokens += measured;
-    if (
-      !text ||
-      measured > parserLimits.targetTokens ||
-      Buffer.byteLength(text) > knowledgeLimits.chunkBytes ||
-      tokens > knowledgeLimits.tokens ||
-      chunks.length >= knowledgeLimits.chunksPerRevision
-    ) {
+    if (!text || measured > parserLimits.targetTokens || Buffer.byteLength(text) > knowledgeLimits.chunkBytes) {
       throw new KnowledgeParseError('resource-limited');
     }
     chunks.push({ heading: section.heading, text, tokens: measured, offset: { kind: 'passage' } });
@@ -186,8 +177,6 @@ export async function chunkSegments(
     if (!segment.markdown.trim()) continue;
     const result = chunkLoaded(segment.markdown);
     tokens += result.tokens;
-    if (tokens > knowledgeLimits.tokens || chunks.length + result.chunks.length > knowledgeLimits.chunksPerRevision)
-      throw new KnowledgeParseError('resource-limited');
     for (const chunk of result.chunks) chunks.push({ ...chunk, offset: segment.location });
   }
   if (!chunks.length) throw new KnowledgeParseError('malformed');

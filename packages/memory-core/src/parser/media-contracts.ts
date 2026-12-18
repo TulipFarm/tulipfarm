@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { knowledgeLimits } from '../document-contracts.js';
 
 export const mediaLimits = Object.freeze({
   minimumSide: 32,
@@ -30,11 +29,11 @@ export function stripPlaceholderMarkers(text: string): string {
 
 export const locationSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('passage') }),
-  z.strictObject({ kind: z.literal('page'), page: z.number().int().min(1).max(knowledgeLimits.pages) }),
-  z.strictObject({ kind: z.literal('slide'), slide: z.number().int().min(1).max(knowledgeLimits.pages) }),
+  z.strictObject({ kind: z.literal('page'), page: z.number().int().min(1) }),
+  z.strictObject({ kind: z.literal('slide'), slide: z.number().int().min(1) }),
   z.strictObject({
     kind: z.literal('sheet'),
-    sheet: z.number().int().min(1).max(knowledgeLimits.pages),
+    sheet: z.number().int().min(1),
     name: z.string().max(256),
   }),
 ]);
@@ -42,8 +41,8 @@ export type KnowledgeLocation = z.infer<typeof locationSchema>;
 
 export const mediaRefSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('part'), path: z.string().min(1).max(1024) }),
-  z.strictObject({ kind: z.literal('pdf-page'), page: z.number().int().min(1).max(knowledgeLimits.pages) }),
-  z.strictObject({ kind: z.literal('rtf-picture'), index: z.number().int().min(0).max(100_000) }),
+  z.strictObject({ kind: z.literal('pdf-page'), page: z.number().int().min(1) }),
+  z.strictObject({ kind: z.literal('rtf-picture'), index: z.number().int().min(0) }),
   z.strictObject({ kind: z.literal('file') }),
 ]);
 export type MediaRef = z.infer<typeof mediaRefSchema>;
@@ -82,13 +81,10 @@ export const extractionSchema = z.strictObject({
   engine: z.enum(['text', 'anydoc', 'image']),
   version: z.string(),
   normalization: z.string(),
-  pages: z.number().int().min(0).max(knowledgeLimits.pages),
-  segments: z
-    .array(segmentSchema)
-    .min(1)
-    .max(knowledgeLimits.pages + 1),
-  media: z.array(mediaItemSchema).max(10_000),
-  gaps: z.array(coverageGapSchema).max(10_000),
+  pages: z.number().int().min(0),
+  segments: z.array(segmentSchema).min(1),
+  media: z.array(mediaItemSchema),
+  gaps: z.array(coverageGapSchema),
   fallback: z.enum(['unsupported', 'malformed']).optional(),
 });
 export type KnowledgeExtraction = z.infer<typeof extractionSchema>;

@@ -4,7 +4,6 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { constants } from 'node:os';
 import { z } from 'zod';
-import { knowledgeLimits } from '../document-contracts.js';
 import { KnowledgeParseError, KnowledgeParserBusy, failureSchema, metadataSchema, parserLimits } from './contracts.js';
 import type { KnowledgeParseDiagnostics, KnowledgeParseInput, KnowledgeParseReason } from './contracts.js';
 import {
@@ -168,7 +167,6 @@ async function runSandbox(
   }
   if (input.bytes.byteLength === 0) throw new KnowledgeParseError('malformed');
   if (options.signal?.aborted) throw new KnowledgeParseError('resource-limited', { reason: 'cancelled' });
-  if (input.bytes.byteLength > knowledgeLimits.originalBytes) throw new KnowledgeParseError('resource-limited');
   if (active >= parserLimits.concurrency) throw new KnowledgeParserBusy();
   if (process.platform !== 'linux' && process.platform !== 'darwin')
     throw new KnowledgeParseError('resource-limited', { reason: 'unsupported-platform' });

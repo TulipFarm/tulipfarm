@@ -9,7 +9,7 @@ export const atlassianCorpusLimits = Object.freeze({
   commentPages: 10,
   markdownBytes: 1024 * 1024,
   responseBytes: 8 * 1024 * 1024,
-  requestTimeoutMs: 10000,
+  requestTimeoutMs: 60000,
   sweepBatch: 20,
 });
 export const atlassianProductSchema = z.enum(['confluence', 'jira']);
@@ -37,7 +37,6 @@ export const atlassianCorpusSelectionSchema = z
     targets: z
       .array(atlassianTargetSchema)
       .min(1)
-      .max(atlassianCorpusLimits.targets)
       .refine(
         targets =>
           targets.every(
@@ -204,7 +203,7 @@ export const atlassianKnowledgeSourceSchema = z.strictObject({
   syncState: z.enum(['queued', 'syncing', 'ready', 'failed']),
   failure: z.string().max(128).nullable(),
   nextAttemptAt: z.iso.datetime(),
-  targets: z.array(atlassianKnowledgeTargetSchema).max(atlassianCorpusLimits.targets).nullable(),
+  targets: z.array(atlassianKnowledgeTargetSchema).nullable(),
   counts: z
     .strictObject({
       total: z.number().int().nonnegative(),

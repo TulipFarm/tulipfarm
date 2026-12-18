@@ -48,11 +48,11 @@ export const importAdjustmentSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 export type ImportAdjustment = z.infer<typeof importAdjustmentSchema>;
-export const importAdjustmentsSchema = z.array(importAdjustmentSchema).max(64);
+export const importAdjustmentsSchema = z.array(importAdjustmentSchema);
 export const importSnapshotSchema = z.strictObject({
   contentDigest: digestSchema,
   sources: sourceDependenciesSchema,
-  rows: z.array(z.record(z.string().min(1).max(120), valueSchema)).max(100000),
+  rows: z.array(z.record(z.string().min(1).max(120), valueSchema)),
   adjustments: importAdjustmentsSchema.optional(),
 });
 export const tableProposalMessages = {
@@ -74,7 +74,7 @@ export const tableProposalRules: readonly TableRule[] = [
     rule: 'An import plan must not repeat a matchFieldIds entry or map two source columns to the same fieldId.',
   },
 ];
-const base = { tableId: z.uuid(), dependsOn: z.array(z.uuid()).max(20) };
+const base = { tableId: z.uuid(), dependsOn: z.array(z.uuid()) };
 const revision = z.string().regex(/^[a-f0-9]{40}$/);
 export const schemaPlanSchema = z.strictObject({
   ...base,
@@ -87,7 +87,7 @@ export const recordsPlanSchema = z.strictObject({
   ...base,
   kind: z.literal('records'),
   expectedRevision: revision,
-  changes: z.array(recordChangeSchema).min(1).max(1000),
+  changes: z.array(recordChangeSchema).min(1),
 });
 export const importPlanSchema = z.strictObject({
   ...base,
@@ -95,10 +95,7 @@ export const importPlanSchema = z.strictObject({
   expectedRevision: revision,
   reference: importReferenceSchema,
   matchFieldIds: z.array(z.uuid()).min(1).max(8),
-  mappings: z
-    .array(z.strictObject({ sourceColumn: z.string().min(1).max(120), fieldId: z.uuid() }))
-    .min(1)
-    .max(64),
+  mappings: z.array(z.strictObject({ sourceColumn: z.string().min(1).max(120), fieldId: z.uuid() })).min(1),
 });
 export const archivePlanSchema = z.strictObject({ ...base, kind: z.literal('archive'), expectedRevision: revision });
 export const restorePlanSchema = z.strictObject({ ...base, kind: z.literal('restore'), expectedRevision: revision });
@@ -109,7 +106,7 @@ export const proposalPlanSchema = z.discriminatedUnion('kind', [
   archivePlanSchema,
   restorePlanSchema,
 ]);
-export const proposalPlansSchema = <T extends z.ZodType>(plan: T) => z.array(plan).min(1).max(20);
+export const proposalPlansSchema = <T extends z.ZodType>(plan: T) => z.array(plan).min(1);
 export const proposeTableSchema = z
   .strictObject({
     plans: proposalPlansSchema(proposalPlanSchema),
@@ -153,7 +150,7 @@ export const reviewedPlanSchema = z.strictObject({
   input: proposalPlanSchema,
   before: definitionSchema.nullable(),
   after: definitionSchema,
-  effectCount: z.int().min(0).max(100000),
+  effectCount: z.int().min(0),
   effectsDigest: digestSchema,
   freshnessDigest: digestSchema,
   importMatchesDigest: digestSchema.optional(),
@@ -174,7 +171,7 @@ export const proposalManifestSchema = z
     expiresAt: z.iso.datetime(),
     revises: z.uuid().optional(),
     label: z.string().min(1).max(40).optional(),
-    plans: z.array(reviewedPlanSchema).min(1).max(20),
+    plans: z.array(reviewedPlanSchema).min(1),
   })
   .refine(
     value =>

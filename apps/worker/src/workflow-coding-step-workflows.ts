@@ -4,7 +4,7 @@ import type { createWorkflowCodingActivities } from './workflow-coding-steps.ts'
 type Activities = ReturnType<typeof createWorkflowCodingActivities>;
 
 const { runWorkflowCodingStep } = proxyActivities<Activities>({
-  startToCloseTimeout: '40 minutes',
+  startToCloseTimeout: '4 hours',
   heartbeatTimeout: '2 minutes',
   retry: { maximumAttempts: 1 },
 });

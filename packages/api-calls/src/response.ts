@@ -160,7 +160,7 @@ export async function readResponse(
     } else {
       const bytes = await readBody(
         response.body,
-        request.files ? API_CALL_LIMITS.fileBytes : API_CALL_LIMITS.inlineBytes,
+        request.files ? Number.MAX_SAFE_INTEGER : API_CALL_LIMITS.inlineBytes,
       );
       if (!bytes) body = { kind: 'omitted', reason: 'too-large', bytes: declaredLength(response.headers), contentType };
       else if (bytes.length) {

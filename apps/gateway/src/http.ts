@@ -18,7 +18,7 @@ function serverOptions(mode: z.infer<typeof proxyMode>): FastifyServerOptions {
   const trustedHops = { direct: 0, 'reverse-proxy': 1, cloudfront: 2 }[mode];
   return {
     trustProxy: proxied ? (_address, hop) => hop < trustedHops : false,
-    bodyLimit: 1_048_576,
+    bodyLimit: 104_857_600,
     requestTimeout: 30_000,
     connectionTimeout: proxied ? 70_000 : 60_000,
     keepAliveTimeout: proxied ? 65_000 : 5_000,

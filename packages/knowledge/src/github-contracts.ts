@@ -13,7 +13,7 @@ export const githubCorpusLimits = Object.freeze({
   commentsPerPart: 100,
   markdownBytes: 1024 * 1024,
   responseBytes: 8 * 1024 * 1024,
-  requestTimeoutMs: 10000,
+  requestTimeoutMs: 60000,
   blobTimeoutMs: 10 * 60 * 1000,
   recursiveTreeEntries: 10000,
   treeRequestsPerPage: 50,
@@ -62,7 +62,7 @@ function patternShape(pattern: string) {
 }
 const redundant = (pattern: string) => pattern.replace(/^\^?\.\*\??/, '').replace(/(^|[^\\])\.\*\??\$?$/, '$1') || '.';
 export function githubExcludePatternProblem(pattern: string): 'length' | 'unsafe' | 'invalid' | null {
-  if (!pattern.length || pattern.length > githubCorpusLimits.excludePatternLength) return 'length';
+  if (!pattern.length) return 'length';
   if (!patternShape(redundant(pattern))) return 'unsafe';
   try {
     new RegExp(pattern, 'su');
@@ -89,7 +89,6 @@ export const githubCorpusSelectionSchema = z
     scope: z.literal('all').optional(),
     repositories: z
       .array(githubRepositoryNameSchema)
-      .max(githubCorpusLimits.repositories)
       .refine(
         names =>
           new Set(names.map(name => name.toLowerCase())).size === names.length &&
@@ -97,7 +96,7 @@ export const githubCorpusSelectionSchema = z
         'Repositories must be unique and sorted',
       ),
     kinds: githubCorpusKindsSchema,
-    excludePaths: z.array(githubExcludePatternSchema).max(githubCorpusLimits.excludePatterns).optional(),
+    excludePaths: z.array(githubExcludePatternSchema).optional(),
     after: z.iso.date().optional(),
   })
   .refine(
@@ -252,14 +251,14 @@ export const githubKnowledgeConfigureSchema = z.strictObject({
   commandId: z.uuid(),
   accountId: z.uuid(),
   selection: githubCorpusSelectionSchema,
-  memberIds: z.array(z.uuid()).max(100),
+  memberIds: z.array(z.uuid()),
 });
 export const githubKnowledgeSettingsSchema = z.strictObject({
   commandId: z.uuid(),
   kinds: githubCorpusKindsSchema,
-  excludePaths: z.array(githubExcludePatternSchema).max(githubCorpusLimits.excludePatterns),
+  excludePaths: z.array(githubExcludePatternSchema),
   after: z.iso.date().nullable(),
-  excludedRepositories: z.array(githubRepositoryIdSchema).max(githubCorpusLimits.repositories),
+  excludedRepositories: z.array(githubRepositoryIdSchema),
 });
 export const githubKnowledgeManageSchema = z.strictObject({
   commandId: z.uuid(),
@@ -312,7 +311,7 @@ export const githubKnowledgeRepositoryCountsSchema = z.strictObject({
 export const githubKnowledgeSourceSchema = z.strictObject({
   sourceId: z.uuid(),
   selection: githubCorpusSelectionSchema.nullable(),
-  memberIds: z.array(z.uuid()).max(101),
+  memberIds: z.array(z.uuid()),
   title: z.string().max(2048),
   canManage: z.boolean(),
   state: z.enum(['active', 'paused', 'disconnected', 'removed']),
@@ -322,7 +321,7 @@ export const githubKnowledgeSourceSchema = z.strictObject({
   connection: z.enum(['connected', 'reconnect-required']),
   accountId: z.uuid().nullable(),
   repositoryCounts: githubKnowledgeRepositoryCountsSchema.nullable(),
-  repositories: z.array(githubKnowledgeRepositorySchema).max(githubCorpusLimits.repositories).nullable(),
+  repositories: z.array(githubKnowledgeRepositorySchema).nullable(),
   counts: z
     .strictObject({
       total: z.number().int().nonnegative(),

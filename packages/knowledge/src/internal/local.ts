@@ -299,8 +299,7 @@ export function createLocalKnowledge({ runtime, files, recognition, recognitionA
     const actor = await transaction(workspaceId, userId, false, async (_tx, human) => human);
     const download = input.input.kind === 'file' ? await files.download(workspaceId, userId, input.input.fileId) : null;
     const bytes = input.input.kind === 'note' ? Buffer.from(input.input.text, 'utf8') : download?.bytes;
-    if (!bytes || bytes.byteLength < 1 || bytes.byteLength > knowledgeLimits.originalBytes)
-      throw new KnowledgeError('quota');
+    if (!bytes || bytes.byteLength < 1) throw new KnowledgeError('quota');
     const filename = download?.name ?? 'note.md';
     const mediaType = download?.mediaType ?? 'text/markdown';
     return transaction(workspaceId, actor, true, async (tx, human) => {

@@ -200,16 +200,6 @@ export function hostedMethods(options: WorkspaceMcpOptions, store: McpStore) {
           )
         ).rowCount
       ) {
-        const { count } = z
-          .object({ count: z.number() })
-          .parse(
-            (
-              await tx.client.query(
-                `SELECT count(*)::integer AS count FROM ${table(tx, 'builds')} WHERE started_at>clock_timestamp()-interval '1 day'`,
-              )
-            ).rows[0],
-          );
-        if (count >= hostedLimits.dailyBuilds) throw new McpError('limit');
         buildId = randomUUID();
         await tx.client.query(`INSERT INTO ${table(tx, 'builds')} (id,integration_id,package_key) VALUES ($1,$2,$3)`, [
           buildId,

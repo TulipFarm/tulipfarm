@@ -21,9 +21,6 @@ import {
 import { log } from '@tulipfarm/observability';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import {
-  followUpChainHours,
-  followUpChainLimit,
-  followUpMaximumMinutes,
   followUpReaction,
   followUpReactionMinutes,
   followUpViewSchema,
@@ -118,7 +115,7 @@ export function followUpPrompt(
   standalone = false,
 ) {
   return [
-    `Scheduled follow-up, requested at ${row.created_at.toISOString()} (follow-up ${row.chain_depth} of at most ${followUpChainLimit} in its chain).`,
+    `Scheduled follow-up, requested at ${row.created_at.toISOString()} (follow-up ${row.chain_depth} in its chain).`,
     'The requester is not watching live. Do the instruction now with fresh data, using your normal tools and their access, and report the result. Do not ask questions first; if something blocks you, say what and stop.',
     ...(standalone
       ? ['Earlier messages in this chat are not available to you; the instruction is all the context you have.']
@@ -359,25 +356,16 @@ export function createFollowUps(runtime: AgentStorage, capture?: (sources: reado
       if (minutes < 0.9)
         return refused(
           'too-soon',
-          'Follow-ups can be scheduled from 1 minute to 24 hours from now; this time is less than 1 minute away. Tell the person this limit. If the time has passed or is now, do the work now instead, or ask for a later time.',
-        );
-      if (minutes > followUpMaximumMinutes + 1)
-        return refused(
-          'too-late',
-          'Follow-ups can be scheduled from 1 minute to 24 hours from now; this time is more than 24 hours away. Tell the person this limit and that it was not scheduled; for later or repeating work suggest an agent schedule or a workflow.',
+          'Follow-ups must be scheduled at least 1 minute from now; this time is less than 1 minute away. Tell the person this limit. If the time has passed or is now, do the work now instead, or ask for a later time.',
         );
       if (due.getTime() < now.getTime() + 60_000) due = new Date(now.getTime() + 60_000);
       const parent = binding.parent;
       const depth = parent ? parent.chain_depth + 1 : 1;
       const chainStarted = parent ? parent.chain_started_at : now;
-      if (
-        depth > followUpChainLimit ||
-        due.getTime() > chainStarted.getTime() + followUpChainHours * 3_600_000 ||
-        (parent && parent.membership_id !== actor.membershipId)
-      )
+      if (parent && parent.membership_id !== actor.membershipId)
         return refused(
           'chain-limit',
-          `This chain of follow-ups reached its limit of ${followUpChainLimit} follow-ups or ${followUpChainHours} hours since the first request. Do not schedule another. Report the current result to the person now and say they can ask again.`,
+          'A follow-up chain cannot cross between different members. Report the current result to the person now and say they can ask again.',
         );
       const pending = Number(
         (

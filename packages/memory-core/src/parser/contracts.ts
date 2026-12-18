@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { chunkSchema, knowledgeLimits } from '../document-contracts.js';
+import { chunkSchema } from '../document-contracts.js';
 import { coverageGapSchema } from './media-contracts.js';
 
 export const parserLimits = Object.freeze({
@@ -109,37 +109,32 @@ export const metadataSchema = z.strictObject({
   rawTextFallback: z.boolean().optional(),
 });
 
-export const resultSchema = z
-  .strictObject({
-    markdown: z
-      .string()
-      .min(1)
-      .refine(value => Buffer.byteLength(value) <= knowledgeLimits.normalizedBytes),
-    pages: z.number().int().min(0).max(knowledgeLimits.pages),
-    tokens: z.number().int().min(1).max(knowledgeLimits.tokens),
-    chunks: z.array(chunkSchema).min(1).max(knowledgeLimits.chunksPerRevision),
-    gaps: z.array(coverageGapSchema).max(10_000),
-    profile: z.union([
-      z.strictObject({
-        id: z.string(),
-        engine: z.enum(['text', 'anydoc', 'image']),
-        version: z.string(),
-        normalization: z.string(),
-        ocr: z.literal('disabled'),
-        fallback: z.enum(['unsupported', 'malformed']).optional(),
-      }),
-      z.strictObject({
-        id: z.string(),
-        engine: z.enum(['text', 'anydoc', 'image']),
-        version: z.string(),
-        normalization: z.string(),
-        ocr: z.literal('vision'),
-        ocrModel: z.string().min(1).max(256),
-        ocrPrompt: z.string().min(1).max(64),
-      }),
-    ]),
-  })
-  .refine(value => value.chunks.reduce((sum, chunk) => sum + chunk.tokens, 0) <= knowledgeLimits.tokens);
+export const resultSchema = z.strictObject({
+  markdown: z.string().min(1),
+  pages: z.number().int().min(0),
+  tokens: z.number().int().min(1),
+  chunks: z.array(chunkSchema).min(1),
+  gaps: z.array(coverageGapSchema),
+  profile: z.union([
+    z.strictObject({
+      id: z.string(),
+      engine: z.enum(['text', 'anydoc', 'image']),
+      version: z.string(),
+      normalization: z.string(),
+      ocr: z.literal('disabled'),
+      fallback: z.enum(['unsupported', 'malformed']).optional(),
+    }),
+    z.strictObject({
+      id: z.string(),
+      engine: z.enum(['text', 'anydoc', 'image']),
+      version: z.string(),
+      normalization: z.string(),
+      ocr: z.literal('vision'),
+      ocrModel: z.string().min(1).max(256),
+      ocrPrompt: z.string().min(1).max(64),
+    }),
+  ]),
+});
 export type KnowledgeParseResult = z.infer<typeof resultSchema>;
 export type KnowledgeChunk = KnowledgeParseResult['chunks'][number];
 

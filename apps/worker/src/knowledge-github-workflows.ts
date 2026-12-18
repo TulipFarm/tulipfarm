@@ -2,7 +2,7 @@ import { proxyActivities } from '@temporalio/workflow';
 import type { createGitHubKnowledgeActivities } from './knowledge-github-activities.ts';
 
 const { processGitHubKnowledge } = proxyActivities<ReturnType<typeof createGitHubKnowledgeActivities>>({
-  startToCloseTimeout: '15 minutes',
+  startToCloseTimeout: '60 minutes',
   heartbeatTimeout: '5 minutes',
   retry: { maximumAttempts: 1 },
 });

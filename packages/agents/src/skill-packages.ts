@@ -4,7 +4,6 @@ import { canonicalJson } from '@tulipfarm/tables/canonical';
 import {
   SkillPackageError,
   skillMetadataSchema,
-  skillPackageLimits,
   skillPackageManifestSchema,
   skillPackageSchema,
   skillPathSchema,
@@ -16,7 +15,6 @@ export const skillBytesDigest = (bytes: Uint8Array) => createHash('sha256').upda
 export const skillDefinitionRevision = (definition: object) => skillBytesDigest(Buffer.from(canonicalJson(definition)));
 
 export function readSkillDocument(bytes: Uint8Array, directoryName?: string) {
-  if (bytes.byteLength > skillPackageLimits.skillBytes) throw new SkillPackageError('package-limit');
   let text: string;
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -37,18 +35,12 @@ export function readSkillDocument(bytes: Uint8Array, directoryName?: string) {
   if (!metadata.success || (directoryName !== undefined && metadata.data.name !== directoryName))
     throw new SkillPackageError('invalid-package');
   const instructions = match[2]!.trim();
-  if (!instructions || instructions.length > 32000 || instructions.includes('\0'))
-    throw new SkillPackageError('invalid-package');
+  if (!instructions || instructions.includes('\0')) throw new SkillPackageError('invalid-package');
   return { metadata: metadata.data, instructions };
 }
 
 export function buildSkillPackage(input: readonly SkillPackageFile[], directoryName?: string) {
-  if (
-    !input.length ||
-    input.length > skillPackageLimits.files ||
-    input.reduce((sum, file) => sum + file.bytes.byteLength, 0) > skillPackageLimits.bytes
-  )
-    throw new SkillPackageError('package-limit');
+  if (!input.length) throw new SkillPackageError('package-limit');
   const files = input
     .map(file => ({ path: skillPathSchema.parse(file.path), bytes: Uint8Array.from(file.bytes) }))
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));

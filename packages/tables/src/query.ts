@@ -91,22 +91,19 @@ const metricKinds: Record<Exclude<MetricFunction, 'count'>, readonly TableField[
   max: ['numeric', 'date', 'timestamp'],
 };
 
-const literalSchema = z.string().max(queryLimits.literalCharacters);
+const literalSchema = z.string();
 const queryFieldIdSchema = z.uuid().toLowerCase();
 export const queryRuleSchema = z.strictObject({
   kind: z.literal('rule'),
   fieldId: queryFieldIdSchema,
   op: z.enum(queryOps),
-  values: z.array(literalSchema).max(queryLimits.values).default([]),
+  values: z.array(literalSchema).default([]),
 });
 export type QueryRule = z.infer<typeof queryRuleSchema>;
 export type QueryGroup = { kind: 'all' | 'any'; nodes: QueryNode[] };
 export type QueryNode = QueryRule | QueryGroup;
 export const queryNodeSchema: z.ZodType<QueryNode> = z.lazy(() =>
-  z.union([
-    queryRuleSchema,
-    z.strictObject({ kind: z.enum(['all', 'any']), nodes: z.array(queryNodeSchema).max(queryLimits.nodes) }),
-  ]),
+  z.union([queryRuleSchema, z.strictObject({ kind: z.enum(['all', 'any']), nodes: z.array(queryNodeSchema) })]),
 );
 export const querySortSchema = z.strictObject({
   fieldId: queryFieldIdSchema,
@@ -120,32 +117,28 @@ export type QueryMetric = z.infer<typeof queryMetricSchema>;
 const common = {
   version: z.literal(2),
   where: queryNodeSchema.nullable().default(null),
-  search: z.string().trim().min(1).max(queryLimits.searchCharacters).optional(),
+  search: z.string().trim().min(1).optional(),
   after: cursorSchema.optional(),
 };
 export const tableRowsQuerySchema = z.strictObject({
   ...common,
   mode: z.literal('rows'),
-  select: z.array(queryFieldIdSchema).min(1).max(64).optional(),
-  sort: z.array(querySortSchema).max(queryLimits.sortKeys).default([]),
+  select: z.array(queryFieldIdSchema).min(1).optional(),
+  sort: z.array(querySortSchema).default([]),
   limit: z.int().min(1).max(queryLimits.pageSize).default(50),
 });
 export const tableSummaryQuerySchema = z.strictObject({
   ...common,
   mode: z.literal('summary'),
-  groupBy: z.array(queryFieldIdSchema).max(queryLimits.groupBy).default([]),
+  groupBy: z.array(queryFieldIdSchema).default([]),
   metrics: z
     .array(queryMetricSchema)
     .min(1)
-    .max(queryLimits.metrics)
     .default([{ fn: 'count' }]),
   order: z
     .strictObject({
       kind: z.enum(['group', 'metric']),
-      index: z
-        .int()
-        .min(0)
-        .max(queryLimits.metrics - 1),
+      index: z.int().min(0),
       direction: sortDirectionSchema,
     })
     .optional(),
@@ -159,7 +152,7 @@ export type TableSummaryQuery = z.infer<typeof tableSummaryQuerySchema>;
 export const tableQueryRequestSchema = z.union([
   z.strictObject({ query: tableQuerySchema }),
   z.strictObject({
-    rsql: z.string().max(queryLimits.rsqlCharacters),
+    rsql: z.string(),
     options: z.union([tableRowsQuerySchema.omit({ where: true }), tableSummaryQuerySchema.omit({ where: true })]),
   }),
 ]);
@@ -338,8 +331,6 @@ export function normalizeLiteral(
     issues.push({ code, selector, value: raw, message });
     return null;
   };
-  if (raw.length > queryLimits.literalCharacters)
-    return invalid(`Values are limited to ${queryLimits.literalCharacters} characters.`);
   switch (field.kind) {
     case 'text':
       return raw;
@@ -491,26 +482,8 @@ function fromAst(
     issues.push({ code: 'invalid-value', selector, message: `${node.operator} takes one value, not a list.` });
     return null;
   }
-  if (literals.length > queryLimits.values) {
-    issues.push({ code: 'too-many-values', selector, message: `Lists are limited to ${queryLimits.values} values.` });
-    return null;
-  }
   const values = literals.map(literal => normalizeLiteral(field, literal, issues, selector, references));
   return { kind: 'rule', fieldId: field.id, op, values: values.filter((value): value is string => value !== null) };
-}
-
-function measure(node: QueryNode, depth = 1): { depth: number; comparisons: number; nodes: number } {
-  if (node.kind === 'rule') return { depth, comparisons: 1, nodes: 1 };
-  return node.nodes
-    .map(child => measure(child, depth + 1))
-    .reduce(
-      (sum, item) => ({
-        depth: Math.max(sum.depth, item.depth),
-        comparisons: sum.comparisons + item.comparisons,
-        nodes: sum.nodes + item.nodes,
-      }),
-      { depth, comparisons: 0, nodes: 1 },
-    );
 }
 
 export function simplifyWhere(node: QueryNode | null): QueryNode | null {
@@ -530,21 +503,7 @@ export function validateWhere(
 ): QueryNode | null {
   const simplified = simplifyWhere(where);
   if (!simplified) return null;
-  const size = measure(simplified),
-    issues: QueryIssue[] = [];
-  if (size.depth > queryLimits.depth)
-    issues.push({ code: 'too-deep', message: `Groups can be nested at most ${queryLimits.depth} levels deep.` });
-  if (size.comparisons > queryLimits.comparisons)
-    issues.push({
-      code: 'too-many-rules',
-      message: `A search can have at most ${queryLimits.comparisons} conditions.`,
-    });
-  if (size.nodes > queryLimits.nodes)
-    issues.push({
-      code: 'too-many-rules',
-      message: `A search can have at most ${queryLimits.nodes} conditions and groups.`,
-    });
-  if (issues.length) throw new TableQueryError(issues);
+  const issues: QueryIssue[] = [];
   const visit = (node: QueryNode): QueryNode => {
     if (node.kind !== 'rule') return { kind: node.kind, nodes: node.nodes.map(visit) };
     const field = definition.fields.find(item => item.id === node.fieldId);
@@ -592,10 +551,6 @@ export function parseRsql(
   text: string,
   references: ReferenceNames = {},
 ): QueryNode | null {
-  if (text.length > queryLimits.rsqlCharacters)
-    throw new TableQueryError([
-      { code: 'too-large', message: `Queries are limited to ${queryLimits.rsqlCharacters} characters.` },
-    ]);
   if (!text.trim()) return null;
   let ast: ExpressionNode;
   try {
@@ -610,11 +565,6 @@ export function parseRsql(
   const issues: QueryIssue[] = [],
     budget = { comparisons: 0 };
   const where = fromAst(ast, definition, queryCapabilities(definition), issues, budget, references);
-  if (budget.comparisons > queryLimits.comparisons)
-    issues.push({
-      code: 'too-many-rules',
-      message: `A search can have at most ${queryLimits.comparisons} conditions.`,
-    });
   if (issues.length) throw new TableQueryError(issues);
   return validateWhere(definition, where, references);
 }

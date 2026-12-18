@@ -51,7 +51,7 @@ export const knowledgeRetrievalDocumentSchema = z.strictObject({
     .array(
       z.strictObject({
         citationId,
-        heading: z.string().max(2048),
+        heading: z.string(),
         text: z.string().max(knowledgeRetrievalLimits.initialCharacters),
         truncated: z.boolean(),
         location: knowledgeLocationSchema.optional(),

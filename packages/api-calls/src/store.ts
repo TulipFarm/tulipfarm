@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { AccessDenied, currentMember, lockAuthorization, type HumanActor } from '@tulipfarm/access';
 import { commonCompatibility, qualified, type SqlClient } from '@tulipfarm/workspace-storage/runtime';
 import {
-  API_CALL_LIMITS,
   ApiCallError,
   apiCallStatuses,
   apiMethods,
@@ -44,7 +43,6 @@ export type ApiCallOrigin =
   | { kind: 'task'; taskId: string; runId: string };
 
 export const API_CALL_APPROVAL_MS = 24 * 60 * 60 * 1000;
-const slotRetryMs = 200;
 const sendingGraceMs = 30_000;
 const previewBytes = 16 * 1024;
 
@@ -81,53 +79,18 @@ const originColumns = (origin: ApiCallOrigin) =>
 async function lockWorkspace(tx: ApiCallTransaction, workspaceId: string) {
   await tx.client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`api-calls:${workspaceId}`]);
 }
-async function inFlight(tx: ApiCallTransaction) {
-  return Number(
-    (
-      await tx.client.query(
-        `SELECT count(*)::int AS n FROM ${callTable(tx)} WHERE status='sending' AND deadline_at > clock_timestamp()`,
-      )
-    ).rows[0].n,
-  );
-}
-async function originCalls(tx: ApiCallTransaction, origin: ApiCallOrigin) {
-  return Number(
-    (
-      await tx.client.query(
-        `SELECT count(*)::int AS n FROM ${callTable(tx)} WHERE ${origin.kind === 'chat' ? 'turn_id' : 'run_id'}=$1`,
-        [origin.kind === 'chat' ? origin.turnId : origin.runId],
-      )
-    ).rows[0].n,
-  );
-}
-const callLimit = () =>
-  new ApiCallError(
-    'call-limit',
-    `This turn or run already made ${API_CALL_LIMITS.callsPerScope} API calls. Summarize what you have instead.`,
-  );
 
 async function withSlot<T>(
   storage: ApiCallStorage,
   workspaceId: string,
-  deadline: number,
-  signal: AbortSignal | undefined,
+  _deadline: number,
+  _signal: AbortSignal | undefined,
   attempt: (tx: ApiCallTransaction) => Promise<T>,
 ): Promise<T> {
-  for (;;) {
-    const admitted = await storage.transaction(workspaceId, commonCompatibility, async tx => {
-      await lockWorkspace(tx, workspaceId);
-      if ((await inFlight(tx)) >= API_CALL_LIMITS.inFlightPerWorkspace) return { busy: true as const };
-      return { busy: false as const, value: await attempt(tx) };
-    });
-    if (!admitted.busy) return admitted.value;
-    signal?.throwIfAborted();
-    if (Date.now() + slotRetryMs >= deadline)
-      throw new ApiCallError(
-        'timeout',
-        'Too many API calls are running in this workspace. Nothing was sent. Try again shortly.',
-      );
-    await new Promise(resolve => setTimeout(resolve, slotRetryMs));
-  }
+  return storage.transaction(workspaceId, commonCompatibility, async tx => {
+    await lockWorkspace(tx, workspaceId);
+    return attempt(tx);
+  });
 }
 
 async function finish(tx: ApiCallTransaction, id: string, outcome: ApiCallOutcome) {
@@ -145,7 +108,6 @@ export function apiCallLedger(
     async start(call, deadline, signal) {
       const id = randomUUID();
       await withSlot(storage, input.workspaceId, deadline, signal, async tx => {
-        if ((await originCalls(tx, input.origin)) >= API_CALL_LIMITS.callsPerScope) throw callLimit();
         await tx.client.query(
           `INSERT INTO ${callTable(tx)} (id, membership_id, origin_kind, conversation_id, turn_id, generation, task_id, run_id, method, redacted_url, host, timeout_ms, status, deadline_at)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'sending', clock_timestamp() + $12::int * interval '1 millisecond')`,
@@ -287,7 +249,6 @@ export async function proposeApiCall(
     await storage.transaction(input.workspaceId, commonCompatibility, async tx => {
       await lockWorkspace(tx, input.workspaceId);
       if ((await loadRow(tx, input.callId, false)) !== undefined) return;
-      if ((await originCalls(tx, input.origin)) >= API_CALL_LIMITS.callsPerScope) throw callLimit();
       await tx.client.query(
         `INSERT INTO ${callTable(tx)} (id, membership_id, origin_kind, conversation_id, turn_id, generation, task_id, run_id, method, redacted_url, host, request, secrets, purpose, digest, timeout_ms, status, expires_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'awaiting-approval', clock_timestamp() + $17 * interval '1 millisecond')`,

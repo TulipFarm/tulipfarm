@@ -41,7 +41,7 @@ export const scheduleFollowUpCallSchema = z.strictObject({
     .number()
     .finite()
     .optional()
-    .describe(`Minutes from now, ${followUpMinimumMinutes} to ${followUpMaximumMinutes}. Give this or at, not both.`),
+    .describe(`Minutes from now, at least ${followUpMinimumMinutes}. Give this or at, not both.`),
   at: z.iso
     .datetime({ offset: true })
     .optional()

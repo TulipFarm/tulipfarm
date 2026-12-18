@@ -181,10 +181,10 @@ const nameSchema = z
   .refine(value => [...value].every(char => char.charCodeAt(0) >= 32) && !/[\uD800-\uDFFF]/u.test(value));
 const conversionSchema = z.enum(['text', 'numeric', 'boolean', 'date', 'timestamp']);
 const conversionsSchema = z.record(nameSchema, conversionSchema);
-const csvRowSchema = z.array(z.string()).max(importLimits.columns);
+const csvRowSchema = z.array(z.string());
 const headerSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('row'), row: z.int().min(1).max(100001) }),
-  z.strictObject({ kind: z.literal('provided'), names: z.array(nameSchema).min(1).max(64) }),
+  z.strictObject({ kind: z.literal('row'), row: z.int().min(1) }),
+  z.strictObject({ kind: z.literal('provided'), names: z.array(nameSchema).min(1) }),
 ]);
 const tabular = { header: headerSchema, conversions: conversionsSchema, empty: z.enum(['null', 'text']) };
 const fileTabular = {
@@ -348,7 +348,6 @@ async function safe<T>(operation: () => Promise<T>): Promise<T> {
   }
 }
 function headers(values: unknown[]): string[] {
-  if (values.length > importLimits.columns) throw new TableImportError('column-limit');
   const names = validated(z.array(nameSchema).min(1), values, 'invalid-header');
   if (new Set(names).size !== names.length) throw new TableImportError('duplicate-header');
   return names;
@@ -363,8 +362,7 @@ function value(cell: Scalar, kind: z.infer<typeof conversionSchema>, empty: 'nul
     cell = kind === 'date' ? cell.toISOString().slice(0, 10) : cell.toISOString();
   }
   const text = String(cell);
-  if (text.length > importLimits.cellCharacters || text.includes('\u0000') || /[\uD800-\uDFFF]/u.test(text))
-    throw new TableImportError('invalid-value');
+  if (text.includes('\u0000') || /[\uD800-\uDFFF]/u.test(text)) throw new TableImportError('invalid-value');
   switch (kind) {
     case 'text':
       return { kind, value: text };
@@ -417,13 +415,11 @@ function collector(
   return {
     add(cells: Scalar[], spreadsheet = false) {
       ordinal++;
-      if (ordinal > importLimits.rows + 1) throw new TableImportError('row-limit');
       if (!names) {
         if (selection.header.kind !== 'row' || ordinal < selection.header.row) return;
         names = headers(cells);
         return;
       }
-      if (rows.length >= importLimits.rows) throw new TableImportError('row-limit');
       if (cells.length > names.length || (!spreadsheet && cells.length !== names.length))
         throw new TableImportError('malformed-row', { row: rows.length + 1, sourceRow: ordinal, source });
       rows.push(
@@ -473,7 +469,6 @@ async function checkArchive(bytes: Uint8Array) {
           reject(new TableImportError('malformed-file'));
           return;
         }
-        let total = 0;
         let settled = false;
         const names = new Set<string>();
         const fail = (code: TableImportError['code']) => {
@@ -497,11 +492,6 @@ async function checkArchive(bytes: Uint8Array) {
             return;
           }
           names.add(entry.fileName);
-          total += entry.uncompressedSize;
-          if (total > importLimits.expandedBytes || names.size > importLimits.archiveEntries) {
-            fail('byte-limit');
-            return;
-          }
           zip.openReadStream(entry, (streamError, stream) => {
             if (streamError || !stream) {
               fail('malformed-file');
@@ -540,7 +530,7 @@ const columnKey = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase
 type HeaderCandidate = { sheet?: string; row: number; width: number };
 
 function headerWidth(cells: unknown[], fields: string[][]) {
-  const parsed = z.array(nameSchema).min(1).max(importLimits.columns).safeParse(cells);
+  const parsed = z.array(nameSchema).min(1).safeParse(cells);
   if (!parsed.success) return 0;
   const names = parsed.data.map(columnKey);
   if (new Set(names).size !== names.length) return 0;
@@ -577,7 +567,7 @@ async function csvHeaders(
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     Readable.from([text]).pipe(parser);
     for await (const cells of parser) {
-      if (++row > importLimits.rows + 1) break;
+      ++row;
       if (header?.kind === 'row' && row !== header.row) continue;
       const width = headerWidth(cells, fields);
       if (width) candidates.push({ row, width, delimiter });
@@ -631,7 +621,7 @@ export async function fitFileImportSelection(
   fields: string[][] = [],
 ): Promise<{ selection: FileImportSelection; adjustments: ImportAdjustment[] }> {
   const requested = validated(fileImportPreparationSchema, input, 'invalid-selection');
-  if (!bytes.byteLength || bytes.byteLength > importLimits.bytes) throw new TableImportError('byte-limit');
+  if (!bytes.byteLength) throw new TableImportError('byte-limit');
   const format = requested.format ?? (bytes[0] === 0x50 && bytes[1] === 0x4b ? 'xlsx' : 'csv');
   let selection: FileImportSelection;
   const adjustments: ImportAdjustment[] = [];
@@ -689,10 +679,9 @@ export async function fitFileImportSelection(
     const candidates: HeaderCandidate[] = [];
     if (fields.length && requested.header?.kind !== 'provided')
       for (const sheet of sheets) {
-        for (let row = 1; row <= Math.min(sheet.rowCount, importLimits.rows + 1); row++) {
+        for (let row = 1; row <= sheet.rowCount; row++) {
           if (requested.header?.kind === 'row' && row !== requested.header.row) continue;
           const cells = sheet.getRow(row);
-          if (cells.cellCount > importLimits.columns) continue;
           const width = headerWidth(
             Array.from({ length: cells.cellCount }, (_, column) => cells.getCell(column + 1).value),
             fields,
@@ -793,7 +782,6 @@ export async function parseImportFile(bytes: Uint8Array, input: unknown): Promis
 export const pastedImportRowLimit = 1000;
 
 export async function preparePastedImport(text: string, definition: TableDefinition, revision: string) {
-  if (Buffer.byteLength(text) > importLimits.bytes) throw new TableImportError('byte-limit');
   if (!text.trim()) return { error: 'empty-paste' as const };
   const bytes = Buffer.from(text);
   const { selection } = await fitFileImportSelection(
@@ -802,8 +790,6 @@ export async function preparePastedImport(text: string, definition: TableDefinit
     [definition.fields.map(field => field.label)],
   );
   const rows = await parseImportFile(bytes, selection);
-  if (rows.length > pastedImportRowLimit)
-    return { error: 'row-limit' as const, count: rows.length, limit: pastedImportRowLimit };
   if (!rows.length) return { error: 'empty-paste' as const };
   const key = (name: string) => name.trim().toLocaleLowerCase('en-US');
   const columns = Object.keys(rows[0]!);
@@ -876,7 +862,7 @@ async function fileCells(
   selection: FileImportSelection,
   visit: (cells: Scalar[]) => boolean | void,
 ) {
-  if (!bytes.byteLength || bytes.byteLength > importLimits.bytes) throw new TableImportError('byte-limit');
+  if (!bytes.byteLength) throw new TableImportError('byte-limit');
   try {
     if (selection.format === 'csv') {
       const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -898,8 +884,6 @@ async function fileCells(
       await workbook.xlsx.read(Readable.from([Buffer.from(bytes)]));
       const sheet = workbook.getWorksheet(selection.sheet);
       if (!sheet) throw new TableImportError('invalid-selection');
-      if (sheet.rowCount > importLimits.rows + 1) throw new TableImportError('row-limit');
-      if (sheet.columnCount > importLimits.columns) throw new TableImportError('column-limit');
       for (let index = 1; index <= sheet.rowCount; index++) {
         const row = sheet.getRow(index);
         const cells: Scalar[] = [];
@@ -926,14 +910,7 @@ function integrationRows(result: unknown, selection: IntegrationSelection) {
       throw new TableImportError('invalid-selection');
     target = validated(z.record(z.string(), z.unknown()), target, 'invalid-selection')[part];
   }
-  const entries =
-    selection.format === 'object'
-      ? [target]
-      : validated(
-          z.array(z.unknown()).max(importLimits.rows + (selection.format === 'matrix' ? 1 : 0)),
-          target,
-          'row-limit',
-        );
+  const entries = selection.format === 'object' ? [target] : validated(z.array(z.unknown()), target, 'row-limit');
   const output = collector(
     selection.format === 'matrix'
       ? selection
@@ -1014,7 +991,7 @@ export function createTableImports(options: TableImportOptions) {
     );
     if (!result.rowCount) throw new AccessDenied();
     return validated(
-      z.object({ object_key: z.uuid(), size: z.int().positive().max(importLimits.bytes), sha256: digestSchema }),
+      z.object({ object_key: z.uuid(), size: z.int().positive(), sha256: digestSchema }),
       result.rows[0],
       'byte-limit',
     );
@@ -1052,18 +1029,17 @@ export function createTableImports(options: TableImportOptions) {
     if (!result.rowCount) throw new TableImportError('snapshot-unavailable');
   }
   async function readBytes(key: string) {
-    const lengthBytes = await options.snapshots.read(`${key}.length`, 8);
+    const lengthBytes = await options.snapshots.read(`${key}.length`, 16);
     const encoded = new TextDecoder('utf-8', { fatal: true }).decode(lengthBytes);
-    if (!/^[0-9]{8}$/.test(encoded)) throw new TableImportError('snapshot-unavailable');
+    if (!/^[0-9]+$/.test(encoded)) throw new TableImportError('snapshot-unavailable');
     const length = Number(encoded);
-    if (length < 1 || length > importLimits.bytes) throw new TableImportError('byte-limit');
+    if (length < 1) throw new TableImportError('byte-limit');
     const bytes = await options.snapshots.read(key, length);
     if (bytes.byteLength !== length) throw new TableImportError('byte-limit');
     return bytes;
   }
   async function save(key: string, payload: unknown) {
     const bytes = Buffer.from(canonicalJson(payload));
-    if (bytes.byteLength > importLimits.bytes) throw new TableImportError('byte-limit');
     await options.snapshots.putIfAbsent(key, bytes);
     await options.snapshots.putIfAbsent(`${key}.length`, Buffer.from(String(bytes.byteLength).padStart(8, '0')));
     if (sha(await readBytes(key)) !== sha(bytes)) throw new TableImportError('snapshot-conflict');
@@ -1168,7 +1144,6 @@ export function createTableImports(options: TableImportOptions) {
           },
           'snapshot-unavailable',
         );
-        if (Buffer.byteLength(canonicalJson(envelope)) > importLimits.bytes) throw new TableImportError('byte-limit');
         integrationRows(envelope.result, selection);
         return runtime.transaction(workspaceId, commonCompatibility, async tx => {
           await authorize(tx);

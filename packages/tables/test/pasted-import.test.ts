@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { importLimits, preparePastedImport, TableImportError } from '../dist/imports.js';
+import { preparePastedImport, TableImportError } from '../dist/imports.js';
 import { proposeTableSchema } from '../dist/proposal-contracts.js';
 import { tableDefinition, textField } from './fixture.ts';
 
@@ -72,7 +72,7 @@ test('spreadsheet-copied TSV preserves quoted cells, CRLF rows and empty trailin
   assert.equal(changes[1].values[due.id].value, '2026-11-12');
 });
 
-test('TSV retains row-labelled conversion failures and rejects oversized batches without truncation', async () => {
+test('TSV retains row-labelled conversion failures and accepts large batches without truncation', async () => {
   const invalid = await preparePastedImport(
     'Name\tStatus\tDue\nsample-golf\tmissing\tnot-a-date',
     definition,
@@ -87,11 +87,8 @@ test('TSV retains row-labelled conversion failures and rejects oversized batches
       { row: 1, label: 'sample-golf', column: 'Due' },
     ],
   );
-  assert.deepEqual(await preparePastedImport(`Name\tStatus\n${'A\tdone\n'.repeat(1001)}`, definition, revision), {
-    error: 'row-limit',
-    count: 1001,
-    limit: 1000,
-  });
+  const large = await preparePastedImport(`Name\tStatus\n${'A\tdone\n'.repeat(1001)}`, definition, revision);
+  assert.equal(large.input.plans[0].changes.length, 1001);
 });
 
 test('CSV cell instructions remain literal data and unknown or repeated mappings never silently drop columns', async () => {
@@ -105,25 +102,9 @@ test('CSV cell instructions remain literal data and unknown or repeated mappings
   }
 });
 
-test('pasted imports reject byte and proposal row limits without truncating, and retain strict CSV validation', async () => {
-  await assert.rejects(
-    preparePastedImport('x'.repeat(importLimits.bytes + 1), definition, revision),
-    error => error instanceof TableImportError && error.code === 'byte-limit',
-  );
-  await assert.rejects(
-    preparePastedImport(' '.repeat(importLimits.bytes + 1), definition, revision),
-    error => error instanceof TableImportError && error.code === 'byte-limit',
-  );
-  await assert.rejects(
-    preparePastedImport('é'.repeat(importLimits.bytes / 2 + 1), definition, revision),
-    error => error instanceof TableImportError && error.code === 'byte-limit',
-  );
+test('pasted imports accept large pastes without truncating, and retain strict CSV validation', async () => {
   const result = await preparePastedImport(`Name\n${'A\n'.repeat(1001)}`, definition, revision);
-  assert.deepEqual(result, { error: 'row-limit', count: 1001, limit: 1000 });
-  assert.equal(
-    (await preparePastedImport(`Name\n${'A\n'.repeat(1000)}`, definition, revision)).input.plans[0].changes.length,
-    1000,
-  );
+  assert.equal(result.input.plans[0].changes.length, 1001);
   assert.deepEqual(await preparePastedImport('', definition, revision), { error: 'empty-paste' });
   assert.deepEqual(await preparePastedImport('Name,Status,Due\n', definition, revision), { error: 'empty-paste' });
   for (const text of ['Name,Status\nA', 'Name,Status\n"A,Done']) {

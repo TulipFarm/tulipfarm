@@ -313,10 +313,10 @@ export const definitionSchema = z
     id: tableIdSchema,
     owningTeamId: teamIdSchema,
     label: label('Human-readable table title; it defines the shape shown to people.', 'Customer orders'),
-    fields: z.array(fieldSchema).max(64).meta({
+    fields: z.array(fieldSchema).meta({
       description: 'The fields that define the shape of each row; a row is one instance of this table.',
     }),
-    uniqueKeys: z.array(uniqueKeySchema).max(64).meta({
+    uniqueKeys: z.array(uniqueKeySchema).meta({
       description: 'Optional uniqueness rules across fields; use these when a business identifier must not repeat.',
     }),
   })

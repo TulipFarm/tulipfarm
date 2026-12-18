@@ -597,7 +597,7 @@ export async function createBrowserHost(options: HostOptions) {
     let session: Session | undefined;
     await context.exposeBinding('__tfClipboardWrite', (_source, value: unknown) => {
       if (typeof value !== 'string' || !value.length) return;
-      session?.emit({ type: 'clipboard', text: value.slice(0, 65_536) });
+      session?.emit({ type: 'clipboard', text: value });
     });
     await context.addInitScript(() => {
       type PageGlobals = {
@@ -614,7 +614,7 @@ export async function createBrowserHost(options: HostOptions) {
       const host = globalThis as unknown as PageGlobals;
       const send = (value: unknown) => {
         if (typeof value !== 'string' || !value.length) return;
-        if (typeof host.__tfClipboardWrite === 'function') host.__tfClipboardWrite(value.slice(0, 65_536));
+        if (typeof host.__tfClipboardWrite === 'function') host.__tfClipboardWrite(value);
       };
       try {
         const clipboard = host.navigator?.clipboard;
@@ -1006,7 +1006,7 @@ export async function createBrowserHost(options: HostOptions) {
     try {
       switch (action.action) {
         case 'navigate':
-          await page.goto(action.url, { waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(error => {
+          await page.goto(action.url, { waitUntil: 'domcontentloaded', timeout: 120_000 }).catch(error => {
             if (!session.notice && !/Download is starting/i.test((error as Error).message)) throw error;
           });
           await page.waitForLoadState('load', { timeout: 5_000 }).catch(() => undefined);
@@ -1268,7 +1268,7 @@ export async function createBrowserHost(options: HostOptions) {
       session.signIn = null;
       const site = browserSiteOf(session.page.url());
       if (site && siteIncludes(login.site, site))
-        await session.page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 }).catch(() => undefined);
+        await session.page.reload({ waitUntil: 'domcontentloaded', timeout: 120_000 }).catch(() => undefined);
       await session.emitState();
       return session.state();
     });
@@ -1435,7 +1435,7 @@ export async function createBrowserHost(options: HostOptions) {
             }
           })
           .catch(() => '');
-        if (text) session.emit({ type: 'clipboard', text: text.slice(0, 65_536) });
+        if (text) session.emit({ type: 'clipboard', text });
         break;
       }
     }

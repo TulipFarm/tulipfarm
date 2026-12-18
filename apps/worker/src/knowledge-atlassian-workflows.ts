@@ -2,7 +2,7 @@ import { proxyActivities } from '@temporalio/workflow';
 import type { createAtlassianKnowledgeActivities } from './knowledge-atlassian-activities.ts';
 
 const { processAtlassianKnowledge } = proxyActivities<ReturnType<typeof createAtlassianKnowledgeActivities>>({
-  startToCloseTimeout: '15 minutes',
+  startToCloseTimeout: '60 minutes',
   retry: { maximumAttempts: 1 },
 });
 

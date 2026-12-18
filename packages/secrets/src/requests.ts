@@ -53,16 +53,13 @@ const savedValueSchema = z.strictObject({ fieldId: fieldIdSchema, secretId: z.uu
 export const submitRequestSchema = z.strictObject({
   requestId: z.uuid(),
   expectedRevision: z.number().int().positive(),
-  fields: z
-    .array(z.union([savedValueSchema, newValueSchema]))
-    .min(1)
-    .max(5),
+  fields: z.array(z.union([savedValueSchema, newValueSchema])).min(1),
 });
 export type SubmitRequestInput = z.input<typeof submitRequestSchema>;
 export const declineRequestSchema = z.strictObject({
   requestId: z.uuid(),
   expectedRevision: z.number().int().positive(),
-  reason: z.string().trim().max(500).optional(),
+  reason: z.string().trim().optional(),
 });
 
 export type SecretReference = {

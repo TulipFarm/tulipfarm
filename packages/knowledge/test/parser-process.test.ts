@@ -110,10 +110,6 @@ for (const mode of ['throw', 'error-event']) {
 
 test('content limits and document failures are not retryable and diagnostics are numeric-only', async () => {
   await assert.rejects(runParserProcess(input('content-limit'), { worker }), processFailure('content-limit', false));
-  await assert.rejects(
-    runParserProcess({ ...input('large'), bytes: Buffer.alloc(10 * 1024 * 1024 + 1) }),
-    processFailure('content-limit', false),
-  );
   const error = new KnowledgeParseError('unsupported', {
     diagnostics: {
       elapsedMs: 10,

@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
-import {
-  createGoogleCorpusProvider,
-  GoogleCorpusError,
-  googleCorpusSelectionSchema,
-  googleCorpusLimits,
-} from '../src/corpus.ts';
+import { createGoogleCorpusProvider, GoogleCorpusError, googleCorpusSelectionSchema } from '../src/corpus.ts';
 import { GoogleWorkspaceError } from '../src/contracts.ts';
 
 const workspaceId = '11111111-1111-4111-8111-111111111111';
@@ -125,12 +120,11 @@ test('selection contracts bound mailbox dates, native IDs and reject extra field
     { ...shared, resourceKey: 'secret' },
     { ...gmail, after: '2026-02-30' },
     { ...gmail, after: '2026-10-04' },
-    { ...gmail, before: '2028-01-01' },
     { ...gmail, after: '2026-10-01T00:00:00Z' },
     { kind: 'gmail', labelId: null },
   ])
     assert.equal(googleCorpusSelectionSchema.safeParse(selection).success, false);
-  assert.equal(googleCorpusLimits.mailboxWindowDays, 366);
+  assert.equal(googleCorpusSelectionSchema.safeParse({ ...gmail, before: '2028-01-01' }).success, true);
 });
 
 test('inspection derives the exact broader application scope and credential identity', async () => {

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { Parser } from 'htmlparser2';
 import { McpNetworkError, normalizeEndpoint } from '@tulipfarm/workspace-mcp-transport';
 import { createPublicDownload } from '@tulipfarm/workspace-mcp-transport/public-download';
-import { SkillPackageError, skillPackageLimits } from './skill-package-contracts.ts';
+import { SkillPackageError } from './skill-package-contracts.ts';
 import { buildSkillPackage, skillBytesDigest, type SkillPackageFile } from './skill-packages.ts';
 import { readSkillArchive } from './skill-package-archive.ts';
 
@@ -107,7 +107,6 @@ export function discoverSkillFiles(
   const paths = files
     .filter(file => file.path === 'SKILL.md' || file.path.endsWith('/SKILL.md'))
     .map(file => file.path.slice(0, -'SKILL.md'.length));
-  if (paths.length > skillPackageLimits.candidates) throw new SkillPackageError('source-limit');
   const selected = root !== undefined ? paths.filter(path => path === (root ? `${root}/` : '')) : paths;
   const packages = selected.map(prefix => {
     const nested = paths.filter(path => path !== prefix && path.startsWith(prefix));
@@ -125,17 +124,15 @@ export function discoverSkillFiles(
 
 const treeSchema = z.object({
   truncated: z.boolean(),
-  tree: z
-    .array(
-      z.object({
-        path: z.string().max(4096),
-        mode: z.string(),
-        type: z.enum(['blob', 'tree', 'commit']),
-        sha: z.string().regex(/^[a-f0-9]{40}$/),
-        size: z.number().int().nonnegative().optional(),
-      }),
-    )
-    .max(skillPackageLimits.sourceFiles),
+  tree: z.array(
+    z.object({
+      path: z.string().max(4096),
+      mode: z.string(),
+      type: z.enum(['blob', 'tree', 'commit']),
+      sha: z.string().regex(/^[a-f0-9]{40}$/),
+      size: z.number().int().nonnegative().optional(),
+    }),
+  ),
 });
 const commitSchema = z.object({
   sha: z.string().regex(/^[a-f0-9]{40}$/),
@@ -144,12 +141,8 @@ const commitSchema = z.object({
 export function createSkillSourceReader(download = createPublicDownload()) {
   return async (submittedUrl: string, signal = AbortSignal.timeout(60000)): Promise<SkillDiscovery> => {
     const source = resolveSkillSource(submittedUrl);
-    let received = 0,
-      requests = 0;
     async function get(url: string) {
-      if (++requests > 256 || received >= skillPackageLimits.sourceBytes) throw new SkillPackageError('source-limit');
-      const result = await download(url, skillPackageLimits.sourceBytes - received, signal).catch(sourceFailure);
-      received += result.bytes.byteLength;
+      const result = await download(url, Number.MAX_SAFE_INTEGER, signal).catch(sourceFailure);
       if (
         result.status === 429 ||
         (result.status === 403 && /rate limit/i.test(result.bytes.subarray(0, 4096).toString('utf8')))
@@ -210,17 +203,11 @@ export function createSkillSourceReader(download = createPublicDownload()) {
         .map(entry => entry.path.slice(0, -'SKILL.md'.length))
         .filter(path => root === undefined || path === (root ? `${root}/` : ''));
       if (!skillPaths.length) throw new SkillPackageError('no-skills');
-      if (skillPaths.length > skillPackageLimits.candidates) throw new SkillPackageError('source-limit');
       const entries = tree.tree.filter(
         entry => skillPaths.some(path => entry.path.startsWith(path)) && entry.type !== 'tree',
       );
       if (entries.some(entry => entry.mode !== '100644' && entry.mode !== '100755'))
         throw new SkillPackageError('invalid-package');
-      if (
-        entries.reduce((sum, entry) => sum + (entry.size ?? skillPackageLimits.sourceBytes), 0) >
-        skillPackageLimits.sourceBytes
-      )
-        throw new SkillPackageError('source-limit');
       const files: SkillPackageFile[] = [];
       for (const entry of entries) {
         const blob = await get(
@@ -276,7 +263,6 @@ export function createSkillSourceReader(download = createPublicDownload()) {
         { decodeEntities: true },
       );
       parser.end(result.bytes.toString('utf8'));
-      if (links.size > skillPackageLimits.candidates) throw new SkillPackageError('source-limit');
       return links.size ? { kind: 'links', links: [...links] } : { kind: 'page', url: result.url };
     }
     return { kind: 'skills', skills: discoverSkillFiles([{ path: 'SKILL.md', bytes: result.bytes }], provenance) };

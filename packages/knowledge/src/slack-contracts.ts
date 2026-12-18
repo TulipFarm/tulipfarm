@@ -8,7 +8,7 @@ export const slackCorpusLimits = Object.freeze({
   threadPages: 5,
   markdownBytes: 1024 * 1024,
   responseBytes: 8 * 1024 * 1024,
-  requestTimeoutMs: 8000,
+  requestTimeoutMs: 60000,
   windowDays: 366,
 });
 export const slackConversationIdSchema = z.string().regex(/^[CDG][A-Z0-9]{2,63}$/);
@@ -25,7 +25,6 @@ export const slackCorpusSelectionSchema = z.strictObject({
   conversationIds: z
     .array(slackConversationIdSchema)
     .min(1)
-    .max(slackCorpusLimits.conversations)
     .refine(
       ids => new Set(ids).size === ids.length && ids.every((id, index) => index === 0 || (ids[index - 1] ?? '') < id),
       'Conversation IDs must be unique and sorted',
@@ -178,7 +177,7 @@ export const slackKnowledgeSourceSchema = z.strictObject({
   syncState: z.enum(['queued', 'syncing', 'ready', 'failed']),
   failure: z.string().max(128).nullable(),
   nextAttemptAt: z.iso.datetime(),
-  conversations: z.array(slackKnowledgeConversationSchema).max(slackCorpusLimits.conversations).nullable(),
+  conversations: z.array(slackKnowledgeConversationSchema).nullable(),
   counts: z
     .strictObject({
       total: z.number().int().nonnegative(),

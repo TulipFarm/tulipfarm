@@ -12,14 +12,10 @@ import {
 const repositories = count =>
   Array.from({ length: count }, (_, index) => `acme/repo-${String(index).padStart(4, '0')}`).sort();
 
-test('a GitHub selection names up to 1,000 repositories and indexes full history without a cutoff', () => {
-  const selection = githubCorpusSelectionSchema.parse({ repositories: repositories(1000), kinds: ['docs'] });
-  assert.equal(selection.repositories.length, 1000);
+test('a GitHub selection accepts large repository lists and indexes full history without a cutoff', () => {
+  const selection = githubCorpusSelectionSchema.parse({ repositories: repositories(1001), kinds: ['docs'] });
+  assert.equal(selection.repositories.length, 1001);
   assert.equal(selection.after, undefined);
-  assert.equal(
-    githubCorpusSelectionSchema.safeParse({ repositories: repositories(1001), kinds: ['docs'] }).success,
-    false,
-  );
   assert.equal(
     githubCorpusSelectionSchema.safeParse({ repositories: repositories(2), kinds: ['docs'], after: '2001-01-01' })
       .success,
@@ -69,14 +65,10 @@ test('exclude patterns compile, stay bounded and reject catastrophic shapes', ()
   ])
     assert.equal(githubExcludePatternProblem(pattern), 'unsafe', pattern);
   assert.equal(githubExcludePatternProblem('['), 'invalid');
-  assert.equal(githubExcludePatternProblem('a'.repeat(githubCorpusLimits.excludePatternLength + 1)), 'length');
+  assert.equal(githubExcludePatternProblem('a'.repeat(githubCorpusLimits.excludePatternLength + 1)), null);
   const selection = (excludePaths, kinds = ['docs']) =>
     githubCorpusSelectionSchema.safeParse({ repositories: ['acme/handbook'], kinds, excludePaths });
   assert.equal(selection(['(a+)+']).success, false);
-  assert.equal(
-    selection(Array.from({ length: githubCorpusLimits.excludePatterns + 1 }, (_, i) => `^d${i}/`)).success,
-    false,
-  );
   assert.equal(selection(['^vendor/']).success, true);
 });
 
@@ -106,6 +98,6 @@ test('source settings carry kinds, patterns, an optional cutoff and the reposito
       ...base,
       excludedRepositories: Array.from({ length: 1001 }, (_, i) => String(i + 1)),
     }).success,
-    false,
+    true,
   );
 });

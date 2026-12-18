@@ -1,10 +1,9 @@
 import { fromBuffer, type Entry } from 'yauzl';
 import type { Readable } from 'node:stream';
-import { SkillPackageError, skillPackageLimits, skillPathSchema } from './skill-package-contracts.ts';
+import { SkillPackageError, skillPathSchema } from './skill-package-contracts.ts';
 import type { SkillPackageFile } from './skill-packages.ts';
 
 export function readSkillArchive(bytes: Uint8Array, signal: AbortSignal): Promise<SkillPackageFile[]> {
-  if (bytes.byteLength > skillPackageLimits.sourceBytes) return Promise.reject(new SkillPackageError('source-limit'));
   return new Promise((resolve, reject) => {
     fromBuffer(
       Buffer.from(bytes),
@@ -16,9 +15,7 @@ export function readSkillArchive(bytes: Uint8Array, signal: AbortSignal): Promis
         }
         const files: SkillPackageFile[] = [];
         const names = new Set<string>();
-        let total = 0,
-          count = 0,
-          settled = false;
+        let settled = false;
         let active: Readable | undefined;
         const fail = (code: 'invalid-package' | 'source-limit' | 'source-unavailable') => {
           if (settled) return;
@@ -57,11 +54,6 @@ export function readSkillArchive(bytes: Uint8Array, signal: AbortSignal): Promis
             return;
           }
           names.add(path.toLowerCase());
-          total += entry.uncompressedSize;
-          if (++count > skillPackageLimits.sourceFiles || total > skillPackageLimits.sourceBytes) {
-            fail('source-limit');
-            return;
-          }
           if (directory) {
             if (entry.uncompressedSize) {
               fail('invalid-package');
@@ -84,7 +76,7 @@ export function readSkillArchive(bytes: Uint8Array, signal: AbortSignal): Promis
             let length = 0;
             stream.on('data', (part: Buffer) => {
               length += part.length;
-              if (length > entry.uncompressedSize || length > skillPackageLimits.bytes) {
+              if (length > entry.uncompressedSize) {
                 stream.destroy();
                 fail('source-limit');
                 return;

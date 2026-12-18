@@ -12,7 +12,7 @@ import { generateImagesCallSchema, imageOutputResultSchema } from '@tulipfarm/co
 import { assetPermissionSchema, uuidSchema } from '@tulipfarm/access/contracts';
 import { issueResultSchema } from '@tulipfarm/integrations/contracts';
 import { recordQuerySchema, revisionSchema } from '@tulipfarm/tables/definition';
-import { queryLimits, tableRowsQuerySchema, tableSummaryQuerySchema } from '@tulipfarm/tables/query';
+import { tableRowsQuerySchema, tableSummaryQuerySchema } from '@tulipfarm/tables/query';
 import {
   agentRecordValueSchema,
   agentRecordSchema as recordSchema,
@@ -176,7 +176,7 @@ export const taskMutationSchema = z.discriminatedUnion('tool', [
     ...readToken,
   }),
 ]);
-const rsql = { rsql: z.string().max(queryLimits.rsqlCharacters).optional() };
+const rsql = { rsql: z.string().optional() };
 function oneFilter(value: { query: object; rsql?: string | undefined }, context: z.RefinementCtx) {
   if (value.rsql === undefined) return;
   if (!('version' in value.query))

@@ -186,7 +186,7 @@ test('request parser rejects malformed, oversized, unsupported, and poisoned bod
     ['{"secret":', 'application/json', 400, 'invalid-request'],
     ['{"__proto__":{"admin":true}}', 'application/json', 400, 'invalid-request'],
     ['{"constructor":{"prototype":{"admin":true}}}', 'application/json', 400, 'invalid-request'],
-    ['x'.repeat(1_048_577), 'text/plain', 413, 'request-too-large'],
+    ['x'.repeat(104_857_601), 'text/plain', 413, 'request-too-large'],
     ['<xml/>', 'application/xml', 415, 'unsupported-media-type'],
   ]) {
     const response = await app.inject({ method: 'POST', url: '/body', headers: { 'content-type': type }, payload });

@@ -17,7 +17,7 @@ import { CreditsExhausted } from '@tulipfarm/workspace-storage/credits';
 import { relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { createWorkspaceSkills } from './workspace-skills.ts';
 import { createSkillObjects, skillPackageCompatibility } from './skill-objects.ts';
-import { SkillPackageError, skillPackageLimits, type SkillPackage } from './skill-package-contracts.ts';
+import { SkillPackageError, type SkillPackage } from './skill-package-contracts.ts';
 import { buildSkillPackage, skillDefinitionRevision, type SkillPackageFile } from './skill-packages.ts';
 import {
   skillImportCandidateSchema,
@@ -41,8 +41,8 @@ type ImportWorker = {
   runtimeAvailable: () => boolean | Promise<boolean>;
   readSource?: ReturnType<typeof createSkillSourceReader>;
 };
-const candidatesSchema = z.array(skillImportCandidateSchema).max(skillPackageLimits.candidates);
-const receiptSchema = z.array(workspaceSkillReceiptSchema).max(skillPackageLimits.selection);
+const candidatesSchema = z.array(skillImportCandidateSchema);
+const receiptSchema = z.array(workspaceSkillReceiptSchema);
 function packageChanges(before: SkillPackage | undefined, after: SkillPackage) {
   const previous = new Map(before?.manifest.files.map(file => [file.path, file.digest]) ?? []);
   const current = new Map(after.manifest.files.map(file => [file.path, file.digest]));
@@ -146,17 +146,6 @@ export function createSkillImports(
           throw new SkillPackageError('import-conflict');
         return;
       }
-      const pending = z.coerce
-        .number()
-        .parse(
-          (
-            await tx.client.query(
-              `SELECT count(*) AS count FROM ${relation(tx, 'tf_skill_imports')} WHERE membership_id=$1 AND status IN ('pending','preparing','discovered','pending-review','reviewing','ready') AND expires_at>now()`,
-              [actor.membershipId],
-            )
-          ).rows[0]?.count,
-        );
-      if (pending >= skillPackageLimits.pending) throw new SkillPackageError('package-limit');
       await tx.client.query(
         `INSERT INTO ${relation(tx, 'tf_skill_imports')} (id,membership_id,input,sources) VALUES ($1,$2,$3,$4)`,
         [id, actor.membershipId, input, JSON.stringify(sources)],
@@ -225,17 +214,6 @@ export function createSkillImports(
           throw new SkillPackageError('import-conflict');
       }
       if (previous) return true;
-      const pending = z.coerce
-        .number()
-        .parse(
-          (
-            await tx.client.query(
-              `SELECT count(*) AS count FROM ${relation(tx, 'tf_skill_imports')} WHERE membership_id=$1 AND status IN ('pending','preparing','discovered','pending-review','reviewing','ready') AND expires_at>now()`,
-              [actor.membershipId],
-            )
-          ).rows[0]?.count,
-        );
-      if (pending >= skillPackageLimits.pending) throw new SkillPackageError('package-limit');
       await tx.client.query(
         `INSERT INTO ${relation(tx, 'tf_skill_imports')} (id,membership_id,input,sources,status,started_at) VALUES ($1,$2,$3,$4,'preparing',now())`,
         [id, actor.membershipId, input, JSON.stringify(sources)],
@@ -414,7 +392,7 @@ export function createSkillImports(
         input: skillImportInputSchema.parse(row.input),
         sources: sourceDependenciesSchema.parse(row.sources),
         candidates: candidatesSchema.parse(row.candidates),
-        selected: z.array(uuidSchema).max(skillPackageLimits.selection).parse(row.selected),
+        selected: z.array(uuidSchema).parse(row.selected),
       };
     });
     if (!claimed) return;

@@ -3,13 +3,12 @@ import { McpNetworkError, normalizeEndpoint } from './policy.ts';
 
 export function createPublicDownload(
   fetcher: typeof fetch = createPublicHttpsFetch(undefined, undefined, {
-    maximumBytes: 32 * 1024 * 1024,
+    maximumBytes: Number.MAX_SAFE_INTEGER,
     redirects: 'manual',
   }),
 ) {
   return async (source: string, maximumBytes: number, signal: AbortSignal) => {
-    if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 1 || maximumBytes > 32 * 1024 * 1024)
-      throw new McpNetworkError('response-limit');
+    if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 1) throw new McpNetworkError('response-limit');
     let url = normalizeEndpoint(source);
     for (let redirects = 0; redirects <= 5; redirects++) {
       signal.throwIfAborted();

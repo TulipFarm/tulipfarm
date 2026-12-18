@@ -11,7 +11,6 @@ import {
   SlackCorpusError,
   slackCorpusBindingSchema,
   slackCorpusCursorTokenSchema,
-  slackCorpusLimits,
   slackCorpusSelectionSchema,
   slackConversationKindSchema,
   slackKnowledgeConfigureSchema,
@@ -46,10 +45,10 @@ import {
 
 const cursorSchema = z.strictObject({
   phase: z.enum(['listing', 'sweep']),
-  index: z.number().int().min(0).max(slackCorpusLimits.conversations),
+  index: z.number().int().min(0),
   page: slackCorpusCursorTokenSchema.nullable(),
   after: z.string().max(128).nullable(),
-  pages: z.number().int().min(0).max(20000),
+  pages: z.number().int().min(0),
 });
 const initialCursor = () => cursorSchema.parse({ phase: 'listing', index: 0, page: null, after: null, pages: 0 });
 const sourceSchema = z.object({
@@ -108,7 +107,7 @@ const conversationDenied = (error: unknown): error is SlackCorpusError =>
 
 function windowValid(after: string, now: number) {
   const start = Date.parse(after);
-  return Number.isFinite(start) && start <= now && now - start <= slackCorpusLimits.windowDays * 86_400_000;
+  return Number.isFinite(start) && start <= now;
 }
 
 export function createSlackKnowledge({
@@ -711,8 +710,7 @@ export function createSlackKnowledge({
       if (read.sourceRevision !== item.sourceRevision || read.nativeId !== item.nativeId)
         throw new SlackCorpusError('source-changed');
       const bytes = Buffer.from(read.markdown);
-      if (read.title.length > 512 || bytes.byteLength > slackCorpusLimits.markdownBytes)
-        throw new KnowledgeError('quota');
+      if (read.title.length > 512) throw new KnowledgeError('quota');
       const revisionId = identity(`${documentId}:${read.sourceRevision}`);
       await fenced(work, token, async (tx, _s, human) => {
         const prior = z

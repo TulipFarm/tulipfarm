@@ -64,13 +64,13 @@ export const originalSchema = z.discriminatedUnion('kind', [
     kind: z.literal('file'),
     fileId: uuidSchema,
     sha256: hash,
-    bytes: z.number().int().min(1).max(knowledgeLimits.originalBytes),
+    bytes: z.number().int().min(1),
   }),
   z.strictObject({
     kind: z.literal('object'),
     key: uuidSchema,
     sha256: hash,
-    bytes: z.number().int().min(1).max(knowledgeLimits.originalBytes),
+    bytes: z.number().int().min(1),
   }),
 ]);
 export const createRevisionInput = <Dependency extends { kind: string }>(
@@ -89,20 +89,15 @@ export const createRevisionInput = <Dependency extends { kind: string }>(
     parserProfile: parserProfileSchema,
     sources: sourceDependenciesSchema.refine(value => Buffer.byteLength(JSON.stringify(value)) <= 65536).default([]),
   });
-export const lexicalInput = z
-  .strictObject({
-    id: uuidSchema,
-    documentId: uuidSchema,
-    revisionId: uuidSchema,
-    markdown: z
-      .string()
-      .min(1)
-      .refine(text => Buffer.byteLength(text) <= knowledgeLimits.normalizedBytes),
-    pages: z.number().int().min(0).max(knowledgeLimits.pages),
-    tokens: z.number().int().min(1).max(knowledgeLimits.tokens),
-    chunks: z.array(chunkSchema).min(1).max(knowledgeLimits.chunksPerRevision),
-  })
-  .refine(value => value.chunks.reduce((sum, chunk) => sum + chunk.tokens, 0) <= knowledgeLimits.tokens);
+export const lexicalInput = z.strictObject({
+  id: uuidSchema,
+  documentId: uuidSchema,
+  revisionId: uuidSchema,
+  markdown: z.string().min(1),
+  pages: z.number().int().min(0),
+  tokens: z.number().int().min(1),
+  chunks: z.array(chunkSchema).min(1),
+});
 export const proofInput = z
   .strictObject({
     id: uuidSchema,
@@ -124,11 +119,7 @@ export const citationSchema = knowledgeCitationSchema.extend({
   documentId: uuidSchema,
   revisionId: uuidSchema,
   publicationId: uuidSchema,
-  ordinal: z
-    .number()
-    .int()
-    .min(0)
-    .max(knowledgeLimits.chunksPerRevision - 1),
+  ordinal: z.number().int().min(0),
 });
 export type KnowledgeCitation = z.infer<typeof citationSchema>;
 export class KnowledgeAccountChanged extends Error {

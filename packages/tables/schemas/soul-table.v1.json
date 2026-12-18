@@ -909,7 +909,6 @@
       "additionalProperties": false
     },
     "__schema37": {
-      "maxItems": 64,
       "type": "array",
       "items": {
         "$ref": "#/$defs/__schema38"

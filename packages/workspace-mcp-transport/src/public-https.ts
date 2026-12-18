@@ -37,8 +37,6 @@ export type PinnedResponse = {
   body: ReadableStream<Uint8Array> | null;
 };
 
-const maximumResponseBytes = 32 * 1024 * 1024;
-
 export function identityEncoded(headers: Headers): boolean {
   const encoding = headers.get('content-encoding');
   return !encoding || encoding === 'identity';
@@ -54,10 +52,8 @@ export async function pinnedRequest(
   const redirects = policy.redirects ?? 'deny';
   const addresses = policy.addresses ?? 'public';
   const dependencies = policy.dependencies ?? { lookup, request, httpRequest };
-  if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 1 || maximumBytes > maximumResponseBytes)
-    throw new McpNetworkError('response-limit');
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 600000)
-    throw new McpNetworkError('network-failed');
+  if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 1) throw new McpNetworkError('response-limit');
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw new McpNetworkError('network-failed');
   const url = normalizeDestination(String(input), addresses);
   const privateHost = listedPrivateHost(url, addresses);
   const timeout = AbortSignal.timeout(timeoutMs);
@@ -207,11 +203,7 @@ export function createPublicHttpsFetch(
     redirects: 'deny',
   },
 ): typeof fetch {
-  if (
-    !Number.isSafeInteger(policy.maximumBytes) ||
-    policy.maximumBytes < 1 ||
-    policy.maximumBytes > maximumResponseBytes
-  )
+  if (!Number.isSafeInteger(policy.maximumBytes) || policy.maximumBytes < 1)
     throw new McpNetworkError('response-limit');
   return async (input, init) => {
     const url = normalizeEndpoint(input instanceof Request ? input.url : String(input));

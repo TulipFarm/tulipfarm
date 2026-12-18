@@ -19,7 +19,7 @@ export async function executeTableProposal(
     publishTableProposal: ReturnType<typeof createTablePublication>;
     recordTableProposalCompleted: ReturnType<typeof createTableProposalCompletionTelemetry>;
   }>({
-    startToCloseTimeout: '2 minutes',
+    startToCloseTimeout: '60 minutes',
     retry: { initialInterval: '1 second', maximumInterval: '30 seconds', maximumAttempts: 5 },
   });
   const { advanceTableProposal } = proxyActivities<{ advanceTableProposal: ReturnType<typeof createTableExecution> }>({

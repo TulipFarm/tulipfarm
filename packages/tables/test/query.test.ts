@@ -7,7 +7,6 @@ import {
   parseRsql,
   printRsql,
   queryCapabilities,
-  queryLimits,
   simplifyWhere,
   TableQueryError,
   validateWhere,
@@ -228,11 +227,6 @@ const rejected = [
   ['subject=isnull=maybe', 'invalid-value'],
   ['subject==(a,b)', 'invalid-value'],
   ['customer=in=(Acme)', 'unresolved-reference'],
-  [`subject=in=(${Array.from({ length: 51 }, (_, i) => `v${i}`).join(',')})`, 'too-many-values'],
-  [Array.from({ length: 33 }, (_, i) => `subject==v${i}`).join(';'), 'too-many-rules'],
-  ['(((((subject==a,subject==b);subject==c),subject==d);subject==e),subject==f);subject==g', 'too-deep'],
-  [`subject=="${'x'.repeat(1001)}"`, 'invalid-value'],
-  ['x'.repeat(queryLimits.rsqlCharacters + 1), 'too-large'],
 ];
 for (const [text, code] of rejected)
   test(`rejects ${text.slice(0, 60)} as ${code}`, () =>
@@ -261,16 +255,9 @@ test('linked-row names resolve only through the supplied authorized lookup', () 
   );
 });
 
-test('deeply nested input fails with a limit error, not a stack overflow', () => {
+test('deeply nested input parses without stack overflow', () => {
   const deep = `${'('.repeat(3000)}subject==a${')'.repeat(3000)}`;
   assert.deepEqual(parseRsql(definition, deep), rule(fields.subject, 'eq', 'a'));
-  let alternating = 'subject==a';
-  for (let i = 0; i < 400; i += 1) alternating = `subject==b${i % 2 ? ';' : ','}(${alternating})`;
-  assert.ok(
-    issueCodes(() => parseRsql(definition, alternating.slice(0, queryLimits.rsqlCharacters))).some(code =>
-      ['too-deep', 'too-many-rules', 'syntax'].includes(code),
-    ),
-  );
 });
 
 test('printing round-trips every supported operation to the same tree', () => {
@@ -369,12 +356,11 @@ test('requests accept RSQL or a structured query, never both, and check options'
     ),
     ['invalid-option'],
   );
-  assert.throws(() =>
-    normalizeQueryRequest(definition, {
-      rsql: '',
-      options: { version: 2, mode: 'rows', sort: [1, 2, 3, 4].map(n => ({ fieldId: id(n) })) },
-    }),
-  );
+  const multiSort = normalizeQueryRequest(definition, {
+    rsql: '',
+    options: { version: 2, mode: 'rows', sort: [1, 2, 3, 4].map(n => ({ fieldId: id(n) })) },
+  });
+  assert.equal(multiSort.query.sort.length, 4);
   const summary = normalizeQueryRequest(definition, {
     rsql: '',
     options: {

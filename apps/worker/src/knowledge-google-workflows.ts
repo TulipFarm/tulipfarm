@@ -2,7 +2,7 @@ import { proxyActivities } from '@temporalio/workflow';
 import type { createGoogleKnowledgeActivities } from './knowledge-google-activities.ts';
 
 const { processGoogleKnowledge } = proxyActivities<ReturnType<typeof createGoogleKnowledgeActivities>>({
-  startToCloseTimeout: '15 minutes',
+  startToCloseTimeout: '60 minutes',
   retry: { maximumAttempts: 1 },
 });
 

@@ -4,7 +4,7 @@ import type { createCodingRunActivities, TaskCodingRunWorkflowInput } from './co
 type Activities = ReturnType<typeof createCodingRunActivities>;
 
 const { runCodingRun, runTaskCodingRun } = proxyActivities<Activities>({
-  startToCloseTimeout: '40 minutes',
+  startToCloseTimeout: '4 hours',
   heartbeatTimeout: '2 minutes',
   retry: { maximumAttempts: 1 },
 });

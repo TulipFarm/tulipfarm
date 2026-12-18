@@ -1,6 +1,5 @@
 import { createRequire } from 'node:module';
 import type { Format } from '@firecrawl/anydoc/index.js';
-import { knowledgeLimits } from '../document-contracts.js';
 import { checkArchive } from './archive.js';
 import { normalization, normalizeMarkdown } from './chunks.js';
 import { MediaCollector, gapLabels } from './collector.js';
@@ -116,7 +115,6 @@ export async function loadPdf(bytes: Buffer) {
     });
     if (document.isEncrypted) throw new KnowledgeParseError('encrypted');
     const pages = document.getPageCount();
-    if (pages > knowledgeLimits.pages) throw new KnowledgeParseError('resource-limited');
     if (!pages) throw new KnowledgeParseError('malformed');
     return document;
   } catch (error) {
@@ -267,13 +265,10 @@ async function extractNative(input: KnowledgeParseInput): Promise<KnowledgeExtra
     }
   }
   const seen = new Set<string>();
-  let total = 0;
   const segments: ExtractionSegment[] = drafts.map(draft => {
     let markdown = collector.tokens.place(draft.markdown, seen);
     markdown = appendBlocks(markdown, collector.tokens.missing(collector.bySegment.get(draft.key) ?? [], seen));
     markdown = tidy(markdown);
-    total += Buffer.byteLength(markdown);
-    if (total > knowledgeLimits.normalizedBytes) throw new KnowledgeParseError('resource-limited');
     return { location: draft.location, markdown };
   });
   const segment = segments[0];
@@ -342,7 +337,6 @@ async function extractPresentation(
   collector: MediaCollector,
 ): Promise<Draft[]> {
   const slides = rewritePresentation(pkg, parts, collector);
-  if (slides.length > knowledgeLimits.pages) throw new KnowledgeParseError('resource-limited');
   const markdown = await markdownOf(anydoc, storeZip(parts));
   return splitBoundaries(
     markdown,
@@ -370,7 +364,6 @@ async function extractWorkbook(
   const entries = root.children
     .filter(node => node.name === xmlName(sheetNs, 'sheets'))
     .flatMap(node => node.children.filter(entry => entry.name === xmlName(sheetNs, 'sheet')));
-  if (entries.length > knowledgeLimits.pages) throw new KnowledgeParseError('resource-limited');
   const rels = pkg.relationships.get(main.path);
   const drafts: Draft[] = [];
   for (const [index, entry] of entries.entries()) {

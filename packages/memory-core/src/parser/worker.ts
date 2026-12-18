@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { knowledgeLimits } from '../document-contracts.js';
 import { KnowledgeParseError, metadataSchema, parseFailure, parserLimits } from './contracts.js';
 import { extractDocument } from './convert.js';
 import { readMedia } from './media.js';
@@ -25,7 +24,6 @@ async function main(): Promise<void> {
     for await (const value of process.stdin) {
       const part = Buffer.isBuffer(value) ? value : Buffer.from(value);
       length += part.length;
-      if (length > knowledgeLimits.originalBytes) throw new KnowledgeParseError('resource-limited');
       parts.push(part);
     }
     if (!length) throw new KnowledgeParseError('malformed');

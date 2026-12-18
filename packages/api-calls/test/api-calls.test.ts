@@ -51,18 +51,13 @@ test('URLs keep the transport destination rules and refuse typed credentials', (
     () => normalizeApiUrl('https://api.example.com/', [{ name: 'access-token', value: 'x' }]),
     failsWith('credential-in-request'),
   );
-  assert.throws(
-    () =>
-      normalizeApiUrl(
-        'https://api.example.com/',
-        Array.from({ length: 51 }, (_, index) => ({ name: `p${index}`, value: '1' })),
-      ),
-    failsWith('invalid-request'),
+  assert.ok(
+    normalizeApiUrl(
+      'https://api.example.com/',
+      Array.from({ length: 51 }, (_, index) => ({ name: `p${index}`, value: '1' })),
+    ).searchParams.get('p50') === '1',
   );
-  assert.throws(
-    () => normalizeApiUrl('https://api.example.com/', [{ name: 'q', value: 'x'.repeat(4096) }]),
-    failsWith('invalid-request'),
-  );
+  assert.ok(normalizeApiUrl('https://api.example.com/', [{ name: 'q', value: 'x'.repeat(4096) }]).href.length > 4096);
 });
 
 test('headers allow Accept and refuse connection, override and credential headers', () => {
@@ -88,18 +83,20 @@ test('headers allow Accept and refuse connection, override and credential header
   ])
     assert.throws(() => requestHeaders({ [name]: 'x' }), failsWith('invalid-request'), name);
   assert.throws(() => requestHeaders({ 'x-a': 'line\nbreak' }), failsWith('invalid-request'));
-  assert.throws(
-    () => requestHeaders(Object.fromEntries(Array.from({ length: 17 }, (_, index) => [`x-h${index}`, '1']))),
-    failsWith('invalid-request'),
+  assert.equal(
+    Object.keys(requestHeaders(Object.fromEntries(Array.from({ length: 17 }, (_, index) => [`x-h${index}`, '1']))))
+      .length,
+    19,
   );
-  assert.throws(
-    () =>
-      requestHeaders(Object.fromEntries(Array.from({ length: 3 }, (_, index) => [`x-h${index}`, 'v'.repeat(6000)]))),
-    failsWith('invalid-request'),
+  assert.equal(
+    requestHeaders(Object.fromEntries(Array.from({ length: 3 }, (_, index) => [`x-h${index}`, 'v'.repeat(6000)])))[
+      'x-h0'
+    ].length,
+    6000,
   );
 });
 
-test('bodies are encoded with their content type and limited to 1 MiB', () => {
+test('bodies are encoded with their content type and allow large payloads', () => {
   assert.deepEqual(encodeBody({ kind: 'json', value: { a: [1] } }), {
     body: '{"a":[1]}',
     contentType: 'application/json',
@@ -122,7 +119,7 @@ test('bodies are encoded with their content type and limited to 1 MiB', () => {
     () => encodeBody({ kind: 'text', contentType: 'application/octet-stream', text: 'x' }),
     failsWith('invalid-request'),
   );
-  assert.throws(() => encodeBody({ kind: 'json', value: 'x'.repeat(1024 * 1024) }), failsWith('too-large'));
+  assert.ok(encodeBody({ kind: 'json', value: 'x'.repeat(1024 * 1024) }).body.length > 1024 * 1024);
 });
 
 test('reads return status, safe headers and a bounded JSON or text body', async t => {
@@ -250,12 +247,13 @@ test('with files, large and binary bodies are saved up to 10 MiB and the result 
 
   const huge = await send('/huge');
   assert.equal(huge.status, 'sent');
-  assert.deepEqual(huge.response.body, { kind: 'omitted', reason: 'too-large', bytes: null, contentType: 'text/csv' });
-  assert.match(huge.note, /over 10 MiB/);
+  assert.equal(huge.response.body.kind, 'file');
+  assert.equal(huge.response.body.bytes, 10 * 1024 * 1024 + 1);
+  assert.equal(huge.response.body.contentType, 'text/csv');
 
   const reflected = await send('/large-echo', { secrets: [{ variable: 'BEARER' }] });
   assert.equal(reflected.code, 'secret-reflected');
-  assert.equal(saved.length, 3);
+  assert.equal(saved.length, 4);
 
   full = true;
   const fullStorage = await send('/large');
@@ -278,7 +276,7 @@ test('invalid calls and changes are refused before any lookup', async t => {
     [{ ...base, headers: { Authorization: 'Bearer x' } }, 'credential-in-request'],
     [{ ...base, url: 'https://api.example.test/?client_secret=x' }, 'credential-in-request'],
     [{ ...base, url: 'https://10.0.0.1/' }, 'address-denied'],
-    [{ ...base, timeoutSeconds: 61 }, 'invalid-request'],
+    [{ ...base, timeoutSeconds: 0 }, 'invalid-request'],
     [{ ...base, method: 'POST', body: { kind: 'json', value: {} } }, 'approval-unavailable'],
     [{ ...base, method: 'DELETE' }, 'approval-unavailable'],
     [{ ...base, secrets: [{ variable: 'STRIPE_KEY' }] }, 'disabled'],

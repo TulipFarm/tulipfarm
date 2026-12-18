@@ -143,14 +143,14 @@ export function placementFits(kind: SecretKind, placement: Placement): boolean {
 
 export const destinationInputSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('host'), host: z.string().min(1).max(253) }),
-  z.strictObject({ kind: z.literal('endpoint'), url: z.string().min(1).max(4096) }),
+  z.strictObject({ kind: z.literal('endpoint'), url: z.string().min(1) }),
 ]);
 export type DestinationInput = z.infer<typeof destinationInputSchema>;
 
 export const fieldIdSchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/);
 export const requestFieldSchema = z.strictObject({
   id: fieldIdSchema,
-  label: z.string().trim().min(1).max(80),
+  label: z.string().trim().min(1),
   kind: secretKindSchema,
   placement: placementSchema.optional(),
   requireNew: z
@@ -178,18 +178,16 @@ export function secretFieldRequiresNewValue(
 export const secretsRequestCallSchema = z
   .strictObject({
     tool: z.literal('secrets.request'),
-    purpose: z.string().trim().min(1).max(500).describe('Why the secret is needed, shown to the member.'),
+    purpose: z.string().trim().min(1).describe('Why the secret is needed, shown to the member.'),
     fields: z
       .array(requestFieldSchema)
       .min(1)
-      .max(5)
       .describe(
         'What to ask for. Set placement only when the API documentation or an authentication hint shows how the secret is sent; otherwise the member chooses. For a website sign-in in the browser, ask for a username-password (or password) field with placement {"kind":"browser"}.',
       ),
     destinations: z
       .array(destinationInputSchema)
       .min(1)
-      .max(MAX_DESTINATIONS)
       .describe('The hosts or exact endpoints the secret may be sent to.'),
   })
   .refine(input => new Set(input.fields.map(field => field.id)).size === input.fields.length, 'Duplicate field ID')

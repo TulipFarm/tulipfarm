@@ -3,7 +3,7 @@ import type { KnowledgeWork } from '@tulipfarm/knowledge';
 import type { createKnowledgeActivities } from './knowledge-activities.ts';
 
 const { processKnowledge } = proxyActivities<ReturnType<typeof createKnowledgeActivities>>({
-  startToCloseTimeout: '4 minutes',
+  startToCloseTimeout: '60 minutes',
   retry: { maximumAttempts: 1 },
 });
 

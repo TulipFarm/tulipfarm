@@ -2,7 +2,7 @@ import { proxyActivities } from '@temporalio/workflow';
 import type { createSlackKnowledgeActivities } from './knowledge-slack-activities.ts';
 
 const { processSlackKnowledge } = proxyActivities<ReturnType<typeof createSlackKnowledgeActivities>>({
-  startToCloseTimeout: '15 minutes',
+  startToCloseTimeout: '60 minutes',
   retry: { maximumAttempts: 1 },
 });
 

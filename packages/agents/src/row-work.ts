@@ -210,17 +210,17 @@ export const inboxSchema = z.object({
 });
 export type Inbox = z.infer<typeof inboxSchema>;
 
-const dailyCreditsSchema = z.number().int().min(1).max(1000000).nullable();
+const dailyCreditsSchema = z.number().int().min(1).nullable();
 export const assignmentLimitsSchema = z.object({
-  workspace: z.number().int().min(1).max(100),
+  workspace: z.number().int().min(1),
   timeZone: z.string().min(1).max(64),
   dailyCredits: dailyCreditsSchema,
   agents: z.array(
     z.object({
       agentId: z.uuid(),
       name: z.string(),
-      concurrent: z.number().int().min(1).max(20),
-      dailyRuns: z.number().int().min(1).max(10000).nullable(),
+      concurrent: z.number().int().min(1),
+      dailyRuns: z.number().int().min(1).nullable(),
       dailyCredits: dailyCreditsSchema,
     }),
   ),
@@ -267,16 +267,14 @@ export const assignmentLimitsInputSchema = z.strictObject({
   workspace: assignmentLimitsSchema.shape.workspace,
   timeZone: assignmentLimitsSchema.shape.timeZone.optional(),
   dailyCredits: dailyCreditsSchema.optional(),
-  agents: z
-    .array(
-      z.strictObject({
-        agentId: z.uuid(),
-        concurrent: z.number().int().min(1).max(20),
-        dailyRuns: z.number().int().min(1).max(10000).nullable(),
-        dailyCredits: dailyCreditsSchema.optional(),
-      }),
-    )
-    .max(500),
+  agents: z.array(
+    z.strictObject({
+      agentId: z.uuid(),
+      concurrent: z.number().int().min(1),
+      dailyRuns: z.number().int().min(1).nullable(),
+      dailyCredits: dailyCreditsSchema.optional(),
+    }),
+  ),
 });
 export type AssignmentLimits = z.infer<typeof assignmentLimitsSchema>;
 

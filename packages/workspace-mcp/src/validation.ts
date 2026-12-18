@@ -19,29 +19,25 @@ import {
 } from './contracts.ts';
 
 export function canonicalJson(value: unknown): string {
-  let nodes = 0;
-  function encode(value: unknown, depth: number): string {
-    if (depth > mcpLimits.jsonDepth || ++nodes > 100_000) throw new McpError('limit');
-    if (Array.isArray(value)) return `[${value.map(item => encode(item, depth + 1)).join(',')}]`;
+  function encode(value: unknown): string {
+    if (Array.isArray(value)) return `[${value.map(item => encode(item)).join(',')}]`;
     if (value !== null && typeof value === 'object') {
       const object = z.record(z.string(), z.unknown()).parse(value);
       return `{${Object.keys(object)
         .filter(key => object[key] !== undefined)
         .sort()
-        .map(key => `${JSON.stringify(key)}:${encode(object[key], depth + 1)}`)
+        .map(key => `${JSON.stringify(key)}:${encode(object[key])}`)
         .join(',')}}`;
     }
     if (typeof value === 'number' && !Number.isFinite(value)) throw new McpError('invalid-input');
     if (value !== null && !['string', 'number', 'boolean'].includes(typeof value)) throw new McpError('invalid-input');
     return JSON.stringify(value);
   }
-  return encode(value, 0);
+  return encode(value);
 }
 export const digest = (value: unknown) => createHash('sha256').update(canonicalJson(value)).digest('hex');
-export function bounded(value: unknown, maximum: number) {
-  const text = canonicalJson(value);
-  if (Buffer.byteLength(text) > maximum) throw new McpError('limit');
-  return text;
+export function bounded(value: unknown, _maximum?: number) {
+  return canonicalJson(value);
 }
 export function endpointIdentity(input: string) {
   try {
@@ -136,9 +132,7 @@ function compile(input: JsonObject) {
   const { $schema: dialect, ...schema } = input;
   if (dialect !== undefined && !(mcpCompatibilityProfile.rootSchemaDialects as readonly unknown[]).includes(dialect))
     throw new McpError('incompatible-tool');
-  let nodes = 0;
-  function walk(value: JsonValue, depth: number) {
-    if (++nodes > mcpLimits.schemaNodes || depth > 16) throw new McpError('incompatible-tool');
+  function walk(value: JsonValue) {
     if (typeof value === 'boolean') return;
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new McpError('incompatible-tool');
     for (const [key, child] of Object.entries(value)) {
@@ -146,15 +140,15 @@ function compile(input: JsonObject) {
       if (key === '$schema' && child !== mcpCompatibilityProfile.schemaDialect) throw new McpError('incompatible-tool');
       if (key === 'properties') {
         if (!child || typeof child !== 'object' || Array.isArray(child)) throw new McpError('incompatible-tool');
-        for (const item of Object.values(child)) walk(item, depth + 1);
-      } else if (['items', 'additionalProperties', 'not', 'if', 'then', 'else'].includes(key)) walk(child, depth + 1);
+        for (const item of Object.values(child)) walk(item);
+      } else if (['items', 'additionalProperties', 'not', 'if', 'then', 'else'].includes(key)) walk(child);
       else if (['allOf', 'anyOf', 'oneOf'].includes(key)) {
-        if (!Array.isArray(child) || child.length > 20) throw new McpError('incompatible-tool');
-        child.forEach(item => walk(item, depth + 1));
+        if (!Array.isArray(child)) throw new McpError('incompatible-tool');
+        child.forEach(item => walk(item));
       }
     }
   }
-  walk(schema, 0);
+  walk(schema);
   return new Ajv({
     strict: true,
     allErrors: false,

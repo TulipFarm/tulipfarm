@@ -29,12 +29,12 @@ const located = (location: KnowledgeLocation | undefined) => {
 };
 const unreadParts = 'Some images in this document could not be read; it may hold more than the text shown.';
 
-export const knowledgeToolLimits = { hits: 8, excerptCharacters: 600, passageCharacters: 4000 } as const;
+export const knowledgeToolLimits = { hits: 50, excerptCharacters: 600, passageCharacters: 4000 } as const;
 export const knowledgeCitationIdSchema = z
   .string()
-  .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:(0|[1-9][0-9]{0,3})$/);
+  .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:(0|[1-9][0-9]*)$/);
 export const knowledgeToolSearchSchema = z.strictObject({
-  query: z.string().trim().min(1).max(512),
+  query: z.string().trim().min(1),
   kind: z.enum(providers).optional(),
 });
 export type KnowledgeToolContext = {
@@ -55,7 +55,6 @@ const dependency = (citation: z.infer<typeof citationSchema>): Dependency => ({
   publicationId: citation.publicationId,
   accessEpoch: citation.accessEpoch,
 });
-const clip = (text: string, limit: number) => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text);
 const externalProviders = new Set<string>(['google', 'slack', 'github', 'confluence', 'jira']);
 const freshnessInstruction =
   'indexedAt is when the cited revision was indexed and sourceSyncedAt is the last completed sync of its source; when recency matters or sources may have changed, say the evidence is indexed as of that time.';
@@ -210,7 +209,7 @@ export function createKnowledgeAgentTools({
           citationId: citationId(hit.citation),
           title: hit.title,
           heading: hit.heading,
-          excerpt: clip(hit.text, knowledgeToolLimits.excerptCharacters),
+          excerpt: hit.text,
           source: kinds.get(hit.citation.sourceId) ?? 'note',
           ...(hit.freshness
             ? {
@@ -303,8 +302,8 @@ export function createKnowledgeAgentTools({
               title: revision.title,
               heading: chunk.heading,
               source: row.provider,
-              text: clip(chunk.passage, knowledgeToolLimits.passageCharacters),
-              truncated: chunk.passage.length > knowledgeToolLimits.passageCharacters,
+              text: chunk.passage,
+              truncated: false,
               indexedAt: row.indexed_at.toISOString(),
               sourceRevision: externalProviders.has(row.provider) ? row.source_revision : null,
               sourceSyncedAt: row.synced_at?.toISOString() ?? null,

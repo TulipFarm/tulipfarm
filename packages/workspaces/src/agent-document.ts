@@ -180,24 +180,21 @@ export const agentToolNameSchema = z.enum(agentToolNames);
 export const agentDefinitionSchema = z.strictObject({
   formatVersion: z.literal(1),
   id: z.uuid().toLowerCase(),
-  name: z.string().trim().min(1).max(200),
+  name: z.string().trim().min(1),
   avatarSeed: z.string().trim().min(1).max(120).optional(),
-  instructions: z.string().min(1).max(100_000),
-  tools: z.array(agentToolNameSchema).max(200).optional(),
+  instructions: z.string().min(1),
+  tools: z.array(agentToolNameSchema).optional(),
   modelFamilyId: z
     .string()
     .regex(/^[a-z][a-z0-9-]{0,99}$/)
     .optional(),
   responseRule: z.enum(['tag', 'every-message']).optional(),
-  skills: z
-    .array(z.strictObject({ id: z.string().min(1).max(120), revision: z.string().min(1).max(128) }))
-    .max(16)
-    .optional(),
+  skills: z.array(z.strictObject({ id: z.string().min(1).max(120), revision: z.string().min(1).max(128) })).optional(),
   mcp: mcpPermissionSlotsSchema.optional(),
   browser: z
     .strictObject({
-      sites: z.array(z.string().min(1).max(253)).min(1).max(50).optional(),
-      logins: z.array(z.uuid()).max(10).optional(),
+      sites: z.array(z.string().min(1).max(253)).min(1).optional(),
+      logins: z.array(z.uuid()).optional(),
     })
     .optional(),
   defaults: z
@@ -222,15 +219,15 @@ export const agentDefinitionSchema = z.strictObject({
           autonomousWrites: googleAutonomousWritePolicySchema.optional(),
         })
         .optional(),
-      knowledgeSourceIds: z.array(z.uuid()).max(20).optional(),
+      knowledgeSourceIds: z.array(z.uuid()).optional(),
     })
     .optional(),
-  triggerFilter: z.string().trim().min(1).max(1000).optional(),
+  triggerFilter: z.string().trim().min(1).optional(),
   escalationPolicy: z
     .strictObject({
-      rules: z.string().trim().min(1).max(2000),
+      rules: z.string().trim().min(1),
       minConfidence: z.number().min(0).max(1).default(0.7),
-      targetMembershipIds: z.array(z.uuid()).min(1).max(20).optional(),
+      targetMembershipIds: z.array(z.uuid()).min(1).optional(),
       targetTeamId: z.uuid().optional(),
     })
     .optional(),

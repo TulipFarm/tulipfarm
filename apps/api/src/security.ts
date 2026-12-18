@@ -24,7 +24,7 @@ export function securityServerOptions(): FastifyServerOptions {
   const proxied = proxy !== 'direct';
   return {
     trustProxy: proxied ? (_address, hop) => hop === 0 : false,
-    bodyLimit: 1_048_576,
+    bodyLimit: 104_857_600,
     requestTimeout: 30_000,
     connectionTimeout: proxied ? 70_000 : 60_000,
     keepAliveTimeout: proxied ? 65_000 : 5_000,

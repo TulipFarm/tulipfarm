@@ -17,7 +17,6 @@ import { requireOwnDefinitionSources } from './draft-sources.ts';
 import {
   SkillPackageError,
   skillDigestSchema,
-  skillPackageLimits,
   skillPackageSchema,
   skillPathSchema,
   type SkillPackage,
@@ -108,17 +107,6 @@ export function createSkillObjects(
         if (!previous.live) throw new SkillPackageError('import-expired');
         return;
       }
-      const pending = z.coerce.number().parse(
-        (
-          await tx.client.query(
-            `SELECT count(*) AS count FROM ${relation(tx, 'tf_skill_packages')} p
-        WHERE membership_id=$1 AND expires_at>now() AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_skill_revision_packages')} r WHERE r.package_id=p.id)`,
-            [actor.membershipId],
-          )
-        ).rows[0]?.count,
-      );
-      if (pending >= skillPackageLimits.pending * skillPackageLimits.candidates)
-        throw new SkillPackageError('package-limit');
       await tx.client.query(
         `INSERT INTO ${relation(tx, 'tf_skill_packages')} (id,membership_id,digest,manifest,instructions,sources) VALUES ($1,$2,$3,$4,$5,$6)`,
         [id, actor.membershipId, pkg.digest, pkg.manifest, definition.instructions, JSON.stringify(sources)],

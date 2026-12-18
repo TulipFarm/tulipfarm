@@ -10,7 +10,6 @@ use tulipfarm_object_storage::SoulStorage;
 use crate::error::WorkspaceStorageError;
 use crate::provisioning::WorkspaceSeed;
 
-const MAX_SOUL_BUNDLE_BYTES: usize = 1024 * 1024;
 const STARTER_DIRS: &[&str] = &[
     "tables",
     "workflows",
@@ -67,7 +66,7 @@ async fn run_git(
             .env("GIT_AUTHOR_DATE", &s.created_at)
             .env("GIT_COMMITTER_DATE", &s.created_at);
     }
-    let output = tokio::time::timeout(Duration::from_secs(30), cmd.output())
+    let output = tokio::time::timeout(Duration::from_secs(120), cmd.output())
         .await
         .map_err(|_| WorkspaceStorageError::Soul("git command timed out".to_owned()))??;
     if !output.status.success() {
@@ -183,7 +182,7 @@ async fn read_and_verify_stored(
     else {
         return Ok(None);
     };
-    if bytes.is_empty() || bytes.len() > MAX_SOUL_BUNDLE_BYTES {
+    if bytes.is_empty() {
         return Err(WorkspaceStorageError::Soul(
             "Invalid Soul object size".to_owned(),
         ));

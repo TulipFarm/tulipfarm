@@ -62,19 +62,15 @@ test('follow-ups run later in the chat they were asked in, once, as the requeste
     assert.ok(Math.abs(minutes - 10) < 0.1, `due ${minutes} minutes after the request`);
   });
 
-  await t.test('a delay outside one minute to one day is refused, not saved', async () => {
+  await t.test('a delay under one minute is refused while delays over one day are saved', async () => {
     const before = (await followUps.list(w.id, actor, origin)).followUps.length;
-    assert.deepEqual(
-      [
-        await schedule({ instruction: 'Too late', delayMinutes: 2000 }),
-        await schedule({ instruction: 'Now', delayMinutes: 0 }),
-      ].map(result => [result.status, result.reason]),
-      [
-        ['not-scheduled', 'too-late'],
-        ['not-scheduled', 'too-soon'],
-      ],
-    );
+    const tooSoon = await schedule({ instruction: 'Now', delayMinutes: 0 });
+    assert.deepEqual([tooSoon.status, tooSoon.reason], ['not-scheduled', 'too-soon']);
     assert.equal((await followUps.list(w.id, actor, origin)).followUps.length, before);
+
+    const later = await schedule({ instruction: 'Next week', delayMinutes: 2000 });
+    assert.equal(later.status, 'scheduled');
+    assert.equal((await followUps.cancelInChat(w.id, w.userId, chatId, later.followUp.id)).status, 'cancelled');
   });
 
   await t.test('cancelling twice leaves one cancelled follow-up that never fires', async () => {
@@ -109,7 +105,7 @@ test('follow-ups run later in the chat they were asked in, once, as the requeste
     },
   );
 
-  await t.test('a fired turn can chain another follow-up until the chain limit', async () => {
+  await t.test('a fired turn can chain another follow-up beyond the old chain limit', async () => {
     const turnId = await firedTurn(quote.id);
     const next = await schedule({ instruction: 'Check again.', delayMinutes: 5 }, { conversationId: chatId, turnId });
     assert.deepEqual([next.status, next.followUp.chainDepth], ['scheduled', 2]);
@@ -117,11 +113,11 @@ test('follow-ups run later in the chat they were asked in, once, as the requeste
       quote.id,
       followUpChainLimit,
     ]);
-    const capped = await schedule(
+    const chained = await schedule(
       { instruction: 'Check once more.', delayMinutes: 5 },
       { conversationId: chatId, turnId },
     );
-    assert.deepEqual([capped.status, capped.reason], ['not-scheduled', 'chain-limit']);
+    assert.deepEqual([chained.status, chained.followUp.chainDepth], ['scheduled', followUpChainLimit + 1]);
   });
 
   await t.test('legacy instructions without an origin step remain unavailable and cannot dispatch', async () => {

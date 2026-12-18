@@ -14,7 +14,6 @@ import {
 } from './records.ts';
 import {
   citationSchema,
-  knowledgeLimits,
   KnowledgeError,
   lexicalInput,
   originalSchema,
@@ -233,15 +232,6 @@ export function createDocumentStore<Context, Source extends { kind: string }>({
       throw new KnowledgeError('conflict');
     if ((prior?.observed_revision_id ?? null) !== input.expectedRevisionId) throw new KnowledgeError('conflict');
     if (prior?.observed_revision_id) await repository(tx).pruneRevisions([input.documentId]);
-    const usage = z
-      .object({ documents: z.number(), revisions: z.number(), bytes: z.coerce.number() })
-      .parse((await repository(tx).documentUsage([input.documentId])).rows[0]);
-    if (
-      (!prior && usage.documents >= knowledgeLimits.documents) ||
-      usage.revisions >= knowledgeLimits.revisionsPerDocument ||
-      usage.bytes + input.original.bytes > knowledgeLimits.retainedBytes
-    )
-      throw new KnowledgeError('quota');
     if (!prior) await repository(tx).insertDocument([input.documentId, input.sourceId, input.nativeId]);
     await repository(tx).insertRevision([
       input.id,
@@ -296,19 +286,6 @@ export function createDocumentStore<Context, Source extends { kind: string }>({
       .parse((await repository(tx).publicationFingerprint([input.id])).rows[0]);
     if (existing && existing.fingerprint !== fingerprint) throw new KnowledgeError('conflict');
     if (!existing) {
-      const usage = z
-        .object({ publications: z.number(), chunks: z.number(), bytes: z.coerce.number() })
-        .parse((await repository(tx).publicationUsage([input.revisionId])).rows[0]);
-      const chunkBytes = input.chunks.reduce(
-        (sum, chunk) => sum + Buffer.byteLength(chunk.text) + Buffer.byteLength(chunk.heading),
-        0,
-      );
-      if (
-        usage.publications >= knowledgeLimits.publicationsPerRevision ||
-        usage.chunks + input.chunks.length > knowledgeLimits.retainedChunks ||
-        usage.bytes + Buffer.byteLength(input.markdown) + chunkBytes > knowledgeLimits.retainedBytes
-      )
-        throw new KnowledgeError('quota');
       await repository(tx).insertPublication([
         input.id,
         input.documentId,

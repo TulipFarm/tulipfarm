@@ -404,7 +404,7 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
       );
       bounded(response, mcpLimits.catalogBytes);
       rejectReflectedSecrets(response, credential, values);
-      tools = z.array(mcpToolSchema).max(mcpLimits.discoveredTools).parse(response.tools);
+      tools = z.array(mcpToolSchema).parse(response.tools);
       if (new Set(tools.map(tool => tool.name)).size !== tools.length) throw new Error();
       transport = mcpTransportSchema.nullable().parse(response.transport ?? null);
     } catch {
@@ -483,16 +483,6 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
             value,
             integrationMetadataSchema,
             async () => {
-              const count = z
-                .object({ count: z.number() })
-                .parse(
-                  (
-                    await tx.client.query(
-                      `SELECT count(*)::integer AS count FROM ${table(tx, 'integrations')} WHERE lifecycle<>'deleted'`,
-                    )
-                  ).rows[0],
-                );
-              if (count.count >= mcpLimits.integrations) throw new McpError('limit');
               const id = randomUUID();
               const recommendations = await watchIntegrationRecommendations(tx, id, () => mcpRecommendations(tx, id));
               const encrypted = store.cipher.encrypt(
@@ -955,16 +945,14 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
       });
     },
     reviewTools(workspaceId: string, principal: McpPrincipal, id: string, input: unknown) {
-      const toolsSchema = z
-        .array(
-          z.strictObject({
-            name: z.string(),
-            revision: z.string(),
-            enabled: z.boolean(),
-            standingException: z.boolean(),
-          }),
-        )
-        .max(mcpLimits.discoveredTools);
+      const toolsSchema = z.array(
+        z.strictObject({
+          name: z.string(),
+          revision: z.string(),
+          enabled: z.boolean(),
+          standingException: z.boolean(),
+        }),
+      );
       const command = Array.isArray(input)
         ? null
         : z

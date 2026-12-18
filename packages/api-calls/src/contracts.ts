@@ -21,45 +21,39 @@ export const apiMethods = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as c
 export type ApiMethod = (typeof apiMethods)[number];
 export const readMethods: ReadonlySet<ApiMethod> = new Set(['GET', 'HEAD']);
 
-const pair = z.strictObject({ name: z.string().min(1).max(256), value: z.string().max(8192) });
+const pair = z.strictObject({ name: z.string().min(1), value: z.string() });
 
 export const apiRequestCallSchema = z.strictObject({
   tool: z.literal('api.request'),
   method: z.enum(apiMethods),
-  url: z.string().min(1).max(API_CALL_LIMITS.urlCharacters).describe('Full https URL, such as https://host/path?query'),
-  query: z
-    .array(pair)
-    .max(API_CALL_LIMITS.queryPairs)
-    .optional()
-    .describe('Query parameters, added to the URL in this order.'),
+  url: z.string().min(1).describe('Full https URL, such as https://host/path?query'),
+  query: z.array(pair).optional().describe('Query parameters, added to the URL in this order.'),
   headers: z
-    .record(z.string().min(1).max(64), z.string().max(API_CALL_LIMITS.headerValueCharacters))
+    .record(z.string().min(1), z.string())
     .optional()
     .describe('Request headers. Never credentials: those go only through secrets.'),
   body: z
     .discriminatedUnion('kind', [
       z.strictObject({ kind: z.literal('json'), value: z.json() }),
-      z.strictObject({ kind: z.literal('form'), fields: z.array(pair).max(256) }),
+      z.strictObject({ kind: z.literal('form'), fields: z.array(pair) }),
       z.strictObject({
         kind: z.literal('text'),
-        contentType: z.string().min(1).max(256),
-        text: z.string().max(API_CALL_LIMITS.bodyBytes),
+        contentType: z.string().min(1),
+        text: z.string(),
       }),
     ])
     .optional()
     .describe('Only for POST, PUT, PATCH and DELETE.'),
   secrets: z
-    .array(z.union([z.strictObject({ reference: z.uuid() }), z.strictObject({ variable: z.string().min(1).max(64) })]))
-    .max(API_CALL_LIMITS.secrets)
+    .array(z.union([z.strictObject({ reference: z.uuid() }), z.strictObject({ variable: z.string().min(1) })]))
     .optional()
     .describe('Secrets to send, by reference or variable name. Each goes in its saved placement.'),
   timeoutSeconds: z
     .int()
     .min(API_CALL_LIMITS.timeoutSeconds.min)
-    .max(API_CALL_LIMITS.timeoutSeconds.max)
     .optional()
-    .describe('1 to 60 seconds, 30 by default.'),
-  purpose: z.string().max(API_CALL_LIMITS.purposeCharacters).optional().describe('Why this call is made.'),
+    .describe('Timeout in seconds, 30 by default.'),
+  purpose: z.string().optional().describe('Why this call is made.'),
 });
 export type ApiRequestCall = z.infer<typeof apiRequestCallSchema>;
 export type ApiRequestBody = NonNullable<ApiRequestCall['body']>;
@@ -219,6 +213,6 @@ export const apiCallDecisionSchema = z.strictObject({
   commandId: z.uuid(),
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   decision: z.enum(['approve', 'reject']),
-  reason: z.string().max(500).optional(),
+  reason: z.string().optional(),
 });
 export type ApiCallDecision = z.infer<typeof apiCallDecisionSchema>;

@@ -5,7 +5,7 @@ import type { createConversationActivities } from './conversation-activities.ts'
 const { processConversationReply, deliverConversationReply } = proxyActivities<
   ReturnType<typeof createConversationActivities>
 >({
-  startToCloseTimeout: '9 minutes',
+  startToCloseTimeout: '60 minutes',
   heartbeatTimeout: '1 minute',
   retry: { maximumAttempts: 1 },
 });

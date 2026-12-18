@@ -156,7 +156,7 @@ export const lifetimeSchema = z.discriminatedUnion('kind', [
 ]);
 export type Lifetime = z.infer<typeof lifetimeSchema>;
 
-export const secretNameSchema = z.string().trim().min(1).max(80);
+export const secretNameSchema = z.string().trim().min(1);
 
 export const createSecretInputSchema = z.strictObject({
   requestId: z.uuid(),
@@ -166,10 +166,10 @@ export const createSecretInputSchema = z.strictObject({
   value: z.unknown(),
   placement: placementSchema,
   placementSource: z.enum(['agent', 'member']).default('member'),
-  destinations: z.array(destinationInputSchema).min(1).max(MAX_DESTINATIONS),
+  destinations: z.array(destinationInputSchema).min(1),
   lifetime: lifetimeSchema.default({ kind: 'saved' }),
   expiresAt: z.iso.datetime({ offset: true }).nullable().optional(),
-  grants: z.array(grantSchema).max(50).default([]),
+  grants: z.array(grantSchema).default([]),
 });
 export type CreateSecretInput = z.input<typeof createSecretInputSchema>;
 
@@ -210,9 +210,9 @@ export type SecretEvent = {
 
 export const secretRequestInputSchema = z
   .strictObject({
-    purpose: z.string().trim().min(1).max(500),
-    fields: z.array(requestFieldSchema).min(1).max(5),
-    destinations: z.array(destinationInputSchema).min(1).max(MAX_DESTINATIONS),
+    purpose: z.string().trim().min(1),
+    fields: z.array(requestFieldSchema).min(1),
+    destinations: z.array(destinationInputSchema).min(1),
   })
   .refine(input => new Set(input.fields.map(field => field.id)).size === input.fields.length, 'Duplicate field ID')
   .refine(

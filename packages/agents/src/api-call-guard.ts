@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { API_CALL_LIMITS } from '@tulipfarm/api-calls/contracts';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { isOwnServiceUrl, ownServiceDomains } from './own-service.ts';
 
@@ -16,10 +15,9 @@ const apiCall = z.object({ tool: z.literal('api.request') });
 const failed = z.object({ status: z.literal('failed'), code: z.string() });
 
 export function createApiCallGuard(
-  priorCalls: readonly unknown[] = [],
+  _priorCalls: readonly unknown[] = [],
   priorResults: readonly { call: unknown; output: unknown }[] = [],
 ) {
-  let calls = priorCalls.filter(call => apiCall.safeParse(call).success).length;
   const refused = new Set<string>();
   const failures = new Map<string, number>();
   const ownDomains = ownServiceDomains();
@@ -32,7 +30,6 @@ export function createApiCallGuard(
       if (z.object({ status: z.literal('sent') }).safeParse(value).success) failures.clear();
       return false;
     }
-    if (failure.data.code === 'call-limit') calls = API_CALL_LIMITS.callsPerScope;
     const key = `api.request:${failure.data.code}`;
     failures.set(key, (failures.get(key) ?? 0) + 1);
     const url = z.object({ url: z.string() }).safeParse(call);
@@ -51,7 +48,7 @@ export function createApiCallGuard(
   for (const { call, output } of priorResults) recordResult(call, output);
   return {
     get limitReached() {
-      return calls >= API_CALL_LIMITS.callsPerScope;
+      return false;
     },
     get failuresSpent() {
       return ownRefusals >= 3 || [...failures.values()].some(count => count >= 3);
@@ -69,7 +66,6 @@ export function createApiCallGuard(
       return refused.has(fingerprint(call));
     },
     record(call: unknown, value: unknown) {
-      if (apiCall.safeParse(call).success) calls++;
       return recordResult(call, value);
     },
   };

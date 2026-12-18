@@ -20,7 +20,7 @@ export const skillPathSchema = skillRuntimePathSchema;
 export const skillFileSchema = z.strictObject({
   path: skillPathSchema,
   digest: skillDigestSchema,
-  size: z.number().int().min(0).max(skillPackageLimits.bytes),
+  size: z.number().int().min(0),
 });
 export const skillMetadataSchema = z.object({
   name: z
@@ -38,7 +38,7 @@ export const skillPackageManifestSchema = z
   .strictObject({
     format: z.literal(1),
     metadata: skillMetadataSchema,
-    files: z.array(skillFileSchema).min(1).max(skillPackageLimits.files),
+    files: z.array(skillFileSchema).min(1),
   })
   .superRefine((manifest, ctx) => {
     const paths = new Set<string>();
@@ -58,10 +58,7 @@ export const skillPackageManifestSchema = z
       }
     }
     const skill = manifest.files.find(file => file.path === 'SKILL.md');
-    if (!skill || skill.size > skillPackageLimits.skillBytes)
-      ctx.addIssue({ code: 'custom', message: 'A bounded root SKILL.md is required' });
-    if (manifest.files.reduce((sum, file) => sum + file.size, 0) > skillPackageLimits.bytes)
-      ctx.addIssue({ code: 'custom', message: 'Package exceeds the byte limit' });
+    if (!skill) ctx.addIssue({ code: 'custom', message: 'A root SKILL.md is required' });
   });
 export const skillPackageSchema = z.strictObject({
   digest: skillDigestSchema,

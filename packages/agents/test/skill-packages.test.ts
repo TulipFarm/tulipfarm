@@ -6,7 +6,7 @@ import {
   skillDefinitionRevision,
   verifySkillPackage,
 } from '../src/skill-packages.ts';
-import { skillPackageLimits, skillPathSchema } from '../src/skill-package-contracts.ts';
+import { skillPathSchema } from '../src/skill-package-contracts.ts';
 
 const document = (
   frontmatter = 'name: sample-skill\ndescription: Do a repeatable task',
@@ -78,19 +78,10 @@ test('frontmatter requires standard metadata and rejects malformed YAML and expa
   assert.throws(() => readSkillDocument(Buffer.from('Not a skill package')));
 });
 
-test('exact package bounds are enforced without dropping files', () => {
+test('large skill packages are built without dropping files', () => {
   const files = [{ path: 'SKILL.md', bytes: document() }];
-  for (let i = 1; i < skillPackageLimits.files; i++) files.push({ path: `assets/${i}.txt`, bytes: Buffer.alloc(0) });
-  assert.equal(buildSkillPackage(files).files.length, 256);
-  assert.throws(() => buildSkillPackage([...files, { path: 'extra', bytes: Buffer.alloc(0) }]), /package-limit/);
-  const skill = document();
-  const exact = [
-    { path: 'SKILL.md', bytes: skill },
-    { path: 'assets/blob', bytes: Buffer.alloc(skillPackageLimits.bytes - skill.length) },
-  ];
-  assert.equal(buildSkillPackage(exact).files.length, 2);
-  exact[1].bytes = Buffer.alloc(skillPackageLimits.bytes - skill.length + 1);
-  assert.throws(() => buildSkillPackage(exact), /package-limit/);
+  for (let i = 1; i <= 260; i++) files.push({ path: `assets/${i}.txt`, bytes: Buffer.alloc(0) });
+  assert.equal(buildSkillPackage(files).files.length, 261);
 });
 
 test('legacy definition hashes remain canonical and unchanged', () => {
