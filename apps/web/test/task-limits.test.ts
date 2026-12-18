@@ -17,21 +17,21 @@ test('a new task accepts whole values inside each range and stores seconds as mi
 });
 
 test('a new task names the range of each invalid limit', () => {
-  assert.deepEqual(parseLimits({ toolCalls: '1001', credits: '0', activeMilliseconds: '' }, start), {
+  assert.deepEqual(parseLimits({ toolCalls: '2001', credits: '0', activeMilliseconds: '' }, start), {
     ok: false,
     errors: {
-      toolCalls: 'Use 1 to 1,000 tool calls.',
-      credits: 'Use 1 to 10,000 credits.',
-      activeMilliseconds: 'Use 1 to 14,400 seconds.',
+      toolCalls: 'Use 1 to 2,000 tool calls.',
+      credits: 'Use 1 to 20,000 credits.',
+      activeMilliseconds: 'Use 1 to 28,800 seconds.',
     },
   });
   assert.deepEqual(parseLimits({ ...valid, activeMilliseconds: '1.5' }, start), {
     ok: false,
-    errors: { activeMilliseconds: 'Use 1 to 14,400 seconds.' },
+    errors: { activeMilliseconds: 'Use 1 to 28,800 seconds.' },
   });
   assert.deepEqual(parseLimits({ ...valid, credits: 'ten' }, start), {
     ok: false,
-    errors: { credits: 'Use 1 to 10,000 credits.' },
+    errors: { credits: 'Use 1 to 20,000 credits.' },
   });
 });
 
@@ -47,9 +47,9 @@ test('a continuing task keeps its current limits as the minimums', () => {
   assert.deepEqual(parseLimits({ toolCalls: '2', credits: '249', activeMilliseconds: '299' }, reply), {
     ok: false,
     errors: {
-      toolCalls: 'Use 3 to 1,000 tool calls.',
-      credits: 'Use 250 to 10,000 credits.',
-      activeMilliseconds: 'Use 300 to 14,400 seconds.',
+      toolCalls: 'Use 3 to 2,000 tool calls.',
+      credits: 'Use 250 to 20,000 credits.',
+      activeMilliseconds: 'Use 300 to 28,800 seconds.',
     },
   });
   const fractional = {
@@ -58,7 +58,7 @@ test('a continuing task keeps its current limits as the minimums', () => {
   } as const;
   assert.deepEqual(parseLimits({ toolCalls: '3', credits: '250', activeMilliseconds: '1' }, fractional), {
     ok: false,
-    errors: { activeMilliseconds: 'Use 2 to 14,400 seconds.' },
+    errors: { activeMilliseconds: 'Use 2 to 28,800 seconds.' },
   });
 });
 

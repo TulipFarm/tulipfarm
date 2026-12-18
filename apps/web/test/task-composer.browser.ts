@@ -330,7 +330,7 @@ try {
   await limitsToggle.click();
   await credits.waitFor({ state: 'hidden' });
   await start.click();
-  await region.getByText('Use 1 to 10,000 credits.', { exact: true }).waitFor();
+  await region.getByText('Use 1 to 20,000 credits.', { exact: true }).waitFor();
   assert.equal(await limitsToggle.getAttribute('aria-expanded'), 'true', 'a limit error opens Task limits');
   await page.waitForFunction(() => document.activeElement?.id === 'task-credits');
   assert.equal(await credits.getAttribute('aria-invalid'), 'true');
@@ -351,7 +351,7 @@ try {
     text: 'Review customers needing follow-up this week.',
     sources: [{ kind: 'file', fileId }],
     scope,
-    limits: { toolCalls: 100, activeMilliseconds: 3600000, credits: 250 },
+    limits: { toolCalls: 200, activeMilliseconds: 7200000, credits: 250 },
   });
 
   const followUp = page.getByRole('textbox', { name: 'Follow up on this task', exact: true });
@@ -372,7 +372,7 @@ try {
   await page.getByRole('textbox', { name: 'Your answer or continuation', exact: true }).fill('Finish the report.');
   await toolCalls.fill('50');
   await page.getByRole('button', { name: 'Continue task', exact: true }).click();
-  await page.getByText('Use 100 to 1,000 tool calls.', { exact: true }).waitFor();
+  await page.getByText('Use 100 to 2,000 tool calls.', { exact: true }).waitFor();
   await page.waitForFunction(() => document.activeElement?.id === 'task-toolCalls');
   assert.equal(commands.length, 1);
   await toolCalls.fill('150');
@@ -508,7 +508,7 @@ try {
     await startRegion.getByRole('button', { name: 'Task limits', exact: true }).click();
     await startRegion.getByRole('spinbutton', { name: 'Credit limit', exact: true }).fill('0');
     await startRegion.getByRole('button', { name: 'Start task', exact: true }).click();
-    await startRegion.getByText('Use 1 to 10,000 credits.', { exact: true }).waitFor();
+    await startRegion.getByText('Use 1 to 20,000 credits.', { exact: true }).waitFor();
     await shoot(startRegion, 'start-errors');
     await view.getByRole('tab', { name: 'Slack', exact: true }).click();
     const slack = view.getByRole('region', { name: 'Slack channel attachment', exact: true });
