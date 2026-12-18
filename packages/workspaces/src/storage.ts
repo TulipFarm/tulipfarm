@@ -21,7 +21,7 @@ export function isolatedStorageEnabled() {
   return capability === workspaceStorageCapability;
 }
 
-export function workspaceRuntime(pool: Pool) {
+export function workspaceRuntime(pool: Pool, background?: () => boolean) {
   const key = credentialKeyring('runtime');
   const rowSchema = z.object({ generation: z.number().int(), runtime_credential: z.unknown() });
   const decrypted = new Map<string, { generation: number; envelope: string; connectionString: string }>();
@@ -33,6 +33,7 @@ export function workspaceRuntime(pool: Pool) {
       `The deployment's ${needed} database connections exceed its connection budget of ${databaseConnectionBudget}`,
     );
   return createWorkspaceRuntime({
+    ...(background && { background }),
     maxPools: optionalNumber('WORKSPACE_STORAGE_MAX_POOLS'),
     connectionsPerPool: optionalNumber('WORKSPACE_STORAGE_CONNECTIONS_PER_POOL'),
     maxConcurrentTransactions: optionalNumber('WORKSPACE_STORAGE_MAX_TRANSACTIONS'),

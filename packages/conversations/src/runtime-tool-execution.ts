@@ -7,7 +7,7 @@ import { presentChoiceSchema } from './request-contracts.ts';
 import { z } from 'zod';
 import { defaultCallTimeoutMs } from '@tulipfarm/config/timeouts';
 import { storedToolPresentation } from './tool-activity-history.ts';
-import { toolPresentation } from './tool-activity.ts';
+import { toolOutcomeStatus, toolPresentation } from './tool-activity.ts';
 import {
   AccessDenied,
   InvestigationBoundaryDenied,
@@ -57,6 +57,8 @@ import {
   ownerTeamChoices,
   projectAudienceCanRead,
   protectedOutputSchema,
+  canRetryRolledBackWrite,
+  rolledBackWriteResult,
   readableDrafts,
   renewConversationReplyLease,
   retryableDatabaseConflict,
@@ -185,11 +187,13 @@ export function createTurnToolExecutor(deps: {
   const recovery = turnToolRecovery(planning?.readOnlyCall);
   for (const receipt of source.priorTools) {
     const step = source.executionSteps.find(step => step.call_id === receipt.id);
+    if (step && canRetryRolledBackWrite(source.continued, step)) continue;
     recovery.restore(receipt.tool, receipt.status, step?.call, step?.output);
   }
   const runTool = async (stop: unknown, ...args: Parameters<Parameters<ConversationReply>[0]['executeTool']>) => {
     const [name, external, operation, dependencies = [], call, activity, narration] = args;
     let insideWrite = false;
+    let awaitingCommit = false;
     if (name === 'api.request' && apiCalls++ >= API_CALL_LIMITS.callsPerScope)
       return {
         result: {
@@ -726,6 +730,7 @@ export function createTurnToolExecutor(deps: {
         });
       }
       return await guarded(async (tx, context) => {
+        awaitingCommit = false;
         insideWrite = true;
         await planning?.authorizeTool?.(tx, fence, name, callId);
         let result = await observeChatTool(() => operation(context));
@@ -779,6 +784,11 @@ export function createTurnToolExecutor(deps: {
         await receipt(tx, 'completed');
         await saveOutput(tx, result);
         insideWrite = false;
+        const prepared = protectedOutputSchema.safeParse(result);
+        awaitingCommit =
+          toolLockMode === 'write' &&
+          prepared.success &&
+          ['completed', 'waiting'].includes(toolOutcomeStatus(prepared.data.result, name));
         return result;
       }, toolLockMode);
     } catch (error) {
@@ -834,6 +844,12 @@ export function createTurnToolExecutor(deps: {
         (authoringFailure.success && authoringFailure.data.code !== 'draft-stale')
           ? 'blocked'
           : 'failed';
+      const interruptedWrite =
+        (insideWrite || awaitingCommit) &&
+        !external &&
+        status === 'failed' &&
+        retryableDatabaseConflict(error) &&
+        repairableFailure?.error === 'transaction-conflict';
       const recorded = await staged('tool-recovery', () =>
         guarded(async tx => {
           if (
@@ -846,6 +862,15 @@ export function createTurnToolExecutor(deps: {
           )
             throw new Error('tool-outcome-already-committed');
           await receipt(tx, status);
+          if (interruptedWrite)
+            await saveOutput(
+              tx,
+              {
+                result: rolledBackWriteResult,
+                sources: mergeSources([...inheritedSources, ...currentSources]),
+              },
+              true,
+            );
           return true;
         }).catch(async (denied: unknown) => {
           if (!(denied instanceof AccessDenied)) throw denied;
@@ -980,7 +1005,7 @@ export function createTurnToolExecutor(deps: {
                 })),
         sources: mergeSources([...inheritedSources, ...currentSources]),
       };
-      if ((captureOutput || interactiveChat) && recorded)
+      if ((captureOutput || interactiveChat) && recorded && !interruptedWrite)
         await staged('tool-recovery', () => guarded(tx => saveOutput(tx, output, insideWrite)));
       return output;
     } finally {

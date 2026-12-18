@@ -3,11 +3,32 @@ import { withGitHubSourceAuthorization } from '@tulipfarm/github/source-runtime'
 import { createAgentAuthoring } from '@tulipfarm/agents/authoring';
 import { createTableProposalCompletionTelemetry, createTablePublication } from '@tulipfarm/tables/execution';
 import { createAuthoringGitHubSubscriptions } from '@tulipfarm/workflows/github-triggers';
-import { retryError } from '@tulipfarm/observability';
+import { inBackgroundJob, retryError } from '@tulipfarm/observability';
+import { asyncLocalStorage } from '@temporalio/activity';
 import { tableExecutionAccess } from './table-access.ts';
+import { workerRole } from './worker-role.ts';
+
+const maintenance = new Set([
+  'generateConversationTitle',
+  'processConversationMaintenance',
+  'processGmailHeartbeat',
+  'runAgentEval',
+]);
+
+function backgroundActivity() {
+  const info = asyncLocalStorage.getStore()?.info;
+  if (inBackgroundJob()) return true;
+  if (!info) return false;
+  const queue = process.env.TEMPORAL_TASK_QUEUE ?? 'tulipfarm';
+  return (
+    info.taskQueue === `${queue}-knowledge` ||
+    info.taskQueue === `${queue}-recommendations` ||
+    maintenance.has(info.activityType)
+  );
+}
 
 export function createTableAuthoringComposition() {
-  const tables = createWorkspaceTableAuthoring();
+  const tables = createWorkspaceTableAuthoring(workerRole() === 'knowledge' ? undefined : backgroundActivity);
   const runtime = withGitHubSourceAuthorization(tables.runtime);
   const agents = createAgentAuthoring(runtime).withWriter(tables.prepareAgentRevision);
   const githubSubscriptions = createAuthoringGitHubSubscriptions(tables.pool);

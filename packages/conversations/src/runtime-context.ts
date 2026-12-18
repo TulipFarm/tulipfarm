@@ -592,6 +592,7 @@ export async function loadTurnContext(
           requester: chat.requester,
           timeZone,
           priorTools,
+          continued,
           openGoogleProposals,
           tableProposals,
           inherited,

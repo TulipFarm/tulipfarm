@@ -1091,6 +1091,7 @@ function operations(options: TableProposalOptions) {
           return state(tx, row);
         }
         const status = await state(tx, row);
+        if (kind === 'decision' && status.decision === action) return status;
         if (
           kind === 'decision' &&
           (status.decision ||
@@ -1142,15 +1143,22 @@ export function createTableProposalDecisions(
             const member = manifest.requester.membershipId;
             if ('decision' in value) {
               const inserted = await tx.client.query(
-                `INSERT INTO ${table(tx, 'tf_table_proposal_decisions')}(proposal_id,digest,membership_id,command_id,decision) SELECT id,digest,membership_id,$4,$5 FROM ${table(tx, 'tf_table_proposals')} WHERE id=$1 AND digest=$2 AND membership_id=$3 AND ($5='reject' OR expires_at>clock_timestamp())`,
+                `INSERT INTO ${table(tx, 'tf_table_proposal_decisions')}(proposal_id,digest,membership_id,command_id,decision) SELECT id,digest,membership_id,$4,$5 FROM ${table(tx, 'tf_table_proposals')} WHERE id=$1 AND digest=$2 AND membership_id=$3 AND ($5='reject' OR expires_at>clock_timestamp()) ON CONFLICT (membership_id,command_id) DO NOTHING`,
                 [id, value.digest, member, value.commandId, value.decision],
               );
-              if (inserted.rowCount !== 1) throw new TableProposalError('proposal-expired');
+              if (inserted.rowCount !== 1) {
+                const reused = await tx.client.query(
+                  `SELECT 1 FROM ${table(tx, 'tf_table_proposal_decisions')} WHERE membership_id=$1 AND command_id=$2`,
+                  [member, value.commandId],
+                );
+                throw new TableProposalError(reused.rowCount ? 'proposal-conflict' : 'proposal-expired');
+              }
             } else {
-              await tx.client.query(
-                `INSERT INTO ${table(tx, 'tf_table_proposal_controls')}(proposal_id,digest,membership_id,command_id,sequence,operation) SELECT $1,$2,$3,$4,COALESCE(max(sequence)+1,0),$5 FROM ${table(tx, 'tf_table_proposal_controls')} WHERE proposal_id=$1`,
+              const inserted = await tx.client.query(
+                `INSERT INTO ${table(tx, 'tf_table_proposal_controls')}(proposal_id,digest,membership_id,command_id,sequence,operation) SELECT $1,$2,$3,$4,COALESCE(max(sequence)+1,0),$5 FROM ${table(tx, 'tf_table_proposal_controls')} WHERE proposal_id=$1 ON CONFLICT (membership_id,command_id) DO NOTHING`,
                 [id, value.digest, member, value.commandId, value.operation],
               );
+              if (inserted.rowCount !== 1) throw new TableProposalError('proposal-conflict');
             }
           },
         });

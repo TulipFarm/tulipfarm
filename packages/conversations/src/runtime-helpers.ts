@@ -325,6 +325,15 @@ export const codingRunWaitSchema = z.object({
   result: z.object({ provider: z.literal('coding-run'), kind: z.literal('waiting'), runId: uuidSchema }),
 });
 export const protectedOutputSchema = z.object({ result: z.unknown(), sources: conversationResultSchema.shape.sources });
+export const rolledBackWriteResult = { error: 'write-rolled-back' } as const;
+const rolledBackWrite = z.object({
+  rolledBack: z.literal(true),
+  result: z.strictObject({ error: z.literal(rolledBackWriteResult.error) }),
+});
+
+export function canRetryRolledBackWrite(continued: boolean, step: z.infer<typeof executionStepSchema>) {
+  return continued && step.status === 'failed' && step.call !== null && rolledBackWrite.safeParse(step.output).success;
+}
 export class ExternalActionWaiting extends Error {}
 export const privateReply =
   'This answer uses information that some project members cannot see, so it was not shared here. Ask again in a private chat.';

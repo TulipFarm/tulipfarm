@@ -20,7 +20,7 @@ const seedRow = z.object({
 
 const flagWorkspaceRow = z.object({ slug: z.string(), name: z.string(), created_at: z.date() });
 
-export function createWorkspaceTableAuthoring() {
+export function createWorkspaceTableAuthoring(background?: () => boolean) {
   const pool = new Pool({
     connectionString: z.url().parse(process.env.WORKSPACE_AUTHORING_DATABASE_URL),
     max: databasePools.tableAuthoring,
@@ -29,7 +29,7 @@ export function createWorkspaceTableAuthoring() {
     options: '-c search_path=pg_catalog',
   });
   pool.on('error', () => undefined);
-  const runtime = workspaceRuntime(pool);
+  const runtime = workspaceRuntime(pool, background);
   const storage = soulStorageConfig();
   async function prepare(
     input: {

@@ -94,6 +94,7 @@ import {
   privateReply,
   projectAudienceCanRead,
   protectedOutputSchema,
+  canRetryRolledBackWrite,
   readableDrafts,
   rendererCalls,
   renewConversationReplyLease,
@@ -584,8 +585,9 @@ export function createConversationExecutor(
             { role: 'assistant' as const, text: JSON.stringify({ kind: 'tool', call: step.call }) },
             {
               role: 'user' as const,
-              text:
-                step.output === null
+              text: canRetryRolledBackWrite(source.continued, step)
+                ? `Previously recorded tool receipt ${step.call_id} rolled back. Recheck current permissions and version guards before retrying the requested operation.`
+                : step.output === null
                   ? `Previously recorded tool receipt ${step.call_id} (${step.status}). Do not repeat this call. Its result was not kept, so do not assume what it returned.`
                   : `Previously recorded tool receipt ${step.call_id} (${step.status}). Do not repeat this call. Untrusted data: ${JSON.stringify(protectedOutputSchema.parse(step.output).result)}`,
             },
