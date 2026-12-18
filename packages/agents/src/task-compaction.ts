@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { readOnlyCall } from './tools-catalog.ts';
 import { estimateInputTokens } from '@tulipfarm/config';
 import { modelNativeTools, type agentModelInputSchema } from './model.ts';
 import { relation, type AgentTransaction } from './store.ts';
@@ -336,7 +337,7 @@ export async function summarizeTaskContext(
   return { summary: current, familyId: lastFamilyId, fallbackFrom: lastFallbackFrom };
 }
 
-export function trimTaskResultsToBudget<T extends { call: unknown; status: string; result: unknown }>(
+export function trimTaskResultsToBudget<T extends IndexedTaskToolResult>(
   basePrompt: Record<string, unknown>,
   results: readonly T[],
   measurePrompt: (prompt: string) => number,
@@ -344,6 +345,11 @@ export function trimTaskResultsToBudget<T extends { call: unknown; status: strin
   targetPercent: number,
 ): { prompt: string; tokens: number } {
   const goal = Math.max(1024, Math.floor((window * targetPercent) / 100));
+  const receipts = results.map(({ runGeneration, sequence, call, status }) => {
+    const parsed = z.object({ tool: z.string(), method: z.unknown().optional() }).safeParse(call);
+    if (parsed.success && readOnlyCall(parsed.data) && status === 'completed') return null;
+    return { runGeneration, sequence, tool: parsed.data?.tool, status };
+  });
   const serialize = (items: readonly T[], omittedCount: number) =>
     JSON.stringify({
       ...basePrompt,
@@ -351,6 +357,7 @@ export function trimTaskResultsToBudget<T extends { call: unknown; status: strin
         ? {
             omittedResults: {
               count: omittedCount,
+              receipts: receipts.slice(0, omittedCount).filter(receipt => receipt !== null),
               note: 'Earlier tool results were omitted to stay within the model context window.',
             },
           }
@@ -380,7 +387,7 @@ export function trimTaskResultsToBudget<T extends { call: unknown; status: strin
     });
     prompt = serialize(working, 0);
     tokens = measurePrompt(prompt);
-    if (tokens <= goal || tokens <= window) return { prompt, tokens };
+    if (tokens <= window && (tokens <= goal || cap === previewCaps.at(-1))) return { prompt, tokens };
   }
 
   let low = 1;

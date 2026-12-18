@@ -872,7 +872,13 @@ export function createTaskRuntime(
                 row.sequence > savedSummary.coveredThroughCallSequence),
           )
         : allResults;
-      const results = uncompactedResults.map(({ call, status, result }) => ({ call, status, result }));
+      const results = uncompactedResults.map(({ runGeneration, sequence, call, status, result }) => ({
+        runGeneration,
+        sequence,
+        call,
+        status,
+        result,
+      }));
       await tx.client.query(
         `UPDATE ${relation(tx, 'tf_agent_task_steps')} SET source_tables=$3 WHERE run_id=$1 AND step=$2`,
         [runId, step.step, sourceTables],

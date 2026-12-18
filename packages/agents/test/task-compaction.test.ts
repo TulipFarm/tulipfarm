@@ -138,6 +138,21 @@ test('summarizeTaskContext chunks oversized slices to stay within compactor wind
   assert.deepEqual(summarized.summary.openWork, ['Continue']);
 });
 
+test('omitted actions retain their identity and status without their inputs or outputs', () => {
+  const row = {
+    ...resultEntry(12, 5000, 3),
+    call: { tool: 'api.request', method: 'POST', body: 'private' },
+    status: 'unknown',
+  };
+  const trimmed = trimTaskResultsToBudget({}, [row], prompt => prompt.length, 350, 30);
+  assert.ok(trimmed.tokens <= 350);
+  assert.deepEqual(JSON.parse(trimmed.prompt).omittedResults.receipts, [
+    { runGeneration: 3, sequence: 12, tool: 'api.request', status: 'unknown' },
+  ]);
+  assert.doesNotMatch(trimmed.prompt, /private|xxx/);
+  assert.ok(trimTaskResultsToBudget({}, [row], prompt => prompt.length, 50, 30).tokens > 50);
+});
+
 test('trimTaskResultsToBudget shrinks oversized results without nested re-wrapping and omits leading items when needed', () => {
   const results = [resultEntry(0, 120_000), resultEntry(1, 120_000)];
   const trimmed = trimTaskResultsToBudget(
