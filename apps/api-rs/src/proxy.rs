@@ -50,6 +50,13 @@ pub async fn configure(app: Router, local: SocketAddr) -> Result<Router> {
         app = snapshot::register(app, snapshot::AUTH, body);
         policy.auth_options = true;
     }
+    if env::var("TULIPFARM_RUST_GUIDE_OPTIONS").as_deref() == Ok("true") {
+        let address = fallback.context("Rust guide options require a loopback fallback")?;
+        let origin = policy.web_origin.to_str()?;
+        let body = snapshot::load(address, snapshot::GUIDE, Some(origin), snapshot::guide).await?;
+        app = snapshot::register(app, snapshot::GUIDE, body);
+        policy.guide_options = true;
+    }
     Ok(router(app, fallback, policy))
 }
 
@@ -90,6 +97,7 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         (true, "/v1/health") => "/v1/health",
         (true, "/v1/health/live") => "/v1/health/live",
         (true, snapshot::AUTH) => snapshot::AUTH,
+        (true, snapshot::GUIDE) => snapshot::GUIDE,
         _ => "fallback",
     };
     let (mut response, owner) = if native {

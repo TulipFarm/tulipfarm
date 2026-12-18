@@ -19,9 +19,10 @@ const READY: &str = "/v1/health";
 
 pub(super) struct Policy {
     pub(super) auth_options: bool,
+    pub(super) guide_options: bool,
     proxied: bool,
     api_host: Option<String>,
-    web_origin: HeaderValue,
+    pub(super) web_origin: HeaderValue,
     general: Budget,
     diagnostics: Budget,
 }
@@ -65,6 +66,7 @@ impl Policy {
             .and_then(|url| url.host_str().map(|s| s.trim_end_matches('.').to_owned()));
         Ok(Self {
             auth_options: false,
+            guide_options: false,
             proxied,
             api_host,
             web_origin: HeaderValue::from_str(
@@ -105,7 +107,15 @@ impl Policy {
         let path = request.uri().path();
         let auth =
             self.auth_options && path == super::snapshot::AUTH && request.method() == Method::GET;
-        if !(matches!(path, "/" | LIVE | READY) || auth)
+        let guide = self.guide_options
+            && path == super::snapshot::GUIDE
+            && request.method() == Method::GET
+            && request
+                .headers()
+                .get_all(header::ORIGIN)
+                .iter()
+                .eq([&self.web_origin]);
+        if !(matches!(path, "/" | LIVE | READY) || auth || guide)
             || !matches!(
                 *request.method(),
                 Method::GET | Method::HEAD | Method::OPTIONS
@@ -133,6 +143,7 @@ impl Policy {
     pub(super) async fn respond(&self, mut request: Request, ip: IpAddr, next: Next) -> Response {
         let path = request.uri().path();
         let options = request.method() == Method::OPTIONS;
+        let guide = path == super::snapshot::GUIDE;
         let invalid = options
             && [header::ORIGIN, header::ACCESS_CONTROL_REQUEST_METHOD]
                 .iter()
@@ -160,6 +171,11 @@ impl Policy {
             next.run(request).await
         };
         self.decorate(&mut response);
+        if guide {
+            response
+                .headers_mut()
+                .remove(header::ACCESS_CONTROL_ALLOW_CREDENTIALS);
+        }
         if options && !invalid {
             let headers = response.headers_mut();
             headers.insert(

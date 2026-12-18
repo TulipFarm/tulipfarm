@@ -9,6 +9,20 @@ use serde_json::Value;
 use std::{net::SocketAddr, time::Duration};
 
 pub(super) const AUTH: &str = "/v1/auth/options";
+pub(super) const GUIDE: &str = "/v1/public/guide/options";
+
+pub(super) fn guide(value: &Value) -> bool {
+    value.as_object().is_some_and(|fields| fields.len() == 6)
+        && value["enabled"] == true
+        && value["modelAvailable"].is_boolean()
+        && matches!(
+            value.get("turnstileSiteKey"),
+            Some(Value::Null | Value::String(_))
+        )
+        && value["appOrigin"].is_string()
+        && value["googleAvailable"].is_boolean()
+        && value["messageCharacters"].as_u64().is_some_and(|n| n > 0)
+}
 
 pub(super) fn auth(value: &Value) -> bool {
     let Some(fields) = value.as_object() else {
@@ -44,6 +58,18 @@ pub(super) async fn load(
         request = request.header(header::ORIGIN, origin);
     }
     let mut response = request.send().await?;
+    if let Some(origin) = origin {
+        ensure!(
+            response
+                .headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .is_some_and(|v| v == origin)
+                && !response
+                    .headers()
+                    .contains_key(header::ACCESS_CONTROL_ALLOW_CREDENTIALS),
+            "unexpected public options origin policy"
+        );
+    }
     ensure!(
         response.status() == StatusCode::OK && !response.headers().contains_key(header::SET_COOKIE),
         "expected stateless public options for {path}"
@@ -77,6 +103,41 @@ pub(super) fn register(app: Router, path: &'static str, body: Bytes) -> Router {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn guide_only_serves_the_verified_origin() -> Result<()> {
+        use crate::proxy::policy::Policy;
+        use axum::extract::Request;
+        let mut policy = Policy::new("direct", None, "https://web.example", 300)?;
+        let mut request = Request::get(GUIDE).body(axum::body::Body::empty())?;
+        policy.guide_options = true;
+        assert!(!policy.native(&request, true));
+        request
+            .headers_mut()
+            .insert(header::ORIGIN, "https://web.example".parse()?);
+        assert!(policy.native(&request, true));
+        request
+            .headers_mut()
+            .append(header::ORIGIN, "https://other.example".parse()?);
+        assert!(!policy.native(&request, true));
+        request
+            .headers_mut()
+            .insert(header::ORIGIN, "https://other.example".parse()?);
+        assert!(!policy.native(&request, true));
+        Ok(())
+    }
+
+    #[test]
+    fn guide_rejects_incomplete_or_unexpected_data() {
+        let mut value = json!({"enabled":true,"modelAvailable":false,"turnstileSiteKey":null,
+            "appOrigin":"https://web.example","googleAvailable":true,"messageCharacters":1200});
+        assert!(guide(&value));
+        value["messageCharacters"] = json!(0);
+        assert!(!guide(&value));
+        value["messageCharacters"] = json!(1200);
+        value["unexpected"] = json!(true);
+        assert!(!guide(&value));
+    }
 
     #[test]
     fn auth_requires_only_public_fields_and_complete_password_options() {
