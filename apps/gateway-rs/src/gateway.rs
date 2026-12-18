@@ -11,6 +11,7 @@ use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
+use opentelemetry::{KeyValue, context::FutureExt, trace::TraceContextExt};
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, watch};
 
@@ -114,14 +115,34 @@ impl Gateway {
 
     pub async fn handle(
         &self,
-        req: Request<GatewayBody>,
+        mut req: Request<GatewayBody>,
         remote_addr: SocketAddr,
     ) -> GatewayResponse {
-        let method = req.method().as_str().to_owned();
-        let (route, resp) = self.dispatch(req, remote_addr).await;
-        if let Some(telemetry) = &self.telemetry {
-            telemetry.record_http_request(&method, route, resp.status().as_u16());
-        }
+        let started = std::time::Instant::now();
+        let Some(telemetry) = &self.telemetry else {
+            return self.dispatch(req, remote_addr).await.1;
+        };
+        let method = req.method().clone();
+        let (route, resp) =
+            if let Some(cx) = telemetry.http_span(method.as_str(), "gateway", req.headers()) {
+                tulipfarm_telemetry::inject_http_context(&cx, req.headers_mut());
+                let (route, resp) = self
+                    .dispatch(req, remote_addr)
+                    .with_context(cx.clone())
+                    .await;
+                cx.span().update_name(format!("gateway {route}"));
+                cx.span().set_attribute(KeyValue::new("http.route", route));
+                tulipfarm_telemetry::finish_http_span(cx, resp.status());
+                (route, resp)
+            } else {
+                self.dispatch(req, remote_addr).await
+            };
+        telemetry.record_http_request_duration(
+            method.as_str(),
+            route,
+            resp.status().as_u16(),
+            started.elapsed(),
+        );
         resp
     }
 

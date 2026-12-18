@@ -3,7 +3,7 @@ mod identity;
 mod proxy;
 
 use anyhow::{Context, Result};
-use axum::{Router, body::Bytes, http::header, routing::get};
+use axum::{Router, body::Bytes, http::header, routing::get, serve::ListenerExt};
 use identity::Identity;
 use serde::Serialize;
 use std::{
@@ -91,7 +91,11 @@ async fn main() -> Result<()> {
         app
     };
     axum::serve(
-        listener,
+        listener.tap_io(|stream| {
+            if let Err(error) = stream.set_nodelay(true) {
+                tracing::warn!(event = "api.tcp_nodelay", %error);
+            }
+        }),
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(async move {

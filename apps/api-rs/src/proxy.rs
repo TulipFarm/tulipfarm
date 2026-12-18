@@ -14,6 +14,13 @@ use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
     rt::{TokioExecutor, TokioIo, TokioTimer},
 };
+#[cfg(test)]
+use opentelemetry::propagation::TextMapPropagator;
+use opentelemetry::{KeyValue, context::FutureExt, trace::TraceContextExt};
+#[cfg(test)]
+use opentelemetry_http::HeaderExtractor;
+#[cfg(test)]
+use opentelemetry_sdk::propagation::TraceContextPropagator;
 use policy::Policy;
 use std::{env, net::SocketAddr, sync::Arc, time::Instant};
 use tokio::io::copy_bidirectional;
@@ -62,11 +69,13 @@ pub async fn configure(app: Router, local: SocketAddr) -> Result<Router> {
 
 fn router(app: Router, fallback: Option<SocketAddr>, policy: Policy) -> Router {
     let fallback = fallback.map(|address| {
+        let mut connector = HttpConnector::new();
+        connector.set_nodelay(true);
         let client = Client::builder(TokioExecutor::new())
             .retry_canceled_requests(false)
             .pool_timer(TokioTimer::new())
             .pool_max_idle_per_host(16)
-            .build_http();
+            .build(connector);
         (address, client)
     });
     Router::new()
@@ -80,7 +89,7 @@ fn router(app: Router, fallback: Option<SocketAddr>, policy: Policy) -> Router {
 async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Next) -> Response {
     let start = Instant::now();
     let id = Uuid::new_v4();
-    let value = HeaderValue::from_str(&id.to_string());
+    let value = HeaderValue::from_maybe_shared(id.to_string());
     if let Ok(value) = &value {
         request.headers_mut().insert("x-request-id", value.clone());
     }
@@ -100,20 +109,32 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         (true, snapshot::GUIDE) => snapshot::GUIDE,
         _ => "fallback",
     };
-    let (mut response, owner) = if native {
-        (policy.respond(request, ip, next).await, "rust")
-    } else if let Some((address, client)) = &front.fallback {
-        match forward(client.clone(), *address, request, ip).await {
-            Ok(response) => (response, "typescript"),
-            Err(status) => {
-                let mut response = status.into_response();
-                policy.decorate(&mut response);
-                (response, "rust")
+    let label = method.as_str();
+    let context = metrics
+        .as_ref()
+        .and_then(|metrics| metrics.http_span(label, route, request.headers()));
+    let dispatch = async {
+        if native {
+            (policy.respond(request, ip, next).await, "rust")
+        } else if let Some((address, client)) = &front.fallback {
+            match forward(client.clone(), *address, request, ip, context.as_ref()).await {
+                Ok(response) => (response, "typescript"),
+                Err(status) => {
+                    let mut response = status.into_response();
+                    policy.decorate(&mut response);
+                    (response, "rust")
+                }
             }
+        } else {
+            (next.run(request).await, "rust")
         }
-    } else {
-        (next.run(request).await, "rust")
     };
+    let (mut response, owner) = match &context {
+        Some(cx) => dispatch.with_context(cx.clone()).await,
+        None => dispatch.await,
+    };
+    let elapsed = start.elapsed();
+    let status = response.status().as_u16();
     if let Ok(value) = value {
         response.headers_mut().insert("x-request-id", value);
     }
@@ -123,27 +144,27 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         } else {
             "ok"
         };
-        let label = match method {
-            Method::GET
-            | Method::HEAD
-            | Method::POST
-            | Method::PATCH
-            | Method::PUT
-            | Method::DELETE
-            | Method::OPTIONS => method.as_str(),
-            _ => "OTHER",
-        };
-        metrics.record_http_request(label, route, response.status().as_u16());
-        metrics.record_operation_duration(route, outcome, start.elapsed().as_secs_f64() * 1000.0);
+        metrics.record_http_request_duration(label, route, status, elapsed);
+        metrics.record_operation_duration(route, outcome, elapsed.as_secs_f64() * 1000.0);
     }
+    let _guard = context.as_ref().map(|cx| {
+        let span = cx.span();
+        span.set_attribute(KeyValue::new("route_owner", owner));
+        span.set_attribute(KeyValue::new("request_id", id.to_string()));
+        cx.clone().attach()
+    });
     tracing::info!(
+        target: "http.access",
         event = "api.request",
         route,
         request_id = %id,
         route_owner = owner,
-        status = response.status().as_u16(),
-        headers_us = start.elapsed().as_micros() as u64,
+        status,
+        headers_us = elapsed.as_micros() as u64,
     );
+    if let Some(cx) = context {
+        tulipfarm_telemetry::finish_http_span(cx, response.status());
+    }
     response
 }
 
@@ -187,6 +208,7 @@ async fn forward(
     address: SocketAddr,
     mut request: Request,
     ip: std::net::IpAddr,
+    context: Option<&opentelemetry::Context>,
 ) -> Result<Response, StatusCode> {
     if request.method() == Method::CONNECT {
         return Err(StatusCode::METHOD_NOT_ALLOWED);
@@ -222,6 +244,9 @@ async fn forward(
     );
     if let Some(id) = request_id {
         request.headers_mut().insert("x-request-id", id);
+    }
+    if let Some(cx) = context {
+        tulipfarm_telemetry::inject_http_context(cx, request.headers_mut());
     }
     request.extensions_mut().clear();
     let mut response = client
@@ -301,6 +326,43 @@ mod tests {
             ensure!(stream.read_line(&mut text).await? != 0, "incomplete head");
         }
         Ok(text)
+    }
+
+    #[tokio::test]
+    async fn fallback_injects_current_trace_after_hop_header_cleanup() -> Result<()> {
+        let upstream = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = upstream.local_addr()?;
+        let parent = "00-11111111111111111111111111111111-2222222222222222-01";
+        let mut headers = HeaderMap::new();
+        headers.insert("traceparent", HeaderValue::from_static(parent));
+        let cx = TraceContextPropagator::new().extract(&HeaderExtractor(&headers));
+        let request = Request::builder()
+            .uri("/health/live")
+            .header("host", "localhost")
+            .header("connection", "traceparent")
+            .header("traceparent", "stale")
+            .header("tracestate", "old=value")
+            .body(Body::empty())?;
+        let client = Client::builder(TokioExecutor::new()).build_http();
+        let send = forward(client, addr, request, addr.ip(), Some(&cx));
+        let receive = async {
+            let mut stream = BufReader::new(upstream.accept().await?.0);
+            let text = head(&mut stream).await?;
+            stream
+                .get_mut()
+                .write_all(b"HTTP/1.1 204 No Content\r\n\r\n")
+                .await?;
+            Ok::<_, anyhow::Error>(text)
+        };
+        let (response, text) = timeout(LIMIT, async { tokio::join!(send, receive) }).await?;
+        assert_eq!(
+            response.map_err(|s| anyhow::anyhow!("{s}"))?.status(),
+            StatusCode::NO_CONTENT
+        );
+        let text = text?;
+        assert!(text.contains(&format!("traceparent: {parent}\r\n")));
+        assert!(!text.contains("old=value"));
+        Ok(())
     }
 
     #[tokio::test]
