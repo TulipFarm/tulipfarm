@@ -80,6 +80,15 @@ type NativeCatalog = { tools: NativeTool[]; resolve(call: NativeCall, context?: 
 
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
+function decodeArgumentObject(value: unknown) {
+  if (typeof value !== 'string' || !value.trimStart().startsWith('{')) return value;
+  try {
+    const decoded: unknown = JSON.parse(value);
+    return object(decoded) ? decoded : value;
+  } catch {
+    return value;
+  }
+}
 function draftArguments(value: unknown, context?: AgentDraftContext) {
   if (!object(value) || !object(value.input)) return value;
   const input = { ...value.input };
@@ -420,7 +429,7 @@ function nativeTools(
     resolve(call, context) {
       const resolver = resolvers.get(call.name);
       return resolver
-        ? resolver(call.input, context)
+        ? resolver(decodeArgumentObject(call.input), context)
         : { ok: false, error: `Unknown tool ${JSON.stringify(call.name)}. Use only the offered tools.` };
     },
   };

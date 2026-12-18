@@ -147,6 +147,11 @@ test('optional tools appear only when their context admits them', () => {
 test('resolve maps a native name and input to the framework call with defaults and a trimmed activity', () => {
   const { resolve } = nativeChatTools(discovery.model(['opaque_selected_handle_3']), true);
   const resolved = (name, input) => resolve({ id: 'call_0', name, input, providerId: true });
+  const encoded = JSON.stringify({ activity: 'Listing your tables' });
+  assert.deepEqual(resolved('tables_definitions', encoded), resolved('tables_definitions', JSON.parse(encoded)));
+  for (const invalid of ['{', '[]', JSON.stringify(encoded), '{"activity":"Listing your tables","limit":-1}'])
+    assert.equal(resolved('tables_definitions', invalid).ok, false);
+  assert.equal(resolved('not_offered', encoded).ok, false);
   assert.deepEqual(resolved('tables_definitions', { activity: '  Listing your tables  ' }), {
     ok: true,
     activity: 'Listing your tables',
