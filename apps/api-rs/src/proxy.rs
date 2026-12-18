@@ -49,20 +49,14 @@ pub async fn configure(app: Router, local: SocketAddr) -> Result<Router> {
     } else {
         None
     };
-    let mut policy = Policy::configured()?;
+    let policy = Policy::configured()?;
     let mut app = app;
-    if env::var("TULIPFARM_RUST_AUTH_OPTIONS").as_deref() == Ok("true") {
-        let address = fallback.context("Rust auth options require a loopback fallback")?;
-        let body = snapshot::load(address, snapshot::AUTH, None, snapshot::auth).await?;
-        app = snapshot::register(app, snapshot::AUTH, body);
-        policy.auth_options = true;
-    }
-    if env::var("TULIPFARM_RUST_GUIDE_OPTIONS").as_deref() == Ok("true") {
-        let address = fallback.context("Rust guide options require a loopback fallback")?;
+    if let Some(address) = fallback {
         let origin = policy.web_origin.to_str()?;
-        let body = snapshot::load(address, snapshot::GUIDE, Some(origin), snapshot::guide).await?;
-        app = snapshot::register(app, snapshot::GUIDE, body);
-        policy.guide_options = true;
+        let auth = snapshot::load(address, snapshot::AUTH, None, snapshot::auth).await?;
+        let guide = snapshot::load(address, snapshot::GUIDE, Some(origin), snapshot::guide).await?;
+        app = snapshot::register(app, snapshot::AUTH, auth);
+        app = snapshot::register(app, snapshot::GUIDE, guide);
     }
     Ok(router(app, fallback, policy))
 }

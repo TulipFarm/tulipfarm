@@ -108,14 +108,14 @@ mod tests {
     fn guide_only_serves_the_verified_origin() -> Result<()> {
         use crate::proxy::policy::Policy;
         use axum::extract::Request;
-        let mut policy = Policy::new("direct", None, "https://web.example", 300)?;
+        let policy = Policy::new("direct", None, "https://web.example", 300)?;
         let mut request = Request::get(GUIDE).body(axum::body::Body::empty())?;
-        policy.guide_options = true;
         assert!(!policy.native(&request, true));
         request
             .headers_mut()
             .insert(header::ORIGIN, "https://web.example".parse()?);
         assert!(policy.native(&request, true));
+        assert!(!policy.native(&request, false));
         request
             .headers_mut()
             .append(header::ORIGIN, "https://other.example".parse()?);
@@ -165,13 +165,12 @@ mod tests {
         let body = load(upstream, AUTH, None, auth).await?;
         server.abort();
         let _ = server.await;
-        let mut policy = Policy::new(
+        let policy = Policy::new(
             "direct",
             Some("https://api.example"),
             "https://web.example",
             1,
         )?;
-        policy.auth_options = true;
         let app = router(register(Router::new(), AUTH, body), Some(upstream), policy);
         let front = TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}{AUTH}?test=1", front.local_addr()?);

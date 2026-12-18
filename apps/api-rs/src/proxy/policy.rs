@@ -18,8 +18,6 @@ const LIVE: &str = "/v1/health/live";
 const READY: &str = "/v1/health";
 
 pub(super) struct Policy {
-    pub(super) auth_options: bool,
-    pub(super) guide_options: bool,
     proxied: bool,
     api_host: Option<String>,
     pub(super) web_origin: HeaderValue,
@@ -72,8 +70,6 @@ impl Policy {
                 .ascii_serialization(),
         )?;
         Ok(Self {
-            auth_options: false,
-            guide_options: false,
             proxied,
             api_host,
             headers: Self::response_headers(web_origin.clone()),
@@ -108,9 +104,8 @@ impl Policy {
 
     pub(super) fn native(&self, request: &Request, has_fallback: bool) -> bool {
         let path = request.uri().path();
-        let auth =
-            self.auth_options && path == super::snapshot::AUTH && request.method() == Method::GET;
-        let guide = self.guide_options
+        let auth = has_fallback && path == super::snapshot::AUTH && request.method() == Method::GET;
+        let guide = has_fallback
             && path == super::snapshot::GUIDE
             && request.method() == Method::GET
             && request
