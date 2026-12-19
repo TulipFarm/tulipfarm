@@ -2587,6 +2587,7 @@ export function createChatTools(
               : 'delete-row';
           const applied = await policyWrite(runtime, privateBud, context, action, call, async bound => {
             const result = await createToolRegistry({ records: createAgentRecordTools(bound) }).invoke(context, call);
+            if (call.tool === 'rows.delete' && result === true) return { deleted: true };
             return z.record(z.string(), z.unknown()).parse(result);
           });
           if (applied && 'result' in applied) return applied.result;

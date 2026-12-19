@@ -703,6 +703,36 @@ test('chat row writes after untrusted content become member-approved review draf
     assert.deepEqual(await live(), before);
   });
 
+  await t.test('a private chat delete commits once with an automatic policy receipt', async () => {
+    const { result: row } = await chatTool(createCall('delete in chat'), []);
+    const call = {
+      tool: 'rows.delete',
+      tableId: table.tableId,
+      expectedAppliedRevision: table.revision,
+      recordId: row.id,
+      expectedToken: row.token,
+    };
+    let replay;
+    const { result, chatId } = await chatTool(call, [], {
+      message: 'Delete this row from Notes.',
+      invoke: async context => {
+        const tools = createChatTools(context.runtime, { privateBud: { link: async () => null } });
+        const deleted = await tools.invokeWithSources(context, call);
+        if (deleted.result.deleted) replay = await tools.invokeWithSources(context, call);
+        return deleted;
+      },
+    });
+    assert.deepEqual(result, { deleted: true });
+    assert.deepEqual(replay.result, { status: 'applied', decision: 'workspace-policy' });
+    assert.equal((await live()).includes(row.id), false);
+    assert.equal((await history(row.id)).filter(entry => entry.operation === 'delete').length, 1);
+    const receipts = await f.db.platform.query(
+      `SELECT action FROM ${f.table('tf_action_review_receipts')} WHERE conversation_id=$1`,
+      [chatId],
+    );
+    assert.deepEqual(receipts.rows, [{ action: 'delete-row' }]);
+  });
+
   await t.test('update and delete bind the read token and fail stale without writing', async () => {
     const token = (await records.getRecord(w.id, owner, table.tableId, table.revision, existing)).token;
     const update = {
