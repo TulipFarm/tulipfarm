@@ -42,11 +42,11 @@ export async function seedPlatformAccount(
   return id;
 }
 
-export async function registerPlatformWorkspace(client, id, userId) {
+export async function registerPlatformWorkspace(client, id, userId, name = 'Test') {
   const owner = await seedPlatformUser(client, { id: userId ?? randomUUID() });
   await client.query(
-    `INSERT INTO app.workspaces (id, request_id, created_by, name, slug) VALUES ($1::uuid, gen_random_uuid(), $2::uuid, 'Test', 'ws-' || replace($1::uuid::text,'-','')) ON CONFLICT (id) DO NOTHING`,
-    [id, owner],
+    `INSERT INTO app.workspaces (id, request_id, created_by, name, slug) VALUES ($1::uuid, gen_random_uuid(), $2::uuid, $3, 'ws-' || replace($1::uuid::text,'-','')) ON CONFLICT (id) DO NOTHING`,
+    [id, owner, name],
   );
   await client.query(`INSERT INTO app.workspace_storage (workspace_id) VALUES ($1::uuid) ON CONFLICT DO NOTHING`, [id]);
 }
@@ -115,6 +115,7 @@ export async function fixture() {
         confirmation: randomBytes(32).toString('hex'),
       },
       userId: initialAdmin.userId ?? randomUUID(),
+      workspaceName: initialAdmin.workspaceName,
       membershipId: initialAdmin.membershipId ?? randomUUID(),
     };
     workspace.names = workspaceNames(workspace.id);
@@ -135,7 +136,8 @@ export async function fixture() {
   }
   async function registerPlatform() {
     if (!(await platform.query("SELECT to_regclass('app.workspace_storage') AS present")).rows[0].present) return;
-    for (const { id, userId } of workspaces) await registerPlatformWorkspace(platform, id, userId);
+    for (const { id, userId, workspaceName } of workspaces)
+      await registerPlatformWorkspace(platform, id, userId, workspaceName);
   }
   async function close() {
     try {

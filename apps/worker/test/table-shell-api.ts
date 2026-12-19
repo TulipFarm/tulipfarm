@@ -1,4 +1,4 @@
-import { getWorkspace, listWorkspaces } from '@tulipfarm/workspaces/store';
+import { getWorkspace } from '@tulipfarm/workspaces/store';
 import { registerGovernance } from '../../api/dist/governance.js';
 import { registerCredits } from '../../api/dist/credits.js';
 import { registerModelCatalog } from '../../api/dist/model-catalog.js';
@@ -26,11 +26,6 @@ export async function registerTableShellApi({ app, auth, pool, runtime, db, ws, 
     return session;
   });
   const store = { pool, runtime };
-  app.get('/workspaces', async (request, reply) => {
-    const session = await auth.api.getSession({ headers: new Headers(request.headers) });
-    if (!session) return reply.code(401).send({ error: 'sign-in-required' });
-    return listWorkspaces(store, session.user.id);
-  });
   app.get('/workspaces/:slug', async (request, reply) => {
     const session = await auth.api.getSession({ headers: new Headers(request.headers) });
     if (!session) return reply.code(401).send({ error: 'sign-in-required' });

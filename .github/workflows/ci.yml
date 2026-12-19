@@ -269,6 +269,11 @@ jobs:
         run: psql "$TEST_ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f infra/postgres/init.sql
       - name: Build dependencies
         run: pnpm exec turbo run build --filter='@tulipfarm/api^...' --filter='@tulipfarm/worker^...' --concurrency=4
+      - name: Build Rust API for workspace discovery
+        if: matrix.group == 'workspace'
+        run: |
+          sudo apt-get update && sudo apt-get install -y protobuf-compiler
+          cargo build --locked -p tulipfarm-api
       - name: Run workspace integration checks in parallel
         if: matrix.group == 'workspace'
         env:
@@ -286,7 +291,7 @@ jobs:
             pnpm --filter @tulipfarm/api exec node --experimental-test-module-mocks --test --test-concurrency=1 test/agent-tasks.integration.ts
             pnpm --filter @tulipfarm/api run test:external-access
             pnpm --filter @tulipfarm/access exec node --test --test-concurrency=1 test/authorization-lock.integration.ts
-            pnpm --filter @tulipfarm/workspaces exec node --test --test-concurrency=1 test/discovery-lock.integration.ts
+            pnpm --filter @tulipfarm/api exec node --test --test-concurrency=1 --test-name-pattern='Rust discovery with 8 workspaces' test/workspace-discovery.integration.ts
             pnpm --filter @tulipfarm/api exec node --test --test-name-pattern='workspace HTTP conceals' test/governance.integration.ts
             pnpm --filter @tulipfarm/workspace-storage exec node --test --test-name-pattern='membership admission' test/integration/runtime.test.ts
           ) & pids+=($!)

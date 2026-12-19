@@ -1,33 +1,17 @@
 # Discovery and rollout follow-up
 
-Source and local tests inspected on 27 September 2026.
-
 ## Discovery limits
 
-[`listWorkspaces`](../../../workspaces/src/store.ts) reads registry candidates in
-100-row keyset pages ordered by name and ID. A read-only repeatable-read transaction
-keeps that ordering stable if names change during the scan. The scan buffers at most
-1,000 candidates and one overflow row, then releases the registry integration before
-membership checks need that pool for credential resolution. Membership checks use
-current workspace runtime transactions and the authorization lock.
+Rust [`Store::list`](../../../../crates/tulipfarm-workspaces/src/lib.rs) reads
+ready candidates ordered by name and ID. It rejects more than 1,000 candidates
+and checks live membership in batches of four without taking the authorization
+lock. Failed checks reject the whole list. The 30-second budget is checked
+between batches and after the last batch, not a hard HTTP timeout.
 
-The scan permits 1,000 candidates and probes for overflow. It rejects overflow,
-failed permission checks, and failed registry queries instead of returning a partial
-list. Each batch has at most four permission checks. The registry transaction uses
-a five-second statement timeout and a 60-second idle timeout.
-
-The 30-second scan budget is checked before each page and batch, and after all
-checks. In-flight work drains before rejection, so this is not a strict
-30-second response deadline. Runtime admission, credential resolution, integration,
-statement, and lock timeouts still bound individual checks. The runtime's pool and
-deployment integration budgets remain in force.
-
-[`discovery.integration.ts`](../../../workspaces/test/discovery.integration.ts)
-uses a restricted registry login and 200 distinct workspace runtime logins. It checks
-102 and 200 candidates, two users, empty access, revocation during discovery, SQL
-denial, credential failure, recovery, ordering, and four-integration limits.
-[`discovery.test.mjs`](../../../workspaces/test/discovery.test.mjs) checks the
-1,000-candidate boundary, overflow, elapsed-budget rejection, and a later-page error.
+[`workspace-discovery.integration.ts`](../../../../apps/api/test/workspace-discovery.integration.ts)
+exercises Rust over HTTP with restricted registry and runtime logins. CI runs
+the eight-workspace case. The full command also checks 102 and 200 candidates.
+For the large case, give Docker PostgreSQL 1 GiB of shared memory (`--shm-size=1g`).
 
 ## Rollout failure behavior
 
@@ -50,11 +34,12 @@ It does not explain the separate integration termination reported by the capacit
 
 ## Local verification command
 
-Build dependencies with `pnpm exec turbo run build --filter=@tulipfarm/workspaces...`.
+Build dependencies with `pnpm exec turbo run build --filter=@tulipfarm/api^...`.
 Use the disposable local database URL described in
-[development](../../../../docs/development.md), then run:
+[development](../../../../DEVELOPMENT.md), then run:
 
 ```sh
-node --test packages/workspaces/test/discovery.test.mjs packages/workspaces/test/discovery.integration.ts packages/workspace-storage/test/integration/rollout-draining.test.ts packages/workspace-storage/test/integration/rollout.test.ts
+cargo build --locked -p tulipfarm-api
+node --test --test-concurrency=1 apps/api/test/workspace-discovery.integration.ts packages/workspace-storage/test/integration/rollout-draining.test.ts packages/workspace-storage/test/integration/rollout.test.ts
 pnpm check
 ```

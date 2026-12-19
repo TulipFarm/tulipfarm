@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 import Fastify from 'fastify';
@@ -19,7 +18,7 @@ import {
   verifyWorkspaceIsolation,
   grantWorkspaceSettingsAuthority,
 } from '../../../packages/workspace-storage/src/provisioning.ts';
-import { createWorkspace, getWorkspace, listWorkspaces } from '@tulipfarm/workspaces/store';
+import { createWorkspace, getWorkspace } from '@tulipfarm/workspaces/store';
 import { registerGovernance } from '../src/governance.ts';
 import { registerAgents } from '../src/agents.ts';
 import { createAgentWork } from '../src/agent-sweeps.ts';
@@ -69,33 +68,24 @@ for (const commonVersion of [1, 25, 28]) {
       const admin = await signIn('Administrator');
       const member = await signIn('Member');
       const stranger = await signIn('Stranger');
-      const migrations = commonVersion === 1 ? f.baseline : (await workspaceTableMigrations()).slice(0, commonVersion);
+      const migrations = (await workspaceTableMigrations()).slice(0, commonVersion);
       assert.equal(migrations.length, commonVersion);
       const compatibility = { minimum: commonVersion, maximum: commonVersion };
-      const a = await f.create(migrations, { userId: admin.id });
-      const b = await f.create(migrations, { userId: admin.id });
+      const a = await f.create(migrations, { userId: admin.id, workspaceName: 'Original name' });
+      const b = await f.create(migrations, { userId: admin.id, workspaceName: 'Other workspace' });
       const createId = randomUUID();
       for (const w of [a, b]) {
         await f.platform.query(
-          `INSERT INTO app.workspaces(id, request_id, created_by, name, slug, soul_commit, soul_bucket, soul_key, ready_at) VALUES($1,$2,$3,$4,$5,$6,'retained','retained',now())`,
-          [
-            w.id,
-            w === a ? createId : randomUUID(),
-            admin.id,
-            w === a ? 'Original name' : 'Other workspace',
-            w === a ? 'original-url' : 'other-url',
-            'a'.repeat(40),
-          ],
+          `UPDATE app.workspaces SET request_id=$2, slug=$3, soul_commit=$4, soul_bucket='retained', soul_key='retained', ready_at=now() WHERE id=$1`,
+          [w.id, w === a ? createId : randomUUID(), w === a ? 'original-url' : 'other-url', 'a'.repeat(40)],
         );
         await f.platform.query(
-          `INSERT INTO app.workspace_storage(workspace_id, stage, runtime_credential,migration_credential,confirmation_credential) VALUES($1,'ready','{}','{}','{}')`,
+          `UPDATE app.workspace_storage SET stage='ready', runtime_credential='{}', migration_credential='{}', confirmation_credential='{}' WHERE workspace_id=$1`,
           [w.id],
         );
       }
-      await f.platform.query(`SET search_path TO app; DROP TABLE IF EXISTS app.accounts;
-${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.meta.url), 'utf8')}`);
       await f.platform.query(
-        `GRANT SELECT ON app.workspaces, app.workspace_storage, app.workspace_settings_commands TO ${escapeIdentifier(role)}; GRANT INSERT(request_id,created_by,name,slug) ON app.workspaces TO ${escapeIdentifier(role)}; GRANT INSERT(workspace_id) ON app.workspace_storage TO ${escapeIdentifier(role)}`,
+        `GRANT SELECT ON app.workspaces, app.workspace_storage, app.workspace_settings_commands TO ${escapeIdentifier(role)}; GRANT INSERT(request_id,created_by,name,slug,icon) ON app.workspaces TO ${escapeIdentifier(role)}; GRANT INSERT(workspace_id) ON app.workspace_storage TO ${escapeIdentifier(role)}`,
       );
       const c = await f.create(migrations);
       for (const w of [a, b, c]) await verifyWorkspaceIsolation(f.platform, w.id);
@@ -195,6 +185,7 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         workspaceId: a.id,
         name: 'Original name',
         slug: 'original-url',
+        icon: null,
         revision: 0,
         canManage: true,
       });
@@ -641,10 +632,7 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         error => error.code === 'disabled',
       );
       assert.equal(await getWorkspace(store, admin.id, 'original-url'), null);
-      assert.deepEqual(
-        (await listWorkspaces(store, admin.id)).map(w => w.id),
-        [b.id],
-      );
+      assert.equal((await getWorkspace(store, admin.id, 'other-url'))?.id, b.id);
       assert.equal((await ok(admin, 'GET', `/v1/workspaces/${b.id}/settings`)).name, 'Other workspace');
       assert.equal(
         (await f.platform.query(`SELECT count(*)::int AS count FROM "${a.names.schema}".tf_memberships`)).rows[0].count,

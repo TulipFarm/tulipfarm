@@ -30,12 +30,9 @@ function workspace(value: unknown) {
 export class WorkspaceConflict extends Error {}
 export class WorkspaceLimitReached extends Error {}
 export class WorkspaceNotFound extends Error {}
-export class WorkspaceDiscoveryUnavailable extends Error {}
-
-async function isMember(store: WorkspaceStore, workspaceId: string, userId: string, locked = true) {
+async function isMember(store: WorkspaceStore, workspaceId: string, userId: string) {
   return store.runtime.transaction(workspaceId, commonCompatibility, async ({ client, schema }) => {
-    if (locked)
-      await client.query(`SELECT id FROM ${qualified(schema, commonTables.authorizationLock)} WHERE id = 1 FOR SHARE`);
+    await client.query(`SELECT id FROM ${qualified(schema, commonTables.authorizationLock)} WHERE id = 1 FOR SHARE`);
     const result = await client.query(
       `SELECT id FROM ${qualified(schema, commonTables.memberships)} WHERE user_id = $1 AND removed_at IS NULL`,
       [userId],
@@ -151,63 +148,6 @@ export async function createWorkspace(
   if (!inserted && result.status === 'ready' && !(await isMember(store, result.id, userId)))
     throw new WorkspaceNotFound('Workspace not found');
   return result;
-}
-
-export async function listWorkspaces(store: WorkspaceStore, userId: string) {
-  const pageSize = 100;
-  const maximumCandidates = 1000;
-  const deadline = performance.now() + 30_000;
-  const candidates: z.infer<typeof rowSchema>[] = [];
-  const visible: Workspace[] = [];
-  let cursor: z.infer<typeof rowSchema> | undefined;
-  const client = await store.pool.connect().catch(cause => {
-    throw new WorkspaceDiscoveryUnavailable('Workspace discovery is incomplete. Retry.', { cause });
-  });
-  let destroy = false;
-  try {
-    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-    await client.query("SET LOCAL statement_timeout = '5s'; SET LOCAL idle_in_transaction_session_timeout = '60s'");
-    for (;;) {
-      if (performance.now() >= deadline)
-        throw new WorkspaceDiscoveryUnavailable('Workspace discovery exceeded its time budget. Retry.');
-      const result = await client.query(
-        `SELECT w.* FROM app.workspaces w JOIN app.workspace_storage s ON s.workspace_id = w.id
-        WHERE s.stage = 'ready' AND ($1::text IS NULL OR (w.name, w.id) > ($1, $2::uuid))
-        ORDER BY w.name, w.id LIMIT $3`,
-        [cursor?.name ?? null, cursor?.id ?? null, Math.min(pageSize, maximumCandidates - candidates.length + 1)],
-      );
-      const page = z.array(rowSchema).parse(result.rows);
-      candidates.push(...page);
-      if (candidates.length > maximumCandidates)
-        throw new WorkspaceDiscoveryUnavailable('Workspace discovery exceeds its 1000-candidate safety limit');
-      if (page.length < pageSize) break;
-      cursor = page.at(-1);
-    }
-    await client.query('COMMIT');
-  } catch (error) {
-    destroy = true;
-    await client.query('ROLLBACK').catch(() => undefined);
-    if (error instanceof WorkspaceDiscoveryUnavailable) throw error;
-    throw new WorkspaceDiscoveryUnavailable('Workspace discovery is incomplete. Retry.', { cause: error });
-  } finally {
-    client.release(destroy);
-  }
-  for (let offset = 0; offset < candidates.length; offset += 4) {
-    if (performance.now() >= deadline)
-      throw new WorkspaceDiscoveryUnavailable('Workspace discovery exceeded its time budget. Retry.');
-    const batch = await Promise.allSettled(
-      candidates
-        .slice(offset, offset + 4)
-        .map(async row => ((await isMember(store, row.id, userId, false)) ? workspace(row) : null)),
-    );
-    const rejected = batch.find((item): item is PromiseRejectedResult => item.status === 'rejected');
-    if (rejected)
-      throw new WorkspaceDiscoveryUnavailable('Workspace discovery is incomplete. Retry.', { cause: rejected.reason });
-    for (const item of batch) if (item.status === 'fulfilled' && item.value) visible.push(item.value);
-  }
-  if (performance.now() >= deadline)
-    throw new WorkspaceDiscoveryUnavailable('Workspace discovery exceeded its time budget. Retry.');
-  return visible;
 }
 
 export async function getWorkspace(store: WorkspaceStore, userId: string, slug: string) {
