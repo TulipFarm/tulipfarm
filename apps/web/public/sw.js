@@ -107,6 +107,9 @@ self.addEventListener('push', event => {
         tag,
         data: { url: rawUrl },
       });
+      if (!clients.some(client => client.visibilityState === 'visible')) {
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
     })(),
   );
 });
