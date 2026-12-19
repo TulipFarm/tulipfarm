@@ -357,6 +357,8 @@ try {
       await page.reload();
       await assertConfiguration(viewer, 2, workflows[0].definition.steps[1]);
       assert.equal(await page.getByLabel('Bearer token for new source or rotation').count(), 0);
+      await page.getByRole('button', { name: 'Review workflow', exact: true }).click();
+      assert.equal(activationWrites.length, 0);
       await page.getByRole('button', { name: 'Activate workflow', exact: true }).click();
       await page.getByRole('button', { name: 'Disable workflow', exact: true }).waitFor();
       assert.equal(activationWrites.length, 1);
@@ -371,9 +373,10 @@ try {
       await page.getByRole('button', { name: 'Start a run', exact: true }).click();
       await page.getByLabel('Input JSON', { exact: true }).fill('{"request":"Review expenses"}');
       await page.getByRole('button', { name: 'Run workflow', exact: true }).click();
-      await page.getByRole('button', { name: 'View run diagram', exact: true }).click();
-      const runViewer = page.getByRole('region', { name: 'Selected run diagram', exact: true });
-      await runViewer.getByRole('button', { name: 'Close run diagram', exact: true }).waitFor();
+      await page.getByRole('link', { name: 'View run', exact: true }).click();
+      const runViewer = page.getByRole('region', { name: 'Selected run details', exact: true });
+      await runViewer.getByRole('button', { name: 'Close run details', exact: true }).waitFor();
+      await runViewer.getByText('Run diagram', { exact: true }).click();
       await runViewer.locator('.workflow-node').first().waitFor();
       await assertConfiguration(runViewer, 2, workflows[0].definition.steps[1]);
       assert.equal(await runViewer.getByRole('button', { name: 'Edit in chat', exact: true }).count(), 0);
