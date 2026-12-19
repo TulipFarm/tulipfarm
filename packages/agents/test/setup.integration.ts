@@ -1398,6 +1398,18 @@ test('agent intent stays with the human creation request across schedule clarifi
   });
   assert.deepEqual(await check([[request, schedule], ['9 AM UTC.']]), { activate: true, allowed: false });
   assert.deepEqual(await check([['Operations.']]), { activate: false, allowed: false });
+  for (const answer of ['Operations', "Use the Operations team for the agent's table access."]) {
+    assert.deepEqual(
+      await check([
+        [
+          'Create an agent named Reader that can only read Contacts. It must never create, edit or delete rows.',
+          "Which team should provide the agent's table access? Choose one: Admin, Operations.",
+        ],
+        [answer],
+      ]),
+      { activate: false, allowed: true },
+    );
+  }
   assert.deepEqual(
     await check([
       [

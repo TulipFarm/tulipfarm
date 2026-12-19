@@ -338,7 +338,7 @@ async function agentIntent(
   updating: boolean,
 ) {
   const none = { activate: false, choice: '' };
-  const current = turn.text.trim();
+  const current = turn.text.trim().replace(/^(use .+? team) for the agent['’]s table access[.!]?$/i, '$1');
   if (/^(?:please\s+)?(?:(?:create|save)\s+and\s+)?activate\s+(?:it|this agent|the agent)[.!]?$/i.test(current))
     return { activate: chatDraftConfirmation(current, 'activate'), choice: '' };
   if (updating || unsafeAgentIntent.test(current)) return none;
@@ -385,7 +385,11 @@ async function agentIntent(
         return none;
     }
   }
-  if (!explicitCreation(request, 'agent')) return none;
+  const creation = request.replace(
+    /\bnever create(?:,\s*(?:edit|update))?(?:,?\s+(?:or|and)\s+delete)?\s+(?:rows|records)\b/gi,
+    'read only',
+  );
+  if (!explicitCreation(creation, 'agent')) return none;
   if (
     unsafeAgentIntent.test(request) ||
     draftDeclinePhrase.test(request) ||
