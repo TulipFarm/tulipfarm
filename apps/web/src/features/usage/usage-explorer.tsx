@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import {
   AddIcon,
@@ -41,6 +41,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@tulipfarm/sprout/dropdown-menu';
+import { Input } from '@tulipfarm/sprout/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@tulipfarm/sprout/popover';
 import { Progress } from '@tulipfarm/sprout/progress';
 import { SearchField } from '@tulipfarm/sprout/search-field';
@@ -55,6 +56,7 @@ import { creditLevel } from '@/lib/credit-balance';
 import { planLabels, planUsageUrls } from '@/features/chat/reply-failure-copy';
 import { timeAgo } from '@/features/chat/plan-usage';
 import { useMemberDirectory } from '@/features/secrets/queries';
+import { limitsApi, type AssignmentLimits } from '@/features/tables/assignment-limits';
 import { usageSearchSchema, type UsageSearch } from './search.ts';
 import { useUsageReport } from './queries.ts';
 import { usageDimensions, type Member, type UsageDimensions } from './usage-dimensions.tsx';
@@ -67,7 +69,9 @@ import {
 } from './usage-breakdown-chart.tsx';
 import { brandTone, chartPaletteColor, fallbackTone, seriesBrandColor } from './usage-chart-theme.ts';
 import {
+  DEFAULT_CREDITS_PER_USD,
   addMeasures,
+  creditsToUsd,
   dateOf,
   dimensionKeys,
   earliestDay,
@@ -76,12 +80,15 @@ import {
   filterKeys,
   formatNumber,
   formatUsd,
+  formatUsdInput,
   isTime,
   localDate,
   measureInfo,
   measureKeys,
+  parseUsdCap,
   pivot,
   presets,
+  projectMonthlyUsd,
   rangeDays,
   readExplorerState,
   reportQuery,
@@ -131,21 +138,34 @@ export function UsageExplorer({ workspaceId }: { workspaceId: string }) {
   const [last, setLast] = useState<{ report: UsageReport; groups: UsageDimension[] } | null>(null);
   if (read.kind === 'ready' && last?.report !== read.data) setLast({ report: read.data, groups: query.group });
   if (read.kind === 'loading' && last)
-    return <Explorer report={last.report} groups={last.groups} state={state} members={members} updating />;
+    return (
+      <Explorer
+        workspaceId={workspaceId}
+        report={last.report}
+        groups={last.groups}
+        state={state}
+        members={members}
+        updating
+      />
+    );
   return (
     <ModelRead state={read} refresh={refresh} label="usage">
-      {report => <Explorer report={report} groups={query.group} state={state} members={members} />}
+      {report => (
+        <Explorer workspaceId={workspaceId} report={report} groups={query.group} state={state} members={members} />
+      )}
     </ModelRead>
   );
 }
 
 function Explorer({
+  workspaceId,
   report,
   groups,
   state: urlState,
   members,
   updating,
 }: {
+  workspaceId: string;
   report: UsageReport;
   groups: UsageDimension[];
   state: ExplorerState;
@@ -165,7 +185,9 @@ function Explorer({
     [report, groups, dims, state.query],
   );
   const [controlsOpen, setControlsOpen] = useState(false);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
   const filterCount = Object.values(state.filters).filter(values => values?.length).length;
+  const showCustomizeBar = customizeOpen || state.preset === 'custom' || filterCount > 0 || state.query.length > 0;
   const computeResources = useMemo(
     () => report.resources.filter(resource => resource.category === 'compute'),
     [report.resources],
@@ -175,56 +197,100 @@ function Explorer({
     [report.resources],
   );
 
+  const selectPreset = (value: string, mobile = false) => {
+    if (value === 'custom') {
+      if (mobile) setControlsOpen(true);
+      else setCustomizeOpen(true);
+      return set({ view: 'custom' });
+    }
+    if (!mobile) setCustomizeOpen(false);
+    set({
+      view: value === 'operations' ? undefined : (value as Preset),
+      group: undefined,
+      cols: undefined,
+      measure: undefined,
+      sort: undefined,
+      chart: undefined,
+    });
+  };
+  const customizeLabel = `Customize${filterCount ? ` (${filterCount})` : ''}`;
+
   return (
     <div className="space-y-6" aria-busy={updating}>
-      <SourceSummary context={context} />
+      <SourceSummary
+        workspaceId={workspaceId}
+        context={context}
+        rows={rows}
+        headerActions={
+          <div className="flex flex-wrap items-center gap-2">
+            <RangePicker context={context} />
+            <Button variant="ghost" size="sm" disabled={!rows.length} onClick={() => downloadCsv(rows, context)}>
+              <DownloadIcon size="sm" aria-hidden />
+              Export
+            </Button>
+          </div>
+        }
+      />
 
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Tabs
-            value={state.preset}
-            onValueChange={value => {
-              if (value === 'custom') return set({ view: 'custom' });
-              set({
-                view: value === 'models' ? undefined : (value as Preset),
-                group: undefined,
-                cols: undefined,
-                measure: undefined,
-                sort: undefined,
-                chart: undefined,
-              });
-            }}
-          >
-            <TabsList variant="line" aria-label="Saved views">
-              {(Object.keys(presets) as Exclude<Preset, 'custom'>[]).map(key => (
-                <TabsTrigger key={key} value={key}>
-                  {presets[key].label}
-                </TabsTrigger>
-              ))}
-              <TabsTrigger value="custom">Custom</TabsTrigger>
-            </TabsList>
-          </Tabs>
-          <div className="flex flex-wrap items-center gap-2">
-            <RangePicker context={context} />
-            <Button variant="outline" size="sm" disabled={!rows.length} onClick={() => downloadCsv(rows, context)}>
-              <DownloadIcon size="sm" aria-hidden />
-              Export CSV
+          <div className="hidden min-w-0 max-w-full overflow-x-auto sm:block">
+            <Tabs value={state.preset} onValueChange={value => selectPreset(value)}>
+              <TabsList variant="line" aria-label="Saved views">
+                {(Object.keys(presets) as Exclude<Preset, 'custom'>[]).map(key => (
+                  <TabsTrigger key={key} value={key}>
+                    {presets[key].label}
+                  </TabsTrigger>
+                ))}
+                {state.preset === 'custom' && <TabsTrigger value="custom">Custom</TabsTrigger>}
+              </TabsList>
+            </Tabs>
+          </div>
+
+          <div className="flex w-full items-center justify-between gap-2 sm:hidden">
+            <Select value={state.preset} onValueChange={value => value && selectPreset(value, true)}>
+              <SelectTrigger size="sm" width="fit" aria-label="Usage view">
+                <SelectValue>{state.preset === 'custom' ? 'Custom' : presets[state.preset].label}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {(Object.keys(presets) as Exclude<Preset, 'custom'>[]).map(key => (
+                  <SelectItem key={key} value={key}>
+                    {presets[key].label}
+                  </SelectItem>
+                ))}
+                {state.preset === 'custom' && <SelectItem value="custom">Custom</SelectItem>}
+              </SelectContent>
+            </Select>
+            <Button variant="outline" size="sm" onClick={() => setControlsOpen(true)}>
+              <SlidersIcon size="sm" aria-hidden />
+              {customizeLabel}
+            </Button>
+          </div>
+
+          <div className="hidden items-center gap-2 md:flex">
+            <Button
+              variant={showCustomizeBar ? 'secondary' : 'ghost'}
+              size="sm"
+              aria-expanded={showCustomizeBar}
+              onClick={() => setCustomizeOpen(open => !open)}
+            >
+              <SlidersIcon size="sm" aria-hidden />
+              {customizeLabel}
+            </Button>
+          </div>
+          <div className="hidden items-center gap-2 sm:flex md:hidden">
+            <Button variant="outline" size="sm" onClick={() => setControlsOpen(true)}>
+              <SlidersIcon size="sm" aria-hidden />
+              {customizeLabel}
             </Button>
           </div>
         </div>
 
-        <div className="hidden flex-wrap items-center gap-2 md:flex">
-          <Controls context={context} />
-        </div>
-        <div className="flex flex-wrap items-center gap-2 md:hidden">
-          <Button variant="outline" size="sm" onClick={() => setControlsOpen(true)}>
-            <SlidersIcon size="sm" aria-hidden />
-            Group and filter{filterCount ? ` (${filterCount})` : ''}
-          </Button>
-          <span className="text-sm text-muted-foreground">
-            By {state.groups.map(key => dims[key].label.toLowerCase()).join(', then ')}
-          </span>
-        </div>
+        {showCustomizeBar && (
+          <div className="hidden flex-wrap items-center gap-2 rounded-lg border bg-muted/30 p-2.5 md:flex">
+            <Controls context={context} />
+          </div>
+        )}
         <FilterChips context={context} />
         <Sheet open={controlsOpen} onOpenChange={setControlsOpen}>
           <SheetContent side="bottom">
@@ -244,7 +310,7 @@ function Explorer({
 
       {report.rows.length ? (
         <>
-          <ExplorerChart context={context} />
+          <ExplorerChart context={context} showMeasurePicker={showCustomizeBar} />
           <ExplorerTable rows={rows} context={context} />
         </>
       ) : (
@@ -276,7 +342,7 @@ function Explorer({
         <ResourceSection
           id="usage-compute"
           title="Compute"
-          description="Sandboxes, browser sessions, and agent or workflow runs billed to TulipFarm credits."
+          description="Sandboxes, browser sessions, and agent or workflow runs paid from your TulipFarm budget."
           eventsLabel="Charges"
           eventsHint="Number of billed runs, sandbox windows, or browser sessions in this range."
           resources={computeResources}
@@ -287,7 +353,7 @@ function Explorer({
         <ResourceSection
           id="usage-storage"
           title="Storage"
-          description="Database, file, and published app storage billed daily to TulipFarm credits."
+          description="Database, file, and published app storage metered daily from your TulipFarm budget."
           eventsLabel="Days billed"
           eventsHint="Number of UTC days this storage source was metered in this range."
           resources={storageResources}
@@ -324,12 +390,55 @@ function Explorer({
   );
 }
 
-function SourceSummary({ context }: { context: Context }) {
+function SourceSummary({
+  workspaceId,
+  context,
+  rows,
+  headerActions,
+}: {
+  workspaceId: string;
+  context: Context;
+  rows: PivotRow[];
+  headerActions: ReactNode;
+}) {
   const { report, state } = context;
+  const api = useMemo(() => limitsApi(workspaceId), [workspaceId]);
+  const [limits, setLimits] = useState<AssignmentLimits | null>(null);
+  const [limitsStatus, setLimitsStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>(
+    report.viewer.admin ? 'loading' : 'idle',
+  );
+  const [limitsRetry, setLimitsRetry] = useState(0);
+  const [capOpen, setCapOpen] = useState(false);
+  const [capDraft, setCapDraft] = useState('');
+  const [capSaving, setCapSaving] = useState(false);
+  const [capError, setCapError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!report.viewer.admin) {
+      setLimitsStatus('idle');
+      return;
+    }
+    const controller = new AbortController();
+    setLimitsStatus('loading');
+    api
+      .read(controller.signal)
+      .then(data => {
+        if (!controller.signal.aborted) {
+          setLimits(data);
+          setLimitsStatus('ready');
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setLimitsStatus('error');
+      });
+    return () => controller.abort();
+  }, [api, report.viewer.admin, limitsRetry]);
+
   const total = (paidBy: string) =>
     addMeasures(emptyMeasures(), report.options.paidBy?.find(option => option.value === paidBy) ?? emptyMeasures());
   const credits = total('credits');
-  const resourceCredits = report.resources.reduce((sum, resource) => sum + resource.credits, 0);
+  const resourceUsd = report.resources.reduce((sum, resource) => sum + resource.billedUsd, 0);
+  const modelUsd = credits.billedUsd + total('key').billedUsd;
   const plans = total('plan');
   const keys = total('key');
   const connections = Object.values(report.labels.connections).filter(
@@ -343,72 +452,275 @@ function SourceSummary({ context }: { context: Context }) {
   });
   const days = rangeDays(state).length;
   const open = (paidBy: string) =>
-    context.custom({ group: 'connection,model', filter: encodeFilters({ paidBy: [paidBy] }), sort: 'requests:desc' });
+    context.custom({ group: 'connection,model', filter: encodeFilters({ paidBy: [paidBy] }), sort: 'billedUsd:desc' });
   const balance = report.balance;
+  const creditsPerUsd = limits?.creditsPerUsd ?? balance.creditsPerUsd ?? DEFAULT_CREDITS_PER_USD;
+  const totalSpentUsd = modelUsd + resourceUsd;
+  const tulipfarmSpentUsd = credits.billedUsd + resourceUsd;
+  const dailyPaceUsd = days > 0 ? totalSpentUsd / days : 0;
+  const tulipfarmDailyPaceUsd = days > 0 ? tulipfarmSpentUsd / days : 0;
+  const monthlyForecastUsd = projectMonthlyUsd(totalSpentUsd, days);
+  const dailyCapUsd = limits?.dailyCredits != null ? creditsToUsd(limits.dailyCredits, creditsPerUsd) : null;
+  const parsedCap = parseUsdCap(capDraft, creditsPerUsd);
+  const hasPlanAlert = limited > 0 || reconnect > 0 || lowCopilot.length > 0;
+  const showSecondaryStrip = hasPlanAlert || plans.planValueUsd > 0 || keys.billedUsd > 0;
+
+  const topDriver = useMemo(() => {
+    const totalRowCost = rows.reduce((sum, row) => sum + row.billedUsd, 0);
+    if (totalRowCost <= 0) return null;
+    const sorted = [...rows].sort((a, b) => b.billedUsd - a.billedUsd);
+    const top = sorted[0];
+    if (!top || top.billedUsd <= 0) return null;
+    return { label: top.label, share: Math.round((top.billedUsd / totalRowCost) * 100) };
+  }, [rows]);
+
+  const balanceLevel = balance.available !== null && balance.grace != null ? creditLevel(balance) : null;
+  const overDailyCap = dailyCapUsd !== null && tulipfarmSpentUsd > 0 && tulipfarmDailyPaceUsd > dailyCapUsd;
+  const driverSuffix = topDriver ? ` ${topDriver.label} is ${topDriver.share}% of model spend.` : '';
+  const capPaceDetail =
+    dailyCapUsd !== null
+      ? `Averaging ${formatUsd(tulipfarmDailyPaceUsd)}/day on TulipFarm against your ${formatUsd(dailyCapUsd)}/day cap.${driverSuffix}`
+      : `Averaging ${formatUsd(dailyPaceUsd)}/day across the last ${days} days.${driverSuffix}`;
+  const status = (() => {
+    if (balanceLevel === 'stopped') {
+      return {
+        variant: 'destructive' as const,
+        label: 'Paused',
+        detail: 'Workspace budget is exhausted — billed agent runs and tasks are paused.',
+      };
+    }
+    if (balanceLevel === 'grace') {
+      return {
+        variant: 'warning' as const,
+        label: 'Grace buffer',
+        detail: budgetCaption(balance, creditsPerUsd),
+      };
+    }
+    if (overDailyCap) {
+      return {
+        variant: 'warning' as const,
+        label: 'Over daily cap',
+        detail: capPaceDetail,
+      };
+    }
+    if (hasPlanAlert) {
+      return {
+        variant: 'warning' as const,
+        label: 'Action needed',
+        detail: `${limited + reconnect + lowCopilot.length} member plan connection${limited + reconnect + lowCopilot.length === 1 ? '' : 's'} need attention.`,
+      };
+    }
+    if (totalSpentUsd > 0) {
+      return {
+        variant: 'success' as const,
+        label: 'On track',
+        detail: capPaceDetail,
+      };
+    }
+    return {
+      variant: 'secondary' as const,
+      label: 'No spend',
+      detail: `No billed spend recorded in the last ${days} days.`,
+    };
+  })();
+
+  const spentCaption =
+    modelUsd > 0 && resourceUsd > 0
+      ? `${formatUsd(modelUsd)} models · ${formatUsd(resourceUsd)} compute & storage`
+      : budgetCaption(balance, creditsPerUsd);
+
   return (
-    <section aria-label="Payment sources" className="grid gap-3 sm:grid-cols-3">
-      <SourceCard
-        icon={<WalletIcon size="sm" aria-hidden />}
-        title="TulipFarm credits"
-        value={balance.available === null ? 'Unlimited' : formatNumber(balance.available)}
-        caption={`${balanceCaption(balance)}${measureInfo.credits.format(credits.credits + resourceCredits).replace('—', '0')} used in ${days} days`}
-        onOpen={() => open('credits')}
-        openLabel="See credit usage"
-      />
-      <SourceCard
-        icon={<UserIcon size="sm" aria-hidden />}
-        title="Member plans"
-        value={measureInfo.requests.format(plans.requests)}
-        caption={
-          connections.length
-            ? `requests on ${connections.length} ${connections.length === 1 ? 'plan' : 'plans'} · ≈ ${formatUsd(plans.planValueUsd)} value, ${plans.credits > 0 ? `${measureInfo.credits.format(plans.credits)} credits charged` : 'no credits charged'}`
-            : 'requests on members’ plans in this range'
-        }
-        onOpen={() => open('plan')}
-        openLabel="See plan usage"
-      >
-        {connections.length > 0 && (
-          <span className="mt-1 flex flex-wrap gap-1">
-            {limited > 0 && <Badge variant="destructive">{limited} limit reached</Badge>}
-            {reconnect > 0 && <Badge variant="warning">{reconnect} reconnect needed</Badge>}
-            {lowCopilot.map(connection => (
-              <Badge key={connection.id} variant="warning">
-                {copilotOwner(connection, context)}Copilot: {connection.status.premiumRequests!.remaining} left
-              </Badge>
-            ))}
-            {!limited && !reconnect && !lowCopilot.length && <Badge variant="success">All available</Badge>}
-          </span>
-        )}
-      </SourceCard>
-      <SourceCard
-        icon={<KeyIcon size="sm" aria-hidden />}
-        title="API keys"
-        value={formatUsd(keys.billedUsd)}
-        caption={
-          keys.requests
-            ? `est. at list price on ${measureInfo.requests.format(keys.requests)} requests · billed by the provider`
-            : 'Your own provider API keys aren’t available yet.'
-        }
-        onOpen={() => open('key')}
-        openLabel="See API key usage"
-      />
-    </section>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <Badge variant={status.variant}>{status.label}</Badge>
+          <span className="text-muted-foreground">{status.detail}</span>
+        </div>
+        {headerActions}
+      </div>
+
+      <section aria-label="Spend overview" className="grid gap-3 sm:grid-cols-3">
+        <SourceCard
+          icon={<WalletIcon size="sm" aria-hidden />}
+          title={`Spent (${days} days)`}
+          value={formatUsd(totalSpentUsd)}
+          caption={spentCaption}
+        />
+        <SourceCard
+          icon={<ChartBarIcon size="sm" aria-hidden />}
+          title="Projected monthly"
+          value={`${formatUsd(monthlyForecastUsd)} / mo`}
+          caption={
+            totalSpentUsd > 0
+              ? `~${formatUsd(dailyPaceUsd)}/day pace across ${days} days`
+              : `No billed spend in the last ${days} days`
+          }
+        />
+        <SourceCard
+          icon={<SlidersIcon size="sm" aria-hidden />}
+          title="Daily spend cap"
+          value={
+            limitsStatus === 'loading'
+              ? 'Loading…'
+              : limitsStatus === 'error'
+                ? 'Unavailable'
+                : dailyCapUsd !== null
+                  ? `${formatUsd(dailyCapUsd)} / day`
+                  : 'No cap'
+          }
+          caption={
+            limitsStatus === 'loading'
+              ? 'Checking workspace spend cap.'
+              : limitsStatus === 'error'
+                ? 'Couldn’t load the workspace daily cap.'
+                : dailyCapUsd !== null
+                  ? `Pauses agent tasks · ${limits?.timeZone.replaceAll('_', ' ') ?? 'UTC'}`
+                  : report.viewer.admin
+                    ? 'Set a cap to pause assigned agent tasks automatically.'
+                    : 'Workspace admins can configure daily spend caps.'
+          }
+          action={
+            report.viewer.admin && limitsStatus === 'error' ? (
+              <Button variant="link" size="sm" onClick={() => setLimitsRetry(count => count + 1)}>
+                Retry
+              </Button>
+            ) : report.viewer.admin && limits ? (
+              <Popover
+                open={capOpen}
+                onOpenChange={next => {
+                  setCapOpen(next);
+                  if (next) {
+                    setCapError(null);
+                    setCapDraft(limits.dailyCredits === null ? '' : formatUsdInput(limits.dailyCredits, creditsPerUsd));
+                  }
+                }}
+              >
+                <PopoverTrigger render={<Button variant="link" size="sm" />}>
+                  {dailyCapUsd !== null ? 'Edit cap' : 'Set daily cap'}
+                </PopoverTrigger>
+                <PopoverContent align="start" aria-label="Edit daily spend cap">
+                  <div className="w-64 space-y-3 p-1">
+                    <div className="space-y-1">
+                      <span className="block text-sm font-medium">Daily spend cap ($)</span>
+                      <p className="text-xs text-muted-foreground">
+                        Assigned agent tasks pause automatically when daily spend hits this amount. Leave blank for no
+                        cap.
+                      </p>
+                    </div>
+                    <Input
+                      aria-label="Daily spend cap in dollars"
+                      inputMode="decimal"
+                      placeholder="e.g. 25"
+                      value={capDraft}
+                      disabled={capSaving}
+                      onChange={event => {
+                        setCapError(null);
+                        setCapDraft(event.target.value);
+                      }}
+                    />
+                    {parsedCap.invalid && (
+                      <p className="text-xs text-destructive">Enter a dollar amount like 15 or 25.50.</p>
+                    )}
+                    {capError && <p className="text-xs text-destructive">{capError}</p>}
+                    <div className="flex items-center justify-end gap-2">
+                      <Button variant="outline" size="sm" disabled={capSaving} onClick={() => setCapOpen(false)}>
+                        Cancel
+                      </Button>
+                      <Button
+                        size="sm"
+                        disabled={capSaving || parsedCap.invalid}
+                        onClick={() => {
+                          if (!limits || parsedCap.invalid) return;
+                          setCapSaving(true);
+                          setCapError(null);
+                          api
+                            .save(
+                              {
+                                ...limits,
+                                dailyCredits: parsedCap.value,
+                              },
+                              AbortSignal.timeout(30_000),
+                            )
+                            .then(updated => {
+                              setLimits(updated);
+                              setCapOpen(false);
+                            })
+                            .catch(() => setCapError('Couldn’t save cap. Try again.'))
+                            .finally(() => setCapSaving(false));
+                        }}
+                      >
+                        Save cap
+                      </Button>
+                    </div>
+                  </div>
+                </PopoverContent>
+              </Popover>
+            ) : undefined
+          }
+        />
+      </section>
+
+      {showSecondaryStrip && (
+        <section
+          aria-label="Additional payment sources"
+          className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border px-4 py-2.5 text-sm"
+        >
+          {(hasPlanAlert || plans.planValueUsd > 0) && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                <UserIcon size="sm" aria-hidden />
+                Member plans
+              </span>
+              <span className="font-medium tabular-nums">
+                {measureInfo.requests.format(plans.requests)} requests · ≈ {formatUsd(plans.planValueUsd)} value
+              </span>
+              {limited > 0 && <Badge variant="destructive">{limited} limit reached</Badge>}
+              {reconnect > 0 && <Badge variant="warning">{reconnect} reconnect needed</Badge>}
+              {lowCopilot.map(connection => (
+                <Badge key={connection.id} variant="warning">
+                  {copilotOwner(connection, context)}Copilot: {connection.status.premiumRequests!.remaining} left
+                </Badge>
+              ))}
+              <Button variant="link" size="sm" onClick={() => open('plan')}>
+                See plan usage
+              </Button>
+            </div>
+          )}
+          {keys.billedUsd > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                <KeyIcon size="sm" aria-hidden />
+                API keys
+              </span>
+              <span className="font-medium tabular-nums">
+                {formatUsd(keys.billedUsd)} est. ({measureInfo.requests.format(keys.requests)} requests)
+              </span>
+              <Button variant="link" size="sm" onClick={() => open('key')}>
+                See API key usage
+              </Button>
+            </div>
+          )}
+        </section>
+      )}
+    </div>
   );
 }
 
-function balanceCaption(balance: UsageReport['balance']) {
-  if (balance.available === null) return '';
-  if (balance.grace == null)
-    return balance.available < 0
-      ? 'Overdrawn · '
-      : balance.granted !== null
-        ? `left of ${formatNumber(balance.granted)} · `
-        : '';
+function budgetCaption(balance: UsageReport['balance'], creditsPerUsd: number) {
+  if (balance.available === null) return 'Unlimited workspace budget';
+  const availableUsd = formatUsd(Math.max(0, creditsToUsd(balance.available, creditsPerUsd)));
+  const grantedUsd = balance.granted !== null ? formatUsd(creditsToUsd(balance.granted, creditsPerUsd)) : null;
+  if (balance.grace == null) {
+    if (balance.available < 0) return 'Overdrawn workspace budget';
+    return grantedUsd ? `${availableUsd} left of ${grantedUsd} budget` : `${availableUsd} budget remaining`;
+  }
   const level = creditLevel(balance);
-  if (level === 'stopped') return 'Paused: out of credits · ';
-  if (level === 'grace')
-    return `Grace · ${formatNumber(balance.available + balance.grace)} of ${formatNumber(balance.grace)} grace credits left · `;
-  return balance.granted !== null ? `left of ${formatNumber(balance.granted)} · ` : '';
+  if (level === 'stopped') return 'Paused: workspace budget exhausted';
+  if (level === 'grace') {
+    const graceLeft = formatUsd(Math.max(0, creditsToUsd(balance.available + balance.grace, creditsPerUsd)));
+    return `Grace · ${graceLeft} grace buffer remaining`;
+  }
+  return grantedUsd ? `${availableUsd} left of ${grantedUsd} budget` : `${availableUsd} budget remaining`;
 }
 
 function SourceCard({
@@ -416,17 +728,13 @@ function SourceCard({
   title,
   value,
   caption,
-  onOpen,
-  openLabel,
-  children,
+  action,
 }: {
   icon: ReactNode;
   title: string;
   value: string;
   caption: string;
-  onOpen: () => void;
-  openLabel: string;
-  children?: ReactNode;
+  action?: ReactNode;
 }) {
   return (
     <div className={cardVariants({ size: 'sm', className: 'flex flex-col gap-1 px-4' })}>
@@ -435,12 +743,7 @@ function SourceCard({
       </span>
       <span className="text-2xl font-medium tabular-nums">{value}</span>
       <span className="text-xs text-muted-foreground">{caption}</span>
-      {children}
-      <span className="mt-auto pt-1">
-        <Button variant="link" size="sm" onClick={onOpen}>
-          {openLabel}
-        </Button>
-      </span>
+      {action && <span className="mt-auto pt-2">{action}</span>}
     </div>
   );
 }
@@ -454,52 +757,92 @@ function copilotOwner(connection: UsageConnection, context: Context) {
 function RangePicker({ context }: { context: Context }) {
   const { state, set } = context;
   const [open, setOpen] = useState(false);
+  const [pickingCustom, setPickingCustom] = useState(false);
   const [draft, setDraft] = useState<DateRange | undefined>();
   const short = (day: string) => dateOf(day).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const label =
+    state.range === 'custom'
+      ? `${short(state.from)} – ${short(state.to)}`
+      : state.range === '7'
+        ? 'Last 7 days'
+        : state.range === '90'
+          ? 'Last 90 days'
+          : 'Last 30 days';
+
+  const selectPreset = (range: '7' | '30' | '90') => {
+    set({ range: range === '30' ? undefined : range, from: undefined, to: undefined });
+    setPickingCustom(false);
+    setOpen(false);
+  };
+
   return (
-    <div className="flex items-center gap-1">
-      <ToggleGroup
-        value={[state.range === 'custom' ? '' : state.range]}
-        onValueChange={value => {
-          const next = value[0];
-          if (next) set({ range: next === '30' ? undefined : next, from: undefined, to: undefined });
-        }}
-        variant="outline"
-        size="sm"
-        aria-label="Time range"
-      >
-        <ToggleGroupItem value="7">7 days</ToggleGroupItem>
-        <ToggleGroupItem value="30">30 days</ToggleGroupItem>
-        <ToggleGroupItem value="90">90 days</ToggleGroupItem>
-      </ToggleGroup>
-      <Popover
-        open={open}
-        onOpenChange={next => {
-          setOpen(next);
-          if (next) setDraft({ from: dateOf(state.from), to: dateOf(state.to) });
-        }}
-      >
-        <PopoverTrigger render={<Button variant={state.range === 'custom' ? 'secondary' : 'outline'} size="sm" />}>
-          <CalendarIcon size="sm" aria-hidden />
-          {state.range === 'custom' ? `${short(state.from)} – ${short(state.to)}` : 'Custom'}
-        </PopoverTrigger>
-        <PopoverContent align="end" size="picker" aria-label="Choose a date range">
-          <Calendar
-            mode="range"
-            selected={draft}
-            onSelect={next => {
-              setDraft(next);
-              if (next?.from && next.to) {
-                set({ range: 'custom', from: localDate(next.from), to: localDate(next.to) });
-                setOpen(false);
-              }
-            }}
-            disabled={{ before: dateOf(earliestDay()), after: new Date() }}
-            defaultMonth={dateOf(state.from)}
-          />
-        </PopoverContent>
-      </Popover>
-    </div>
+    <Popover
+      open={open}
+      onOpenChange={next => {
+        setOpen(next);
+        if (next) {
+          setPickingCustom(state.range === 'custom');
+          setDraft({ from: dateOf(state.from), to: dateOf(state.to) });
+        } else {
+          setPickingCustom(false);
+        }
+      }}
+    >
+      <PopoverTrigger render={<Button variant="outline" size="sm" aria-label="Time range" />}>
+        <CalendarIcon size="sm" aria-hidden />
+        {label}
+        <ChevronDownIcon size="xs" aria-hidden />
+      </PopoverTrigger>
+      <PopoverContent align="end" size={pickingCustom ? 'picker' : 'menu'} aria-label="Choose a time range">
+        {pickingCustom ? (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-xs font-medium text-muted-foreground">Custom date range</span>
+              <Button variant="link" size="sm" onClick={() => setPickingCustom(false)}>
+                Presets
+              </Button>
+            </div>
+            <Calendar
+              mode="range"
+              selected={draft}
+              onSelect={next => {
+                setDraft(next);
+                if (next?.from && next.to) {
+                  set({ range: 'custom', from: localDate(next.from), to: localDate(next.to) });
+                  setOpen(false);
+                }
+              }}
+              disabled={{ before: dateOf(earliestDay()), after: new Date() }}
+              defaultMonth={dateOf(state.from)}
+            />
+          </div>
+        ) : (
+          <div className="flex w-44 flex-col gap-0.5 p-1">
+            {(['7', '30', '90'] as const).map(value => (
+              <Button
+                key={value}
+                variant={state.range === value ? 'secondary' : 'ghost'}
+                size="sm"
+                onClick={() => selectPreset(value)}
+              >
+                Last {value} days
+              </Button>
+            ))}
+            <div className="my-1 border-t" />
+            <Button
+              variant={state.range === 'custom' ? 'secondary' : 'ghost'}
+              size="sm"
+              onClick={() => {
+                setDraft({ from: dateOf(state.from), to: dateOf(state.to) });
+                setPickingCustom(true);
+              }}
+            >
+              Custom range…
+            </Button>
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -732,7 +1075,7 @@ function FilterChips({ context }: { context: Context }) {
 type Point = { at: string; stack: string | null; measures: UsageMeasures };
 const dayLabel = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
-function ExplorerChart({ context }: { context: Context }) {
+function ExplorerChart({ context, showMeasurePicker }: { context: Context; showMeasurePicker?: boolean }) {
   const { state, report, dims } = context;
   const measure = state.chartMeasure;
   const info = measureInfo[measure];
@@ -875,23 +1218,26 @@ function ExplorerChart({ context }: { context: Context }) {
           </h2>
           {mode === 'group' && breakdown.grandTotal > 0 && (
             <span className="text-xs text-muted-foreground tabular-nums">
-              {info.format(breakdown.grandTotal)} total
+              {info.format(breakdown.grandTotal)}{' '}
+              {measure === 'billedUsd' && report.resources.length > 0 ? 'model spend' : 'total'}
             </span>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Select value={measure} onValueChange={next => next && context.custom({ measure: next })}>
-            <SelectTrigger size="sm" aria-label="Chart measure">
-              <SelectValue>{info.label}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {measureKeys.map(key => (
-                <SelectItem key={key} value={key}>
-                  {measureInfo[key].label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {showMeasurePicker && (
+            <Select value={measure} onValueChange={next => next && context.custom({ measure: next })}>
+              <SelectTrigger size="sm" aria-label="Chart measure">
+                <SelectValue>{info.label}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {measureKeys.map(key => (
+                  <SelectItem key={key} value={key}>
+                    {measureInfo[key].label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           {!timeFirst && (
             <ToggleGroup
               value={[mode]}
@@ -900,8 +1246,8 @@ function ExplorerChart({ context }: { context: Context }) {
               size="sm"
               aria-label="Chart layout"
             >
-              <ToggleGroupItem value="group">By group</ToggleGroupItem>
-              <ToggleGroupItem value="time">Over time</ToggleGroupItem>
+              <ToggleGroupItem value="group">Breakdown</ToggleGroupItem>
+              <ToggleGroupItem value="time">Daily trend</ToggleGroupItem>
             </ToggleGroup>
           )}
         </div>

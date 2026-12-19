@@ -17,6 +17,7 @@ import {
   planModelOfFamily,
   servedModelBundle,
 } from '@tulipfarm/config';
+import { creditPricing } from '@tulipfarm/extensions';
 import { creditBalance } from '@tulipfarm/workspace-storage/credits';
 import { modelUsageReport, usageConnections } from '@tulipfarm/workspace-storage/model-usage';
 import {
@@ -238,7 +239,7 @@ export function registerUsage(
         const models = read.report.options.model ?? [];
         return {
           viewer: { membershipId: read.membershipId, admin: read.admin },
-          balance: read.balance,
+          balance: { ...read.balance, creditsPerUsd: Number(creditPricing().unitsPerPicoUsd) },
           rows: read.report.rows,
           series: read.report.series,
           options: read.report.options,

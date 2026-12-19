@@ -60,7 +60,19 @@ const planBrands: Record<keyof typeof planLabels, Brand | null> = {
   'byok-openai-compatible': null,
 };
 
-export const paidByLabels: Record<string, string> = {
+export function inferModelBrand(id: string) {
+  const lower = id.toLowerCase();
+  if (lower.startsWith('claude')) return modelBrand('anthropic');
+  if (lower.startsWith('gpt') || lower.startsWith('o1') || lower.startsWith('o3') || lower.startsWith('o4'))
+    return modelBrand('openai');
+  if (lower.startsWith('gemini')) return modelBrand('google');
+  if (lower.startsWith('grok')) return modelBrand('xai');
+  if (lower.startsWith('deepseek')) return modelBrand('deepseek');
+  if (lower.startsWith('kimi')) return modelBrand('moonshot');
+  return null;
+}
+
+const paidByLabels: Record<string, string> = {
   credits: 'TulipFarm credits',
   plan: 'Member plan',
   key: 'API key',
@@ -162,7 +174,7 @@ export function usageDimensions(report: UsageReport, members: ReadonlyMap<string
     if (id === 'credits') return glyph(WalletIcon);
     return glyph(UserIcon);
   };
-  const modelBrandOf = (id: string) => modelBrand(report.labels.models[id]?.vendor ?? undefined);
+  const modelBrandOf = (id: string) => modelBrand(report.labels.models[id]?.vendor ?? undefined) ?? inferModelBrand(id);
   const modelIcon = (id: string) => {
     const brand = modelBrandOf(id);
     return brand ? <BrandIcon brand={brand} size="inline" /> : glyph(CpuIcon);

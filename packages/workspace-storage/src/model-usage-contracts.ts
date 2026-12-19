@@ -87,6 +87,7 @@ export const usageReportSchema = z.object({
     available: z.number().nullable(),
     granted: z.number().nullable(),
     grace: z.number().nonnegative().nullable().optional(),
+    creditsPerUsd: z.number().positive().default(100),
   }),
   rows: z.array(usageMeasuresSchema.extend({ keys: z.array(z.string()) })),
   series: z.array(usageMeasuresSchema.extend({ date: z.string(), key: z.string() })),

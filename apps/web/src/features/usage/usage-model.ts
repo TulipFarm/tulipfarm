@@ -35,6 +35,30 @@ export const formatUsd = (value: number) =>
     : value > 0 && value < 0.01
       ? '<$0.01'
       : `$${value.toFixed(value >= 100 ? 0 : 2)}`;
+export const DEFAULT_CREDITS_PER_USD = 100;
+const normalizeCreditsPerUsd = (rate?: number) =>
+  rate !== undefined && Number.isFinite(rate) && rate > 0 ? rate : DEFAULT_CREDITS_PER_USD;
+
+export const creditsToUsd = (credits: number, creditsPerUsd = DEFAULT_CREDITS_PER_USD) =>
+  credits / normalizeCreditsPerUsd(creditsPerUsd);
+export const usdToCredits = (usd: number, creditsPerUsd = DEFAULT_CREDITS_PER_USD) =>
+  Math.max(1, Math.round(usd * normalizeCreditsPerUsd(creditsPerUsd)));
+export const formatUsdInput = (credits: number, creditsPerUsd = DEFAULT_CREDITS_PER_USD) => {
+  const usd = creditsToUsd(credits, creditsPerUsd);
+  return Number.isInteger(usd) ? String(usd) : usd.toFixed(2).replace(/\.?0+$/, '');
+};
+export function parseUsdCap(text: string | undefined, creditsPerUsd = DEFAULT_CREDITS_PER_USD) {
+  const maxCredits = 1_000_000;
+  const trimmed = (text ?? '').trim().replace(/^\$/, '');
+  if (!trimmed) return { value: null, invalid: false };
+  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return { value: null, invalid: true };
+  const usd = Number(trimmed);
+  if (!Number.isFinite(usd) || usd <= 0) return { value: null, invalid: true };
+  const credits = Math.round(usd * normalizeCreditsPerUsd(creditsPerUsd));
+  if (credits < 1 || credits > maxCredits) return { value: null, invalid: true };
+  return { value: credits, invalid: false };
+}
+export const projectMonthlyUsd = (spentUsd: number, days: number) => (days > 0 ? (spentUsd / days) * 30 : 0);
 const formatCredits = (value: number) =>
   value > 0 && value < 0.01 ? '<0.01' : value.toLocaleString(undefined, { maximumFractionDigits: 2 });
 
@@ -76,28 +100,34 @@ const isFilterKey = (value: string): value is UsageFilterDimension => (filterKey
 const isMeasure = (value: string): value is UsageMeasure => (measureKeys as readonly string[]).includes(value);
 export const isTime = (dimension: UsageDimension | undefined) => dimension === 'day' || dimension === 'week';
 
-export type Preset = 'models' | 'providers' | 'people' | 'custom';
+export type Preset = 'operations' | 'models' | 'providers' | 'people' | 'custom';
 export const presets: Record<
   Exclude<Preset, 'custom'>,
   { label: string; groups: UsageDimension[]; cols: UsageMeasure[]; chart: UsageMeasure }
 > = {
+  operations: {
+    label: 'Operations',
+    groups: ['activity', 'agent'],
+    cols: ['billedUsd', 'requests'],
+    chart: 'billedUsd',
+  },
   models: {
     label: 'Models',
     groups: ['model', 'paidBy'],
-    cols: ['requests', 'inputTokens', 'outputTokens', 'totalTokens', 'billedUsd', 'planValueUsd'],
-    chart: 'totalTokens',
+    cols: ['billedUsd', 'requests', 'totalTokens'],
+    chart: 'billedUsd',
   },
   providers: {
     label: 'Providers',
     groups: ['paidBy', 'connection'],
-    cols: ['requests', 'totalTokens', 'credits', 'billedUsd', 'planValueUsd', 'fallbacks'],
+    cols: ['requests', 'billedUsd', 'fallbacks'],
     chart: 'requests',
   },
   people: {
     label: 'People & agents',
     groups: ['usedBy', 'model'],
-    cols: ['requests', 'totalTokens', 'credits', 'billedUsd', 'planValueUsd', 'fallbacks'],
-    chart: 'totalTokens',
+    cols: ['billedUsd', 'requests'],
+    chart: 'billedUsd',
   },
 };
 
@@ -134,8 +164,10 @@ export const earliestDay = () => addDays(localDate(new Date()), -365);
 
 export function readExplorerState(search: UsageSearch) {
   const preset: Preset =
-    search.view === 'providers' || search.view === 'people' || search.view === 'custom' ? search.view : 'models';
-  const base = presets[preset === 'custom' ? 'models' : preset];
+    search.view === 'models' || search.view === 'providers' || search.view === 'people' || search.view === 'custom'
+      ? search.view
+      : 'operations';
+  const base = presets[preset === 'custom' ? 'operations' : preset];
   const groups = [...new Set(search.group?.split(',').filter(isDimension) ?? [])].slice(0, 2);
   const cols = search.cols?.split(',').filter(isMeasure) ?? [];
   const chartMeasure = search.measure && isMeasure(search.measure) ? search.measure : base.chart;

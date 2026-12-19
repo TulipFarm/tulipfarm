@@ -8,6 +8,7 @@ import {
   lockAndResolveHuman,
   requireTablePermission,
 } from '@tulipfarm/access';
+import { creditPricing } from '@tulipfarm/extensions';
 import { valuesSchema } from '@tulipfarm/tables/definition';
 import { activeGeneration, readRecord, writeRunState } from '@tulipfarm/tables/store';
 import {
@@ -215,6 +216,7 @@ export const assignmentLimitsSchema = z.object({
   workspace: z.number().int().min(1),
   timeZone: z.string().min(1).max(64),
   dailyCredits: dailyCreditsSchema,
+  creditsPerUsd: z.number().positive().default(100),
   agents: z.array(
     z.object({
       agentId: z.uuid(),
@@ -1060,6 +1062,7 @@ async function readLimits(tx: AgentTransaction): Promise<AssignmentLimits> {
     workspace: workspace?.concurrent ?? 10,
     timeZone: workspace?.timeZone ?? 'UTC',
     dailyCredits: workspace?.dailyCredits ?? null,
+    creditsPerUsd: Number(creditPricing().unitsPerPicoUsd),
     agents,
   });
 }

@@ -6,12 +6,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { SettingsGroup, SettingsRow } from '@tulipfarm/sprout/settings-list';
 import { apiOrigin } from '@/lib/auth';
 import { jsonResponse, readJson } from '@/lib/http';
+import { DEFAULT_CREDITS_PER_USD, formatUsdInput, parseUsdCap } from '@/features/usage/usage-model';
 
 const credits = z.number().int().min(1).max(1_000_000).nullable();
 const limitsSchema = z.object({
   workspace: z.number().int().min(1).max(100),
   timeZone: z.string(),
   dailyCredits: credits,
+  creditsPerUsd: z.number().positive().default(DEFAULT_CREDITS_PER_USD),
   agents: z.array(
     z.object({
       agentId: z.uuid(),
@@ -22,9 +24,9 @@ const limitsSchema = z.object({
     }),
   ),
 });
-type Limits = z.infer<typeof limitsSchema>;
+export type AssignmentLimits = z.infer<typeof limitsSchema>;
 
-function limitsApi(workspaceId: string) {
+export function limitsApi(workspaceId: string) {
   const url = `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}/assignment-limits`;
   async function request(signal: AbortSignal, body?: unknown) {
     const response = await jsonResponse(url, {
@@ -38,7 +40,7 @@ function limitsApi(workspaceId: string) {
   }
   return {
     read: (signal: AbortSignal) => request(signal),
-    save: (limits: Limits, signal: AbortSignal) =>
+    save: (limits: AssignmentLimits, signal: AbortSignal) =>
       request(signal, {
         workspace: limits.workspace,
         timeZone: limits.timeZone,
@@ -70,23 +72,24 @@ const zones = (current: string) => {
 
 export function AssignmentLimitsSettings({ workspaceId, agentId }: { workspaceId: string; agentId?: string }) {
   const api = useMemo(() => limitsApi(workspaceId), [workspaceId]);
-  const [saved, setSaved] = useState<Limits | null>(null);
+  const [saved, setSaved] = useState<AssignmentLimits | null>(null);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [showAgents, setShowAgents] = useState(!!agentId);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const fill = (limits: Limits) => {
+  const fill = (limits: AssignmentLimits) => {
+    const rate = limits.creditsPerUsd;
     setSaved(limits);
     setDraft({
       workspace: String(limits.workspace),
       timeZone: limits.timeZone,
-      credits: limits.dailyCredits === null ? '' : String(limits.dailyCredits),
+      credits: limits.dailyCredits === null ? '' : formatUsdInput(limits.dailyCredits, rate),
       ...Object.fromEntries(
         limits.agents.flatMap(agent => [
           [`${agent.agentId}:concurrent`, String(agent.concurrent)],
           [`${agent.agentId}:daily`, agent.dailyRuns === null ? '' : String(agent.dailyRuns)],
-          [`${agent.agentId}:credits`, agent.dailyCredits === null ? '' : String(agent.dailyCredits)],
+          [`${agent.agentId}:credits`, agent.dailyCredits === null ? '' : formatUsdInput(agent.dailyCredits, rate)],
         ]),
       ),
     });
@@ -103,14 +106,20 @@ export function AssignmentLimitsSettings({ workspaceId, agentId }: { workspaceId
   }, [api]);
   if (!saved && !error) return null;
   if (agentId && saved && !saved.agents.some(agent => agent.agentId === agentId)) return null;
-  const workspaceCredits = optional(draft.credits, 1_000_000);
+  const creditsPerUsd = saved?.creditsPerUsd ?? DEFAULT_CREDITS_PER_USD;
+  const resolveCap = (raw: string | undefined, savedCredits: number | null) => {
+    const initial = savedCredits === null ? '' : formatUsdInput(savedCredits, creditsPerUsd);
+    if ((raw ?? '') === initial) return { value: savedCredits, invalid: false };
+    return parseUsdCap(raw, creditsPerUsd);
+  };
+  const workspaceCredits = resolveCap(draft.credits, saved?.dailyCredits ?? null);
   const next = saved && {
     workspace: whole(draft.workspace ?? '', 1, 100),
     timeZone: draft.timeZone ?? saved.timeZone,
     dailyCredits: workspaceCredits.value,
     agents: saved.agents.map(agent => {
       const runs = optional(draft[`${agent.agentId}:daily`], 10000);
-      const spend = optional(draft[`${agent.agentId}:credits`], 1_000_000);
+      const spend = resolveCap(draft[`${agent.agentId}:credits`], agent.dailyCredits);
       return {
         ...agent,
         concurrent: whole(draft[`${agent.agentId}:concurrent`] ?? '', 1, 20),
@@ -125,10 +134,10 @@ export function AssignmentLimitsSettings({ workspaceId, agentId }: { workspaceId
     next.workspace === null ||
     workspaceCredits.invalid ||
     next.agents.some(agent => agent.concurrent === null || agent.dailyInvalid);
-  const field = (key: string, label: string, placeholder?: string) => (
+  const field = (key: string, label: string, placeholder?: string, inputMode: 'numeric' | 'decimal' = 'numeric') => (
     <Input
       aria-label={label}
-      inputMode="numeric"
+      inputMode={inputMode}
       value={draft[key] ?? ''}
       placeholder={placeholder}
       disabled={saving}
@@ -150,14 +159,14 @@ export function AssignmentLimitsSettings({ workspaceId, agentId }: { workspaceId
             {saved && field('workspace', 'Agents working at once')}
           </SettingsRow>
           <SettingsRow
-            label="Credits a day"
-            description="Maximum credits assigned agent tasks can use each day. Leave empty for no daily cap."
+            label="Daily spend cap ($)"
+            description="Maximum dollars assigned agent tasks can spend each day. Tasks pause automatically once reached. Leave empty for no cap."
           >
-            {saved && field('credits', 'Credits a day', 'No cap')}
+            {saved && field('credits', 'Daily spend cap in dollars', 'No cap', 'decimal')}
           </SettingsRow>
           <SettingsRow
             label="Day starts in"
-            description="Daily task and credit caps reset at midnight in this time zone."
+            description="Daily run and spend caps reset at midnight in this time zone."
           >
             {saved && (
               <Select
@@ -188,7 +197,7 @@ export function AssignmentLimitsSettings({ workspaceId, agentId }: { workspaceId
       {!agentId && visibleAgents.length > 0 && (
         <SettingsRow
           label={`Per-agent limits (${visibleAgents.length})`}
-          description="Set concurrent tasks (1–20), daily runs, and daily credits for individual agents. Leave daily boxes empty for no cap."
+          description="Set concurrent tasks (1–20), daily runs, and daily spend caps ($) for individual agents. Leave daily boxes empty for no cap."
         >
           <Button variant="outline" size="sm" onClick={() => setShowAgents(current => !current)}>
             {showAgents ? 'Hide agent limits' : 'Customize per agent'}
@@ -202,7 +211,7 @@ export function AssignmentLimitsSettings({ workspaceId, agentId }: { workspaceId
             label={agent.name}
             description={
               agentId
-                ? 'Tasks this agent works on at once (1 to 20), plus optional daily run and credit caps.'
+                ? 'Tasks this agent works on at once (1 to 20), plus optional daily run and spend caps ($).'
                 : undefined
             }
           >
@@ -216,8 +225,8 @@ export function AssignmentLimitsSettings({ workspaceId, agentId }: { workspaceId
                 {field(`${agent.agentId}:daily`, `${agent.name}, runs a day`, 'No cap')}
               </div>
               <div className="space-y-1">
-                <span className="block text-xs text-muted-foreground">Credits / day</span>
-                {field(`${agent.agentId}:credits`, `${agent.name}, credits a day`, 'No cap')}
+                <span className="block text-xs text-muted-foreground">Daily cap ($)</span>
+                {field(`${agent.agentId}:credits`, `${agent.name}, daily spend cap in dollars`, 'No cap', 'decimal')}
               </div>
             </div>
           </SettingsRow>
@@ -236,6 +245,7 @@ export function AssignmentLimitsSettings({ workspaceId, agentId }: { workspaceId
                     workspace: next.workspace,
                     timeZone: next.timeZone,
                     dailyCredits: next.dailyCredits,
+                    creditsPerUsd,
                     agents: next.agents.map(agent => ({
                       agentId: agent.agentId,
                       name: agent.name,
@@ -256,7 +266,7 @@ export function AssignmentLimitsSettings({ workspaceId, agentId }: { workspaceId
           >
             Save limits
           </Button>
-          {invalid && <span className="text-sm text-muted-foreground">Enter whole numbers within each range.</span>}
+          {invalid && <span className="text-sm text-muted-foreground">Enter valid numbers within each range.</span>}
           {notice && (
             <span role="status" className="text-sm text-muted-foreground">
               {notice}

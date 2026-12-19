@@ -2,9 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { usageSearchSchema } from '../src/features/usage/search.ts';
 import {
+  creditsToUsd,
   earliestDay,
   encodeFilters,
+  formatUsdInput,
+  parseUsdCap,
   pivot,
+  projectMonthlyUsd,
   readExplorerState,
   reportQuery,
   searchRows,
@@ -117,4 +121,22 @@ test('the CSV export has one column per group level and measure, and never runs 
     `"'=HYPERLINK(""x"")","TulipFarm credits","2","4"`,
     '"GPT-6 Sol","Member plan","1","2"',
   ]);
+});
+
+test('usage defaults to dollar-first operations and converts dollar caps cleanly across pricing rates', () => {
+  const initial = state({});
+  assert.equal(initial.preset, 'operations');
+  assert.deepEqual(initial.groups, ['activity', 'agent']);
+  assert.equal(initial.chartMeasure, 'billedUsd');
+
+  assert.equal(creditsToUsd(1500, 100), 15);
+  assert.equal(creditsToUsd(1500, 150), 10);
+  assert.equal(formatUsdInput(2550, 100), '25.5');
+  assert.equal(formatUsdInput(1500, 150), '10');
+  assert.deepEqual(parseUsdCap('$25.50', 100), { value: 2550, invalid: false });
+  assert.deepEqual(parseUsdCap('10', 150), { value: 1500, invalid: false });
+  assert.deepEqual(parseUsdCap('', 100), { value: null, invalid: false });
+  assert.deepEqual(parseUsdCap('0', 100), { value: null, invalid: true });
+  assert.deepEqual(parseUsdCap('12.345', 100), { value: null, invalid: true });
+  assert.equal(projectMonthlyUsd(30, 10), 90);
 });

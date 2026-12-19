@@ -9,8 +9,8 @@ export function UsagePage() {
     <div className="min-h-0 flex-1 overflow-auto">
       <PageContent>
         <PageHeader
-          title="Usage"
-          description="Models, compute, and storage your workspace uses, and what pays for it: credits, members’ plans, or API keys."
+          title="Usage & spend"
+          description="Operational spend across workflows, agents, models, compute, and storage — with monthly pace and daily caps."
         />
         <UsageExplorer key={workspace.id} workspaceId={workspace.id} />
       </PageContent>
