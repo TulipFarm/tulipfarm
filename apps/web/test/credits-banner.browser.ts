@@ -81,7 +81,10 @@ test(
         role: 'admin',
         balance: { available: -180, granted: 5000, grace: 1000 },
       });
-      await page.getByText(/Grace · 820 of 1,000 grace credits left/).waitFor();
+      await page
+        .getByText(/Grace · \$8\.20 grace buffer remaining/)
+        .first()
+        .waitFor();
       await page.close();
 
       page = await open(browser, app.origin, {
@@ -93,7 +96,7 @@ test(
           'Work is paused: out of credits. Model calls, agent runs and sandboxes are paused until credits are added.',
         )
         .waitFor();
-      await page.getByText(/Paused: out of credits/).waitFor();
+      await page.getByText(/Paused: workspace budget exhausted/).waitFor();
       await page.close();
 
       page = await open(browser, app.origin, {
