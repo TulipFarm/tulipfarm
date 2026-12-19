@@ -171,18 +171,7 @@ export function deriveChatStatus(chat: Chat, unread: boolean, triggers: readonly
   const triggerCount = triggers.length;
   const triggerSource = deriveTriggerSource(chat, raw, triggers);
 
-  if (/\b(monitoring|watching|running|scanning|checking|in progress)\b/.test(combined)) {
-    return {
-      kind: 'working',
-      label: 'Working',
-      happening: 'Actively monitoring incoming triggers and checks.',
-      summary: raw || 'Running background checks for this conversation.',
-      updatedLabel,
-      triggerSource,
-    };
-  }
-
-  if (/\b(overdue|expedited|escalat|approval|review|waiting|blocked|urgent|budget)\b/.test(combined)) {
+  if (chat.needsReview) {
     return {
       kind: 'attention',
       label: 'Needs review',

@@ -62,6 +62,39 @@ export async function tableAccessTeams(tx: AgentTransaction, actor: HumanActor) 
   );
 }
 
+export async function ambiguousTableEnrollment(
+  tx: AgentTransaction,
+  actor: HumanActor,
+  scope: Scope,
+  enrollment: readonly string[],
+  message: string,
+) {
+  const required = scope.filter(entry => entry.permissions.some(permission => permission.startsWith('table.row.')));
+  if (!required.length) return;
+  const teams = await tableAccessTeams(tx, actor);
+  const compatible = teams
+    .filter(
+      team =>
+        team.canAssign &&
+        required.every(entry =>
+          entry.permissions.every(
+            permission =>
+              !permission.startsWith('table.row.') ||
+              team.tableScope.some(grant => grant.assetId === entry.assetId && grant.permissions.includes(permission)),
+          ),
+        ),
+    )
+    .map(({ id, name }) => ({ id, name: teamLabel(name) }));
+  if (compatible.length < 2) return;
+  const chosen = compatible.filter(team =>
+    new RegExp(`(?<![\\p{L}\\p{N}])${team.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(
+      message,
+    ),
+  );
+  if (chosen.length === 1 && enrollment.length === 1 && chosen[0]?.id === enrollment[0]) return;
+  return compatible;
+}
+
 export async function requireTableEnrollment(
   tx: AgentTransaction,
   actor: HumanActor,
@@ -99,6 +132,7 @@ export async function requireTableEnrollment(
       reason: 'team-not-assignable',
       compatibleTeams: assignableTeams,
     });
+  const missing: { assetId: string; permission: Scope[number]['permissions'][number] }[] = [];
   for (const entry of scope)
     for (const permission of entry.permissions.filter(permission => permission.startsWith('table.row.'))) {
       const permits = (bound: Scope) =>
@@ -111,34 +145,33 @@ export async function requireTableEnrollment(
           permission,
           compatibleTeams: [],
         });
-      if (
-        !(
-          adminEnrollment ||
-          (
-            await tx.client.query(
-              `SELECT 1 FROM ${relation(tx, 'tf_grants')} g JOIN ${relation(tx, 'tf_table_catalog')} c ON c.id=$2
+      if (adminEnrollment) continue;
+      const granted =
+        enrollment.length > 0 &&
+        (
+          await tx.client.query(
+            `SELECT 1 FROM ${relation(tx, 'tf_grants')} g JOIN ${relation(tx, 'tf_table_catalog')} c ON c.id=$2
            WHERE g.team_id=ANY($1::uuid[]) AND (g.asset_id=c.id OR g.asset_id=c.owning_team_id)
            AND g.permission=$3 AND c.archived_at IS NULL LIMIT 1`,
-              [enrollment, entry.assetId, permission],
-            )
-          ).rowCount
-        )
-      )
-        throw new AgentError('agent-table-access-unavailable', 403, {
-          reason: 'enrolled-team-grant-incompatible',
-          assetId: entry.assetId,
-          permission,
-          compatibleTeams: teams
-            .filter(
-              team =>
-                team.canAssign &&
-                team.tableScope.some(
-                  bound => bound.assetId === entry.assetId && bound.permissions.includes(permission),
-                ),
-            )
-            .map(({ id, name }) => ({ id, name })),
-        });
+            [enrollment, entry.assetId, permission],
+          )
+        ).rowCount;
+      if (!granted) missing.push({ assetId: entry.assetId, permission });
     }
+  if (missing[0])
+    throw new AgentError('agent-table-access-unavailable', 403, {
+      reason: 'enrolled-team-grant-incompatible',
+      ...missing[0],
+      compatibleTeams: teams
+        .filter(
+          team =>
+            team.canAssign &&
+            missing.every(({ assetId, permission }) =>
+              team.tableScope.some(bound => bound.assetId === assetId && bound.permissions.includes(permission)),
+            ),
+        )
+        .map(({ id, name }) => ({ id, name: teamLabel(name) })),
+    });
 }
 
 function grantingTableTeams(teams: Awaited<ReturnType<typeof tableAccessTeams>>, assetId: string) {

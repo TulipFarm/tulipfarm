@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { inferWithTools } from '../src/inference.ts';
+import { unfinishedReplyFor } from '../src/inference-claims.ts';
+import { toolOutcomeStatus } from '@tulipfarm/conversations/tool-activity';
 import { nativeReply, nativeRoutes, use, isCompletionRequest, selectReply } from './native-fixture.ts';
 
 const member = '11111111-1111-4111-8111-111111111111';
@@ -75,8 +77,15 @@ async function replay(t, replies, execute, { model = 'grok-4.3', capabilities, m
   return { result, requests };
 }
 
-for (const status of ['preparing', 'accepted', 'failed', 'conflict'])
-  test(`automatic agent save with ${status} command reports the result without another draft`, async t => {
+for (const [decision, status] of [
+  ['workspace-policy', 'preparing'],
+  ['workspace-policy', 'accepted'],
+  ['plan-approval', 'preparing'],
+  ['chat-pre-approval', 'accepted'],
+  ['workspace-policy', 'failed'],
+  ['workspace-policy', 'conflict'],
+])
+  test(`${decision} agent save with ${status} command reports the result without another draft`, async t => {
     const executed = [];
     const reply = status === 'accepted' ? 'The agent definition was saved.' : 'The agent is being saved.';
     const { result } = await replay(
@@ -89,8 +98,12 @@ for (const status of ['preparing', 'accepted', 'failed', 'conflict'])
       async call => {
         executed.push(call.tool);
         if (call.tool === 'agents.context') return context;
+        if (call.tool === 'agents.status') {
+          assert.equal(call.commandId, member);
+          return { commandId: member, agentId, status: 'accepted', savedRevision: revision };
+        }
         return {
-          decision: 'workspace-policy',
+          decision,
           status: 'saving',
           agentId,
           url: `/sample/agents/${agentId}`,
@@ -99,9 +112,50 @@ for (const status of ['preparing', 'accepted', 'failed', 'conflict'])
       },
       { completion: { status: status === 'preparing' ? 'waiting' : 'completed', reason: reply } },
     );
-    assert.equal(result.text, status === 'failed' || status === 'conflict' ? stopped : reply);
-    assert.deepEqual(executed, ['agents.context', 'agents.draft']);
+    if (status === 'preparing') {
+      assert.match(result.text, /definition was saved/);
+      assert.deepEqual(executed, ['agents.context', 'agents.draft', 'agents.status']);
+    } else {
+      assert.equal(result.text, status === 'failed' || status === 'conflict' ? stopped : reply);
+      assert.deepEqual(executed, ['agents.context', 'agents.draft']);
+    }
   });
+
+test('a matching setup receipt preserves a saved definition when activation is blocked', () => {
+  const setup = {
+    commandId: '33333333-3333-4333-8333-333333333333',
+    agentId,
+    version: 1,
+    digest: 'b'.repeat(64),
+    status: 'preparing',
+    savedRevision: null,
+    activationId: null,
+    error: null,
+  };
+  const draft = {
+    decision: 'workspace-policy',
+    status: 'saving',
+    agentId,
+    receipt: { commandId: member, agentId, status: 'preparing', savedRevision: null },
+    setupReceipt: setup,
+  };
+  const blocked = { ...setup, status: 'blocked', savedRevision: revision, error: 'activation-scope-exceeds-limits' };
+  assert.equal(toolOutcomeStatus(draft, 'agents.draft'), 'waiting');
+  assert.equal(toolOutcomeStatus({ ...draft, setupReceipt: blocked }, 'agents.draft'), 'blocked');
+  const reply = (status: unknown) =>
+    unfinishedReplyFor([
+      {
+        kind: 'results',
+        results: [
+          { name: 'agents_draft', output: JSON.stringify(draft), executionStatus: 'waiting' },
+          { name: 'agents_status', output: JSON.stringify(status), readOnly: true },
+        ],
+      },
+    ]);
+  assert.match(reply(blocked), /instructions were saved, but setup is incomplete/);
+  assert.doesNotMatch(reply(blocked), /saved failed|Nothing was changed/);
+  assert.doesNotMatch(reply({ ...blocked, commandId: member }), /The agent instructions were saved/);
+});
 
 for (const model of ['grok-4.3', 'Kimi-K2.6'])
   test(`${model} fills omitted workflow guards from this turn and normalizes null optional setup fields`, async t => {

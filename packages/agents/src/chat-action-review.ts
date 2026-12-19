@@ -328,7 +328,13 @@ export async function policyWrite(
   context: Context,
   action: ReviewAction,
   input: unknown,
-  write?: (bound: AgentStorage, tx: AgentTransaction, revision: number) => Promise<Record<string, unknown> | null>,
+  write?: (
+    bound: AgentStorage,
+    tx: AgentTransaction,
+    revision: number,
+    activate: boolean,
+    message: string,
+  ) => Promise<Record<string, unknown> | null>,
   _options?: { update?: boolean },
 ): Promise<{ result: Record<string, unknown> } | { review: true } | { eligible: true } | null> {
   const { actor, origin, workspaceId, callId } = context;
@@ -371,13 +377,24 @@ export async function policyWrite(
         return fn({ ...tx, workspaceId });
       },
     };
-    const result = await write(bound, tx, policy.revision);
+    const activate =
+      action === 'create-agent' &&
+      /^(?:please\s+)?(?:(?:create|save)\s+and\s+)?activate\s+(?:it|this agent|the agent)[.!]?\s*$/i.test(
+        turn.text.trim(),
+      ) &&
+      chatDraftConfirmation(turn.text, 'activate');
+    const result = await write(bound, tx, policy.revision, activate, turn.text);
     if (!result) {
       logPolicyFallback(action, 'write-declined');
       return null;
     }
     const decision = approvedPlan ? 'plan-approval' : chatPreApproved ? 'chat-pre-approval' : 'workspace-policy';
-    const returnedResult = approvedPlan || chatPreApproved ? { ...result, decision } : result;
+    const returnedResult =
+      action === 'delete-row' && result.status === 'applied'
+        ? { status: 'applied', decision }
+        : approvedPlan || chatPreApproved
+          ? { ...result, decision }
+          : result;
     await tx.client.query(
       `INSERT INTO ${receipts} (call_id,turn_id,conversation_id,action,revision,result,input_digest) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
       [

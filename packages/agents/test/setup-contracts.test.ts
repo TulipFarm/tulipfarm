@@ -181,6 +181,39 @@ test('the review digest freezes setup, versions and identity, not transport requ
   assert.notEqual(agentSetupDigest(randomUUID(), value), digest);
 });
 
+test('chat rejects table scope outside the same asset limits before dispatch', () => {
+  const { definition, owningTeamId, ...details } = setup();
+  const scope = [{ assetId: randomUUID(), permissions: ['table.row.read'] }];
+  const catalog = nativeChatTools(undefined, false, new Set(['agents_draft']));
+  const resolve = (limits: typeof scope) =>
+    catalog.resolve({
+      id: 'call',
+      name: 'agents_draft',
+      providerId: true,
+      input: {
+        activity: 'Drafting a read-only helper',
+        agent: 'new',
+        input: {
+          definition,
+          owningTeamId,
+          expectedSoulRevision: 'a'.repeat(40),
+          expectedPolicyVersion: 0,
+          expectedActivationIds: [],
+          expectedWorkflowRevision: null,
+          expectedWorkflowGeneration: null,
+          setup: { ...details, scope, limits },
+        },
+      },
+    });
+  const valid = resolve(scope);
+  assert.equal(valid.ok, true, JSON.stringify(valid));
+  for (const limits of [[], [{ ...scope[0], assetId: randomUUID() }]]) {
+    const invalid = resolve(limits);
+    assert.equal(invalid.ok, false);
+    if (!invalid.ok) assert.match(invalid.error, /scope.*limits/);
+  }
+});
+
 test('chat supports full setup without accepting model-authored consent', () => {
   const { definition, owningTeamId, ...details } = setup();
   const value = {

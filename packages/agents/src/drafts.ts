@@ -917,13 +917,11 @@ export function createAuthoringDrafts(
       const setupStatus =
         outcome?.kind === 'agent' || outcome?.kind === 'builder' ? outcome.setupReceipt?.status : undefined;
       const status = setupStatus
-        ? setupStatus === 'active' || setupStatus === 'saved'
-          ? 'saved'
-          : setupStatus === 'conflict'
-            ? 'stale'
-            : setupStatus === 'blocked'
-              ? 'failed'
-              : setupStatus
+        ? setupStatus === 'conflict'
+          ? 'stale'
+          : setupStatus === 'blocked'
+            ? 'failed'
+            : setupStatus
         : !outcome
           ? row.proposal.kind === 'skill' || (await stale(tx, row.proposal, actor, bound, workspaceId, id))
             ? 'stale'

@@ -232,6 +232,8 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
       return {
         currentSoulRevision,
         teams,
+        enrollmentInstruction:
+          'Before agents.draft, check setup.enrollment against tableCapabilities for every requested table row permission. Keep existing enrollment when it covers the request. For missing access, use the explicitly chosen compatible team ID or propose the sole compatible team ID in setup.enrollment. If multiple teams could supply the missing access, ask which team to use by name before drafting. Never guess, enroll all alternatives, submit empty enrollment for required access, or change policy, scope or limits to resolve a mismatch.',
         tableCapabilities: await tableAuthoringCapabilities(transaction, actor, teams),
         builtinSkills: listSkills().skills,
       };

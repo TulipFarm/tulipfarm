@@ -36,6 +36,7 @@ import {
   agentSetupDraftSchema,
   agentSetupReceiptSchema,
   legacySetupState,
+  setupScopeWithinLimits,
   publishAgentSetupSchema,
   saveAgentSetupDraftSchema,
   storedAgentSetupDraftSchema,
@@ -394,14 +395,7 @@ export function createAgentSetup(
       for (const permission of entry.permissions) {
         if (!(await canAccessAsset(tx, actor, entry.assetId, permission))) throw new AccessDenied();
       }
-    for (const entry of setup.scope)
-      if (
-        entry.permissions.some(
-          permission =>
-            !setup.limits.some(limit => limit.assetId === entry.assetId && limit.permissions.includes(permission)),
-        )
-      )
-        throw new AgentError('activation-scope-exceeds-limits', 400);
+    if (!setupScopeWithinLimits(setup)) throw new AgentError('activation-scope-exceeds-limits', 400);
     const service = createSavedAgentService(bound),
       store = createAgentStore(bound);
     const creating =

@@ -718,12 +718,12 @@ test('chat row writes after untrusted content become member-approved review draf
       invoke: async context => {
         const tools = createChatTools(context.runtime, { privateBud: { link: async () => null } });
         const deleted = await tools.invokeWithSources(context, call);
-        if (deleted.result.deleted) replay = await tools.invokeWithSources(context, call);
+        if (deleted.result.status === 'applied') replay = await tools.invokeWithSources(context, call);
         return deleted;
       },
     });
-    assert.deepEqual(result, { deleted: true });
-    assert.deepEqual(replay.result, { status: 'applied', decision: 'workspace-policy' });
+    assert.deepEqual(result, { status: 'applied', decision: 'workspace-policy' });
+    assert.deepEqual(replay.result, result);
     assert.equal((await live()).includes(row.id), false);
     assert.equal((await history(row.id)).filter(entry => entry.operation === 'delete').length, 1);
     const receipts = await f.db.platform.query(

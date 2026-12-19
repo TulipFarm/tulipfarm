@@ -200,6 +200,7 @@ export async function chatRowReview(
     if (proposing) return { ...changing, table: label };
     if (rowReviewPrefilter(turns, [label]))
       return {
+        reason: 'review-requested',
         table: label,
         instruction:
           'The person explicitly asked to review these rows first. This change waits on the chat card, even for five rows or fewer. Nothing from this call is written until the person approves the card.',

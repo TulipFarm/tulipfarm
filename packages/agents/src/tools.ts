@@ -37,6 +37,7 @@ import { deferNewTablePlans, repairImportPlans, tableNameKey } from './import-pl
 import { repairProposalShape } from './proposal-repair.ts';
 import { agentDefinitionSchema } from './contracts.ts';
 import { AgentError } from './saved-contracts.ts';
+import { ambiguousTableEnrollment } from './data-scope.ts';
 import { memoryError } from './memory-drafts.ts';
 import { createAuthoringDrafts } from './drafts.ts';
 import { agentModelContext } from './model-availability.ts';
@@ -113,7 +114,7 @@ import { createFileDrafts } from './file-drafts.ts';
 import { createProjectDrafts } from './project-drafts.ts';
 import { createDefinitionLifecycleDrafts } from './definition-lifecycle-drafts.ts';
 import { findMembers } from './members.ts';
-import { type FilesProposal } from './draft-contracts.ts';
+import { automaticAgentSaveSchema, type FilesProposal } from './draft-contracts.ts';
 import { createKnowledgeDrafts } from './knowledge-drafts.ts';
 import { supportedAgentToolRuntimes, toolNameSchema } from './tool-capabilities.ts';
 import { createAgentSetup, type AgentSetupOptions } from './setup.ts';
@@ -530,13 +531,24 @@ export function createChatTools(
       case 'github.personal.read':
         if (!github || !context.origin) throw new AccessDenied();
         return github.read(workspaceId, actor, context.origin, call.operation);
-      case 'tables.definitions':
-        return tableService.definitions(workspaceId, actor, {
+      case 'tables.definitions': {
+        const page = await tableService.definitions(workspaceId, actor, {
           limit: call.limit,
           archived: call.archived,
           ...(call.name ? { search: call.name } : {}),
           ...(call.after ? { after: call.after } : {}),
         });
+        if (page.tables.length || call.archived || call.after || !call.name || page.nextCursor) return page;
+        const name = call.name.trim().toLowerCase();
+        const archived = await tableService.definitions(workspaceId, actor, { search: call.name, archived: true });
+        if (!archived.tables.some(table => table.definition.label.trim().toLowerCase() === name)) return page;
+        return {
+          ...page,
+          archivedMatch: true,
+          instruction:
+            'The named table is archived. Explain that it must be restored before writing. Do not substitute another table or dismiss earlier results.',
+        };
+      }
       case 'rows.page':
         return tableService.list(workspaceId, actor, {
           tableId: call.tableId,
@@ -1094,7 +1106,15 @@ export function createChatTools(
           context,
           'create-agent',
           call,
-          async (bound, tx, revision) => {
+          async (bound, tx, revision, activate, message) => {
+            if (setup && !updating) {
+              const compatibleTeams = await ambiguousTableEnrollment(tx, actor, setup.scope, setup.enrollment, message);
+              if (compatibleTeams)
+                throw new AgentError('agent-table-access-unavailable', 403, {
+                  reason: 'enrolled-team-grant-incompatible',
+                  compatibleTeams,
+                });
+            }
             const url = await privateBud!.link(workspaceId, 'agents', proposal.targetId);
             if (!url) return null;
             if (
@@ -1107,7 +1127,7 @@ export function createChatTools(
               return null;
             const draft = await createAuthoringDrafts(bound).propose(workspaceId, actor, callId, origin, proposal);
             const coordinator = createAgentSetup(bound, privateBud!.eligible, agentSetup);
-            let publishDecision: 'save' | 'activate' = setup ? 'activate' : 'save';
+            let publishDecision: 'save' | 'activate' = setup && activate ? 'activate' : 'save';
             let expectedVersion = 0;
             if (updating && setup) {
               expectedVersion = Number(
@@ -1120,7 +1140,6 @@ export function createChatTools(
               );
               try {
                 await requireAgentPermission(tx, actor, proposal.targetId, 'manage');
-                publishDecision = 'activate';
               } catch (error) {
                 if (!(error instanceof AccessDenied)) throw error;
                 publishDecision = 'save';
@@ -1166,7 +1185,7 @@ export function createChatTools(
                 { kind: 'agent', receipt, ...(setupReceipt && { setupReceipt }) },
               ],
             );
-            return {
+            return automaticAgentSaveSchema.parse({
               agentId: proposal.targetId,
               receipt,
               ...(setupReceipt ? { setupReceipt } : {}),
@@ -1174,14 +1193,8 @@ export function createChatTools(
               status: 'saving',
               decision: 'workspace-policy',
               instruction:
-                publishDecision === 'activate'
-                  ? updating
-                    ? 'The updated agent is being saved and activated immediately. Link to it; do not ask the person to save or activate it.'
-                    : 'The agent is being saved and activated immediately. Link to it; do not ask the person to save or activate it.'
-                  : updating
-                    ? 'The updated agent is being saved immediately. Link to it; do not ask the person to save it again.'
-                    : 'The agent definition is being saved immediately. Link to it; do not ask the person to create it again.',
-            };
+                'Link to the agent. Check agents.status with the setup command and setup=true when present, otherwise the definition command. Do not repeat the save. Report activation only when setup is active. A blocked setup can still have a saved definition.',
+            });
           },
           { update: updating },
         );
@@ -2429,10 +2442,18 @@ export function createChatTools(
           createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, origin, lifecycleProposal),
         );
       }
-      case 'agents.status':
-        return call.setup
-          ? createAgentSetup(runtime).readCommand(workspaceId, actor, call.commandId)
-          : authoring.commandStatus(workspaceId, actor, call.commandId);
+      case 'agents.status': {
+        if (!call.setup) return authoring.commandStatus(workspaceId, actor, call.commandId);
+        const setup = await createAgentSetup(runtime).readCommand(workspaceId, actor, call.commandId);
+        if (setup.status !== 'blocked' || !setup.savedRevision) return setup;
+        return {
+          ...setup,
+          setupError: setup.error,
+          error: null,
+          instruction:
+            'The agent instructions were saved, but setup is incomplete. Explain the blocker. Do not retry creation or claim activation.',
+        };
+      }
       case 'agents.task.start': {
         const receipt = await tasks.start(
           workspaceId,
@@ -2587,7 +2608,7 @@ export function createChatTools(
               : 'delete-row';
           const applied = await policyWrite(runtime, privateBud, context, action, call, async bound => {
             const result = await createToolRegistry({ records: createAgentRecordTools(bound) }).invoke(context, call);
-            if (call.tool === 'rows.delete' && result === true) return { deleted: true };
+            if (call.tool === 'rows.delete' && result === true) return { status: 'applied' };
             return z.record(z.string(), z.unknown()).parse(result);
           });
           if (applied && 'result' in applied) return applied.result;

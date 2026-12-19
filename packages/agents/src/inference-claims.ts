@@ -12,6 +12,8 @@ import { isWorkTool } from './non-work-tools.ts';
 import { cutBytes, stubCharacters } from './reply-context.ts';
 import type { AppKind } from '@tulipfarm/apps';
 import { toolActivityLabels } from '@tulipfarm/conversations/tool-activity';
+import { automaticAgentSaveSchema } from './draft-contracts.ts';
+import { agentSetupReceiptSchema } from './setup-contracts.ts';
 export { serverSentEvents } from './inference-stream.ts';
 
 import {
@@ -75,12 +77,32 @@ const toolErrorCode = (output: string) => {
 export function unfinishedReplyFor(items: readonly LoopItem[]): string {
   const outcomes = new Map<string, string | undefined>();
   let changed = false;
+  const setupCommands = new Map<string, string>();
+  let savedAgent = false;
+  let incompleteSetup = false;
   let missingLookup = false;
   let onlyLookup = true;
   for (const item of items)
     if (item.kind === 'results')
       for (const result of item.results) {
-        const code = toolErrorCode(result.output);
+        let code = toolErrorCode(result.output);
+        if (!result.error && result.executionStatus !== 'skipped') {
+          if (result.name === nativeToolName('agents.draft')) {
+            const save = automaticAgentSaveSchema.safeParse(toolResultValue(result.output)).data;
+            if (save?.setupReceipt) setupCommands.set(save.setupReceipt.commandId, save.agentId);
+            if (save?.receipt.status === 'accepted') {
+              savedAgent = true;
+              incompleteSetup ||= ['blocked', 'failed', 'conflict'].includes(save.setupReceipt?.status ?? '');
+            }
+          } else if (result.name === nativeToolName('agents.status')) {
+            const setup = agentSetupReceiptSchema.safeParse(toolResultValue(result.output)).data;
+            if (setup?.savedRevision && setupCommands.get(setup.commandId) === setup.agentId) {
+              savedAgent = true;
+              incompleteSetup ||= ['blocked', 'failed', 'conflict'].includes(setup.status);
+              code = undefined;
+            }
+          }
+        }
         if (result.name === nativeToolName('schema.inspect')) {
           if (code === 'table-not-found') missingLookup = true;
           else if (code !== 'repeated-tool-failure' || !missingLookup) onlyLookup = false;
@@ -108,7 +130,13 @@ export function unfinishedReplyFor(items: readonly LoopItem[]): string {
     failed.length
       ? `${failed.map(([label, code]) => `${label} ${cause(code)}`).join('. ')}.`
       : 'I ran out of steps before I had a complete answer.',
-    changed ? 'Some changes were saved before I stopped.' : 'Nothing was changed.',
+    incompleteSetup
+      ? 'The agent instructions were saved, but setup is incomplete.'
+      : savedAgent
+        ? 'The agent instructions were saved.'
+        : changed
+          ? 'Some changes were saved before I stopped.'
+          : 'Nothing was changed.',
     codes.has('internal-error')
       ? 'Please try again. If it fails again, contact TulipFarm support.'
       : codes.has('access-denied')

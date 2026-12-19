@@ -234,7 +234,13 @@ const lastMessagePreviewColumn = (tx: AuthorizationTransaction) =>
     FROM ${table(tx, 'tf_conversation_messages')} m
     JOIN ${table(tx, 'tf_conversation_parts')} p ON p.conversation_id = m.conversation_id AND p.message_id = m.id
     WHERE m.conversation_id = c.id AND p.kind = 'text' AND p.text IS NOT NULL AND btrim(p.text) <> ''
-    ORDER BY m.sequence DESC, p.ordinal ASC LIMIT 1) AS "lastMessagePreview"`;
+    ORDER BY m.sequence DESC, p.ordinal ASC LIMIT 1) AS "lastMessagePreview",
+    (EXISTS (SELECT 1 FROM ${table(tx, 'tf_chat_authoring_drafts')} d
+      WHERE d.conversation_id=c.id AND d.membership_id=$2 AND d.user_id=$1
+        AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_chat_authoring_decisions')} r WHERE r.draft_id=d.id))
+    OR EXISTS (SELECT 1 FROM ${table(tx, 'tf_conversation_approval_requests')} q
+      WHERE q.conversation_id=c.id AND q.membership_id=$2 AND q.expires_at>now()
+        AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_conversation_approval_resolutions')} r WHERE r.request_id=q.id))) AS "needsReview"`;
 
 const pinnedColumn = (tx: AuthorizationTransaction, membership: string) =>
   hasPins(tx)
@@ -1144,6 +1150,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
         else toolsByTurn.set(row.turn_id, [row]);
       }
       const viewer = {
+        actor,
         admin:
           toolRows.some(row => row.status === 'blocked' && row.tool === 'tables.propose') &&
           (await currentMember(tx, actor)).role === 'admin',

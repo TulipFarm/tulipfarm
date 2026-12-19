@@ -1,7 +1,9 @@
 import { z } from 'zod';
 
 const review =
-  /\b(?:review\w*|approv\w*|propos\w*|draft\w*|preview\w*|before|until|first|check|look|confirm\w*|sign.?off)\b/i;
+  /\b(?:review\w*|approv\w*|propos\w*|draft\w*|preview\w*|before|until|check|look|confirm\w*|sign.?off)\b/i;
+const reviewFirst = /\bfirst\b/i;
+const reviewAction = /\b(?:show|ask|send|share|let me see|by me|my permission|my go-ahead|my ok)\b/i;
 const rowChange = /\b(?:rows?|items?|records?|entr(?:y|ies)|lines?)\b/i;
 const card = /\bcards?\b/i;
 const insert = /\b(?:add|insert|append)\b/i;
@@ -29,7 +31,8 @@ export function rowReviewPrefilter(turns: readonly RowReviewTurn[], tables: read
     !previous.rowReviews?.some(receipt => rowReviewMatches(human, receipt.input, receipt.table))
   )
     return `${human}\n${latest}`;
-  return review.test(latest) && rowContext(latest) ? latest : undefined;
+  const requested = review.test(latest) || (reviewFirst.test(latest) && reviewAction.test(latest));
+  return requested && rowContext(latest) ? latest : undefined;
 }
 
 function reviewClaim(text: string) {

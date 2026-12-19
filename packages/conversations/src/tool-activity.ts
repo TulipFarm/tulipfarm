@@ -608,10 +608,31 @@ const outputSchema = z.object({
   data: z.object({ status: z.string().optional() }).nullish(),
   actions: z.array(z.object({ status: z.string() })).optional(),
 });
+const agentSaveActivity = z.object({
+  agentId: z.uuid(),
+  receipt: z.object({ agentId: z.uuid(), commandId: z.uuid(), status: z.string() }),
+  setupReceipt: z.object({ agentId: z.uuid(), status: z.string() }).optional(),
+});
+
 export function toolOutcomeStatus(output: unknown, tool?: string): z.infer<typeof activityStatusSchema> {
   const parsed = outputSchema.safeParse(output);
   if (!parsed.success) return 'completed';
   const value = parsed.data;
+  if (tool === 'agents.draft' && value.status === 'saving' && value.error == null) {
+    const save = agentSaveActivity.safeParse(output).data;
+    if (
+      !save ||
+      save.receipt.agentId !== save.agentId ||
+      (save.setupReceipt && save.setupReceipt.agentId !== save.agentId)
+    )
+      return 'unknown';
+    const setup = save.setupReceipt?.status;
+    if (save.receipt.status === 'failed' || save.receipt.status === 'conflict') return 'failed';
+    if (setup === 'blocked') return 'blocked';
+    if (setup === 'failed' || setup === 'conflict') return 'failed';
+    if (save.receipt.status === 'preparing' || setup === 'preparing') return 'waiting';
+    return save.receipt.status === 'accepted' ? 'completed' : 'unknown';
+  }
   if (value.status === 'pending') return value.error === 'execution-outcome-unknown' ? 'unknown' : 'waiting';
   if (value.error === 'rows-already-added') return 'completed';
   const schemaMiss =

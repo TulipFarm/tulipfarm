@@ -41,6 +41,7 @@ export function draftStatusBadges(options: {
     pending: options.pending ?? { label: 'Needs approval', variant: 'warning' },
     preparing: { label: options.doing.replace('…', ''), variant: 'secondary' },
     saved: { label: doneLabel, variant: 'info' },
+    active: { label: 'Active', variant: 'success' },
     dismissed: { label: options.dismissed ?? 'Dismissed', variant: 'secondary' },
     stale: { label: options.stale ?? 'Out of date', variant: 'warning' },
     failed: { label: options.failed ?? `Not ${options.done}`, variant: 'destructive' },

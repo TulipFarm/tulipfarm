@@ -18,6 +18,7 @@ import { observeChatDetail } from '@tulipfarm/observability';
 const toolResultSchema = z.strictObject({
   result: z.unknown(),
   sources: sourceDependenciesSchema,
+  rolledBack: z.literal(true).optional(),
   receiptId: z.uuid().optional(),
   images: z.object({ label: z.string(), images: z.array(z.custom<ChatImagePart>()) }).optional(),
 });

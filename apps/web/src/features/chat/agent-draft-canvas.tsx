@@ -161,7 +161,8 @@ export function AgentDraftLink({
           ? 'Draft unavailable'
           : draft?.replaced
             ? 'Replaced by a newer draft'
-            : draft?.outcome?.kind === 'builder' && draft.outcome.setupReceipt?.status === 'active'
+            : (draft?.outcome?.kind === 'builder' || draft?.outcome?.kind === 'agent') &&
+                draft.outcome.setupReceipt?.status === 'active'
               ? 'Active'
               : draft?.outcome?.kind === 'builder' && draft.status === 'saved'
                 ? 'Saved in the agent builder · Not active yet'

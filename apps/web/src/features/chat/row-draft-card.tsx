@@ -14,6 +14,7 @@ type Values = NonNullable<DraftView['rowCurrent']>;
 const verbs = { create: 'Add', update: 'Update', delete: 'Delete' } as const;
 const badges = draftStatusBadges({ doing: 'Applying', done: 'applied' });
 const reasons = {
+  'review-requested': 'This change was prepared for review and needs your approval.',
   'too-many-rows': 'Chat changes up to 5 rows on its own. Larger changes wait for your approval.',
   'table-not-named': 'You didn’t name this table in the chat, so the change waits for your approval.',
   'table-change-pending': 'Chat prepared a table change in the same reply, so this row change waits for your approval.',
@@ -202,7 +203,7 @@ export function RowDraftCard({ shared, proposal }: { shared: DraftCardSharedProp
           ? reasons[proposal.reason]
           : files > 0
             ? 'The change adds files from this chat, so it waits for your approval.'
-            : 'This chat used content from outside your tables, such as web pages, knowledge, files or connected apps, so the change waits for your approval.'}{' '}
+            : 'This change needs your approval.'}{' '}
         Approving makes this exact change with your table access.
       </p>
       <DraftTechnicalDetails id={id} digest={draft.digest}>

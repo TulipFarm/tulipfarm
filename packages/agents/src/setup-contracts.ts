@@ -150,6 +150,14 @@ function readLegacySetup(value: unknown) {
       .map(entry => ({ id: entry.id, trigger: triggerSettings(entry.trigger) })),
   };
 }
+export function setupScopeWithinLimits({ scope, limits }: Record<'scope' | 'limits', z.infer<typeof scopeSchema>>) {
+  return scope.every(entry =>
+    entry.permissions.every(permission =>
+      limits.some(limit => limit.assetId === entry.assetId && limit.permissions.includes(permission)),
+    ),
+  );
+}
+
 const agentSetupDetailsObject = z.strictObject({
   policy: agentPolicySchema.pick({ grants: true, personGrants: true }),
   enrollment: z.array(uuidSchema).max(100),

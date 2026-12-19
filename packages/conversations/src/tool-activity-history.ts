@@ -322,7 +322,7 @@ const investigationBoundaryDeniedSchema = z.union([
 export async function storedToolActivity(
   tx: AuthorizationTransaction,
   row: StoredToolRow,
-  viewer: { admin?: boolean } = {},
+  viewer: { admin?: boolean; actor?: HumanActor } = {},
 ): Promise<StoredToolActivity> {
   if (row.status === 'blocked' && mcpEgressDeniedSchema.safeParse(row.output).success)
     return {
@@ -369,7 +369,7 @@ export async function storedToolActivity(
       .safeParse(result.success ? result.data.result : row.output);
     if (failure.success) return { status: 'failed', detail: failure.data.reason.slice(0, 400) };
   }
-  const status = await savedToolStatus(tx, row);
+  const status = await savedToolStatus(tx, row, viewer.actor);
   if (row.tool === 'files.read') {
     const wrapped = z.object({ result: z.unknown() }).safeParse(row.output);
     const result = z.object({ error: z.string() }).safeParse(wrapped.success ? wrapped.data.result : row.output);
@@ -401,15 +401,63 @@ export async function storedToolStatus(
   return (await storedToolActivity(tx, row)).status;
 }
 
+async function agentDraftStatus(
+  tx: AuthorizationTransaction,
+  actor: HumanActor,
+  callId: string,
+): Promise<StoredToolActivity['status'] | undefined> {
+  const table = (name: string) => qualified(tx.schema, name);
+  const receipt = (
+    await tx.client.query(
+      `SELECT r.outcome->>'kind' AS kind, a.status AS definition,
+              r.outcome ? 'setupReceipt' AS has_setup, s.status AS setup
+       FROM ${table('tf_conversation_tool_calls')} c
+       JOIN ${table('tf_chat_authoring_drafts')} d ON d.id=c.id AND d.turn_id=c.turn_id
+         AND d.conversation_id=c.conversation_id AND d.proposal->>'kind'='agent'
+       JOIN ${table('tf_chat_authoring_decisions')} r ON r.draft_id=d.id AND r.membership_id=d.membership_id
+       LEFT JOIN ${table('tf_agent_commands')} a ON a.id=(r.outcome->'receipt'->>'commandId')::uuid
+         AND a.membership_id=d.membership_id AND a.user_id=d.user_id AND a.agent_id::text=d.proposal->>'targetId'
+       LEFT JOIN ${table('tf_agent_setup_commands')} s ON s.id=(r.outcome->'setupReceipt'->>'commandId')::uuid
+         AND s.membership_id=d.membership_id AND s.user_id=d.user_id AND s.agent_id=a.agent_id
+         AND s.definition_command_id=a.id
+       WHERE c.id=$1 AND c.tool='agents.draft' AND d.membership_id=$2 AND d.user_id=$3`,
+      [callId, actor.membershipId, actor.userId],
+    )
+  ).rows[0];
+  if (!receipt) return undefined;
+  if (receipt.kind === 'dismissed') return 'cancelled';
+  if (receipt.kind === 'unavailable') return 'blocked';
+  if (receipt.kind === 'builder') return 'completed';
+  if (receipt.kind !== 'agent') return 'unknown';
+  if (receipt.definition === 'failed' || receipt.definition === 'conflict') return 'failed';
+  if (receipt.setup === 'blocked') return 'blocked';
+  if (receipt.setup === 'failed' || receipt.setup === 'conflict') return 'failed';
+  if (receipt.definition === 'preparing' || receipt.setup === 'preparing') return 'running';
+  if (receipt.definition !== 'accepted') return 'unknown';
+  return !receipt.has_setup || receipt.setup === 'saved' || receipt.setup === 'active' ? 'completed' : 'unknown';
+}
+
 async function savedToolStatus(
   tx: AuthorizationTransaction,
   row: StoredToolRow,
+  actor?: HumanActor,
 ): Promise<z.infer<typeof activityStatusSchema>> {
   const table = (name: string) => qualified(tx.schema, name);
   const result = z
     .object({ provider: z.never().optional(), result: z.unknown(), sources: z.array(z.unknown()) })
     .safeParse(row.output);
-  if (row.status === 'completed') return toolOutcomeStatus(result.success ? result.data.result : row.output, row.tool);
+  if (row.status === 'completed') {
+    const output = result.success ? result.data.result : row.output;
+    if (row.tool === 'agents.draft' && actor) {
+      const draft = z.object({ status: z.enum(['saving', 'pending']) }).safeParse(output);
+      if (draft.success) {
+        const current = await agentDraftStatus(tx, actor, row.id);
+        if (current) return current;
+        if (draft.data.status === 'saving') return 'unknown';
+      }
+    }
+    return toolOutcomeStatus(output, row.tool);
+  }
   if (row.status === 'blocked' || row.status === 'failed') return row.status;
   if (
     row.tool === 'mcp.call' &&

@@ -44,6 +44,29 @@ test('planning evidence uses the runtime receipt ID while preserving tool data a
   assert.deepEqual(result.sources, [{ kind: 'public-web', url: 'https://example.com/' }]);
 });
 
+test('confirmed rollback keeps trusted sources without marking the next turn unavailable', async t => {
+  let called = false;
+  t.mock.method(globalThis, 'fetch', async (_url, init) =>
+    Response.json(
+      isCompletionRequest(JSON.parse(init.body))
+        ? completionReply('anthropic')
+        : called
+          ? anthropicText('Choose a team.')
+          : anthropicTools([{ tool: 'agents.list' }]),
+    ),
+  );
+  const sources = [{ kind: 'table-rows', tableId, revision: 'a'.repeat(40) }];
+  const answer = await respondToConversation(
+    { provider: 'anthropic', endpoint: 'https://api.anthropic.com/', model: 'fixture', apiKey: 'synthetic' },
+    [{ role: 'user', text: 'List agents' }],
+    async () => {
+      called = true;
+      return { result: { error: 'agent-table-access-unavailable', repairable: true }, sources, rolledBack: true };
+    },
+  );
+  assert.deepEqual(answer.sources, sources);
+});
+
 test('the responder retains trusted tool envelopes and rejects missing provenance', async t => {
   const calls = [
     { tool: 'rows.page', tableId, revision: 'a'.repeat(40) },

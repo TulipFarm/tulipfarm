@@ -162,7 +162,12 @@ const fileShareDraftInput = z.strictObject({
   fingerprint: shareFingerprintSchema,
 });
 export const directChatRowLimit = 5;
-export const rowReviewReasonSchema = z.enum(['table-change-pending', 'table-not-named', 'too-many-rows']);
+export const rowReviewReasonSchema = z.enum([
+  'table-change-pending',
+  'table-not-named',
+  'too-many-rows',
+  'review-requested',
+]);
 export const rowsAlreadyWrittenSchema = z.strictObject({
   count: z.int().min(1).max(directChatRowLimit),
   rows: z
@@ -290,6 +295,22 @@ export const workflowActivationOutcomeSchema = z.enum([
   'sponsor-required',
   'audience-required',
 ]);
+export const automaticAgentSaveSchema = z
+  .object({
+    decision: z.enum(['workspace-policy', 'plan-approval', 'chat-pre-approval']),
+    status: z.literal('saving'),
+    agentId: z.uuid(),
+    receipt: agentCommandStatusSchema,
+    setupReceipt: agentSetupReceiptSchema.optional(),
+    url: z.string().optional(),
+    instruction: z.string().optional(),
+    error: z.never().optional(),
+    executed: z.literal(true).optional(),
+  })
+  .refine(
+    save => save.agentId === save.receipt.agentId && (!save.setupReceipt || save.agentId === save.setupReceipt.agentId),
+  );
+
 export const draftOutcomeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('dismissed') }),
   z.object({ kind: z.literal('unavailable') }),
@@ -396,7 +417,7 @@ export const draftViewSchema = z.object({
       }),
     }),
   ]),
-  status: z.enum(['pending', 'stale', 'preparing', 'saved', 'failed', 'dismissed', 'continued']),
+  status: z.enum(['pending', 'stale', 'preparing', 'saved', 'active', 'failed', 'dismissed', 'continued']),
   outcome: draftOutcomeSchema.nullable(),
   replaced: z.boolean().default(false),
   agentChange: agentDraftChangeSchema.nullable().default(null),

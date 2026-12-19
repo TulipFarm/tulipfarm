@@ -5,6 +5,7 @@ import { chatCallSchema, discoverTools, frameworkCallSchema, type FrameworkCall,
 import type { AppKind } from '@tulipfarm/apps';
 import { compactSchema } from './compact-schema.ts';
 import { type McpModelCatalog } from './mcp-contracts.ts';
+import { setupScopeWithinLimits } from './setup-contracts.ts';
 
 export type NativeTool = { name: string; description: string; parameters: Record<string, unknown> };
 export type NativeCall = { id: string; name: string; input: unknown; providerId: boolean };
@@ -411,6 +412,13 @@ function nativeTools(
         };
       }
       if (call.data.tool === 'agents.draft' && call.data.input.setup) {
+        if (!setupScopeWithinLimits(call.data.input.setup))
+          return {
+            ok: false,
+            error:
+              'Invalid arguments: setup.scope exceeds setup.limits for the same asset. Remove unnecessary scope. Never expand access or silently drop required access. If the requested access cannot fit, explain the conflict.',
+            issues: [{ path: ['input', 'setup', 'scope'], code: 'custom' }],
+          };
         const missing = (['expectedWorkflowRevision', 'expectedWorkflowGeneration'] as const)
           .filter(key => call.data.tool === 'agents.draft' && call.data.input[key] === undefined)
           .map(key => ({ path: ['input', key], code: 'invalid_type' }));
