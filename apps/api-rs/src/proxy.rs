@@ -78,6 +78,36 @@ pub async fn configure(app: Router, local: SocketAddr) -> Result<Router> {
     Ok(router)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EntryRoute {
+    Detail,
+    LastUsed,
+    Membership,
+}
+
+impl EntryRoute {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Detail => "/v1/workspaces/:slug",
+            Self::LastUsed => "/v1/workspaces/:slug/last-used",
+            Self::Membership => "/v1/workspaces/:workspaceId/governance/me",
+        }
+    }
+}
+
+fn entry_route(method: &Method, path: &str) -> Option<EntryRoute> {
+    let mut parts = path.strip_prefix("/v1/workspaces/")?.split('/');
+    parts.next().filter(|part| !part.is_empty())?;
+    match (method, parts.next(), parts.next(), parts.next()) {
+        (&Method::GET | &Method::HEAD, None, None, None) => Some(EntryRoute::Detail),
+        (&Method::PUT, Some("last-used"), None, None) => Some(EntryRoute::LastUsed),
+        (&Method::GET | &Method::HEAD, Some("governance"), Some("me"), None) => {
+            Some(EntryRoute::Membership)
+        }
+        _ => None,
+    }
+}
+
 fn router(app: Router, fallback: Option<SocketAddr>, policy: Policy) -> Router {
     let fallback = fallback.map(|address| {
         let mut connector = HttpConnector::new();
@@ -127,6 +157,7 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         .get::<Arc<workspaces::Collection>>()
         .cloned();
     let native = policy.native(&request, front.fallback.is_some());
+    let entry = entry_route(&method, request.uri().path());
     let route = match (native, request.uri().path()) {
         _ if workspace_request => workspaces::PATH,
         (true, "/") => "/",
@@ -134,7 +165,7 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         (true, "/v1/health/live") => "/v1/health/live",
         (true, snapshot::AUTH) => snapshot::AUTH,
         (true, snapshot::GUIDE) => snapshot::GUIDE,
-        _ => "fallback",
+        _ => entry.map_or("fallback", EntryRoute::label),
     };
     let label = method.as_str();
     let context = metrics
@@ -144,7 +175,9 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         if native {
             (policy.respond(request, ip, next).await, "rust")
         } else if let Some((address, client)) = &front.fallback {
-            if workspace_request {
+            if workspace_request
+                || (entry.is_some() && collection.is_some() && policy.matches_host(&request, true))
+            {
                 let mut response = if let Some(collection) = collection {
                     *request.method_mut() = if method == Method::HEAD {
                         Method::GET
@@ -152,7 +185,7 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
                         method.clone()
                     };
                     collection
-                        .handle(client.clone(), request, ip, context.as_ref())
+                        .handle(client.clone(), request, ip, context.as_ref(), entry)
                         .await
                 } else {
                     let mut response = (
@@ -213,6 +246,7 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
     tracing::info!(
         target: "http.access",
         event = "api.request",
+        method = label,
         route,
         request_id = %id,
         route_owner = owner,

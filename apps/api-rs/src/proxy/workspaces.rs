@@ -1,5 +1,6 @@
-use tulipfarm_workspaces::{self as store, Creation, Failure};
+use tulipfarm_workspaces::{self as store, Creation, EntryError, Failure};
 
+use super::EntryRoute;
 use super::{
     Body, Client, HeaderValue, HttpConnector, Method, Request, Response, SocketAddr, StatusCode,
     Uri, forward, header, strip_hop_headers,
@@ -35,6 +36,41 @@ fn failure_response(failure: Failure) -> Response {
     (status, Json(json!({"error":error}))).into_response()
 }
 
+fn entry_error(error: EntryError, route: EntryRoute) -> Response {
+    let detail = route == EntryRoute::Detail;
+    let membership = route == EntryRoute::Membership;
+    use EntryError::*;
+    let mut message = error.to_string();
+    let status = match error {
+        NotFound | MembershipDenied => StatusCode::NOT_FOUND,
+        _ if detail => {
+            message = "Workspace storage is unavailable. Retry.".into();
+            StatusCode::SERVICE_UNAVAILABLE
+        }
+        Disabled => StatusCode::NOT_FOUND,
+        Updating | Temporary => StatusCode::SERVICE_UNAVAILABLE,
+        Unavailable if membership => StatusCode::SERVICE_UNAVAILABLE,
+        Invalid if membership => StatusCode::BAD_REQUEST,
+        _ => {
+            message = if membership {
+                "governance-operation-failed"
+            } else {
+                "internal-server-error"
+            }
+            .into();
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    };
+    let mut response = (status, Json(json!({"error":message}))).into_response();
+    if !detail && matches!(error, Updating | Temporary) {
+        response.headers_mut().insert(
+            header::RETRY_AFTER,
+            HeaderValue::from_static(if matches!(error, Updating) { "5" } else { "1" }),
+        );
+    }
+    response
+}
+
 impl Collection {
     pub(super) fn new(address: SocketAddr) -> Result<Self> {
         let mut key = HeaderValue::from_str(&store::adapter_key()?)?;
@@ -62,19 +98,22 @@ impl Collection {
         mut request: Request,
         ip: IpAddr,
         cx: Option<&opentelemetry::Context>,
+        entry: Option<EntryRoute>,
     ) -> Response {
         let create = request.method() == Method::POST;
         strip_hop_headers(request.headers_mut());
         request.headers_mut().remove(header::ACCEPT_ENCODING);
         request.headers_mut().insert(HEADER, self.key.clone());
-        *request.uri_mut() = Uri::from_static("/v1/internal/workspace-policy");
+        if entry.is_none() {
+            *request.uri_mut() = Uri::from_static("/v1/internal/workspace-policy");
+        }
         let policy = match forward(client, self.address, request, ip, cx).await {
             Ok(r) if r.status() == StatusCode::OK => r,
             Ok(r) => return r,
             Err(code) => return code.into_response(),
         };
         let (mut parts, body) = policy.into_parts();
-        let result = self.execute(create, body).await;
+        let result = self.execute(create, body, entry).await;
         let mut response = result.unwrap_or_else(failure_response);
         parts.headers.remove(header::CONTENT_LENGTH);
         parts.headers.remove(header::CONTENT_TYPE);
@@ -82,12 +121,44 @@ impl Collection {
         response
     }
 
-    async fn execute(&self, create: bool, body: Body) -> Result<Response, Failure> {
+    async fn execute(
+        &self,
+        create: bool,
+        body: Body,
+        entry: Option<EntryRoute>,
+    ) -> Result<Response, Failure> {
         let bytes = to_bytes(body, 256 * 1024)
             .await
             .context("Workspace policy response")?;
         let policy: Value = serde_json::from_slice(&bytes).context("Workspace policy")?;
         let user = policy["user"].as_str().context("Missing principal")?;
+        if let Some(route) = entry {
+            let result = match route {
+                EntryRoute::Membership => {
+                    let id = serde_json::from_value(policy["workspaceId"].clone())
+                        .context("Missing workspace ID")?;
+                    self.store
+                        .own_membership(user, id)
+                        .await
+                        .map(|value| Json(value).into_response())
+                }
+                EntryRoute::LastUsed => {
+                    let slug = policy["slug"].as_str().context("Missing slug")?;
+                    self.store
+                        .remember_last_workspace(user, slug)
+                        .await
+                        .map(|()| StatusCode::NO_CONTENT.into_response())
+                }
+                EntryRoute::Detail => {
+                    let slug = policy["slug"].as_str().context("Missing slug")?;
+                    self.store
+                        .get_workspace(user, slug)
+                        .await
+                        .map(|value| Json(value).into_response())
+                }
+            };
+            return Ok(result.unwrap_or_else(|error| entry_error(error, route)));
+        }
         if !create {
             return Ok(Json(self.store.list(user).await?).into_response());
         }

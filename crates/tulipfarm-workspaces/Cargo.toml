@@ -20,6 +20,7 @@ serde.workspace = true
 thiserror.workspace = true
 tulipfarm-error.workspace = true
 sha2.workspace = true
+tokio = { workspace = true, features = ["macros"] }
 tokio-postgres.workspace = true
 tracing.workspace = true
 tulipfarm-access.workspace = true

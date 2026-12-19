@@ -292,6 +292,7 @@ jobs:
             pnpm --filter @tulipfarm/api run test:external-access
             pnpm --filter @tulipfarm/access exec node --test --test-concurrency=1 test/authorization-lock.integration.ts
             pnpm --filter @tulipfarm/api exec node --test --test-concurrency=1 --test-name-pattern='Rust discovery with 8 workspaces' test/workspace-discovery.integration.ts
+            pnpm --filter @tulipfarm/api exec node --experimental-test-module-mocks --test --test-concurrency=1 test/workspace-entry.integration.ts
             pnpm --filter @tulipfarm/api exec node --test --test-name-pattern='workspace HTTP conceals' test/governance.integration.ts
             pnpm --filter @tulipfarm/workspace-storage exec node --test --test-name-pattern='membership admission' test/integration/runtime.test.ts
           ) & pids+=($!)

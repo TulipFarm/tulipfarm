@@ -407,9 +407,9 @@ impl WorkspaceRuntime {
     async fn resolve_pool(&self, workspace_id: Uuid) -> Result<PoolLease, DbError> {
         let client = self.platform_pool.get().await?;
         let row = client
-            .query_opt(
+            .query_typed_opt(
                 "SELECT generation, runtime_credential, stage FROM app.workspace_storage WHERE workspace_id = $1",
-                &[&workspace_id],
+                &[(&workspace_id, tokio_postgres::types::Type::UUID)],
             )
             .await?;
         let Some(row) = row else {
@@ -557,27 +557,50 @@ impl WorkspaceRuntime {
             Box<dyn Future<Output = Result<T, DbError>> + Send + 'tx>,
         >,
     {
+        self.transaction_with_error(workspace_id, f).await
+    }
+
+    pub async fn transaction_with_error<F, T, E>(&self, workspace_id: Uuid, f: F) -> Result<T, E>
+    where
+        E: From<DbError>,
+        F: for<'tx> FnOnce(
+            WorkspaceTx<'tx>,
+        )
+            -> std::pin::Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'tx>>,
+    {
         let _permit = tokio::time::timeout(self.wait_timeout, self.permits.acquire())
             .await
             .map_err(|_| DbError::Unavailable(StorageUnavailableCode::WaitTimeout))?
             .map_err(|_| DbError::Unavailable(StorageUnavailableCode::Closed))?;
 
         let lease = self.resolve_pool(workspace_id).await?;
-        let mut client = lease.pool.get().await?;
-        let tx = client.transaction().await?;
-        tx.execute(
-            "SELECT set_config('search_path', 'pg_catalog', true), \
-                    set_config('statement_timeout', '30000', true), \
-                    set_config('lock_timeout', '5000', true), \
-                    set_config('idle_in_transaction_session_timeout', '30000', true)",
-            &[],
-        )
+        let mut client = lease.pool.get().await.map_err(DbError::from)?;
+        let tx = client.transaction().await.map_err(DbError::from)?;
+        let schema = workspace_schema(workspace_id);
+        let version = Self::prepare_workspace(&tx, workspace_id, &schema).await?;
+        let result = f(WorkspaceTx {
+            tx: &tx,
+            schema: &schema,
+            version,
+        })
         .await?;
+        tx.commit().await.map_err(DbError::from)?;
+        Ok(result)
+    }
 
+    async fn prepare_workspace(
+        tx: &deadpool_postgres::Transaction<'_>,
+        workspace_id: Uuid,
+        schema: &str,
+    ) -> Result<i32, DbError> {
         let expected_role = workspace_runtime_role(workspace_id);
         let fence_row = tx
-            .query_one(
-                "SELECT session_user::text AS session_user, current_user::text AS current_user, \
+            .query_typed_one(
+                "SELECT pg_catalog.set_config('search_path', 'pg_catalog', true), \
+                        pg_catalog.set_config('statement_timeout', '30000', true), \
+                        pg_catalog.set_config('lock_timeout', '5000', true), \
+                        pg_catalog.set_config('idle_in_transaction_session_timeout', '30000', true), \
+                        session_user::text AS session_user, current_user::text AS current_user, \
                         EXISTS ( \
                             SELECT 1 FROM pg_catalog.pg_proc p \
                             JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace \
@@ -596,9 +619,9 @@ impl WorkspaceRuntime {
         }
         if fenced {
             let access_row = tx
-                .query_one(
+                .query_typed_one(
                     "SELECT app.workspace_access($1::uuid, false) AS allowed",
-                    &[&workspace_id],
+                    &[(&workspace_id, tokio_postgres::types::Type::UUID)],
                 )
                 .await?;
             let allowed: bool = access_row.try_get("allowed")?;
@@ -607,47 +630,35 @@ impl WorkspaceRuntime {
             }
         }
 
-        let schema = workspace_schema(workspace_id);
-        let migrations_table = qualified_table(&schema, "tf_common_migrations");
+        let migrations_table = qualified_table(schema, "tf_common_migrations");
 
-        let version_row = tx
-            .query_one(
+        let version: i32 = tx
+            .query_typed_one(
                 &format!("SELECT count(*)::int AS version FROM {migrations_table}"),
                 &[],
             )
-            .await;
-        match version_row {
-            Ok(row) => {
-                let version: i32 = row.try_get("version")?;
-                if !(COMMON_COMPATIBILITY_MIN..=COMMON_COMPATIBILITY_MAX).contains(&version) {
-                    return Err(DbError::Unavailable(
-                        StorageUnavailableCode::IncompatibleVersion,
-                    ));
+            .await
+            .map_err(|error| match error.code() {
+                Some(&SqlState::UNDEFINED_TABLE | &SqlState::UNDEFINED_COLUMN) => {
+                    DbError::Unavailable(StorageUnavailableCode::Updating)
                 }
-            }
-            Err(err) => {
-                if let Some(code) = err.code()
-                    && (*code == SqlState::UNDEFINED_TABLE || *code == SqlState::UNDEFINED_COLUMN)
-                {
-                    return Err(DbError::Unavailable(StorageUnavailableCode::Updating));
-                }
-                return Err(DbError::Postgres(err));
-            }
+                _ => DbError::Postgres(error),
+            })?
+            .try_get("version")?;
+        if !(COMMON_COMPATIBILITY_MIN..=COMMON_COMPATIBILITY_MAX).contains(&version) {
+            return Err(DbError::Unavailable(
+                StorageUnavailableCode::IncompatibleVersion,
+            ));
         }
 
-        let wtx = WorkspaceTx {
-            tx: &tx,
-            schema: &schema,
-        };
-        let result = f(wtx).await?;
-        tx.commit().await?;
-        Ok(result)
+        Ok(version)
     }
 }
 
 pub struct WorkspaceTx<'a> {
     pub tx: &'a deadpool_postgres::Transaction<'a>,
     pub schema: &'a str,
+    pub version: i32,
 }
 
 impl<'a> WorkspaceTx<'a> {

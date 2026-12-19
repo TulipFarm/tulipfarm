@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
 pub mod capabilities;
+mod departure;
+pub use departure::can_leave;
 pub mod policy;
 pub mod sources;
 
@@ -9,6 +11,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio_postgres::Transaction;
+use tokio_postgres::types::Type;
 use tulipfarm_workspace_storage::qualified;
 use uuid::Uuid;
 
@@ -143,7 +146,7 @@ pub async fn lock_authorization(
     );
 
     if !retry {
-        let row = tx.query_opt(&sql, &[&schema]).await?;
+        let row = tx.query_typed_opt(&sql, &[(&schema, Type::TEXT)]).await?;
         if row.is_none() {
             return Err(AccessError::Denied);
         }
@@ -153,15 +156,21 @@ pub async fn lock_authorization(
     let deadline = Instant::now() + Duration::from_millis(LOCK_BUDGET_MS);
     let mut backoff_ms = 25u64;
     loop {
-        tx.execute("SAVEPOINT tf_auth_lock", &[]).await?;
-        match tx.query_opt(&sql, &[&schema]).await {
-            Ok(Some(_)) => {
-                tx.execute("RELEASE SAVEPOINT tf_auth_lock", &[]).await?;
-                return Ok(());
-            }
-            Ok(None) => {
-                tx.execute("RELEASE SAVEPOINT tf_auth_lock", &[]).await?;
-                return Err(AccessError::Denied);
+        let params = [(
+            &schema as &(dyn tokio_postgres::types::ToSql + Sync),
+            Type::TEXT,
+        )];
+        let (save, lock, release) = tokio::join!(
+            biased;
+            tx.batch_execute("SAVEPOINT tf_auth_lock"),
+            tx.query_typed_opt(&sql, &params),
+            tx.batch_execute("RELEASE SAVEPOINT tf_auth_lock"),
+        );
+        save?;
+        match lock {
+            Ok(row) => {
+                release?;
+                return row.map(|_| ()).ok_or(AccessError::Denied);
             }
             Err(err) => {
                 let retryable = tulipfarm_error::classify_sqlstate(err.code())
@@ -183,12 +192,12 @@ pub async fn has_active_membership(
     schema: &str,
     user: &str,
 ) -> Result<bool, tokio_postgres::Error> {
-    tx.query_opt(
+    tx.query_typed_opt(
         &format!(
             "SELECT 1 FROM {} WHERE user_id=$1 AND removed_at IS NULL LIMIT 1",
             qualified(schema, "tf_memberships")
         ),
-        &[&user],
+        &[(&user, Type::TEXT)],
     )
     .await
     .map(|row| row.is_some())
@@ -209,6 +218,29 @@ pub async fn current_member(
         )
         .await?
         .ok_or(AccessError::Denied)?;
+    decode_member(row)
+}
+
+pub async fn lock_and_resolve_member(
+    tx: &Transaction<'_>,
+    schema: &str,
+    user: &str,
+) -> Result<Member, AccessError> {
+    lock_authorization(tx, schema, LockMode::Read, true).await?;
+    let row = tx
+        .query_typed_opt(
+            &format!(
+                "SELECT id, user_id, role FROM {} WHERE user_id=$1 AND removed_at IS NULL",
+                qualified(schema, "tf_memberships")
+            ),
+            &[(&user, Type::TEXT)],
+        )
+        .await?
+        .ok_or(AccessError::Denied)?;
+    decode_member(row)
+}
+
+fn decode_member(row: tokio_postgres::Row) -> Result<Member, AccessError> {
     Ok(Member {
         id: row.try_get("id")?,
         user_id: row.try_get("user_id")?,

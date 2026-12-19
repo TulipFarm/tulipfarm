@@ -251,6 +251,7 @@ export function registerWorkspaces(
         if (!session) return reply.code(401).send({ error: 'Sign in to remember a workspace' });
         if (!store) return reply.code(503).send({ error: 'Workspace storage is unavailable' });
         try {
+          if (workspaceAdapter(request)) return { user: session.user.id, slug: request.params.slug };
           await rememberLastWorkspace(store, session.user.id, request.params.slug);
           return reply.code(204).send();
         } catch (error) {
@@ -275,6 +276,8 @@ export function registerWorkspaces(
         if (!session) return reply.code(401).send({ error: 'Sign in to open a workspace' });
         if (!store) return reply.code(503).send({ error: 'Workspace storage is unavailable' });
         try {
+          if (workspaceAdapter(request))
+            return reply.serializer(JSON.stringify).send({ user: session.user.id, slug: request.params.slug });
           const workspace = await getWorkspace(store, session.user.id, request.params.slug);
           return workspace ?? reply.code(404).send({ error: 'Workspace not found' });
         } catch (error) {

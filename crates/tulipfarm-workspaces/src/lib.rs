@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+mod entry;
+pub use entry::EntryError;
+
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
