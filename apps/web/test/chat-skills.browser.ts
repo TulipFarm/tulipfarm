@@ -155,6 +155,16 @@ test('/ stages one reviewed skill, send it, and show which skill the reply used'
           return route.fulfill({ json: { proposals: [], nextCursor: null } });
         if (path === `${base}/workspace-mcp/capabilities`)
           return route.fulfill({ status: 404, json: { error: 'not-found' } });
+        if (path === `${base}/workflows/operations-overview`)
+          return route.fulfill({
+            json: {
+              windowHours: 24,
+              hasOperations: false,
+              summary: { totalRuns: 0, withinPolicy: 0, needsDecision: 0, blocked: 0, running: 0, activeOperations: 0 },
+              attention: [],
+              operations: [],
+            },
+          });
         if (path.endsWith('/candidates')) return route.fulfill({ json: [] });
         if (path === `${base}/skills` && method === 'GET') {
           skillSearches.push(url.search);

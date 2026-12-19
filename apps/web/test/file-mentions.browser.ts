@@ -162,6 +162,16 @@ test(
         if (method === 'GET' && path.endsWith('/agents/recent')) return route.fulfill({ json: [] });
         if (method === 'GET' && path.endsWith('/agents'))
           return route.fulfill({ json: { agents: [], nextCursor: null } });
+        if (method === 'GET' && path.endsWith('/workflows/operations-overview'))
+          return route.fulfill({
+            json: {
+              windowHours: 24,
+              hasOperations: false,
+              summary: { totalRuns: 0, withinPolicy: 0, needsDecision: 0, blocked: 0, running: 0, activeOperations: 0 },
+              attention: [],
+              operations: [],
+            },
+          });
         if (method === 'GET' && path.endsWith('/workflows')) return route.fulfill({ json: [] });
         if (method === 'GET' && path.endsWith('/governance/directory'))
           return route.fulfill({ json: { members: [], teams: [] } });

@@ -235,6 +235,16 @@ async function packageFixture(browser, { legacy = false, adminWithoutTeams = fal
           grants: [],
         },
       });
+    if (path.endsWith('/workflows/operations-overview'))
+      return route.fulfill({
+        json: {
+          windowHours: 24,
+          hasOperations: false,
+          summary: { totalRuns: 0, withinPolicy: 0, needsDecision: 0, blocked: 0, running: 0, activeOperations: 0 },
+          attention: [],
+          operations: [],
+        },
+      });
     if (path.endsWith('/governance/directory'))
       return route.fulfill({
         json: { members: [{ id: membershipId, name: 'Importer', email: 'importer@example.test', image: null }] },

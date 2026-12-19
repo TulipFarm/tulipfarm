@@ -54,7 +54,7 @@ export function SuggestionCard({
           {trailing && <span className="hidden sm:inline-flex">{trailing}</span>}
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-none sm:gap-1">
-          <span className="flex items-center justify-between gap-2">
+          <span className="flex min-h-6 items-center justify-between gap-2">
             <span className="truncate text-xs text-muted-foreground">{kind}</span>
             {trailing && <span className="shrink-0 sm:hidden">{trailing}</span>}
           </span>
