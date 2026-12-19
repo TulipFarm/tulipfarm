@@ -51,7 +51,7 @@ import {
   tasksTableId,
   TaskReminderError,
 } from './task-reminders.ts';
-import { relation, type AgentTransaction } from './store.ts';
+import { hasChatReminders, hasPushDeliveries, relation, type AgentTransaction } from './store.ts';
 import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 import {
   commentAttachmentLimit,
@@ -205,8 +205,16 @@ export const rowInboxItemSchema = z.object({
   createdAt: z.string(),
 });
 
+export const chatReminderSchema = z.object({
+  id: z.uuid(),
+  kind: z.literal('reminder'),
+  chatId: z.uuid(),
+  summary: z.string(),
+  createdAt: z.string(),
+});
 export const inboxSchema = z.object({
-  items: z.array(rowInboxItemSchema),
+  nextReminder: z.string().optional(),
+  items: z.array(z.union([rowInboxItemSchema, chatReminderSchema])),
   open: z.number(),
 });
 export type Inbox = z.infer<typeof inboxSchema>;
@@ -246,6 +254,19 @@ export const inboxPushSchema = z.object({
   subscribed: z.boolean(),
   subscriptionCount: z.number().int().nonnegative(),
   endpoints: z.array(z.string()),
+  recentDeliveries: z
+    .array(
+      z.object({
+        kind: z.enum(inboxKinds),
+        updatedAt: z.string(),
+        accepted: z.number().int(),
+        sending: z.number().int(),
+        retry: z.number().int(),
+        failed: z.number().int(),
+        skipped: z.number().int(),
+      }),
+    )
+    .optional(),
   kinds: inboxKindsSchema,
 });
 export type InboxPush = z.infer<typeof inboxPushSchema>;
@@ -282,7 +303,7 @@ export type AssignmentLimits = z.infer<typeof assignmentLimitsSchema>;
 
 const iso = (value: unknown) => (value instanceof Date ? value.toISOString() : String(value));
 
-async function requireRow(tx: AgentTransaction, actor: HumanActor, tableId: string, rowId: string) {
+export async function requireRow(tx: AgentTransaction, actor: HumanActor, tableId: string, rowId: string) {
   await requireTablePermission(tx, actor, tableId, 'table.row.read');
   if (!(await rowExists(tx, tableId, rowId))) throw new AccessDenied();
   if (!(await privateTaskVisible(tx, actor.membershipId, tableId, rowId))) throw new AccessDenied();
@@ -811,6 +832,28 @@ export function createRowWork(
         return taskWatchSchema.parse({ watching: watchers.includes(actor.membershipId), watchers });
       }),
 
+    snooze: (workspaceId: string, userId: string, itemId: string, until: string) =>
+      as(workspaceId, userId, async (tx, actor) => {
+        if (!hasChatReminders(tx)) return 'unavailable' as const;
+        const changed = await tx.client.query(
+          `INSERT INTO ${relation(tx, 'tf_inbox_snoozes')} (membership_id,item_id,wake_at)
+           SELECT $1,$2,$3::timestamptz WHERE $3::timestamptz BETWEEN now() AND now()+interval '36 hours'
+           ON CONFLICT (membership_id,item_id) DO UPDATE SET wake_at=excluded.wake_at`,
+          [actor.membershipId, itemId, until],
+        );
+        return changed.rowCount ? ('snoozed' as const) : ('invalid-time' as const);
+      }),
+
+    snoozes: (workspaceId: string, userId: string) =>
+      as(workspaceId, userId, async (tx, actor) => {
+        if (!hasChatReminders(tx)) return [];
+        const result = await tx.client.query(
+          `SELECT item_id,wake_at FROM ${relation(tx, 'tf_inbox_snoozes')} WHERE membership_id=$1 AND wake_at>now() ORDER BY wake_at`,
+          [actor.membershipId],
+        );
+        return z.array(z.object({ item_id: z.uuid(), wake_at: z.date() })).parse(result.rows);
+      }),
+
     inbox: (workspaceId: string, userId: string) =>
       as(workspaceId, userId, async (tx, actor) => {
         const rows = (
@@ -852,7 +895,33 @@ export function createRowWork(
             createdAt: iso(row.created_at),
           });
         }
-        return inboxSchema.parse({ items, open: items.length });
+        let nextReminder: string | undefined;
+        if (hasChatReminders(tx)) {
+          const pending = await tx.client.query(
+            `SELECT greatest(due_at,now()+interval '5 seconds') AS wake FROM ${relation(tx, 'tf_follow_ups')}
+             WHERE membership_id=$1 AND browser_reminder IS NOT NULL AND status IN ('pending','claimed')
+             ORDER BY due_at LIMIT 1`,
+            [actor.membershipId],
+          );
+          if (pending.rows.length) nextReminder = iso(pending.rows[0].wake);
+          const reminders = await tx.client.query(
+            `SELECT f.id,f.conversation_id,f.browser_reminder,f.finished_at
+             FROM ${relation(tx, 'tf_follow_ups')} f
+             JOIN ${relation(tx, 'tf_conversations')} c ON c.id=f.conversation_id AND c.deleted_at IS NULL AND c.kind='private'
+             WHERE f.membership_id=$1 AND f.status='fired' AND f.browser_reminder IS NOT NULL AND f.reminder_done_at IS NULL
+             ORDER BY f.finished_at DESC LIMIT 200`,
+            [actor.membershipId],
+          );
+          for (const row of reminders.rows)
+            items.push({
+              id: row.id,
+              kind: 'reminder',
+              chatId: row.conversation_id,
+              summary: row.browser_reminder,
+              createdAt: iso(row.finished_at),
+            });
+        }
+        return inboxSchema.parse({ items, open: items.length, ...(nextReminder ? { nextReminder } : {}) });
       }),
 
     markDone: (workspaceId: string, userId: string, itemId: string) =>
@@ -861,6 +930,14 @@ export function createRowWork(
           `UPDATE ${relation(tx, 'tf_inbox_items')} SET done_at=clock_timestamp() WHERE id=$1 AND membership_id=$2 AND done_at IS NULL`,
           [z.uuid().parse(itemId), actor.membershipId],
         );
+        if (!changed.rowCount && hasChatReminders(tx)) {
+          const reminder = await tx.client.query(
+            `UPDATE ${relation(tx, 'tf_follow_ups')} SET reminder_done_at=clock_timestamp()
+             WHERE id=$1 AND membership_id=$2 AND status='fired' AND browser_reminder IS NOT NULL AND reminder_done_at IS NULL`,
+            [itemId, actor.membershipId],
+          );
+          if (reminder.rowCount) return;
+        }
         if (!changed.rowCount) throw new AccessDenied();
       }),
 
@@ -1116,8 +1193,27 @@ async function readPushPreferences(tx: AgentTransaction, membershipId: string): 
       [membershipId],
     )
   ).rows.map(row => String(row.endpoint));
+  const recentDeliveries = hasPushDeliveries(tx)
+    ? (
+        await tx.client.query(
+          `SELECT kind, max(updated_at) AS "updatedAt",
+                    (count(*) FILTER (WHERE status = 'accepted'))::int AS accepted,
+                    (count(*) FILTER (WHERE status = 'sending'))::int AS sending,
+                    (count(*) FILTER (WHERE status = 'retry'))::int AS retry,
+                    (count(*) FILTER (WHERE status = 'failed'))::int AS failed,
+                    (count(*) FILTER (WHERE status = 'skipped'))::int AS skipped
+               FROM ${relation(tx, 'tf_push_deliveries')}
+              WHERE membership_id = $1 AND kind = ANY($2::text[])
+              GROUP BY event_key, kind
+              ORDER BY max(updated_at) DESC, event_key, kind
+              LIMIT 5`,
+          [membershipId, inboxKinds],
+        )
+      ).rows.map(row => ({ ...row, updatedAt: iso(row.updatedAt) }))
+    : undefined;
   return inboxPushSchema.parse({
     subscribed: endpoints.length > 0,
+    recentDeliveries,
     subscriptionCount: endpoints.length,
     endpoints,
     kinds: Object.fromEntries(inboxKinds.map(kind => [kind, !muted.has(kind)])),

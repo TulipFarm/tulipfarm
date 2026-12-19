@@ -14,6 +14,8 @@ export type FollowUpStatus = z.infer<typeof followUpStatusSchema>;
 
 export const followUpViewSchema = z.object({
   id: z.uuid(),
+  isBrowserReminder: z.boolean().optional(),
+  browserReminder: z.string().optional(),
   instruction: z.string(),
   dueAt: z.string(),
   createdAt: z.string(),
@@ -52,6 +54,25 @@ export const scheduleFollowUpCallSchema = z.strictObject({
     .optional()
     .describe('IANA time zone the person used, such as Europe/London, so the confirmation shows their local time.'),
 });
+export const notifyFollowUpCallSchema = scheduleFollowUpCallSchema.omit({ instruction: true }).extend({
+  tool: z.literal('followups.notify'),
+  browserReminder: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .describe(
+      'Exact short notification text for the Inbox and lock screen. Never include private source data or instructions.',
+    ),
+  delayMinutes: z
+    .number()
+    .finite()
+    .nonnegative()
+    .optional()
+    .describe('Use 0 for now or the requested delay in minutes. Omit when using at.'),
+});
 export const listFollowUpsCallSchema = z.strictObject({ tool: z.literal('followups.list') });
 export const cancelFollowUpCallSchema = z.strictObject({ tool: z.literal('followups.cancel'), followUpId: z.uuid() });
-export type ScheduleFollowUpCall = z.infer<typeof scheduleFollowUpCallSchema>;
+export type ScheduleFollowUpCall =
+  | z.infer<typeof scheduleFollowUpCallSchema>
+  | z.infer<typeof notifyFollowUpCallSchema>;

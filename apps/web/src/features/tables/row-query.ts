@@ -27,7 +27,10 @@ export function useUrlDraft(current: string, commit: (draft: string) => void) {
   }, [current]);
   useEffect(() => {
     if (draft === current) return;
-    const timer = setTimeout(() => commit(draft), 250);
+    const pathname = window.location.pathname;
+    const timer = setTimeout(() => {
+      if (window.location.pathname === pathname) commit(draft);
+    }, 250);
     return () => clearTimeout(timer);
   }, [draft]);
   return [draft, setDraft] as const;

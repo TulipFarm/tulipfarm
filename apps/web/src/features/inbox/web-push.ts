@@ -4,7 +4,12 @@ import { jsonResponse, readJson } from '@/lib/http';
 
 export const inboxPushKinds = [
   { kind: 'assigned', label: 'Assigned to you', description: 'Someone assigns you a task.' },
-  { kind: 'waiting', label: 'Waiting for you', description: 'An agent needs your answer or approval.' },
+  {
+    kind: 'waiting',
+    label: 'Waiting for you',
+    description:
+      'An agent needs an answer or approval, a workflow needs approval, a code session requests input, or Bud needs your attention.',
+  },
   { kind: 'finished', label: 'Agent finished', description: 'An agent finishes a task you’re following.' },
   {
     kind: 'failed',
@@ -12,7 +17,11 @@ export const inboxPushKinds = [
     description: 'A workflow fails, pauses after consecutive failures, or an agent task fails.',
   },
   { kind: 'mention', label: 'Mentioned you', description: 'Someone mentions you in a task.' },
-  { kind: 'reminder', label: 'Reminders', description: 'A reminder you or a teammate set on a task comes due.' },
+  {
+    kind: 'reminder',
+    label: 'Reminders',
+    description: 'You get a notification from chat or a task reminder comes due.',
+  },
 ] as const;
 
 export type InboxPushKind = (typeof inboxPushKinds)[number]['kind'];
@@ -32,6 +41,19 @@ export const inboxPushPreferencesSchema = z.object({
   subscribed: z.boolean(),
   subscriptionCount: z.number().int().nonnegative(),
   endpoints: z.array(z.string()).default([]),
+  recentDeliveries: z
+    .array(
+      z.object({
+        kind: inboxKindsSchema.keyof(),
+        updatedAt: z.string(),
+        accepted: z.number().int(),
+        sending: z.number().int(),
+        retry: z.number().int(),
+        failed: z.number().int(),
+        skipped: z.number().int(),
+      }),
+    )
+    .optional(),
   kinds: inboxKindsSchema,
 });
 export type InboxPushPreferences = z.infer<typeof inboxPushPreferencesSchema>;
@@ -121,7 +143,7 @@ export async function enableBrowserPush(
   vapidPublicKey: string,
 ): Promise<{ permission: BrowserPushPermission; preferences?: InboxPushPreferences }> {
   if (!isWebPushSupported()) return { permission: 'unsupported' };
-  const permission = await Notification.requestPermission();
+  const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
   if (permission !== 'granted') return { permission };
 
   const registration = await getServiceWorkerRegistration();

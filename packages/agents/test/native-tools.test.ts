@@ -568,6 +568,14 @@ test('a greeting loads no deferred tools; files, pasted rows, multi-asset reques
   assert.deepEqual(requestedTools(['Draft a launch plan']), ['plans.create']);
   assert.deepEqual(requestedTools(['Ask the Triage agent to sort these']), ['agents.delegate']);
   assert.deepEqual(requestedTools(['Remind me to follow up on Friday']), ['followups.schedule']);
+  for (const text of [
+    'send me a browser notification',
+    'after 5 minutes send a notification',
+    'in 3 minutes send me a browser notifications "threeeee"',
+  ]) {
+    assert.ok(requestedTools([text]).includes('followups.notify'));
+    assert.ok(!requestedTools([text]).includes('followups.schedule'));
+  }
   assert.deepEqual(requestedTools(['Call the Stripe API']), ['api.request']);
   assert.deepEqual(requestedTools(['can you check tulipfarm/tulipfarm repo?']), ['github.personal.read']);
   assert.deepEqual(

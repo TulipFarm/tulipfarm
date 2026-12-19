@@ -12,6 +12,7 @@ import { soulRevisionSchema } from './saved-contracts.ts';
 import {
   cancelFollowUpCallSchema,
   listFollowUpsCallSchema,
+  notifyFollowUpCallSchema,
   scheduleFollowUpCallSchema,
 } from './follow-up-contracts.ts';
 import { skillDraftInputSchema } from './skill-tools.ts';
@@ -498,6 +499,7 @@ export const frameworkCallSchema = z.discriminatedUnion('tool', [
     messageId: z.uuid(),
     offset: z.number().int().min(0).max(2097152).default(0),
   }),
+  notifyFollowUpCallSchema,
   scheduleFollowUpCallSchema,
   listFollowUpsCallSchema,
   cancelFollowUpCallSchema,
@@ -932,8 +934,10 @@ const descriptions: Record<ToolName, string> = {
     'Show a card under your reply that lets the human disconnect one connection from integrations.list. The card shows what stops working. Nothing changes until the human confirms on the card. Never treat chat text as approval.',
   'files.read':
     'Read one file attached to or referenced in this chat by the attachment-id, file-id or google-file-id its file block shows, any file in Files by its ID from files.list, or a file on a task or comment by the id tasks.get lists, when the turn left it out or included only part. Also reads a response file an api.request result names by its source. Pass pages (PDF pages or slides), sheet (a spreadsheet sheet) or range (characters of text, start inclusive, end exclusive) to read one part. Returns the same labelled, untrusted block; images follow the tool results for models that read images, otherwise their recognised text is included. Changes nothing.',
+  'followups.notify':
+    'Send the requester a personal browser, desktop or push notification now or later from private chat. Always use this for notification requests, including "notify me". Preserve quoted text exactly in browserReminder. Use delayMinutes for a relative delay or at for an exact time. Default to 0 minutes and "Test notification" now or "Your reminder" later if no text is given. Never promise desktop display or substitute a chat turn.',
   'followups.schedule':
-    'Schedule a follow-up: one saved instruction that runs once, later, as a new turn in this same chat or Slack thread, as this person with the same tools and access. Use it whenever the person asks to do something later, after a delay, at a time, or to check back (e.g. "in 10 minutes send a quote to #tech", "remind @asha here at 5pm", "check in 5 minutes whether the run finished"). Never do the deferred action now, and never create a workflow or agent trigger for one-off timed work. Give delayMinutes (1 to 1440) or an absolute at time within 24 hours. A follow-up turn may schedule the next check, up to 12 in a chain and 24 hours from the first request; when it is refused for the limit, report back instead. Repeating work belongs in a workflow, including one that runs an agent.',
+    'Schedule deferred work or a check-in as a new turn in this chat or Slack thread with the same tools and access. Not for browser notifications: use followups.notify instead. Never do the deferred action now or create a workflow or agent trigger for one-off timed work. Give delayMinutes (at least 1) or an absolute at time. A follow-up turn may schedule the next check; when refused for a limit, report back instead. Repeating work belongs in a workflow, including one that runs an agent.',
   'followups.list':
     "List this person's follow-ups in this chat or Slack thread: pending ones and those from the last day, with ids, due times and status. Changes nothing.",
   'followups.cancel':

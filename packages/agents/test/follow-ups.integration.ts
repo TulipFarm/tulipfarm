@@ -62,6 +62,17 @@ test('follow-ups run later in the chat they were asked in, once, as the requeste
     assert.ok(Math.abs(minutes - 10) < 0.1, `due ${minutes} minutes after the request`);
   });
 
+  await t.test('a browser alert cannot silently become a deferred chat turn', async () => {
+    const before = (await followUps.list(w.id, actor, origin)).followUps.length;
+    const result = await schedule({
+      instruction: 'Send the user a browser notification with the exact text: threeeee',
+      delayMinutes: 3,
+    });
+    assert.equal(result.status, 'not-scheduled');
+    assert.match(result.instruction, /followups\.notify/);
+    assert.equal((await followUps.list(w.id, actor, origin)).followUps.length, before);
+  });
+
   await t.test('a delay under one minute is refused while delays over one day are saved', async () => {
     const before = (await followUps.list(w.id, actor, origin)).followUps.length;
     const tooSoon = await schedule({ instruction: 'Now', delayMinutes: 0 });

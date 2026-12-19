@@ -101,7 +101,7 @@ self.addEventListener('push', event => {
           }
         } catch {}
       }
-      if (suppressed) return;
+      if (suppressed && data.kind !== 'reminder') return;
       await self.registration.showNotification(title, {
         body,
         tag,

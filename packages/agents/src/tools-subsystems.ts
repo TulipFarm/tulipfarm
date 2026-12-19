@@ -611,7 +611,10 @@ export function createChatToolSubsystems(deps: {
   }
   async function invokeFollowUp(
     context: ChatToolInvokeContext,
-    call: Extract<FrameworkCall, { tool: 'followups.schedule' | 'followups.list' | 'followups.cancel' }>,
+    call: Extract<
+      FrameworkCall,
+      { tool: 'followups.notify' | 'followups.schedule' | 'followups.list' | 'followups.cancel' }
+    >,
   ) {
     const sources: SourceDependency[] = [];
     if (!context.origin)
@@ -626,7 +629,7 @@ export function createChatToolSubsystems(deps: {
     const followUps = createFollowUps(runtime, dependencies => sources.push(...dependencies));
     const origin = context.origin;
     const result =
-      call.tool === 'followups.schedule'
+      call.tool === 'followups.schedule' || call.tool === 'followups.notify'
         ? await followUps.schedule(context.workspaceId, context.actor, context.callId, origin, call)
         : call.tool === 'followups.list'
           ? await followUps.list(context.workspaceId, context.actor, origin)

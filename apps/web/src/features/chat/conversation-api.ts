@@ -302,6 +302,12 @@ export function titleError(title: string) {
     : null;
 }
 
+const localMessages = new Set<string>();
+
+export function consumeLocalMessage(id: string) {
+  return localMessages.delete(id);
+}
+
 export function conversationApi(workspaceId: string, denied: (status: number) => void) {
   const base = `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}/conversations`;
   const request = conversationRequest(workspaceId, denied);
@@ -559,6 +565,8 @@ export function conversationApi(workspaceId: string, denied: (status: number) =>
             }),
           );
         case 'send':
+          if (localMessages.size >= 100) localMessages.delete(localMessages.values().next().value!);
+          localMessages.add(command.messageId);
           return z
             .object({
               messageId: z.uuid(),

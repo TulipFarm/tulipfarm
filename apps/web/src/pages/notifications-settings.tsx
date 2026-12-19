@@ -398,6 +398,40 @@ export function NotificationsSettingsPage() {
           </div>
         </section>
 
+        {push?.recentDeliveries && (
+          <section aria-labelledby="browser-deliveries-heading" className="space-y-3">
+            <h2 id="browser-deliveries-heading" className="text-sm font-medium text-foreground">
+              Recent browser notifications
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              Counts are across your devices. Accepted means the push provider accepted the notification, not that it
+              appeared on your screen.
+            </p>
+            {push.recentDeliveries.length === 0 ? (
+              <p className="text-xs text-muted-foreground">No recent browser notifications.</p>
+            ) : (
+              <ul className="divide-y divide-border rounded-xl border border-border bg-card text-xs">
+                {push.recentDeliveries.map(({ kind, updatedAt, ...counts }, index) => (
+                  <li key={`${kind}-${updatedAt}-${index}`} className="flex flex-wrap justify-between gap-2 px-4 py-3">
+                    <span>
+                      {inboxPushKinds.find(item => item.kind === kind)?.label}{' '}
+                      <time dateTime={updatedAt} className="text-muted-foreground">
+                        {new Date(updatedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+                      </time>
+                    </span>
+                    <span>
+                      {Object.entries(counts)
+                        .filter(([, count]) => count > 0)
+                        .map(([status, count]) => `${count} ${status === 'retry' ? 'retrying' : status}`)
+                        .join(' · ')}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}

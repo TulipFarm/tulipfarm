@@ -153,6 +153,7 @@ export const agentToolNames = [
   'files.create',
   'conversation.messages.read',
   'followups.schedule',
+  'followups.notify',
   'followups.list',
   'followups.cancel',
   'tasks.list',

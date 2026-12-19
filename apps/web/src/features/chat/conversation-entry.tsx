@@ -505,7 +505,14 @@ export function ConversationTools({
       {message.tools
         .filter(tool => tool.status === 'completed' && tool.followUpId)
         .map(tool => (
-          <FollowUpCard key={tool.id} api={api} chatId={chatId} id={tool.followUpId!} />
+          <FollowUpCard
+            key={tool.id}
+            api={api}
+            workspaceId={workspace.id}
+            chatId={chatId}
+            id={tool.followUpId!}
+            messageId={message.id}
+          />
         ))}
       {message.tools
         .filter(

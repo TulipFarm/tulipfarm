@@ -35,6 +35,7 @@ import { CoachSlackBindPopoverBody } from '@/features/coach/coach-slack-popover'
 import { coachBrandNames, CoachBundleStrip, CoachStepGlyph } from '@/features/coach/coach-visuals';
 import { ChoiceCardsPopoverBody } from '@/features/coach/sidebar-coach';
 import { AttentionList, useAttention } from '@/features/inbox/inbox-list';
+import { InboxPushPrompt } from '@/features/inbox/inbox-push-prompt';
 import { workspaceRoute } from '@/router';
 
 function formatResumeTime(iso: string): string {
@@ -630,6 +631,7 @@ export function WorkspaceHelloPage() {
             </div>
           )}
 
+          <InboxPushPrompt workspaceId={workspace.id} />
           {hasNeedsAction && (
             <AttentionList queue={queue} workspaceId={workspace.id} workspaceSlug={workspace.slug}>
               {attentionCards.length > 0 && (

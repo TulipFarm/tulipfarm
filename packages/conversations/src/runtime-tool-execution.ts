@@ -212,6 +212,7 @@ export function createTurnToolExecutor(deps: {
       name === 'secrets.list' ||
       name === 'agents.delegate' ||
       name === 'followups.schedule' ||
+      name === 'followups.notify' ||
       [
         'rows.list',
         'rows.create',

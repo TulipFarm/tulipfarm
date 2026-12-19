@@ -465,6 +465,7 @@ function touchesMultipleAssets(texts: readonly string[]) {
 const requestHints: [RegExp, string][] = [
   [/\bplans?\b|\broadmap|\bmilestones?\b/iu, 'plans.create'],
   [/\bdelegat\w*|\b(?:ask|have|tell|let) (?:the |my |our )?[\w -]{0,30}\bagent\b/iu, 'agents.delegate'],
+  [/\bnotif(?:y|ications?)\b|\b(?:desktop|browser|push) alerts?\b/iu, 'followups.notify'],
   [/\bremind|\bfollow[- ]?ups?\b|\bcheck back\b/iu, 'followups.schedule'],
   [/\bapis?\b|\bendpoints?\b|\bwebhooks?\b/iu, 'api.request'],
   [/\b(?:github|repos?(?:itor(?:y|ies))?|pull requests?)\b|github\.com\//iu, 'github.personal.read'],

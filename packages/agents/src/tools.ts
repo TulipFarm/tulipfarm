@@ -915,6 +915,7 @@ export function createChatTools(
           throw error;
         }
       case 'followups.schedule':
+      case 'followups.notify':
       case 'followups.list':
       case 'followups.cancel': {
         return (await invokeFollowUp(context, call)).result;
