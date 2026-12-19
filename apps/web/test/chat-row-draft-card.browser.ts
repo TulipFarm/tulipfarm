@@ -370,10 +370,9 @@ test('row review drafts show the exact change and act only on the member decisio
           'field IDs stay inside technical details',
         );
         await created
-          .getByText(
-            'This chat used content from outside your tables, such as web pages, knowledge, files or connected apps, so the change waits for your approval. Approving makes this exact change with your table access.',
-            { exact: true },
-          )
+          .getByText('This change needs your approval. Approving makes this exact change with your table access.', {
+            exact: true,
+          })
           .waitFor();
         await updated.scrollIntoViewIfNeeded();
         await updated.getByText('Escalated', { exact: true }).waitFor();
