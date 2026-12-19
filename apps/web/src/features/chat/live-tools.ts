@@ -35,7 +35,8 @@ export function reconcileLiveTools(
         tool: update.tool,
         status: update.status,
         ...(saved?.presentation ? {} : { presentation: update.presentation }),
-        activityStatus: update.status,
+        activityStatus: update.activityStatus ?? update.status,
+        ...(update.activityDetail ? { activityDetail: update.activityDetail } : {}),
       };
       if (update.status === 'completed') unsavedOutcomes.add(live);
       tools.set(update.id, live);

@@ -6,7 +6,7 @@ import { createConversationRequests } from './requests.ts';
 import { presentChoiceSchema } from './request-contracts.ts';
 import { z } from 'zod';
 import { defaultCallTimeoutMs } from '@tulipfarm/config/timeouts';
-import { storedToolPresentation } from './tool-activity-history.ts';
+import { storedToolPresentation, teamChoiceActivity } from './tool-activity-history.ts';
 import { toolOutcomeStatus, toolPresentation } from './tool-activity.ts';
 import {
   AccessDenied,
@@ -346,6 +346,7 @@ export function createTurnToolExecutor(deps: {
     async function receipt(
       tx: AuthorizationTransaction & { commonVersion: number },
       status: 'running' | 'completed' | 'blocked' | 'failed',
+      choice?: ReturnType<typeof teamChoiceActivity>,
     ) {
       const label = [
         ...(
@@ -389,6 +390,7 @@ export function createTurnToolExecutor(deps: {
         tool: name,
         sequence,
         status,
+        ...(choice ? { activityStatus: choice.status, activityDetail: choice.detail } : {}),
         presentation: toolPresentation(name, name === 'api.request' ? call : undefined),
       });
       await changed(tx, fence);
@@ -863,7 +865,17 @@ export function createTurnToolExecutor(deps: {
             ).rowCount
           )
             throw new Error('tool-outcome-already-committed');
-          await receipt(tx, status);
+          await receipt(
+            tx,
+            status,
+            authoringFailure.success && status === 'blocked'
+              ? teamChoiceActivity({
+                  error: authoringFailure.data.code,
+                  repairable: authoringFailure.data.details?.reason !== 'requester-access-denied',
+                  details: authoringFailure.data.details,
+                })
+              : undefined,
+          );
           if (interruptedWrite)
             await saveOutput(
               tx,

@@ -141,11 +141,7 @@ function toolActivityItem(tool: Tool, viewer: Viewer): ToolActivityItem {
   const label = toolLabel(tool);
   const brand = tool.presentation ? tool.presentation.brand : brandOf(tool.tool, label);
   const status =
-    tool.status === 'blocked'
-      ? 'blocked'
-      : tool.web?.status === 'failed'
-        ? 'failed'
-        : (tool.activityStatus ?? tool.status);
+    tool.web?.status === 'failed' && tool.status !== 'blocked' ? 'failed' : (tool.activityStatus ?? tool.status);
   return {
     id: tool.id,
     label,

@@ -40,6 +40,8 @@ export const streamToolSchema = streamIdentitySchema.omit({ step: true }).extend
   tool: z.string().max(64),
   sequence: z.number().int().positive(),
   status: z.enum(['running', 'completed', 'blocked', 'failed']),
+  activityStatus: z.literal('completed').optional(),
+  activityDetail: z.string().max(400).optional(),
   presentation: toolPresentationSchema,
 });
 export type StreamTool = z.infer<typeof streamToolSchema>;

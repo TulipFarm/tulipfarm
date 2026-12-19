@@ -319,25 +319,28 @@ const investigationBoundaryDeniedSchema = z.union([
   z.object({ result: z.object({ error: z.literal('investigation-boundary-denied') }) }),
 ]);
 
+const teamChoice = z.object({
+  error: z.literal('agent-table-access-unavailable'),
+  repairable: z.literal(true),
+  details: z.object({
+    reason: z.literal('enrolled-team-grant-incompatible'),
+    compatibleTeams: z.array(z.object({ id: z.uuid() })).min(2),
+  }),
+});
+
+export function teamChoiceActivity(output: unknown) {
+  if (z.object({ result: teamChoice }).safeParse(output).success || teamChoice.safeParse(output).success)
+    return { status: 'completed' as const, detail: 'Asked which team should provide table access.' };
+}
+
 export async function storedToolActivity(
   tx: AuthorizationTransaction,
   row: StoredToolRow,
   viewer: { admin?: boolean; actor?: HumanActor } = {},
 ): Promise<StoredToolActivity> {
   if (row.status === 'blocked' && row.tool === 'agents.draft') {
-    const clarification = z.object({
-      error: z.literal('agent-table-access-unavailable'),
-      repairable: z.literal(true),
-      details: z.object({
-        reason: z.literal('enrolled-team-grant-incompatible'),
-        compatibleTeams: z.array(z.object({ id: z.uuid() })).min(2),
-      }),
-    });
-    if (
-      z.object({ result: clarification }).safeParse(row.output).success ||
-      clarification.safeParse(row.output).success
-    )
-      return { status: 'completed', detail: 'Asked which team should provide table access.' };
+    const choice = teamChoiceActivity(row.output);
+    if (choice) return choice;
   }
   if (row.status === 'blocked' && mcpEgressDeniedSchema.safeParse(row.output).success)
     return {
