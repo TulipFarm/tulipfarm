@@ -47,6 +47,13 @@ export const formatUsdInput = (credits: number, creditsPerUsd = DEFAULT_CREDITS_
   const usd = creditsToUsd(credits, creditsPerUsd);
   return Number.isInteger(usd) ? String(usd) : usd.toFixed(2).replace(/\.?0+$/, '');
 };
+export function resolveUsdCap(text: string | undefined, savedCredits: number | null, creditsPerUsd: number) {
+  if (savedCredits !== null && text === formatUsdInput(savedCredits, creditsPerUsd)) {
+    return { value: savedCredits, invalid: false };
+  }
+  return parseUsdCap(text, creditsPerUsd);
+}
+
 export function parseUsdCap(text: string | undefined, creditsPerUsd = DEFAULT_CREDITS_PER_USD) {
   const maxCredits = 1_000_000;
   const trimmed = (text ?? '').trim().replace(/^\$/, '');

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
+import { shellRead } from './shell-reads.ts';
 import { builderBrowserOptions, captureBrowserFailure, startBuiltApp } from './built-app.fixture.ts';
 import { createWorkspaceFixture, serveWorkspaceShellEvent, workspaceShellReads } from './workspace.fixture.ts';
 
@@ -38,13 +39,71 @@ async function open(browser, origin, { role, balance }) {
         capabilities: { manageGovernance: role === 'admin', canLeave: true },
       };
     else if (path.endsWith('/credits')) json = summary;
-    else if (path.endsWith('/usage')) json = report(balance);
+    else if (path.endsWith('/usage')) {
+      json = report(balance);
+      json.viewer.admin = role === 'admin';
+    } else if (path.endsWith('/assignment-limits') || path.endsWith('/settings/execution-budgets'))
+      json = shellRead('GET', path, workspace)?.json;
     if (json === undefined) await route.fulfill({ status: 404, json: { error: 'not-found' } });
     else await route.fulfill({ json });
   });
   await page.goto(`${origin}/${workspace.slug}/settings/usage`);
   return page;
 }
+
+test('Usage limits preserve the latest daily cap while editing task limits', async () => {
+  const app = await startBuiltApp();
+  const browser = await chromium.launch(builderBrowserOptions());
+  try {
+    const balance = { available: 5000, granted: 5000, grace: 1000 };
+    const page = await open(browser, app.origin, { role: 'admin', balance });
+    const limits = page.getByRole('button', { name: 'Limits', exact: true });
+    assert.equal(await limits.getAttribute('aria-expanded'), 'false');
+    await limits.click();
+    const spend = page.getByLabel('Spend limit per run ($)', { exact: true });
+    assert.equal(await spend.inputValue(), '200');
+    const advanced = page.getByRole('button', { name: 'Advanced', exact: true });
+    assert.equal(await advanced.getAttribute('aria-expanded'), 'false');
+    await advanced.click();
+    for (const label of ['Default tool calls per run', 'Active time per run (minutes)', 'Tool calls per plan slice']) {
+      const field = page.getByLabel(label, { exact: true });
+      await field.waitFor();
+      assert.ok(await field.isEditable(), label);
+    }
+    await advanced.click();
+    await spend.fill('2000.01');
+    const save = page.getByRole('button', { name: 'Save budgets' });
+    assert.ok(await save.isDisabled());
+    await spend.fill('12.50');
+    await page.route('**/settings/execution-budgets', route =>
+      route.fulfill({ json: { ...route.request().postDataJSON(), revision: 1, canManage: true } }),
+    );
+    const budgetRequest = page.waitForRequest('**/settings/execution-budgets');
+    await save.click();
+    assert.equal((await budgetRequest).postDataJSON().taskCredits, 1250);
+    await page.getByText('Execution budgets saved.').waitFor();
+    await page.getByLabel('Agents working at once').fill('7');
+    await limits.click();
+    await page.route('**/assignment-limits', route => route.fulfill({ json: route.request().postDataJSON() }));
+    await page.getByRole('button', { name: 'Set daily cap' }).click();
+    await page.getByLabel('Daily spend cap in dollars').fill('25');
+    await page.getByRole('button', { name: 'Save cap' }).click();
+    await page.getByRole('button', { name: 'Edit cap' }).waitFor();
+    await limits.click();
+    const request = page.waitForRequest('**/assignment-limits');
+    await page.getByRole('button', { name: 'Save limits' }).click();
+    const payload = (await request).postDataJSON();
+    assert.equal(payload.workspace, 7);
+    assert.equal(payload.dailyCredits, 2500);
+    await page.getByText('Limits saved.').waitFor();
+    const member = await open(browser, app.origin, { role: 'member', balance });
+    await member.getByText('Daily spend cap', { exact: true }).waitFor();
+    assert.equal(await member.getByRole('button', { name: 'Limits', exact: true }).count(), 0);
+  } finally {
+    await browser.close();
+    await app.close();
+  }
+});
 
 test(
   'the credits banner tells every member when credits run low, run on grace or run out',

@@ -24,7 +24,9 @@ test(
       page.setDefaultTimeout(15000);
       const url = `${origin}/soul-explorer-mock/settings/soul`;
       await page.goto(`${origin}/soul-explorer-mock/settings`);
-      await page.getByRole('link', { name: 'Open Soul', exact: true }).waitFor();
+      await page.getByRole('link', { name: 'Soul repository', exact: true }).waitFor();
+      await page.getByText('Workspace identity', { exact: true }).waitFor();
+      assert.equal(await page.getByRole('link', { name: 'Open Soul', exact: true }).count(), 0);
       await page.evaluate(() => {
         window.soulRequests = [];
         const fetch = window.fetch.bind(window);
@@ -34,7 +36,7 @@ test(
           return fetch(input, init);
         };
       });
-      await page.getByRole('link', { name: 'Open Soul', exact: true }).click();
+      await page.getByRole('link', { name: 'Soul repository', exact: true }).click();
       await page.getByRole('tree', { name: 'Soul', exact: true }).waitFor();
       assert.deepEqual(await page.evaluate(() => window.soulRequests), [
         '/v1/workspaces/61616161-6161-4161-8161-616161616161/soul/snapshot',
@@ -87,7 +89,7 @@ test(
         );
       }
       await page.getByRole('link', { name: 'Settings', exact: true }).click();
-      await page.getByRole('link', { name: 'Open Soul', exact: true }).click();
+      await page.getByRole('link', { name: 'Soul repository', exact: true }).click();
       await page.getByRole('tree', { name: 'Soul', exact: true }).waitFor();
       assert.equal(
         await page.evaluate(() => window.soulRequests.length),

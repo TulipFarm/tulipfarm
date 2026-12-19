@@ -11,7 +11,6 @@ import {
   DownloadIcon,
   FilterIcon,
   KeyIcon,
-  LockIcon,
   SlidersIcon,
   UserIcon,
   WalletIcon,
@@ -56,7 +55,9 @@ import { creditLevel } from '@/lib/credit-balance';
 import { planLabels, planUsageUrls } from '@/features/chat/reply-failure-copy';
 import { timeAgo } from '@/features/chat/plan-usage';
 import { useMemberDirectory } from '@/features/secrets/queries';
-import { limitsApi, type AssignmentLimits } from '@/features/tables/assignment-limits';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@tulipfarm/sprout/collapsible';
+import { ExecutionBudgetsSettings } from '@/features/settings/execution-budgets';
+import { AssignmentLimitsForm, limitsApi, type AssignmentLimits } from '@/features/tables/assignment-limits';
 import { usageSearchSchema, type UsageSearch } from './search.ts';
 import { useUsageReport } from './queries.ts';
 import { usageDimensions, type Member, type UsageDimensions } from './usage-dimensions.tsx';
@@ -85,7 +86,7 @@ import {
   localDate,
   measureInfo,
   measureKeys,
-  parseUsdCap,
+  resolveUsdCap,
   pivot,
   presets,
   projectMonthlyUsd,
@@ -324,11 +325,7 @@ function Explorer({
                 ? 'No model usage in this range'
                 : 'No usage in this range'
           }
-          description={
-            filterCount
-              ? 'Remove a filter or choose a longer time range.'
-              : 'Model requests from chats, agents, and tasks appear here once they finish.'
-          }
+          description={filterCount ? 'Remove a filter or choose a longer time range.' : 'Try a different date range.'}
         >
           {filterCount > 0 && (
             <Button variant="outline" onClick={() => context.custom({ filter: undefined })}>
@@ -360,32 +357,12 @@ function Explorer({
         />
       )}
 
-      <div className="max-w-prose space-y-2 text-sm text-muted-foreground">
-        {report.truncated && (
-          <p>
-            Showing the busiest groups only. Add a filter or choose fewer groups to see the rest; totals and the chart
-            cover everything.
-          </p>
-        )}
-        <p>
-          Est. cost uses each model’s or resource’s list price. Plan value is what requests on members’ own ChatGPT,
-          Claude, and GitHub Copilot plans would cost at list price. Those plans pay the provider; any TulipFarm fee for
-          those requests shows as credits.
+      {report.truncated && (
+        <p className="max-w-prose text-sm text-muted-foreground">
+          Showing the busiest groups only. Add a filter or choose fewer groups to see the rest; totals and the chart
+          cover everything.
         </p>
-        <p>
-          {report.detailSince
-            ? `Chat tokens and payment sources are recorded from ${dateOf(localDate(new Date(report.detailSince))).toLocaleDateString(undefined, { dateStyle: 'medium' })}. Earlier chats show credits only; agent runs and tasks show tokens from the start.`
-            : 'Chat tokens and payment sources are recorded from now on. Earlier chats show credits only; agent runs and tasks show tokens from the start.'}
-        </p>
-        <p className="flex items-start gap-2">
-          <span className="mt-0.5 shrink-0">
-            <LockIcon size="sm" aria-hidden />
-          </span>
-          {report.viewer.admin
-            ? 'As a workspace admin, you see each member’s plan usage. Members see only their own plans, plus the workspace’s credits and API keys.'
-            : 'You see your own plans and your share of credits and API keys. Other members’ usage shows as one total, and their plans stay private.'}
-        </p>
-      </div>
+      )}
     </div>
   );
 }
@@ -408,9 +385,10 @@ function SourceSummary({
     report.viewer.admin ? 'loading' : 'idle',
   );
   const [limitsRetry, setLimitsRetry] = useState(0);
+  const [limitsOpened, setLimitsOpened] = useState(false);
   const [capOpen, setCapOpen] = useState(false);
   const [capDraft, setCapDraft] = useState('');
-  const [capSaving, setCapSaving] = useState(false);
+  const [limitsSaving, setLimitsSaving] = useState(false);
   const [capError, setCapError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -461,7 +439,7 @@ function SourceSummary({
   const tulipfarmDailyPaceUsd = days > 0 ? tulipfarmSpentUsd / days : 0;
   const monthlyForecastUsd = projectMonthlyUsd(totalSpentUsd, days);
   const dailyCapUsd = limits?.dailyCredits != null ? creditsToUsd(limits.dailyCredits, creditsPerUsd) : null;
-  const parsedCap = parseUsdCap(capDraft, creditsPerUsd);
+  const parsedCap = resolveUsdCap(capDraft, limits?.dailyCredits ?? null, creditsPerUsd);
   const hasPlanAlert = limited > 0 || reconnect > 0 || lowCopilot.length > 0;
   const showSecondaryStrip = hasPlanAlert || plans.planValueUsd > 0 || keys.billedUsd > 0;
 
@@ -517,11 +495,7 @@ function SourceSummary({
         detail: capPaceDetail,
       };
     }
-    return {
-      variant: 'secondary' as const,
-      label: 'No spend',
-      detail: `No billed spend recorded in the last ${days} days.`,
-    };
+    return null;
   })();
 
   const spentCaption =
@@ -531,134 +505,182 @@ function SourceSummary({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <Badge variant={status.variant}>{status.label}</Badge>
-          <span className="text-muted-foreground">{status.detail}</span>
-        </div>
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        {status && (
+          <div className="mr-auto flex flex-wrap items-center gap-2 text-sm">
+            <Badge variant={status.variant}>{status.label}</Badge>
+            <span className="text-muted-foreground">{status.detail}</span>
+          </div>
+        )}
         {headerActions}
       </div>
 
-      <section aria-label="Spend overview" className="grid gap-3 sm:grid-cols-3">
-        <SourceCard
-          icon={<WalletIcon size="sm" aria-hidden />}
-          title={`Spent (${days} days)`}
-          value={formatUsd(totalSpentUsd)}
-          caption={spentCaption}
-        />
-        <SourceCard
-          icon={<ChartBarIcon size="sm" aria-hidden />}
-          title="Projected monthly"
-          value={`${formatUsd(monthlyForecastUsd)} / mo`}
-          caption={
-            totalSpentUsd > 0
-              ? `~${formatUsd(dailyPaceUsd)}/day pace across ${days} days`
-              : `No billed spend in the last ${days} days`
-          }
-        />
-        <SourceCard
-          icon={<SlidersIcon size="sm" aria-hidden />}
-          title="Daily spend cap"
-          value={
-            limitsStatus === 'loading'
-              ? 'Loading…'
-              : limitsStatus === 'error'
-                ? 'Unavailable'
-                : dailyCapUsd !== null
-                  ? `${formatUsd(dailyCapUsd)} / day`
-                  : 'No cap'
-          }
-          caption={
-            limitsStatus === 'loading'
-              ? 'Checking workspace spend cap.'
-              : limitsStatus === 'error'
-                ? 'Couldn’t load the workspace daily cap.'
-                : dailyCapUsd !== null
-                  ? `Pauses agent tasks · ${limits?.timeZone.replaceAll('_', ' ') ?? 'UTC'}`
-                  : report.viewer.admin
-                    ? 'Set a cap to pause assigned agent tasks automatically.'
-                    : 'Workspace admins can configure daily spend caps.'
-          }
-          action={
-            report.viewer.admin && limitsStatus === 'error' ? (
-              <Button variant="link" size="sm" onClick={() => setLimitsRetry(count => count + 1)}>
-                Retry
-              </Button>
-            ) : report.viewer.admin && limits ? (
-              <Popover
-                open={capOpen}
-                onOpenChange={next => {
-                  setCapOpen(next);
-                  if (next) {
-                    setCapError(null);
-                    setCapDraft(limits.dailyCredits === null ? '' : formatUsdInput(limits.dailyCredits, creditsPerUsd));
-                  }
-                }}
-              >
-                <PopoverTrigger render={<Button variant="link" size="sm" />}>
-                  {dailyCapUsd !== null ? 'Edit cap' : 'Set daily cap'}
-                </PopoverTrigger>
-                <PopoverContent align="start" aria-label="Edit daily spend cap">
-                  <div className="w-64 space-y-3 p-1">
-                    <div className="space-y-1">
-                      <span className="block text-sm font-medium">Daily spend cap ($)</span>
-                      <p className="text-xs text-muted-foreground">
-                        Assigned agent tasks pause automatically when daily spend hits this amount. Leave blank for no
-                        cap.
-                      </p>
-                    </div>
-                    <Input
-                      aria-label="Daily spend cap in dollars"
-                      inputMode="decimal"
-                      placeholder="e.g. 25"
-                      value={capDraft}
-                      disabled={capSaving}
-                      onChange={event => {
-                        setCapError(null);
-                        setCapDraft(event.target.value);
-                      }}
-                    />
-                    {parsedCap.invalid && (
-                      <p className="text-xs text-destructive">Enter a dollar amount like 15 or 25.50.</p>
-                    )}
-                    {capError && <p className="text-xs text-destructive">{capError}</p>}
-                    <div className="flex items-center justify-end gap-2">
-                      <Button variant="outline" size="sm" disabled={capSaving} onClick={() => setCapOpen(false)}>
-                        Cancel
-                      </Button>
-                      <Button
-                        size="sm"
-                        disabled={capSaving || parsedCap.invalid}
-                        onClick={() => {
-                          if (!limits || parsedCap.invalid) return;
-                          setCapSaving(true);
+      <Collapsible
+        onOpenChange={open => {
+          if (open) setLimitsOpened(true);
+        }}
+      >
+        <section aria-label="Spend overview" className="grid gap-3 sm:grid-cols-3">
+          <SourceCard
+            icon={<WalletIcon size="sm" aria-hidden />}
+            title={`Spent (${days} days)`}
+            value={formatUsd(totalSpentUsd)}
+            caption={spentCaption}
+          />
+          <SourceCard
+            icon={<ChartBarIcon size="sm" aria-hidden />}
+            title="Projected monthly"
+            value={`${formatUsd(monthlyForecastUsd)} / mo`}
+            caption={totalSpentUsd > 0 ? `~${formatUsd(dailyPaceUsd)}/day pace across ${days} days` : null}
+          />
+          <SourceCard
+            icon={<SlidersIcon size="sm" aria-hidden />}
+            title="Daily spend cap"
+            value={
+              limitsStatus === 'loading'
+                ? 'Loading…'
+                : limitsStatus === 'error'
+                  ? 'Unavailable'
+                  : dailyCapUsd !== null
+                    ? `${formatUsd(dailyCapUsd)} / day`
+                    : 'No cap'
+            }
+            caption={
+              limitsStatus === 'loading'
+                ? 'Checking workspace spend cap.'
+                : limitsStatus === 'error'
+                  ? 'Couldn’t load the workspace daily cap.'
+                  : dailyCapUsd !== null
+                    ? `Pauses agent tasks · ${limits?.timeZone.replaceAll('_', ' ') ?? 'UTC'}`
+                    : report.viewer.admin
+                      ? 'Set a cap to pause assigned agent tasks automatically.'
+                      : 'Workspace admins can configure daily spend caps.'
+            }
+            action={
+              report.viewer.admin && (
+                <span className="flex flex-wrap items-center gap-x-1">
+                  {limitsStatus === 'error' ? (
+                    <Button variant="link" size="sm" onClick={() => setLimitsRetry(count => count + 1)}>
+                      Retry
+                    </Button>
+                  ) : limits ? (
+                    <Popover
+                      open={capOpen}
+                      onOpenChange={next => {
+                        setCapOpen(next);
+                        if (next) {
                           setCapError(null);
-                          api
-                            .save(
-                              {
-                                ...limits,
-                                dailyCredits: parsedCap.value,
-                              },
-                              AbortSignal.timeout(30_000),
-                            )
-                            .then(updated => {
-                              setLimits(updated);
-                              setCapOpen(false);
-                            })
-                            .catch(() => setCapError('Couldn’t save cap. Try again.'))
-                            .finally(() => setCapSaving(false));
-                        }}
-                      >
-                        Save cap
-                      </Button>
-                    </div>
-                  </div>
-                </PopoverContent>
-              </Popover>
-            ) : undefined
-          }
-        />
-      </section>
+                          setCapDraft(
+                            limits.dailyCredits === null ? '' : formatUsdInput(limits.dailyCredits, creditsPerUsd),
+                          );
+                        }
+                      }}
+                    >
+                      <PopoverTrigger disabled={limitsSaving} render={<Button variant="link" size="sm" />}>
+                        {dailyCapUsd !== null ? 'Edit cap' : 'Set daily cap'}
+                      </PopoverTrigger>
+                      <PopoverContent align="start" aria-label="Edit daily spend cap">
+                        <div className="w-64 space-y-3 p-1">
+                          <div className="space-y-1">
+                            <span className="block text-sm font-medium">Daily spend cap ($)</span>
+                            <p className="text-xs text-muted-foreground">
+                              Assigned agent tasks pause automatically when daily spend hits this amount. Leave blank
+                              for no cap.
+                            </p>
+                          </div>
+                          <Input
+                            aria-label="Daily spend cap in dollars"
+                            inputMode="decimal"
+                            placeholder="e.g. 25"
+                            value={capDraft}
+                            disabled={limitsSaving}
+                            onChange={event => {
+                              setCapError(null);
+                              setCapDraft(event.target.value);
+                            }}
+                          />
+                          {parsedCap.invalid && (
+                            <p className="text-xs text-destructive">Enter a dollar amount like 15 or 25.50.</p>
+                          )}
+                          {capError && <p className="text-xs text-destructive">{capError}</p>}
+                          <div className="flex items-center justify-end gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={limitsSaving}
+                              onClick={() => setCapOpen(false)}
+                            >
+                              Cancel
+                            </Button>
+                            <Button
+                              size="sm"
+                              disabled={limitsSaving || parsedCap.invalid}
+                              onClick={() => {
+                                if (!limits || parsedCap.invalid) return;
+                                setLimitsSaving(true);
+                                setCapError(null);
+                                api
+                                  .save(
+                                    {
+                                      ...limits,
+                                      dailyCredits: parsedCap.value,
+                                    },
+                                    AbortSignal.timeout(30_000),
+                                  )
+                                  .then(updated => {
+                                    setLimits(updated);
+                                    setCapOpen(false);
+                                  })
+                                  .catch(() => setCapError('Couldn’t save cap. Try again.'))
+                                  .finally(() => setLimitsSaving(false));
+                              }}
+                            >
+                              Save cap
+                            </Button>
+                          </div>
+                        </div>
+                      </PopoverContent>
+                    </Popover>
+                  ) : null}
+                  <CollapsibleTrigger render={<Button variant="ghost" size="sm" />}>
+                    Limits
+                    <span className="inline-flex [[aria-expanded=true]_&]:rotate-180">
+                      <ChevronDownIcon size="sm" aria-hidden="true" />
+                    </span>
+                  </CollapsibleTrigger>
+                </span>
+              )
+            }
+          />
+        </section>
+        {report.viewer.admin && limitsOpened && (
+          <CollapsibleContent keepMounted>
+            <div className="space-y-4 pt-4">
+              {limitsStatus === 'error' ? (
+                <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+                  Couldn’t load agent task limits.
+                  <Button variant="outline" size="sm" onClick={() => setLimitsRetry(count => count + 1)}>
+                    Retry agent limits
+                  </Button>
+                </div>
+              ) : limits ? (
+                <AssignmentLimitsForm
+                  api={api}
+                  saved={limits}
+                  onSaved={setLimits}
+                  saving={limitsSaving}
+                  setSaving={setLimitsSaving}
+                />
+              ) : (
+                <p role="status" className="text-sm text-muted-foreground">
+                  Loading agent task limits…
+                </p>
+              )}
+              <ExecutionBudgetsSettings workspaceId={workspaceId} creditsPerUsd={creditsPerUsd} />
+            </div>
+          </CollapsibleContent>
+        )}
+      </Collapsible>
 
       {showSecondaryStrip && (
         <section
@@ -733,7 +755,7 @@ function SourceCard({
   icon: ReactNode;
   title: string;
   value: string;
-  caption: string;
+  caption: string | null;
   action?: ReactNode;
 }) {
   return (
@@ -742,7 +764,7 @@ function SourceCard({
         {icon} {title}
       </span>
       <span className="text-2xl font-medium tabular-nums">{value}</span>
-      <span className="text-xs text-muted-foreground">{caption}</span>
+      {caption && <span className="text-xs text-muted-foreground">{caption}</span>}
       {action && <span className="mt-auto pt-2">{action}</span>}
     </div>
   );

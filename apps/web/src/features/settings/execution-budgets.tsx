@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { z } from 'zod';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@tulipfarm/sprout/collapsible';
+import { ChevronDownIcon } from '@tulipfarm/icons';
+import { formatUsdInput, resolveUsdCap } from '@/features/usage/usage-model';
 import { Input } from '@tulipfarm/sprout/input';
 import { SettingsGroup, SettingsRow } from '@tulipfarm/sprout/settings-list';
 import { apiOrigin } from '@/lib/auth';
@@ -61,13 +64,19 @@ const parseBoundedInteger = (text: string, min: number, max: number) => {
 
 const millisecondsToMinutes = (milliseconds: number) => Math.max(1, Math.round(milliseconds / 60000));
 
-export function ExecutionBudgetsSettings({ workspaceId }: { workspaceId: string }) {
+export function ExecutionBudgetsSettings({
+  workspaceId,
+  creditsPerUsd,
+}: {
+  workspaceId: string;
+  creditsPerUsd: number;
+}) {
   const api = useMemo(() => executionBudgetsApi(workspaceId), [workspaceId]);
   const [saved, setSaved] = useState<ExecutionBudgets | null>(null);
   const [draft, setDraft] = useState({
     taskToolCalls: '',
     taskActiveMinutes: '',
-    taskCredits: '',
+    spendUsd: null as string | null,
     planSliceToolCalls: '',
   });
   const [saving, setSaving] = useState(false);
@@ -79,7 +88,7 @@ export function ExecutionBudgetsSettings({ workspaceId }: { workspaceId: string 
     setDraft({
       taskToolCalls: String(budgets.taskToolCalls),
       taskActiveMinutes: String(millisecondsToMinutes(budgets.taskActiveMilliseconds)),
-      taskCredits: String(budgets.taskCredits),
+      spendUsd: null,
       planSliceToolCalls: String(budgets.planSliceToolCalls),
     });
   };
@@ -95,25 +104,32 @@ export function ExecutionBudgetsSettings({ workspaceId }: { workspaceId: string 
     return () => controller.abort();
   }, [api]);
 
-  if (!saved && !error) return null;
+  if (!saved && !error)
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        Loading run limits…
+      </p>
+    );
 
   const taskToolCalls = parseBoundedInteger(draft.taskToolCalls, 1, 20000);
   const taskActiveMinutes = parseBoundedInteger(draft.taskActiveMinutes, 1, 1440);
-  const taskCredits = parseBoundedInteger(draft.taskCredits, 1, 200000);
+  const savedUsd = saved ? formatUsdInput(saved.taskCredits, creditsPerUsd) : '';
+  const spendUsd = draft.spendUsd ?? savedUsd;
+  const taskCredits = resolveUsdCap(spendUsd, saved?.taskCredits ?? null, creditsPerUsd).value;
+  const spendInvalid = taskCredits === null || taskCredits > 200000;
   const planSliceToolCalls = parseBoundedInteger(draft.planSliceToolCalls, 1, 20000);
 
-  const valid =
-    taskToolCalls !== null && taskActiveMinutes !== null && taskCredits !== null && planSliceToolCalls !== null;
+  const valid = taskToolCalls !== null && taskActiveMinutes !== null && !spendInvalid && planSliceToolCalls !== null;
 
   const dirty =
     !!saved &&
     (draft.taskToolCalls !== String(saved.taskToolCalls) ||
       draft.taskActiveMinutes !== String(millisecondsToMinutes(saved.taskActiveMilliseconds)) ||
-      draft.taskCredits !== String(saved.taskCredits) ||
+      spendUsd !== savedUsd ||
       draft.planSliceToolCalls !== String(saved.planSliceToolCalls));
 
   return (
-    <SettingsGroup title="Execution budgets" titleId="execution-budgets-heading">
+    <SettingsGroup title="Run limits" titleId="execution-budgets-heading">
       {error && (
         <div className="px-4 py-3">
           <Alert variant="destructive">
@@ -135,7 +151,10 @@ export function ExecutionBudgetsSettings({ workspaceId }: { workspaceId: string 
                 {
                   expectedRevision: saved.revision,
                   taskToolCalls,
-                  taskActiveMilliseconds: taskActiveMinutes * 60000,
+                  taskActiveMilliseconds:
+                    taskActiveMinutes === millisecondsToMinutes(saved.taskActiveMilliseconds)
+                      ? saved.taskActiveMilliseconds
+                      : taskActiveMinutes * 60000,
                   taskCredits,
                   planSliceToolCalls,
                 },
@@ -156,89 +175,106 @@ export function ExecutionBudgetsSettings({ workspaceId }: { workspaceId: string 
           }}
         >
           <SettingsRow
-            label="Default tool calls per run"
-            htmlFor="budget-task-tool-calls"
-            description="Applies to main agent runs and delegated subagents (1 to 20,000)."
+            label="Spend limit per run ($)"
+            htmlFor="budget-task-spend"
+            description="Applies to agent runs and subagents."
           >
             <div className="w-full sm:w-40">
               <Input
-                id="budget-task-tool-calls"
-                type="number"
-                min={1}
-                max={20000}
-                value={draft.taskToolCalls}
+                id="budget-task-spend"
+                inputMode="decimal"
+                value={spendUsd}
                 readOnly={!saved.canManage || saving}
-                aria-invalid={taskToolCalls === null}
+                aria-invalid={spendInvalid}
+                aria-describedby={spendInvalid ? 'budget-spend-error' : undefined}
                 onChange={event => {
-                  setDraft(previous => ({ ...previous, taskToolCalls: event.target.value }));
+                  const value = event.target.value;
+                  setDraft(previous => ({ ...previous, spendUsd: value }));
                   setNotice(null);
                 }}
               />
+              {spendInvalid && (
+                <p id="budget-spend-error" className="mt-1 text-xs text-destructive">
+                  Enter a positive amount up to ${formatUsdInput(200000, creditsPerUsd)}.
+                </p>
+              )}
             </div>
           </SettingsRow>
-          <SettingsRow
-            label="Active time per run (minutes)"
-            htmlFor="budget-task-active-minutes"
-            description="Maximum active runtime for main agent runs and subagents (1 to 1,440 minutes)."
-          >
-            <div className="w-full sm:w-40">
-              <Input
-                id="budget-task-active-minutes"
-                type="number"
-                min={1}
-                max={1440}
-                value={draft.taskActiveMinutes}
-                readOnly={!saved.canManage || saving}
-                aria-invalid={taskActiveMinutes === null}
-                onChange={event => {
-                  setDraft(previous => ({ ...previous, taskActiveMinutes: event.target.value }));
-                  setNotice(null);
-                }}
-              />
+          <Collapsible>
+            <div className="px-4 py-2">
+              <CollapsibleTrigger render={<Button type="button" variant="ghost" size="sm" />}>
+                Advanced
+                <span className="inline-flex [[aria-expanded=true]_&]:rotate-180">
+                  <ChevronDownIcon size="sm" aria-hidden="true" />
+                </span>
+              </CollapsibleTrigger>
             </div>
-          </SettingsRow>
-          <SettingsRow
-            label="Credit budget per run"
-            htmlFor="budget-task-credits"
-            description="Maximum credits for main agent runs and subagents (1 to 200,000)."
-          >
-            <div className="w-full sm:w-40">
-              <Input
-                id="budget-task-credits"
-                type="number"
-                min={1}
-                max={200000}
-                value={draft.taskCredits}
-                readOnly={!saved.canManage || saving}
-                aria-invalid={taskCredits === null}
-                onChange={event => {
-                  setDraft(previous => ({ ...previous, taskCredits: event.target.value }));
-                  setNotice(null);
-                }}
-              />
-            </div>
-          </SettingsRow>
-          <SettingsRow
-            label="Tool calls per plan slice"
-            htmlFor="budget-plan-slice-tool-calls"
-            description="Maximum tool calls per specialist work slice in a plan run (1 to 20,000)."
-          >
-            <div className="w-full sm:w-40">
-              <Input
-                id="budget-plan-slice-tool-calls"
-                type="number"
-                min={1}
-                max={20000}
-                value={draft.planSliceToolCalls}
-                readOnly={!saved.canManage || saving}
-                aria-invalid={planSliceToolCalls === null}
-                onChange={event => {
-                  setDraft(previous => ({ ...previous, planSliceToolCalls: event.target.value }));
-                  setNotice(null);
-                }}
-              />
-            </div>
-          </SettingsRow>
+            <CollapsibleContent>
+              <SettingsRow
+                label="Default tool calls per run"
+                htmlFor="budget-task-tool-calls"
+                description="Applies to main agent runs and delegated subagents (1 to 20,000)."
+              >
+                <div className="w-full sm:w-40">
+                  <Input
+                    id="budget-task-tool-calls"
+                    type="number"
+                    min={1}
+                    max={20000}
+                    value={draft.taskToolCalls}
+                    readOnly={!saved.canManage || saving}
+                    aria-invalid={taskToolCalls === null}
+                    onChange={event => {
+                      setDraft(previous => ({ ...previous, taskToolCalls: event.target.value }));
+                      setNotice(null);
+                    }}
+                  />
+                </div>
+              </SettingsRow>
+              <SettingsRow
+                label="Active time per run (minutes)"
+                htmlFor="budget-task-active-minutes"
+                description="Maximum active runtime for main agent runs and subagents (1 to 1,440 minutes)."
+              >
+                <div className="w-full sm:w-40">
+                  <Input
+                    id="budget-task-active-minutes"
+                    type="number"
+                    min={1}
+                    max={1440}
+                    value={draft.taskActiveMinutes}
+                    readOnly={!saved.canManage || saving}
+                    aria-invalid={taskActiveMinutes === null}
+                    onChange={event => {
+                      setDraft(previous => ({ ...previous, taskActiveMinutes: event.target.value }));
+                      setNotice(null);
+                    }}
+                  />
+                </div>
+              </SettingsRow>
+              <SettingsRow
+                label="Tool calls per plan slice"
+                htmlFor="budget-plan-slice-tool-calls"
+                description="Maximum tool calls per specialist work slice in a plan run (1 to 20,000)."
+              >
+                <div className="w-full sm:w-40">
+                  <Input
+                    id="budget-plan-slice-tool-calls"
+                    type="number"
+                    min={1}
+                    max={20000}
+                    value={draft.planSliceToolCalls}
+                    readOnly={!saved.canManage || saving}
+                    aria-invalid={planSliceToolCalls === null}
+                    onChange={event => {
+                      setDraft(previous => ({ ...previous, planSliceToolCalls: event.target.value }));
+                      setNotice(null);
+                    }}
+                  />
+                </div>
+              </SettingsRow>
+            </CollapsibleContent>
+          </Collapsible>
           {saved.canManage && (dirty || notice) && (
             <div className="flex flex-wrap items-center justify-end gap-2 px-4 pb-3">
               {notice && (

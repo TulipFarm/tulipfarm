@@ -14,6 +14,7 @@ export function shellRead(method, path, workspace) {
     return {
       json: {
         revision: 0,
+        canManage: true,
         taskToolCalls: 2000,
         taskActiveMilliseconds: 7200000,
         taskCredits: 20000,

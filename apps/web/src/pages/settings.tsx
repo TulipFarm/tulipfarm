@@ -26,8 +26,6 @@ import { TeamConfirmation } from '@/features/access/team-fields';
 import { AvatarImagePicker } from '@/features/avatar/image-picker';
 import { EntityAvatar } from '@tulipfarm/sprout/avatar';
 import { KnowledgeSettings } from '@/features/files/knowledge-settings';
-import { AssignmentLimitsSettings } from '@/features/tables/assignment-limits';
-import { ExecutionBudgetsSettings } from '@/features/settings/execution-budgets';
 import { ActionReviewSettings } from '@/features/settings/action-review';
 
 export function SettingsPage() {
@@ -351,25 +349,7 @@ function GeneralSettings({ workspaceId, slug, userId }: { workspaceId: string; s
                 </Button>
               </SettingsRow>
             </SettingsGroup>
-            {admin && (
-              <SettingsGroup title="Soul repository" titleId="soul-heading">
-                <SettingsRow
-                  label="Saved files"
-                  description="Browse the current saved Soul files. Read-only; existing content access rules still apply."
-                >
-                  <Button
-                    variant="outline"
-                    nativeButton={false}
-                    render={<Link to="/$workspaceSlug/settings/soul" params={{ workspaceSlug: slug }} />}
-                  >
-                    Open Soul
-                  </Button>
-                </SettingsRow>
-              </SettingsGroup>
-            )}
             {admin && <KnowledgeSettings workspaceId={workspaceId} />}
-            {admin && <AssignmentLimitsSettings workspaceId={workspaceId} />}
-            {admin && <ExecutionBudgetsSettings workspaceId={workspaceId} />}
             {admin && (
               <SettingsGroup title="Close workspace" titleId="delete-heading">
                 <SettingsRow
