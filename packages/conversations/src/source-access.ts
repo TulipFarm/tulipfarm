@@ -36,7 +36,7 @@ export async function retainedFollowUpSources(tx: AuthorizationTransaction, ids:
        CASE WHEN f.origin='slack-reaction' THEN '[]'::jsonb END,s.sources) AS sources
      FROM ${qualified(tx.schema, 'tf_follow_ups')} f
      LEFT JOIN ${qualified(tx.schema, 'tf_conversation_execution_steps')} s
-       ON s.turn_id=f.origin_turn_id AND s.call->>'tool'='followups.schedule'
+       ON s.turn_id=f.origin_turn_id AND s.call->>'tool' IN ('followups.schedule','followups.notify')
        AND s.output->'result'->'followUp'->>'id'=f.id::text
      WHERE f.id=ANY($1::uuid[])`,
     [ids],

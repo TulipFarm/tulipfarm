@@ -2,6 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
+import { ClockIcon } from '@tulipfarm/icons';
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from '@tulipfarm/sprout/dropdown-menu';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { RefreshingIndicator } from '@/components/read-feedback';
 import { TableRequestError } from '@/features/tables/request-state';
@@ -10,7 +17,7 @@ import { useRowTitles } from '@/features/tables/hooks';
 import { codeSessionApi, type OpenCodeSessionRequestItem } from '@/features/code-sessions/api';
 import { useFlag } from '@/lib/feature-flags';
 import { CodeSessionRequestCard } from '@/features/code-sessions/CodeSessionRequestCard';
-import { isWorkflowInboxItem, markDone, useInbox, type Inbox } from './inbox';
+import { isWorkflowInboxItem, markDone, snoozeItem, useInbox, type Inbox } from './inbox';
 import { InboxPushPrompt } from './inbox-push-prompt';
 
 const kindLabels: Record<Inbox['items'][number]['kind'], string> = {
@@ -100,7 +107,7 @@ export function InboxItemsList({
     const byTable = new Map<string, string[]>();
     if (read.state.kind === 'ready')
       for (const item of read.state.data.items)
-        if (!isWorkflowInboxItem(item))
+        if ('tableId' in item)
           byTable.set(item.tableId, [...new Set([...(byTable.get(item.tableId) ?? []), item.rowId])]);
     return [...byTable].map(([tableId, rowIds]) => ({ tableId, rowIds: rowIds.sort() }));
   }, [read.state]);
@@ -123,21 +130,49 @@ export function InboxItemsList({
   const visibleItems = maxItems ? allItems.slice(0, maxItems) : allItems;
   const hiddenCount = Math.max(0, allItems.length - visibleItems.length);
 
+  const snooze = (itemId: string) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<Button size="sm" variant="ghost" disabled={busy === itemId} />}>
+        <ClockIcon size="sm" aria-hidden="true" /> Snooze
+      </DropdownMenuTrigger>
+      <DropdownMenuContent size="menu" align="end">
+        {(['5 minutes', '1 hour', 'Tomorrow'] as const).map(label => (
+          <DropdownMenuItem
+            key={label}
+            onClick={() => {
+              setBusy(itemId);
+              setError(null);
+              void snoozeItem(workspaceId, itemId, label)
+                .then(() => read.refresh())
+                .catch(() => setError('Could not snooze this item. Try again.'))
+                .finally(() => setBusy(null));
+            }}
+          >
+            <ClockIcon size="sm" aria-hidden="true" />
+            {label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
   if (allItems.length === 0 && codeRequests.length === 0) {
     if (!showEmpty) return null;
     return (
-      <StatePanel
-        kind="empty"
-        title="Nothing needs you"
-        description="Workflow approvals, failed runs, tasks assigned to you, agent questions, and mentions show up here."
-      />
+      <>
+        <InboxPushPrompt workspaceId={workspaceId} />
+        <StatePanel
+          kind="empty"
+          title="Nothing needs you"
+          description="Workflow approvals, failed runs, tasks assigned to you, agent questions, and mentions show up here."
+        />
+      </>
     );
   }
 
   return (
     <div className="flex flex-col gap-3">
       {read.state.refreshing && <RefreshingIndicator label="Refreshing inbox…" />}
-      <InboxPushPrompt workspaceId={workspaceId} openCount={read.state.data.open} />
+      {showEmpty && <InboxPushPrompt workspaceId={workspaceId} />}
       {tables.map(table => (
         <RowTitles
           key={table.tableId}
@@ -215,6 +250,7 @@ export function InboxItemsList({
                   {item.summary && <p className="line-clamp-2 text-xs text-muted-foreground">{item.summary}</p>}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
+                  {snooze(item.id)}
                   {item.kind === 'action_required' && (
                     <Button
                       size="sm"
@@ -313,17 +349,20 @@ export function InboxItemsList({
                     >
                       {kindLabels[item.kind]}
                     </Badge>
-                    <span className="text-muted-foreground">{item.taskKey ?? item.tableName}</span>
+                    <span className="text-muted-foreground">
+                      {'chatId' in item ? 'Chat' : (item.taskKey ?? item.tableName)}
+                    </span>
                     <span className="text-muted-foreground">
                       {new Date(item.createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
                     </span>
                   </div>
-                  {titles[item.rowId] && (
+                  {'rowId' in item && titles[item.rowId] && (
                     <p className="truncate text-sm font-medium text-foreground">{titles[item.rowId]}</p>
                   )}
                   {item.summary && <p className="line-clamp-2 text-xs text-muted-foreground">{item.summary}</p>}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
+                  {snooze(item.id)}
                   {item.kind === 'failed' && item.taskId && (
                     <Button
                       size="sm"
@@ -346,7 +385,9 @@ export function InboxItemsList({
                     variant="outline"
                     nativeButton={false}
                     render={
-                      item.taskKey ? (
+                      'chatId' in item ? (
+                        <Link to="/$workspaceSlug/chat/$chatId" params={{ workspaceSlug, chatId: item.chatId }} />
+                      ) : item.taskKey ? (
                         <Link to="/$workspaceSlug/tasks/$key" params={{ workspaceSlug, key: item.taskKey }} />
                       ) : (
                         <Link
@@ -358,9 +399,9 @@ export function InboxItemsList({
                     }
                     onClick={onNavigate}
                   >
-                    {item.taskKey ? 'Open task' : 'Open record'}
+                    {'chatId' in item ? 'Open chat' : item.taskKey ? 'Open task' : 'Open record'}
                   </Button>
-                  {item.taskId && (
+                  {'taskId' in item && item.taskId && (
                     <Button
                       size="sm"
                       variant="outline"

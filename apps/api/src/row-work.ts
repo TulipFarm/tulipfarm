@@ -17,6 +17,7 @@ import {
   rowAttachmentsInputSchema,
   rowAttachmentsSchema,
   rowInboxItemSchema,
+  chatReminderSchema,
   rowThreadSchema,
   taskActivitySchema,
   taskDetailSchema,
@@ -60,7 +61,8 @@ export function registerRowWork(
   },
 ) {
   const workspaceInboxSchema = z.object({
-    items: z.array(z.union([rowInboxItemSchema, workflowInboxItemSchema])),
+    nextWake: z.string().optional(),
+    items: z.array(z.union([rowInboxItemSchema, chatReminderSchema, workflowInboxItemSchema])),
     open: z.number(),
   });
   const files = dependencies.rowAttachments;
@@ -79,6 +81,20 @@ export function registerRowWork(
   const clarificationParam = row.extend({ clarificationId: z.uuid() });
   const comment = row.extend({ itemId: z.uuid() });
   const inboxItem = workspace.extend({ itemId: z.uuid() });
+  const snoozeInput = z.strictObject({ until: z.iso.datetime() });
+  async function visibleInbox(workspaceId: string, currentUser: string) {
+    const [rowInbox, workflowItems, snoozes] = await Promise.all([
+      service.inbox(workspaceId, currentUser),
+      dependencies.workflows ? dependencies.workflows.inboxItems(workspaceId, currentUser) : Promise.resolve([]),
+      service.snoozes(workspaceId, currentUser),
+    ]);
+    const hidden = new Set(snoozes.map(row => row.item_id));
+    const items = [...rowInbox.items, ...workflowItems]
+      .filter(item => !hidden.has(item.id))
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    const nextWake = [snoozes[0]?.wake_at.toISOString(), rowInbox.nextReminder].sort()[0];
+    return { items: items.slice(0, 100), open: items.length, nextWake };
+  }
   const taskKey = workspace.extend({ key: z.string().regex(/^tul-\d{1,10}$/i) });
   const reminder = row.extend({ reminderId: z.uuid() });
   const tableParam = workspace.extend({ tableId: z.uuid() });
@@ -475,15 +491,38 @@ export function registerRowWork(
       },
       async request => {
         const p = workspace.parse(request.params);
+        return visibleInbox(p.workspaceId, user(request));
+      },
+    );
+    routes.post(
+      '/workspaces/:workspaceId/inbox/:itemId/snooze',
+      {
+        schema: {
+          operationId: 'workspaceInboxSnooze',
+          params: validation.json(inboxItem),
+          body: validation.json(snoozeInput),
+          response: {
+            200: validation.json(z.object({ ok: z.literal(true) })),
+            ...errors,
+            400: errors[400],
+            503: errors[503],
+          },
+        },
+      },
+      async (request, reply) => {
+        const p = inboxItem.parse(request.params);
         const currentUser = user(request);
-        const [rowInbox, workflowItems] = await Promise.all([
-          service.inbox(p.workspaceId, currentUser),
-          dependencies.workflows ? dependencies.workflows.inboxItems(p.workspaceId, currentUser) : Promise.resolve([]),
-        ]);
-        const items = [...rowInbox.items, ...workflowItems]
-          .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
-          .slice(0, 100);
-        return { items, open: rowInbox.open + workflowItems.length };
+        const inbox = await visibleInbox(p.workspaceId, currentUser);
+        if (!inbox.items.some(item => item.id === p.itemId)) throw new AccessDenied();
+        const result = await service.snooze(
+          p.workspaceId,
+          currentUser,
+          p.itemId,
+          snoozeInput.parse(request.body).until,
+        );
+        if (result === 'invalid-time') return reply.code(400).send({ error: 'invalid-snooze-time' });
+        if (result === 'unavailable') return reply.code(503).send({ error: 'workspace-unavailable' });
+        return { ok: true as const };
       },
     );
     routes.post(

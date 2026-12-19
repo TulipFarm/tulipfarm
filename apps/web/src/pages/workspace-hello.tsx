@@ -37,6 +37,7 @@ import { coachBrandNames, CoachBundleStrip, CoachStepGlyph } from '@/features/co
 import { ChoiceCardsPopoverBody } from '@/features/coach/sidebar-coach';
 import { useInbox } from '@/features/inbox/inbox';
 import { InboxItemsList, useCodeSessionRequests } from '@/features/inbox/inbox-list';
+import { InboxPushPrompt } from '@/features/inbox/inbox-push-prompt';
 import { workspaceRoute } from '@/router';
 
 function formatResumeTime(iso: string): string {
@@ -633,6 +634,7 @@ export function WorkspaceHelloPage() {
             </div>
           )}
 
+          <InboxPushPrompt workspaceId={workspace.id} />
           {hasNeedsAction && (
             <section aria-label="Needs action" className="flex flex-col gap-2.5">
               <div className="flex items-center gap-2 px-0.5">

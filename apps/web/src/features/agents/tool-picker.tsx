@@ -92,6 +92,7 @@ export const changingTools = new Set<ToolName>([
   'plans.report',
   'plans.start',
   'followups.schedule',
+  'followups.notify',
   'followups.cancel',
   'tasks.create',
   'tasks.update',

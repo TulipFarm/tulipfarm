@@ -513,6 +513,7 @@ export async function resultSources(
     case 'skills.list':
     case 'packages.inspect':
     case 'followups.schedule':
+    case 'followups.notify':
     case 'followups.list':
     case 'followups.cancel':
     case 'apps.list':

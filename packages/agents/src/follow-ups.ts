@@ -29,7 +29,7 @@ import {
   type ScheduleFollowUpCall,
 } from './follow-up-contracts.ts';
 import { withHuman } from './saved-policy.ts';
-import { relation, type AgentStorage } from './store.ts';
+import { hasChatReminders, relation, type AgentStorage } from './store.ts';
 
 export const followUpsVersion = 27;
 const followUpSenderVersion = 39;
@@ -64,6 +64,7 @@ const rowSchema = z.object({
   created_at: z.date(),
   failure_reason: z.string().nullable(),
   slack_sender: z.enum(['user', 'app']).nullable().optional(),
+  browser_reminder: z.string().nullish(),
   sources: z.array(sourceDependencySchema).max(1000).nullable().optional(),
 });
 type FollowUpRow = z.infer<typeof rowSchema>;
@@ -71,6 +72,7 @@ type FollowUpRow = z.infer<typeof rowSchema>;
 export function followUpView(row: FollowUpRow): FollowUpView {
   return {
     id: row.id,
+    ...(row.browser_reminder ? { isBrowserReminder: true } : {}),
     instruction: row.instruction,
     dueAt: row.due_at.toISOString(),
     createdAt: row.created_at.toISOString(),
@@ -164,7 +166,11 @@ async function protectedView(
 ) {
   const readable = await readableSources(tx, actor, row);
   if (readable) capture?.(row.sources ?? []);
-  return { ...followUpView(row), ...(!readable ? { instruction: 'Follow-up unavailable' } : {}) };
+  return {
+    ...followUpView(row),
+    ...(readable && row.browser_reminder ? { browserReminder: row.browser_reminder } : {}),
+    ...(!readable ? { instruction: 'Follow-up unavailable', isBrowserReminder: false } : {}),
+  };
 }
 
 type Binding =
@@ -315,8 +321,12 @@ export function createFollowUps(runtime: AgentStorage, capture?: (sources: reado
     actor: HumanActor,
     callId: string,
     origin: FollowUpOrigin,
-    call: ScheduleFollowUpCall,
+    request: ScheduleFollowUpCall,
   ) {
+    const call =
+      request.tool === 'followups.notify'
+        ? { ...request, instruction: request.browserReminder }
+        : { ...request, browserReminder: undefined };
     return withHuman(runtime, workspaceId, actor, 'read', async (tx, actor) => {
       if (Number(tx.commonVersion ?? 0) < followUpSourcesVersion)
         return refused(
@@ -348,17 +358,29 @@ export function createFollowUps(runtime: AgentStorage, capture?: (sources: reado
         }))
       )
         throw new AccessDenied();
-      if ((call.delayMinutes === undefined) === (call.at === undefined))
-        return refused('invalid-time', 'Give exactly one of delayMinutes or at, then call followups.schedule again.');
+      if (
+        binding.surface === 'chat' &&
+        !call.browserReminder &&
+        /\b(?:send|show|display|deliver|trigger|post|issue)\b[^.!?\n]{0,60}\b(?:browser|desktop|push) (?:notifications?|alerts?)\b/iu.test(
+          call.instruction,
+        )
+      )
+        return refused(
+          'notification-required',
+          'Nothing was scheduled. Use followups.notify with the requested browserReminder text and original timing instead of a chat turn.',
+        );
+      const immediate = Boolean(call.browserReminder) && call.at === undefined && (call.delayMinutes ?? 0) === 0;
+      if (!immediate && (call.delayMinutes === undefined) === (call.at === undefined))
+        return refused('invalid-time', `Give exactly one of delayMinutes or at, then call ${call.tool} again.`);
       const now = z.date().parse((await tx.client.query('SELECT clock_timestamp() AS now')).rows[0]?.now);
       let due = call.at ? new Date(call.at) : new Date(now.getTime() + (call.delayMinutes ?? 0) * 60_000);
       const minutes = (due.getTime() - now.getTime()) / 60_000;
-      if (minutes < 0.9)
+      if (!immediate && minutes < 0.9)
         return refused(
           'too-soon',
           'Follow-ups must be scheduled at least 1 minute from now; this time is less than 1 minute away. Tell the person this limit. If the time has passed or is now, do the work now instead, or ask for a later time.',
         );
-      if (due.getTime() < now.getTime() + 60_000) due = new Date(now.getTime() + 60_000);
+      if (!immediate && due.getTime() < now.getTime() + 60_000) due = new Date(now.getTime() + 60_000);
       const parent = binding.parent;
       const depth = parent ? parent.chain_depth + 1 : 1;
       const chainStarted = parent ? parent.chain_started_at : now;
@@ -380,6 +402,8 @@ export function createFollowUps(runtime: AgentStorage, capture?: (sources: reado
           'too-many-pending',
           `The person already has ${pendingLimit} pending follow-ups. Tell them to cancel some first; do not do the deferred work now.`,
         );
+      if (call.browserReminder && (binding.surface !== 'chat' || !hasChatReminders(tx)))
+        return refused('unavailable', 'Browser reminders are unavailable here. Nothing was scheduled.');
       const saveSender = binding.surface === 'chat' && Number(tx.commonVersion ?? 0) >= followUpSenderVersion;
       await tx.client.query(
         `INSERT INTO ${relation(tx, 'tf_follow_ups')} (id,membership_id,user_id,surface,origin,conversation_id,origin_turn_id,slack_installation_id,slack_generation,slack_channel,slack_thread_ts,slack_parent_event_id,instruction,due_at,timezone,chain_root_id,chain_depth,chain_started_at,created_at,sources${saveSender ? ',slack_sender' : ''})
@@ -410,13 +434,35 @@ export function createFollowUps(runtime: AgentStorage, capture?: (sources: reado
             : []),
         ],
       );
+      let notification = '';
+      if (call.browserReminder) {
+        await tx.client.query(
+          `UPDATE ${relation(tx, 'tf_follow_ups')} SET browser_reminder=$2,
+           status=CASE WHEN $3 THEN 'fired' ELSE status END,
+           finished_at=CASE WHEN $3 THEN clock_timestamp() ELSE finished_at END WHERE id=$1`,
+          [id, call.browserReminder, immediate],
+        );
+        const { rows } = await tx.client.query(
+          `SELECT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_web_push_subscriptions')} WHERE membership_id=$1) AS subscribed,
+           EXISTS (SELECT 1 FROM ${relation(tx, 'tf_inbox_push_muted')} WHERE membership_id=$1 AND kind='reminder') AS muted`,
+          [actor.membershipId],
+        );
+        notification =
+          rows[0].subscribed && !rows[0].muted
+            ? 'Browser delivery is enabled. Do not claim the browser received it.'
+            : 'The chat will offer to enable browser notifications for this request. Tell the person to allow notifications when prompted. Do not claim browser delivery or ask them to repeat the request.';
+      }
       await audit(tx, actor.membershipId, 'agent.follow-up.schedule', id);
       const row = await readRow(tx, id);
       if (!row) throw new Error('follow-up-missing');
       return {
         status: 'scheduled' as const,
         followUp: await protectedView(tx, actor, row, capture),
-        instruction: `Saved. It runs at ${localTime(row)} as a new turn here. Do not do the deferred work now. Confirm the time to the person; they can cancel it ${binding.surface === 'chat' ? 'from the card' : 'with the Cancel button'} or by asking.`,
+        instruction: immediate
+          ? `Posted to Inbox now. ${notification}`
+          : call.browserReminder
+            ? `Inbox notification scheduled for ${localTime(row)}. ${notification} Confirm the time. They can cancel from the card.`
+            : `Saved. It runs at ${localTime(row)} as a new turn here. Do not do the deferred work now. Confirm the time to the person; they can cancel it ${binding.surface === 'chat' ? 'from the card' : 'with the Cancel button'} or by asking.`,
       };
     });
   }
@@ -569,7 +615,12 @@ export function createFollowUps(runtime: AgentStorage, capture?: (sources: reado
           );
           continue;
         }
-        if (row.surface === 'chat') chats.push(row);
+        if (row.browser_reminder) {
+          await tx.client.query(
+            `UPDATE ${relation(tx, 'tf_follow_ups')} SET status='fired',finished_at=clock_timestamp() WHERE id=$1 AND status='claimed'`,
+            [row.id],
+          );
+        } else if (row.surface === 'chat') chats.push(row);
         else await fireSlack(tx, row);
       }
       return chats;

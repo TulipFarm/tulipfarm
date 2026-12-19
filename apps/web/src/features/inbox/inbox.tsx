@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { z } from 'zod';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { apiOrigin } from '@/lib/auth';
@@ -33,9 +34,17 @@ const workflowInboxItemSchema = z.object({
   createdAt: z.string(),
 });
 
+const chatReminderSchema = z.object({
+  id: z.uuid(),
+  kind: z.literal('reminder'),
+  chatId: z.uuid(),
+  summary: z.string(),
+  createdAt: z.string(),
+});
 export const inboxSchema = z.object({
-  items: z.array(z.union([rowInboxItemSchema, workflowInboxItemSchema])),
+  items: z.array(z.union([rowInboxItemSchema, chatReminderSchema, workflowInboxItemSchema])),
   open: z.number(),
+  nextWake: z.string().nullish(),
 });
 export type Inbox = z.infer<typeof inboxSchema>;
 export type InboxItem = Inbox['items'][number];
@@ -70,12 +79,35 @@ export async function markDone(workspaceId: string, itemId: string) {
     );
 }
 
+export async function snoozeItem(workspaceId: string, itemId: string, delay: '5 minutes' | '1 hour' | 'Tomorrow') {
+  const until = new Date();
+  if (delay === 'Tomorrow') {
+    until.setDate(until.getDate() + 1);
+    until.setHours(9, 0, 0, 0);
+  } else until.setTime(until.getTime() + (delay === '5 minutes' ? 5 : 60) * 60000);
+  const response = await jsonResponse(`${inboxUrl(workspaceId)}/${encodeURIComponent(itemId)}/snooze`, {
+    method: 'POST',
+    body: { until: until.toISOString() },
+    signal: AbortSignal.timeout(30000),
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new Error('inbox-snooze-failed');
+}
+
 export function useInbox(workspaceId: string) {
-  return useFeatureRead({
+  const read = useFeatureRead({
     key: ['inbox', workspaceId] as const,
     load: signal => readInbox(workspaceId, signal),
     staleTime: 15_000,
   });
+  const nextWake = read.state.kind === 'ready' ? read.state.data.nextWake : null;
+  const { refresh } = read;
+  useEffect(() => {
+    if (!nextWake) return;
+    const timer = window.setTimeout(() => void refresh(), Math.max(1000, Date.parse(nextWake) - Date.now() + 250));
+    return () => window.clearTimeout(timer);
+  }, [nextWake, refresh]);
+  return read;
 }
 
 export function InboxCount({ workspaceId }: { workspaceId: string }) {

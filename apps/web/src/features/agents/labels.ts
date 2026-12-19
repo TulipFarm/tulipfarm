@@ -130,6 +130,7 @@ export const toolLabels: Record<ReturnType<typeof toolNameSchema.parse>, string>
   'plans.start': 'Start a plan',
   'followups.list': 'List scheduled follow-ups',
   'followups.schedule': 'Schedule a follow-up',
+  'followups.notify': 'Send a browser notification',
   'followups.cancel': 'Cancel a follow-up',
   'apps.list': 'List apps',
   'apps.status': 'Check app status',

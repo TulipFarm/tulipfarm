@@ -8,6 +8,8 @@ import { activeGeneration } from '@tulipfarm/tables/store';
 import { taskFields } from '@tulipfarm/tables/tasks-table';
 import { fixture, loadPlatformBaseline } from '../../workspace-storage/test/integration/fixture.ts';
 import { createInboxPushNotifier } from '../src/inbox-push.ts';
+import { createConversations } from '../../conversations/src/index.ts';
+import { createFollowUps } from '../src/follow-ups.ts';
 import { createRowWork } from '../src/row-work.ts';
 import { generateVapidKeyPair, toBase64Url } from '../src/web-push.ts';
 
@@ -142,6 +144,7 @@ test('push and slack notification preferences and subscriptions round-trip clean
     subscribed: false,
     subscriptionCount: 0,
     endpoints: [],
+    recentDeliveries: [],
     kinds: { assigned: true, waiting: true, finished: true, failed: true, mention: true, reminder: true },
   });
 
@@ -206,6 +209,143 @@ test('push and slack notification preferences and subscriptions round-trip clean
     mention: true,
     reminder: false,
   });
+});
+
+test('only requested chat reminders reach Inbox and subscribed, unmuted browsers once', async t => {
+  const { runtime, workspace: w, schema, query, work } = await setupHarness(t);
+  const chats = createConversations(runtime);
+  const followUps = createFollowUps(runtime);
+  const receiver = await createReceiver();
+  await work.upsertPushSubscription(w.id, w.userId, {
+    endpoint: 'https://fcm.googleapis.com/fcm/send/reminders',
+    p256dh: receiver.p256dhB64,
+    auth: receiver.authB64,
+  });
+  const received = [];
+  const notifier = createInboxPushNotifier({
+    runtime,
+    vapid: { ...(await generateVapidKeyPair()), subject: 'mailto:notifications@tulipfarm.ai' },
+    rowLink: async () => undefined,
+    chatLink: async (_, id) => `/acme/chat/${id}`,
+    snoozeLink: async () => '/acme/inbox',
+    fetcher: async (_, init) => {
+      received.push(
+        await decryptPayload(new Uint8Array(init.body), receiver.privateKey, receiver.publicRaw, receiver.auth),
+      );
+      return new Response(null, { status: 201 });
+    },
+  });
+  for (const mode of ['ordinary', 'cancelled', 'enabled', 'immediate', 'muted']) {
+    const chatId = randomUUID();
+    await chats.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+    const { turnId } = await chats.send(w.id, w.userId, chatId, {
+      messageId: randomUUID(),
+      commandId: randomUUID(),
+      parts: [{ kind: 'text', text: 'Remind me' }],
+    });
+    const { followUp } = await followUps.schedule(
+      w.id,
+      { kind: 'human', membershipId: w.membershipId, userId: w.userId },
+      randomUUID(),
+      { conversationId: chatId, turnId, sources: [] },
+      {
+        ...(mode === 'ordinary'
+          ? { tool: 'followups.schedule', instruction: 'Private instructions' }
+          : { tool: 'followups.notify', browserReminder: 'Get ready' }),
+        delayMinutes: mode === 'immediate' ? 0 : 5,
+      },
+    );
+    if (mode === 'cancelled') await followUps.cancelInChat(w.id, w.userId, chatId, followUp.id);
+    await work.setPushPreferences(w.id, w.userId, {
+      kinds: { assigned: true, waiting: true, finished: true, failed: true, mention: true, reminder: mode !== 'muted' },
+    });
+    assert.equal((await work.inbox(w.id, w.userId)).open, mode === 'immediate' ? 1 : 0);
+    await query(`UPDATE ${schema}.tf_follow_ups SET due_at=now()-interval '1 second' WHERE id=$1`, [followUp.id]);
+    const fired = await followUps.due(w.id, chats.send);
+    assert.deepEqual(fired, mode === 'ordinary' ? [chatId] : []);
+    const { items } = await work.inbox(w.id, w.userId);
+    assert.equal(items.length, mode === 'ordinary' || mode === 'cancelled' ? 0 : 1);
+    assert.equal(await notifier.notify(w.id), mode === 'enabled' || mode === 'immediate' ? 1 : 0);
+    assert.equal(await notifier.notify(w.id), 0);
+    if (mode === 'enabled') {
+      assert.equal(received[0].url, `/acme/chat/${chatId}`);
+      assert.equal(received[0].body, 'Get ready');
+      const id = items[0].id;
+      assert.equal(await work.snooze(w.id, w.userId, id, new Date(0).toISOString()), 'invalid-time');
+      for (const minutes of [5, 60]) {
+        const until = new Date(Date.now() + minutes * 60_000);
+        assert.equal(await work.snooze(w.id, w.userId, id, until.toISOString()), 'snoozed');
+        assert.deepEqual(await work.snoozes(w.id, w.userId), [{ item_id: id, wake_at: until }]);
+        assert.equal(await notifier.notify(w.id), 0);
+      }
+      await query(`UPDATE ${schema}.tf_inbox_snoozes SET wake_at=now() WHERE item_id=$1`, [id]);
+      assert.deepEqual(await work.snoozes(w.id, w.userId), []);
+      assert.equal(await notifier.notify(w.id), 1);
+      assert.equal(received[1].url, '/acme/inbox');
+      assert.equal(await notifier.notify(w.id), 0);
+    }
+    if (items.length) {
+      assert.equal(items[0].chatId, chatId);
+      await work.markDone(w.id, w.userId, items[0].id);
+      assert.equal((await work.inbox(w.id, w.userId)).open, 0);
+    }
+  }
+});
+
+test('attention delivery recovers across workers without replaying accepted or withdrawn requests', async t => {
+  const { runtime, workspace: w, schema, query, work } = await setupHarness(t);
+  const receiver = await createReceiver();
+  for (const browser of ['first', 'second']) {
+    await work.upsertPushSubscription(w.id, w.userId, {
+      endpoint: `https://fcm.googleapis.com/fcm/send/${browser}`,
+      p256dh: receiver.p256dhB64,
+      auth: receiver.authB64,
+    });
+  }
+  await query(`UPDATE ${schema}.tf_web_push_subscriptions SET created_at=now()-interval '3 hours'`);
+  let keys = ['workflow:approval', 'code:question', 'coach:attention'];
+  const calls = { first: 0, second: 0 };
+  let retry = true;
+  const vapid = { ...(await generateVapidKeyPair()), subject: 'mailto:notifications@tulipfarm.ai' };
+  const worker = () =>
+    createInboxPushNotifier({
+      runtime,
+      vapid,
+      rowLink: async () => undefined,
+      attentionItems: async (_, userId, membershipId) => {
+        assert.equal(userId, w.userId);
+        assert.equal(membershipId, w.membershipId);
+        return keys.map(key => ({
+          key,
+          createdAt: new Date(Date.now() - 7200000).toISOString(),
+          payload: {
+            kind: 'waiting' as const,
+            title: 'Needs action',
+            body: 'Open Inbox',
+            url: '/acme/inbox',
+            tag: key,
+          },
+        }));
+      },
+      fetcher: async input => {
+        if (String(input).endsWith('/first')) {
+          calls.first++;
+          return new Response(null, { status: 201 });
+        }
+        calls.second++;
+        return new Response(null, { status: retry ? 503 : 201 });
+      },
+    });
+  await Promise.all([worker().notify(w.id), worker().notify(w.id)]);
+  assert.deepEqual(calls, { first: 3, second: 3 });
+  assert.equal(await worker().notify(w.id), 0);
+  retry = false;
+  keys = keys.slice(1);
+  await query(`UPDATE ${schema}.tf_push_deliveries SET next_attempt_at=now()-interval '1 second' WHERE status='retry'`);
+  assert.equal(await worker().notify(w.id), 2);
+  assert.deepEqual(calls, { first: 3, second: 5 });
+  assert.equal(await worker().notify(w.id), 0);
+  assert.equal((await query(`SELECT * FROM ${schema}.tf_push_deliveries WHERE status='accepted'`)).length, 5);
 });
 
 test('inbox push notifier delivers encrypted payloads, respects mutes, and prunes 410 Gone subscriptions', async t => {
@@ -296,6 +436,9 @@ test('inbox push notifier delivers encrypted payloads, respects mutes, and prune
 
   const prefsAfterGone = await work.pushPreferences(workspace.id, workspace.userId);
   assert.equal(prefsAfterGone.subscriptionCount, 1);
+  const waiting = prefsAfterGone.recentDeliveries?.find(item => item.kind === 'waiting');
+  assert.equal(waiting?.accepted, 1);
+  assert.equal(waiting?.failed, 1);
 
   const [{ last_delivered_at }] = (await query(
     `SELECT last_delivered_at FROM ${schema}.tf_web_push_subscriptions WHERE endpoint = $1`,
@@ -305,4 +448,10 @@ test('inbox push notifier delivers encrypted payloads, respects mutes, and prune
 
   const sentSecond = await notifier.notify(workspace.id);
   assert.equal(sentSecond, 0);
+  await query(
+    `UPDATE ${schema}.tf_inbox_items SET created_at=clock_timestamp(),push_notified_at=NULL WHERE kind='waiting' AND row_id=$1`,
+    [rowId],
+  );
+  assert.equal(await notifier.notify(workspace.id), 1);
+  assert.equal(await notifier.notify(workspace.id), 0);
 });

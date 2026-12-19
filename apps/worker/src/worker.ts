@@ -10,6 +10,7 @@ import {
   captureException,
   createBackgroundJob,
   errorAttributes,
+  isFeatureEnabled,
   log,
   observeTemporalSlots,
   registerFlagSubjectResolver,
@@ -434,13 +435,6 @@ async function run() {
             wake: taskDispatch.wake,
           })
         : undefined;
-    inboxPush = coreResources
-      ? createInboxPushComposition({
-          runtime: coreResources.runtime,
-          discover: coreResources.readyTaskWorkspaces,
-          workspaceSlug: async workspaceId => (await coreResources.flagContext({ workspaceId })).workspace?.slug,
-        })
-      : undefined;
     const planFailure = (workspaceId: string, planId: string) =>
       Runtime.instance().logger.error('Plan dispatch will retry', { workspaceId, planId });
     planDispatch = coreResources ? createPlanDispatcher(planFailure) : undefined;
@@ -578,6 +572,14 @@ async function run() {
         })
       : undefined;
     if (coreResources && workflowService) {
+      inboxPush = createInboxPushComposition({
+        runtime: coreResources.runtime,
+        discover: coreResources.readyTaskWorkspaces,
+        workflowItems: workflowService.inboxItems,
+        codeSessionsEnabled: (workspaceId, userId) =>
+          isFeatureEnabled('code-sessions', { id: userId }, { id: workspaceId }),
+        workspaceSlug: async workspaceId => (await coreResources.flagContext({ workspaceId })).workspace?.slug,
+      });
       appJobs.push(
         repeatFromStart(async () => {
           let cursor: string | null = null;

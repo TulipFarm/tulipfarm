@@ -5,6 +5,7 @@ import { ResultCard, type ResultCardProps } from '@tulipfarm/sprout/result-card'
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import type { FollowUpView } from '@tulipfarm/agents/follow-up-contracts';
 import { ReadError, ReadFeedback } from '@/components/read-feedback';
+import { InboxPushPrompt } from '@/features/inbox/inbox-push-prompt';
 import { confirmedRejection } from '@/features/tables/request-state';
 import { useFeatureRead } from '@/lib/query';
 import type { ConversationApi } from './conversation-api';
@@ -37,7 +38,19 @@ function dueText(value: FollowUpView) {
   return value.status === 'pending' || value.status === 'claimed' ? `Runs ${time}` : `Due ${time}`;
 }
 
-export function FollowUpCard({ api, chatId, id }: { api: ConversationApi; chatId: string; id: string }) {
+export function FollowUpCard({
+  api,
+  workspaceId,
+  messageId,
+  chatId,
+  id,
+}: {
+  api: ConversationApi;
+  workspaceId: string;
+  messageId: string;
+  chatId: string;
+  id: string;
+}) {
   const read = useFeatureRead({
     key: conversationKeys.followUp(chatId, id),
     load: signal => api.followUp(chatId, id, signal),
@@ -82,14 +95,14 @@ export function FollowUpCard({ api, chatId, id }: { api: ConversationApi; chatId
       >
         {value => (
           <ResultCard
-            title="Follow-up"
+            title={value.isBrowserReminder ? 'Notification' : 'Follow-up'}
             kind="Activity"
             icon={<AlarmClockIcon aria-hidden />}
             apps={[]}
             status={
               cancelling
                 ? 'Cancelling'
-                : `${statusLabels[value.status]} · ${dueText(value)}${value.failureReason ? ` · ${value.failureReason}` : ''}`
+                : `${value.isBrowserReminder && value.status === 'fired' ? 'Posted to Inbox' : statusLabels[value.status]} · ${dueText(value)}${value.failureReason ? ` · ${value.failureReason}` : ''}`
             }
             state={cancelling ? 'running' : cardStates[value.status]}
             action={
@@ -99,6 +112,9 @@ export function FollowUpCard({ api, chatId, id }: { api: ConversationApi; chatId
             }
           >
             <p className="text-sm text-muted-foreground whitespace-pre-wrap">{value.instruction}</p>
+            {value.isBrowserReminder && ['pending', 'claimed', 'fired'].includes(value.status) && (
+              <InboxPushPrompt workspaceId={workspaceId} reminder={value} messageId={messageId} />
+            )}
           </ResultCard>
         )}
       </ReadFeedback>

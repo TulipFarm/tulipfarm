@@ -41,6 +41,8 @@ export type AgentStorage = Pick<ReturnType<typeof createWorkspaceRuntime>, 'tran
 };
 export type AgentTransaction = AuthorizationTransaction;
 export const agentCompatibility = commonCompatibility;
+export const hasChatReminders = (tx: AgentTransaction) => 'commonVersion' in tx && Number(tx.commonVersion) >= 156;
+export const hasPushDeliveries = (tx: AgentTransaction) => 'commonVersion' in tx && Number(tx.commonVersion) >= 157;
 const activationSchema = z.object({
   id: uuidSchema,
   agent_id: uuidSchema,

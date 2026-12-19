@@ -257,7 +257,7 @@ function memoryChangeOutput(row: { tool: string; status: string; output?: unknow
     : {};
 }
 function followUpOutput(row: { tool: string; status: string; output?: unknown }) {
-  if (row.status !== 'completed' || row.tool !== 'followups.schedule') return {};
+  if (row.status !== 'completed' || (row.tool !== 'followups.schedule' && row.tool !== 'followups.notify')) return {};
   const output = z.object({ result: z.object({ followUp: z.object({ id: uuidSchema }) }) }).safeParse(row.output);
   return output.success ? { followUpId: output.data.result.followUp.id } : {};
 }

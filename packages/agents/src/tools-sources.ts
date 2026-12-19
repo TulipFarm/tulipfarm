@@ -101,7 +101,12 @@ export function createInvokeWithSources(deps: {
       await withHuman(runtime, context.workspaceId, context.actor, 'read', tx =>
         requireInvestigationToolBoundary(tx, context.origin!, call.tool),
       );
-    if (call.tool === 'followups.schedule' || call.tool === 'followups.list' || call.tool === 'followups.cancel')
+    if (
+      call.tool === 'followups.notify' ||
+      call.tool === 'followups.schedule' ||
+      call.tool === 'followups.list' ||
+      call.tool === 'followups.cancel'
+    )
       return invokeFollowUp(context, call);
     if (taskToolNames.has(call.tool)) return invokeTasks(context, call as TaskToolCall);
     if (

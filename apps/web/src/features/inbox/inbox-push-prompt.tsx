@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import type { FollowUpView } from '@tulipfarm/agents/follow-up-contracts';
+import { consumeLocalMessage } from '@/features/chat/conversation-api';
 import { BellIcon } from '@tulipfarm/icons';
 import { Button } from '@tulipfarm/sprout/button';
 import {
@@ -8,6 +10,7 @@ import {
   isCurrentBrowserSubscribed,
   isWebPushSupported,
   readInboxPushPreferences,
+  updateInboxPushPreferences,
   type InboxPushPreferences,
 } from './web-push';
 
@@ -25,21 +28,30 @@ function isDismissed(workspaceId: string): boolean {
   }
 }
 
-export function InboxPushPrompt({ workspaceId, openCount }: { workspaceId: string; openCount: number }) {
+export function InboxPushPrompt({
+  workspaceId,
+  reminder,
+  messageId,
+}: {
+  workspaceId: string;
+  reminder?: FollowUpView;
+  messageId?: string;
+}) {
+  const [waiting, setWaiting] = useState(false);
+  const live = useRef(false);
   const [preferences, setPreferences] = useState<InboxPushPreferences | null>(null);
   const [browserEndpoint, setBrowserEndpoint] = useState<string | null>(null);
-  const [dismissed, setDismissed] = useState(() => isDismissed(workspaceId));
+  const [dismissed, setDismissed] = useState(() => !reminder && isDismissed(workspaceId));
   const [enabling, setEnabling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [permission, setPermission] = useState(() => browserNotificationPermission());
 
   useEffect(() => {
-    setDismissed(isDismissed(workspaceId));
-  }, [workspaceId]);
+    setDismissed(!reminder && isDismissed(workspaceId));
+  }, [workspaceId, reminder]);
 
   useEffect(() => {
-    if (!openCount || dismissed || !isWebPushSupported() || permission === 'denied' || permission === 'unsupported')
-      return;
+    if (dismissed || !isWebPushSupported()) return;
     const controller = new AbortController();
     Promise.all([readInboxPushPreferences(workspaceId, controller.signal), currentBrowserEndpoint()])
       .then(([loaded, endpoint]) => {
@@ -48,42 +60,133 @@ export function InboxPushPrompt({ workspaceId, openCount }: { workspaceId: strin
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [workspaceId, openCount, dismissed, permission]);
+  }, [workspaceId, dismissed]);
 
-  const browserSubscribed = Boolean(preferences && isCurrentBrowserSubscribed(preferences, browserEndpoint));
-
-  if (
-    !openCount ||
-    dismissed ||
-    !preferences?.configured ||
-    !preferences.vapidPublicKey ||
-    browserSubscribed ||
-    permission === 'denied' ||
-    permission === 'unsupported'
-  ) {
-    return null;
-  }
+  const browserSubscribed = Boolean(
+    permission === 'granted' && preferences && isCurrentBrowserSubscribed(preferences, browserEndpoint),
+  );
 
   const handleEnable = async () => {
-    if (!preferences.vapidPublicKey) return;
+    if (!preferences?.vapidPublicKey || enabling) return;
     setEnabling(true);
     setError(null);
     try {
-      const result = await enableBrowserPush(workspaceId, preferences.vapidPublicKey);
-      setPermission(result.permission);
-      if (result.preferences) {
-        setPreferences(result.preferences);
-        setBrowserEndpoint(await currentBrowserEndpoint());
+      let next = preferences;
+      if (!browserSubscribed) {
+        const result = await enableBrowserPush(workspaceId, preferences.vapidPublicKey);
+        setPermission(result.permission);
+        if (!result.preferences) return;
+        next = result.preferences;
       }
+      if (reminder && !next.kinds.reminder)
+        next = await updateInboxPushPreferences(workspaceId, { ...next.kinds, reminder: true });
+      if (live.current && reminder?.browserReminder && reminder.status === 'fired') {
+        const registration = await navigator.serviceWorker.ready;
+        await registration.showNotification('Reminder', {
+          body: reminder.browserReminder,
+          tag: `reminder-${reminder.id}`,
+          data: { url: window.location.pathname },
+        });
+        live.current = false;
+      }
+      setPreferences(next);
+      setBrowserEndpoint(await currentBrowserEndpoint());
     } catch {
       setError('Could not enable browser notifications. Try again.');
     } finally {
       setEnabling(false);
     }
   };
+  const resume = useEffectEvent(() => void handleEnable());
+  useEffect(() => {
+    if (!waiting) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const check = () => {
+      if (signal.aborted) return;
+      const current = browserNotificationPermission();
+      setPermission(current);
+      if (current !== 'granted') return;
+      controller.abort();
+      setWaiting(false);
+      resume();
+    };
+    window.addEventListener('focus', check, { signal });
+    navigator.permissions
+      ?.query({ name: 'notifications' })
+      .then(status => {
+        status.addEventListener('change', check, { signal });
+        check();
+      })
+      .catch(() => {});
+    check();
+    return () => controller.abort();
+  }, [waiting, permission]);
+
+  const [requestPending, setRequestPending] = useState(false);
+  const requestForNewReminder = useEffectEvent(() => {
+    if (
+      !messageId ||
+      !reminder?.browserReminder ||
+      !preferences?.configured ||
+      !preferences.vapidPublicKey ||
+      !consumeLocalMessage(messageId)
+    )
+      return;
+    if (browserSubscribed && preferences.kinds.reminder) return;
+    live.current = true;
+    if (!preferences.kinds.reminder) return;
+    if (permission === 'granted') {
+      void handleEnable();
+      return;
+    }
+    setWaiting(true);
+    if (permission === 'default') {
+      setRequestPending(true);
+      const refresh = () => {
+        setRequestPending(false);
+        setPermission(browserNotificationPermission());
+      };
+      void Notification.requestPermission().then(refresh, refresh);
+    }
+  });
+  useEffect(() => {
+    if (preferences) requestForNewReminder();
+  }, [preferences, messageId]);
+
+  if (reminder && permission === 'denied')
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        Your browser blocked notifications. Open site settings and allow notifications for TulipFarm.
+      </p>
+    );
+  if (reminder && requestPending && permission === 'default')
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        Choose Allow in your browser’s notification prompt. If you don’t see it, check the address bar.
+      </p>
+    );
+  if (reminder && (permission === 'unsupported' || preferences?.configured === false))
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        Browser notifications are unavailable. You’ll still get reminders in your Inbox.
+      </p>
+    );
+
+  if (
+    dismissed ||
+    !preferences?.configured ||
+    !preferences.vapidPublicKey ||
+    (browserSubscribed && (!reminder || preferences.kinds.reminder)) ||
+    permission === 'denied' ||
+    permission === 'unsupported'
+  ) {
+    return null;
+  }
 
   const handleDismiss = () => {
     setDismissed(true);
+    if (reminder) return;
     try {
       window.localStorage.setItem(dismissedKey(workspaceId), String(Date.now() + dismissTtlMs));
     } catch {}
@@ -96,9 +199,13 @@ export function InboxPushPrompt({ workspaceId, openCount }: { workspaceId: strin
           <BellIcon size="sm" aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-foreground">Turn on browser notifications</p>
+          <p className="text-sm font-medium text-foreground">
+            {reminder ? 'Get reminders in this browser' : 'Turn on browser notifications'}
+          </p>
           <p className="text-xs text-muted-foreground">
-            Get desktop alerts when Inbox items arrive, even when TulipFarm isn’t open.
+            {reminder
+              ? 'Get a desktop alert when a reminder reaches your Inbox.'
+              : 'Get desktop alerts when Inbox items arrive, even when TulipFarm isn’t open.'}
           </p>
         </div>
       </div>
@@ -107,7 +214,13 @@ export function InboxPushPrompt({ workspaceId, openCount }: { workspaceId: strin
           Not now
         </Button>
         <Button size="sm" variant="outline" disabled={enabling} onClick={() => void handleEnable()}>
-          {enabling ? 'Turning on…' : 'Turn on'}
+          {enabling
+            ? 'Turning on…'
+            : !reminder
+              ? 'Turn on'
+              : browserSubscribed
+                ? 'Turn on reminders'
+                : 'Turn on browser notifications'}
         </Button>
       </div>
       {error && (

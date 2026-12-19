@@ -36,6 +36,7 @@ import { coachBrandNames, CoachBundleStrip, CoachPreviewPanel, CoachStepGlyph } 
 import { ChoiceCardsPopoverBody } from '@/features/coach/sidebar-coach';
 import { useInbox } from './inbox';
 import { InboxItemsList, useCodeSessionRequests } from './inbox-list';
+import { InboxPushPrompt } from './inbox-push-prompt';
 
 function formatResumeTime(iso: string): string {
   const date = new Date(iso);
@@ -535,6 +536,7 @@ export function HeaderInboxCoach({ workspaceId, workspaceSlug }: { workspaceId: 
                 </div>
               )}
 
+              <InboxPushPrompt workspaceId={workspaceId} />
               {hasNeedsAction && (
                 <section aria-label="Needs action" className="flex flex-col gap-2">
                   <div className="flex items-center justify-between px-0.5">
