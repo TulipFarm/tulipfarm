@@ -408,7 +408,7 @@ export function HeaderInboxCoach({ workspaceId, workspaceSlug }: { workspaceId: 
   const busy = coach.busy || running;
   const data = coach.state;
   const { remainingStarterSteps, attentionCards: cards, suggestionCards } = partitionCoachFeed(data);
-  const queue = useAttention(workspaceId, cards);
+  const queue = useAttention(workspaceId, cards, open);
   const { read: inbox, attentionCards, count: needsActionCount, visible: hasNeedsAction } = queue;
   const remainingStarter = remainingStarterSteps.length;
   const hasStarter = data !== null && data.starter.length > 0 && remainingStarter > 0;

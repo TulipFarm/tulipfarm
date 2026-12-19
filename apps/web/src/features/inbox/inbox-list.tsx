@@ -76,10 +76,10 @@ export function useCodeSessionRequests(workspaceId: string, enabled = true) {
   return { codeApi, codeRequests, refresh };
 }
 
-export function useAttention(workspaceId: string, cards: CoachCard[]) {
+export function useAttention(workspaceId: string, cards: CoachCard[], pollCodeRequests = true) {
   const [expanded, setExpanded] = useState({ decisions: false, blocked: false, activity: false });
   const read = useInbox(workspaceId);
-  const code = useCodeSessionRequests(workspaceId);
+  const code = useCodeSessionRequests(workspaceId, pollCodeRequests);
   const items = read.state.kind === 'ready' ? read.state.data.items : [];
   const decisions = items.filter(
     item => item.kind === 'waiting' || item.kind === 'assigned' || item.kind === 'reminder',
