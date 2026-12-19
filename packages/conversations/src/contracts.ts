@@ -281,6 +281,7 @@ export const chatSchema = z.object({
   model: conversationModelSchema.nullable().default(null),
   lastMessagePreview: z.string().nullable().optional(),
   needsReview: z.boolean().optional(),
+  working: z.boolean().optional(),
 });
 export const chatDestinationSchema = z.object({
   id: uuidSchema,

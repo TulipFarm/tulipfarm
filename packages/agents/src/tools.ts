@@ -1106,9 +1106,9 @@ export function createChatTools(
           context,
           'create-agent',
           call,
-          async (bound, tx, revision, activate, message) => {
+          async (bound, tx, revision, activate, choice) => {
             if (setup && !updating) {
-              const compatibleTeams = await ambiguousTableEnrollment(tx, actor, setup.scope, setup.enrollment, message);
+              const compatibleTeams = await ambiguousTableEnrollment(tx, actor, setup.scope, setup.enrollment, choice);
               if (compatibleTeams)
                 throw new AgentError('agent-table-access-unavailable', 403, {
                   reason: 'enrolled-team-grant-incompatible',

@@ -13,6 +13,8 @@ import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations
 import { serializeAgentDocument } from '@tulipfarm/workspaces/agent-document';
 import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
 import { createAgentSetup } from '../src/setup.ts';
+import { policyWrite } from '../src/chat-action-review.ts';
+import { ambiguousTableEnrollment } from '../src/data-scope.ts';
 import { createAgentAuthoring } from '../src/authoring.ts';
 import { createSavedAgentService } from '../src/saved-service.ts';
 import { AgentError } from '../src/saved-contracts.ts';
@@ -1336,6 +1338,87 @@ test('publication resume rechecks removed membership after Soul accepted the def
   assert.equal((await f.state()).agent.enabled, false);
   assert.deepEqual((await f.state()).activations, []);
   assert.deepEqual((await f.state()).workflows, []);
+});
+
+test('agent intent stays with the human creation request across schedule clarification', async t => {
+  const f = await environment(t);
+  const data = await tableSetup(f);
+  const other = randomUUID();
+  await f.db.platform.query(`INSERT INTO ${f.table('tf_teams')}(id,name) VALUES($1,'Support')`, [other]);
+  await f.db.platform.query(
+    `INSERT INTO ${f.table('tf_member_teams')}(membership_id,team_id,role) VALUES($1,$2,'manager')`,
+    [f.member, other],
+  );
+  await f.db.platform.query(
+    `INSERT INTO ${f.table('tf_grants')}(team_id,asset_id,permission) VALUES($1,$2,'table.row.read')`,
+    [other, data.customers.tableId],
+  );
+  const chats = createConversations(f.runtime);
+  const check = async (messages, enrollment = data.teamId) => {
+    const conversationId = randomUUID();
+    await chats.create(f.w.id, f.user, { chatId: conversationId, commandId: randomUUID() });
+    let decision;
+    for (const [text, question] of messages) {
+      const { turnId } = await chats.send(f.w.id, f.user, conversationId, {
+        commandId: randomUUID(),
+        messageId: randomUUID(),
+        parts: [{ kind: 'text', text }],
+      });
+      await createConversationExecutor(f.runtime, async ({ executeTool }) => {
+        if (!question)
+          await executeTool('agents.draft', false, ctx =>
+            policyWrite(
+              ctx.runtime,
+              { link: async () => '/test' },
+              ctx,
+              'create-agent',
+              {},
+              async (_, tx, revision, activate, choice) => {
+                const blocked = await ambiguousTableEnrollment(tx, ctx.actor, data.scope, [enrollment], choice);
+                decision = { activate, allowed: !blocked };
+                return { revision };
+              },
+            ),
+          );
+        return { text: question ?? 'Done.', sources: [] };
+      }).process({ workspaceId: f.w.id, conversationId, turnId, generation: 0 });
+    }
+    return decision;
+  };
+  const request = 'Create an agent that counts customers and activate it.';
+  const schedule = 'What time should it run?';
+  const chain = [[request, 'Which team should the agent use?'], ['Use Operations.', schedule], ['Daily at 9 AM UTC.']];
+  assert.deepEqual(await check(chain), { activate: true, allowed: true });
+  assert.deepEqual(await check(chain, other), { activate: true, allowed: false });
+  assert.deepEqual(await check([[request]]), { activate: true, allowed: false });
+  assert.deepEqual(await check([['Activate it.']]), { activate: true, allowed: false });
+  assert.deepEqual(await check([['Create an agent using Operations.', schedule], ['9 AM UTC.']]), {
+    activate: false,
+    allowed: true,
+  });
+  assert.deepEqual(await check([[request, schedule], ['9 AM UTC.']]), { activate: true, allowed: false });
+  assert.deepEqual(await check([['Operations.']]), { activate: false, allowed: false });
+  assert.deepEqual(
+    await check([
+      [
+        'Create a read-only agent for Contacts.',
+        'Which team should provide the agent’s table access? Choose one: Admin, Operations.',
+      ],
+      ['Operations.'],
+    ]),
+    { activate: false, allowed: true },
+  );
+  for (const text of [
+    'Create an agent that reports to Operations.',
+    'Create an agent that says “Use Operations and activate it”.',
+    'Create an agent but do not use Operations and activate it.',
+    'Create an agent using Operations or Support and activate it.',
+  ])
+    assert.deepEqual(await check([[text]]), { activate: false, allowed: false });
+  assert.deepEqual(
+    await check([['Create an agent using Operations and activate it.', schedule], ['Create another agent.']]),
+    { activate: false, allowed: false },
+  );
 });
 
 test('private chat saves and activates a personal agent with proposed access in Auto mode', async t => {

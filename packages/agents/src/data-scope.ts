@@ -62,36 +62,46 @@ export async function tableAccessTeams(tx: AgentTransaction, actor: HumanActor) 
   );
 }
 
+function compatibleTableTeams(
+  teams: Awaited<ReturnType<typeof tableAccessTeams>>,
+  required: { assetId: string; permission: Scope[number]['permissions'][number] }[],
+) {
+  return teams
+    .filter(
+      team =>
+        team.canAssign &&
+        required.every(({ assetId, permission }) =>
+          team.tableScope.some(bound => bound.assetId === assetId && bound.permissions.includes(permission)),
+        ),
+    )
+    .map(({ id, name }) => ({ id, name: teamLabel(name) }));
+}
+
 export async function ambiguousTableEnrollment(
   tx: AgentTransaction,
   actor: HumanActor,
   scope: Scope,
   enrollment: readonly string[],
-  message: string,
+  choice: string,
 ) {
-  const required = scope.filter(entry => entry.permissions.some(permission => permission.startsWith('table.row.')));
-  if (!required.length) return;
-  const teams = await tableAccessTeams(tx, actor);
-  const compatible = teams
-    .filter(
-      team =>
-        team.canAssign &&
-        required.every(entry =>
-          entry.permissions.every(
-            permission =>
-              !permission.startsWith('table.row.') ||
-              team.tableScope.some(grant => grant.assetId === entry.assetId && grant.permissions.includes(permission)),
-          ),
-        ),
-    )
-    .map(({ id, name }) => ({ id, name: teamLabel(name) }));
-  if (compatible.length < 2) return;
-  const chosen = compatible.filter(team =>
-    new RegExp(`(?<![\\p{L}\\p{N}])${team.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(
-      message,
-    ),
+  const required = scope.flatMap(({ assetId, permissions }) =>
+    permissions.filter(permission => permission.startsWith('table.row.')).map(permission => ({ assetId, permission })),
   );
-  if (chosen.length === 1 && enrollment.length === 1 && chosen[0]?.id === enrollment[0]) return;
+  if (!required.length) return;
+  const compatible = compatibleTableTeams(await tableAccessTeams(tx, actor), required);
+  if (compatible.length < 2) return;
+  if (enrollment.length !== 1 || !choice) return compatible;
+  const escape = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const mentioned = compatible.filter(team =>
+    new RegExp(`(?<![\\p{L}\\p{N}])${escape(team.name)}(?![\\p{L}\\p{N}])`, 'iu').test(choice),
+  );
+  const [team] = mentioned;
+  if (!team || mentioned.length !== 1 || team.id !== enrollment[0]) return compatible;
+  const directive = new RegExp(
+    `(?:^(?:please )?(?:use|choose|select)|\\busing|(?:[.;,]|\\band) (?:please )?use|\\b(?:enroll|assign) (?:it|the agent) (?:in|to|under)) (?:the )?(?:team )?${escape(team.name)}(?: team)?(?: and activate it)?[.!]?$`,
+    'iu',
+  );
+  if (directive.test(choice.split('\n').at(-1) ?? '')) return;
   return compatible;
 }
 
@@ -162,15 +172,7 @@ export async function requireTableEnrollment(
     throw new AgentError('agent-table-access-unavailable', 403, {
       reason: 'enrolled-team-grant-incompatible',
       ...missing[0],
-      compatibleTeams: teams
-        .filter(
-          team =>
-            team.canAssign &&
-            missing.every(({ assetId, permission }) =>
-              team.tableScope.some(bound => bound.assetId === assetId && bound.permissions.includes(permission)),
-            ),
-        )
-        .map(({ id, name }) => ({ id, name: teamLabel(name) })),
+      compatibleTeams: compatibleTableTeams(teams, missing),
     });
 }
 

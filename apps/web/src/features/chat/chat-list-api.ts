@@ -19,6 +19,7 @@ export const chatSchema = z.object({
   model: z.string().nullable().optional(),
   lastMessagePreview: z.string().nullable().optional(),
   needsReview: z.boolean().optional(),
+  working: z.boolean().optional(),
 });
 export const listSchema = z.object({ chats: z.array(chatSchema), nextCursor: z.string().nullable() });
 export const digestSchema = z.string().regex(/^[a-f0-9]{64}$/);

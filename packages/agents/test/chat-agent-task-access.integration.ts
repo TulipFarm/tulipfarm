@@ -93,6 +93,7 @@ async function environment(t) {
               call,
             ),
           [...sources],
+          call,
         );
         sources.push(...output.sources);
         return output.result;
@@ -111,6 +112,12 @@ async function environment(t) {
     assert.equal((await writer.prepare(w.id, outcome.receipt.commandId)).status, 'accepted');
     const active = await setup.advance(w.id, admin.userId, outcome.setupReceipt.commandId);
     assert.equal(active.status, 'active', active.error);
+    const history = await f.store.history(w.id, admin.userId, chatId);
+    const steps = history.messages.flatMap(message => message.tools ?? []).filter(tool => tool.tool === 'agents.draft');
+    assert.deepEqual(
+      steps.map(step => step.activityStatus),
+      ['completed'],
+    );
     return { ...draft, agentId: proposal.agent === 'new' ? draft.agentId : proposal.agent.id };
   }
   const engine = createTaskRuntime(

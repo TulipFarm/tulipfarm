@@ -710,8 +710,24 @@ export async function inferWithTools(
         if (current.status === 'active') return completeReply(`The agent is saved and active. ${link}`.trim(), true);
         if (current.status === 'saved' || current.status === 'accepted')
           return completeReply(`The agent definition was saved. ${link}`.trim(), true);
-        if (current.savedRevision && ['blocked', 'failed', 'conflict'].includes(current.status))
-          return completeReply(`The agent definition was saved, but setup is incomplete. ${link}`.trim(), true);
+        if (current.savedRevision && ['blocked', 'failed', 'conflict'].includes(current.status)) {
+          const failure = z
+            .object({ setupError: z.string().nullish(), error: z.string().nullish() })
+            .safeParse(value).data;
+          const code = failure?.setupError ?? failure?.error;
+          const reason =
+            code === 'activation-scope-exceeds-limits'
+              ? 'The requested data access exceeds the agent’s limits. Review the access and limits before activating.'
+              : code === 'setup-access-denied'
+                ? 'A required permission is missing. Review the agent’s access before activating.'
+                : current.status === 'conflict' || code?.endsWith('-conflict')
+                  ? 'The setup changed during activation. Review the latest version before activating.'
+                  : 'Open the agent to review the setup issue before activating.';
+          return completeReply(
+            `The agent definition was saved, but setup is incomplete. ${reason} ${link}`.trim(),
+            true,
+          );
+        }
         return completeReply('The agent change did not complete. Check the agent card for details.', true);
       }
       return completeReply('The request was submitted. The agent card shows the latest status.', true);

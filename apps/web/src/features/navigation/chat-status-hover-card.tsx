@@ -182,6 +182,17 @@ export function deriveChatStatus(chat: Chat, unread: boolean, triggers: readonly
     };
   }
 
+  if (chat.working) {
+    return {
+      kind: 'working',
+      label: 'Working',
+      happening: 'Your request is queued or in progress.',
+      summary: raw || 'Waiting for the next update.',
+      updatedLabel,
+      triggerSource,
+    };
+  }
+
   if (triggerCount >= 2 || (unread && triggerCount > 0 && /\b(draft|pricing|briefing)\b/.test(combined))) {
     return {
       kind: 'watching',

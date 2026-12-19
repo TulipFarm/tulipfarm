@@ -121,7 +121,7 @@ for (const [decision, status] of [
     }
   });
 
-test('a matching setup receipt preserves a saved definition when activation is blocked', () => {
+test('a matching setup receipt preserves a saved definition when activation is blocked', async t => {
   const setup = {
     commandId: '33333333-3333-4333-8333-333333333333',
     agentId,
@@ -140,6 +140,22 @@ test('a matching setup receipt preserves a saved definition when activation is b
     setupReceipt: setup,
   };
   const blocked = { ...setup, status: 'blocked', savedRevision: revision, error: 'activation-scope-exceeds-limits' };
+  const { result } = await replay(
+    t,
+    [
+      { calls: [use('agents.context')] },
+      { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] },
+      { text: 'The agent is being saved.' },
+    ],
+    async call =>
+      call.tool === 'agents.context'
+        ? context
+        : call.tool === 'agents.draft'
+          ? draft
+          : { ...blocked, error: null, setupError: blocked.error },
+    { completion: { status: 'waiting', reason: 'The agent is being saved.' } },
+  );
+  assert.match(result.text, /saved.*access.*limits/i);
   assert.equal(toolOutcomeStatus(draft, 'agents.draft'), 'waiting');
   assert.equal(toolOutcomeStatus({ ...draft, setupReceipt: blocked }, 'agents.draft'), 'blocked');
   const reply = (status: unknown) =>
