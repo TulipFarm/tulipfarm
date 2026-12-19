@@ -468,6 +468,25 @@ export const settings: readonly Setting[] = [
     description: '`direct`, `reverse-proxy`, or `azure-container-apps`: which proxy headers to trust.',
   },
   {
+    name: 'TULIPFARM_API_BINARY',
+    group: 'Runtime',
+    services: ['api'],
+    requirement: 'optional',
+    secret: false,
+    default: 'target/debug/tulipfarm-api',
+    description: 'Path to the Rust API executable. The API image sets this to `/usr/local/bin/tulipfarm-api`.',
+  },
+  {
+    name: 'TULIPFARM_API_FALLBACK',
+    group: 'Runtime',
+    services: ['api'],
+    requirement: 'optional',
+    secret: false,
+    default: '',
+    description:
+      'Loopback URL for Fastify when an external supervisor starts Rust separately. Leave unset for the API to start both processes.',
+  },
+  {
     name: 'GATEWAY_PROXY_MODE',
     group: 'Runtime',
     services: ['gateway'],
