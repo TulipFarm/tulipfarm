@@ -75,6 +75,34 @@ async function replay(t, replies, execute, { model = 'grok-4.3', capabilities, m
   return { result, requests };
 }
 
+for (const status of ['preparing', 'accepted', 'failed', 'conflict'])
+  test(`automatic agent save with ${status} command reports the result without another draft`, async t => {
+    const executed = [];
+    const reply = status === 'accepted' ? 'The agent definition was saved.' : 'The agent is being saved.';
+    const { result } = await replay(
+      t,
+      [
+        { calls: [use('agents.context')] },
+        { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] },
+        { text: reply },
+      ],
+      async call => {
+        executed.push(call.tool);
+        if (call.tool === 'agents.context') return context;
+        return {
+          decision: 'workspace-policy',
+          status: 'saving',
+          agentId,
+          url: `/sample/agents/${agentId}`,
+          receipt: { commandId: member, agentId, status, savedRevision: status === 'accepted' ? revision : null },
+        };
+      },
+      { completion: { status: status === 'preparing' ? 'waiting' : 'completed', reason: reply } },
+    );
+    assert.equal(result.text, status === 'failed' || status === 'conflict' ? stopped : reply);
+    assert.deepEqual(executed, ['agents.context', 'agents.draft']);
+  });
+
 for (const model of ['grok-4.3', 'Kimi-K2.6'])
   test(`${model} fills omitted workflow guards from this turn and normalizes null optional setup fields`, async t => {
     const input = draftInput();

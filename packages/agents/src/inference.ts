@@ -18,6 +18,7 @@ import {
   type WorkspaceDirectory,
 } from './workspace-directory.ts';
 import { z } from 'zod';
+import { agentCommandStatusSchema } from './saved-contracts.ts';
 import { estimateInputTokens } from '@tulipfarm/config';
 import {
   fallbackEligibleClasses,
@@ -333,6 +334,15 @@ export {
   completionCheckEvidence,
 } from './inference-claims.ts';
 export { inferDecision, inferSpecialist } from './inference-entrypoints.ts';
+
+const automaticAgentSave = z.object({
+  decision: z.literal('workspace-policy'),
+  status: z.literal('saving'),
+  agentId: z.uuid(),
+  receipt: agentCommandStatusSchema,
+  error: z.never().optional(),
+  executed: z.literal(true).optional(),
+});
 
 const narrationLimit = 2000;
 
@@ -2833,10 +2843,21 @@ export async function inferWithTools(
       if (call.tool === 'agents.read' && authoringTool === 'agents_read') {
         if (!value || typeof value !== 'object' || 'error' in value) authoringFailure = 'context';
       }
+      let executionStatus = toolOutcomeStatus(value, call.tool);
       if (call.tool === 'agents.draft') {
         authoringDraftBlocker = undefined;
+        const save = automaticAgentSave.safeParse(value).data;
         if (cardReceipt) authoringDraftMade = true;
-        else {
+        else if (save && save.agentId === save.receipt.agentId) {
+          const status = save.receipt.status;
+          if (status === 'preparing' || status === 'accepted') {
+            authoringDraftMade = true;
+            executionStatus = status === 'preparing' ? 'waiting' : 'completed';
+          } else {
+            authoringFailure = 'draft';
+            executionStatus = 'failed';
+          }
+        } else {
           const invalid = z
             .object({
               error: z.literal('invalid-arguments'),
@@ -2883,7 +2904,7 @@ export async function inferWithTools(
         executionStatus:
           value && typeof value === 'object' && 'executed' in value && value.executed === false
             ? 'skipped'
-            : toolOutcomeStatus(value, call.tool),
+            : executionStatus,
         ...(cardReceipt ? { cardReceipt } : {}),
         ...(reviewCard ? { reviewCard } : {}),
       };
