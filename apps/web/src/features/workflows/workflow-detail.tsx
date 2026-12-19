@@ -22,6 +22,8 @@ import { runStepProgress, workflowRunStates } from './run-projection';
 import { inputErrorNote, runErrorNote, runNote, stepNote, stepStatusLabel } from './run-notes';
 import { extractStepFailureMessage } from './failure-guidance';
 import { startedByPerson } from './triggers';
+import { formatWorkflowTime } from './format-time';
+import { runStatusLabel } from './workflow-summary';
 
 export type WorkflowReference =
   | { kind: 'draft'; chatId: string; draftId: string }
@@ -159,65 +161,75 @@ export function WorkflowRun({
   navigation?: ReactNode;
 }) {
   const read = useWorkflowRun(workspaceId, workflowId, runId);
-  const labels = {
-    queued: 'Queued',
-    running: 'Running',
-    waiting: 'Waiting',
-    completed: 'Completed',
-    cancelled: 'Cancelled',
-    blocked: 'Blocked',
-    failed: 'Failed',
-    skipped: 'Skipped',
-  };
   return (
     <WorkflowRead state={read.state} refresh={read.refresh}>
       {(detail, notice) => {
         const states = workflowRunStates(detail);
+        const { run, definition } = detail;
         return (
-          <NamedWorkflowViewer
-            workspaceId={workspaceId}
-            surface={surface}
-            view={{
-              key: `run:${workflowId}:${runId}:${detail.run.revision}`,
-              source: 'Run',
-              definition: detail.definition,
-              revisionLabel: 'Definition used by this run',
-              labels: { actor: detail.actor ? detail.actor.name : 'an unavailable person' },
-              ...(notice || read.delayed
-                ? { notice: notice ?? 'Automatic checks stopped. Refresh to check this run again.' }
-                : {}),
-              run: {
-                label: labels[detail.run.status],
-                status: detail.run.status,
-                states,
-                note:
-                  runNote(detail.run) ||
-                  'Only recorded progress is shown. Next eligible does not mean a step has started.',
-              },
-            }}
-            navigation={navigation}
-            onRefresh={() => void read.refresh()}
-            stepContent={id =>
-              id === '$trigger' ? (
-                <Disclosure title="Run input">
-                  <JsonBlock value={detail.run.input} filename="input.json" />
-                </Disclosure>
-              ) : (
-                <RunStepDetail
-                  workspaceId={workspaceId}
-                  workflowId={workflowId}
-                  runId={runId}
-                  runStatus={detail.run.status}
-                  onRetried={() => void read.refresh()}
-                  agent={detail.definition.steps.some(step => step.id === id && step.kind === 'agent')}
-                  receipt={detail.run.steps.find(step => step.stepId === id)}
-                  error={states[id] === 'failed' ? detail.run.error : null}
-                  step={detail.definition.steps.find(step => step.id === id)}
-                  input={detail.run.input}
-                />
-              )
-            }
-          />
+          <div className="space-y-3">
+            {navigation}
+            <div className="space-y-1 text-sm">
+              <h3 className="font-medium">
+                {runStatusLabel[run.status]} · {definition.name}
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                {run.source} · Created {formatWorkflowTime(run.createdAt)}
+                {run.scheduledFor && ` · Scheduled ${formatWorkflowTime(run.scheduledFor)}`}
+                {run.startedAt && ` · Started ${formatWorkflowTime(run.startedAt)}`}
+                {run.finishedAt && ` · Finished ${formatWorkflowTime(run.finishedAt)}`}
+              </p>
+              {runNote(run) && <p>{runNote(run)}</p>}
+              {run.error && run.status !== 'skipped' && <WorkflowRunError run={run} definition={definition} />}
+              {(notice || read.delayed) && <p role="status">{notice ?? 'Automatic checks stopped.'}</p>}
+            </div>
+            <WorkflowRunSteps run={run} definition={definition}>
+              <p className="break-all text-xs text-muted-foreground">Run {run.id}</p>
+            </WorkflowRunSteps>
+            <Disclosure title="Run diagram">
+              <NamedWorkflowViewer
+                workspaceId={workspaceId}
+                surface={surface}
+                view={{
+                  key: `run:${workflowId}:${runId}:${detail.run.revision}`,
+                  source: 'Run',
+                  definition: detail.definition,
+                  revisionLabel: 'Definition used by this run',
+                  labels: { actor: detail.actor ? detail.actor.name : 'an unavailable person' },
+                  ...(notice || read.delayed
+                    ? { notice: notice ?? 'Automatic checks stopped. Refresh to check this run again.' }
+                    : {}),
+                  run: {
+                    label: runStatusLabel[detail.run.status],
+                    status: detail.run.status,
+                    states,
+                    note: runNote(detail.run) ?? '',
+                  },
+                }}
+                onRefresh={() => void read.refresh()}
+                stepContent={id =>
+                  id === '$trigger' ? (
+                    <Disclosure title="Run input">
+                      <JsonBlock value={detail.run.input} filename="input.json" />
+                    </Disclosure>
+                  ) : (
+                    <RunStepDetail
+                      workspaceId={workspaceId}
+                      workflowId={workflowId}
+                      runId={runId}
+                      runStatus={detail.run.status}
+                      onRetried={() => void read.refresh()}
+                      agent={detail.definition.steps.some(step => step.id === id && step.kind === 'agent')}
+                      receipt={detail.run.steps.find(step => step.stepId === id)}
+                      error={states[id] === 'failed' ? detail.run.error : null}
+                      step={detail.definition.steps.find(step => step.id === id)}
+                      input={detail.run.input}
+                    />
+                  )
+                }
+              />
+            </Disclosure>
+          </div>
         );
       }}
     </WorkflowRead>
@@ -328,22 +340,39 @@ function RunStepDetail({
   );
 }
 
-export function WorkflowRunSteps({
+export function WorkflowRunDiagnostics({
   workspaceId,
   workflowId,
   run,
-  children,
 }: {
   workspaceId: string;
   workflowId: string;
   run: RunDetail['run'];
-  children: ReactNode;
 }) {
-  const read = useWorkflowDefinition(workspaceId, run.status === 'failed' ? workflowId : null, run.revision);
-  const progress =
-    run.status === 'failed' && read.state.kind === 'ready'
-      ? runStepProgress({ definition: read.state.data.definition, run })
-      : null;
+  const read = useWorkflowDefinition(
+    workspaceId,
+    run.status === 'failed' || (run.error && inputErrorNote(run.error, [], run.input)) ? workflowId : null,
+    run.revision,
+  );
+  const definition = read.state.kind === 'ready' ? read.state.data.definition : undefined;
+  return (
+    <>
+      {run.error && run.status !== 'skipped' && <WorkflowRunError run={run} definition={definition} />}
+      {(run.steps.length > 0 || run.status === 'failed') && <WorkflowRunSteps run={run} definition={definition} />}
+    </>
+  );
+}
+
+function WorkflowRunSteps({
+  definition,
+  run,
+  children,
+}: {
+  definition: RunDetail['definition'] | undefined;
+  run: RunDetail['run'];
+  children?: ReactNode;
+}) {
+  const progress = definition ? runStepProgress({ definition, run }) : null;
   const count = progress?.count ?? run.steps.length;
   const failed = progress?.failedStep;
   const title =
@@ -351,10 +380,10 @@ export function WorkflowRunSteps({
       ? 'Recorded workflow steps'
       : `${count} workflow ${count === 1 ? 'step' : 'steps'}${failed ? ` · failed at step ${failed.ordinal + 1}` : ''}`;
   return (
-    <Disclosure title={title}>
-      <ol className="space-y-2">
+    <Disclosure title={title} defaultOpen={!!children}>
+      <ol className="divide-y divide-border">
         {run.steps.map(step => (
-          <li key={step.stepId} className="min-w-0 space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-sm">
+          <li key={step.stepId} className="min-w-0 space-y-1 py-2 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-medium text-foreground">{step.stepId.replaceAll('_', ' ')}</p>
               <span className="text-xs text-muted-foreground">{stepStatusLabel(run.status, step.status)}</span>
@@ -384,28 +413,23 @@ export function WorkflowRunSteps({
   );
 }
 
-export function WorkflowRunError({
-  workspaceId,
-  workflowId,
+function WorkflowRunError({
+  definition,
   run,
 }: {
-  workspaceId: string;
-  workflowId: string;
+  definition: RunDetail['definition'] | undefined;
   run: RunDetail['run'];
 }) {
-  const isInputError = !!run.error && inputErrorNote(run.error, [], run.input) !== null;
-  const read = useWorkflowDefinition(workspaceId, isInputError ? workflowId : null, run.revision);
   let note = run.error ? runErrorNote(run.error) : null;
-  if (run.error && read.state.kind === 'ready') {
-    const definition = read.state.data.definition;
+  if (run.error && definition) {
     const states = workflowRunStates({ definition, run });
     const steps = definition.steps.filter(step => states[step.id] === 'failed');
     note = inputErrorNote(run.error, steps, run.input) ?? note;
   }
   return (
     <p role="alert" className="text-sm text-destructive">
-      {note ?? 'The run could not complete. Open its diagram to check the step that failed.'}
-      <span className="block font-mono text-xs">{run.error}</span>
+      {note ?? 'The run could not complete. Check the recorded steps for details.'}
+      {!note && <span className="block font-mono text-xs">{run.error}</span>}
     </p>
   );
 }

@@ -5,7 +5,7 @@ import { workflowLinkKey, type WorkflowLink } from './page-search';
 import { definitionProblems } from './definition-issues';
 
 type Workflow = z.infer<typeof workflowSchema>;
-type View = 'list' | 'definition' | 'runs' | 'settings';
+type View = 'list' | 'definition' | 'workflow' | 'runs' | 'settings';
 const initial: Definition = {
   version: 1,
   name: 'Review a request',
@@ -138,8 +138,8 @@ export function useWorkflowEditingSession({
             workflow: selected.id,
             ...(view === 'runs'
               ? { view: 'runs', ...(linkedRun ? { run: linkedRun } : {}) }
-              : view === 'settings'
-                ? { view: 'settings' }
+              : view === 'settings' || view === 'workflow'
+                ? { view }
                 : {}),
           }
         : {};
@@ -180,6 +180,7 @@ export function useWorkflowEditingSession({
       if (switchTo) open(switchTo.workflow);
     },
     showView: setView,
+    closeRun: () => setLinkedRun(null),
     openRun,
     saved: (workflow: Workflow) => {
       setSelected(workflow);

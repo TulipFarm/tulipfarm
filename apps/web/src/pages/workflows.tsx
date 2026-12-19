@@ -34,7 +34,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@tulipfarm/sprout/select';
-import { Status, type StatusState } from '@tulipfarm/sprout/status';
+import { Status } from '@tulipfarm/sprout/status';
+import { WorkflowDraftPreview } from '@/features/chat/workflow-draft-preview';
+import { runMark, runStatusLabel } from '@/features/workflows/workflow-summary';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@tulipfarm/sprout/tabs';
 import { ToggleGroup, ToggleGroupItem } from '@tulipfarm/sprout/toggle-group';
 import { workspaceRoute, workspaceWorkflowsRoute } from '@/router';
@@ -57,7 +59,7 @@ import { WorkflowRunHistoryTable, isRetryableRunStatus } from '@/features/workfl
 import { WorkflowRunForm } from '@/features/workflows/run-form';
 import { WorkflowSlackAction } from '@/features/workflows/slack-step';
 import { AgentStepStatus } from '@/features/workflows/agent-step-status';
-import { runIsLive, runErrorNote } from '@/features/workflows/run-notes';
+import { runIsLive, runErrorNote, runNote, runOrderReference } from '@/features/workflows/run-notes';
 import { extractStepFailureMessage, workflowFailureGuidance } from '@/features/workflows/failure-guidance';
 import { webhookTriggers } from '@/features/workflows/webhook-status';
 import { TriggerList } from '@/features/workflows/trigger-list';
@@ -75,7 +77,7 @@ import { WebhookSetup, type IssuedWebhookKey } from '@/features/workflows/webhoo
 import { WebhookDeliveries } from '@/features/workflows/webhook-deliveries';
 import { RowEventQueue } from '@/features/workflows/row-event-queue';
 import { WorkflowSharing, recordSourceDenied } from '@/features/workflows/sharing';
-import { TriggerIcon, WorkflowRow, disabledReasons, workflowState } from '@/features/workflows/workflow-summary';
+import { WorkflowRow, disabledReasons, workflowState } from '@/features/workflows/workflow-summary';
 
 type Workflow = z.infer<typeof workflowSchema>;
 type Command = { path: string; method: string; body: unknown };
@@ -145,6 +147,7 @@ function WorkflowPage({
   const [message, setMessage] = useState(''),
     [error, setError] = useState('');
   const [confirmArchive, setConfirmArchive] = useState(false);
+  const [preview, setPreview] = useState<Workflow | null>(null);
   const [focusTarget, setFocusTarget] = useState<
     'workflow-views' | 'workflow-run-diagram' | 'run-input' | 'coding-step-accounts' | `webhook-setup-${string}` | null
   >(null);
@@ -176,6 +179,7 @@ function WorkflowPage({
       setFocusTarget('workflow-run-diagram');
     },
     onOpen: () => {
+      setPreview(null);
       setError('');
       setMessage('');
       setWebhookKey(null);
@@ -187,6 +191,9 @@ function WorkflowPage({
     },
   });
   const { selected, view, choose, openRun, clear } = selection;
+  const draftOnly =
+    selected && !selected.archivedAt && !selected.activeRevision && !selected.enabled && !selected.disabledReason;
+  const tab = draftOnly && view !== 'settings' && !link.run ? 'workflow' : view;
   const setView = selection.showView;
   useEffect(() => {
     if (selected && link.start) {
@@ -196,12 +203,13 @@ function WorkflowPage({
   }, [selected?.id, link.start]);
   const historyRead = useWorkflowRuns(
     workspaceId,
-    selected ? selected.id : null,
+    selected && (!draftOnly || link.run) ? selected.id : null,
     view === 'runs' ? runStatus : null,
     view === 'runs' ? runPages : 1,
     view === 'runs' ? runTrigger : null,
   );
   const runs = historyRead.state.kind === 'ready' ? historyRead.state.data.runs : null;
+  const attention = runs?.filter(needsAttention);
   const latestFailedRun = !runStatus && !runTrigger && runs && runs[0]?.status === 'failed' ? runs[0] : null;
   const olderRuns = historyRead.state.kind === 'ready' && historyRead.state.data.nextCursor !== null;
   const blocked = busy || pending !== null;
@@ -505,11 +513,6 @@ function WorkflowPage({
       </AlertDialog>
       <PageHeader
         title={detail ? detail.definition.name : 'Workflows'}
-        description={
-          detail
-            ? undefined
-            : 'Automate repeatable work with schedules, webhooks, and agent steps. New workflows open in chat.'
-        }
         actions={detail ? refreshList : undefined}
         parent={
           detail
@@ -698,13 +701,9 @@ function WorkflowPage({
                 className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-3">
-                  <TriggerIcon triggers={liveTriggers(selected)} size="md" />
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-medium text-foreground">
-                      <span className="inline-flex items-center gap-1.5">
-                        <Status state={workflowState(selected).mark} size="sm" aria-hidden="true" tooltip={false} />
-                        {workflowState(selected).label}
-                      </span>
+                      <span className="inline-flex items-center gap-1.5">{workflowState(selected).label}</span>
                       <span className="text-muted-foreground">·</span>
                       <span className="font-normal text-muted-foreground">
                         {pendingChanges(selected) ? 'Live: ' : ''}
@@ -724,21 +723,14 @@ function WorkflowPage({
                   </div>
                 </div>
                 {!selected.archivedAt && (selected.capabilities.manage || selected.capabilities.invoke) && (
-                  <div className="flex shrink-0 flex-wrap gap-2">
-                    {selected.capabilities.invoke && (
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    {selected.enabled && selected.capabilities.invoke && (
                       <Button
-                        variant="outline"
+                        variant={selected.enabled && !pendingChanges(selected) ? 'default' : 'outline'}
                         state={
                           blocked
                             ? { kind: 'blocked', reason: 'Finish or retry the current request first.' }
-                            : !selected.enabled
-                              ? {
-                                  kind: 'blocked',
-                                  reason: selected.capabilities.manage
-                                    ? 'Activate the workflow to start runs.'
-                                    : 'Ask a workflow manager to activate this workflow.',
-                                }
-                              : { kind: 'ready' }
+                            : { kind: 'ready' }
                         }
                         onClick={() => {
                           setRunFormOpen(true);
@@ -759,7 +751,11 @@ function WorkflowPage({
                             ? { kind: 'blocked', reason: 'Finish or retry the current request first.' }
                             : { kind: 'ready' }
                         }
-                        onClick={() =>
+                        onClick={() => {
+                          if (!selected.enabled || pendingChanges(selected)) {
+                            setPreview(selected);
+                            return;
+                          }
                           void execute({
                             path: `${base}/${selected.id}/activation`,
                             method: 'POST',
@@ -767,21 +763,65 @@ function WorkflowPage({
                               commandId: crypto.randomUUID(),
                               expectedGeneration: selected.generation,
                               revision: selected.revision,
-                              enabled: !selected.enabled || selected.activeRevision !== selected.revision,
+                              enabled: false,
                             },
-                          })
-                        }
+                          });
+                        }}
                       >
                         {selected.enabled && selected.activeRevision === selected.revision
                           ? 'Disable workflow'
                           : selected.enabled
-                            ? 'Activate saved revision'
-                            : 'Activate workflow'}
+                            ? 'Review saved revision'
+                            : 'Review workflow'}
                       </Button>
                     )}
                   </div>
                 )}
               </section>
+              {preview &&
+                preview.id === selected.id &&
+                preview.revision === selected.revision &&
+                preview.generation === selected.generation &&
+                selected.capabilities.manage &&
+                !selected.archivedAt && (
+                  <AlertDialog
+                    open
+                    onOpenChange={open => {
+                      if (!open) setPreview(null);
+                    }}
+                  >
+                    <AlertDialogContent>
+                      <AlertDialogTitle>{preview.definition.name}</AlertDialogTitle>
+                      <AlertDialogDescription>
+                        {triggersLine(preview.definition.triggers, tableNames)}
+                      </AlertDialogDescription>
+                      <div className="max-h-80 overflow-y-auto">
+                        <WorkflowDraftPreview workspaceId={workspaceId} definition={preview.definition} />
+                      </div>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogAction
+                          disabled={blocked}
+                          onClick={() => {
+                            setPreview(null);
+                            void execute({
+                              path: `${base}/${preview.id}/activation`,
+                              method: 'POST',
+                              body: {
+                                commandId: crypto.randomUUID(),
+                                expectedGeneration: preview.generation,
+                                revision: preview.revision,
+                                enabled: true,
+                              },
+                            });
+                          }}
+                        >
+                          {preview.enabled ? 'Activate saved revision' : 'Activate workflow'}
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                )}
               {selected.archivedAt ? (
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                   <div className="min-w-0 flex-1">
@@ -819,7 +859,8 @@ function WorkflowPage({
                 </div>
               ) : (
                 <>
-                  {!selected.enabled &&
+                  {!draftOnly &&
+                    !selected.enabled &&
                     selected.disabledReason !== 'consecutive-failures' &&
                     (selected.disabledReason ? (
                       <Alert variant="destructive">
@@ -830,7 +871,7 @@ function WorkflowPage({
                         <AlertDescription>{disabledExplanation(selected)}</AlertDescription>
                       </Alert>
                     ))}
-                  {(selected.disabledReason === 'consecutive-failures' || latestFailedRun) &&
+                  {(selected.disabledReason === 'consecutive-failures' || (latestFailedRun && tab === 'runs')) &&
                     (() => {
                       const failedStep = latestFailedRun?.steps
                         .slice()
@@ -914,18 +955,100 @@ function WorkflowPage({
                 </>
               )}
               <Tabs
-                value={view}
-                onValueChange={value => setView(value === 'runs' || value === 'settings' ? value : 'definition')}
+                value={tab}
+                onValueChange={value =>
+                  setView(value === 'runs' || value === 'settings' || value === 'workflow' ? value : 'definition')
+                }
               >
                 <div className="max-w-full overflow-x-auto border-b border-border">
                   <TabsList variant="line" aria-label="Workflow views">
-                    <TabsTrigger value="definition">Overview</TabsTrigger>
-                    <TabsTrigger value="runs">Runs</TabsTrigger>
+                    {!draftOnly && !selected.archivedAt && <TabsTrigger value="definition">Overview</TabsTrigger>}
+                    {(!draftOnly || link.run) && <TabsTrigger value="runs">Runs</TabsTrigger>}
+                    <TabsTrigger value="workflow">Workflow</TabsTrigger>
                     {!selected.archivedAt && <TabsTrigger value="settings">Settings</TabsTrigger>}
                   </TabsList>
                 </div>
                 <TabsContent value="definition">
-                  <div className="space-y-8 pt-6">
+                  <div className="space-y-4 pt-3">
+                    <section aria-label="Needs attention" className="space-y-2">
+                      {!attention ? (
+                        <p role="status" className="text-sm text-muted-foreground">
+                          {historyRead.state.kind === 'loading' ? 'Loading runs…' : 'Run history unavailable'}
+                        </p>
+                      ) : !attention.length ? (
+                        <p className="text-sm">
+                          {runs?.length ? 'No recent runs need attention.' : 'No runs to show yet.'}
+                        </p>
+                      ) : (
+                        <>
+                          <h2 className="font-medium">Needs attention</h2>
+                          <ul className="divide-y divide-border">
+                            {attention.slice(0, 3).map(run => {
+                              const order = runOrderReference(run.input, run.source);
+                              const prompt = run.steps.find(step => step.status === 'waiting' && step.prompt)?.prompt;
+                              const reason =
+                                prompt ||
+                                (run.error && runErrorNote(run.error)) ||
+                                (run.status === 'failed' &&
+                                  (run.steps.map(step => extractStepFailureMessage(step.output)).find(Boolean) ||
+                                    'The run could not complete. Check the recorded steps for details.')) ||
+                                runNote(run) ||
+                                runStatusLabel[run.status];
+                              return (
+                                <li
+                                  key={run.id}
+                                  className="flex flex-col items-start gap-2 py-3 sm:flex-row sm:items-center sm:justify-between"
+                                >
+                                  <div className="min-w-0 space-y-1 text-sm wrap-anywhere">
+                                    {order && <p className="font-medium">Order {order}</p>}
+                                    <p className="line-clamp-3">{reason}</p>
+                                    <p className="text-xs text-muted-foreground">
+                                      {reason !== runStatusLabel[run.status] && `${runStatusLabel[run.status]} · `}
+                                      {formatWorkflowTime(run.createdAt)}
+                                      {!order &&
+                                        reason === runStatusLabel[run.status] &&
+                                        ` · Run ${run.id.slice(0, 8)}`}
+                                    </p>
+                                  </div>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    aria-label={order ? `Review run for order ${order}` : undefined}
+                                    onClick={() => {
+                                      filterRuns(null);
+                                      openRun(run.id);
+                                    }}
+                                  >
+                                    Review run
+                                  </Button>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                          {attention.length > 3 && (
+                            <Button
+                              variant="link"
+                              size="sm"
+                              onClick={() => {
+                                filterRuns(null);
+                                setView('runs');
+                              }}
+                            >
+                              View all runs
+                            </Button>
+                          )}
+                        </>
+                      )}
+                      {selected.activity?.lastSuccessAt && (
+                        <p className="text-sm text-muted-foreground">
+                          Last successful run: {formatWorkflowTime(selected.activity.lastSuccessAt)}
+                        </p>
+                      )}
+                    </section>
+                  </div>
+                </TabsContent>
+                <TabsContent value="workflow">
+                  <div className="space-y-4 pt-3">
                     <section aria-label="Workflow definition" className="min-w-0">
                       <WorkflowDefinition
                         workspaceId={workspaceId}
@@ -1032,13 +1155,20 @@ function WorkflowPage({
                       <section
                         id="workflow-run-diagram"
                         tabIndex={-1}
-                        aria-label="Selected run diagram"
+                        aria-label="Selected run details"
                         className="space-y-3"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <p className="text-sm font-medium text-foreground">Run details</p>
-                          <Button variant="outline" size="sm" onClick={() => setRunDiagram(null)}>
-                            Close run diagram
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              selection.closeRun();
+                              setRunDiagram(null);
+                            }}
+                          >
+                            Close run details
                           </Button>
                         </div>
                         <WorkflowRun
@@ -1475,16 +1605,8 @@ function commandError(error: RequestError) {
   };
   return errors[error.code] ?? 'The server rejected this change. Refresh and review your input before retrying.';
 }
-const runStatusLabel = {
-  queued: 'Queued',
-  running: 'Running workflow',
-  waiting: 'Waiting to continue',
-  completed: 'Completed',
-  failed: 'Failed',
-  cancelled: 'Cancelled',
-  blocked: 'Access denied',
-  skipped: 'Skipped',
-} as const;
+const needsAttention = (run: { status: RunStatus }) =>
+  run.status === 'waiting' || run.status === 'failed' || run.status === 'blocked';
 const runSourceLabel = {
   manual: 'Started by hand',
   webhook: 'Started by webhook',
@@ -1499,7 +1621,6 @@ const runSourceLabel = {
 } as const;
 const formatTime = (value: string) => formatWorkflowTime(value);
 function disabledExplanation(workflow: Workflow) {
-  if (!workflow.disabledReason && !workflow.activeRevision) return "Draft. It won't run until you activate it.";
   if (!workflow.disabledReason) return 'Disabled. Saving does not activate it.';
   const reason = disabledReasons[workflow.disabledReason];
   return `Disabled automatically because ${reason.explanation(workflow)}. ${workflow.capabilities.manage ? reason.recovery : 'Ask a workflow manager to restore access or update its trigger.'}`;
@@ -1514,16 +1635,6 @@ function pendingSchedule(workflow: Workflow, tableNames: ReadonlyMap<string, str
 function Count({ value }: { value: number | undefined }) {
   return <span className="min-w-4 text-muted-foreground tabular-nums">{value ?? ''}</span>;
 }
-const runMark: Record<RunStatus, StatusState> = {
-  queued: 'pending',
-  running: 'running',
-  waiting: 'paused',
-  completed: 'success',
-  failed: 'error',
-  cancelled: 'stopped',
-  blocked: 'error',
-  skipped: 'skipped',
-};
 function HumanResponse({ disabled, submit }: { disabled: boolean; submit: (output: unknown) => void }) {
   const [text, setText] = useState(''),
     [advanced, setAdvanced] = useState(false),

@@ -140,6 +140,7 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
 
       await page.goto(`${origin}/condition-step-proof/workflows`);
       await page.getByRole('link', { name: 'Big order check', exact: true }).click();
+      await page.getByRole('tab', { name: 'Workflow', exact: true }).click();
       const definition = page.getByRole('region', { name: 'Workflow definition' });
       await definition.getByRole('button', { name: 'Steps', exact: true }).click();
       const steps = definition.getByRole('list', { name: 'Workflow steps' });

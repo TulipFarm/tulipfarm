@@ -1,7 +1,7 @@
 import { z } from 'zod';
 export const workflowPageSearch = z.object({
   workflow: z.uuid().optional().catch(undefined),
-  view: z.enum(['runs', 'settings']).optional().catch(undefined),
+  view: z.enum(['runs', 'workflow', 'settings']).optional().catch(undefined),
   run: z.uuid().optional().catch(undefined),
   start: z.boolean().optional().catch(undefined),
 });

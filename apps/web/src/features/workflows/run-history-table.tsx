@@ -7,8 +7,8 @@ import { Status, type StatusState } from '@tulipfarm/sprout/status';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/data-grid';
 import { formatWorkflowTime } from '@/features/workflows/format-time';
 import { runIsLive, runNote } from '@/features/workflows/run-notes';
+import { WorkflowRunDiagnostics } from '@/features/workflows/workflow-detail';
 import { runTriggerName } from '@/features/workflows/triggers';
-import { WorkflowRunError, WorkflowRunSteps } from '@/features/workflows/workflow-detail';
 
 type Run = RunDetail['run'];
 
@@ -187,15 +187,7 @@ export function WorkflowRunHistoryTable({
                   />
                 </TableHead>
               )}
-              <TableHead scope="col">Status</TableHead>
-              <TableHead scope="col">Trigger</TableHead>
-              <TableHead scope="col">Timing</TableHead>
-              <TableHead scope="col" align="right">
-                Duration
-              </TableHead>
-              <TableHead scope="col" align="right">
-                Actions
-              </TableHead>
+              <TableHead scope="col">Outcome</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -221,20 +213,38 @@ export function WorkflowRunHistoryTable({
                     </TableCell>
                   )}
                   <TableCell>
-                    <div className="min-w-0 max-w-md space-y-2 whitespace-normal py-1">
-                      <div role="status" className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-                        <Status state={runMark[run.status]} size="sm" aria-hidden="true" tooltip={false} />
-                        {runStatusLabel[run.status]}
+                    <div className="flex flex-col gap-2 whitespace-normal py-1 md:flex-row md:items-center md:justify-between">
+                      <div className="min-w-0 space-y-1 md:flex-1">
+                        <div role="status" className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                          <Status state={runMark[run.status]} size="sm" aria-hidden="true" tooltip={false} />
+                          {runStatusLabel[run.status]}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {triggerText(run)} ·{' '}
+                          <time dateTime={run.createdAt}>Created {formatWorkflowTime(run.createdAt)}</time>
+                          {run.scheduledFor && (
+                            <time className="block" dateTime={run.scheduledFor}>
+                              Scheduled {formatWorkflowTime(run.scheduledFor)}
+                            </time>
+                          )}
+                          {run.startedAt && (
+                            <time className="block" dateTime={run.startedAt}>
+                              Started {formatWorkflowTime(run.startedAt)}
+                            </time>
+                          )}
+                          {run.finishedAt && (
+                            <time dateTime={run.finishedAt}>Finished {formatWorkflowTime(run.finishedAt)}</time>
+                          )}
+                          {run.startedAt && run.finishedAt && ` · ${formatDuration(run.startedAt, run.finishedAt)}`}
+                        </p>
+                        {note && <p className="text-xs text-muted-foreground">{note}</p>}
+                        <WorkflowRunDiagnostics workspaceId={workspaceId} workflowId={workflowId} run={run} />
+                        {waiting}
                       </div>
-                      {note && <p className="text-xs text-muted-foreground">{note}</p>}
-                      {run.error && run.status !== 'skipped' && (
-                        <WorkflowRunError workspaceId={workspaceId} workflowId={workflowId} run={run} />
-                      )}
-                      {waiting}
-                      <WorkflowRunSteps workspaceId={workspaceId} workflowId={workflowId} run={run}>
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <Button
                           role="link"
-                          variant="link"
+                          variant="outline"
                           size="sm"
                           nativeButton={false}
                           render={
@@ -247,66 +257,29 @@ export function WorkflowRunHistoryTable({
                             />
                           }
                         >
-                          Run {run.id}
+                          View run
                         </Button>
-                      </WorkflowRunSteps>
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <span className="text-xs text-muted-foreground">{triggerText(run)}</span>
-                  </TableCell>
-                  <TableCell>
-                    <div className="space-y-0.5 text-xs tabular-nums text-muted-foreground">
-                      <time dateTime={run.createdAt} className="block text-foreground">
-                        Created {formatWorkflowTime(run.createdAt)}
-                      </time>
-                      {run.scheduledFor && (
-                        <time dateTime={run.scheduledFor} className="block">
-                          Scheduled {formatWorkflowTime(run.scheduledFor)}
-                        </time>
-                      )}
-                      {run.startedAt && (
-                        <time dateTime={run.startedAt} className="block">
-                          Started {formatWorkflowTime(run.startedAt)}
-                        </time>
-                      )}
-                      {run.finishedAt && (
-                        <time dateTime={run.finishedAt} className="block">
-                          Finished {formatWorkflowTime(run.finishedAt)}
-                        </time>
-                      )}
-                    </div>
-                  </TableCell>
-                  <TableCell align="right">
-                    <span className="text-xs tabular-nums text-muted-foreground">
-                      {run.startedAt && run.finishedAt ? formatDuration(run.startedAt, run.finishedAt) : '—'}
-                    </span>
-                  </TableCell>
-                  <TableCell align="right">
-                    <div className="flex flex-wrap items-center justify-end gap-1.5">
-                      {isRetryableRunStatus(run.status) && !archived && (
-                        <Button
-                          variant="default"
-                          size="sm"
-                          disabled={blocked || !canInvoke || bulkProgress !== null}
-                          onClick={() => onRetry(run.id)}
-                        >
-                          Retry
-                        </Button>
-                      )}
-                      {runIsLive(run.status) && !archived && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={blocked || !canInvoke || bulkProgress !== null}
-                          onClick={() => onCancel(run.id)}
-                        >
-                          Cancel
-                        </Button>
-                      )}
-                      <Button variant="outline" size="sm" onClick={() => onOpenRun(run.id)}>
-                        View run diagram
-                      </Button>
+                        {isRetryableRunStatus(run.status) && !archived && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={blocked || !canInvoke || bulkProgress !== null}
+                            onClick={() => onRetry(run.id)}
+                          >
+                            Retry
+                          </Button>
+                        )}
+                        {runIsLive(run.status) && !archived && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={blocked || !canInvoke || bulkProgress !== null}
+                            onClick={() => onCancel(run.id)}
+                          >
+                            Cancel
+                          </Button>
+                        )}
+                      </div>
                     </div>
                   </TableCell>
                 </TableRow>

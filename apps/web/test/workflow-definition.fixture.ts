@@ -59,7 +59,10 @@ export async function openWorkflow(page, workflow) {
         new URL(response.url()).pathname.endsWith(`/workflows/${workflow.id}`) &&
         new URL(response.url()).searchParams.get('revision') === 'saved',
     ),
-    page.getByRole('link', { name: workflow.definition.name, exact: true }).click(),
+    page
+      .getByRole('link', { name: workflow.definition.name, exact: true })
+      .click()
+      .then(() => page.getByRole('tab', { name: 'Workflow', exact: true }).click()),
   ]);
   assert.equal(response.status(), 200);
   assert.equal((await response.json()).revision, workflow.revision);

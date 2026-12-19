@@ -70,7 +70,28 @@ export function runNote(run: Pick<z.infer<typeof runSchema>, 'source' | 'status'
   return `Scheduled for ${when(scheduledFor)}.`;
 }
 
+const orderInput = z.object({
+  order_id: z.union([
+    z
+      .string()
+      .trim()
+      .regex(/^[\w#.-]{1,64}$/),
+    z.int().nonnegative(),
+  ]),
+});
+
+const webhookOrder = z.object({ body: orderInput });
+export function runOrderReference(input: unknown, source: string) {
+  const order = orderInput.safeParse(input);
+  if (!order.success && source === 'webhook') {
+    const wrapped = webhookOrder.safeParse(input);
+    return wrapped.success ? String(wrapped.data.body.order_id) : null;
+  }
+  return order.success ? String(order.data.order_id) : null;
+}
+
 const runErrors: Record<string, string> = {
+  'transform-input-invalid': 'The workflow couldn’t prepare the data. Check for missing or invalid input values.',
   'table-input-invalid':
     'A table step received missing or invalid input. Check the input fields and their types in Input JSON, then run the workflow again.',
   'missing-value':

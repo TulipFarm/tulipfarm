@@ -222,7 +222,8 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
           steps: [{ id: 'copy', kind: 'transform', fields: { n: { kind: 'literal', value: 99 } } }],
         },
       });
-      await completedArticle.getByRole('button', { name: 'View run diagram', exact: true }).click();
+      await completedArticle.getByRole('link', { name: 'View run', exact: true }).click();
+      await page.getByText('Run diagram', { exact: true }).click();
       const diagram = page.getByRole('region', { name: 'Nightly copy workflow', exact: true });
       await diagram.waitFor();
       await diagram.locator('.workflow-node').first().waitFor();
@@ -254,7 +255,7 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
           else await page.screenshot({ path });
         }
       }
-      await page.getByRole('button', { name: 'Close run diagram', exact: true }).click();
+      await page.getByRole('button', { name: 'Close run details', exact: true }).click();
       await page.emulateMedia({ colorScheme: 'light' });
 
       const { agentId } = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);

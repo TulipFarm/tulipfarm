@@ -32,6 +32,7 @@ import {
   runHistoryQuerySchema,
   runSchema,
   statusSchema,
+  workflowActivitySchema,
   triggerSummary,
   unfinishedStatuses,
   type Trigger,
@@ -67,35 +68,40 @@ export function createWorkflowQueries(deps: {
   ) => Promise<void>;
 }) {
   const { options, providers, memberTransaction, read, authorizeSource, authorizeSources } = deps;
+  const visibleRun = (tx: AuthorizationTransaction) =>
+    `((r.sponsorship_id IS NULL AND r.membership_id=$2 AND (r.request_key LIKE 'manual:%' OR r.request_key LIKE 'event:%')) OR EXISTS (SELECT 1 FROM ${table(tx, 'tf_workflow_run_audience')} a WHERE a.run_id=r.id AND a.membership_id=$2))`;
   async function list(workspaceId: string, user: string, options: { archived?: boolean } = {}) {
     return memberTransaction(
       workspaceId,
       user,
       async tx => {
         const actor = await workflowMember(tx, user);
-        if (options.archived) {
-          if (tx.commonVersion < 1) return [];
-          const archived = (
-            await tx.client.query(
-              `SELECT w.id FROM ${table(tx, 'tf_workflows')} w WHERE w.archived_at IS NOT NULL AND ${readableWorkflow(tx, 'w', '$1')} ORDER BY w.archived_at DESC,w.id LIMIT 100`,
-              [actor.membershipId],
-            )
-          ).rows;
-          const result = [];
-          for (const row of archived) result.push(await read(tx, row.id, actor.membershipId));
-          return result;
-        }
+        if (options.archived && tx.commonVersion < 1) return [];
         const rows = (
           await tx.client.query(
-            `SELECT w.id FROM ${table(tx, 'tf_workflows')} w WHERE ${unarchived(tx, 'w')} AND ${readableWorkflow(tx, 'w', '$1')} ORDER BY w.id LIMIT 500`,
+            options.archived
+              ? `SELECT w.id FROM ${table(tx, 'tf_workflows')} w WHERE w.archived_at IS NOT NULL AND ${readableWorkflow(tx, 'w', '$1')} ORDER BY w.archived_at DESC,w.id LIMIT 100`
+              : `SELECT w.id FROM ${table(tx, 'tf_workflows')} w WHERE ${unarchived(tx, 'w')} AND ${readableWorkflow(tx, 'w', '$1')} ORDER BY w.id LIMIT 500`,
             [actor.membershipId],
           )
         ).rows;
         const result = [];
         for (const row of rows)
-          if (await hasGrant(tx, actor.membershipId, row.id, 'read'))
+          if (options.archived || (await hasGrant(tx, actor.membershipId, row.id, 'read')))
             result.push(await read(tx, row.id, actor.membershipId));
-        return result;
+        if (!result.length) return result;
+        const activity = await tx.client.query(
+          `SELECT r.workflow_id, ${utcInstant('max(r.finished_at)')} AS "lastSuccessAt"
+          FROM ${table(tx, 'tf_workflow_runs')} r
+          WHERE r.workflow_id=ANY($1) AND r.status='completed' AND ${visibleRun(tx)}
+          GROUP BY r.workflow_id`,
+          [result.map(item => item.id), actor.membershipId],
+        );
+        const summaries = new Map(activity.rows.map(row => [row.workflow_id, workflowActivitySchema.parse(row)]));
+        return result.map(item => ({
+          ...item,
+          activity: summaries.get(item.id) ?? { lastSuccessAt: null },
+        }));
       },
       'read',
     );
@@ -678,7 +684,7 @@ export function createWorkflowQueries(deps: {
       async tx => {
         const actor = await workflowMember(tx, user);
         await requireGrant(tx, actor.membershipId, id, 'read');
-        const visibleSql = `WITH visible AS (SELECT r.* FROM ${table(tx, 'tf_workflow_runs')} r WHERE workflow_id=$1 AND ((sponsorship_id IS NULL AND membership_id=$2 AND (request_key LIKE 'manual:%' OR request_key LIKE 'event:%')) OR EXISTS (SELECT 1 FROM ${table(tx, 'tf_workflow_run_audience')} a WHERE a.run_id=r.id AND a.membership_id=$2)))`;
+        const visibleSql = `WITH visible AS (SELECT r.* FROM ${table(tx, 'tf_workflow_runs')} r WHERE workflow_id=$1 AND ${visibleRun(tx)})`;
         const runs = async (statuses: readonly string[], limit: number | null, skips: readonly string[] = []) =>
           (
             await tx.client.query(

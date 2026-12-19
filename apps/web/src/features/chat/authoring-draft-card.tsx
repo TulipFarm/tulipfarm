@@ -65,7 +65,7 @@ export function AuthoringDraftCard({
   const write = useConversationCommand(api, () => {});
   const result = useRef<HTMLDivElement>(null);
   const submitted = useRef(false);
-  const [activateOnSave, setActivateOnSave] = useState(false);
+  const [previewDigest, setPreviewDigest] = useState<string | null>(null);
   const [savedWorkflowActive, setSavedWorkflowActive] = useState<boolean | null>(null);
   const [activatedNextRun, setActivatedNextRun] = useState<string | null | undefined>(undefined);
   const onWorkflowActive = useCallback((active: boolean, nextRunAt?: string | null) => {
@@ -246,6 +246,7 @@ export function AuthoringDraftCard({
   const workflow: WorkflowProposal | null =
     proposal.kind === 'workflow' || proposal.kind === 'workflow-activation' ? proposal : null;
   const noun = workflow ? 'workflow' : proposal.kind === 'agent' ? 'agent' : 'skill';
+  const previewNeeded = workflow && draft.digest !== previewDigest;
   const brands = proposal.kind === 'agent' ? toolBrands(proposal.input.definition.tools) : [];
   const updating = proposal.kind === 'agent' && proposal.input.expectedSavedRevision !== null;
   const activeWorkflow =
@@ -274,7 +275,7 @@ export function AuthoringDraftCard({
         draft.status === 'pending' ? (
           <>
             <Button
-              disabled={locked || slackUnchecked}
+              disabled={locked || (!previewNeeded && slackUnchecked)}
               aria-busy={write.state.kind === 'sending'}
               pendingLabel={
                 workflow
@@ -282,19 +283,27 @@ export function AuthoringDraftCard({
                     ? workflow.input.enabled
                       ? 'Activating workflow...'
                       : 'Disabling workflow...'
-                    : workflow.input.activate || handStartedDraft(workflow)
+                    : workflow.input.activate
                       ? 'Saving and activating...'
                       : 'Saving workflow...'
                   : undefined
               }
               state={workflow && write.state.kind === 'sending' ? { kind: 'busy' } : { kind: 'ready' }}
               onClick={() => {
-                if (workflow && handStartedDraft(workflow) && workflow.kind === 'workflow' && !workflow.input.activate)
-                  setActivateOnSave(true);
+                if (previewNeeded) {
+                  setPreviewDigest(draft.digest);
+                  return;
+                }
                 decide('save');
               }}
             >
-              {workflow ? workflowSaveLabel(workflow) : proposal.kind === 'agent' ? 'Save agent' : 'Save skill'}
+              {previewNeeded
+                ? 'Review workflow'
+                : workflow
+                  ? workflowSaveLabel(workflow)
+                  : proposal.kind === 'agent'
+                    ? 'Save agent'
+                    : 'Save skill'}
             </Button>
             <Button variant="ghost" disabled={locked} onClick={() => decide('dismiss')}>
               Not now
@@ -368,7 +377,7 @@ export function AuthoringDraftCard({
             </p>
           )}
           {draft.status === 'saved' && draft.outcome?.kind === 'workflow' && (
-            <WorkflowSavedActions outcome={draft.outcome} activateOnSave={activateOnSave} onActive={onWorkflowActive} />
+            <WorkflowSavedActions outcome={draft.outcome} onActive={onWorkflowActive} />
           )}
         </>
       }
@@ -399,7 +408,9 @@ export function AuthoringDraftCard({
       {workflow ? (
         <div className="space-y-3">
           {draft.status === 'pending' && <p className="text-sm text-muted-foreground">{workflowChange(workflow)}</p>}
-          <WorkflowDraftPreview workspaceId={workspace.id} definition={workflow.input.definition} />
+          {(draft.status !== 'pending' || !previewNeeded) && (
+            <WorkflowDraftPreview workspaceId={workspace.id} definition={workflow.input.definition} />
+          )}
           {workflow.input.definition.triggers.some(trigger => trigger.kind === 'github') && (
             <p className="text-sm">
               <GitHubInstallNote workspaceId={workspace.id} />

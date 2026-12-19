@@ -926,7 +926,11 @@ export const workflowTriggerSchema = z.object({
   webhook: triggerWebhookSchema.nullable(),
 });
 export type WorkflowTrigger = z.infer<typeof workflowTriggerSchema>;
+export const workflowActivitySchema = z.object({
+  lastSuccessAt: z.string().nullable(),
+});
 export const workflowSchema = z.object({
+  activity: workflowActivitySchema.optional(),
   id: idSchema,
   revision: idSchema,
   activeRevision: idSchema.nullable(),

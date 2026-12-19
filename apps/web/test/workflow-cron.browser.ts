@@ -150,6 +150,7 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       let viewer = await openWorkflow(page, hourly);
       await assertConfiguration(viewer, 0, hourly.definition.triggers);
       await sponsor('Hourly sync');
+      await page.getByRole('button', { name: 'Review workflow' }).click();
       await page.getByRole('button', { name: 'Activate workflow' }).click();
       await page.getByRole('button', { name: 'Disable workflow' }).waitFor();
       const interval = await saved('Hourly sync');
@@ -190,6 +191,7 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       viewer = await openWorkflow(page, monday);
       await assertConfiguration(viewer, 0, monday.definition.triggers);
       await sponsor('Monday report');
+      await page.getByRole('button', { name: 'Review workflow' }).click();
       await page.getByRole('button', { name: 'Activate workflow' }).click();
       await page.getByRole('button', { name: 'Disable workflow' }).waitFor();
       const cron = await saved('Monday report');
@@ -273,10 +275,11 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       assert.ok(scheduled);
       await history
         .locator(`#workflow-run-${scheduled.id}`)
-        .getByRole('button', { name: 'View run diagram', exact: true })
+        .getByRole('link', { name: 'View run', exact: true })
         .click();
-      const pinned = page.getByRole('region', { name: 'Selected run diagram', exact: true });
-      await pinned.getByRole('button', { name: 'Close run diagram', exact: true }).waitFor();
+      const pinned = page.getByRole('region', { name: 'Selected run details', exact: true });
+      await pinned.getByRole('button', { name: 'Close run details', exact: true }).waitFor();
+      await pinned.getByText('Run diagram', { exact: true }).click();
       await pinned.locator('.workflow-node').first().waitFor();
       await assertConfiguration(pinned, 0, interval.definition.triggers);
       assert.equal(

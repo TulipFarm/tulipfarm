@@ -10,11 +10,9 @@ import { workspaceRoute } from '@/router';
 
 export function WorkflowSavedActions({
   outcome,
-  activateOnSave,
   onActive,
 }: {
   outcome: Extract<DraftOutcome, { kind: 'workflow' }>;
-  activateOnSave: boolean;
   onActive: (active: boolean, nextRunAt?: string | null) => void;
 }) {
   const { workspace } = workspaceRoute.useRouteContext();
@@ -22,9 +20,7 @@ export function WorkflowSavedActions({
   const changes = useWorkflowChanges();
   const workflow = read.state.kind === 'ready' ? read.state.data.find(item => item.id === outcome.workflowId) : null;
   const [busy, setBusy] = useState(false),
-    [automatic, setAutomatic] = useState(false),
     [error, setError] = useState('');
-  const attempted = useRef(false);
   const command = useRef<{ commandId: string; expectedGeneration: number; revision: string; enabled: true } | null>(
     null,
   );
@@ -41,10 +37,9 @@ export function WorkflowSavedActions({
         ? 'Workflow saved. Ask a workflow manager to activate it.'
         : null;
 
-  async function activate(auto = false) {
+  async function activate() {
     if (!workflow || reason || busy) return;
     setBusy(true);
-    setAutomatic(auto);
     setError('');
     command.current ??= {
       commandId: crypto.randomUUID(),
@@ -75,26 +70,14 @@ export function WorkflowSavedActions({
   }
   useEffect(() => {
     if (workflow && outcome.activation !== 'activated') onActive(active);
-    if (
-      activateOnSave &&
-      workflow &&
-      !reason &&
-      !attempted.current &&
-      read.state.kind === 'ready' &&
-      !read.state.error &&
-      !read.state.refreshing
-    ) {
-      attempted.current = true;
-      if (!active) void activate(true);
-    }
-  }, [workflow, activateOnSave, active, reason, onActive, read.state]);
+  }, [workflow, active, onActive, outcome.activation]);
 
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-2">
         {!active && (
           <Button
-            pendingLabel={automatic ? 'Saving and activating...' : 'Activating workflow...'}
+            pendingLabel="Activating workflow..."
             state={busy ? { kind: 'busy' } : reason ? { kind: 'blocked', reason } : { kind: 'ready' }}
             onClick={() => void activate()}
           >

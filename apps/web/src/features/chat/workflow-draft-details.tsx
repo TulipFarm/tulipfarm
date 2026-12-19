@@ -29,8 +29,7 @@ type Filter = NonNullable<Extract<Trigger, { kind: 'record' | 'row' }>['filter']
 type TableStepSources = DraftView['workflowTableStepSources'];
 
 export function workflowSaveLabel(proposal: WorkflowProposal) {
-  if (proposal.kind === 'workflow')
-    return proposal.input.activate || handStartedDraft(proposal) ? 'Save and activate' : 'Save workflow';
+  if (proposal.kind === 'workflow') return proposal.input.activate ? 'Save and activate' : 'Save workflow';
   return proposal.input.enabled ? 'Activate workflow' : 'Disable workflow';
 }
 
@@ -59,8 +58,7 @@ export function WorkflowDraftDetails({
   onSlackReady: (id: string, ready: boolean) => void;
 }) {
   const { triggers, steps } = proposal.input.definition;
-  const runs =
-    proposal.kind === 'workflow' ? proposal.input.activate || handStartedDraft(proposal) : proposal.input.enabled;
+  const runs = proposal.kind === 'workflow' ? proposal.input.activate : proposal.input.enabled;
   const github = useGitHubNames(workspaceId, triggers);
   const firstRecord = triggers.find(trigger => trigger.kind === 'record')?.id;
   const firstRow = triggers.find(trigger => trigger.kind === 'row')?.id;
@@ -184,7 +182,7 @@ export function workflowChange(proposal: WorkflowProposal) {
     return proposal.input.enabled ? 'Activates the current revision' : 'Disables the workflow';
   const saved =
     proposal.input.expectedRevision === null ? 'Creates a new workflow' : 'Saves a new version of this workflow';
-  if (proposal.input.activate || handStartedDraft(proposal)) return `${saved} and activates it`;
+  if (proposal.input.activate) return `${saved} and activates it`;
   return proposal.input.expectedRevision === null
     ? `${saved}. It stays inactive.`
     : `${saved}. The live version doesn’t change.`;

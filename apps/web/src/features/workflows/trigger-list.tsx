@@ -346,7 +346,7 @@ export function TriggerList({
             return (
               <li key={item.id} className="rounded-xl border border-border bg-card">
                 <div className="flex flex-wrap items-center gap-3 p-3">
-                  <TriggerIcon trigger={item} />
+                  {(item.kind === 'github' || item.kind === 'gmail') && <TriggerIcon trigger={item} />}
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <p className="font-medium break-words">{name}</p>
                     {item.label.trim() && (
@@ -382,24 +382,28 @@ export function TriggerList({
                   )}
                   {editable && (
                     <div className="flex items-center gap-1">
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`Move ${name} up`}
-                        disabled={locked || index === 0}
-                        onClick={() => move(index, -1)}
-                      >
-                        <ArrowUpIcon aria-hidden="true" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`Move ${name} down`}
-                        disabled={locked || index === items.length - 1}
-                        onClick={() => move(index, 1)}
-                      >
-                        <ArrowDownIcon aria-hidden="true" />
-                      </Button>
+                      {items.length > 1 && (
+                        <>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`Move ${name} up`}
+                            disabled={locked || index === 0}
+                            onClick={() => move(index, -1)}
+                          >
+                            <ArrowUpIcon aria-hidden="true" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`Move ${name} down`}
+                            disabled={locked || index === items.length - 1}
+                            onClick={() => move(index, 1)}
+                          >
+                            <ArrowDownIcon aria-hidden="true" />
+                          </Button>
+                        </>
+                      )}
                       <Button
                         variant="ghost-destructive"
                         size="icon-sm"

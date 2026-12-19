@@ -261,16 +261,18 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         .getByRole('alert')
         .filter({ hasText: /Input field "name" is missing/ })
         .waitFor();
-      await article.getByRole('button', { name: 'View run diagram', exact: true }).click();
-      const viewer = page.getByRole('region', { name: 'Selected run diagram', exact: true });
+      await article.getByRole('link', { name: 'View run', exact: true }).click();
+      const viewer = page.getByRole('region', { name: 'Selected run details', exact: true });
+      await viewer.getByText('Run diagram', { exact: true }).click();
       await viewer.getByRole('button', { name: 'Steps', exact: true }).click();
       await viewer.getByRole('list', { name: 'Workflow steps', exact: true }).getByRole('button').last().click();
       await viewer
+        .getByRole('region', { name: 'Step details', exact: true })
         .getByRole('alert')
         .filter({ hasText: /Input field "name" is missing/ })
         .waitFor();
       await screenshot('missing-input-explanation');
-      await page.getByRole('button', { name: 'Close run diagram', exact: true }).click();
+      await page.getByRole('button', { name: 'Close run details', exact: true }).click();
       await form.getByLabel('Input JSON').fill('{"name":true}');
       const invalid = await run(named, 'Failed');
       await page
@@ -278,13 +280,12 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         .getByRole('alert')
         .filter({ hasText: /Input field "name" has an invalid value/ })
         .waitFor();
-      await page
-        .locator(`#workflow-run-${invalid.id}`)
-        .getByRole('button', { name: 'View run diagram', exact: true })
-        .click();
+      await page.locator(`#workflow-run-${invalid.id}`).getByRole('link', { name: 'View run', exact: true }).click();
+      await viewer.getByText('Run diagram', { exact: true }).click();
       await viewer.getByRole('button', { name: 'Steps', exact: true }).click();
       await viewer.getByRole('list', { name: 'Workflow steps', exact: true }).getByRole('button').last().click();
       await viewer
+        .getByRole('region', { name: 'Step details', exact: true })
         .getByRole('alert')
         .filter({ hasText: /Input field "name" has an invalid value/ })
         .waitFor();

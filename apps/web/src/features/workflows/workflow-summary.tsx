@@ -2,7 +2,6 @@ import { useId } from 'react';
 import { formatWorkflowTime } from './format-time';
 import {
   CalendarClockIcon,
-  ChevronRightIcon,
   ClockIcon,
   GitPullRequestIcon,
   type IconComponent,
@@ -24,6 +23,27 @@ import { liveTriggers, triggersLine } from './triggers';
 export { triggerLine } from './triggers';
 
 type Workflow = z.infer<typeof workflowSchema>;
+export const runStatusLabel = {
+  queued: 'Queued',
+  running: 'Running',
+  waiting: 'Waiting to continue',
+  completed: 'Completed',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+  blocked: 'Access denied',
+  skipped: 'Skipped',
+} as const;
+export const runMark = {
+  queued: 'pending',
+  running: 'running',
+  waiting: 'paused',
+  completed: 'success',
+  failed: 'error',
+  cancelled: 'stopped',
+  blocked: 'error',
+  skipped: 'skipped',
+} as const;
+
 export type WorkflowState = { mark: StatusState; label: string; detail?: string | undefined };
 
 const triggerBrands: Partial<Record<TriggerKind, Brand>> = {
@@ -87,6 +107,7 @@ export function WorkflowRow({
 }) {
   const id = useId();
   const triggers = liveTriggers(workflow);
+  const brand = triggers.length === 1 ? triggerBrands[triggers[0]!.kind as TriggerKind] : undefined;
   return (
     <a
       href={href}
@@ -100,19 +121,21 @@ export function WorkflowRow({
       }}
       className="flex min-h-16 items-center gap-3 px-4 py-3 outline-none transition-colors hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
     >
-      <TriggerIcon triggers={triggers} />
-      <span className="flex min-w-0 flex-1 flex-col gap-x-3 gap-y-1 sm:flex-row sm:items-center">
-        <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium text-foreground">{workflow.definition.name}</span>
-          <span id={`${id}-trigger`} className="block truncate text-sm text-muted-foreground">
-            {triggersLine(triggers, tableNames)}
-          </span>
-        </span>
-        <span id={`${id}-status`} className="sm:w-56 sm:shrink-0">
-          <StatusLine state={state} />
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium text-foreground wrap-anywhere">{workflow.definition.name}</span>
+        <span id={`${id}-trigger`} className="flex items-center gap-1.5 text-sm text-muted-foreground">
+          {brand && (
+            <span aria-hidden="true">
+              <BrandIcon brand={brand} size="inline" />
+            </span>
+          )}
+          <span className="min-w-0 wrap-anywhere">{triggersLine(triggers, tableNames)}</span>
         </span>
       </span>
-      <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+      <span id={`${id}-status`} className="max-w-2/5 text-right text-sm wrap-anywhere">
+        {state.label}
+        {state.detail && <span className="block text-xs text-muted-foreground">{state.detail}</span>}
+      </span>
     </a>
   );
 }

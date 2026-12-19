@@ -183,6 +183,7 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       let viewer = await openWorkflow(page, workflow);
       await assertConfiguration(viewer, 0, workflow.definition.triggers);
       await showWorkflowSettings(page);
+      await page.getByRole('button', { name: 'Review saved revision' }).click();
       await page.getByRole('button', { name: 'Activate saved revision' }).click();
       await page.getByRole('button', { name: 'Disable workflow' }).waitFor();
       assert.deepEqual((await service.list(w.id, w.userId)).find(item => item.id === id).activeTriggers[0].payload, {
@@ -260,6 +261,7 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       viewer = await openWorkflow(page, workflow);
       await assertConfiguration(viewer, 0, workflow.definition.triggers);
       await showWorkflowSettings(page);
+      await page.getByRole('button', { name: 'Review saved revision' }).click();
       await page.getByRole('button', { name: 'Activate saved revision' }).click();
       await page.getByRole('button', { name: 'Disable workflow' }).waitFor();
       assert.deepEqual(
@@ -302,6 +304,7 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         .waitFor();
       await endpointStatus.getByText('Receiving', { exact: true }).waitFor();
 
+      await page.getByRole('button', { name: 'Review saved revision' }).click();
       await page.getByRole('button', { name: 'Activate saved revision' }).click();
       await page.getByRole('button', { name: 'Disable workflow' }).waitFor();
       assert.equal(await setup.count(), 0);
@@ -316,6 +319,7 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       await showWorkflowSettings(page);
       await keyStatus.getByText('Not configured', { exact: true }).waitFor();
       await endpointStatus.getByText('Not receiving requests. Activate the saved revision to accept calls.').waitFor();
+      await page.getByRole('button', { name: 'Review saved revision' }).click();
       await page.getByRole('button', { name: 'Activate saved revision' }).click();
       await page.getByRole('button', { name: 'Disable workflow' }).waitFor();
       await endpointStatus.getByText('Not receiving requests. Create a key to start accepting calls.').waitFor();
@@ -488,8 +492,9 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       const article = page.locator(`#workflow-run-${testRun.id}`);
       await article.waitFor();
       assert.equal(await article.isVisible(), true, 'Open test run shows that run in run history');
-      const pinned = page.getByRole('region', { name: 'Selected run diagram', exact: true });
-      await pinned.getByRole('button', { name: 'Close run diagram', exact: true }).waitFor();
+      const pinned = page.getByRole('region', { name: 'Selected run details', exact: true });
+      await pinned.getByRole('button', { name: 'Close run details', exact: true }).waitFor();
+      await pinned.getByText('Run diagram', { exact: true }).click();
       await pinned.locator('.workflow-node').first().waitFor();
       assert.equal((await service.runDetail(w.id, w.userId, id, testRun.id)).run.revision, revision);
 
@@ -508,12 +513,15 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       await started.getByRole('button', { name: 'Open run' }).click();
       await page.locator(`#workflow-run-${runId}`).waitFor();
       assert.equal(await page.locator(`#workflow-run-${runId}`).isVisible(), true);
-      await pinned.getByRole('button', { name: 'Close run diagram', exact: true }).waitFor();
+      await pinned.getByRole('button', { name: 'Close run details', exact: true }).waitFor();
+      await pinned.getByText('Run diagram', { exact: true }).click();
       await pinned.locator('.workflow-node').first().waitFor();
 
       await showWorkflowSettings(page);
       await page.getByRole('button', { name: 'Disable workflow' }).click();
+      await page.getByRole('button', { name: 'Review workflow' }).click();
       await page.getByRole('button', { name: 'Activate workflow' }).waitFor();
+      await page.getByRole('button', { name: 'Cancel', exact: true }).click();
       await log.getByText('Activate the revision with this webhook to send a test event.').waitFor();
       assert.equal(await log.getByRole('button', { name: 'Send test event' }).isDisabled(), true);
 
