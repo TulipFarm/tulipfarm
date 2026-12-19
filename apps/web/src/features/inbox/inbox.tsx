@@ -75,6 +75,8 @@ export function useInbox(workspaceId: string) {
     key: ['inbox', workspaceId] as const,
     load: signal => readInbox(workspaceId, signal),
     staleTime: 15_000,
+    pollWhile: () => true,
+    interval: 15_000,
   });
 }
 

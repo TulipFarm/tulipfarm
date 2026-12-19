@@ -34,8 +34,7 @@ import { partitionCoachFeed } from '@/features/coach/coach-feed';
 import { CoachSlackBindPopoverBody } from '@/features/coach/coach-slack-popover';
 import { coachBrandNames, CoachBundleStrip, CoachPreviewPanel, CoachStepGlyph } from '@/features/coach/coach-visuals';
 import { ChoiceCardsPopoverBody } from '@/features/coach/sidebar-coach';
-import { useInbox } from './inbox';
-import { InboxItemsList, useCodeSessionRequests } from './inbox-list';
+import { AttentionList, useAttention } from './inbox-list';
 
 function formatResumeTime(iso: string): string {
   const date = new Date(iso);
@@ -397,8 +396,6 @@ export function HeaderInboxCoach({ workspaceId, workspaceSlug }: { workspaceId: 
   const [open, setOpen] = useState(false);
   const [running, setRunning] = useState(false);
   const [rememberedToast, setRememberedToast] = useState<string | null>(null);
-  const inbox = useInbox(workspaceId);
-  const { codeRequests } = useCodeSessionRequests(workspaceId, open);
   const coach = useCoach(workspaceId);
   const bud = useBud();
 
@@ -410,15 +407,14 @@ export function HeaderInboxCoach({ workspaceId, workspaceSlug }: { workspaceId: 
 
   const busy = coach.busy || running;
   const data = coach.state;
-  const inboxOpen = (inbox.state.kind === 'ready' ? inbox.state.data.open : 0) + codeRequests.length;
-  const { remainingStarterSteps, attentionCards, suggestionCards } = partitionCoachFeed(data);
+  const { remainingStarterSteps, attentionCards: cards, suggestionCards } = partitionCoachFeed(data);
+  const queue = useAttention(workspaceId, cards);
+  const { read: inbox, attentionCards, count: needsActionCount, visible: hasNeedsAction } = queue;
   const remainingStarter = remainingStarterSteps.length;
   const hasStarter = data !== null && data.starter.length > 0 && remainingStarter > 0;
   const visibleSuggestions = suggestionCards.slice(0, 2);
   const hiddenSuggestionsCount = Math.max(0, suggestionCards.length - visibleSuggestions.length);
-  const hasAttention = attentionCards.length > 0;
-  const needsActionCount = inboxOpen + attentionCards.length;
-  const hasNeedsAction = needsActionCount > 0 || inbox.state.kind === 'error';
+  const hasAttention = queue.blockedCount > 0;
   const hasBudFallback = !hasStarter && suggestionCards.length === 0 && !!bud?.state?.nudge?.presented;
   const hasSuggestions = hasStarter || visibleSuggestions.length > 0 || hasBudFallback;
   const suggestionsCount = suggestionCards.length + remainingStarter;
@@ -498,7 +494,7 @@ export function HeaderInboxCoach({ workspaceId, workspaceSlug }: { workspaceId: 
             </div>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto p-3">
+          <div className="min-h-0 flex-1 overflow-y-auto p-2 sm:p-3">
             <div className="flex flex-col gap-3.5">
               {coach.error && (
                 <div
@@ -536,27 +532,12 @@ export function HeaderInboxCoach({ workspaceId, workspaceSlug }: { workspaceId: 
               )}
 
               {hasNeedsAction && (
-                <section aria-label="Needs action" className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between px-0.5">
-                    <span className="text-xs font-medium text-muted-foreground">Needs action</span>
-                    {needsActionCount > 0 && (
-                      <Badge variant={hasAttention ? 'warning' : 'secondary'} size="chip">
-                        {needsActionCount}
-                      </Badge>
-                    )}
-                  </div>
-
-                  {(inboxOpen > 0 || inbox.state.kind === 'error') && (
-                    <InboxItemsList
-                      workspaceId={workspaceId}
-                      workspaceSlug={workspaceSlug}
-                      compact
-                      maxItems={5}
-                      showEmpty={false}
-                      onNavigate={() => setOpen(false)}
-                    />
-                  )}
-
+                <AttentionList
+                  queue={queue}
+                  workspaceId={workspaceId}
+                  workspaceSlug={workspaceSlug}
+                  onNavigate={() => setOpen(false)}
+                >
                   {attentionCards.map(card => (
                     <PopoverCoachCard
                       key={card.fingerprint}
@@ -572,7 +553,7 @@ export function HeaderInboxCoach({ workspaceId, workspaceSlug }: { workspaceId: 
                       onOpenHub={() => setOpen(false)}
                     />
                   ))}
-                </section>
+                </AttentionList>
               )}
 
               {hasSuggestions && (
@@ -586,6 +567,21 @@ export function HeaderInboxCoach({ workspaceId, workspaceSlug }: { workspaceId: 
                     )}
                   </div>
 
+                  {visibleSuggestions.map(card => (
+                    <PopoverCoachCard
+                      key={card.fingerprint}
+                      workspaceId={workspaceId}
+                      workspaceSlug={workspaceSlug}
+                      card={card}
+                      busy={busy}
+                      onDirectAction={execute}
+                      onSelectChoice={handleChoice}
+                      onDismiss={() => void coach.dismiss(card.fingerprint, card.id, { pauseSidebar: false })}
+                      onSnooze={hours => void coach.snooze(hours)}
+                      onConnected={coach.refresh}
+                      onOpenHub={() => setOpen(false)}
+                    />
+                  ))}
                   {hasStarter && data && (
                     <section
                       aria-label="Getting started"
@@ -626,26 +622,17 @@ export function HeaderInboxCoach({ workspaceId, workspaceSlug }: { workspaceId: 
                     </section>
                   )}
 
-                  {visibleSuggestions.map(card => (
-                    <PopoverCoachCard
-                      key={card.fingerprint}
-                      workspaceId={workspaceId}
-                      workspaceSlug={workspaceSlug}
-                      card={card}
-                      busy={busy}
-                      onDirectAction={execute}
-                      onSelectChoice={handleChoice}
-                      onDismiss={() => void coach.dismiss(card.fingerprint, card.id, { pauseSidebar: false })}
-                      onSnooze={hours => void coach.snooze(hours)}
-                      onConnected={coach.refresh}
-                      onOpenHub={() => setOpen(false)}
-                    />
-                  ))}
-
                   {hasBudFallback && <PopoverBudNudge onAccept={() => setOpen(false)} />}
                 </section>
               )}
 
+              <AttentionList
+                activityOnly
+                queue={queue}
+                workspaceId={workspaceId}
+                workspaceSlug={workspaceSlug}
+                onNavigate={() => setOpen(false)}
+              />
               {!hasNeedsAction && !hasSuggestions && inbox.state.kind === 'ready' && !coach.loading && (
                 <StatePanel
                   kind="empty"

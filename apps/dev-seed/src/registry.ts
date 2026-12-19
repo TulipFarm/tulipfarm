@@ -4,6 +4,8 @@ import { ensureChats, ensureProject } from './chats.ts';
 import { addRows, ensureTable, tableTemplates } from './tables.ts';
 import { ensureMember, ensureTeam, ensureUser, ensureWorkspace, seedEmailDomain } from './workspace.ts';
 import { extraGenerators } from './extras.ts';
+import { commonCompatibility } from '@tulipfarm/workspaces/storage';
+import { seedRichInbox } from './inbox.ts';
 import { seedAgentBuilder } from './agent-builder.ts';
 import { seedOngoingAgents } from './ongoing-agents.ts';
 import { number, primaryTeam, text, type Generator, type Options, type Target } from './options.ts';
@@ -250,6 +252,9 @@ export const scenarios: Scenario[] = [
       for (const name of ['workflow', 'knowledge', 'default-knowledge', 'files'])
         await runGenerator(context, target, name, {});
       await runGenerator(context, target, 'tasks', { count: '3' });
+      await context.runtime.transaction(workspace.id, commonCompatibility, ({ client, schema }) =>
+        seedRichInbox(client, schema, workspace.id, user.id, mia.id, workspace.entities.tasks![0]!.id),
+      );
       const second = await ensureWorkspace(context, user, {
         slug: 'seed-rich-sandbox',
         name: 'Seed Sandbox',

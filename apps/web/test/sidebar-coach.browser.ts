@@ -548,22 +548,28 @@ test(
         true,
         'clicking Restore calls /coach/restore with the card fingerprint',
       );
-      await page.getByRole('heading', { name: 'Needs action', exact: true }).waitFor();
+      await page.getByRole('region', { name: 'Blocked', exact: true }).waitFor();
       await page.getByText('Fix failing workflow: Nightly Sync', { exact: true }).waitFor();
       await page.getByRole('heading', { name: 'Suggestions', exact: true }).waitFor();
       await page.getByText('Asked 4× across 3 chats', { exact: true }).waitFor();
       await page.getByRole('button', { name: 'Sample', exact: true }).click();
       await page.getByText('Dry-run sample', { exact: true }).waitFor();
       await page.getByText('Overdue accounts digest', { exact: true }).waitFor();
+      assert.equal(await page.getByText('Engineering Release System', { exact: true }).count(), 0);
+      await page
+        .getByRole('region', { name: 'Suggestions' })
+        .getByRole('button', { name: /Show \d+ more/ })
+        .click();
       await page.getByText('Engineering Release System', { exact: true }).waitFor();
       await page.getByText('Release Tracker', { exact: true }).waitFor();
       await page.getByText('Live 7-day sample', { exact: true }).waitFor();
       await page.getByText('Fix billing retry race', { exact: true }).waitFor();
-      await page.getByRole('button', { name: /Show \d+ more/ }).click();
       await page.getByRole('button', { name: 'Choose sources', exact: true }).click();
       await page.waitForURL('**/acme/integrations/google-drive?tab=knowledge');
       await page.goto(`${origin}/acme/hello`);
-      await page.getByRole('button', { name: /Personalize Bud \(1\)/ }).click();
+      const questions = page.getByRole('region', { name: 'Personalize Bud' });
+      await questions.getByRole('button', { name: 'Operations', exact: true }).waitFor();
+      assert.equal(await questions.getByRole('button', { name: /Show .* more/ }).count(), 0);
       await Promise.all([
         page.waitForResponse(res => res.url().endsWith('/coach/answer') && res.status() === 200),
         page.getByRole('button', { name: 'Operations', exact: true }).click(),
@@ -599,6 +605,15 @@ test(
         version: 2,
       });
       await starter.waitFor();
+
+      await page.goto(`${origin}/acme/hello`);
+      const setup = page.getByRole('region', { name: 'Getting started' });
+      await setup.getByRole('button', { name: 'Show 1 more' }).waitFor();
+      assert.equal(await setup.getByRole('listitem').count(), 1);
+      await setup.getByRole('button', { name: 'Show 1 more' }).click();
+      assert.equal(await setup.getByRole('listitem').count(), 2);
+      await setup.getByRole('button', { name: 'Show less' }).click();
+      assert.equal(await setup.getByRole('listitem').count(), 1);
 
       assert.deepEqual(errors, [], 'no uncaught page errors');
     } finally {

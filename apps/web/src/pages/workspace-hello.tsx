@@ -8,7 +8,6 @@ import {
   CloseIcon,
   RefreshIcon,
   SparklesIcon,
-  WarningIcon,
 } from '@tulipfarm/icons';
 import type {
   CoachAction,
@@ -35,8 +34,7 @@ import { partitionCoachFeed } from '@/features/coach/coach-feed';
 import { CoachSlackBindPopoverBody } from '@/features/coach/coach-slack-popover';
 import { coachBrandNames, CoachBundleStrip, CoachStepGlyph } from '@/features/coach/coach-visuals';
 import { ChoiceCardsPopoverBody } from '@/features/coach/sidebar-coach';
-import { useInbox } from '@/features/inbox/inbox';
-import { InboxItemsList, useCodeSessionRequests } from '@/features/inbox/inbox-list';
+import { AttentionList, useAttention } from '@/features/inbox/inbox-list';
 import { workspaceRoute } from '@/router';
 
 function formatResumeTime(iso: string): string {
@@ -200,7 +198,7 @@ function HubCoachRow({
     name: coachBrandNames(brand),
   }));
   const choices = card.choices ?? [];
-  const actionVariant = emphasis === 'action' ? 'default' : 'outline';
+  const actionVariant = emphasis === 'action' || card.category === 'graduation' ? 'default' : 'outline';
 
   return (
     <li className="flex flex-col gap-2.5 px-4 py-3.5">
@@ -224,13 +222,15 @@ function HubCoachRow({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <h3 className="text-sm font-medium text-foreground">{card.title}</h3>
-              {card.evidence && (
-                <Badge variant={card.category === 'graduation' ? 'info' : 'secondary'} size="chip">
+              {card.evidence && card.category !== 'graduation' && (
+                <Badge variant="secondary" size="chip">
                   {card.evidence}
                 </Badge>
               )}
             </div>
-            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{card.description}</p>
+            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+              {card.category === 'graduation' && card.evidence ? card.evidence : card.description}
+            </p>
           </div>
         </div>
 
@@ -484,10 +484,8 @@ export function WorkspaceHelloPage() {
   const search = useLocation({ select: location => location.searchStr });
   const forcedState = import.meta.env.DEV ? new URLSearchParams(search).get('state') : null;
   const coach = useCoach(workspace.id);
-  const inbox = useInbox(workspace.id);
-  const { codeRequests, refresh: refreshCodeRequests } = useCodeSessionRequests(workspace.id);
   const [running, setRunning] = useState(false);
-  const [starterExpanded, setStarterExpanded] = useState(true);
+  const [starterExpanded, setStarterExpanded] = useState(false);
   const [showAllSuggestions, setShowAllSuggestions] = useState(false);
   const [showQuestions, setShowQuestions] = useState(false);
   const [showCompletedSetup, setShowCompletedSetup] = useState(false);
@@ -534,8 +532,10 @@ export function WorkspaceHelloPage() {
 
   const isGenerating =
     data?.context?.recommendationsStatus === 'pending' || data?.context?.recommendationsStatus === 'running';
-  const { remainingStarterSteps, attentionCards, suggestionCards, questionCards } = partitionCoachFeed(data);
-  const visibleSuggestions = showAllSuggestions ? suggestionCards : suggestionCards.slice(0, 3);
+  const { remainingStarterSteps, attentionCards: cards, suggestionCards, questionCards } = partitionCoachFeed(data);
+  const queue = useAttention(workspace.id, cards);
+  const { read: inbox, attentionCards, visible: hasNeedsAction } = queue;
+  const visibleSuggestions = showAllSuggestions ? suggestionCards : suggestionCards.slice(0, 1);
   const hiddenSuggestionsCount = Math.max(0, suggestionCards.length - visibleSuggestions.length);
   const dismissed = data ? data.dismissed : [];
   const remembered = data ? data.remembered : [];
@@ -544,16 +544,13 @@ export function WorkspaceHelloPage() {
   const showStarter = data !== null && data.starter.length > 0 && remainingStarter > 0;
   const hasCompletedStarter =
     data !== null && data.starter.length > 0 && data.progress.completed >= data.progress.total;
-  const inboxCount = (inbox.state.kind === 'ready' ? inbox.state.data.open : 0) + codeRequests.length;
-  const needsActionCount = inboxCount + attentionCards.length;
-  const hasNeedsAction = needsActionCount > 0 || inbox.state.kind === 'error';
-  const suggestionsCount = suggestionCards.length + remainingStarter;
+  const suggestionsCount = suggestionCards.length;
   const hasSuggestions = briefing !== null || showStarter || suggestionCards.length > 0;
   const hasAnyActiveContent = hasNeedsAction || hasSuggestions || questionCards.length > 0;
 
   const refreshAll = () => {
     void inbox.refresh();
-    void refreshCodeRequests();
+    void queue.code.refresh();
     void coach.triggerRefresh();
   };
 
@@ -634,23 +631,7 @@ export function WorkspaceHelloPage() {
           )}
 
           {hasNeedsAction && (
-            <section aria-label="Needs action" className="flex flex-col gap-2.5">
-              <div className="flex items-center gap-2 px-0.5">
-                <span className="flex size-4 items-center justify-center text-warning">
-                  <WarningIcon size="sm" aria-hidden="true" />
-                </span>
-                <h2 className="text-sm font-semibold text-foreground">Needs action</h2>
-                {needsActionCount > 0 && (
-                  <Badge variant={attentionCards.length > 0 ? 'warning' : 'secondary'} size="chip">
-                    {needsActionCount}
-                  </Badge>
-                )}
-              </div>
-
-              {(inboxCount > 0 || inbox.state.kind === 'error') && (
-                <InboxItemsList workspaceId={workspace.id} workspaceSlug={workspace.slug} showEmpty={false} />
-              )}
-
+            <AttentionList queue={queue} workspaceId={workspace.id} workspaceSlug={workspace.slug}>
               {attentionCards.length > 0 && (
                 <ul className="divide-y divide-border rounded-xl border border-border bg-card">
                   {attentionCards.map(card => (
@@ -668,7 +649,7 @@ export function WorkspaceHelloPage() {
                   ))}
                 </ul>
               )}
-            </section>
+            </AttentionList>
           )}
 
           {isLoading ? (
@@ -701,6 +682,36 @@ export function WorkspaceHelloPage() {
                     )}
                   </div>
 
+                  {visibleSuggestions.length > 0 && (
+                    <div className="flex flex-col gap-2">
+                      <ul className="divide-y divide-border rounded-xl border border-border bg-card">
+                        {visibleSuggestions.map(card => (
+                          <HubCoachRow
+                            key={card.fingerprint}
+                            workspaceId={workspace.id}
+                            card={card}
+                            busy={busy}
+                            onDirectAction={execute}
+                            onSelectChoice={handleChoice}
+                            onDismiss={() => void coach.dismiss(card.fingerprint, card.id, { pauseSidebar: false })}
+                            onRefresh={coach.refresh}
+                          />
+                        ))}
+                      </ul>
+                      {suggestionCards.length > 1 && (
+                        <div className="flex justify-start">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-expanded={showAllSuggestions}
+                            onClick={() => setShowAllSuggestions(current => !current)}
+                          >
+                            {showAllSuggestions ? 'Show less' : `Show ${hiddenSuggestionsCount} more`}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                   {briefing && (
                     <TeammateBriefingCard
                       workspaceName={workspace.name}
@@ -742,19 +753,14 @@ export function WorkspaceHelloPage() {
                   )}
 
                   {showStarter && (
-                    <div aria-label="Getting started" className="rounded-xl border border-border bg-card">
-                      <div className="flex items-center justify-between gap-3 px-2.5 py-2">
-                        <Button variant="ghost" size="sm" onClick={() => setStarterExpanded(current => !current)}>
-                          {starterExpanded ? (
-                            <ChevronDownIcon size="sm" aria-hidden="true" />
-                          ) : (
-                            <ChevronRightIcon size="sm" aria-hidden="true" />
-                          )}
+                    <section aria-label="Getting started" className="flex flex-col gap-2">
+                      <div className="flex items-center justify-between gap-3 py-2">
+                        <h2 className="flex flex-wrap items-center gap-2 text-sm font-semibold">
                           Getting started
                           <span className="text-xs font-normal text-muted-foreground">
                             {data.progress.completed}/{data.progress.total} done
                           </span>
-                        </Button>
+                        </h2>
                         <div className="mr-1.5 w-16 shrink-0 sm:w-24">
                           <Progress
                             value={
@@ -766,48 +772,32 @@ export function WorkspaceHelloPage() {
                           />
                         </div>
                       </div>
-                      {starterExpanded && (
-                        <ul className="divide-y divide-border border-t border-border">
-                          {remainingStarterSteps.map(step => (
-                            <HubStarterRow
-                              key={step.id}
-                              workspaceId={workspace.id}
-                              step={step}
-                              busy={busy}
-                              onDirectAction={execute}
-                              onSelectChoice={handleChoice}
-                              onRefresh={coach.refresh}
-                            />
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  )}
-
-                  {visibleSuggestions.length > 0 && (
-                    <div className="flex flex-col gap-2">
                       <ul className="divide-y divide-border rounded-xl border border-border bg-card">
-                        {visibleSuggestions.map(card => (
-                          <HubCoachRow
-                            key={card.fingerprint}
+                        {(starterExpanded ? remainingStarterSteps : remainingStarterSteps.slice(0, 1)).map(step => (
+                          <HubStarterRow
+                            key={step.id}
                             workspaceId={workspace.id}
-                            card={card}
+                            step={step}
                             busy={busy}
                             onDirectAction={execute}
                             onSelectChoice={handleChoice}
-                            onDismiss={() => void coach.dismiss(card.fingerprint, card.id, { pauseSidebar: false })}
                             onRefresh={coach.refresh}
                           />
                         ))}
                       </ul>
-                      {hiddenSuggestionsCount > 0 && (
-                        <div className="flex justify-start">
-                          <Button variant="ghost" size="sm" onClick={() => setShowAllSuggestions(true)}>
-                            Show {hiddenSuggestionsCount} more
+                      {remainingStarter > 1 && (
+                        <div>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-expanded={starterExpanded}
+                            onClick={() => setStarterExpanded(current => !current)}
+                          >
+                            {starterExpanded ? 'Show less' : `Show ${remainingStarter - 1} more`}
                           </Button>
                         </div>
                       )}
-                    </div>
+                    </section>
                   )}
                 </section>
               )}
@@ -846,31 +836,37 @@ export function WorkspaceHelloPage() {
                 <div className="flex flex-col gap-3 border-t border-border pt-4">
                   {questionCards.length > 0 && (
                     <section aria-label="Personalize Bud" className="flex flex-col gap-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <Button variant="ghost" size="sm" onClick={() => setShowQuestions(current => !current)}>
-                          {showQuestions ? (
-                            <ChevronDownIcon size="sm" aria-hidden="true" />
-                          ) : (
-                            <ChevronRightIcon size="sm" aria-hidden="true" />
-                          )}
-                          Personalize Bud ({questionCards.length})
-                        </Button>
-                      </div>
-                      {showQuestions && (
-                        <ul className="divide-y divide-border rounded-xl border border-border bg-card">
-                          {questionCards.map(card => (
-                            <HubCoachRow
-                              key={card.fingerprint}
-                              workspaceId={workspace.id}
-                              card={card}
-                              busy={busy}
-                              onDirectAction={execute}
-                              onSelectChoice={handleChoice}
-                              onDismiss={() => void coach.dismiss(card.fingerprint, card.id, { pauseSidebar: false })}
-                              onRefresh={coach.refresh}
-                            />
-                          ))}
-                        </ul>
+                      <h2 className="flex items-center gap-2 text-sm font-semibold">
+                        Personalize Bud
+                        <Badge variant="secondary" size="chip">
+                          {questionCards.length}
+                        </Badge>
+                      </h2>
+                      <ul className="divide-y divide-border rounded-xl border border-border bg-card">
+                        {(showQuestions ? questionCards : questionCards.slice(0, 1)).map(card => (
+                          <HubCoachRow
+                            key={card.fingerprint}
+                            workspaceId={workspace.id}
+                            card={card}
+                            busy={busy}
+                            onDirectAction={execute}
+                            onSelectChoice={handleChoice}
+                            onDismiss={() => void coach.dismiss(card.fingerprint, card.id, { pauseSidebar: false })}
+                            onRefresh={coach.refresh}
+                          />
+                        ))}
+                      </ul>
+                      {questionCards.length > 1 && (
+                        <div>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-expanded={showQuestions}
+                            onClick={() => setShowQuestions(current => !current)}
+                          >
+                            {showQuestions ? 'Show less' : `Show ${questionCards.length - 1} more`}
+                          </Button>
+                        </div>
                       )}
                     </section>
                   )}
@@ -948,6 +944,7 @@ export function WorkspaceHelloPage() {
               )}
             </>
           )}
+          <AttentionList activityOnly queue={queue} workspaceId={workspace.id} workspaceSlug={workspace.slug} />
         </div>
       </PageContent>
     </div>

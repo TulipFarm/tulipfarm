@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Badge } from '@tulipfarm/sprout/badge';
+import { MoreIcon } from '@tulipfarm/icons';
 import { Button } from '@tulipfarm/sprout/button';
-import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { RefreshingIndicator } from '@/components/read-feedback';
 import { TableRequestError } from '@/features/tables/request-state';
 import { tableApi } from '@/features/tables/api';
@@ -12,6 +12,7 @@ import { useFlag } from '@/lib/feature-flags';
 import { CodeSessionRequestCard } from '@/features/code-sessions/CodeSessionRequestCard';
 import { isWorkflowInboxItem, markDone, useInbox, type Inbox } from './inbox';
 import { InboxPushPrompt } from './inbox-push-prompt';
+import type { CoachCard } from '@tulipfarm/recommendations/coach-contracts';
 
 const kindLabels: Record<Inbox['items'][number]['kind'], string> = {
   assigned: 'Assigned to you',
@@ -75,69 +76,153 @@ export function useCodeSessionRequests(workspaceId: string, enabled = true) {
   return { codeApi, codeRequests, refresh };
 }
 
-export function InboxItemsList({
+export function useAttention(workspaceId: string, cards: CoachCard[]) {
+  const [expanded, setExpanded] = useState({ decisions: false, blocked: false, activity: false });
+  const read = useInbox(workspaceId);
+  const code = useCodeSessionRequests(workspaceId);
+  const items = read.state.kind === 'ready' ? read.state.data.items : [];
+  const decisions = items.filter(
+    item => item.kind === 'waiting' || item.kind === 'assigned' || item.kind === 'reminder',
+  );
+  const blocked = items.filter(item => item.kind === 'failed' || item.kind === 'action_required');
+  const activity = items.filter(item => item.kind === 'finished' || item.kind === 'mention');
+  const failures = new Set(blocked.filter(isWorkflowInboxItem).map(item => `ops-workflow-failed-${item.workflowId}`));
+  const attentionCards = cards.filter(card => !failures.has(card.id));
+  const decisionCount = decisions.length + code.codeRequests.length;
+  const blockedCount = blocked.length + attentionCards.length;
+  const count = decisionCount + blockedCount;
+  const visible = count > 0 || activity.length > 0 || read.state.kind !== 'ready';
+  return {
+    read,
+    code,
+    decisions,
+    blocked,
+    activity,
+    decisionCount,
+    blockedCount,
+    expanded,
+    setExpanded,
+    attentionCards: expanded.blocked ? attentionCards : attentionCards.slice(0, Math.max(0, 1 - blocked.length)),
+    count,
+    visible,
+  };
+}
+
+export function AttentionList({
+  queue,
+  workspaceId,
+  workspaceSlug,
+  onNavigate,
+  activityOnly = false,
+  children,
+}: {
+  queue: ReturnType<typeof useAttention>;
+  workspaceId: string;
+  workspaceSlug: string;
+  onNavigate?: () => void;
+  activityOnly?: boolean;
+  children?: React.ReactNode;
+}) {
+  const { read, code, decisions, blocked, activity, decisionCount, blockedCount } = queue;
+  const compact = !!onNavigate;
+  const groups = [
+    { key: 'decisions', title: 'Needs a decision', items: decisions, count: decisionCount, limit: 2 },
+    { key: 'blocked', title: 'Blocked', items: blocked, count: blockedCount, limit: 1 },
+    { key: 'activity', title: 'Activity', items: activity, count: activity.length, limit: 0 },
+  ] as const;
+  if (activityOnly && !activity.length) return null;
+  return (
+    <div className={compact ? 'flex min-w-0 flex-col gap-2' : 'flex min-w-0 flex-col gap-5'}>
+      {!activityOnly && (
+        <>
+          {(read.state.kind === 'error' || read.state.kind === 'unavailable') && (
+            <Button variant="outline" onClick={() => void read.refresh()}>
+              Retry loading Inbox
+            </Button>
+          )}
+          {read.state.kind === 'loading' && <p role="status">Loading Inbox…</p>}
+          {read.state.kind === 'ready' && read.state.refreshing && <RefreshingIndicator label="Refreshing inbox…" />}
+          <InboxPushPrompt workspaceId={workspaceId} openCount={queue.count} />
+        </>
+      )}
+      {groups.map(
+        ({ key, title, items, count, limit }) =>
+          (key === 'activity') === activityOnly &&
+          count > 0 && (
+            <section key={title} aria-label={title} className="flex min-w-0 flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <h2 className="flex items-center gap-2 text-sm font-semibold">
+                  {title}
+                  <span className="font-normal tabular-nums text-muted-foreground">{count}</span>
+                </h2>
+                {count > limit && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-expanded={queue.expanded[key]}
+                    onClick={() => queue.setExpanded(current => ({ ...current, [key]: !current[key] }))}
+                  >
+                    {queue.expanded[key] ? 'Show less' : activityOnly ? 'Show activity' : `Show ${count - limit} more`}
+                  </Button>
+                )}
+              </div>
+              {(!activityOnly || queue.expanded.activity) && (items.length > 0 || key === 'decisions') && (
+                <InboxItemsList
+                  workspaceId={workspaceId}
+                  workspaceSlug={workspaceSlug}
+                  compact={compact}
+                  maxItems={queue.expanded[key] ? undefined : limit}
+                  onNavigate={onNavigate}
+                  allItems={items}
+                  code={key === 'decisions' ? code : undefined}
+                  read={read}
+                />
+              )}
+              {key === 'blocked' && children}
+            </section>
+          ),
+      )}
+    </div>
+  );
+}
+
+function InboxItemsList({
   workspaceId,
   workspaceSlug,
   compact = false,
   maxItems,
-  showEmpty = true,
+  allItems,
+  code,
+  read,
   onNavigate,
 }: {
   workspaceId: string;
   workspaceSlug: string;
   compact?: boolean;
-  maxItems?: number;
-  showEmpty?: boolean;
-  onNavigate?: () => void;
+  maxItems: number | undefined;
+  allItems: Inbox['items'];
+  code: ReturnType<typeof useCodeSessionRequests> | undefined;
+  read: ReturnType<typeof useInbox>;
+  onNavigate: (() => void) | undefined;
 }) {
-  const read = useInbox(workspaceId);
-  const { codeApi, codeRequests, refresh: refreshCodeRequests } = useCodeSessionRequests(workspaceId);
+  const codeRequests = code?.codeRequests.slice(0, maxItems) ?? [];
+  const [moreId, setMoreId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [titles, setTitles] = useState<Record<string, string>>({});
   const report = useCallback((found: Record<string, string>) => setTitles(current => ({ ...current, ...found })), []);
   const tables = useMemo(() => {
     const byTable = new Map<string, string[]>();
-    if (read.state.kind === 'ready')
-      for (const item of read.state.data.items)
-        if (!isWorkflowInboxItem(item))
-          byTable.set(item.tableId, [...new Set([...(byTable.get(item.tableId) ?? []), item.rowId])]);
+    for (const item of allItems)
+      if (!isWorkflowInboxItem(item))
+        byTable.set(item.tableId, [...new Set([...(byTable.get(item.tableId) ?? []), item.rowId])]);
     return [...byTable].map(([tableId, rowIds]) => ({ tableId, rowIds: rowIds.sort() }));
-  }, [read.state]);
+  }, [allItems]);
 
-  if (read.state.kind === 'error')
-    return (
-      <StatePanel
-        kind="error"
-        title="Your Inbox could not be loaded"
-        description="Check your connection and try again."
-      >
-        <Button size={compact ? 'sm' : 'md'} onClick={() => void read.refresh()}>
-          Try again
-        </Button>
-      </StatePanel>
-    );
-  if (read.state.kind !== 'ready') return <p className="py-4 text-sm text-muted-foreground">Loading Inbox…</p>;
-
-  const allItems = read.state.data.items;
-  const visibleItems = maxItems ? allItems.slice(0, maxItems) : allItems;
-  const hiddenCount = Math.max(0, allItems.length - visibleItems.length);
-
-  if (allItems.length === 0 && codeRequests.length === 0) {
-    if (!showEmpty) return null;
-    return (
-      <StatePanel
-        kind="empty"
-        title="Nothing needs you"
-        description="Workflow approvals, failed runs, tasks assigned to you, agent questions, and mentions show up here."
-      />
-    );
-  }
+  const visibleItems = maxItems ? allItems.slice(0, maxItems - codeRequests.length) : allItems;
 
   return (
     <div className="flex flex-col gap-3">
-      {read.state.refreshing && <RefreshingIndicator label="Refreshing inbox…" />}
-      <InboxPushPrompt workspaceId={workspaceId} openCount={read.state.data.open} />
       {tables.map(table => (
         <RowTitles
           key={table.tableId}
@@ -152,7 +237,7 @@ export function InboxItemsList({
           {error}
         </p>
       )}
-      {codeRequests.length > 0 && (
+      {code && codeRequests.length > 0 && (
         <ul className="divide-y rounded-xl border border-border bg-card">
           {codeRequests.map(item => (
             <CodeSessionRequestCard
@@ -163,13 +248,13 @@ export function InboxItemsList({
                 setBusy(item.request.id);
                 setError(null);
                 try {
-                  await codeApi.answerRequest(
+                  await code.codeApi.answerRequest(
                     item.session.id,
                     item.request.id,
                     answer,
                     item.request.decisionDigest ?? undefined,
                   );
-                  await refreshCodeRequests();
+                  await code.refresh();
                 } catch (failure: unknown) {
                   setError(failure instanceof Error ? failure.message : 'Could not submit response.');
                 } finally {
@@ -181,44 +266,63 @@ export function InboxItemsList({
         </ul>
       )}
       {visibleItems.length > 0 && (
-        <ul className="divide-y rounded-xl border border-border bg-card">
+        <ul className="divide-y divide-border">
           {visibleItems.map(item =>
             isWorkflowInboxItem(item) ? (
               <li
                 key={item.id}
                 className={
-                  compact
-                    ? 'flex flex-col gap-2 p-3'
-                    : 'flex flex-col gap-2.5 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3'
+                  item.kind === 'action_required' && compact
+                    ? 'flex flex-col gap-2 py-2'
+                    : 'flex flex-wrap items-center gap-2 py-2 sm:gap-3'
                 }
               >
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                    <Badge size="chip" variant={item.kind === 'action_required' ? 'destructive' : 'warning'}>
-                      {item.kind === 'waiting'
-                        ? 'Approval needed'
-                        : item.autoPaused
-                          ? 'Workflow paused'
-                          : kindLabels[item.kind]}
-                    </Badge>
-                    {item.failureCount && item.failureCount > 1 && (
-                      <Badge size="chip" variant="secondary">
-                        Failed ×{item.failureCount}
+                <div
+                  className={
+                    compact && item.kind === 'action_required' ? 'min-w-0 space-y-1' : 'min-w-0 grow basis-28 space-y-1'
+                  }
+                >
+                  {(!maxItems || item.autoPaused || (item.failureCount ?? 0) > 1) && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <Badge size="chip" variant={item.kind === 'action_required' ? 'destructive' : 'warning'}>
+                        {item.kind === 'waiting'
+                          ? 'Approval needed'
+                          : item.autoPaused
+                            ? 'Workflow paused'
+                            : kindLabels[item.kind]}
                       </Badge>
-                    )}
-                    <span className="text-muted-foreground">Workflow</span>
-                    <span className="text-muted-foreground">
-                      {new Date(item.createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
-                    </span>
-                  </div>
+                      {item.failureCount && item.failureCount > 1 && (
+                        <Badge size="chip" variant="secondary">
+                          Failed ×{item.failureCount}
+                        </Badge>
+                      )}
+                      <span className="text-muted-foreground">Workflow</span>
+                      <span className="text-muted-foreground">
+                        {new Date(item.createdAt).toLocaleString(undefined, {
+                          dateStyle: 'medium',
+                          timeStyle: 'short',
+                        })}
+                      </span>
+                    </div>
+                  )}
                   <p className="truncate text-sm font-medium text-foreground">{item.workflowName}</p>
-                  {item.summary && <p className="line-clamp-2 text-xs text-muted-foreground">{item.summary}</p>}
+                  {item.summary && (
+                    <p
+                      className={
+                        compact && maxItems
+                          ? 'truncate text-xs text-muted-foreground'
+                          : 'line-clamp-2 text-xs text-muted-foreground'
+                      }
+                    >
+                      {item.summary}
+                    </p>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {item.kind === 'action_required' && (
                     <Button
                       size="sm"
-                      variant="default"
+                      variant="outline"
                       nativeButton={false}
                       render={
                         <Link
@@ -238,22 +342,35 @@ export function InboxItemsList({
                       Fix with Bud
                     </Button>
                   )}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    nativeButton={false}
-                    render={
-                      <Link
-                        to="/$workspaceSlug/workflows/$workflowId"
-                        params={{ workspaceSlug, workflowId: item.workflowId }}
-                        search={{ view: 'runs', run: item.runId }}
-                      />
-                    }
-                    onClick={onNavigate}
-                  >
-                    {item.kind === 'waiting' ? 'Review run' : 'Open run'}
-                  </Button>
-                  {item.taskId && (
+                  {(item.kind === 'action_required' || item.taskId) && (
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={`More actions for ${item.workflowName}`}
+                      aria-expanded={moreId === item.id}
+                      onClick={() => setMoreId(current => (current === item.id ? null : item.id))}
+                    >
+                      <MoreIcon size="sm" aria-hidden="true" />
+                    </Button>
+                  )}
+                  {(item.kind === 'waiting' || moreId === item.id) && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      nativeButton={false}
+                      render={
+                        <Link
+                          to="/$workspaceSlug/workflows/$workflowId"
+                          params={{ workspaceSlug, workflowId: item.workflowId }}
+                          search={{ view: 'runs', run: item.runId }}
+                        />
+                      }
+                      onClick={onNavigate}
+                    >
+                      {item.kind === 'waiting' ? 'Review run' : 'Open run'}
+                    </Button>
+                  )}
+                  {item.taskId && moreId === item.id && (
                     <Button
                       size="sm"
                       variant="outline"
@@ -269,7 +386,7 @@ export function InboxItemsList({
                       Review task
                     </Button>
                   )}
-                  {item.kind === 'action_required' && (
+                  {item.kind === 'action_required' && moreId === item.id && (
                     <Button
                       size="sm"
                       variant="ghost"
@@ -299,8 +416,8 @@ export function InboxItemsList({
                 key={item.id}
                 className={
                   compact
-                    ? 'flex flex-col gap-2 p-3'
-                    : 'flex flex-col gap-2.5 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3'
+                    ? 'flex flex-col gap-2 px-3 py-2'
+                    : 'flex flex-col gap-2 px-3 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3'
                 }
               >
                 <div className="min-w-0 flex-1 space-y-1">
@@ -402,19 +519,6 @@ export function InboxItemsList({
             ),
           )}
         </ul>
-      )}
-      {hiddenCount > 0 && (
-        <div className="flex justify-center">
-          <Button
-            size="sm"
-            variant="ghost"
-            nativeButton={false}
-            render={<Link to="/$workspaceSlug/hello" params={{ workspaceSlug }} />}
-            onClick={onNavigate}
-          >
-            View {hiddenCount} more in Inbox
-          </Button>
-        </div>
       )}
     </div>
   );
