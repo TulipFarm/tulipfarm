@@ -162,7 +162,7 @@ const readToken = {
   expectedToken: uuidSchema
     .optional()
     .describe(
-      'The token from your latest rows.get or rows.list result for this row. Required for direct writes and task proposals.',
+      'The latest token for this row from a successful write, rows.get or rows.list. Required for direct writes and task proposals.',
     ),
 };
 export const taskMutationSchema = z.discriminatedUnion('tool', [

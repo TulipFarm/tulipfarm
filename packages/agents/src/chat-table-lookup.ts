@@ -198,12 +198,22 @@ export async function chatTableDefinitions<T extends Definitions>(
   return { ...result, tables };
 }
 
+export function removesPreviousRow(request: string) {
+  return /^(?:please )?(?:delete|remove) (?:it|that (?:row|record|order))(?: now)?[.!?]*$/i.test(request.trim());
+}
+
+export function addsToPreviousTable(request: string) {
+  return /^(?:please )?(?:add|insert|create) [^.!?]+\b(?:in|into|to|on) (?:it|(?:that|this|the same) table)[.!?]*$/i.test(
+    request.trim(),
+  );
+}
+
 export async function guessedChatTable(
   runtime: AgentStorage,
   records: Records,
   workspaceId: string,
   actor: HumanActor,
-  origin: { conversationId: string },
+  origin: { conversationId: string; previousTableId?: string },
   tableId: string,
   write: boolean,
   requireNamed = false,
@@ -248,6 +258,7 @@ export async function guessedChatTable(
       .filter(
         table =>
           table.id === tableId ||
+          table.id === origin.previousTableId ||
           approvedIds.includes(table.id) ||
           destinations.some(name => exactName(name) === table.id) ||
           namesTable(texts, table.name) ||
@@ -273,20 +284,30 @@ export async function guessedChatTable(
     : named(latest);
   const hasDestination = destinations.length > 0 || catalog.some(table => namesTable(latest, table.name));
   const usingApproved = requireNamed && !hasDestination && !latestNamed.length && approvedIds.length === 1;
-  const matches = requireNamed
-    ? usingApproved
-      ? visible.filter(table => table.id === approvedIds[0])
-      : latestNamed
-    : latestNamed.length
-      ? latestNamed
-      : named(messages.map(message => message.text));
+  const followUp =
+    !requireNamed &&
+    origin.previousTableId &&
+    latest.length === 1 &&
+    (removesPreviousRow(latest[0]!) || addsToPreviousTable(latest[0]!));
+  const matches = followUp
+    ? visible.filter(table => table.id === origin.previousTableId)
+    : requireNamed
+      ? usingApproved
+        ? visible.filter(table => table.id === approvedIds[0])
+        : latestNamed
+      : latestNamed.length
+        ? latestNamed
+        : named(messages.map(message => message.text));
   if (!target) {
     const unpublished = await unpublishedTableSignal(runtime, workspaceId, actor, tableId);
     if (unpublished) return { result: unpublished, sources: [] };
   }
   if (found && !target && !requireNamed) return null;
-  if (!requireNamed && target && !namesTable(latest, target.name) && !latestNamed.length) return null;
-  if (target && (requireNamed ? matches.some(table => table.id === target.id) : namesTable(latest, target.name))) {
+  if (!requireNamed && !followUp && target && !namesTable(latest, target.name) && !latestNamed.length) return null;
+  if (
+    target &&
+    (requireNamed || followUp ? matches.some(table => table.id === target.id) : namesTable(latest, target.name))
+  ) {
     const nameKey = requireNamed ? exactName : tableWords;
     const sameName = visible.filter(table => nameKey(table.name) === nameKey(target.name));
     const team = teams.get(target.owningTeamId);

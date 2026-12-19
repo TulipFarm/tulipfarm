@@ -132,10 +132,11 @@ test('chat row writes after untrusted content become member-approved review draf
       commandId: randomUUID(),
       parts: [{ kind: 'text', text: message }, ...parts],
     });
-    let output, waitingCards, sourceMessages;
+    let output, waitingCards, sourceMessages, modelMessages;
     const executor = createConversationExecutor(
       runtime,
-      async ({ executeTool, readPersonalMemory, waitingCards: countCards, sourceMessages: history }) => {
+      async ({ executeTool, readPersonalMemory, waitingCards: countCards, sourceMessages: history, messages }) => {
+        modelMessages = JSON.stringify(messages);
         sourceMessages = history;
         waitingCards = countCards;
         if (memory) assert.notEqual((await readPersonalMemory()).content, '');
@@ -172,10 +173,41 @@ test('chat row writes after untrusted content become member-approved review draf
         expectedGeneration: generation,
       });
     }
-    return { chatId, result: output.result, waitingCards, sourceMessages };
+    return { chatId, result: output.result, waitingCards, sourceMessages, modelMessages };
   }
   const decide = (actor, chatId, draft, decision, commandId = randomUUID()) =>
     drafts.decide(w.id, actor.userId, chatId, draft.draftId, { commandId, digest: draft.digest, decision });
+
+  await t.test(
+    'a follow-up receives the committed row handle without values and forgets it after deletion',
+    async () => {
+      const { chatId, result } = await chatTool(createCall('private-row-value'), [], {
+        message: 'Add a row to Notes.',
+      });
+      assert.ok(result.token);
+      const remove = await chatTool(
+        {
+          tool: 'rows.delete',
+          tableId: table.tableId,
+          expectedAppliedRevision: table.revision,
+          recordId: result.id,
+          expectedToken: result.token,
+        },
+        [],
+        { chatId, message: 'Delete it now.' },
+      );
+      assert.ok(remove.modelMessages.includes(result.token));
+      assert.ok(remove.modelMessages.includes(result.id));
+      assert.ok(remove.modelMessages.includes(note.id));
+      assert.ok(!remove.modelMessages.includes('private-row-value'));
+      assert.ok(!(await live()).includes(result.id));
+      const next = await chatTool({ tool: 'schema.inspect', tableId: table.tableId }, [], {
+        chatId,
+        message: 'Check Notes.',
+      });
+      assert.ok(!next.modelMessages.includes(result.token));
+    },
+  );
 
   await t.test('create waits for the owner and commits exactly one row as that member', async () => {
     const before = await live();

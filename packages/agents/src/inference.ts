@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { outsideContentBatchReply } from './chat-row-guard.ts';
+import { addsToPreviousTable, removesPreviousRow } from './chat-table-lookup.ts';
 import {
   directoryAnswerExpected,
   directoryAnswer,
@@ -411,7 +412,8 @@ export async function inferWithTools(
     | undefined;
   let skillPreloadAttempted = false;
   const latestHuman = [...sourceMessages].reverse().find(turn => turn.role === 'user');
-  const requestedTables = () => namedInventoryTables(latestHuman ? textTurn(latestHuman).text : '', inventory);
+  const humanRequest = latestHuman ? textTurn(latestHuman).text : '';
+  const requestedTables = () => namedInventoryTables(humanRequest, inventory);
   const inventoryCheckNeeded = () => requestedTables().length > 0 && !workToolUsed;
   const tableRecoveryCheckNeeded = () =>
     requestedTables().length > 0 && (rowRecoveryPrefilter.test(request) || tableReplyPrefilter.test(request));
@@ -1202,6 +1204,7 @@ export async function inferWithTools(
   const loaded = new Set(
     [
       ...(tools?.preloadedTools ?? []),
+      ...(tools?.previousTarget === 'row' ? ['rows.delete'] : []),
       ...[...activeBuiltinSkills].flatMap(builtinSkillTools),
       ...earlierCalls.map(call => call.tool),
       ...requestedTools(
@@ -1810,7 +1813,25 @@ export async function inferWithTools(
       forceTool = undefined;
       const attempt = () => {
         activeCatalog = catalog!;
-        const offered = roundTools(activeCatalog, finalizing);
+        const available = roundTools(activeCatalog, finalizing);
+        const directWrite =
+          tools?.previousTarget &&
+          !required &&
+          !finalizing &&
+          items.length === messages.length &&
+          ((tools.previousTarget === 'row' &&
+            removesPreviousRow(humanRequest) &&
+            available.some(tool => tool.name === nativeToolName('rows.delete'))) ||
+            (addsToPreviousTable(humanRequest) &&
+              available.some(tool => tool.name === nativeToolName('rows.create.batch'))));
+        const offered = directWrite
+          ? available.filter(
+              tool =>
+                !['schema.inspect', 'tables.list', 'tables.definitions', 'rows.list', 'rows.page', 'rows.get'].some(
+                  name => nativeToolName(name) === tool.name,
+                ),
+            )
+          : available;
         observeChatDetailSync('serialize', () =>
           recordChatRequestSizes({
             reminder: Buffer.byteLength(currentReminder.text),

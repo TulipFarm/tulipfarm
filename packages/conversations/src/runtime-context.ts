@@ -577,6 +577,67 @@ export async function loadTurnContext(
           chat.project_id || chat.slack || chat.context || compaction?.command
             ? undefined
             : await readOutputStyle(tx, chat.requester);
+        const previous = assistants.at(-1);
+        const previousOperation = async (messageId: string) => {
+          const candidates = await tx.client.query(
+            `WITH previous AS (
+              SELECT t.id FROM ${table(tx, 'tf_conversation_turns')} t
+              JOIN ${table(tx, 'tf_conversation_messages')} m ON m.id=t.source_message_id
+              WHERE t.conversation_id=$1 AND t.response_message_id=$2 AND m.membership_id=$3 AND t.status='completed'
+            ), targets AS (
+              SELECT s.call->>'tableId' AS target,s.call->>'expectedAppliedRevision' AS revision,
+                c.tool,s.output->'result' AS result,s.sources,s.output->'sources' AS dependencies
+              FROM previous t JOIN ${table(tx, 'tf_conversation_execution_steps')} s ON s.turn_id=t.id
+              JOIN ${table(tx, 'tf_conversation_tool_calls')} c ON c.id=s.call_id
+              WHERE c.tool IN ('rows.create','rows.create.batch','rows.update','rows.update.batch','rows.delete')
+                AND c.status='completed' AND s.output IS NOT NULL AND NOT (s.output ? 'rolledBack')
+              UNION ALL
+              SELECT r.table_id::text,NULL,'schema',NULL,'[]'::jsonb,'[]'::jsonb
+              FROM previous t JOIN ${table(tx, 'tf_table_proposals')} p ON p.turn_id=t.id
+              JOIN ${table(tx, 'tf_table_proposal_receipts')} r ON r.proposal_id=p.id
+              WHERE p.membership_id=$3 AND r.receipt->>'status'='completed'
+            )
+            SELECT g.table_id,g.revision,g.definition->>'label' AS label,g.definition->'fields' AS fields,
+              a.tool,a.sources,a.dependencies,COALESCE(a.result->'records'->0,a.result)->>'id' AS id,
+              COALESCE(a.result->'records'->0,a.result)->>'token' AS token
+            FROM targets a JOIN ${table(tx, 'tf_table_generations')} g ON g.table_id::text=a.target AND g.state='active'
+            JOIN ${table(tx, 'tf_table_catalog')} c ON c.id=g.table_id AND c.archived_at IS NULL AND NOT c.maintenance
+            WHERE (a.tool='schema' OR a.revision=g.revision)
+              AND (a.result->'records' IS NULL OR jsonb_array_length(a.result->'records')=1)
+            LIMIT 2`,
+            [fence.conversationId, messageId, chat.requester.membershipId],
+          );
+          if (candidates.rows.length === 1) {
+            const item = candidates.rows[0];
+            const dependency: SourceDependency = {
+              kind: 'table-rows',
+              tableId: item.table_id,
+              revision: item.revision,
+            };
+            const handle = z.object({ id: uuidSchema, token: uuidSchema }).safeParse(item);
+            if (
+              (item.tool === 'schema' || handle.success) &&
+              (await canReadToolDetails(tx, chat.requester, item.sources, { sources: item.dependencies })) &&
+              (await canReadTableSources(tx, chat.requester, [dependency]))
+            ) {
+              const facts = {
+                tableId: item.table_id,
+                name: item.label,
+                expectedAppliedRevision: item.revision,
+                fields: item.fields,
+                ...(handle.success && {
+                  operation: item.tool,
+                  recordId: handle.data.id,
+                  expectedToken: handle.data.token,
+                }),
+              };
+              if (Buffer.byteLength(JSON.stringify(facts)) <= 8192) return { messageId, dependency, facts };
+            }
+          }
+        };
+        const operation =
+          ownerOnly && !chat.standalone && previous?.text ? await previousOperation(previous.id) : undefined;
+        if (operation) inherited.push(operation.dependency);
         const executionBudgets = await readExecutionBudgetSettings(tx);
         return {
           personalMemory,
@@ -598,6 +659,7 @@ export async function loadTurnContext(
           continued,
           openGoogleProposals,
           tableProposals,
+          operation,
           inherited,
           invoked,
           durable,

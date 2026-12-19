@@ -191,6 +191,7 @@ export type ConversationToolContext = {
   callId: string;
   origin: {
     conversationId: string;
+    previousTableId?: string;
     turnId: string;
     sources: SourceDependency[];
     files?: readonly FileSource[];
@@ -225,6 +226,7 @@ export type ConversationReply = (input: {
   timeZone: string | null;
   toolCallLimit?: number;
   priorCalls?: number;
+  previousTarget?: 'table' | 'row';
   priorToolCalls?: readonly unknown[];
   priorFileResults?: readonly { call: unknown; result: unknown }[];
   priorToolResults?: readonly { call: unknown; output: unknown }[];

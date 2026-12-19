@@ -328,6 +328,7 @@ export function createTurnToolExecutor(deps: {
           callId,
           origin: {
             conversationId: fence.conversationId,
+            ...(source.operation && { previousTableId: source.operation.facts.tableId }),
             turnId: fence.turnId,
             generation: fence.generation,
             epoch: fence.epoch,
