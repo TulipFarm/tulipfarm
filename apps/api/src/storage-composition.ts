@@ -227,6 +227,7 @@ export function registerStorageComposition(
     });
   }
   registerTableChanges(app, {
+    workflows,
     ...tableProposalOptions(runtime, chatObjects ? { attachments: chatObjects, snapshots: chatObjects } : undefined),
     auth: dependencies.auth,
     resolveConfirmationCredential: confirmation.resolveConfirmationCredential,

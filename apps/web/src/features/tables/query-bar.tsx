@@ -176,6 +176,7 @@ export function QueryBar({
   const definition = queryDefinition(table.definition);
   const [advanced, setAdvanced] = useState(false);
   const views = useOpenLayouts(table.id, layout);
+  const [toolsOpen, setToolsOpen] = useState(false);
   return (
     <div className="@container/queries space-y-3">
       <ViewSwitcher
@@ -230,14 +231,33 @@ export function QueryBar({
                 toggleAdvanced={() => setAdvanced(open => !open)}
               />
             </div>
-            <fieldset disabled={disabled} aria-label="Table tools" className="flex flex-wrap items-center gap-2">
-              {layout !== 'chart' && !(layout === 'table' && summarized(view)) && (
-                <ColumnsMenu definition={definition} view={view} apply={apply} disabled={disabled} />
-              )}
-              {layout === 'table' && (
-                <SummaryMenu definition={definition} view={view} apply={apply} disabled={disabled} />
-              )}
-              <ExportButton api={api} table={table} view={view} disabled={disabled} />
+            <fieldset disabled={disabled} aria-label="Table tools" className="contents">
+              <div className="flex items-center gap-2 md:hidden">
+                <Button
+                  size="icon-sm"
+                  variant="outline"
+                  aria-label="View options"
+                  aria-expanded={toolsOpen}
+                  onClick={() => setToolsOpen(!toolsOpen)}
+                >
+                  <SlidersIcon size="sm" aria-hidden="true" />
+                </Button>
+              </div>
+              <div
+                className={
+                  toolsOpen
+                    ? 'order-last flex w-full flex-wrap items-center gap-2 md:order-none md:ml-auto md:w-auto'
+                    : 'ml-auto hidden flex-wrap items-center gap-2 md:flex'
+                }
+              >
+                {layout !== 'chart' && !(layout === 'table' && summarized(view)) && (
+                  <ColumnsMenu definition={definition} view={view} apply={apply} disabled={disabled} />
+                )}
+                {layout === 'table' && (
+                  <SummaryMenu definition={definition} view={view} apply={apply} disabled={disabled} />
+                )}
+                <ExportButton api={api} table={table} view={view} disabled={disabled} />
+              </div>
               {actions}
             </fieldset>
           </div>
@@ -413,7 +433,6 @@ function RsqlSearch({
       <Field
         label="RSQL query"
         optional
-        helper="A field name, an operator, and a value. Applied filters appear as chips."
         error={
           text.length > linkQueryCharacters
             ? `${text.length.toLocaleString()} of ${linkQueryCharacters.toLocaleString()} characters`

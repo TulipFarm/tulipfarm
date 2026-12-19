@@ -1,11 +1,11 @@
 import { useMemo } from 'react';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link } from '@tanstack/react-router';
 import { AddIcon, DatabaseIcon } from '@tulipfarm/icons';
 import { Button } from '@tulipfarm/sprout/button';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { SearchField } from '@tulipfarm/sprout/search-field';
 import { TablesSample, StatePanel } from '@tulipfarm/sprout/state-panel';
-import { RecordList } from '@tulipfarm/sprout/record-list';
+import { WorkflowLinks } from './table-workflows';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import { ToggleGroup, ToggleGroupItem } from '@tulipfarm/sprout/toggle-group';
 import { useCursorPages } from '@/lib/use-cursor-pages';
@@ -49,16 +49,12 @@ export function TableList({
   const pages = useCursorPages(JSON.stringify([query, archived, order]));
   const [draft, setDraft] = useUrlDraft(search.q ?? '', q => changeSearch({ q: q || undefined }));
   const read = useTableList(api, pages.after, query || undefined, sort, archived, true);
-  const open = useNavigate();
   const shelf = archived ? 'archived' : 'active';
   return (
-    <section className="space-y-6">
-      <PageHeader
-        title="Tables"
-        description="Structured workspace data for customers, projects, and records. New tables open in chat."
-      />
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+    <section className="space-y-4">
+      <PageHeader title="Tables" />
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-0 flex-1 md:max-w-sm">
           <SearchField
             id="table-search"
             label="Search tables"
@@ -67,6 +63,8 @@ export function TableList({
             onChange={setDraft}
             placeholder="Search tables"
           />
+        </div>
+        <div className="order-last flex w-full flex-wrap items-center justify-between gap-2 md:order-none md:w-auto">
           <ToggleGroup
             aria-label="Show tables"
             variant="outline"
@@ -100,13 +98,15 @@ export function TableList({
             </SelectContent>
           </Select>
         </div>
-        <Button
-          nativeButton={false}
-          render={<Link to="/$workspaceSlug" params={{ workspaceSlug }} search={{ intent: 'create-table' }} />}
-        >
-          <AddIcon size="md" aria-hidden="true" />
-          New table
-        </Button>
+        <div className="ml-auto">
+          <Button
+            nativeButton={false}
+            render={<Link to="/$workspaceSlug" params={{ workspaceSlug }} search={{ intent: 'create-table' }} />}
+          >
+            <AddIcon size="md" aria-hidden="true" />
+            New table
+          </Button>
+        </div>
       </div>
       <TableRead state={read.state} refresh={read.refresh}>
         {data => (
@@ -165,18 +165,55 @@ export function TableList({
                 </StatePanel>
               )
             ) : (
-              <RecordList
-                label="Tables"
-                items={data.tables.map(table => ({
-                  id: table.id,
-                  title: table.definition.label,
-                  records: table.recordCount,
-                }))}
-                values={table => [{ label: 'Records', value: recordCountLabel(table.records) }]}
-                onItemOpen={table =>
-                  void open({ to: '/$workspaceSlug/tables/$tableId', params: { workspaceSlug, tableId: table.id } })
-                }
-              />
+              <div>
+                <div className="hidden items-center gap-6 px-3 py-2 text-xs text-muted-foreground sm:flex">
+                  <span className="flex-1">Table</span>
+                  <span className="w-24 text-right">Records</span>
+                  <span className="w-32">Used by</span>
+                </div>
+                <ul
+                  aria-label={`Tables, ${data.tables.length} ${data.tables.length === 1 ? 'row' : 'rows'}`}
+                  className="divide-y border-y"
+                >
+                  {data.tables.map(({ id, definition, recordCount, workflows }) => {
+                    const count = workflows?.length;
+                    const usage = `${count} ${count === 1 ? 'workflow' : 'workflows'}`;
+                    return (
+                      <li
+                        key={id}
+                        aria-label={definition.label}
+                        className="relative flex flex-wrap items-center gap-x-3 px-3 pt-2 text-sm hover:bg-muted sm:flex-nowrap sm:gap-x-6 sm:py-1"
+                      >
+                        <div className="w-full truncate font-medium sm:flex-1">
+                          <Link to="/$workspaceSlug/tables/$tableId" params={{ workspaceSlug, tableId: id }}>
+                            <span className="after:absolute after:inset-0">{definition.label}</span>
+                          </Link>
+                        </div>
+                        <span className="text-xs text-muted-foreground tabular-nums sm:w-24 sm:text-right sm:text-sm">
+                          {recordCountLabel(recordCount)}{' '}
+                          <span className="sm:sr-only">{recordCount === '1' ? 'record' : 'records'}</span>
+                        </span>
+                        <div className="flex min-h-11 items-center text-xs text-muted-foreground sm:w-32 sm:text-sm">
+                          {!workflows ? (
+                            '—'
+                          ) : !count ? (
+                            usage
+                          ) : (
+                            <div className="relative w-fit">
+                              <WorkflowLinks
+                                workflows={workflows}
+                                workspaceSlug={workspaceSlug}
+                                label={definition.label}
+                                align="end"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             )}
             {(pages.after || data.nextCursor) && (
               <nav aria-label="Table pages" className="flex gap-2">

@@ -352,6 +352,45 @@ export function proposalTitle(plans: readonly ReviewedPlan[]) {
             : `Create ${label} table`;
 }
 
+function FieldPreview({ plan }: { plan: ReviewedPlan }) {
+  const [expanded, setExpanded] = useState(false);
+  const previous = new Map(plan.before?.fields.map(field => [field.id, field]));
+  const current = new Set(plan.after.fields.map(field => field.id));
+  const changes = [
+    ...(plan.before?.fields ?? []).filter(field => !current.has(field.id)).map(field => ({ field, status: 'Removed' })),
+    ...plan.after.fields.flatMap(field => {
+      const old = previous.get(field.id);
+      if (old && JSON.stringify(old) === JSON.stringify(field)) return [];
+      return [
+        {
+          field,
+          status: old ? (old.label !== field.label ? `Was ${old.label}` : 'Changed') : plan.before ? 'Added' : '',
+        },
+      ];
+    }),
+  ];
+  if (!changes.length) return null;
+  return (
+    <div className="mt-2 w-full">
+      <ul aria-label={`Proposed fields for ${plan.after.label}`} className="divide-y text-xs">
+        {(expanded ? changes : changes.slice(0, 4)).map(({ field, status }) => (
+          <li key={field.id} className="flex flex-wrap items-baseline justify-between gap-x-2 py-1.5">
+            <span className="wrap-anywhere">{field.label}</span>
+            <span className="text-muted-foreground">
+              {[status, field.kind.replaceAll('-', ' '), field.required && 'Required'].filter(Boolean).join(' · ')}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {changes.length > 4 && (
+        <Button variant="ghost" size="sm" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? 'Show less' : `Show ${changes.length - 4} more`}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function planSummary(plan: ReviewedPlan) {
   const rows = `${plan.effectCount.toLocaleString()} ${plan.effectCount === 1 ? 'row' : 'rows'}`;
   if (plan.input.kind === 'archive') return 'Archive · rows are kept, and the table can be restored';
@@ -823,11 +862,12 @@ function ValidTableProposalCard({ workspaceId, chatId, id, userId, membershipId,
                     </CollapsibleContent>
                   </Collapsible>
                 ) : view.status === 'pending' && onlyPlan && onlyPlan.input.kind === 'schema' && !onlyPlan.before ? (
-                  <p className="text-xs text-muted-foreground">
-                    Fields: {onlyPlan.after.fields.map(field => field.label).join(', ')}
-                  </p>
+                  <FieldPreview plan={onlyPlan} />
                 ) : (
-                  details
+                  <>
+                    {details}
+                    {view.status === 'pending' && onlyPlan?.input.kind === 'schema' && <FieldPreview plan={onlyPlan} />}
+                  </>
                 )}
                 <Collapsible>
                   <CollapsibleTrigger render={<Button variant="ghost" size="sm" />}>

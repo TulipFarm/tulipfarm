@@ -161,6 +161,8 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
 
     await create({ name: 'Before activation' });
     const created = await launch({ kind: 'row', tableId, event: 'created' });
+    const usage = await service.usingTables(w.id, w.userId, [tableId]);
+    assert.equal(usage.get(tableId)?.find(item => item.id === created)?.status, 'Active');
     const updated = await launch({ kind: 'row', tableId, event: 'updated' });
     const amountChanged = await launch({ kind: 'row', tableId, event: 'updated', fieldIds: [fields.amount.id] });
     const deleted = await launch({ kind: 'row', tableId, event: 'deleted' });

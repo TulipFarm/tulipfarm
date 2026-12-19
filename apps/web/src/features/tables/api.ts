@@ -21,6 +21,10 @@ import {
   type TableValues,
 } from './review-contracts';
 
+const tableWorkflows = z.array(
+  z.object({ id: z.uuid(), name: z.string(), status: z.enum(['Active', 'Paused', 'Draft']) }),
+);
+export type TableWorkflows = z.infer<typeof tableWorkflows>;
 const tableSchema = z.object({
   id: z.uuid(),
   revision: z.string(),
@@ -28,7 +32,13 @@ const tableSchema = z.object({
   systemKind: z.enum(['workspace-members', 'tasks']).optional(),
 });
 export const tableListSchema = z.object({
-  tables: z.array(tableSchema.extend({ appliedAt: z.iso.datetime().nullable(), recordCount: z.string() })),
+  tables: z.array(
+    tableSchema.extend({
+      appliedAt: z.iso.datetime().nullable(),
+      recordCount: z.string(),
+      workflows: tableWorkflows.optional(),
+    }),
+  ),
   nextCursor: z.string().nullable(),
 });
 export type TableListSort = { by: 'name' | 'records' | 'changed'; direction: 'asc' | 'desc' };
@@ -53,6 +63,7 @@ const schemaHistoryEntrySchema = z.object({
 });
 const schemaHistorySchema = z.object({ entries: z.array(schemaHistoryEntrySchema), nextCursor: z.uuid().nullable() });
 export const tableStateSchema = z.object({
+  workflows: tableWorkflows.optional(),
   id: z.uuid(),
   systemKind: z.enum(['workspace-members', 'tasks']).optional(),
   saved: schemaHistoryEntrySchema.nullable(),

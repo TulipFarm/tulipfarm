@@ -472,6 +472,44 @@ export function createWorkflowQueries(deps: {
       'read',
     );
   }
+  async function usingTables(workspaceId: string, user: string, tableIds: string[]) {
+    const usage = z.object({
+      tableId: idSchema,
+      id: idSchema,
+      name: z.string(),
+      status: z.enum(['Active', 'Paused', 'Draft']),
+    });
+    const byTable = new Map<string, Omit<z.infer<typeof usage>, 'tableId'>[]>();
+    if (!tableIds.length) return byTable;
+    return memberTransaction(
+      workspaceId,
+      user,
+      async tx => {
+        const actor = await workflowMember(tx, user);
+        const { rows } = await tx.client.query(
+          `SELECT item->>'tableId' AS "tableId", w.id, current_rev.definition->>'name' AS name,
+             CASE WHEN bool_or(r.id=w.active_revision AND w.enabled) THEN 'Active'
+                  WHEN bool_or(r.id=w.active_revision) THEN 'Paused' ELSE 'Draft' END AS status
+           FROM ${table(tx, 'tf_workflows')} w
+           JOIN ${table(tx, 'tf_workflow_revisions')} current_rev ON current_rev.workflow_id=w.id AND current_rev.id=w.revision
+           JOIN ${table(tx, 'tf_workflow_revisions')} r ON r.workflow_id=w.id AND r.id IN (w.revision,w.active_revision)
+           CROSS JOIN LATERAL jsonb_array_elements((r.definition->'steps') || (r.definition->'triggers')) AS refs(item)
+           WHERE ${unarchived(tx, 'w')} AND ${readableWorkflow(tx, 'w', '$1')}
+             AND item->>'tableId' = ANY($2::text[])
+           GROUP BY item->>'tableId',w.id,current_rev.definition->>'name'
+           ORDER BY name,w.id`,
+          [actor.membershipId, tableIds],
+        );
+        for (const { tableId, ...workflow } of usage.array().parse(rows)) {
+          const workflows = byTable.get(tableId) ?? [];
+          workflows.push(workflow);
+          byTable.set(tableId, workflows);
+        }
+        return byTable;
+      },
+      'read',
+    );
+  }
   async function usingTable(workspaceId: string, user: string, tableId: string) {
     tableId = idSchema.parse(tableId);
     return memberTransaction(
@@ -940,6 +978,7 @@ export function createWorkflowQueries(deps: {
     followCalendar,
     recent,
     usingTable,
+    usingTables,
     definition,
     runDetail,
     history,

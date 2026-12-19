@@ -989,10 +989,11 @@ try {
   await page.getByRole('status', { name: 'Loading tables', exact: true }).waitFor();
   assert.equal(await page.getByText('No tables yet', { exact: true }).count(), 0);
   await page.getByText('Support tickets', { exact: true }).waitFor();
+  await page.getByText('Records', { exact: true }).waitFor();
   await page
     .getByRole('list', { name: /^Tables, \d+ rows?$/ })
     .getByRole('listitem', { name: 'Support tickets', exact: true })
-    .getByText('Records', { exact: true })
+    .getByText(/^\d+ records?$/)
     .waitFor();
   listDelay = 0;
   await page.getByLabel('Search tables', { exact: true }).fill('CUSTOM');

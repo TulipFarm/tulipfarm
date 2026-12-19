@@ -60,18 +60,24 @@ import {
   recordRequestStatusSchema,
 } from './table-record-requests.ts';
 import { TableError } from '@tulipfarm/tables/service-contracts';
+import { createWorkflows } from '@tulipfarm/workflows';
 import { createTableSchemaHistory, definitionStateSchema, schemaHistorySchema } from './table-schema-history.ts';
+const tableWorkflows = z.array(
+  z.object({ id: z.uuid(), name: z.string(), status: z.enum(['Active', 'Paused', 'Draft']) }),
+);
 import { createTableSchemaRevert, SchemaRevertError, schemaRevertResultSchema } from './table-schema-revert.ts';
 
 export function registerTableChanges(
   app: FastifyInstance,
   dependencies: TableProposalOptions & {
+    workflows?: Pick<ReturnType<typeof createWorkflows>, 'usingTables'>;
     auth: ReturnType<typeof registerAuth>['auth'];
     resolveConfirmationCredential(workspaceId: string): Promise<string>;
     identity?: Pick<Pool, 'query'>;
   },
 ) {
   const proposals = createTableProposals(dependencies);
+  const workflowService = dependencies.workflows ?? createWorkflows(dependencies.runtime);
   const decisions = createTableProposalDecisions(dependencies);
   const records = createTableService(
     dependencies.runtime,
@@ -403,12 +409,20 @@ export function registerTableChanges(
         schema: {
           operationId: 'tableDefinitionState',
           params: validation.json(recordParams),
-          response: response(definitionStateSchema),
+          response: response(
+            definitionStateSchema.extend({
+              workflows: tableWorkflows.optional(),
+            }),
+          ),
         },
       },
-      request => {
+      async request => {
         const p = recordParams.parse(request.params);
-        return schemaHistory.state(p.workspaceId, user(request), p.tableId);
+        const userId = user(request);
+        const state = await schemaHistory.state(p.workspaceId, userId, p.tableId);
+        if (!state.applied || state.systemKind) return state;
+        const workflows = await workflowService.usingTables(p.workspaceId, userId, [p.tableId]);
+        return { ...state, workflows: workflows.get(p.tableId) ?? [] };
       },
     );
     routes.get(
@@ -508,6 +522,7 @@ export function registerTableChanges(
                   systemKind: z.enum(['workspace-members', 'tasks']).optional(),
                   appliedAt: z.iso.datetime().nullable(),
                   recordCount: z.string(),
+                  workflows: tableWorkflows,
                 }),
               ),
               nextCursor: z.string().nullable(),
@@ -515,24 +530,33 @@ export function registerTableChanges(
           ),
         },
       },
-      request => {
+      async request => {
         const p = workspaceParams.parse(request.params),
           query = tablePage.parse(request.query);
-        return records
-          .definitions(p.workspaceId, user(request), {
-            limit: query.limit,
-            archived: query.archived,
-            ...(query.after ? { after: query.after } : {}),
-            ...(query.search ? { search: query.search } : {}),
-            ...(query.sort ? { sort: query.sort } : {}),
-            ...(query.direction ? { direction: query.direction } : {}),
-            ...(query.excludeSystem?.split(',').includes('tasks') ? { excludeTasks: true } : {}),
-            ...(query.excludeSystem?.split(',').includes('workspace-members') ? { excludeMembers: true } : {}),
-          })
-          .then(result => ({
-            ...result,
-            tables: result.tables.map(item => ({ ...item, appliedAt: item.appliedAt?.toISOString() ?? null })),
-          }));
+        const userId = user(request);
+        const result = await records.definitions(p.workspaceId, userId, {
+          limit: query.limit,
+          archived: query.archived,
+          ...(query.after ? { after: query.after } : {}),
+          ...(query.search ? { search: query.search } : {}),
+          ...(query.sort ? { sort: query.sort } : {}),
+          ...(query.direction ? { direction: query.direction } : {}),
+          ...(query.excludeSystem?.split(',').includes('tasks') ? { excludeTasks: true } : {}),
+          ...(query.excludeSystem?.split(',').includes('workspace-members') ? { excludeMembers: true } : {}),
+        });
+        const workflows = await workflowService.usingTables(
+          p.workspaceId,
+          userId,
+          result.tables.map(item => item.id),
+        );
+        return {
+          ...result,
+          tables: result.tables.map(item => ({
+            ...item,
+            appliedAt: item.appliedAt?.toISOString() ?? null,
+            workflows: workflows.get(item.id) ?? [],
+          })),
+        };
       },
     );
     routes.get(

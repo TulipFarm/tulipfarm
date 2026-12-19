@@ -9,6 +9,7 @@ import { Disclosure } from '@/components/disclosure';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Button } from '@tulipfarm/sprout/button';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
+import { Dialog, DialogContent, type DialogContentProps } from '@tulipfarm/sprout/dialog';
 import { Table, type TableColumn } from '@tulipfarm/sprout/table';
 import { useCursorPages } from '@/lib/use-cursor-pages';
 import { fileIdsOf, ReferenceRetry, TableValueView, useFileNames, type TableWorkspace } from './references';
@@ -44,6 +45,7 @@ function actorLabel({ actor, actor_name }: RecordHistoryEntry) {
 }
 
 export function RecordHistory({
+  finalFocus,
   table,
   record,
   permissions,
@@ -56,6 +58,7 @@ export function RecordHistory({
 }: {
   table: TableDefinition;
   record: TableDataRow | DeletedRecord;
+  finalFocus?: DialogContentProps['finalFocus'];
   permissions: RowPermissions;
   api: TableApi;
   workspace: TableWorkspace;
@@ -119,8 +122,11 @@ export function RecordHistory({
     ...currentUnavailable,
     ...historicalUnavailable,
   ]);
-  return (
-    <section aria-label="Row history" className="space-y-4 rounded-xl border border-border p-4">
+  const history = (
+    <section
+      aria-label="Row history"
+      className={finalFocus ? 'space-y-4 p-4' : 'space-y-4 rounded-xl border border-border p-4'}
+    >
       <UnsavedChanges dirty={mutation.locked} />
       <div className="flex flex-wrap justify-between gap-2">
         <h3 className="break-words text-base font-medium">
@@ -419,5 +425,18 @@ export function RecordHistory({
       )}
       <RecordMutationFeedback mutation={mutation} />
     </section>
+  );
+  if (!finalFocus) return history;
+  return (
+    <Dialog
+      open
+      onOpenChange={open => {
+        if (!open && !mutation.locked) close();
+      }}
+    >
+      <DialogContent size="split" aria-label="Row history" finalFocus={finalFocus} showCloseButton={false}>
+        <div className="min-h-0 overflow-y-auto">{history}</div>
+      </DialogContent>
+    </Dialog>
   );
 }

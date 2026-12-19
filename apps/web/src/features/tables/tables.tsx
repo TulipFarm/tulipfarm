@@ -1,6 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { z } from 'zod';
 import { Link, Navigate } from '@tanstack/react-router';
+import { WorkflowLinks } from './table-workflows';
+import type { TableWorkflows } from './api';
 import { AddIcon, DatabaseIcon, EditIcon, MoreIcon } from '@tulipfarm/icons';
 import { Button } from '@tulipfarm/sprout/button';
 import { Checkbox } from '@tulipfarm/sprout/checkbox';
@@ -196,6 +198,7 @@ function TableDetailView({
                 tableId={state.id}
                 systemKind={state.systemKind}
                 applied={state.applied}
+                workflows={state.workflows}
                 permissions={state.archived ? readOnly : state.rowPermissions}
                 archived={state.archived}
                 api={api}
@@ -228,6 +231,7 @@ const dataRow = (record: QueryRecord) =>
   ({ ...record, unavailableFileIds: record.unavailableFileIds ?? [] }) as unknown as TableDataRow;
 
 export function Records({
+  workflows,
   workspace,
   tableId,
   systemKind,
@@ -246,6 +250,7 @@ export function Records({
   tableId: string;
   systemKind?: TableDefinition['systemKind'];
   applied: { revision: string; definition: TableDefinition['definition'] };
+  workflows?: TableWorkflows | undefined;
   permissions: RowPermissions;
   api: TableApi;
   disabled: boolean;
@@ -265,7 +270,14 @@ export function Records({
   const view = tableView(search, queryDefinition(table.definition));
   const layoutPanel = useId();
   const [layout, setLayout] = useState<Layout>(
-    () => search.view ?? storedLayout(tableId) ?? (systemKind === 'tasks' ? 'board' : 'table'),
+    () =>
+      search.view ??
+      storedLayout(tableId) ??
+      (systemKind === 'tasks'
+        ? 'board'
+        : !systemKind && !summarized(view) && !groupLink(search) && window.matchMedia('(max-width: 767px)').matches
+          ? 'list'
+          : 'table'),
   );
   useEffect(() => {
     if (search.view) setLayout(search.view);
@@ -507,6 +519,7 @@ export function Records({
       <RecordEditor
         key={`${selection.record.id}/${selection.record.token}`}
         record={selection.record}
+        showHistory={() => setSelection({ kind: 'history', record: selection.record })}
         table={table}
         api={api}
         workspace={workspace}
@@ -556,6 +569,7 @@ export function Records({
     ) : (
       <RecordHistory
         key={`${selection.record.id}/${selection.record.token}`}
+        finalFocus={finalFocus}
         record={selection.record}
         table={table}
         permissions={permissions}
@@ -857,10 +871,10 @@ export function Records({
         ref={region}
         tabIndex={-1}
         aria-label={table.definition.label}
-        className="space-y-4 pb-20"
+        className="space-y-2 pb-20 sm:space-y-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-baseline gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <h2
               tabIndex={-1}
               aria-live={!summary && filtered ? 'polite' : undefined}
@@ -868,6 +882,14 @@ export function Records({
             >
               {summary || groupProblem ? 'Summary' : total || (systemKind === 'workspace-members' ? 'Members' : 'Rows')}
             </h2>
+            {!!workflows?.length && (
+              <WorkflowLinks
+                workflows={workflows}
+                workspaceSlug={workspaceSlug}
+                label={table.definition.label}
+                align="start"
+              />
+            )}
             {summary && (
               <p role={filtered ? 'status' : undefined} className="text-sm text-muted-foreground">
                 {total}

@@ -41,6 +41,7 @@ import type { TableWorkspace } from './references';
 import type { TableValues } from './review-contracts';
 
 export function RecordEditor({
+  showHistory,
   record,
   repair,
   table,
@@ -53,6 +54,7 @@ export function RecordEditor({
   finalFocus,
 }: {
   record: TableDataRow | null;
+  showHistory?: () => void;
   table: TableDefinition;
   api: TableApi;
   workspace: TableWorkspace;
@@ -176,6 +178,19 @@ export function RecordEditor({
                       : ': fill in the fields, then save.'
                 }`}
           </DialogDescription>
+          {showHistory && (
+            <div className="flex">
+              <Button
+                type="button"
+                size="sm"
+                variant="link"
+                disabled={dirty || uncertain || sending}
+                onClick={showHistory}
+              >
+                Row history
+              </Button>
+            </div>
+          )}
         </DialogHeader>
         <div className="min-h-0 px-4 pb-4">
           <UnsavedChanges dirty={dirty || uncertain || sending} />

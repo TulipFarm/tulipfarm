@@ -184,7 +184,11 @@ async function ensureWorkflows(context: SeedContext, target: Target) {
     agentSteps: false,
   });
   const existing = new Map((await workflows.list(workspace.id, owner.id)).map(item => [item.id, item]));
-  const definitions = [
+  const definitions: {
+    key: string;
+    inputs: Record<string, unknown>[];
+    definition: { name: string; version: number; triggers: unknown[]; steps: unknown[] };
+  }[] = [
     {
       key: 'returns',
       inputs: [
@@ -329,6 +333,24 @@ async function ensureWorkflows(context: SeedContext, target: Target) {
       },
     },
   ];
+  for (const [label, name] of [
+    ['Orders', 'Confirm new orders'],
+    ['Orders', 'Notify fulfillment'],
+    ['Contacts', 'Welcome new contacts'],
+  ] as const) {
+    const table = workspace.entities.tables?.find(entry => entry.label === label);
+    if (!table) continue;
+    definitions.push({
+      key: name,
+      inputs: [],
+      definition: {
+        version: 1,
+        name,
+        triggers: [{ id: 'created', kind: 'row', tableId: table.id, event: 'created' }],
+        steps: [{ id: 'compose', kind: 'transform', fields: { message: { kind: 'literal', value: name } } }],
+      },
+    });
+  }
   for (const item of definitions) {
     const id = stableId(workspace.id, 'workflow', item.key);
     recordEntity(workspace, 'workflows', {
