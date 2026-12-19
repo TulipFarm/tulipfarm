@@ -543,6 +543,7 @@ export function createAuthoringDrafts(
     actor: HumanActor,
     proposal: Pick<AuthoringProposal, 'kind'>,
     sources: z.infer<typeof sourcesSchema>,
+    archivedTargets?: ReadonlySet<string>,
   ) {
     const audience = proposal.kind === 'row' ? slackTurnAudience : undefined;
     await requireDraftSources(
@@ -556,6 +557,9 @@ export function createAuthoringDrafts(
       audience && (eventId => audience(tx, workspaceId, actor, eventId)),
       undefined,
       true,
+      false,
+      false,
+      archivedTargets,
     );
   }
   async function load(
@@ -579,7 +583,21 @@ export function createAuthoringDrafts(
       );
     if (!row) throw new AccessDenied();
     try {
-      await requireSources(tx, workspaceId, actor, row.proposal, row.sources);
+      let archivedTargets: Set<string> | undefined;
+      if (row.proposal.kind === 'agent-archive') {
+        const decision = (
+          await tx.client.query(
+            `SELECT outcome FROM ${relation(tx, 'tf_chat_authoring_decisions')} WHERE draft_id=$1 AND membership_id=$2`,
+            [id, actor.membershipId],
+          )
+        ).rows[0];
+        const outcome = decision && draftOutcomeSchema.parse(decision.outcome);
+        if (outcome?.kind === 'agent-archive')
+          archivedTargets = new Set(
+            row.proposal.input.agents.filter(agent => outcome.agentIds.includes(agent.id)).map(agent => agent.id),
+          );
+      }
+      await requireSources(tx, workspaceId, actor, row.proposal, row.sources, archivedTargets);
     } catch (error) {
       if (error instanceof SourceAuthorizationUnavailable) throw error;
       if (!(error instanceof AccessDenied)) throw error;

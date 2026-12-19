@@ -32,6 +32,7 @@ export async function requireDraftSources(
   chatReview = false,
   readOnly = false,
   savedDefinition = false,
+  archivedTargets?: ReadonlySet<string>,
 ): Promise<void> {
   await currentMember(tx, actor);
   await lockAuthorization(tx);
@@ -45,7 +46,10 @@ export async function requireDraftSources(
     else if (privateConversation && source.kind === 'private-conversation') await privateConversation(source);
     else await requireProtectedSource(tx, actor, source, runId, publicOnly, readOnly || savedDefinition);
     if (source.kind === 'agent-definition') {
-      if (sources.some(input => input.kind === 'agent-definition' && input.agentId === source.agentId))
+      if (
+        !archivedTargets?.has(source.agentId) &&
+        sources.some(input => input.kind === 'agent-definition' && input.agentId === source.agentId)
+      )
         await requireAgentPermission(tx, actor, source.agentId, 'read');
       else await requirePersonalDefinitionSources(tx, [{ ...source, revision: 'all-saved-revisions' }], actor);
     }

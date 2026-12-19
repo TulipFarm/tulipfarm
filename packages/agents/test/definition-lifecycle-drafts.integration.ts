@@ -32,7 +32,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   const chats = createConversations(runtime),
     chatId = randomUUID();
   await chats.create(w.id, w.userId, { chatId, commandId: randomUUID() });
-  async function tool(call) {
+  async function tool(call, sources = []) {
     const sent = await chats.send(w.id, w.userId, chatId, {
       messageId: randomUUID(),
       commandId: randomUUID(),
@@ -45,7 +45,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
           call.tool,
           false,
           context => createChatTools(context.runtime).invokeWithSources(context, call),
-          [],
+          sources,
           call,
         )
       ).result;
@@ -89,7 +89,12 @@ test('chat archives and restores agents only after the human approves one card',
   );
   assert.equal((await tool({ tool: 'agents.restore', agentIds: [first.agentId] })).error, 'agent-not-archived');
 
-  const archive = await tool({ tool: 'agents.archive', agentIds: [first.agentId, second.agentId] });
+  const revision = (
+    await db.platform.query(`SELECT saved_revision FROM ${table('tf_agents')} WHERE id=$1`, [first.agentId])
+  ).rows[0].saved_revision;
+  const archive = await tool({ tool: 'agents.archive', agentIds: [first.agentId, second.agentId] }, [
+    { kind: 'agent-definition', agentId: first.agentId, revision },
+  ]);
   const card = await drafts.read(w.id, w.userId, chatId, archive.draftId);
   assert.equal(card.proposal.kind, 'agent-archive');
   assert.deepEqual(
@@ -100,6 +105,7 @@ test('chat archives and restores agents only after the human approves one card',
   assert.deepEqual(await ids(), before, 'proposing archives nothing');
 
   assert.equal((await approve(archive)).status, 'saved');
+  assert.equal((await drafts.read(w.id, w.userId, chatId, archive.draftId)).outcome.kind, 'agent-archive');
   assert.ok(!(await ids()).includes(first.agentId) && !(await ids()).includes(second.agentId));
   const archived = await tool({ tool: 'agents.list', archived: true });
   assert.deepEqual(archived.agents.map(item => item.id).sort(), [first.agentId, second.agentId].sort());
