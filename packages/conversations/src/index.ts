@@ -20,7 +20,13 @@ import { transcriptOrder } from './transcript-order.ts';
 import { googleToolActivity } from './google-tool-activity.ts';
 import { browserNotOpened } from './browser-receipts.ts';
 import { apiCallReceipt, executionReceipt, toolPresentation } from './tool-activity.ts';
-import { storedToolActivity, storedToolPresentation, waitingRowDraft } from './tool-activity-history.ts';
+import {
+  storedToolActivity,
+  storedToolPresentation,
+  waitingRowDraft,
+  tablePolicyReceipt,
+  tableProposalSupersededCondition,
+} from './tool-activity-history.ts';
 import { publicWebReceiptForHistory } from './public-web-history.ts';
 import { knowledgeActivityForHistory } from './knowledge-activity-history.ts';
 import { rowChangeForReceipt, rowViewForReceipt } from './row-view.ts';
@@ -229,7 +235,7 @@ const turnSequenceColumn = (tx: AuthorizationTransaction) => `COALESCE(t.accepte
   (SELECT min(rt.accepted_sequence) FROM ${table(tx, 'tf_conversation_parts')} p
     JOIN ${table(tx, 'tf_conversation_compactions')} c ON c.id = (to_jsonb(p)->>'compaction_id')::uuid
     JOIN ${table(tx, 'tf_conversation_turns')} rt ON rt.id = c.turn_id WHERE p.message_id = m.id AND p.kind = 'compaction'))`;
-const lastMessagePreviewColumn = (tx: AuthorizationTransaction) =>
+const lastMessagePreviewColumn = (tx: AuthorizationTransaction & { commonVersion: number }) =>
   `(SELECT LEFT(regexp_replace(p.text, E'[\\r\\n\\t]+', ' ', 'g'), 140)
     FROM ${table(tx, 'tf_conversation_messages')} m
     JOIN ${table(tx, 'tf_conversation_parts')} p ON p.conversation_id = m.conversation_id AND p.message_id = m.id
@@ -238,6 +244,11 @@ const lastMessagePreviewColumn = (tx: AuthorizationTransaction) =>
     (EXISTS (SELECT 1 FROM ${table(tx, 'tf_chat_authoring_drafts')} d
       WHERE d.conversation_id=c.id AND d.membership_id=$2 AND d.user_id=$1
         AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_chat_authoring_decisions')} r WHERE r.draft_id=d.id))
+    OR EXISTS (SELECT 1 FROM ${table(tx, 'tf_table_proposals')} p
+      WHERE p.conversation_id=c.id AND p.membership_id=$2 AND p.user_id=$1 AND p.expires_at>now()
+        AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_table_proposal_decisions')} d WHERE d.proposal_id=p.id)
+        AND NOT ${tablePolicyReceipt(name => table(tx, name), tx.commonVersion)}
+        AND NOT ${tableProposalSupersededCondition(name => table(tx, name))})
     OR EXISTS (SELECT 1 FROM ${table(tx, 'tf_conversation_approval_requests')} q
       WHERE q.conversation_id=c.id AND q.membership_id=$2 AND q.expires_at>now()
         AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_conversation_approval_resolutions')} r WHERE r.request_id=q.id))) AS "needsReview"`;

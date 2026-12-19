@@ -694,20 +694,27 @@ export async function inferWithTools(
       const save = pendingSave;
       const command = save.setupReceipt ?? save.receipt;
       pendingSave = undefined;
-      calls++;
-      const value = await execute(
-        { tool: 'agents.status', commandId: command.commandId, setup: Boolean(save.setupReceipt) },
-        'Checking agent status',
-      );
-      const current = (save.setupReceipt ? agentSetupReceiptSchema : agentCommandStatusSchema).safeParse(value).data;
-      if (current && current.commandId === command.commandId && current.agentId === save.agentId) {
+      for (const delay of [0, 2000, 4000]) {
+        if (calls >= toolCallLimit) break;
+        if (delay) await sleep(delay, undefined, { signal: tools?.signal });
+        tools?.signal?.throwIfAborted();
+        calls++;
+        const value = await execute(
+          { tool: 'agents.status', commandId: command.commandId, setup: Boolean(save.setupReceipt) },
+          'Checking agent status',
+        );
+        const current = (save.setupReceipt ? agentSetupReceiptSchema : agentCommandStatusSchema).safeParse(value).data;
+        if (!current || current.commandId !== command.commandId || current.agentId !== save.agentId) break;
+        if (current.status === 'preparing') continue;
         const link = save.url ? `[View agent](${save.url})` : '';
         if (current.status === 'active') return completeReply(`The agent is saved and active. ${link}`.trim(), true);
         if (current.status === 'saved' || current.status === 'accepted')
           return completeReply(`The agent definition was saved. ${link}`.trim(), true);
         if (current.savedRevision && ['blocked', 'failed', 'conflict'].includes(current.status))
           return completeReply(`The agent definition was saved, but setup is incomplete. ${link}`.trim(), true);
+        return completeReply('The agent change did not complete. Check the agent card for details.', true);
       }
+      return completeReply('The request was submitted. The agent card shows the latest status.', true);
     }
     return completeReply(reviewReply ?? text, checked || Boolean(reviewReply), reviewReply ? undefined : layout);
   };
@@ -2860,7 +2867,7 @@ export async function inferWithTools(
       if (call.tool === 'agents.draft') {
         authoringDraftBlocker = undefined;
         const save = automaticAgentSaveSchema.safeParse(value).data;
-        if (save?.url && (save.setupReceipt ?? save.receipt).status === 'preparing') pendingSave = save;
+        if (save && (save.setupReceipt ?? save.receipt).status === 'preparing') pendingSave = save;
         if (cardReceipt || (save && (save.receipt.status === 'preparing' || save.receipt.status === 'accepted')))
           authoringDraftMade = true;
         else {

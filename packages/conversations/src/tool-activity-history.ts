@@ -192,7 +192,7 @@ async function tableProposalActivity(tx: AuthorizationTransaction, id: string): 
   if (!proposal.success) return null;
   const value = proposal.data;
   if (value.completed === value.plans) return { status: 'completed' };
-  if (value.decision === 'reject') return { status: 'blocked' };
+  if (value.decision === 'reject') return { status: 'cancelled', detail: 'Proposal declined.' };
   if (value.control === 'cancel' || value.expired) return { status: 'cancelled' };
   if (value.completed || value.failed) return { status: 'failed' };
   if (value.decision === 'approve' || value.policy === 'current') return { status: 'running' };
@@ -324,6 +324,21 @@ export async function storedToolActivity(
   row: StoredToolRow,
   viewer: { admin?: boolean; actor?: HumanActor } = {},
 ): Promise<StoredToolActivity> {
+  if (row.status === 'blocked' && row.tool === 'agents.draft') {
+    const clarification = z.object({
+      error: z.literal('agent-table-access-unavailable'),
+      repairable: z.literal(true),
+      details: z.object({
+        reason: z.literal('enrolled-team-grant-incompatible'),
+        compatibleTeams: z.array(z.object({ id: z.uuid() })).min(2),
+      }),
+    });
+    if (
+      z.object({ result: clarification }).safeParse(row.output).success ||
+      clarification.safeParse(row.output).success
+    )
+      return { status: 'completed', detail: 'Asked which team should provide table access.' };
+  }
   if (row.status === 'blocked' && mcpEgressDeniedSchema.safeParse(row.output).success)
     return {
       status: 'blocked',
