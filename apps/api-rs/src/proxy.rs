@@ -54,8 +54,14 @@ pub async fn configure(app: Router, local: SocketAddr) -> Result<Router> {
     let mut app = app;
     if let Some(address) = fallback {
         let origin = policy.web_origin.to_str()?;
-        let auth = snapshot::load(address, snapshot::AUTH, None, snapshot::auth).await?;
-        let guide = snapshot::load(address, snapshot::GUIDE, Some(origin), snapshot::guide).await?;
+        let auth = snapshot::load(address, snapshot::AUTH_CONFIG, None, snapshot::auth).await?;
+        let guide = snapshot::load(
+            address,
+            snapshot::GUIDE_CONFIG,
+            Some(origin),
+            snapshot::guide,
+        )
+        .await?;
         app = snapshot::register(app, snapshot::AUTH, auth);
         app = snapshot::register(app, snapshot::GUIDE, guide);
     }
@@ -106,18 +112,23 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         .cloned();
     let method = request.method().clone();
     request.headers_mut().remove(workspaces::HEADER);
+    if matches!(
+        request.uri().path(),
+        snapshot::AUTH_CONFIG | snapshot::GUIDE_CONFIG
+    ) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let workspace_request = front.fallback.is_some()
+        && request.uri().path() == workspaces::PATH
+        && matches!(method, Method::GET | Method::HEAD | Method::POST)
+        && policy.matches_host(&request, true);
     let collection = request
         .extensions()
         .get::<Arc<workspaces::Collection>>()
-        .filter(|_| {
-            request.uri().path() == workspaces::PATH
-                && matches!(method, Method::GET | Method::POST)
-                && policy.matches_host(&request, true)
-        })
         .cloned();
     let native = policy.native(&request, front.fallback.is_some());
     let route = match (native, request.uri().path()) {
-        _ if collection.is_some() => workspaces::PATH,
+        _ if workspace_request => workspaces::PATH,
         (true, "/") => "/",
         (true, "/v1/health") => "/v1/health",
         (true, "/v1/health/live") => "/v1/health/live",
@@ -133,11 +144,35 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         if native {
             (policy.respond(request, ip, next).await, "rust")
         } else if let Some((address, client)) = &front.fallback {
-            if let Some(collection) = collection {
-                let response = collection
-                    .handle(client.clone(), request, ip, context.as_ref())
-                    .await;
+            if workspace_request {
+                let mut response = if let Some(collection) = collection {
+                    *request.method_mut() = if method == Method::HEAD {
+                        Method::GET
+                    } else {
+                        method.clone()
+                    };
+                    collection
+                        .handle(client.clone(), request, ip, context.as_ref())
+                        .await
+                } else {
+                    let mut response = (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        axum::Json(serde_json::json!({"error":"Workspace storage is unavailable"})),
+                    )
+                        .into_response();
+                    policy.decorate(&mut response);
+                    response
+                };
+                if method == Method::HEAD {
+                    *response.body_mut() = Body::empty();
+                }
                 return (response, "rust");
+            }
+            if request.uri().path() == snapshot::GUIDE
+                && matches!(method, Method::GET | Method::HEAD)
+                && policy.matches_host(&request, true)
+            {
+                *request.uri_mut() = Uri::from_static(snapshot::GUIDE_CONFIG);
             }
             match forward(client.clone(), *address, request, ip, context.as_ref()).await {
                 Ok(response) => (response, "typescript"),

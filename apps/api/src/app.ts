@@ -1,10 +1,11 @@
 import Fastify from 'fastify';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
-import { registerHealth, registerRoot } from './health.ts';
+import { registerLiveness } from './health.ts';
+import { healthSchema, rootSchema } from './health-schema.ts';
 import { authConfig, registerAuth } from './auth.ts';
 import { createTemporalClient } from './temporal.ts';
-import { registerWorkspaces } from './workspaces.ts';
+import { registerWorkspaces, workspaceOperations } from './workspaces.ts';
 import { protectBusinessRequests, protectWorkspaceRequests } from './business.ts';
 import { registerStorageComposition } from './storage-composition.ts';
 import { registerObservability } from './observability.ts';
@@ -68,6 +69,41 @@ import { createExternalApi } from './external-api.ts';
 import { createTokenLimiter, registerPublicApi } from './public-api.ts';
 import { registerPublicMcp } from './public-mcp.ts';
 
+function nativeOperation({
+  response,
+  body,
+  ...metadata
+}: {
+  response: Record<number, object>;
+  body?: object;
+  operationId: string;
+  summary: string;
+  tags: string[];
+}) {
+  const error = { type: 'object', properties: { error: { type: 'string' } }, required: ['error'] };
+  const content = (schema: object) => ({ 'application/json': { schema } });
+  const responses = Object.entries({
+    400: error,
+    413: error,
+    415: error,
+    429: error,
+    500: error,
+    503: error,
+    ...response,
+  }).map(([status, schema]) => [
+    status,
+    {
+      description: 'description' in schema ? schema.description : 'Response',
+      content: content(schema),
+    },
+  ]);
+  return {
+    ...metadata,
+    ...(body ? { requestBody: { required: true, content: content(body) } } : {}),
+    responses: Object.fromEntries(responses),
+  };
+}
+
 export function buildApp(
   options: {
     agentModel?: ModelContinuity | null;
@@ -93,6 +129,23 @@ export function buildApp(
   });
 
   app.register(swagger, {
+    transform: ({ schema, url }) => ({
+      schema,
+      url: url === '/v1/internal/guide-options' ? '/v1/public/guide/options' : url,
+    }),
+    transformObject: document => {
+      if ('swaggerObject' in document) return document.swaggerObject;
+      const { openapiObject: openapi } = document;
+      Object.assign((openapi.paths ??= {}), {
+        '/': { get: nativeOperation(rootSchema) },
+        '/v1/health': { get: nativeOperation(healthSchema) },
+        '/v1/workspaces': {
+          get: nativeOperation(workspaceOperations.get),
+          post: nativeOperation(workspaceOperations.post),
+        },
+      });
+      return openapi;
+    },
     openapi: {
       openapi: '3.0.3',
       info: {
@@ -124,12 +177,11 @@ export function buildApp(
     uiConfig: { deepLinking: true, displayRequestDuration: true },
   });
   app.register(async routes => {
-    registerRoot(routes);
     registerWorkspaceMcpClientMetadata(routes);
   });
   app.register(
     async v1 => {
-      registerHealth(v1, temporal);
+      registerLiveness(v1);
       const auth = registerAuth(v1);
       configureAdmission(auth.auth);
       protectExpectedSession(v1, auth.auth);

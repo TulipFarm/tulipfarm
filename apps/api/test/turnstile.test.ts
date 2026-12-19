@@ -205,7 +205,7 @@ test('HTTP options expose only the public key and preflight permits challenge to
   });
   const app = buildApp({ agentModel: null });
   try {
-    const options = await app.inject('/v1/auth/options');
+    const options = await app.inject('/v1/internal/auth-options');
     assert.deepEqual(options.json(), {
       turnstileSiteKey: config.siteKey,
       google: false,

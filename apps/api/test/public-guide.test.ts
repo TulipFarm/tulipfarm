@@ -123,7 +123,7 @@ test('CORS permits only guide routes from website/local origins, never credentia
     headers: { origin, 'access-control-request-method': 'POST' },
   });
   assert.notEqual(business.headers['access-control-allow-origin'], origin);
-  const bad = await app.inject({ url: '/v1/public/guide/options', headers: { origin: 'https://evil.example' } });
+  const bad = await app.inject({ url: '/v1/internal/guide-options', headers: { origin: 'https://evil.example' } });
   assert.equal(bad.statusCode, 403);
   assert.notEqual(bad.headers['access-control-allow-origin'], 'https://evil.example');
 });
@@ -133,7 +133,7 @@ test('session minting needs a hostname/action-bound challenge', async t => {
   assert.equal((await post('session', { challengeToken: 'valid' }, { origin })).statusCode, 200);
   assert.deepEqual(calls.verify[0], [origin, 'valid', 'public_guide']);
   assert.equal((await post('session', { challengeToken: '' }, { origin })).statusCode, 400);
-  const options = await app.inject({ url: '/v1/public/guide/options', headers: { origin } });
+  const options = await app.inject({ url: '/v1/internal/guide-options', headers: { origin } });
   assert.equal(options.json().enabled, true);
   assert.equal(options.headers['cache-control'], 'no-store');
   assert.ok(!options.body.includes('fixture-signing-secret'));
@@ -157,8 +157,8 @@ test('guide response contracts preserve the exact JSON bodies returned by the ha
     previous.app.addHook('onRoute', route => {
       if (route.schema?.response) delete route.schema.response['200'];
     });
-    const options = await app.inject({ url: '/v1/public/guide/options', headers: { origin } });
-    const previousOptions = await previous.app.inject({ url: '/v1/public/guide/options', headers: { origin } });
+    const options = await app.inject({ url: '/v1/internal/guide-options', headers: { origin } });
+    const previousOptions = await previous.app.inject({ url: '/v1/internal/guide-options', headers: { origin } });
     assert.equal(options.body, previousOptions.body);
     assert.equal(
       options.body,

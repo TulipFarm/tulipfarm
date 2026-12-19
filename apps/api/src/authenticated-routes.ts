@@ -56,7 +56,7 @@ export const sessionIndependentOperations: ReadonlySet<string> = new Set([
 
 export const sessionIndependentRoutes: ReadonlySet<string> = new Set([
   '/v1/auth/*',
-  '/v1/auth/options',
+  '/v1/internal/auth-options',
   '/v1/dev/sign-in-link',
   '/v1/dev/session',
   '/v1/viewer',

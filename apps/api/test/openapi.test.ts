@@ -362,7 +362,10 @@ test('v1 documentation describes the routes and their response contracts', async
     });
     assert.equal(slack.statusCode, 503);
     assert.deepEqual(slack.json(), { error: 'slack-release-disabled' });
-    assert.equal((await app.inject('/v1/workspaces')).statusCode, 503);
+    assert.equal((await app.inject('/v1/workspaces')).statusCode, 404);
+    assert.equal(spec.paths['/v1/workspaces'].get.operationId, 'listWorkspacesV1');
+    assert.equal(spec.paths['/v1/workspaces'].post.operationId, 'createWorkspaceV1');
+    assert.equal(spec.paths['/v1/internal/guide-options'], undefined);
     const health = spec.paths['/v1/health'].get;
     assert.equal(health.operationId, 'getHealthV1');
     assert.deepEqual(Object.keys(health.responses).sort(), ['200', '400', '413', '415', '429', '500', '503']);

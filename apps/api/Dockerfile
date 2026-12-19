@@ -1,3 +1,16 @@
+FROM rust:1.95-slim-trixie AS api-front
+RUN apt-get update && apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev
+WORKDIR /repo
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates/ crates/
+COPY apps/api-rs/ apps/api-rs/
+COPY apps/cli/ apps/cli/
+COPY apps/database-rs/ apps/database-rs/
+COPY apps/gateway-rs/ apps/gateway-rs/
+COPY apps/storage-worker-rs/ apps/storage-worker-rs/
+COPY packages/workspace-storage/common/ packages/workspace-storage/common/
+RUN cargo build --release --locked -p tulipfarm-api
+
 FROM node:26-slim AS build
 RUN npm install --global pnpm@11.5.3
 WORKDIR /repo
@@ -24,6 +37,8 @@ RUN RELEASE_VERSION=$RELEASE_VERSION RELEASE_COMMIT=$RELEASE_COMMIT node package
 FROM node:26-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 ENV HOST=0.0.0.0 PORT=3001
+ENV TULIPFARM_API_BINARY=/usr/local/bin/tulipfarm-api TULIPFARM_API_VERSION_FILE=/app/version.json
+COPY --from=api-front /repo/target/release/tulipfarm-api /usr/local/bin/tulipfarm-api
 WORKDIR /app
 COPY --from=build --chown=node:node /out/package.json ./
 COPY --from=build --chown=node:node /out/node_modules node_modules

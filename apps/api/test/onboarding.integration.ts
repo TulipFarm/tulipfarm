@@ -9,6 +9,7 @@ import { createAuth } from '../src/auth.ts';
 import { protectBusinessRequests } from '../src/business.ts';
 import { createAbuseLimiter, registerAbuseHooks } from '../src/abuse.ts';
 import { registerWorkspaces } from '../src/workspaces.ts';
+import { rustFront } from './rust-front.ts';
 import { expireOnboarding } from '@tulipfarm/workspaces/onboarding';
 
 test(
@@ -37,6 +38,7 @@ test(
       await pool.query(migration.sql);
     Object.assign(process.env, {
       NODE_ENV: 'test',
+      BETTER_AUTH_SECRET: randomUUID(),
       WORKSPACE_STORAGE_CAPABILITY: 'isolated-v1',
       WORKSPACE_RUNTIME_KEY_ID: 'test',
       WORKSPACE_RUNTIME_KEY: 'ab'.repeat(32),
@@ -131,7 +133,7 @@ test(
           ...body,
           details: {
             ...details,
-            messages: Array.from({ length: 20 }, () => ({ role: 'user', content: 'a'.repeat(2000) })),
+            messages: Array.from({ length: 20 }, () => ({ role: 'user', content: 'a'.repeat(5000) })),
           },
         })
       ).statusCode,
@@ -213,7 +215,10 @@ test(
       (await post(second, 'complete', { token: collisionToken, challengeToken: 'valid' }, headers)).statusCode,
       409,
     );
-    const recovered = await second.inject({
+    const backend = replica();
+    const front = await rustFront(backend, url.href);
+    apps.push(front);
+    const recovered = await front.inject({
       method: 'POST',
       url: '/v1/workspaces',
       headers,

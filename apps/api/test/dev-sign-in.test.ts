@@ -29,7 +29,7 @@ test('dev sign-in link route exists only without an email sender', async () => {
 });
 
 test('auth options offer local auto sign-in unless opted out or sending real email', async () => {
-  const offered = async env => (await lookup(env, '/v1/auth/options')).devAutoSignIn === true;
+  const offered = async env => (await lookup(env, '/v1/internal/auth-options')).devAutoSignIn === true;
   assert.equal(await offered({}), true);
   assert.equal(await offered({ DEV_AUTO_SIGN_IN: 'false' }), false);
   assert.equal(await offered({ SMTP_HOST: 'smtp.example.test' }), false);
@@ -68,7 +68,7 @@ test('production auth starts with disabled email and with SMTP without any ACS c
       const app = Fastify();
       try {
         registerAuth(app);
-        const response = await app.inject('/auth/options');
+        const response = await app.inject('/internal/auth-options');
         assert.equal(response.statusCode, 200);
         assert.equal(response.json().passwordResetEmail, enabled);
         assert.equal(response.json().magicLink, enabled);

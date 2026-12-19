@@ -1,6 +1,6 @@
 import { APIError } from 'better-auth/api';
 import { createBackgroundJob, log } from '@tulipfarm/observability';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { workspaceAdapter } from './workspace-adapter.ts';
 import { z } from 'zod';
 import {
@@ -10,16 +10,11 @@ import {
   workspaceSetupSchema,
 } from '@tulipfarm/workspaces/contracts';
 import {
-  createWorkspace,
   getWorkspace,
   getWorkspaceSetup,
-  listWorkspaces,
   pendingWorkspaceIds,
   rememberLastWorkspace,
-  WorkspaceConflict,
-  WorkspaceLimitReached,
   WorkspaceNotFound,
-  WorkspaceDiscoveryUnavailable,
 } from '@tulipfarm/workspaces/store';
 import { isolatedStorageEnabled, workspaceRuntime } from '@tulipfarm/workspaces/storage';
 import { pickWorkspaceSlug } from '@tulipfarm/workspaces/onboarding';
@@ -28,19 +23,6 @@ import { createTurnstileVerifier, turnstileConfig } from './turnstile.ts';
 import type { createTemporalClient } from './temporal.ts';
 import { registerOnboarding } from './onboarding.ts';
 import { requestSession } from './request-session.ts';
-
-const errorSchema = { type: 'object', properties: { error: { type: 'string' } }, required: ['error'] };
-
-function failure(error: unknown) {
-  const detail = (value: unknown) =>
-    value instanceof Error
-      ? { name: value.name, code: (value as { code?: unknown }).code, message: value.message.slice(0, 300) }
-      : { value: String(value).slice(0, 300) };
-  return {
-    failure: detail(error),
-    cause: error instanceof Error && error.cause !== undefined ? detail(error.cause) : undefined,
-  };
-}
 
 const defaultMaxWorkspacesPerUser = 3;
 
@@ -59,6 +41,54 @@ export function workspaceLimitOptions(email: string | undefined, env: NodeJS.Pro
   return { maxWorkspacesPerUser: parsed };
 }
 
+const errorSchema = { type: 'object', properties: { error: { type: 'string' } }, required: ['error'] };
+const jsonWorkspace = z.toJSONSchema(workspaceSchema, { target: 'openapi-3.0' });
+const body = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['requestId', 'name'],
+  properties: {
+    requestId: { type: 'string', format: 'uuid' },
+    name: { type: 'string', minLength: 1, maxLength: 80 },
+    slug: { type: 'string', minLength: 3, maxLength: 48, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' },
+    challengeToken: { type: 'string', maxLength: 2048 },
+    icon: { type: 'string', maxLength: 45000 },
+  },
+};
+export const workspaceOperations = {
+  get: {
+    operationId: 'listWorkspacesV1',
+    summary: 'List your workspaces',
+    tags: ['Workspaces'],
+    response: { 200: z.toJSONSchema(workspaceListSchema, { target: 'openapi-3.0' }), 401: errorSchema },
+  },
+  post: {
+    operationId: 'createWorkspaceV1',
+    summary: 'Create a workspace and initialize its Soul',
+    tags: ['Workspaces'],
+    body,
+    response: {
+      200: jsonWorkspace,
+      202: jsonWorkspace,
+      401: errorSchema,
+      403: errorSchema,
+      404: errorSchema,
+      409: errorSchema,
+    },
+  },
+};
+
+function failure(error: unknown) {
+  const detail = (value: unknown) =>
+    value instanceof Error
+      ? { name: value.name, code: (value as { code?: unknown }).code, message: value.message.slice(0, 300) }
+      : { value: String(value).slice(0, 300) };
+  return {
+    failure: detail(error),
+    cause: error instanceof Error && error.cause !== undefined ? detail(error.cause) : undefined,
+  };
+}
+
 export function registerWorkspaces(
   app: FastifyInstance,
   dependencies: ReturnType<typeof registerAuth>,
@@ -73,7 +103,6 @@ export function registerWorkspaces(
       challengeToken: z.string().max(2048).optional(),
     })
     .strict();
-  const jsonWorkspace = z.toJSONSchema(workspaceSchema, { target: 'openapi-3.0' });
   const enabled = isolatedStorageEnabled();
   const runtime = enabled ? workspaceRuntime(pool) : undefined;
   const store = runtime ? { pool, runtime } : undefined;
@@ -124,47 +153,45 @@ export function registerWorkspaces(
     routes.addHook('onRequest', async (_request, reply) => {
       if (!store) return reply.code(503).send({ error: 'Workspace storage is unavailable' });
     });
-    const body = {
-      type: 'object',
-      additionalProperties: false,
-      required: ['requestId', 'name'],
-      properties: {
-        requestId: { type: 'string', format: 'uuid' },
-        name: { type: 'string', minLength: 1, maxLength: 80 },
-        slug: { type: 'string', minLength: 3, maxLength: 48, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' },
-        challengeToken: { type: 'string', maxLength: 2048 },
-        icon: { type: 'string', maxLength: 45000 },
-      },
-    };
     const internal = {
       schema: { hide: true },
-      onRequest: async (request: FastifyRequest, reply: import('fastify').FastifyReply) => {
+      onRequest: async (request: FastifyRequest, reply: FastifyReply) => {
         if (!workspaceAdapter(request)) return reply.code(404).send();
       },
     };
-    routes.get('/internal/workspace-policy', internal, async (request, reply) => {
+    async function listPolicy(request: FastifyRequest, reply: FastifyReply) {
       const session = await requestSession(request, auth);
-      if (!session) return reply.code(401).send({ error: 'Sign in to list workspaces' });
+      if (!session) {
+        reply.code(401).send({ error: 'Sign in to list workspaces' });
+        return;
+      }
       return { user: session.user.id };
-    });
+    }
+    async function creationPolicy(request: FastifyRequest, reply: FastifyReply) {
+      const session = await requestSession(request, auth);
+      if (!session) {
+        reply.code(401).send({ error: 'Sign in to create a workspace' });
+        return;
+      }
+      const parsed = creationRequest.safeParse(request.body);
+      if (!parsed.success) {
+        reply.code(400).send({ error: 'Enter a workspace name and a valid, unreserved URL' });
+        return;
+      }
+      const input = parsed.data;
+      return {
+        user: session.user.id,
+        input,
+        requiresChallenge: challenge !== null,
+        slug: input.slug ?? (await pickWorkspaceSlug(pool, input.name)),
+        ...workspaceLimitOptions(session.user.email),
+      };
+    }
+    routes.get('/internal/workspace-policy', internal, listPolicy);
     routes.post(
       '/internal/workspace-policy',
-      { ...internal, schema: { hide: true, operationId: 'createWorkspaceV1', body } },
-      async (request, reply) => {
-        const session = await requestSession(request, auth);
-        if (!session) return reply.code(401).send({ error: 'Sign in to create a workspace' });
-        const parsed = creationRequest.safeParse(request.body);
-        if (!parsed.success)
-          return reply.code(400).send({ error: 'Enter a workspace name and a valid, unreserved URL' });
-        const input = parsed.data;
-        return {
-          user: session.user.id,
-          input,
-          requiresChallenge: challenge !== null,
-          slug: input.slug ?? (await pickWorkspaceSlug(pool, input.name)),
-          ...workspaceLimitOptions(session.user.email),
-        };
-      },
+      { ...internal, schema: { hide: true, operationId: workspaceOperations.post.operationId, body } },
+      creationPolicy,
     );
     const action = z.discriminatedUnion('action', [
       z.object({ action: z.literal('verify'), token: z.string().max(2048).nullable() }),
@@ -186,119 +213,6 @@ export function registerWorkspaces(
       }
       return { ok: true };
     });
-    routes.post(
-      '/workspaces',
-      {
-        schema: {
-          operationId: 'createWorkspaceV1',
-          summary: 'Create a workspace and initialize its Soul',
-          tags: ['Workspaces'],
-          body,
-          response: {
-            200: jsonWorkspace,
-            202: jsonWorkspace,
-            400: errorSchema,
-            401: errorSchema,
-            403: errorSchema,
-            404: errorSchema,
-            409: errorSchema,
-            503: errorSchema,
-          },
-        },
-      },
-      async (request, reply) => {
-        const session = await requestSession(request, auth);
-        if (!session) return reply.code(401).send({ error: 'Sign in to create a workspace' });
-        const parsed = creationRequest.safeParse(request.body);
-        if (!parsed.success)
-          return reply.code(400).send({ error: 'Enter a workspace name and a valid, unreserved URL' });
-        try {
-          if (!store) return reply.code(503).send({ error: 'Workspace storage is unavailable' });
-          let verified = false;
-          const verifyOnce = async () => {
-            if (verified) return;
-            await verifyChallenge(parsed.data.challengeToken ?? null);
-            verified = true;
-          };
-          const attemptCreate = (slug: string) =>
-            createWorkspace(
-              store,
-              session.user.id,
-              {
-                requestId: parsed.data.requestId,
-                name: parsed.data.name,
-                slug,
-                ...(parsed.data.icon ? { icon: parsed.data.icon } : {}),
-              },
-              verifyOnce,
-              workspaceLimitOptions(session.user.email),
-            );
-          let workspace;
-          if (parsed.data.slug) {
-            workspace = await attemptCreate(parsed.data.slug);
-          } else {
-            let slug = await pickWorkspaceSlug(pool, parsed.data.name);
-            let created = null;
-            for (let attempt = 0; attempt < 3; attempt++) {
-              try {
-                created = await attemptCreate(slug);
-                break;
-              } catch (error) {
-                const isSlugTaken =
-                  error instanceof WorkspaceConflict && error.message === 'This workspace URL is already taken.';
-                if (!isSlugTaken || attempt === 2) throw error;
-                slug = await pickWorkspaceSlug(pool, parsed.data.name);
-              }
-            }
-            workspace = created!;
-          }
-          if (workspace.status === 'provisioning') {
-            try {
-              await dispatch(workspace.id);
-            } catch {
-              log('error', 'activity', 'dispatch_failed');
-            }
-          }
-          return reply.code(workspace.status === 'ready' ? 200 : 202).send(workspace);
-        } catch (error) {
-          if (error instanceof APIError)
-            return reply.code(error.statusCode === 503 ? 503 : 403).send({ error: error.message });
-          if (error instanceof WorkspaceLimitReached) return reply.code(403).send({ error: error.message });
-          if (error instanceof WorkspaceNotFound) return reply.code(404).send({ error: error.message });
-          if (error instanceof WorkspaceConflict) return reply.code(409).send({ error: error.message });
-          throw error;
-        }
-      },
-    );
-    routes.get(
-      '/workspaces',
-      {
-        schema: {
-          operationId: 'listWorkspacesV1',
-          summary: 'List your workspaces',
-          tags: ['Workspaces'],
-          response: {
-            200: z.toJSONSchema(workspaceListSchema, { target: 'openapi-3.0' }),
-            401: errorSchema,
-            503: errorSchema,
-          },
-        },
-      },
-      async (request, reply) => {
-        const session = await requestSession(request, auth);
-        if (!session) return reply.code(401).send({ error: 'Sign in to list workspaces' });
-        if (!store) return reply.code(503).send({ error: 'Workspace storage is unavailable' });
-        try {
-          return await listWorkspaces(store, session.user.id);
-        } catch (error) {
-          if (error instanceof WorkspaceDiscoveryUnavailable) {
-            request.log.error(failure(error), 'Workspace list unavailable');
-            return reply.code(503).send({ error: error.message });
-          }
-          throw error;
-        }
-      },
-    );
     routes.get<{ Params: { id: string } }>(
       '/workspace-setups/:id',
       {

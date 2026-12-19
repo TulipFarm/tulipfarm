@@ -5,6 +5,8 @@
 - Node.js: the version in [`.node-version`](.node-version) (26).
 - pnpm 11.5.3: `npm install --global pnpm@11.5.3`.
 - Docker with Docker Compose, for local dependencies.
+- Rust via rustup (`rust-toolchain.toml`) and `protoc` for the API. `pnpm dev` builds the Rust listener; restart it after Rust changes. For `pnpm --filter @tulipfarm/api start` or API integration tests, first run `cargo build --locked -p tulipfarm-api`. Fastify listens on a private loopback port.
+- For a non-loopback API bind (including Docker), run behind a reverse proxy with `API_PROXY_MODE=reverse-proxy` and set `TULIPFARM_API_ORIGIN` to the public API origin. Self-host Compose sets both.
 
 ## Set up
 

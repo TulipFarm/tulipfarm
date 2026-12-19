@@ -109,7 +109,10 @@ export function registerSecurity(app: FastifyInstance, webOrigin: string) {
   app.register(cors, {
     delegator: (request, callback) => {
       if (request.url?.startsWith('/v1/app-data/')) return callback(null, { origin: false });
-      const guide = /^\/v1\/public\/guide\/(?:options|session|messages|onboarding|signup)(?:\?|$)/.test(request.url);
+      const guide =
+        /^\/v1\/(?:internal\/guide-options|public\/guide\/(?:options|session|messages|onboarding|signup))(?:\?|$)/.test(
+          request.url,
+        );
       callback(null, {
         origin: guide ? [...new Set([...publicGuideOrigins(), new URL(webOrigin).origin])] : webOrigin,
         credentials: !guide,

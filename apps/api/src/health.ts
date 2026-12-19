@@ -26,6 +26,14 @@ export function registerRoot(app: FastifyInstance) {
 }
 
 const PUBLIC_WEB_TIMEOUT_MS = 5000;
+const identity = { version: buildInfo.version, commit: buildInfo.commit };
+
+export function registerLiveness(app: FastifyInstance) {
+  app.get('/health/live', { schema: livenessSchema }, async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return { status: 'ok', ...identity };
+  });
+}
 
 export function registerHealth(
   app: FastifyInstance,
@@ -55,11 +63,7 @@ export function registerHealth(
     }
   }
 
-  const identity = { version: buildInfo.version, commit: buildInfo.commit };
-  app.get('/health/live', { schema: livenessSchema }, async (_request, reply) => {
-    reply.header('Cache-Control', 'no-store');
-    return { status: 'ok', ...identity };
-  });
+  registerLiveness(app);
 
   app.get('/health', { schema: healthSchema }, async (_request, reply) => {
     const publicWeb = publicWebConfiguration();

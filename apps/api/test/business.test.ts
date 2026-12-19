@@ -66,7 +66,7 @@ test('expected-session admission stops legacy reads and writes before validation
     grants: [],
   });
   for (const request of [
-    { url: '/workspaces' },
+    { url: '/internal/workspace-policy' },
     { url: '/workspaces/example' },
     { url: `/workspaces/${id}/github/accounts` },
     { url: `/workspaces/${id}/secrets` },
@@ -154,12 +154,18 @@ test('expected-session admission leaves public operations and hidden entry route
   });
   for (const [index, operationId] of [...sessionIndependentOperations].entries())
     app.get(`/public/${index}`, { schema: { operationId } }, () => ({ public: true }));
-  for (const url of ['/v1/auth/*', '/v1/auth/options', '/v1/dev/sign-in-link', '/v1/dev/session', '/v1/viewer'])
+  for (const url of [
+    '/v1/auth/*',
+    '/v1/internal/auth-options',
+    '/v1/dev/sign-in-link',
+    '/v1/dev/session',
+    '/v1/viewer',
+  ])
     app.get(url, { schema: { hide: true } }, () => ({ public: true }));
   for (const url of [
     ...[...sessionIndependentOperations].map((_, index) => `/public/${index}`),
     '/v1/auth/get-session',
-    '/v1/auth/options',
+    '/v1/internal/auth-options',
     '/v1/dev/sign-in-link',
     '/v1/dev/session',
     '/v1/viewer',

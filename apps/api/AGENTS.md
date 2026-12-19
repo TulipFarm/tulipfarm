@@ -4,7 +4,7 @@ Applies on top of the root [AGENTS.md](../../AGENTS.md).
 
 ## Code Map (`src/` is flat)
 
-- `src/server.ts` — process entry point; loads `@tulipfarm/extensions` lifecycle and starts Fastify.
+- `src/server.ts` — loads extensions, starts private Fastify and launches the public Rust API unless externally supervised. Jobs run Fastify directly.
 - `src/app.ts` — HTTP application composition and route registration.
 - `src/auth.ts`, `src/viewer.ts`, `src/access-token-routes.ts` — authentication, session cookies, local `/v1/dev/session` sign-in, and access tokens.
 - `src/workspaces.ts`, `src/workspace-members.ts` — workspace lifecycle and membership routes.

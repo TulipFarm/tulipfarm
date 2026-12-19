@@ -104,7 +104,9 @@ impl Policy {
 
     pub(super) fn native(&self, request: &Request, has_fallback: bool) -> bool {
         let path = request.uri().path();
-        let auth = has_fallback && path == super::snapshot::AUTH && request.method() == Method::GET;
+        let auth = has_fallback
+            && path == super::snapshot::AUTH
+            && matches!(*request.method(), Method::GET | Method::HEAD);
         let guide = has_fallback
             && path == super::snapshot::GUIDE
             && request.method() == Method::GET

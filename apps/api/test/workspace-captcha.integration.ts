@@ -9,6 +9,7 @@ import { createAuth } from '../src/auth.ts';
 import { createAbuseLimiter, registerAbuseHooks } from '../src/abuse.ts';
 import { protectBusinessRequests } from '../src/business.ts';
 import { registerWorkspaces } from '../src/workspaces.ts';
+import { rustFront } from './rust-front.ts';
 
 test(
   'workspace CAPTCHA rejects unverified creation and permits only durable same-request retries',
@@ -36,6 +37,7 @@ test(
       await pool.query(migration.sql);
     Object.assign(process.env, {
       NODE_ENV: 'test',
+      BETTER_AUTH_SECRET: randomUUID(),
       WORKSPACE_STORAGE_CAPABILITY: 'isolated-v1',
       WORKSPACE_RUNTIME_KEY_ID: 'test',
       WORKSPACE_RUNTIME_KEY: 'ab'.repeat(32),
@@ -83,7 +85,7 @@ test(
       return Response.json({ success: true, hostname: 'localhost', action: 'create_workspace' });
     });
     const dispatches = [];
-    function replica() {
+    async function replica() {
       const app = Fastify();
       protectBusinessRequests(app);
       registerAbuseHooks(app, createAbuseLimiter(pool, 'captcha-test-limiter'), auth);
@@ -101,10 +103,12 @@ test(
         { prefix: '/v1' },
       );
       apps.push(app);
-      return app;
+      const front = await rustFront(app, url.href);
+      apps.push(front);
+      return front;
     }
-    const first = replica(),
-      second = replica();
+    const first = await replica(),
+      second = await replica();
     const input = { requestId: randomUUID(), name: 'CAPTCHA workspace', slug: 'captcha-workspace' };
     const post = (app, payload, requestHeaders = headers) =>
       app.inject({ method: 'POST', url: '/v1/workspaces', headers: requestHeaders, payload });
@@ -132,7 +136,7 @@ test(
     assert.equal((await pool.query('SELECT * FROM app.workspace_storage')).rowCount, 1);
 
     await first.close();
-    const restarted = replica();
+    const restarted = await replica();
     const retry = await post(restarted, input);
     assert.equal(retry.statusCode, 202, retry.body);
     assert.equal(

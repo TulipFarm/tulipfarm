@@ -122,7 +122,7 @@ export function registerPublicGuideRoutes(app: FastifyInstance, deps: PublicGuid
       );
     };
     routes.get(
-      '/public/guide/options',
+      '/internal/guide-options',
       {
         schema: {
           operationId: 'publicGuideOptionsV1',

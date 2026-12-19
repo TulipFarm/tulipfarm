@@ -46,7 +46,7 @@ export function registerAuth(app: FastifyInstance) {
   );
   registerAccountDetails(app, { auth, identity: pool, googleEnabled: Boolean(config.google) });
 
-  app.get('/auth/options', { schema: { hide: true } }, async (_request, reply) => {
+  app.get('/internal/auth-options', { schema: { hide: true } }, async (_request, reply) => {
     return reply.header('Cache-Control', 'no-store').send({
       turnstileSiteKey: turnstile?.siteKey ?? null,
       google: Boolean(config.google),

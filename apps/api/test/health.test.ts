@@ -4,10 +4,11 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { buildApp } from '../src/app.ts';
+import { rustFront } from './rust-front.ts';
 
 process.env.ANTHROPIC_API_KEY ??= 'test-key';
 
-test('health executes work and detects a stopped worker', { timeout: 30000 }, async () => {
+test('health executes work and detects a stopped worker', { timeout: 30000 }, async t => {
   process.env.TEMPORAL_TASK_QUEUE = `health-test-${randomUUID()}`;
   const app = buildApp({ agentModel: null });
   const worker = spawn(process.execPath, [new URL('../../worker/src/worker.ts', import.meta.url).pathname], {
@@ -35,7 +36,8 @@ test('health executes work and detects a stopped worker', { timeout: 30000 }, as
       });
     });
 
-    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const { address, close } = await rustFront(app);
+    t.after(close);
     const response = await fetch(`${address}/v1/health`);
     const health = await response.json();
     assert.equal(response.status, 200, JSON.stringify(health));

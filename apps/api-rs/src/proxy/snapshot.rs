@@ -10,6 +10,8 @@ use std::{net::SocketAddr, time::Duration};
 
 pub(super) const AUTH: &str = "/v1/auth/options";
 pub(super) const GUIDE: &str = "/v1/public/guide/options";
+pub(super) const AUTH_CONFIG: &str = "/v1/internal/auth-options";
+pub(super) const GUIDE_CONFIG: &str = "/v1/internal/guide-options";
 
 pub(super) fn guide(value: &Value) -> bool {
     value.as_object().is_some_and(|fields| fields.len() == 6)

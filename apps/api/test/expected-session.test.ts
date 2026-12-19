@@ -68,7 +68,7 @@ const expectedSessionIndependentOperations = [
 ];
 const expectedSessionIndependentRoutes = [
   '/v1/auth/*',
-  '/v1/auth/options',
+  '/v1/internal/auth-options',
   '/v1/dev/sign-in-link',
   '/v1/dev/session',
   '/v1/viewer',
@@ -256,7 +256,10 @@ for (const isolated of [false, true]) {
         : []),
     ]);
     for (const operationId of sessionIndependentOperations)
-      if (!optionalOperations.has(operationId))
+      if (operationId === 'getApiIndex' || operationId === 'getHealthV1') {
+        assert.ok(publicOperations.some(({ operation }) => operation.operationId === operationId));
+        assert.equal(registered.has(operationId), false);
+      } else if (!optionalOperations.has(operationId))
         assert.ok(registered.has(operationId), `Unknown session-independent operation: ${operationId}`);
     const signedIn = operations.filter(({ operation }) => !sessionIndependentOperations.has(operation.operationId));
     for (const { operation } of signedIn)
@@ -283,7 +286,7 @@ for (const isolated of [false, true]) {
       const beforeStorage = storageReads;
       const response = await app.inject({
         method: method.toUpperCase(),
-        url: path.replace(/\{[^}]+\}/g, () => id),
+        url: path === '/v1/workspaces' ? '/v1/internal/workspace-policy' : path.replace(/\{[^}]+\}/g, () => id),
         remoteAddress: `192.0.${Math.floor(index / 250)}.${(index++ % 250) + 1}`,
         headers: { 'x-tulipfarm-expected-session': 'old-session' },
         ...(['post', 'put', 'patch'].includes(method) ? { payload: {} } : {}),
@@ -301,7 +304,7 @@ for (const isolated of [false, true]) {
     assert.equal(live.statusCode, 200, live.body);
     assert.equal(sessionReads, before);
     for (const request of [
-      { url: '/v1/auth/options' },
+      { url: '/v1/internal/auth-options' },
       { method: 'POST', url: '/v1/auth/sign-in/email', payload: {} },
       { url: '/v1/auth/callback/google' },
       { url: '/v1/auth/get-session' },
