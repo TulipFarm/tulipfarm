@@ -19,14 +19,14 @@ Your operations depend on each other. Sales promises a delivery date, support fi
 TulipFarm puts everything a business needs in one workspace:
 
 - **Agents** take tasks from you or your team and work from the same records and files. Your Inbox collects what waits on you.
-- **Data tables** hold customers, invoices or anything you track. Field rules stop bad values before they save.
+- **Data tables** hold customers, orders or anything you track. Field rules stop bad values before they save.
 - **Workflows** repeat the work with approval steps, and survive restarts on [Temporal](https://temporal.io).
 - **Context** is your files and knowledge, which chats and agents search and cite.
 - **Integrations** bring in Slack, Google Workspace, GitHub, Atlassian and a catalog of 351 apps with official MCP servers.
 
 Build one operation, then connect the next to the same information. Agents propose changes, and you approve the steps you choose.
 
-<!-- TODO: 10-20s demo GIF: assign a task -> agent proposes an Invoices row change -> person approves -> row updates -->
+<!-- TODO: 10-20s demo GIF: assign a task -> agent proposes a Leads row change -> person approves -> row updates -->
 
 ## Run
 
@@ -97,18 +97,18 @@ Two separate checks protect your tables:
 
 Tasks are shared work recorded as rows, with short keys like `TUL-042`. Assigning a task to an agent starts a run, which moves through `queued`, `working`, `waiting for a person`, `done` or `failed`.
 
-## Example: an invoice review loop
+## Example: a lead review loop
 
-Use a sample invoice and a billing policy to try this.
+Use a sample lead and a qualification guide to try this.
 
-1. **Define the records.** Create an `Invoices` **Table** with typed fields such as vendor, amount, due date and status. Add field rules, and set per-table permissions to control who can access it.
-   <!-- TODO: screenshot: Invoices table with a field rule rejecting words in the amount field -->
-2. **Add the source material.** Put the billing policy in **Files and Knowledge**, so chats and agents can search and cite it. A **Project** can hold the team's chats, files and instructions together.
+1. **Define the records.** Create a `Leads` **Table** with typed fields such as company, contact, deal size and status. Add field rules, and set per-table permissions to control who can access it.
+   <!-- TODO: screenshot: Leads table with a field rule rejecting words in the deal size field -->
+2. **Add the source material.** Put the qualification guide in **Files and Knowledge**, so chats and agents can search and cite it. A **Project** can hold the team's chats, files and instructions together.
 3. **Create the agent.** Give it a name, instructions, a model, any **Skills** it needs and its allowed actions. Saving an agent doesn't activate it: activate it before you assign work.
    <!-- TODO: screenshot: agent settings with instructions, skills, model and allowed actions -->
-4. **Choose what waits for approval.** Hold the record update, such as marking an invoice ready to pay, for a person's OK.
-5. **Create and assign a task.** Create a task, such as `TUL-042`, and assign it to the agent, for example: _"Review this invoice against the billing policy in Knowledge. Cite the relevant policy, list missing information and propose a status change."_ The run reaches `waiting for a person`, and the approval appears in your **Inbox**.
-6. **Approve and check.** Approve the proposal, then open the invoice row to confirm the change was applied.
+4. **Choose what waits for approval.** Hold the record update, such as marking a lead qualified, for a person's OK.
+5. **Create and assign a task.** Create a task, such as `TUL-042`, and assign it to the agent, for example: _"Review this lead against the qualification guide in Knowledge. Cite the relevant guidance, list missing information and propose a status change."_ The run reaches `waiting for a person`, and the approval appears in your **Inbox**.
+6. **Approve and check.** Approve the proposal, then open the lead row to confirm the change was applied.
    <!-- TODO: screenshot: the approval awaiting review -->
 7. **Make it repeatable.** Turn the process into a **Workflow** with a trigger and approval steps. Each execution is a run.
 
@@ -116,7 +116,7 @@ Use a sample invoice and a billing policy to try this.
 
 | Concepts                          | How they differ                                                                                                                                                                                                                                   |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Tables vs Tasks**               | **Tables** hold business records such as `Customers` and `Invoices`. **Tasks** track shared work assigned to a person or an agent.                                                                                                                |
+| **Tables vs Tasks**               | **Tables** hold business records such as `Customers` and `Orders`. **Tasks** track shared work assigned to a person or an agent.                                                                                                                  |
 | **Agents vs Bud**                 | **Agents** are saved assistants with their own instructions, model, skills and allowed actions. **Bud** is each member's built-in personal assistant.                                                                                             |
 | **Skills vs Workflows**           | **Skills** are reusable step-by-step procedures an agent follows; `SKILL.md` packages can be imported. **Workflows** are automations with triggers and approval steps.                                                                            |
 | **Files, Knowledge and Projects** | **Files and Knowledge** hold material chats and agents can search and cite. **Projects** group a team's chats, files and instructions.                                                                                                            |
