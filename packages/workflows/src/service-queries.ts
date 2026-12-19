@@ -19,6 +19,10 @@ import {
   isTableStep,
   definitionSchema,
   idSchema,
+  operationsOverviewSchema,
+  type OperationOverviewItem,
+  type OperationsAttentionItem,
+  type OperationsOverview,
   receiptSchema,
   withheldOutput,
   workflowInboxItemSchema,
@@ -28,6 +32,7 @@ import {
   runHistoryQuerySchema,
   runSchema,
   statusSchema,
+  triggerSummary,
   unfinishedStatuses,
   type Trigger,
 } from './contracts.ts';
@@ -735,9 +740,201 @@ export function createWorkflowQueries(deps: {
     if (mutate) await authorizeSources(tx, definition, idSchema.parse(row.membership_id));
   }
 
+  function isBlockedStatus(status: z.infer<typeof statusSchema>) {
+    return status === 'failed' || status === 'blocked';
+  }
+  function emptyOperationsOverview(): OperationsOverview {
+    return operationsOverviewSchema.parse({
+      windowHours: 24,
+      hasOperations: false,
+      summary: {
+        totalRuns: 0,
+        withinPolicy: 0,
+        needsDecision: 0,
+        blocked: 0,
+        running: 0,
+        activeOperations: 0,
+      },
+      attention: [],
+      operations: [],
+    });
+  }
+  async function operationsOverview(workspaceId: string, user: string): Promise<OperationsOverview> {
+    return memberTransaction(
+      workspaceId,
+      user,
+      async tx => {
+        const actor = await workflowMember(tx, user);
+        if (tx.commonVersion < 1) return emptyOperationsOverview();
+        const workflowRows = (
+          await tx.client.query(
+            `SELECT w.id,w.enabled,rev.definition
+            FROM ${table(tx, 'tf_workflows')} w
+            JOIN ${table(tx, 'tf_workflow_revisions')} rev ON rev.workflow_id=w.id AND rev.id=COALESCE(w.active_revision,w.revision)
+            WHERE ${unarchived(tx, 'w')} AND ${readableWorkflow(tx, 'w', '$1')}
+            ORDER BY w.enabled DESC,rev.created_at DESC,w.id LIMIT 50`,
+            [actor.membershipId],
+          )
+        ).rows;
+        const operations: OperationOverviewItem[] = [];
+        const attention: OperationsAttentionItem[] = [];
+        const seenAttention = new Set<string>();
+        const cutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+        for (const row of workflowRows) {
+          if (!(await hasGrant(tx, actor.membershipId, row.id, 'read'))) continue;
+          const definition = definitionSchema.safeParse(row.definition);
+          const name = definition.success ? definition.data.name : 'Workflow';
+          const triggers = definition.success ? definition.data.triggers : [];
+          const summaryText =
+            triggers.length === 0
+              ? 'Started by hand'
+              : triggers.length === 1
+                ? triggerSummary(triggers[0]!)
+                : `${triggers.length} triggers`;
+          const runs = (
+            await tx.client.query(
+              `SELECT r.id,r.status,r.error,${utcInstant('COALESCE(r.started_at,r.created_at)')} AS at
+              FROM ${table(tx, 'tf_workflow_runs')} r
+              WHERE r.workflow_id=$1
+                AND ((r.membership_id=$2 AND r.sponsorship_id IS NULL)
+                  OR (r.sponsorship_id IS NOT NULL AND EXISTS (SELECT 1 FROM ${table(tx, 'tf_workflow_run_audience')} a WHERE a.run_id=r.id AND a.membership_id=$2))
+                  OR (r.sponsorship_id IS NOT NULL AND COALESCE((SELECT w2.sponsor_membership_id FROM ${table(tx, 'tf_workflows')} w2 WHERE w2.id=r.workflow_id),r.membership_id)=$2))
+              ORDER BY r.created_at DESC,r.id DESC LIMIT 100`,
+              [row.id, actor.membershipId],
+            )
+          ).rows;
+          let runs24h = 0;
+          let withinPolicy24h = 0;
+          let waiting24h = 0;
+          let blocked24h = 0;
+          let runningNow = 0;
+          let lastRunAt: string | null = null;
+          let lastRunStatus: z.infer<typeof statusSchema> | null = null;
+          let lastRunId: string | null = null;
+          for (const run of runs) {
+            try {
+              await requireRunAccess(tx, actor.membershipId, row.id, run.id, false);
+            } catch (error) {
+              if (error instanceof AccessDenied) continue;
+              throw error;
+            }
+            const parsedStatus = statusSchema.parse(run.status);
+            if (!lastRunId) {
+              lastRunId = run.id;
+              lastRunAt = run.at;
+              lastRunStatus = parsedStatus;
+            }
+            const inWindow = Date.parse(run.at) >= cutoffMs;
+            if (parsedStatus === 'queued' || parsedStatus === 'running') runningNow += 1;
+            if (inWindow || parsedStatus === 'waiting') {
+              runs24h += 1;
+              if (parsedStatus === 'completed') withinPolicy24h += 1;
+              else if (parsedStatus === 'waiting') waiting24h += 1;
+              else if (isBlockedStatus(parsedStatus)) blocked24h += 1;
+            }
+            if (
+              !seenAttention.has(run.id) &&
+              attention.length < 8 &&
+              (parsedStatus === 'waiting' || (inWindow && isBlockedStatus(parsedStatus)))
+            ) {
+              seenAttention.add(run.id);
+              if (parsedStatus === 'waiting') {
+                const waitingStep = (
+                  await tx.client.query(
+                    `SELECT step_id,prompt,output FROM ${table(tx, 'tf_workflow_steps')} WHERE run_id=$1 AND status='waiting' ORDER BY ordinal LIMIT 1`,
+                    [run.id],
+                  )
+                ).rows[0];
+                const prompt =
+                  typeof waitingStep?.prompt === 'string' && waitingStep.prompt.trim()
+                    ? waitingStep.prompt.trim()
+                    : 'Waiting for your decision';
+                attention.push({
+                  id: run.id,
+                  kind: 'waiting',
+                  workflowId: row.id,
+                  workflowName: name,
+                  runId: run.id,
+                  ...(typeof waitingStep?.step_id === 'string' ? { stepId: waitingStep.step_id } : {}),
+                  summary: prompt,
+                  createdAt: run.at,
+                });
+              } else {
+                const failedStep = (
+                  await tx.client.query(
+                    `SELECT step_id,output->'result'->>'message' AS message FROM ${table(tx, 'tf_workflow_steps')} WHERE run_id=$1 AND status<>'completed' ORDER BY ordinal DESC LIMIT 1`,
+                    [run.id],
+                  )
+                ).rows[0];
+                attention.push({
+                  id: run.id,
+                  kind: 'blocked',
+                  workflowId: row.id,
+                  workflowName: name,
+                  runId: run.id,
+                  ...(typeof failedStep?.step_id === 'string' ? { stepId: failedStep.step_id } : {}),
+                  summary: workflowInboxFailureSummary(
+                    typeof run.error === 'string' ? run.error : null,
+                    typeof failedStep?.message === 'string' ? failedStep.message : null,
+                  ),
+                  createdAt: run.at,
+                });
+              }
+            }
+          }
+          const enabled = row.enabled === true;
+          operations.push({
+            id: row.id,
+            name,
+            enabled,
+            triggerSummary: summaryText,
+            runs24h,
+            withinPolicy24h,
+            waiting24h,
+            blocked24h,
+            runningNow,
+            lastRunAt,
+            lastRunStatus,
+            lastRunId,
+          });
+        }
+        attention.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+        operations.sort((a, b) => {
+          const aUrgent = a.blocked24h + a.waiting24h;
+          const bUrgent = b.blocked24h + b.waiting24h;
+          if (aUrgent !== bUrgent) return bUrgent - aUrgent;
+          if (a.runs24h !== b.runs24h) return b.runs24h - a.runs24h;
+          if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+          return a.name.localeCompare(b.name);
+        });
+        const summary = operations.reduce(
+          (acc, op) => ({
+            totalRuns: acc.totalRuns + op.runs24h,
+            withinPolicy: acc.withinPolicy + op.withinPolicy24h,
+            needsDecision: acc.needsDecision + op.waiting24h,
+            blocked: acc.blocked + op.blocked24h,
+            running: acc.running + op.runningNow,
+            activeOperations: acc.activeOperations + (op.enabled ? 1 : 0),
+          }),
+          { totalRuns: 0, withinPolicy: 0, needsDecision: 0, blocked: 0, running: 0, activeOperations: 0 },
+        );
+        const hasOperations = operations.some(op => op.enabled || op.runs24h > 0 || op.lastRunId !== null);
+        return operationsOverviewSchema.parse({
+          windowHours: 24,
+          hasOperations,
+          summary,
+          attention: attention.slice(0, 8),
+          operations: operations.slice(0, 12),
+        });
+      },
+      'read',
+    );
+  }
+
   return {
     list,
     calendar,
+    operationsOverview,
     inboxItems,
     dismissInboxItem,
     followCalendar,

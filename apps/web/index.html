@@ -114,21 +114,27 @@
       #tf-early form div {
         display: flex;
         align-items: center;
-        height: 36px;
-        padding: 0 10px;
-        border-top: 1px solid var(--l);
+        height: 32px;
+        padding: 0 8px 4px;
       }
       #tf-early button {
         margin-left: auto;
-        width: 22px;
-        height: 22px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
+        min-width: 24px;
+        min-height: 24px;
         border: 0;
-        border-radius: 50%;
-        background: var(--i);
+        border-radius: 6px;
+        background: transparent;
+        color: var(--m);
         padding: 0;
       }
       #tf-early form.ready button {
         background: var(--p);
+        color: var(--bg);
       }
       #tf-early p {
         color: var(--m);
@@ -236,11 +242,11 @@
               bars +
               '</aside>' +
               (home
-                ? '<main><header>New chat</header><div class="col">' +
+                ? '<main><header>Home</header><div class="col">' +
                   '<i style="width:min(360px,80%);height:40px;border-radius:10px;margin:4px 0 16px"></i>' +
                   '<i style="width:min(440px,90%);height:28px;border-radius:8px;margin:0"></i></div>' +
                   '<footer><form><textarea rows="1" aria-label="Message" placeholder="What would you like to get done?"></textarea>' +
-                  '<div><button type="submit" aria-label="Send"></button></div></form><p role="status"></p></footer></main>'
+                  '<div><button type="submit" aria-label="Send"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></button></div></form><p role="status"></p></footer></main>'
                 : '<main><header>' +
                   (titles[rest.join('/')] || '') +
                   '</header><div class="rows">' +

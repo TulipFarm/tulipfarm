@@ -186,11 +186,11 @@ const SidebarMockPage = import.meta.env.DEV
   : null;
 
 const newChat: Page = {
-  label: 'New chat',
+  label: 'Home',
   to: '/$workspaceSlug',
   icon: ComposeIcon,
-  detail: 'Start a fresh conversation in this workspace',
-  keywords: ['home', 'ask', 'compose', 'prompt'],
+  detail: 'Operations home and fresh conversation in this workspace',
+  keywords: ['home', 'new chat', 'ask', 'compose', 'prompt'],
 };
 const forYou: Page = {
   label: 'Inbox',
@@ -1359,7 +1359,7 @@ function WorkspaceShellContent() {
   const [navigationOpen, setNavigationOpen] = useState(savedNavigationOpen);
   const [calendarNavigationOpen, setCalendarNavigationOpen] = useState(false);
   useEffect(() => {
-    if (onNewChat) document.title = 'New chat · TulipFarm';
+    if (onNewChat) document.title = 'Home · TulipFarm';
   }, [onNewChat]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchUsed, setSearchUsed] = useState(false);

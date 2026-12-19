@@ -1594,6 +1594,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
   const {
     list,
     calendar,
+    operationsOverview,
     inboxItems,
     dismissInboxItem,
     followCalendar,
@@ -1676,6 +1677,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     definition,
     runDetail,
     calendar,
+    operationsOverview,
     inboxItems,
     dismissInboxItem,
     followCalendar,

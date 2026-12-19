@@ -167,7 +167,7 @@ test(
       assert.equal(await early.locator('header').textContent(), 'Projects');
       assert.equal(await early.locator('textarea').count(), 0);
       await page.goto(`${origin}northstar`);
-      assert.equal(await early.locator('header').textContent(), 'New chat');
+      assert.equal(await early.locator('header').textContent(), 'Home');
       assert.equal(await early.locator('textarea').count(), 1);
       await page.goto(`${origin}northstar?start=1`);
       assert.equal(await early.count(), 0);

@@ -59,6 +59,7 @@ import {
 import {
   definitionQuerySchema,
   definitionViewSchema,
+  operationsOverviewSchema,
   runDetailSchema,
   type workflowPersonSchema,
 } from '@tulipfarm/workflows/contracts';
@@ -195,6 +196,19 @@ export function registerWorkflows(
         const { workspaceId, workflowId } = workflow.parse(request.params);
         return service.followCalendar(workspaceId, user(request), workflowId, request.body);
       },
+    );
+    routes.get(
+      `${base}/operations-overview`,
+      {
+        logLevel: 'silent',
+        schema: schema(
+          'workflowOperationsOverviewV1',
+          'Read last-24h operational run summary, pending decisions, and active workflows',
+          workspace,
+          operationsOverviewSchema,
+        ),
+      },
+      request => service.operationsOverview(workspace.parse(request.params).workspaceId, user(request)),
     );
     routes.get(
       `${base}/recent`,

@@ -12,7 +12,9 @@ const tiles: Record<SuggestionTone, string> = {
 export const sentPromptTransition = 'chat-sent-prompt';
 
 export function SuggestionGrid({ children }: { children: ReactNode }) {
-  return <ul className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:[&>li:nth-child(4)]:col-span-3">{children}</ul>;
+  return (
+    <ul className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-3 sm:[&>li:nth-child(4)]:col-span-3">{children}</ul>
+  );
 }
 
 export function SuggestionCard({
@@ -43,17 +45,22 @@ export function SuggestionCard({
           setTimeout(() => (card.style.viewTransitionName = ''), 1000);
           onClick();
         }}
-        className="flex min-h-32 w-full cursor-pointer flex-col justify-between gap-6 rounded-xl border border-border bg-card p-4 text-left transition-colors hover:border-foreground/20 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-60 motion-reduce:transition-none"
+        className="flex w-full cursor-pointer items-start gap-3 rounded-xl border border-border bg-card p-3 text-left transition-colors hover:border-foreground/20 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-60 motion-reduce:transition-none sm:min-h-32 sm:flex-col sm:items-stretch sm:justify-between sm:gap-6 sm:p-4"
       >
-        <span className="flex items-start justify-between gap-3">
+        <span className="flex shrink-0 items-start justify-between gap-3 sm:w-full">
           <span aria-hidden="true" className={`flex size-9 items-center justify-center rounded-xl ${tiles[tone]}`}>
             {icon}
           </span>
-          {trailing}
+          {trailing && <span className="hidden sm:inline-flex">{trailing}</span>}
         </span>
-        <span className="flex flex-col gap-1">
-          <span className="text-xs text-muted-foreground">{kind}</span>
-          <span className="text-base font-medium text-balance text-foreground">{label}</span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-none sm:gap-1">
+          <span className="flex items-center justify-between gap-2">
+            <span className="truncate text-xs text-muted-foreground">{kind}</span>
+            {trailing && <span className="shrink-0 sm:hidden">{trailing}</span>}
+          </span>
+          <span className="line-clamp-2 text-sm font-medium text-balance text-foreground sm:line-clamp-none sm:text-base">
+            {label}
+          </span>
         </span>
       </button>
     </li>

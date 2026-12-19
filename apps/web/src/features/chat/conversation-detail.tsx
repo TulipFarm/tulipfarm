@@ -23,6 +23,7 @@ import { ToolActivity } from '@tulipfarm/sprout/tool-activity';
 import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { TypedText } from '@tulipfarm/sprout/typed-text';
 import { workspaceRoute } from '@/router';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { SuggestionCard, SuggestionGrid } from '@/components/chat-suggestions';
 import { lazyCard } from '@/components/lazy-card';
 import { useFlag } from '@/lib/feature-flags';
@@ -92,6 +93,8 @@ import { turnLabels } from './reply-footer';
 import { RichMessage } from './rich-message';
 import { SentSkill } from './skill-picker';
 import { useSlashCommandPicker } from './slash-commands';
+import { OperationsHome } from '@/features/operations/operations-home';
+import { useOperationsOverview } from '@/features/workflows/queries';
 import { StartingTasks } from './starting-tasks';
 import { LiveNarration, StepNarration } from './step-details';
 import { toolActivityItems, visibleActivityTools } from './tool-labels';
@@ -181,6 +184,7 @@ export function ConversationDetail({
   visible?: boolean;
   compact?: boolean;
 }) {
+  const isMobile = useIsMobile();
   const questionPending = usePendingQuestion();
   const { workspace, membership } = workspaceRoute.useRouteContext();
   const admin = membership?.role === 'admin';
@@ -876,6 +880,13 @@ export function ConversationDetail({
     if (live) void GitHubChatResponse.preload();
   }, [live]);
   const empty = data?.messages.length === 0 && !pending && incomingTurns.length === 0 && !packages.active;
+  const isHomeDraft = !compact && empty && !agent && draft;
+  const operationsRead = useOperationsOverview(workspace.id, isHomeDraft);
+  const operationsPending = isHomeDraft && operationsRead.state.kind === 'loading';
+  const operationsHome =
+    isHomeDraft && operationsRead.state.kind === 'ready' && operationsRead.state.data.hasOperations
+      ? operationsRead.state.data
+      : null;
   const commands: { compact: () => void; retryHandoff: (compactionId: string) => void; control: ControlTurn } = {
     compact: () => {
       if (!locked && models.usable && !staged) post(textDocument('/compact'), [{ kind: 'compact' }], null, []);
@@ -1035,8 +1046,12 @@ export function ConversationDetail({
                 ? (composerPlaceholder ??
                   (agent
                     ? `Ask ${agent.name} anything…`
-                    : 'What would you like to get done? / for commands, @ for files, agents, or people'))
-                : 'Reply — / for commands, @ for files, agents, or people'
+                    : isMobile
+                      ? 'What would you like to get done?'
+                      : 'What would you like to get done? / for commands, @ for files, agents, or people'))
+                : isMobile
+                  ? 'Reply…'
+                  : 'Reply — / for commands, @ for files, agents, or people'
           }
           mode={!sharedChat && !agent && !compact ? { value: mode, onChange: handleModeChange } : undefined}
           onOpenCommands={!compact ? skills.toggle : undefined}
@@ -1176,11 +1191,14 @@ export function ConversationDetail({
                 <h1
                   ref={heading}
                   tabIndex={-1}
-                  title={data.chat.title}
+                  title={operationsHome ? 'Home' : data.chat.title}
                   data-slot="chat-title"
                   className="min-w-0 truncate text-sm font-medium outline-none"
                 >
-                  <TypedText text={data.chat.title} animate={!data.chat.titleManual && data.chat.titleRevision > 1} />
+                  <TypedText
+                    text={operationsHome ? 'Home' : data.chat.title}
+                    animate={!operationsHome && !data.chat.titleManual && data.chat.titleRevision > 1}
+                  />
                 </h1>
                 {!draft && (
                   <DropdownMenu>
@@ -1425,7 +1443,7 @@ export function ConversationDetail({
                     {empty ? (
                       compact ? (
                         <p className="text-sm text-muted-foreground">What can I help you with?</p>
-                      ) : (
+                      ) : operationsHome || operationsPending ? null : (
                         <Greeting />
                       )
                     ) : (
@@ -1773,26 +1791,35 @@ export function ConversationDetail({
                   </>
                 )}
               </ConversationRead>
-              {!compact && empty && !agent && (
-                <StartingTasks
-                  disabled={
-                    locked || !models.usable || (!!text && !(prefill?.prompt && text === prefill.prompt)) || staged
-                  }
-                  disabledReason={
-                    !models.usable
-                      ? 'No AI model is available to you yet. Ask a workspace admin to turn one on.'
-                      : (!!text && !(prefill?.prompt && text === prefill.prompt)) || staged
-                        ? 'Clear your current draft to use a suggested prompt.'
-                        : null
-                  }
-                  onChoose={prompt => {
-                    const canReplaceDraft = !text || (!!prefill?.prompt && text === prefill.prompt);
-                    if (!locked && models.usable && canReplaceDraft && !staged)
-                      post(textDocument(prompt), [{ kind: 'text', text: prompt }]);
-                  }}
-                />
-              )}
-              {draft && empty && !agent && (
+              {!compact &&
+                empty &&
+                !agent &&
+                (() => {
+                  const canReplaceDraft = !text || (!!prefill?.prompt && text === prefill.prompt);
+                  const promptDisabled = locked || !models.usable || !canReplaceDraft || staged;
+                  const sendPrompt = (prompt: string) => {
+                    if (!promptDisabled) post(textDocument(prompt), [{ kind: 'text', text: prompt }]);
+                  };
+                  if (operationsHome)
+                    return (
+                      <OperationsHome overview={operationsHome} chatDisabled={promptDisabled} onAskBud={sendPrompt} />
+                    );
+                  if (operationsPending) return null;
+                  return (
+                    <StartingTasks
+                      disabled={promptDisabled}
+                      disabledReason={
+                        !models.usable
+                          ? 'No AI model is available to you yet. Ask a workspace admin to turn one on.'
+                          : !canReplaceDraft || staged
+                            ? 'Clear your current draft to use a suggested prompt.'
+                            : null
+                      }
+                      onChoose={sendPrompt}
+                    />
+                  );
+                })()}
+              {draft && empty && !agent && !operationsHome && !operationsPending && (
                 <UpcomingMeetings
                   workspaceId={workspace.id}
                   disabled={locked || !models.usable || !!text || staged}

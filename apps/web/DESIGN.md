@@ -693,13 +693,24 @@ privacy contract. Recovery reloads saved state, never starts generation.
 
 Show prompt cards as an even grid (`components/chat-suggestions.tsx`): three
 equal cards in a row on desktop, the setup card spanning the full row below, and
-one column on phones. Each card has a tinted icon tile, its kind (**Suggested for
-you**, **Suggested task** or **Set up your workspace**) as a small sentence-case
-label, provider marks on the right, and the prompt as the title. Hover only
-tints the card; there is no spotlight, lift, arrow or entrance stagger. The whole
-card is the hit target, with keyboard focus. Choose icons from the action's meaning; source-picker
-actions show the actual provider. Disable the cards while the composer holds text
-or staged content. Honour reduced motion for every animation.
+one column on phones (compact horizontal rows on `< sm`). Each card has a tinted
+icon tile, its kind (**Suggested for you**, **Suggested task**, **Set up your
+workspace**, or — on the operations home — the operation/activity label) as a
+small sentence-case label, provider marks or status badges on the right, and the
+prompt as the title. Hover only tints the card; there is no spotlight, lift,
+arrow or entrance stagger. The whole card is the hit target, with keyboard focus.
+Choose icons from the action's meaning; source-picker actions show the actual
+provider. Disable the cards while the composer holds text or staged content.
+Honour reduced motion for every animation.
+
+When a workspace has active operations or recent runs (`operations-home.tsx`),
+the home switches to the operations view: the same dynamic `pickHomeGreeting`
+title paired with a 24-hour operations pulse line, up to three live prompt cards
+derived from blocked runs, pending decisions, in-flight runs, and overnight
+activity, and a compact vertical **Operations** list (up to five rows with a
+**View all** link to Workflows). On mobile (`< 768px`), the chat composer moves
+the scope selector and model picker into a borderless row beneath the input and
+keeps action buttons visually compact (`24px`) with an expanded touch hit area.
 
 The home and an open chat share one footer: same padding, one-row input,
 fixed-height toolbar and the "TulipFarm can make mistakes" line, so the composer

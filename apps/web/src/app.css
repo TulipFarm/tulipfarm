@@ -1428,6 +1428,30 @@
   select {
     font-size: 1rem;
   }
+  form[data-mobile]
+    .sprout-input-group-variant-composer
+    .sprout-rich-text-editor-toolbar
+    .sprout-button.sprout-input-group-button,
+  #tf-early button {
+    min-width: 24px;
+    min-height: 24px;
+    width: 24px;
+    height: 24px;
+  }
+  form[data-mobile]
+    .sprout-input-group-variant-composer
+    .sprout-rich-text-editor-toolbar
+    .sprout-button.sprout-input-group-button {
+    position: relative;
+  }
+  form[data-mobile]
+    .sprout-input-group-variant-composer
+    .sprout-rich-text-editor-toolbar
+    .sprout-button.sprout-input-group-button::after {
+    content: '';
+    position: absolute;
+    inset: -10px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2439,6 +2463,33 @@
   .composer-shell > .sprout-input-group {
     margin: 0 -1px -1px;
     width: calc(100% + 2px);
+  }
+  form[data-mobile] .sprout-input-group-variant-composer .sprout-rich-text-editor-content {
+    padding: 10px 12px 2px;
+    overflow-x: hidden;
+  }
+  form[data-mobile]
+    .sprout-input-group-variant-composer
+    .sprout-rich-text-editor-content
+    p.is-editor-empty:first-child::before {
+    white-space: nowrap;
+  }
+  form[data-mobile] .sprout-input-group-variant-composer .sprout-rich-text-editor-toolbar {
+    min-height: 0;
+    padding: 0 8px 6px;
+    border-top: 0;
+  }
+  form[data-mobile]
+    .sprout-input-group-variant-composer
+    .sprout-rich-text-editor-toolbar
+    .sprout-button.sprout-input-group-button {
+    --sprout-input-group-button-height: 24px;
+    --sprout-button-icon: 0.875rem;
+    min-width: 24px;
+    min-height: 24px;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
   }
   .sprout-dropdown-menu-content[data-model-picker-menu] {
     max-height: min(24rem, var(--available-height));

@@ -56,6 +56,7 @@ import {
   type ChatMode,
 } from './chat-modes';
 import { type Model, type Agent, type Mode, type Persona } from './composer-options';
+import { useIsMobile } from '@/hooks/use-mobile';
 import type { PlanProvider } from '@/features/models/chatgpt-plan-api';
 import type { PlanAccountChoice } from './plan-account';
 import { ModelPicker } from './model-picker';
@@ -152,9 +153,12 @@ export function Composer({
   const fileInput = fileInputRef ?? internalFileInput;
   const form = useRef<HTMLFormElement>(null);
   const [panelBelow, setPanelBelow] = useState(false);
+  const isMobile = useIsMobile();
   const questionPending = usePendingQuestion();
   const [focused, setFocused] = useState(false);
   const condensed = !compact && questionPending && !focused && !attachments && !canSend;
+  const showDesktopShell = !compact && !condensed && !!scope && !isMobile;
+  const showMobileFooter = !compact && !condensed && isMobile;
   const panelOpen = !compact && !!picker?.panel;
   useLayoutEffect(() => {
     const bounds = form.current?.getBoundingClientRect();
@@ -189,6 +193,7 @@ export function Composer({
       <form
         ref={form}
         className="relative"
+        data-mobile={isMobile || undefined}
         data-condensed={condensed || undefined}
         data-dragging={dragging || undefined}
         onDragEnterCapture={dragOver}
@@ -230,8 +235,8 @@ export function Composer({
             }}
           />
         )}
-        <div className={!compact && !condensed && scope ? 'composer-shell' : undefined}>
-          {!compact && !condensed && scope && (
+        <div className={showDesktopShell ? 'composer-shell' : undefined}>
+          {showDesktopShell && scope && (
             <div className="composer-shell-bar">
               <div className="flex min-w-0 items-center *:min-w-0 *:shrink">{scope(disabled || sending)}</div>
             </div>
@@ -323,6 +328,7 @@ export function Composer({
                       <div className="flex shrink-0 items-center gap-1.5">
                         {!compact &&
                           !condensed &&
+                          !isMobile &&
                           (mode?.value === 'code' && codeAgentPicker ? (
                             codeAgentPicker
                           ) : (
@@ -358,7 +364,7 @@ export function Composer({
                                 <InputGroupButton
                                   type="submit"
                                   size="icon"
-                                  variant={canSend ? 'default' : 'secondary'}
+                                  variant={canSend ? 'default' : 'ghost'}
                                   aria-label="Send message"
                                   aria-busy={sending}
                                   disabled={disabled || sending || !canSend}
@@ -380,6 +386,24 @@ export function Composer({
             </div>
           </InputGroup>
         </div>
+        {showMobileFooter && (
+          <div className="flex items-center justify-between gap-2 px-1 pt-1">
+            <div className="flex min-w-0 items-center *:min-w-0 *:shrink">{scope?.(disabled || sending)}</div>
+            <div className="flex shrink-0 items-center">
+              {mode?.value === 'code' && codeAgentPicker ? (
+                codeAgentPicker
+              ) : (
+                <ModelPicker
+                  model={model}
+                  models={models}
+                  onModelChange={onModelChange}
+                  account={planAccount}
+                  disabled={disabled || sending}
+                />
+              )}
+            </div>
+          </div>
+        )}
         {!compact && picker?.panel && (
           <div
             className={

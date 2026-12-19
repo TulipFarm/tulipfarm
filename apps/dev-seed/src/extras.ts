@@ -186,19 +186,80 @@ async function ensureWorkflows(context: SeedContext, target: Target) {
   const existing = new Map((await workflows.list(workspace.id, owner.id)).map(item => [item.id, item]));
   const definitions = [
     {
-      key: 'digest',
-      runs: 2,
+      key: 'returns',
+      inputs: [
+        { seeded: true, order_id: 'ORD-4081', customer: 'Harbor Coffee', days_since_delivery: 8, amount: 180 },
+        { seeded: true, order_id: 'ORD-4082', customer: 'Evergreen Farms', days_since_delivery: 12, amount: 240 },
+        { seeded: true, order_id: 'ORD-4083', customer: 'Delta Logistics', days_since_delivery: 5, amount: 95 },
+        { seeded: true, order_id: 'ORD-4084', customer: 'Northwind Florals', days_since_delivery: 19, amount: 310 },
+        { seeded: true, order_id: 'ORD-4085', customer: 'Cedar Roasters', days_since_delivery: 14, amount: 145 },
+        { seeded: true, order_id: 'ORD-4086', customer: 'Harbor Coffee', days_since_delivery: 3, amount: 215 },
+        { seeded: true, order_id: 'ORD-4087', customer: 'Harbor Coffee', days_since_delivery: 34, amount: 640 },
+        { seeded: true, order_id: 'ORD-4088', customer: 'Evergreen Farms', days_since_delivery: 41, amount: 520 },
+        { seeded: true, customer: 'Unknown sender', days_since_delivery: 10, amount: 160 },
+      ],
       definition: {
         version: 1,
-        name: 'Weekly order digest',
+        name: 'Returns & refunds',
         triggers: [],
         steps: [
-          { id: 'collect', kind: 'transform', fields: { period: { kind: 'literal', value: 'last 7 days' } } },
+          {
+            id: 'validate_order',
+            kind: 'transform',
+            fields: {
+              order_id: { kind: 'input', path: ['order_id'] },
+              customer: { kind: 'input', path: ['customer'] },
+              days_since_delivery: { kind: 'input', path: ['days_since_delivery'] },
+              amount: { kind: 'input', path: ['amount'] },
+            },
+          },
+          {
+            id: 'check_policy',
+            kind: 'condition',
+            when: {
+              op: 'gt',
+              left: { kind: 'step', step: 'validate_order', path: ['days_since_delivery'] },
+              right: { kind: 'literal', value: 30 },
+            },
+            ifMet: ['approve_exception'],
+            otherwise: ['auto_approve'],
+          },
+          {
+            id: 'approve_exception',
+            kind: 'human',
+            prompt: 'Return is outside the 30-day policy window. Approve refund exception?',
+            timeoutSeconds: 604800,
+          },
+          {
+            id: 'auto_approve',
+            kind: 'transform',
+            fields: {
+              decision: { kind: 'literal', value: 'approved-within-policy' },
+              order_id: { kind: 'step', step: 'validate_order', path: ['order_id'] },
+            },
+          },
+        ],
+      },
+    },
+    {
+      key: 'digest',
+      inputs: [
+        { seeded: true, batch: 'morning' },
+        { seeded: true, batch: 'midday' },
+        { seeded: true, batch: 'afternoon' },
+        { seeded: true, batch: 'evening' },
+      ],
+      definition: {
+        version: 1,
+        name: 'Order intake & routing',
+        triggers: [],
+        steps: [
+          { id: 'collect', kind: 'transform', fields: { period: { kind: 'literal', value: 'last 24 hours' } } },
           {
             id: 'summarize',
             kind: 'transform',
             fields: {
-              title: { kind: 'literal', value: 'Weekly digest' },
+              title: { kind: 'literal', value: 'Order intake summary' },
               period: { kind: 'step', step: 'collect', path: ['period'] },
             },
           },
@@ -207,25 +268,53 @@ async function ensureWorkflows(context: SeedContext, target: Target) {
     },
     {
       key: 'approval',
-      runs: 1,
+      inputs: [
+        { seeded: true, invoice: 'INV-9012', amount: 1840, overdue: true },
+        { seeded: true, invoice: 'INV-9013', amount: 420, overdue: false },
+        { seeded: true, invoice: 'INV-9014', amount: 310, overdue: false },
+      ],
       definition: {
         version: 1,
-        name: 'Refund approval',
+        name: 'Invoice follow-up',
         triggers: [],
         steps: [
-          { id: 'request', kind: 'transform', fields: { amount: { kind: 'literal', value: 640 } } },
+          {
+            id: 'request',
+            kind: 'transform',
+            fields: {
+              invoice: { kind: 'input', path: ['invoice'] },
+              amount: { kind: 'input', path: ['amount'] },
+              overdue: { kind: 'input', path: ['overdue'] },
+            },
+          },
+          {
+            id: 'needs_escalation',
+            kind: 'condition',
+            when: {
+              op: 'eq',
+              left: { kind: 'step', step: 'request', path: ['overdue'] },
+              right: { kind: 'literal', value: true },
+            },
+            ifMet: ['approve'],
+            otherwise: ['record_reminder'],
+          },
           {
             id: 'approve',
             kind: 'human',
-            prompt: 'Approve the $640 refund for Harbor Coffee?',
+            prompt: 'Approve overdue invoice escalation for Delta Logistics ($1,840 · 14 days past due)?',
             timeoutSeconds: 604800,
+          },
+          {
+            id: 'record_reminder',
+            kind: 'transform',
+            fields: { status: { kind: 'literal', value: 'reminder-logged' } },
           },
         ],
       },
     },
     {
       key: 'draft',
-      runs: 0,
+      inputs: [],
       definition: {
         version: 1,
         name: 'Supplier reminder (draft)',
@@ -253,17 +342,17 @@ async function ensureWorkflows(context: SeedContext, target: Target) {
       expectedRevision: null,
       definition: item.definition,
     });
-    if (!item.runs) continue;
+    if (!item.inputs.length) continue;
     await workflows.activate(workspace.id, owner.id, id, {
       commandId: stableId(id, 'activate'),
       expectedGeneration: saved.generation,
       revision: saved.revision,
       enabled: true,
     });
-    for (let run = 0; run < item.runs; run++) {
+    for (let run = 0; run < item.inputs.length; run++) {
       const { runId } = await workflows.start(workspace.id, owner.id, id, {
         requestId: stableId(id, 'run', run),
-        input: { seeded: true, run },
+        input: item.inputs[run]!,
       });
       for (let step = 0; step < 20; step++)
         if ((await workflows.advance({ workspaceId: workspace.id, runId })).kind !== 'continue') break;

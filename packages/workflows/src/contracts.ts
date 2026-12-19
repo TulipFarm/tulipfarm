@@ -1272,3 +1272,48 @@ export function runCondition(
   const matched = evaluateCondition(step.when, input, outputs);
   return { matched, ran: matched ? step.ifMet : step.otherwise, skipped: matched ? step.otherwise : step.ifMet };
 }
+
+export const operationOverviewItemSchema = z.object({
+  id: idSchema,
+  name: z.string(),
+  enabled: z.boolean(),
+  triggerSummary: z.string(),
+  runs24h: z.number().int().nonnegative(),
+  withinPolicy24h: z.number().int().nonnegative(),
+  waiting24h: z.number().int().nonnegative(),
+  blocked24h: z.number().int().nonnegative(),
+  runningNow: z.number().int().nonnegative(),
+  lastRunAt: z.string().nullable(),
+  lastRunStatus: statusSchema.nullable(),
+  lastRunId: idSchema.nullable(),
+});
+
+export const operationsAttentionItemSchema = z.object({
+  id: idSchema,
+  kind: z.enum(['waiting', 'blocked']),
+  workflowId: idSchema,
+  workflowName: z.string(),
+  runId: idSchema,
+  stepId: z.string().optional(),
+  summary: z.string(),
+  createdAt: z.string(),
+});
+
+export const operationsOverviewSchema = z.object({
+  windowHours: z.number().int().positive(),
+  hasOperations: z.boolean(),
+  summary: z.object({
+    totalRuns: z.number().int().nonnegative(),
+    withinPolicy: z.number().int().nonnegative(),
+    needsDecision: z.number().int().nonnegative(),
+    blocked: z.number().int().nonnegative(),
+    running: z.number().int().nonnegative(),
+    activeOperations: z.number().int().nonnegative(),
+  }),
+  attention: z.array(operationsAttentionItemSchema),
+  operations: z.array(operationOverviewItemSchema),
+});
+
+export type OperationOverviewItem = z.infer<typeof operationOverviewItemSchema>;
+export type OperationsAttentionItem = z.infer<typeof operationsAttentionItemSchema>;
+export type OperationsOverview = z.infer<typeof operationsOverviewSchema>;

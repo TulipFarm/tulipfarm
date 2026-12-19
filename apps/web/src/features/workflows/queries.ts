@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { z } from 'zod';
 import {
   definitionViewSchema,
+  operationsOverviewSchema,
   runDetailSchema,
   workflowSchema,
   runHistoryPageSchema,
@@ -70,6 +71,7 @@ async function readRunPage(
 export const workflowKeys = {
   all: () => ['workflows'] as const,
   list: () => ['workflows', 'list'] as const,
+  operationsOverview: () => ['workflows', 'operations-overview'] as const,
   archived: () => ['workflows', 'archived'] as const,
   detail: (id: string) => ['workflows', 'detail', id] as const,
   runs: (id: string, status: RunStatus | null, triggerId: string | null, pages: number) =>
@@ -108,6 +110,13 @@ export const workflowQueries = {
       workflowSchema
         .array()
         .parse(await workflowRequest(`/workspaces/${workspaceId}/workflows`, 'GET', undefined, signal)),
+  }),
+  operationsOverview: (workspaceId: string) => ({
+    key: workflowKeys.operationsOverview(),
+    load: async (signal: AbortSignal) =>
+      operationsOverviewSchema.parse(
+        await workflowRequest(`/workspaces/${workspaceId}/workflows/operations-overview`, 'GET', undefined, signal),
+      ),
   }),
   archived: (workspaceId: string) => ({
     key: workflowKeys.archived(),
@@ -176,6 +185,14 @@ function useWorkflowRead<T>(input: Parameters<typeof useFeatureRead<T>>[0]) {
 }
 export function useWorkflows(workspaceId: string) {
   return useWorkflowRead(workflowQueries.list(workspaceId));
+}
+export function useOperationsOverview(workspaceId: string, enabled = true) {
+  return useWorkflowRead({
+    ...workflowQueries.operationsOverview(workspaceId),
+    enabled,
+    staleTime: 15_000,
+    pollWhile: overview => overview.summary.running > 0,
+  });
 }
 export function useWorkflowDefinition(workspaceId: string, id: string | null, revision = 'saved') {
   useWorkflowAuthority();
