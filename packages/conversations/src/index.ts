@@ -37,7 +37,7 @@ import { requireCredits, CreditsExhausted } from '@tulipfarm/workspace-storage/c
 import { pipelinedAll } from '@tulipfarm/workspace-storage/transaction-reads';
 import { recordFileUse } from '@tulipfarm/files';
 import { emitHook } from '@tulipfarm/extensions';
-import { observeChatDetail, trackEvent } from '@tulipfarm/observability';
+import { activeTrace, observeChatDetail, SpanStatusCode, trace, trackEvent } from '@tulipfarm/observability';
 import {
   AccessDenied,
   type AuthorizationTransaction,
@@ -46,6 +46,9 @@ import {
   type HumanActor,
   lockAndResolveHuman,
   prefetchConversationSources,
+  RemoteSourceChecksDeferred,
+  countRemoteTargets,
+  remoteTargetCounts,
   requireAgentGrant,
   SourceAuthorizationUnavailable,
   warmConversationSources,
@@ -403,6 +406,50 @@ export type ConversationAdmission = {
   ) => Promise<{ sessionId: string }>;
 };
 
+type HistoryPhase =
+  | 'ownership_and_sources'
+  | 'messages_query'
+  | 'messages_process'
+  | 'details_query'
+  | 'details_process'
+  | 'sources'
+  | 'github_sources'
+  | 'workflow_and_project_sources'
+  | 'deferred_sources'
+  | 'tool_metadata'
+  | 'tool_receipts';
+
+function historyTiming() {
+  try {
+    if (!activeTrace()?.sampled) return;
+    const tracer = trace.getTracer('tulipfarm');
+    let span: ReturnType<typeof tracer.startSpan> | undefined;
+    let current: HistoryPhase | undefined;
+    return (phase?: HistoryPhase, outcome: 'success' | 'error' | 'deferred' = 'success') => {
+      try {
+        if (current === 'deferred_sources') {
+          const counts = remoteTargetCounts();
+          if (counts) {
+            span?.setAttribute('targets.checked', counts.checked);
+            span?.setAttribute('targets.distinct', counts.distinct);
+            span?.setAttribute('targets.reused', counts.reused);
+          }
+        }
+        span?.setAttribute('outcome', outcome);
+        if (outcome === 'error') span?.setStatus({ code: SpanStatusCode.ERROR });
+      } catch {}
+      try {
+        span?.end();
+      } catch {}
+      span = undefined;
+      current = phase;
+      try {
+        if (phase) span = tracer.startSpan(`conversation.history.${phase}`);
+      } catch {}
+    };
+  } catch {}
+}
+
 export function createConversations(runtime: Runtime, skills?: ChatSkills, admission: ConversationAdmission = {}) {
   async function allowance(tx: AuthorizationTransaction) {
     try {
@@ -428,13 +475,28 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
     workspaceId: string,
     userId: string,
     operation: (tx: AuthorizationTransaction & { commonVersion: number }, actor: HumanActor) => Promise<T>,
+    phase?: ReturnType<typeof historyTiming>,
   ) {
-    return deferRemoteSourceChecks(() =>
+    const attempt = () =>
       human(workspaceId, userId, (tx, actor) => {
         tx.readOnly = true;
         return operation(tx, actor);
-      }),
-    );
+      });
+    if (!phase) return deferRemoteSourceChecks(attempt);
+    try {
+      return await deferRemoteSourceChecks(async () => {
+        phase();
+        try {
+          return await attempt();
+        } catch (error) {
+          if (error instanceof RemoteSourceChecksDeferred) phase('deferred_sources', 'deferred');
+          else phase(undefined, 'error');
+          throw error;
+        }
+      });
+    } finally {
+      phase();
+    }
   }
 
   async function owned(
@@ -1019,8 +1081,14 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
   async function history(workspaceId: string, userId: string, chatIdInput: string, value: unknown = {}) {
     const chatId = uuidSchema.parse(chatIdInput);
     const input = historyQuerySchema.parse(value);
-    return reader(workspaceId, userId, async (tx, actor) => {
+    const phase = historyTiming();
+    const run = () => reader(workspaceId, userId, readHistory, phase);
+    return phase ? countRemoteTargets(run) : run();
+
+    async function readHistory(tx: AuthorizationTransaction & { commonVersion: number }, actor: HumanActor) {
+      phase?.('ownership_and_sources');
       const [chat] = await pipelinedAll(tx.client, [() => owned(tx, actor, chatId), () => warmConversationSources(tx)]);
+      phase?.('messages_query');
       const [messageRows, gitHubProposal] = await pipelinedAll(tx.client, [
         () =>
           tx.client.query(
@@ -1044,6 +1112,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
             [chatId],
           ),
       ]);
+      phase?.('messages_process');
       const rows = z
         .array(
           messageSchema.extend({
@@ -1074,6 +1143,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
       }`;
       const messageIds = messages.map(message => message.id);
       const turnIds = messages.flatMap(message => (message.turn ? [message.turn.id] : []));
+      phase?.('details_query');
       const [calendar, origins, resultRows, toolRows] = await pipelinedAll(tx.client, [
         () => calendarResultsForHistory(tx, actor, chatId, messageIds),
         () => generatedMessageSources(tx, chatId, messageIds),
@@ -1096,6 +1166,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
               ).rows
             : [],
       ]);
+      phase?.('details_process');
       for (const message of messages) message.calendarResults = calendar.get(message.id) ?? [];
       const results = new Map<string, unknown>(
         resultRows.rows.map(row => {
@@ -1107,6 +1178,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
           ];
         }),
       );
+      phase?.('sources');
       const hidden = new Set<string>();
       for (const message of messages) {
         const generated = origins.get(message.id);
@@ -1149,6 +1221,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
         false,
         sources => requireKnowledgeSources(tx, actor, sources),
       );
+      phase?.('github_sources');
       await conceal(
         error =>
           'code' in error && error.code === 'source-changed'
@@ -1157,12 +1230,14 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
         false,
         sources => requireGitHubSources(tx, actor, sources),
       );
+      phase?.('workflow_and_project_sources');
       await conceal(hiddenReply, true, sources => requireWorkflowSources(tx, actor, sources));
       if (!(await sourcesReadable(tx, actor, chatId)))
         await conceal(sourceUnavailableReply, true, sources =>
           requireMcpSources(tx, actor, chatId, withoutConversation(sources, chatId), undefined, true),
         );
       if (chat.projectId) await conceal(hiddenReply, true, sources => requireResultSources(tx, actor, chatId, sources));
+      phase?.('tool_metadata');
       const hasGitHubProposals = !!gitHubProposal.rowCount;
       const toolsByTurn = new Map<string, typeof toolRows>();
       for (const row of toolRows) {
@@ -1198,6 +1273,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
             ).rows.map(row => row.id)
           : [],
       );
+      phase?.('tool_receipts');
       for (const message of messages)
         if (message.turn) {
           const rows = toolsByTurn.get(message.turn.id) ?? [];
@@ -1329,8 +1405,9 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
             );
           }
         }
+      phase?.();
       return { messages, nextBefore: rows.length > 50 ? rows[49]!.sequence : null, hasGitHubProposals };
-    });
+    }
   }
 
   async function canReadStream(workspaceId: string, userId: string, chatId: string, value: unknown) {

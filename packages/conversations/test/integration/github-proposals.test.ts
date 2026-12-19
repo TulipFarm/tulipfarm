@@ -1,10 +1,94 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { flushDeferredRemoteSourceChecks, remoteSourceCheck } from '@tulipfarm/access';
+import { flushDeferredRemoteSourceChecks, isRemoteSourceCheckRemembered, remoteSourceCheck } from '@tulipfarm/access';
+import { trace } from '@tulipfarm/observability';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import { createConversations } from '../../src/index.ts';
 import { createConversationExecutor } from '../../src/runtime.ts';
 import { conversationFixture } from '../fixture.ts';
+
+test('sampled history separates query, processing and source checks across retries', async t => {
+  const f = await conversationFixture();
+  t.after(() => f.close());
+  const { id, userId } = f.workspace;
+  const chatId = randomUUID();
+  await f.store.create(id, userId, { chatId, commandId: randomUUID() });
+  await f.store.send(id, userId, chatId, {
+    commandId: randomUUID(),
+    messageId: randomUUID(),
+    parts: [{ kind: 'text', text: 'Private timing fixture' }],
+  });
+  let sampled = false;
+  const spans = [];
+  t.mock.method(trace, 'getSpan', () => ({
+    spanContext: () => ({ traceId: '1'.repeat(32), spanId: '2'.repeat(16), traceFlags: Number(sampled) }),
+  }));
+  t.mock.method(trace, 'getTracer', () => ({
+    startSpan(name, options) {
+      const attributes = { ...options?.attributes };
+      const record = { name, attributes, started: performance.now(), ended: null };
+      if (name.startsWith('conversation.history.')) spans.push(record);
+      return {
+        setAttribute(key, value) {
+          attributes[key] = value;
+        },
+        setStatus() {},
+        end() {
+          record.ended = performance.now();
+        },
+      };
+    },
+  }));
+  const expected = await f.store.history(id, userId, chatId);
+  assert.equal(spans.length, 0);
+  sampled = true;
+  let checkedAt = 0;
+  const store = createConversations({
+    transaction: (workspace, range, action) =>
+      f.runtime.transaction(workspace, range, async tx => {
+        const result = await action(tx);
+        remoteSourceCheck(chatId, async () => {
+          checkedAt = performance.now();
+          assert.equal(isRemoteSourceCheckRemembered(userId), false);
+          assert.equal(isRemoteSourceCheckRemembered(userId), false);
+        });
+        flushDeferredRemoteSourceChecks();
+        return result;
+      }),
+  });
+  assert.deepEqual(await store.history(id, userId, chatId), expected);
+  const deferred = spans.find(span => span.name === 'conversation.history.deferred_sources');
+  assert.ok(deferred && deferred.started <= checkedAt && checkedAt <= deferred.ended);
+  assert.equal(deferred.attributes['targets.checked'], 2);
+  assert.equal(deferred.attributes['targets.distinct'], 1);
+  assert.equal(deferred.attributes['targets.reused'], 0);
+  for (const phase of ['messages_query', 'messages_process', 'details_query', 'sources']) {
+    const attempts = spans.filter(span => span.name === `conversation.history.${phase}`);
+    assert.equal(attempts.length, 2);
+    assert.ok(attempts[0].ended <= deferred.started && attempts[1].started >= deferred.ended);
+  }
+  t.diagnostic(spans.map(span => `${span.name}: ${(span.ended - span.started).toFixed(2)}ms`).join(', '));
+  const failure = Object.assign(new Error(chatId), { name: 'AbortError', code: userId });
+  const cancelled = createConversations({
+    transaction: (workspace, range, action) =>
+      f.runtime.transaction(workspace, range, async tx => {
+        const query = tx.client.query.bind(tx.client);
+        const mock = t.mock.method(tx.client, 'query', (...args) => {
+          if (spans.at(-1)?.name === 'conversation.history.messages_query') return Promise.reject(failure);
+          return query(...args);
+        });
+        try {
+          return await action(tx);
+        } finally {
+          mock.mock.restore();
+        }
+      }),
+  });
+  await assert.rejects(cancelled.history(id, userId, chatId), error => error === failure);
+  assert.ok(spans.every(span => span.ended !== null));
+  for (const value of [id, userId, chatId, 'Private timing fixture']) assert.ok(!JSON.stringify(spans).includes(value));
+});
 
 test('history reports GitHub proposals across pages and only for the owned chat', async () => {
   const f = await conversationFixture();

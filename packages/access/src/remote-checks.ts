@@ -7,6 +7,16 @@ type Budget = { deadline: number | null; checks: number; unavailable: boolean; m
 const scopes = new AsyncLocalStorage<Scope>();
 const budgets = new AsyncLocalStorage<Budget>();
 const memos = new AsyncLocalStorage<Map<string, number>>();
+const targetCounts = new AsyncLocalStorage<{ checked: number; reused: number; keys: Set<string> }>();
+
+export function countRemoteTargets<T>(operation: () => Promise<T>) {
+  return targetCounts.run({ checked: 0, reused: 0, keys: new Set() }, operation);
+}
+
+export function remoteTargetCounts() {
+  const counts = targetCounts.getStore();
+  if (counts) return { checked: counts.checked, reused: counts.reused, distinct: counts.keys.size };
+}
 
 export const remoteSourceCheckLimits = { milliseconds: 10_000, checks: 32, reuseMilliseconds: 60_000 };
 
@@ -28,7 +38,14 @@ export function rememberRemoteSourceCheck(key: string) {
 }
 
 export function isRemoteSourceCheckRemembered(key: string): boolean {
-  return remembered(key);
+  const reused = remembered(key);
+  const counts = targetCounts.getStore();
+  if (counts) {
+    counts.checked++;
+    counts.keys.add(key);
+    if (reused) counts.reused++;
+  }
+  return reused;
 }
 
 function remembered(key: string) {

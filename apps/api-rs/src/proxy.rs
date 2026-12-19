@@ -108,6 +108,30 @@ fn entry_route(method: &Method, path: &str) -> Option<EntryRoute> {
     }
 }
 
+fn conversation_label(method: &Method, path: &str) -> &'static str {
+    if method != Method::GET {
+        return "fallback";
+    }
+    let Some(rest) = path.strip_prefix("/v1/workspaces/") else {
+        return "fallback";
+    };
+    let mut parts = rest.split('/');
+    let (Some(workspace), Some("conversations"), Some(chat)) =
+        (parts.next(), parts.next(), parts.next())
+    else {
+        return "fallback";
+    };
+    if workspace.is_empty() || chat.is_empty() {
+        return "fallback";
+    }
+    match (parts.next(), parts.next()) {
+        (None, None) => "/v1/workspaces/:workspaceId/conversations/:chatId",
+        (Some("messages"), None) => "/v1/workspaces/:workspaceId/conversations/:chatId/messages",
+        (Some("plans"), None) => "/v1/workspaces/:workspaceId/conversations/:chatId/plans",
+        _ => "fallback",
+    }
+}
+
 fn router(app: Router, fallback: Option<SocketAddr>, policy: Policy) -> Router {
     let fallback = fallback.map(|address| {
         let mut connector = HttpConnector::new();
@@ -158,6 +182,7 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         .cloned();
     let native = policy.native(&request, front.fallback.is_some());
     let entry = entry_route(&method, request.uri().path());
+    let conversation = conversation_label(&method, request.uri().path());
     let route = match (native, request.uri().path()) {
         _ if workspace_request => workspaces::PATH,
         (true, "/") => "/",
@@ -165,7 +190,7 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         (true, "/v1/health/live") => "/v1/health/live",
         (true, snapshot::AUTH) => snapshot::AUTH,
         (true, snapshot::GUIDE) => snapshot::GUIDE,
-        _ => entry.map_or("fallback", EntryRoute::label),
+        _ => entry.map_or(conversation, EntryRoute::label),
     };
     let label = method.as_str();
     let context = metrics
@@ -372,6 +397,31 @@ mod tests {
     };
 
     const LIMIT: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn only_conversation_reads_receive_fixed_timing_labels() -> Result<()> {
+        let path = "/v1/workspaces/w/conversations/c";
+        let template = "/v1/workspaces/:workspaceId/conversations/:chatId";
+        for suffix in ["", "/messages", "/plans"] {
+            let uri = format!("{path}{suffix}?before=cursor").parse::<Uri>()?;
+            assert_eq!(
+                conversation_label(&Method::GET, uri.path()),
+                format!("{template}{suffix}")
+            );
+            assert_eq!(conversation_label(&Method::POST, uri.path()), "fallback");
+            assert!(entry_route(&Method::GET, uri.path()).is_none());
+        }
+        for other in [
+            "/v1/workspaces//conversations/c",
+            "/v1/workspaces/w/conversations/",
+            "/v1/workspaces/w/conversations/c/events",
+            "/v1/workspaces/w/conversations/c/messages/pages",
+            "/v1/workspaces/w/conversations/c/plans/",
+        ] {
+            assert_eq!(conversation_label(&Method::GET, other), "fallback");
+        }
+        Ok(())
+    }
 
     async fn fixture() -> Result<(SocketAddr, TcpListener, reqwest::Client)> {
         start(Policy::new("direct", None, "https://web.example", 300)?).await
