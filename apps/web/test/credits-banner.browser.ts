@@ -57,6 +57,10 @@ test('Usage limits preserve the latest daily cap while editing task limits', asy
   try {
     const balance = { available: 5000, granted: 5000, grace: 1000 };
     const page = await open(browser, app.origin, { role: 'admin', balance });
+    await page
+      .getByRole('region', { name: 'Spend overview' })
+      .getByText(/5,000 credits left of 5,000/)
+      .waitFor();
     const limits = page.getByRole('button', { name: 'Limits', exact: true });
     assert.equal(await limits.getAttribute('aria-expanded'), 'false');
     await limits.click();
@@ -141,8 +145,8 @@ test(
         balance: { available: -180, granted: 5000, grace: 1000 },
       });
       await page
-        .getByText(/Grace · \$8\.20 grace buffer remaining/)
-        .first()
+        .getByRole('region', { name: 'Spend overview' })
+        .getByText(/820 grace credits left/)
         .waitFor();
       await page.close();
 
@@ -155,7 +159,10 @@ test(
           'Work is paused: out of credits. Model calls, agent runs and sandboxes are paused until credits are added.',
         )
         .waitFor();
-      await page.getByText(/Paused: workspace budget exhausted/).waitFor();
+      await page
+        .getByRole('region', { name: 'Spend overview' })
+        .getByText(/0 credits left/)
+        .waitFor();
       await page.close();
 
       page = await open(browser, app.origin, {
@@ -163,6 +170,10 @@ test(
         balance: { available: null, granted: null, grace: null },
       });
       await page.getByRole('heading', { name: 'Usage' }).first().waitFor();
+      await page
+        .getByRole('region', { name: 'Spend overview' })
+        .getByText(/Unlimited credits/)
+        .waitFor();
       assert.equal(await banner().count(), 0, 'unlimited credits show no banner');
     } catch (error) {
       await captureBrowserFailure(page, 'credits-banner');

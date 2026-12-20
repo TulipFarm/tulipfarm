@@ -464,14 +464,14 @@ function SourceSummary({
       return {
         variant: 'destructive' as const,
         label: 'Paused',
-        detail: 'Workspace budget is exhausted — billed agent runs and tasks are paused.',
+        detail: 'Out of credits. Billed agent runs and tasks are paused.',
       };
     }
     if (balanceLevel === 'grace') {
       return {
         variant: 'warning' as const,
         label: 'Grace buffer',
-        detail: budgetCaption(balance, creditsPerUsd),
+        detail: 'Work continues on grace credits.',
       };
     }
     if (overDailyCap) {
@@ -498,10 +498,11 @@ function SourceSummary({
     return null;
   })();
 
+  const balanceText = creditCaption(balance);
   const spentCaption =
     modelUsd > 0 && resourceUsd > 0
-      ? `${formatUsd(modelUsd)} models · ${formatUsd(resourceUsd)} compute & storage`
-      : budgetCaption(balance, creditsPerUsd);
+      ? `${balanceText} · ${formatUsd(modelUsd)} models · ${formatUsd(resourceUsd)} compute & storage`
+      : balanceText;
 
   return (
     <div className="space-y-4">
@@ -728,21 +729,13 @@ function SourceSummary({
   );
 }
 
-function budgetCaption(balance: UsageReport['balance'], creditsPerUsd: number) {
-  if (balance.available === null) return 'Unlimited workspace budget';
-  const availableUsd = formatUsd(Math.max(0, creditsToUsd(balance.available, creditsPerUsd)));
-  const grantedUsd = balance.granted !== null ? formatUsd(creditsToUsd(balance.granted, creditsPerUsd)) : null;
-  if (balance.grace == null) {
-    if (balance.available < 0) return 'Overdrawn workspace budget';
-    return grantedUsd ? `${availableUsd} left of ${grantedUsd} budget` : `${availableUsd} budget remaining`;
-  }
-  const level = creditLevel(balance);
-  if (level === 'stopped') return 'Paused: workspace budget exhausted';
-  if (level === 'grace') {
-    const graceLeft = formatUsd(Math.max(0, creditsToUsd(balance.available + balance.grace, creditsPerUsd)));
-    return `Grace · ${graceLeft} grace buffer remaining`;
-  }
-  return grantedUsd ? `${availableUsd} left of ${grantedUsd} budget` : `${availableUsd} budget remaining`;
+function creditCaption(balance: UsageReport['balance']) {
+  const { available, granted, grace } = balance;
+  if (available === null) return 'Unlimited credits';
+  if (grace != null && creditLevel(balance) === 'grace') return `${formatNumber(available + grace)} grace credits left`;
+  if (grace == null && available < 0) return `${formatNumber(-available)} credits overdrawn`;
+  const left = `${formatNumber(Math.max(0, available))} ${available === 1 ? 'credit' : 'credits'} left`;
+  return granted != null && granted > 0 ? `${left} of ${formatNumber(granted)}` : left;
 }
 
 function SourceCard({
