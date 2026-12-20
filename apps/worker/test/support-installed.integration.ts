@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { createAgentAuthoring } from '@tulipfarm/agents/authoring';
+import { installedResultReadable } from '@tulipfarm/agents/row-work';
 import { serializeAgentDocument } from '@tulipfarm/workspaces/agent-document';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
@@ -19,8 +20,9 @@ import { fixture } from '../../../packages/workspace-storage/test/integration/fi
 import { sandbox } from '../scripts/support-local.ts';
 import { installedSupport } from '../src/installed-support.ts';
 
-for (const missing of [true, false])
-  test(`installed support after restart with ${missing ? 'missing' : 'verified'} sent evidence`, async t => {
+for (const scenario of ['missing', 'verified', 'permission', 'approval', 'payment'])
+  test(`installed support: ${scenario}`, async t => {
+    const missing = scenario === 'missing';
     const pkg = JSON.parse(await readFile(new URL('./fixtures/support-desk-1.2.0.json', import.meta.url), 'utf8'));
     const db = await fixture();
     const w = await db.create(await workspaceTableMigrations());
@@ -137,7 +139,9 @@ for (const missing of [true, false])
     const workflowId = workflow.resourceId;
     const local = sandbox('refund', w.id);
     local.enabled = true;
-    local.approve('finance-01');
+    if (scenario !== 'approval') local.approve('finance-01');
+    if (scenario === 'permission') local.canResolve = false;
+    if (scenario === 'payment') local.payment = 'failed';
     const binding = {
       workspaceId: w.id,
       installationId: view.id,
@@ -148,6 +152,7 @@ for (const missing of [true, false])
     const service = handler =>
       createWorkflows(runtime, {
         installedAgent: handler,
+        installedResultReadable,
         agentTasks: {
           async start() {
             starts++;
@@ -165,7 +170,7 @@ for (const missing of [true, false])
         status: 'failed',
       });
       const result = await installedSupport(runtime, binding)(input);
-      if (!lost) {
+      if (!lost && (missing || scenario === 'verified')) {
         lost = true;
         throw new Error('lost workflow acknowledgement');
       }
@@ -202,7 +207,20 @@ for (const missing of [true, false])
     await first.due(w.id);
     const runs = async () => (await first.history(w.id, w.userId, workflowId)).runs;
     const work = { workspaceId: w.id, runId: (await runs())[0].id };
-    for (let i = 0; i < 30 && !lost; i++) await first.advance(work);
+    for (let i = 0; i < 30 && !lost; i++) {
+      await first.advance(work);
+      if ((await runs())[0].status === 'blocked') break;
+    }
+    if (!missing && scenario !== 'verified') {
+      assert.equal((await runs())[0].status, 'blocked');
+      assert.deepEqual(local.effects, []);
+      const { rows } = await db.platform.query(`SELECT outcome FROM ${schema}.tf_support_outcomes WHERE run_id=$1`, [
+        work.runId,
+      ]);
+      assert.equal(rows[0].outcome.status, scenario === 'approval' ? 'waiting' : 'blocked');
+      assert.equal(rows[0].outcome.recipient, scenario === 'permission' ? 'access-01' : 'finance-01');
+      return;
+    }
     assert.deepEqual(local.effects, ['refund', 'resolve', 'send']);
     assert.ok(lost);
     const sent = missing ? local.outbox.pop() : local.outbox[0];
@@ -227,6 +245,41 @@ for (const missing of [true, false])
       assert.equal(evidence.rows[1].outcome.status, 'blocked');
       assert.equal(evidence.rows[1].outcome.recipient, 'support-01');
       assert.ok(evidence.rows[1].outcome.deadlineSeconds > 0);
-    } else assert.deepEqual(evidence.rows[1].outcome, evidence.rows[0].outcome);
+    } else {
+      assert.deepEqual(evidence.rows[1].outcome, evidence.rows[0].outcome);
+      const output = async () => (await runs())[0].steps.find(step => step.stepId === 'triage').output;
+      assert.deepEqual(JSON.parse((await output()).result), evidence.rows[1].outcome);
+      const detail = await first.runDetail(w.id, w.userId, workflowId, work.runId);
+      assert.deepEqual(detail.run.steps, (await runs())[0].steps);
+      const receipt = await output();
+      const readable = membershipId =>
+        runtime.transaction(w.id, commonCompatibility, tx =>
+          installedResultReadable(tx, { kind: 'human', membershipId, userId: w.userId }, work.runId, 'triage', receipt),
+        );
+      assert.equal(await readable(w.membershipId), true);
+      assert.equal(await readable(randomUUID()), false);
+      await db.databaseAdmin.query(
+        `UPDATE ${schema}.tf_workflow_runs SET input=jsonb_set(input,'{recordId}',to_jsonb($2::text)) WHERE id=$1`,
+        [work.runId, randomUUID()],
+      );
+      assert.deepEqual(await output(), { withheld: 'source-access' });
+      await db.databaseAdmin.query(
+        `UPDATE ${schema}.tf_workflow_runs SET input=jsonb_set(input,'{recordId}',to_jsonb($2::text)) WHERE id=$1`,
+        [work.runId, recordId],
+      );
+      assert.equal(await readable(w.membershipId), true);
+      await db.databaseAdmin.query(`UPDATE ${schema}.tf_memberships SET role='member' WHERE id=$1`, [w.membershipId]);
+      await db.databaseAdmin.query(
+        `INSERT INTO ${schema}.tf_table_person_grants(membership_id,asset_id,permission) VALUES($1,$2,'table.row.read') ON CONFLICT DO NOTHING`,
+        [w.membershipId, tableId],
+      );
+      assert.equal(await readable(w.membershipId), true);
+      for (const grants of ['tf_grants', 'tf_table_person_grants'])
+        await db.databaseAdmin.query(
+          `DELETE FROM ${schema}.${grants} WHERE asset_id IN ($1,$2) AND permission LIKE 'table.%'`,
+          [tableId, team],
+        );
+      assert.equal(await readable(w.membershipId), false);
+    }
     t.diagnostic(JSON.stringify({ effects: local.effects, evidence: evidence.rows }));
   });

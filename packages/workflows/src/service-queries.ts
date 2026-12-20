@@ -643,7 +643,7 @@ export function createWorkflowQueries(deps: {
         [runId],
       )
     ).rows;
-    const withheldFrom = await unreadableAgentResult(tx, actor, rows);
+    const withheldFrom = await unreadableAgentResult(tx, actor, runId, rows);
     return parseStored(receiptSchema.array(), rows).map(step =>
       withheldFrom === null || step.ordinal < withheldFrom
         ? step
@@ -742,11 +742,18 @@ export function createWorkflowQueries(deps: {
   async function unreadableAgentResult(
     tx: AuthorizationTransaction,
     actor: HumanActor,
+    runId: string,
     rows: readonly Record<string, unknown>[],
   ) {
     for (const row of rows) {
       if (row.kind !== 'agent' || row.status !== 'completed') continue;
       const output = z.object({ taskId: idSchema }).safeParse(row.output);
+      if (
+        !output.success &&
+        typeof row.stepId === 'string' &&
+        (await options.installedResultReadable?.(tx, actor, runId, row.stepId, row.output))
+      )
+        continue;
       if (
         !output.success ||
         !options.agentResultReadable ||

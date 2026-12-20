@@ -342,6 +342,13 @@ export type WorkflowOptions = ProviderOptions & {
   >;
   agentSteps?: boolean;
   agentResultReadable?: AgentResultReadable;
+  installedResultReadable?: (
+    tx: AuthorizationTransaction,
+    actor: HumanActor,
+    runId: string,
+    stepId: string,
+    output: unknown,
+  ) => Promise<boolean>;
   codingRuns?: CodingStepRunner;
   codingSteps?: boolean;
   slackActions?: SlackClient;

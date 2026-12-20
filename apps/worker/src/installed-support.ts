@@ -6,7 +6,7 @@ import { commonCompatibility, qualified, type createWorkspaceRuntime } from '@tu
 import { fulfillSupport, type SupportPort } from './support-fulfillment.ts';
 
 type Handler = NonNullable<NonNullable<Parameters<typeof createWorkflows>[1]>['installedAgent']>;
-type Binding = {
+export type SupportWorkerBinding = {
   workspaceId: string;
   installationId: string;
   userId: string;
@@ -45,7 +45,10 @@ function ticketValues(installationId: string, values: Record<string, unknown>) {
   );
 }
 
-export function installedSupport(runtime: ReturnType<typeof createWorkspaceRuntime>, binding?: Binding): Handler {
+export function installedSupport(
+  runtime: ReturnType<typeof createWorkspaceRuntime>,
+  binding?: SupportWorkerBinding,
+): Handler {
   const tables = createTableService(runtime, { readableFiles: async () => new Set() }, commonCompatibility);
   return async ({ workspaceId, userId, workflowId, runId, stepId, request }) => {
     const failed = { status: 'failed' } as const;

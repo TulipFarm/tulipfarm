@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { packageIdentity } from './system-package-compiler.ts';
 import { checkpointsInstalled, eligibleResponder, readCheckpoint, setCheckpoint } from './assignment-checkpoints.ts';
 export { checkpointInputSchema, checkpointSchema } from './assignment-checkpoints.ts';
 import { z } from 'zod';
@@ -317,6 +319,45 @@ export const assignmentLimitsInputSchema = z.strictObject({
 export type AssignmentLimits = z.infer<typeof assignmentLimitsSchema>;
 
 const iso = (value: unknown) => (value instanceof Date ? value.toISOString() : String(value));
+
+export async function installedResultReadable(
+  tx: AgentTransaction,
+  actor: HumanActor,
+  runId: string,
+  stepId: string,
+  output: unknown,
+) {
+  if (stepId !== 'triage' || !('commonVersion' in tx) || !(Number(tx.commonVersion) >= 161)) return false;
+  const parsed = z.strictObject({ result: z.string() }).safeParse(output);
+  if (!parsed.success) return false;
+  const source = (
+    await tx.client.query(
+      `SELECT r.input->>'tableId' AS table_id, o.record_id, o.outcome, i.id, r.revision
+     FROM ${relation(tx, 'tf_workflow_runs')} r
+     JOIN LATERAL (SELECT * FROM ${relation(tx, 'tf_support_outcomes')} WHERE run_id=r.id ORDER BY id DESC LIMIT 1) o ON o.record_id::text=r.input->>'recordId'
+     JOIN ${relation(tx, 'tf_system_package_installations')} i ON i.id=o.installation_id
+     WHERE r.id=$1 AND r.membership_id=$2 AND i.identities->>'tickets'=r.input->>'tableId'
+       AND r.trigger_id='row' AND r.input->>'event'='created'
+       AND i.package->'package'->>'name'='support-desk' AND i.package->'package'->>'version'='1.2.0'
+       AND i.identities->>'support-desk-triage'=r.workflow_id::text`,
+      [runId, actor.membershipId],
+    )
+  ).rows[0];
+  if (
+    !source ||
+    source.outcome?.status !== 'verified' ||
+    source.revision !== packageIdentity(source.id, 'revision:support-desk-triage')
+  )
+    return false;
+  try {
+    if (!isDeepStrictEqual(JSON.parse(parsed.data.result), source.outcome)) return false;
+    await requireRow(tx, actor, z.uuid().parse(source.table_id), z.uuid().parse(source.record_id));
+    return true;
+  } catch (error) {
+    if (error instanceof AccessDenied || error instanceof SyntaxError || error instanceof z.ZodError) return false;
+    throw error;
+  }
+}
 
 export async function requireRow(tx: AgentTransaction, actor: HumanActor, tableId: string, rowId: string) {
   await requireTablePermission(tx, actor, tableId, 'table.row.read');

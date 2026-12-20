@@ -70,7 +70,7 @@ import { createKnowledgeWorker } from './knowledge-worker.ts';
 import { workflowSource } from './workflow-source.ts';
 import { withKnowledgeSourceAuthorization } from '@tulipfarm/knowledge';
 import { createWorkflowAgentTasks } from './workflow-agent-tasks.ts';
-import { installedSupport } from './installed-support.ts';
+import { installedSupport, type SupportWorkerBinding } from './installed-support.ts';
 import { createSkillActivities } from './skill-activities.ts';
 import { createEvalActivities } from './eval-activities.ts';
 import { createWorkspaceMcpDiscoveryActivities, createWorkspaceMcpHostedSweep } from './workspace-mcp-composition.ts';
@@ -136,7 +136,7 @@ const telemetry = startTelemetry(readBuildInfo('worker', new URL('../version.jso
   serviceName: service,
 });
 
-async function run(binding?: Parameters<typeof installedSupport>[1]) {
+async function run(binding?: SupportWorkerBinding) {
   const github = githubRuntimeConfiguration();
   if (github.oauth) {
     if (!isolatedStorageEnabled()) throw new Error('GitHub requires isolated workspace storage');
@@ -759,7 +759,7 @@ async function run(binding?: Parameters<typeof installedSupport>[1]) {
   }
 }
 
-export function startWorker(binding?: Parameters<typeof installedSupport>[1]) {
+export function startWorker(binding?: SupportWorkerBinding) {
   return run(binding)
     .catch(error => {
       captureException(error);

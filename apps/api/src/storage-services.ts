@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { installedResultReadable } from '@tulipfarm/agents/row-work';
 import type { Pool } from 'pg';
 import type { WorkspaceRuntime } from '@tulipfarm/workspaces/storage';
 import { createWorkspaceTableConfirmation } from '@tulipfarm/workspaces/table-confirmation';
@@ -87,6 +88,7 @@ export function createStorageServices(app: FastifyInstance, dependencies: Storag
     codingSteps: workflowCodeStepsEnabled(),
     agentSteps: true,
     agentResultReadable: createAgentTasks(runtime).resultReadable,
+    installedResultReadable,
     wake,
     githubSubscriptions,
     gmailAccess,
