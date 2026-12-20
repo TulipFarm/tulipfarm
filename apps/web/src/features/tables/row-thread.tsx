@@ -12,6 +12,7 @@ import { apiOrigin } from '@/lib/auth';
 import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { useFeatureRead } from '@/lib/query';
 import { ActorName } from './actors';
+import { AssignmentCheckpoint } from './assignment-checkpoint';
 import { commentFileLimit, pastedFiles, RowFiles, rowAttachmentSchema, useRowUploads } from './row-attachments';
 import { TableRequestError } from './request-state';
 
@@ -219,6 +220,7 @@ export function RowThreadPanel({
           </div>
         )}
       </div>
+      {assignment && <AssignmentCheckpoint key={rowId} workspaceId={workspaceId} tableId={tableId} rowId={rowId} />}
       {assignment?.reason === 'Waiting for approval' ? (
         <p className="flex flex-wrap items-center gap-1 text-sm text-muted-foreground">
           Waiting for approval from

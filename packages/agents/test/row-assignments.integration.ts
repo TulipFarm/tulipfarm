@@ -159,6 +159,68 @@ async function harness(t) {
   };
 }
 
+async function checkpointFixture(t) {
+  const h = await harness(t);
+  const { workspace: ws, query, s, tableId } = h;
+  const backup = randomUUID();
+  const user = randomUUID();
+  await query(`INSERT INTO ${s}.tf_memberships(id,user_id,role) VALUES($1,$2,'admin')`, [backup, user]);
+  const row = await h.create('Verify delivery');
+  await query(`UPDATE ${s}.tf_task_access SET visibility='workspace',workspace_role='write' WHERE row_id=$1`, [row.id]);
+  const work = createRowWork(h.runtime, commonCompatibility);
+  const read = () => work.checkpoint(ws.id, ws.userId, tableId, row.id);
+  const { generation } = await read();
+  const input = {
+    generation,
+    previousId: null,
+    deadline: new Date(Date.now() + 3600000).toISOString(),
+    backupMembershipId: backup,
+  };
+  const save = (actor, value) => work.setCheckpoint(ws.id, actor, tableId, row.id, value);
+  const expire = () =>
+    query(`UPDATE ${s}.tf_assignment_checkpoints SET deadline=clock_timestamp()-interval '1 minute' WHERE row_id=$1`, [
+      row.id,
+    ]);
+  const inbox = async actor => (await work.inbox(ws.id, actor)).items.filter(i => i.rowId === row.id && i.checkpointId);
+  return { ...h, ws, backup, user, row, read, input, save, expire, inbox };
+}
+
+test('checkpoint sweep blocks dispatch, delivers once and requires explicit acceptance with a new deadline', async t => {
+  const { ws, backup, user, read, save, input, expire, inbox, engine, started } = await checkpointFixture(t);
+  await assert.rejects(save(user, input), AccessDenied);
+  const saved = await save(ws.userId, input);
+  const accept = { ...input, previousId: saved.id, accept: true, backupMembershipId: ws.membershipId };
+  await assert.rejects(save(user, accept), AccessDenied);
+  assert.deepEqual(await inbox(user), []);
+  await expire();
+  await engine.step(ws.id);
+  await engine.step(ws.id);
+  assert.equal(started.length, 0);
+  assert.equal((await inbox(user)).length, 1);
+  assert.match((await inbox(user))[0].summary, /Missed checkpoint/);
+  assert.equal((await inbox(ws.userId)).length, 1);
+  assert.equal((await read()).ownerMembershipId, ws.membershipId);
+  await save(user, accept);
+  assert.equal((await read()).ownerMembershipId, backup);
+  assert.deepEqual(await inbox(ws.userId), []);
+  await assert.rejects(save(user, accept), AccessDenied);
+});
+
+test('checkpoint sweep rechecks membership and ignores superseded generations', async t => {
+  const { ws, backup, save, input, expire, engine, query, s, row, read, inbox } = await checkpointFixture(t);
+  await assert.rejects(save(ws.userId, { ...input, backupMembershipId: randomUUID() }), AccessDenied);
+  await save(ws.userId, input);
+  await query(`UPDATE ${s}.tf_memberships SET removed_at=now() WHERE id=$1`, [backup]);
+  await expire();
+  await engine.step(ws.id);
+  assert.deepEqual(await query(`SELECT id FROM ${s}.tf_inbox_items WHERE membership_id=$1`, [backup]), []);
+  assert.equal((await inbox(ws.userId)).length, 1);
+  await query(`UPDATE ${s}.tf_row_assignments SET generation=generation+1 WHERE row_id=$1`, [row.id]);
+  assert.equal((await read()).id, null);
+  assert.deepEqual(await inbox(ws.userId), []);
+  await assert.rejects(save(ws.userId, input), AccessDenied);
+});
+
 test(
   'assigning a row to an agent queues it, starts one run within limits and stops it on reassignment',
   { timeout: 60000 },

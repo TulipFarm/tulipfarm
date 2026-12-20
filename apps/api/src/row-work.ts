@@ -4,6 +4,8 @@ import { AccessDenied, lockAndResolveHuman } from '@tulipfarm/access';
 import { TaskTableError } from '@tulipfarm/tables/tasks-table';
 import {
   AssignmentLimitsError,
+  checkpointInputSchema,
+  checkpointSchema,
   assignmentEvidenceSchema,
   attestationInputSchema,
   reconciliationInputSchema,
@@ -140,6 +142,33 @@ export function registerRowWork(
     });
     const thread = { 200: validation.json(rowThreadSchema), ...errors };
     const base = '/workspaces/:workspaceId/tables/:tableId/rows/:rowId';
+    const checkpoint = `${base}/assignment-checkpoint`;
+    const checkpointResponse = { 200: validation.json(checkpointSchema), ...errors };
+    routes.get(
+      checkpoint,
+      {
+        schema: { operationId: 'rowAssignmentCheckpoint', params: validation.json(row), response: checkpointResponse },
+      },
+      request => {
+        const p = row.parse(request.params);
+        return service.checkpoint(p.workspaceId, user(request), p.tableId, p.rowId);
+      },
+    );
+    routes.put(
+      checkpoint,
+      {
+        schema: {
+          operationId: 'rowSetAssignmentCheckpoint',
+          params: validation.json(row),
+          body: validation.json(checkpointInputSchema),
+          response: checkpointResponse,
+        },
+      },
+      request => {
+        const p = row.parse(request.params);
+        return service.setCheckpoint(p.workspaceId, user(request), p.tableId, p.rowId, request.body);
+      },
+    );
     const evidence = `${base}/assignment-evidence`;
     const response = { 200: validation.json(assignmentEvidenceSchema), ...errors };
     const requirement = row.extend({ requirementId: z.uuid() });

@@ -5,6 +5,7 @@ import { Button } from '@tulipfarm/sprout/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@tulipfarm/sprout/collapsible';
 import type { TableWorkspace } from '@/features/tables/references';
 import { useRowThread } from '@/features/tables/row-thread';
+import { AssignmentCheckpoint } from '@/features/tables/assignment-checkpoint';
 import { TableRequestError } from '@/features/tables/request-state';
 import { GitHubTaskSourceCard } from '@/features/chat/github-investigation-card';
 import { taskCredits, type TaskSummary } from '@/features/tasks/api';
@@ -135,6 +136,9 @@ export function AgentWork({
 
   return (
     <section className="space-y-4" aria-label="Agent work">
+      {thread?.assignment && (
+        <AssignmentCheckpoint key={card.id} workspaceId={workspace.id} tableId={tableId} rowId={card.id} />
+      )}
       {(latest || showRunNow || !card.state) && (
         <div className="space-y-3 border-t pt-4">
           <div className="flex flex-wrap items-center justify-between gap-2">

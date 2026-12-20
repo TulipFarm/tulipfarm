@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { checkpointsInstalled, eligibleResponder, readCheckpoint, setCheckpoint } from './assignment-checkpoints.ts';
+export { checkpointInputSchema, checkpointSchema } from './assignment-checkpoints.ts';
 import { z } from 'zod';
 import {
   AccessDenied,
@@ -205,6 +207,7 @@ export const rowAttachmentsInputSchema = z
 export const rowAttachmentsSchema = z.object({ attachments: z.array(rowAttachmentSchema) });
 
 export const rowInboxItemSchema = z.object({
+  checkpointId: z.uuid().optional(),
   id: z.uuid(),
   kind: z.enum(['assigned', 'waiting', 'finished', 'failed', 'mention', 'reminder']),
   tableId: z.uuid(),
@@ -822,6 +825,16 @@ export function createRowWork(
         return rowAttachmentsSchema.parse({ attachments: (await listRowAttachments(tx, tableId, rowId)).description });
       }),
 
+    checkpoint: (workspaceId: string, userId: string, tableId: string, rowId: string) =>
+      as(workspaceId, userId, async (tx, actor) => {
+        await requireRow(tx, actor, tableId, rowId);
+        return readCheckpoint(tx, actor.membershipId, tableId, rowId);
+      }),
+    setCheckpoint: (workspaceId: string, userId: string, tableId: string, rowId: string, input: unknown) =>
+      as(workspaceId, userId, async (tx, actor) => {
+        await requireEvidenceWrite(tx, actor, tableId, rowId);
+        return setCheckpoint(tx, actor.membershipId, tableId, rowId, input);
+      }),
     assignmentEvidence: (workspaceId: string, userId: string, tableId: string, rowId: string) =>
       as(workspaceId, userId, async (tx, actor) => {
         await requireRow(tx, actor, tableId, rowId);
@@ -1075,10 +1088,17 @@ export function createRowWork(
       as(workspaceId, userId, async (tx, actor) => {
         const rows = (
           await tx.client.query(
-            `SELECT i.*,COALESCE(g.definition->>'label',c.display_name) AS table_name FROM ${relation(tx, 'tf_inbox_items')} i
+            `SELECT i.*,${checkpointsInstalled(tx) ? 'cp.id' : 'NULL::uuid'} AS checkpoint_id,COALESCE(g.definition->>'label',c.display_name) AS table_name FROM ${relation(tx, 'tf_inbox_items')} i
+            ${checkpointsInstalled(tx) ? `LEFT JOIN ${relation(tx, 'tf_assignment_checkpoints')} cp ON i.kind='waiting' AND cp.id=i.source_id` : ''}
             JOIN ${relation(tx, 'tf_table_catalog')} c ON c.id=i.table_id AND c.archived_at IS NULL
             LEFT JOIN ${relation(tx, 'tf_table_generations')} g ON g.table_id=i.table_id AND g.state='active'
             WHERE i.membership_id=$1 AND i.done_at IS NULL AND i.resolved_at IS NULL
+            ${
+              checkpointsInstalled(tx)
+                ? `AND (cp.id IS NULL OR (cp.retired_at IS NULL AND EXISTS(SELECT FROM ${relation(tx, 'tf_row_assignments')} a
+              WHERE a.table_id=cp.table_id AND a.row_id=cp.row_id AND a.generation=cp.generation AND a.run_state NOT IN ('done','stopped'))))`
+                : ''
+            }
             ORDER BY i.created_at DESC,i.id LIMIT 200`,
             [actor.membershipId],
           )
@@ -1099,13 +1119,19 @@ export function createRowWork(
             () => false,
           );
           if (!readable) continue;
+          if (row.checkpoint_id && !(await eligibleResponder(tx, actor.membershipId, row.table_id, row.row_id)))
+            continue;
           items.push({
             id: row.id,
             kind: row.kind,
             tableId: row.table_id,
             tableName: row.table_name,
             rowId: row.row_id,
-            ...(row.kind === 'waiting' || row.kind === 'failed' ? { taskId: row.source_id } : {}),
+            ...(row.checkpoint_id
+              ? { checkpointId: row.checkpoint_id }
+              : row.kind === 'waiting' || row.kind === 'failed'
+                ? { taskId: row.source_id }
+                : {}),
             ...(row.kind === 'reminder' ? { reminderId: row.source_id } : {}),
             ...(row.table_id === tasksId && keys.has(row.row_id) ? { taskKey: keys.get(row.row_id) } : {}),
             summary: row.summary,

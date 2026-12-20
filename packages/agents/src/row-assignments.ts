@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { checkpointsInstalled, escalateCheckpoints } from './assignment-checkpoints.ts';
 import { z } from 'zod';
 import { AccessDenied, definitionGrantPredicate, requireTablePermission } from '@tulipfarm/access';
 import { activeGeneration, readRecord, writeRunState } from '@tulipfarm/tables/store';
@@ -769,6 +770,7 @@ export function createRowAssignments(options: {
           });
         }
       }
+      await escalateCheckpoints(tx, stops);
       return { stops, installed: true };
     });
   }
@@ -848,6 +850,13 @@ export function createRowAssignments(options: {
               LEFT JOIN ${relation(tx, 'tf_agent_assignment_limits')} l ON l.agent_id=a.agent_id
               LEFT JOIN ${relation(tx, 'tf_memberships')} m ON m.id=a.sponsor_membership_id AND m.removed_at IS NULL
               WHERE a.run_state='queued' AND a.current_task_id IS NULL
+              ${
+                checkpointsInstalled(tx)
+                  ? `AND NOT EXISTS (SELECT FROM ${relation(tx, 'tf_assignment_checkpoints')} c
+                WHERE c.table_id=a.table_id AND c.row_id=a.row_id AND c.generation=a.generation AND c.retired_at IS NULL
+                AND (c.escalated_at IS NOT NULL OR c.deadline<=clock_timestamp()))`
+                  : ''
+              }
               ORDER BY a.queued_at,a.table_id,a.row_id LIMIT 50 FOR UPDATE OF a`,
               [limits.day_start],
             )
