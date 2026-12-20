@@ -48,22 +48,22 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
           }),
         ),
     };
-    const service = createWorkflows(failing),
-      id = randomUUID(),
-      revision = randomUUID();
-    await service.save(w.id, w.userId, id, {
-      revision,
-      expectedRevision: null,
-      definition: {
-        version: 1,
-        name: 'HTTP failure',
-        triggers: [],
-        steps: [{ id: 'request', kind: 'http', method: 'POST', url: 'https://example.test', headers: {} }],
-      },
-    });
-    await activate(service, w.id, w.userId, id, revision, true);
+    const service = createWorkflows(failing);
     for (const failure of ['timeout', 'connection', 'dns', 'egress', 'response-too-large', 'storage'])
       await t.test(failure, async t => {
+        const id = randomUUID(),
+          revision = randomUUID();
+        await service.save(w.id, w.userId, id, {
+          revision,
+          expectedRevision: null,
+          definition: {
+            version: 1,
+            name: `HTTP failure ${failure}`,
+            triggers: [],
+            steps: [{ id: 'request', kind: 'http', method: 'POST', url: 'https://example.test', headers: {} }],
+          },
+        });
+        await activate(service, w.id, w.userId, id, revision, true);
         const { runId } = await service.start(w.id, w.userId, id, { requestId: randomUUID(), input: {} });
         const work = { workspaceId: w.id, runId };
         const uncertain = ['timeout', 'response-too-large', 'storage'].includes(failure);
