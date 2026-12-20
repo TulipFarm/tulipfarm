@@ -56,7 +56,9 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     const service = createWorkflows(lossy);
     const effects: Effect[] = [];
     let behavior: Behavior = 'commit';
-    const create = async (method: 'GET' | 'POST') => {
+    const lookup = 'https://payments.example.test/operations';
+    let evidence: unknown;
+    const create = async (method: 'GET' | 'POST', readbackUrl?: string) => {
       const workflowId = randomUUID(),
         revision = randomUUID();
       await service.save(w.id, w.userId, workflowId, {
@@ -73,6 +75,9 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
               method,
               url: 'https://payments.example.test/refunds',
               headers: {},
+              ...(readbackUrl
+                ? { readback: { protocol: 'operation-result-v1', url: readbackUrl, targetField: 'charge' } }
+                : {}),
               ...(method === 'POST' ? { body: { kind: 'input', path: [] } } : {}),
             },
           ],
@@ -89,15 +94,31 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         })
       ).runId;
     const detail = (workflowId: string, runId: string) => service.runDetail(w.id, w.userId, workflowId, runId);
-    const drain = async (runId: string) => {
+    const drain = async (runId: string, worker = service) => {
       for (let step = 0; step < 6; step++) {
-        const progress = await service.activity({ workspaceId: w.id, runId }).catch(() => ({ kind: 'retry' }));
+        const progress = await worker.activity({ workspaceId: w.id, runId }).catch(() => ({ kind: 'retry' }));
         if (progress.kind === 'done') return;
       }
     };
     const install = (t: { mock: typeof test.mock }) => {
       t.mock.method(dns, 'lookup', async () => [{ address: '8.8.8.8', family: 4 }]);
       t.mock.method(https, 'request', (_url, options, callback) => {
+        if (_url.pathname === '/operations') {
+          effects.push({ method: options.method, operationId: _url.searchParams.get('operationId') });
+          assert.equal(options.headers['idempotency-key'], undefined);
+          assert.equal(options.headers['content-type'], undefined);
+          return new Writable({
+            final(done) {
+              callback(
+                Object.assign(Readable.from([Buffer.from(JSON.stringify(evidence))]), {
+                  statusCode: 200,
+                  headers: { 'content-type': 'application/json' },
+                }),
+              );
+              done();
+            },
+          });
+        }
         const operationId = String(options.headers['idempotency-key']);
         return new Writable({
           write(_chunk, _encoding, done) {
@@ -135,6 +156,66 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       lostCompletions = 0;
       effects.length = 0;
     };
+
+    await t.test('readback cannot cross origins or attach to a read', async () => {
+      await assert.rejects(create('POST', 'https://other.example.test/operations'));
+      await assert.rejects(create('GET', lookup));
+    });
+
+    for (const scenario of [
+      'restart',
+      'reset',
+      'wrong operation',
+      'wrong target',
+      'pending',
+      'missing result',
+      'expired',
+    ]) {
+      await t.test(`operation readback: ${scenario}`, async t => {
+        install(t);
+        try {
+          const workflowId = await create('POST', lookup);
+          const runId = await start(workflowId);
+          const operationId = `${runId}:refund`;
+          const result = { status: 201, headers: {}, body: '{"id":"re_1"}' };
+          evidence = {
+            operationId: scenario === 'wrong operation' ? 'other' : operationId,
+            target: scenario === 'wrong target' ? 'ch_26' : 'ch_25',
+            state: scenario === 'pending' ? 'pending' : 'completed',
+            result: scenario === 'missing result' ? undefined : result,
+          };
+          if (scenario === 'restart' || scenario === 'expired') {
+            lostCompletions = 3;
+            await assert.rejects(service.activity({ workspaceId: w.id, runId }));
+            if (scenario === 'expired')
+              await db.platform.query(
+                `UPDATE "${w.names.schema}".tf_workflow_steps SET output=jsonb_set(output,'{deadline}','1') WHERE run_id=$1`,
+                [runId],
+              );
+          } else behavior = 'commit-then-reset';
+          await drain(runId, createWorkflows(runtime));
+          await drain(runId);
+          const { run } = await detail(workflowId, runId);
+          if (scenario === 'restart' || scenario === 'reset') {
+            assert.equal(run.status, 'completed');
+            assert.deepEqual(run.steps[0]?.output, result);
+          } else {
+            assert.equal(run.status, 'blocked');
+            assert.equal(run.error, 'http-outcome-unresolved');
+            assert.equal(run.steps[0]?.output?.state, 'unresolved');
+            await assert.rejects(service.retry(w.id, w.userId, workflowId, runId), {
+              message: 'run-outcome-unresolved',
+            });
+          }
+          assert.deepEqual(effects, [
+            { method: 'POST', operationId },
+            ...(scenario === 'expired' ? [] : [{ method: 'GET', operationId }]),
+          ]);
+        } finally {
+          restore(t);
+        }
+      });
+    }
 
     for (const lost of ['acknowledgment', 'timeout', 'reset'] as const)
       await t.test(

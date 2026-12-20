@@ -171,11 +171,40 @@ export const httpStepSchema = z
       .refine(value => !URL.canParse(value) || new URL(value).protocol === 'https:', 'HTTP steps require an HTTPS URL'),
     headers: z.record(requestHeaderNameSchema, valueSchema).default({}),
     body: valueSchema.optional(),
+    readback: z
+      .strictObject({
+        protocol: z.literal('operation-result-v1'),
+        url: z.url().max(2048),
+        targetField: z.string().min(1).max(128),
+      })
+      .optional(),
     credential: z
       .strictObject({ integrationId: idSchema, header: requestHeaderNameSchema.default('x-api-key') })
       .optional(),
   })
   .superRefine((step, context) => {
+    if (step.readback) {
+      const endpoint = URL.parse(step.readback.url);
+      if (
+        !step.body ||
+        step.method === 'GET' ||
+        !endpoint ||
+        endpoint.protocol !== 'https:' ||
+        endpoint.origin !== URL.parse(step.url)?.origin ||
+        endpoint.username ||
+        endpoint.password ||
+        endpoint.port ||
+        endpoint.search ||
+        endpoint.hash ||
+        (step.credential && !['x-api-key', 'api-key'].includes(step.credential.header))
+      )
+        context.addIssue({
+          code: 'custom',
+          message:
+            'Readback requires a write body, a same-origin HTTPS lookup without parameters and an optional API key credential',
+          path: ['readback'],
+        });
+    }
     if ((step.method === 'GET' || step.method === 'DELETE') && step.body)
       context.addIssue({ code: 'custom', message: 'GET and DELETE requests cannot include a body', path: ['body'] });
   });
