@@ -33,6 +33,7 @@ const workflowErrorCategories: Partial<Record<string, ToolErrorCategory>> = {
   'trigger-disabled': 'Conflict',
   'wait-closed': 'Conflict',
   'run-not-retryable': 'Conflict',
+  'run-outcome-unresolved': 'Conflict',
   'limit-reached': 'Conflict',
   'automation-source-stale': 'Conflict',
   'automation-destination-stale': 'Conflict',

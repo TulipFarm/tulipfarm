@@ -91,6 +91,8 @@ export function runOrderReference(input: unknown, source: string) {
 }
 
 const runErrors: Record<string, string> = {
+  'http-outcome-unresolved':
+    'An HTTP request may have changed data in the other system, but TulipFarm did not receive confirmation. It was not sent again. Check that system using the operation ID on the step before running the workflow again.',
   'transform-input-invalid': 'The workflow couldn’t prepare the data. Check for missing or invalid input values.',
   'table-input-invalid':
     'A table step received missing or invalid input. Check the input fields and their types in Input JSON, then run the workflow again.',

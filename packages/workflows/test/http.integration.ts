@@ -12,7 +12,7 @@ import { workspaceTableMigrations } from '../../workspaces/src/table-migrations.
 import { createWorkflows } from '../src/service.ts';
 import { activate } from './commands.fixture.ts';
 
-test('HTTP failures end runs, while failed storage writes remain retryable', { timeout: 120000 }, async t => {
+test('HTTP failures end runs, and uncertain writes are never sent twice', { timeout: 120000 }, async t => {
   const db = await fixture();
   let runtime;
   try {
@@ -39,7 +39,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
                   return typeof value === 'function' ? value.bind(client) : value;
                 }
                 return async (sql, params) => {
-                  if (storageUnavailable && sql.includes("SET status='failed',error=$2"))
+                  if (storageUnavailable && sql.includes('SET status=$3,error=$2'))
                     throw new Error('storage unavailable');
                   return client.query(sql, params);
                 };
@@ -66,14 +66,12 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       await t.test(failure, async t => {
         const { runId } = await service.start(w.id, w.userId, id, { requestId: randomUUID(), input: {} });
         const work = { workspaceId: w.id, runId };
-        const expected =
-          failure === 'timeout'
-            ? 'http-request-timeout'
-            : failure === 'egress'
-              ? 'http-egress-denied'
-              : failure === 'response-too-large'
-                ? 'http-response-too-large'
-                : 'http-request-failed';
+        const uncertain = ['timeout', 'response-too-large', 'storage'].includes(failure);
+        const expected = uncertain
+          ? 'http-outcome-unresolved'
+          : failure === 'egress'
+            ? 'http-egress-denied'
+            : 'http-request-failed';
         let requests = 0;
         t.mock.method(dns, 'lookup', async () => {
           if (failure === 'dns') throw Object.assign(new Error('lookup failed'), { code: 'ENOTFOUND' });
@@ -89,7 +87,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
                 done();
               } else if (failure === 'timeout') {
                 done();
-              } else done(new Error('connection refused'));
+              } else done(Object.assign(new Error('connection refused'), { code: 'ECONNREFUSED' }));
             },
           });
         });
@@ -110,12 +108,12 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
           }
           assert.deepEqual(await service.activity(work), { kind: 'done' });
           const run = (await service.history(w.id, w.userId, id)).runs.find(run => run.id === runId);
-          assert.equal(run.status, 'failed');
+          assert.equal(run.status, uncertain ? 'blocked' : 'failed');
           assert.equal(run.error, expected);
           const attempts = requests;
           assert.deepEqual(await service.activity(work), { kind: 'done' });
           assert.equal(requests, attempts, 'a failed run never repeats its HTTP request');
-          assert.equal(requests, ['dns', 'egress'].includes(failure) ? 0 : failure === 'storage' ? 2 : 1);
+          assert.equal(requests, ['dns', 'egress'].includes(failure) ? 0 : 1);
         } finally {
           storageUnavailable = false;
           t.mock.restoreAll();

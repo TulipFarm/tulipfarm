@@ -103,7 +103,7 @@ import {
 import { createWorkflowQueries } from './service-queries.ts';
 import { createWorkflowWebhooks } from './service-webhooks.ts';
 import { createWorkflowTriggers } from './service-triggers.ts';
-import { createWorkflowExecution } from './service-execution.ts';
+import { createWorkflowExecution, httpWriteReceiptSchema } from './service-execution.ts';
 
 export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptions = {}) {
   const providers = createWorkflowProviders(runtime, options);
@@ -909,7 +909,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
                   [id],
                 )
               ).rows[0] as { id: string; status: string } | undefined;
-              if (latestRun?.status === 'failed') {
+              if (latestRun?.status === 'failed' && !(await unresolvedWrite(tx, idSchema.parse(latestRun.id)))) {
                 recoveredRunId = await resumeFailedRun(
                   tx,
                   id,
@@ -1483,6 +1483,16 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
       return { saved: true };
     });
   }
+  async function unresolvedWrite(tx: WorkflowTransaction, runId: string) {
+    return Boolean(
+      (
+        await tx.client.query(
+          `SELECT 1 FROM ${table(tx, 'tf_workflow_steps')} WHERE run_id=$1 AND status='waiting' AND output ? 'operationId' AND output->>'state' IN ('dispatching','unresolved') LIMIT 1`,
+          [runId],
+        )
+      ).rowCount,
+    );
+  }
   async function resumeFailedRun(
     tx: WorkflowTransaction,
     workflowId: string,
@@ -1551,6 +1561,22 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
         [newRunId, stepId, ordinal, JSON.stringify(row.output)],
       );
     }
+    const httpSteps = new Set(targetDefinition.steps.filter(step => step.kind === 'http').map(step => step.id));
+    for (const row of (
+      await tx.client.query(
+        `SELECT step_id,output FROM ${table(tx, 'tf_workflow_steps')} WHERE run_id=$1 AND status='waiting' AND output->>'state'='unsent'`,
+        [sourceRunId],
+      )
+    ).rows) {
+      const stepId = z.string().parse(row.step_id);
+      const ordinal = targetOrdinal.get(stepId);
+      const receipt = httpWriteReceiptSchema.safeParse(row.output);
+      if (ordinal === undefined || !httpSteps.has(stepId) || !receipt.success) continue;
+      await tx.client.query(
+        `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status,output) VALUES ($1,$2,$3,'waiting',$4)`,
+        [newRunId, stepId, ordinal, JSON.stringify(receipt.data)],
+      );
+    }
     woken.add(newRunId);
     await auditWorkflow(tx, actorMembershipId, 'workflow.retry', newRunId);
     return newRunId;
@@ -1577,6 +1603,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
       ).rows[0];
       if (!runRow) throw new AccessDenied();
       if (runRow.status !== 'failed' && runRow.status !== 'blocked') throw new WorkflowConflict('run-not-retryable');
+      if (await unresolvedWrite(tx, rId)) throw new WorkflowConflict('run-outcome-unresolved');
       if (!workflowRow.enabled) {
         if (!(await hasGrant(tx, actor.membershipId, wfId, 'manage'))) throw new WorkflowConflict('workflow-disabled');
         await tx.client.query(

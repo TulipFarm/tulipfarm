@@ -1602,6 +1602,8 @@ function commandError(error: RequestError) {
       'This GitHub repository is not in your GitHub Knowledge. Connect it in the GitHub Knowledge picker, then try again.',
     'github-trigger-unavailable': 'GitHub event triggers are unavailable here. Activate the workflow from chat.',
     'limit-reached': 'A workflow or run limit was reached. Cancel or wait for unfinished runs, or reuse a workflow.',
+    'run-outcome-unresolved':
+      'This run can’t be retried because an earlier request may already have changed data in the other system. Check that system first.',
   };
   return errors[error.code] ?? 'The server rejected this change. Refresh and review your input before retrying.';
 }

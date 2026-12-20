@@ -153,6 +153,8 @@ export const workflowInboxErrorSummaries: Record<string, string> = {
   'missing-value': 'A value needed by a step is missing.',
   'wait-until-invalid': 'A wait step received an invalid date or time.',
   'agent-task-failed': 'An agent step in this workflow failed and needs attention.',
+  'http-outcome-unresolved':
+    'An HTTP request may have changed data in the other system, but its result was not confirmed. Check that system before running the workflow again.',
 };
 
 export const CONSECUTIVE_FAILURE_PAUSE_THRESHOLD = 3;
@@ -187,6 +189,7 @@ export async function resolveWorkflowFailureNotification(tx: WorkflowTransaction
 export async function recordWorkflowFailure(
   tx: WorkflowTransaction,
   input: {
+    status?: 'failed' | 'blocked' | undefined;
     runId: string;
     workflowId: string;
     error: string;
@@ -196,9 +199,10 @@ export async function recordWorkflowFailure(
     enabled: boolean;
   },
 ) {
-  await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='failed',error=$2 WHERE id=$1`, [
+  await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status=$3,error=$2 WHERE id=$1`, [
     input.runId,
     input.error,
+    input.status ?? 'failed',
   ]);
   let autoPaused = false;
   if (input.enabled) {

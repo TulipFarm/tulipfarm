@@ -97,11 +97,18 @@ type DecideWork = {
 };
 type HttpWork = {
   kind: 'http';
+  operationId: string;
   method: string;
   url: string;
   headers: Record<string, string>;
   body?: string | undefined;
 };
+export const httpWriteReceiptSchema = z.object({
+  operationId: z.string().min(1).max(200),
+  fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+  state: z.enum(['dispatching', 'unsent', 'unresolved']),
+});
+const outcomeRecordAttempts = 3;
 type SlackWork = { kind: 'slack'; workspaceId: string; runId: string; stepId: string; actionId: string };
 type CodingWork = { kind: 'coding'; workspaceId: string; runId: string; stepId: string; jobId: string };
 
@@ -130,7 +137,7 @@ export function createWorkflowExecution(deps: {
       result?: Awaited<ReturnType<AgentTaskClient['result']>> | undefined;
       failed?: boolean;
     },
-    http?: { work: HttpWork; result?: Awaited<ReturnType<typeof requestHttp>>; error?: string },
+    http?: { work: HttpWork; result?: Awaited<ReturnType<typeof requestHttp>>; error?: string; unsent?: boolean },
     slack?: { work: SlackWork; result: Awaited<ReturnType<SlackClient['workflow']>> },
     coding?: { work: CodingWork; started: boolean },
     decide?: {
@@ -228,8 +235,13 @@ export function createWorkflowExecution(deps: {
           return { kind: 'done' };
         }
         const { step, index: ordinal } = next;
-        const failStep = async (error: string, stepMessage?: string | null): Promise<Progress> => {
+        const failStep = async (
+          error: string,
+          stepMessage?: string | null,
+          status?: 'failed' | 'blocked',
+        ): Promise<Progress> => {
           await recordWorkflowFailure(tx, {
+            status,
             runId: work.runId,
             workflowId: idSchema.parse(raw.workflow_id),
             error,
@@ -610,24 +622,40 @@ export function createWorkflowExecution(deps: {
           } catch {
             return fail('http-request-invalid');
           }
+          const write = step.method !== 'GET';
+          const fingerprint = createHash('sha256')
+            .update(canonical([step.method, step.url, body ?? null]))
+            .digest('hex');
+          const stored = write ? httpWriteReceiptSchema.safeParse(receipt?.output) : undefined;
+          const operationId =
+            stored?.success && stored.data.fingerprint === fingerprint
+              ? stored.data.operationId
+              : `${work.runId}:${step.id}`;
           const request: HttpWork = {
             kind: 'http',
+            operationId,
             method: step.method,
             url: step.url,
-            headers: { ...headers, 'idempotency-key': `${work.runId}:${step.id}` },
+            headers: { ...headers, 'idempotency-key': operationId },
             body,
           };
-          if (!receipt) {
-            await tx.client.query(
-              `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status) VALUES ($1,$2,$3,'waiting')`,
-              [work.runId, step.id, ordinal],
-            );
-            await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='waiting' WHERE id=$1`, [
+          const record = (state: z.infer<typeof httpWriteReceiptSchema>['state']) =>
+            tx.client.query(`UPDATE ${table(tx, 'tf_workflow_steps')} SET output=$3 WHERE run_id=$1 AND step_id=$2`, [
               work.runId,
+              step.id,
+              JSON.stringify({ operationId, fingerprint, state }),
             ]);
+          const unresolved = async () => {
+            await record('unresolved');
+            return failStep('http-outcome-unresolved', null, 'blocked');
+          };
+          const answered = http?.work.operationId === operationId && http.work.url === request.url;
+          if (answered && http.error) {
+            if (write && !http.unsent) return unresolved();
+            if (write) await record('unsent');
+            return fail(`http-${http.error}`);
           }
-          if (http?.work.url === request.url && http.error) return fail(`http-${http.error}`);
-          if (http?.work.url === request.url && http.result) {
+          if (answered && http.result) {
             await tx.client.query(
               `UPDATE ${table(tx, 'tf_workflow_steps')} SET status='completed',output=$3 WHERE run_id=$1 AND step_id=$2`,
               [work.runId, step.id, JSON.stringify(http.result)],
@@ -637,6 +665,22 @@ export function createWorkflowExecution(deps: {
             ]);
             return { kind: 'continue' };
           }
+          if (write && receipt && stored?.data?.state !== 'unsent') return unresolved();
+          if (!receipt)
+            await tx.client.query(
+              `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status,output) VALUES ($1,$2,$3,'waiting',$4)`,
+              [
+                work.runId,
+                step.id,
+                ordinal,
+                write ? JSON.stringify({ operationId, fingerprint, state: 'dispatching' }) : null,
+              ],
+            );
+          else if (write) await record('dispatching');
+          if (!receipt || write)
+            await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='waiting' WHERE id=$1`, [
+              work.runId,
+            ]);
           return request;
         }
         if (isTableStep(step)) {
@@ -819,22 +863,32 @@ export function createWorkflowExecution(deps: {
       }
     }
     if (progress.kind === 'http') {
+      let outcome: NonNullable<Parameters<typeof advanceTransaction>[3]>;
       try {
-        const result = await requestHttp(progress);
-        const next = await advanceTransaction(value, undefined, undefined, { work: progress, result });
-        return isProgress(next) ? next : { kind: 'continue' };
+        outcome = { work: progress, result: await requestHttp(progress) };
       } catch (error) {
-        if (error instanceof HttpStepError) {
-          log('warn', 'activity', 'call_failed', {
-            operation: 'workflow.http.request',
-            outcome: 'error',
-            'error.code': `http-${error.code}`,
-            ...(error.reason ? { 'error.type': error.reason } : {}),
-          });
-          const next = await advanceTransaction(value, undefined, undefined, { work: progress, error: error.code });
+        if (!(error instanceof HttpStepError)) throw error;
+        log('warn', 'activity', 'call_failed', {
+          operation: 'workflow.http.request',
+          outcome: 'error',
+          'error.code': `http-${error.code}`,
+          ...(error.reason ? { 'error.type': error.reason } : {}),
+        });
+        outcome = { work: progress, error: error.code, unsent: error.unsent };
+      }
+      for (let attempt = 1; ; attempt++) {
+        try {
+          const next = await advanceTransaction(value, undefined, undefined, outcome);
           return isProgress(next) ? next : { kind: 'continue' };
+        } catch (error) {
+          if (attempt >= outcomeRecordAttempts) throw error;
+          log('warn', 'activity', 'call_failed', {
+            operation: 'workflow.http.record',
+            outcome: 'error',
+            'error.type': error instanceof Error ? error.message.slice(0, 100) : 'unknown',
+          });
+          await new Promise(resolve => setTimeout(resolve, 250 * attempt));
         }
-        throw error;
       }
     }
     if (progress.kind !== 'code') return progress;

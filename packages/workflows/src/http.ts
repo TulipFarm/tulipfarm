@@ -65,13 +65,30 @@ const failureReason = (error: unknown) => {
   return typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : 'unknown';
 };
 
+const unsentReasons = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'EADDRNOTAVAIL',
+  'CERT_HAS_EXPIRED',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+]);
+
 export class HttpStepError extends Error {
   readonly code: 'egress-denied' | 'request-timeout' | 'response-too-large' | 'request-failed';
   readonly reason: string | undefined;
-  constructor(code: HttpStepError['code'], cause?: unknown) {
+  readonly unsent: boolean;
+  constructor(code: HttpStepError['code'], cause?: unknown, unsent?: boolean) {
     super(code);
     this.code = code;
     this.reason = cause === undefined ? undefined : failureReason(cause);
+    this.unsent = unsent ?? (code === 'egress-denied' || (this.reason !== undefined && unsentReasons.has(this.reason)));
   }
 }
 
@@ -88,7 +105,7 @@ export async function requestHttp(input: {
   const addresses = isIP(hostname)
     ? [{ address: hostname, family: isIP(hostname) }]
     : await lookup(hostname, { all: true, verbatim: true }).catch((error: unknown) => {
-        throw new HttpStepError('request-failed', error);
+        throw new HttpStepError('request-failed', error, true);
       });
   if (!addresses.length || addresses.some(({ address }) => privateAddress(address)))
     throw new HttpStepError('egress-denied');
