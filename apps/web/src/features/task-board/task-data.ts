@@ -12,7 +12,7 @@ import { taskPolling, type TaskKeys } from './task-api';
 
 const tasksTableSchema = z.object({ tableId: z.uuid().nullable() });
 
-async function readTasksTable(workspaceId: string, signal: AbortSignal) {
+export async function readTasksTable(workspaceId: string, signal: AbortSignal) {
   const response = await jsonResponse(`${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}/tasks-table`, {
     method: 'GET',
     signal,

@@ -30,6 +30,7 @@ import {
 } from '@tulipfarm/sprout/search-dialog';
 import {
   loadStoredRecents,
+  exactTitleFirst,
   saveStoredRecents,
   useWorkspaceContentSearch,
   type ContentCategory,
@@ -125,6 +126,9 @@ const categoryLabels: Record<SearchCategory, string> = {
   workflows: 'Workflows',
   apps: 'Apps',
   files: 'Files',
+  knowledge: 'Knowledge',
+  members: 'Members',
+  tasks: 'Tasks',
 };
 
 function categoryIcon(category: ContentCategory | 'pages' | 'actions', folder?: boolean): typeof AddIcon {
@@ -143,6 +147,9 @@ function categoryIcon(category: ContentCategory | 'pages' | 'actions', folder?: 
       return folder ? FolderIcon : DocumentIcon;
     case 'actions':
       return AddIcon;
+    case 'knowledge':
+    case 'members':
+    case 'tasks':
     case 'pages':
       return DocumentIcon;
   }
@@ -268,6 +275,9 @@ export function SearchPalette({
         { id: 'workflows', label: 'Workflows', icon: WorkflowIcon },
         { id: 'apps', label: 'Apps', icon: AppsIcon },
         { id: 'files', label: 'Files', icon: FolderIcon },
+        { id: 'knowledge', label: 'Knowledge', icon: DocumentIcon },
+        { id: 'tasks', label: 'Tasks', icon: DocumentIcon },
+        { id: 'members', label: 'Members', icon: AgentIcon },
       );
     }
     return items;
@@ -282,7 +292,7 @@ export function SearchPalette({
   };
 
   const rememberAndSelect = (entry: StoredRecentEntry) => {
-    if (entry.target.kind !== 'toggle-sidebar') {
+    if (!['toggle-sidebar', 'task', 'member', 'knowledge'].includes(entry.target.kind)) {
       const next = [entry, ...recents.filter(item => item.id !== entry.id)].slice(0, 4);
       setRecents(next);
       saveStoredRecents(workspaceId, next);
@@ -317,7 +327,12 @@ export function SearchPalette({
     { heading: 'Workflows', category: 'workflows' as const, items: content.workflows },
     { heading: 'Apps', category: 'apps' as const, items: content.apps },
     { heading: 'Files', category: 'files' as const, items: content.files },
-  ].filter(group => group.items.length > 0);
+    { heading: 'Knowledge', category: 'knowledge' as const, items: content.knowledge },
+    { heading: 'Tasks', category: 'tasks' as const, items: content.tasks },
+    { heading: 'Members', category: 'members' as const, items: content.members },
+  ]
+    .filter(group => group.items.length > 0)
+    .sort((a, b) => exactTitleFirst(trimmed, a.items[0]!.title, b.items[0]!.title));
 
   const hasAnyResults =
     validRecents.length > 0 ||
@@ -326,7 +341,7 @@ export function SearchPalette({
     matchingActions.length > 0 ||
     contentGroups.length > 0;
 
-  const needsQueryForFiles = category === 'files' && !trimmed;
+  const needsQuery = ['files', 'tasks', 'members', 'knowledge'].includes(category) && !trimmed;
 
   const toggleCategory = (next: SearchCategory) => {
     setCategory(current => (current === next ? 'all' : next));
@@ -344,7 +359,7 @@ export function SearchPalette({
       open={open}
       onOpenChange={close}
       title="Search workspace"
-      description="Search pages, quick actions, chats, agents, tables, workflows, apps, and files in this workspace."
+      description="Search pages, actions, chats, agents, tables, workflows, apps, files, knowledge, tasks and members."
     >
       <SearchInput
         ref={inputRef}
@@ -354,19 +369,21 @@ export function SearchPalette({
         label="Search workspace"
       />
       <SearchFilters label="Filter results by type">
-        {filterChips.map(chip => {
-          const Icon = chip.icon;
-          return (
-            <SearchFilter
-              key={chip.id}
-              pressed={category === chip.id}
-              onPressedChange={() => toggleCategory(chip.id)}
-              icon={Icon && <Icon size={14} aria-hidden="true" />}
-            >
-              {chip.label}
-            </SearchFilter>
-          );
-        })}
+        <div className="flex flex-wrap gap-1">
+          {filterChips.map(chip => {
+            const Icon = chip.icon;
+            return (
+              <SearchFilter
+                key={chip.id}
+                pressed={category === chip.id}
+                onPressedChange={() => toggleCategory(chip.id)}
+                icon={Icon && <Icon size={14} aria-hidden="true" />}
+              >
+                {chip.label}
+              </SearchFilter>
+            );
+          })}
+        </div>
       </SearchFilters>
       <SearchList label="Search results">
         {hasAnyResults ? (
@@ -472,7 +489,7 @@ export function SearchPalette({
             title="Searching workspace…"
             description={`Looking for “${trimmed || categoryLabels[category].toLowerCase()}” across your workspace.`}
           />
-        ) : needsQueryForFiles ? (
+        ) : needsQuery ? (
           <SearchEmpty
             media={
               <>
@@ -480,8 +497,8 @@ export function SearchPalette({
                 <DocumentIcon size={18} aria-hidden="true" />
               </>
             }
-            title="Type to search files"
-            description="Enter a file or folder name above to search the workspace library."
+            title={`Type to search ${category}`}
+            description="Enter a name or title above."
           />
         ) : (
           <SearchEmpty
@@ -502,7 +519,7 @@ export function SearchPalette({
             description={
               category !== 'all'
                 ? 'Try searching across all types or using a shorter keyword.'
-                : 'Try a different keyword, or filter by pages, chats, agents, tables, workflows, or files.'
+                : 'Try a different keyword or choose another filter.'
             }
             action={
               <div className="flex flex-wrap items-center justify-center gap-2">

@@ -1312,6 +1312,22 @@ function WorkspaceSearchMount({
                 params: { workspaceSlug, appSlug: target.appSlug },
               });
               break;
+            case 'knowledge':
+              void navigate({
+                to: '/$workspaceSlug/knowledge',
+                params: { workspaceSlug },
+                search: { entry: target.documentId },
+              });
+              break;
+            case 'task':
+              void navigate({ to: '/$workspaceSlug/tasks/$key', params: { workspaceSlug, key: target.key } });
+              break;
+            case 'member':
+              void navigate({
+                to: '/$workspaceSlug/members/people/$memberId',
+                params: { workspaceSlug, memberId: target.memberId },
+              });
+              break;
             case 'file':
               void navigate({
                 to: '/$workspaceSlug/files/$fileId',

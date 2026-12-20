@@ -105,6 +105,7 @@ export const knowledgeDocumentSchema = z.discriminatedUnion('kind', [
   documentBase.extend({
     kind: z.literal('note'),
     noteText: z.string().optional(),
+    notePreview: z.string().optional(),
     learned: knowledgeLearnedSchema.optional(),
   }),
   documentBase.extend({ kind: z.literal('file'), fileId: uuid }),

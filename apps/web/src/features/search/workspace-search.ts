@@ -3,7 +3,12 @@ import { agentApi } from '@/features/agents/api';
 import { appApi, type AppSummary } from '@/features/apps/api';
 import { chatListReads, conversationRequest } from '@/features/chat/chat-list-api';
 import { filesApi } from '@/features/files/api';
-import { tableApi } from '@/features/tables/api';
+import { tableApi, workspaceMembersApi } from '@/features/tables/api';
+import { workspaceMemberFields } from '@tulipfarm/tables/workspace-members';
+import { taskFields } from '@tulipfarm/tables/tasks-table';
+import { readTasksTable } from '@/features/task-board/task-data';
+import { readTaskKeys } from '@/features/task-board/task-api';
+import { knowledgeApi } from '@/features/files/knowledge-api';
 import { TableRequestError } from '@/features/tables/request-state';
 import { workflowQueries } from '@/features/workflows/queries';
 import { requestSignal } from '@/lib/http';
@@ -40,6 +45,11 @@ export type WorkspaceSearchResult = {
 
 type CachedWorkflow = { id: string; name: string; enabled: boolean; summary: string };
 
+export function exactTitleFirst(query: string, a: string, b: string) {
+  const target = query.toLowerCase();
+  return Number(b.toLowerCase() === target) - Number(a.toLowerCase() === target);
+}
+
 export type WorkspaceSearchState = {
   recentChats: WorkspaceSearchResult[];
   chats: WorkspaceSearchResult[];
@@ -48,6 +58,9 @@ export type WorkspaceSearchState = {
   workflows: WorkspaceSearchResult[];
   apps: WorkspaceSearchResult[];
   files: WorkspaceSearchResult[];
+  knowledge: WorkspaceSearchResult[];
+  tasks: WorkspaceSearchResult[];
+  members: WorkspaceSearchResult[];
   searching: boolean;
   partialFailure: boolean;
 };
@@ -60,6 +73,9 @@ const emptyState: WorkspaceSearchState = {
   workflows: [],
   apps: [],
   files: [],
+  knowledge: [],
+  tasks: [],
+  members: [],
   searching: false,
   partialFailure: false,
 };
@@ -118,6 +134,9 @@ export function useWorkspaceContentSearch({
   category: SearchCategory;
 }): WorkspaceSearchState {
   const [state, setState] = useState<WorkspaceSearchState>(emptyState);
+  const knowledgeTitles = useRef<{ workspaceId: string; entries: { title: string; documentId: string }[] } | null>(
+    null,
+  );
   const workflowsCacheRef = useRef<{ workspaceId: string; items: CachedWorkflow[] } | null>(null);
   const appsCacheRef = useRef<{ workspaceId: string; items: AppSummary[] } | null>(null);
 
@@ -155,6 +174,7 @@ export function useWorkspaceContentSearch({
 
   useEffect(() => {
     if (!enabled) {
+      knowledgeTitles.current = null;
       setState(current => ({ ...emptyState, recentChats: current.recentChats }));
       return;
     }
@@ -213,7 +233,7 @@ export function useWorkspaceContentSearch({
           workflowsCacheRef.current = { workspaceId, items: list };
         }
         const filtered = words.length ? list.filter(item => matchesWords(item.name, words)) : list;
-        return filtered.slice(0, limit).map(mapWorkflowResult);
+        return filtered.map(mapWorkflowResult);
       };
 
       const loadApps = async (): Promise<WorkspaceSearchResult[]> => {
@@ -228,13 +248,13 @@ export function useWorkspaceContentSearch({
         const filtered = words.length
           ? list.filter(item => matchesWords(`${item.title} ${item.slug} ${item.webAddress ?? ''}`, words))
           : list;
-        return filtered.slice(0, limit).map(mapAppResult);
+        return filtered.map(mapAppResult);
       };
 
       const loadChats = async (): Promise<WorkspaceSearchResult[]> => {
         if (!shouldSearchChats) return [];
         const result = await chatsReader.list(signal, false, trimmed, 1);
-        return result.chats.slice(0, limit).map(chat => ({
+        return result.chats.map(chat => ({
           id: `chat-${chat.id}`,
           category: 'chats',
           title: chat.title || 'Untitled chat',
@@ -247,7 +267,7 @@ export function useWorkspaceContentSearch({
       const loadAgents = async (): Promise<WorkspaceSearchResult[]> => {
         if (!shouldSearchAgents) return [];
         const result = await agentApi(workspaceId).list(signal, undefined, trimmed, false);
-        return result.agents.slice(0, limit).map(agent => ({
+        return result.agents.map(agent => ({
           id: `agent-${agent.id}`,
           category: 'agents',
           title: agent.name,
@@ -265,7 +285,7 @@ export function useWorkspaceContentSearch({
           { by: 'changed', direction: 'desc' },
           true,
         );
-        return result.tables.slice(0, limit).map(table => {
+        return result.tables.map(table => {
           const fieldLabels = table.definition.fields.slice(0, 4).map(field => field.label);
           const extraFields = table.definition.fields.length - fieldLabels.length;
           const detail = fieldLabels.length
@@ -289,7 +309,6 @@ export function useWorkspaceContentSearch({
         const items = await filesApi(workspaceId).search(trimmed, signal);
         return items
           .filter(item => !item.trashed)
-          .slice(0, limit)
           .map(item => ({
             id: `file-${item.id}`,
             category: 'files',
@@ -300,32 +319,113 @@ export function useWorkspaceContentSearch({
           }));
       };
 
-      void Promise.allSettled([loadChats(), loadAgents(), loadTables(), loadWorkflows(), loadApps(), loadFiles()]).then(
-        results => {
-          if (controller.signal.aborted) return;
-          const [chatsRes, agentsRes, tablesRes, workflowsRes, appsRes, filesRes] = results;
-          const attempted = [
-            shouldSearchChats ? chatsRes : null,
-            shouldSearchAgents ? agentsRes : null,
-            shouldSearchTables ? tablesRes : null,
-            shouldSearchWorkflows ? workflowsRes : null,
-            shouldSearchApps ? appsRes : null,
-            shouldSearchFiles ? filesRes : null,
-          ].filter(Boolean);
-          const partialFailure = attempted.some(res => res?.status === 'rejected');
-          setState(current => ({
-            recentChats: current.recentChats,
-            chats: chatsRes.status === 'fulfilled' ? chatsRes.value : [],
-            agents: agentsRes.status === 'fulfilled' ? agentsRes.value : [],
-            tables: tablesRes.status === 'fulfilled' ? tablesRes.value : [],
-            workflows: workflowsRes.status === 'fulfilled' ? workflowsRes.value : [],
-            apps: appsRes.status === 'fulfilled' ? appsRes.value : [],
-            files: filesRes.status === 'fulfilled' ? filesRes.value : [],
-            searching: false,
-            partialFailure,
+      const loadKnowledge = async (): Promise<WorkspaceSearchResult[]> => {
+        if (!trimmed || !include('knowledge')) return [];
+        if (knowledgeTitles.current?.workspaceId !== workspaceId) {
+          const items = await knowledgeApi(workspaceId).list(signal);
+          signal.throwIfAborted();
+          knowledgeTitles.current = {
+            workspaceId,
+            entries: items.map(({ title, documentId }) => ({ title, documentId })),
+          };
+        }
+        const { entries } = knowledgeTitles.current;
+        return entries
+          .filter(entry => matchesWords(entry.title, words))
+          .map(entry => ({
+            id: `knowledge-${entry.documentId}`,
+            category: 'knowledge',
+            title: entry.title,
+            target: { kind: 'knowledge', documentId: entry.documentId },
           }));
-        },
-      );
+      };
+      const searchTableRows = async (tableId: string | null) => {
+        if (!tableId) return [];
+        const api = tableApi(workspaceId);
+        const table = await api.detail(tableId, signal);
+        if (!table.applied || table.archived) return [];
+        const { records } = await api.recordPage(
+          { id: tableId, revision: table.applied.revision },
+          { search: trimmed },
+          undefined,
+          signal,
+        );
+        return records;
+      };
+      const loadMembers = async (): Promise<WorkspaceSearchResult[]> => {
+        if (!trimmed || !include('members')) return [];
+        const { tableId } = await workspaceMembersApi(workspaceId).state({}, signal);
+        const records = await searchTableRows(tableId);
+        return records.flatMap(row => {
+          const name = row.values[workspaceMemberFields.name];
+          return name?.kind === 'text'
+            ? [
+                {
+                  id: `members-${row.id}`,
+                  title: name.value,
+                  category: 'members' as const,
+                  target: { kind: 'member' as const, memberId: row.id },
+                },
+              ]
+            : [];
+        });
+      };
+      const loadTasks = async (): Promise<WorkspaceSearchResult[]> => {
+        if (!trimmed || !include('tasks')) return [];
+        const tableId = await readTasksTable(workspaceId, signal);
+        if (!tableId) return [];
+        const [records, taskKeys] = await Promise.all([searchTableRows(tableId), readTaskKeys(workspaceId, signal)]);
+        const keys = new Map(taskKeys.keys.map(item => [item.rowId, item.key]));
+        const results: WorkspaceSearchResult[] = [];
+        for (const row of records) {
+          const field = row.values[taskFields.title];
+          if (field?.kind !== 'text') continue;
+          const key = keys.get(row.id);
+          if (!key) continue;
+          results.push({
+            id: `tasks-${row.id}`,
+            title: field.value,
+            category: 'tasks',
+            meta: key,
+            target: { kind: 'task', key },
+          });
+        }
+        return results;
+      };
+      const rank = (result: PromiseSettledResult<WorkspaceSearchResult[]>) =>
+        result.status === 'fulfilled'
+          ? result.value.sort((a, b) => exactTitleFirst(trimmed, a.title, b.title)).slice(0, limit)
+          : [];
+      void Promise.allSettled([
+        loadChats(),
+        loadAgents(),
+        loadTables(),
+        loadWorkflows(),
+        loadApps(),
+        loadFiles(),
+        loadKnowledge(),
+        loadTasks(),
+        loadMembers(),
+      ]).then(results => {
+        if (controller.signal.aborted) return;
+        const [chatsRes, agentsRes, tablesRes, workflowsRes, appsRes, filesRes, knowledgeRes, tasksRes, membersRes] =
+          results;
+        const partialFailure = results.some(res => res.status === 'rejected');
+        setState(current => ({
+          recentChats: current.recentChats,
+          chats: rank(chatsRes),
+          agents: rank(agentsRes),
+          tables: rank(tablesRes),
+          workflows: rank(workflowsRes),
+          apps: rank(appsRes),
+          files: rank(filesRes),
+          knowledge: rank(knowledgeRes),
+          tasks: rank(tasksRes),
+          members: rank(membersRes),
+          searching: false,
+          partialFailure,
+        }));
+      });
     }, delay);
 
     return () => {

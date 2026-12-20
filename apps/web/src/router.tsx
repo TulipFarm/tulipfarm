@@ -1203,6 +1203,7 @@ const workspaceGrantsRoute = createRoute({
 export const knowledgeRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'knowledge',
+  validateSearch: search => z.object({ entry: z.uuid().optional().catch(undefined) }).parse(search),
   component: lazyRouteComponent(routePage('knowledge')),
 });
 export const integrationsRoute = createRoute({

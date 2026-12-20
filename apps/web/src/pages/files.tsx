@@ -414,7 +414,7 @@ function Library({
         )}
         <PageHeader
           title="Files"
-          description="Find, open, and organize workspace files. Sharing a file never changes who owns it."
+          description="Store and share documents here. Choose Add to Knowledge from a file’s menu to use it as a reference in chat."
           actions={actions}
         />
         <div className="space-y-2 lg:hidden">
