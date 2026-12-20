@@ -14,11 +14,11 @@ See [other installation options](#other-installation-options) · [Self-hosting g
 
 ## Inside a workspace
 
-For a return request, an agent can look up the order, check your policy and draft a reply. Review the proposed email and record change before approving them.
+Sales Assistant finds an overdue lead and drafts a follow-up about pricing for 25 seats. Approve the draft to save it to Leads. No email is sent.
 
-![A tour of a demo workspace: chat, contacts, project files and the order assistant](.github/readme/tour.gif)
+![Sales Assistant finds an overdue lead, drafts a follow-up about pricing for 25 seats and saves it to Leads after approval, without sending an email.](.github/readme/tour.gif)
 
-Full-size screenshots with sample data: [Contacts](.github/readme/customers-light.webp) · [Project files](.github/readme/knowledge-light.webp) · [Order assistant](.github/readme/agents-light.webp)
+Full-size screenshots with sample data: [Leads](.github/readme/leads.png) · [Sales Assistant](.github/readme/sales-assistant.png) · [Review the draft](.github/readme/review.png)
 
 ## Other installation options
 
