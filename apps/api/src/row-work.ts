@@ -6,6 +6,8 @@ import {
   AssignmentLimitsError,
   checkpointInputSchema,
   checkpointSchema,
+  prerequisiteInputSchema,
+  prerequisitesSchema,
   assignmentEvidenceSchema,
   attestationInputSchema,
   reconciliationInputSchema,
@@ -142,6 +144,37 @@ export function registerRowWork(
     });
     const thread = { 200: validation.json(rowThreadSchema), ...errors };
     const base = '/workspaces/:workspaceId/tables/:tableId/rows/:rowId';
+    const prerequisites = `${base}/assignment-prerequisites`;
+    const prerequisiteResponse = { 200: validation.json(prerequisitesSchema), ...errors };
+    routes.get(
+      prerequisites,
+      {
+        schema: {
+          operationId: 'rowAssignmentPrerequisites',
+          params: validation.json(row),
+          response: prerequisiteResponse,
+        },
+      },
+      request => {
+        const p = row.parse(request.params);
+        return service.prerequisites(p.workspaceId, user(request), p.tableId, p.rowId);
+      },
+    );
+    routes.post(
+      prerequisites,
+      {
+        schema: {
+          operationId: 'rowChangeAssignmentPrerequisite',
+          params: validation.json(row),
+          body: validation.json(prerequisiteInputSchema),
+          response: prerequisiteResponse,
+        },
+      },
+      request => {
+        const p = row.parse(request.params);
+        return service.changePrerequisite(p.workspaceId, user(request), p.tableId, p.rowId, request.body);
+      },
+    );
     const checkpoint = `${base}/assignment-checkpoint`;
     const checkpointResponse = { 200: validation.json(checkpointSchema), ...errors };
     routes.get(

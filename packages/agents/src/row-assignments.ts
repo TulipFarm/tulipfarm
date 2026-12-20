@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { checkpointsInstalled, escalateCheckpoints } from './assignment-checkpoints.ts';
+import { prerequisiteHold, prerequisitesInstalled } from './assignment-prerequisites.ts';
 import { z } from 'zod';
 import { AccessDenied, definitionGrantPredicate, requireTablePermission } from '@tulipfarm/access';
 import { activeGeneration, readRecord, writeRunState } from '@tulipfarm/tables/store';
@@ -348,6 +349,15 @@ async function notifyDelegatorAgent(
   ).rows[0];
   if (!parentAssignment || parentAssignment.agent_id === assignment.agent_id) return false;
   if (await blocker(tx, parentAssignment)) return false;
+  if (prerequisitesInstalled(tx)) {
+    const edge = await tx.client.query(
+      `SELECT 1 FROM ${relation(tx, 'tf_assignment_prerequisites')} e
+      JOIN ${relation(tx, 'tf_row_assignments')} a USING(table_id,row_id,generation)
+      WHERE e.table_id=$1 AND e.row_id=$2 AND e.required_row_id=$3 AND e.removed_at IS NULL`,
+      [assignment.table_id, parentRowId, assignment.row_id],
+    );
+    if (edge.rowCount) return false;
+  }
   const alreadySent = await tx.client.query(
     `SELECT 1 FROM ${relation(tx, 'tf_row_thread_items')}
      WHERE table_id=$1 AND row_id=$2 AND author_agent_id=$3 AND agent_task_id=$4
@@ -499,6 +509,65 @@ export async function releaseHeldRow(
   return false;
 }
 
+export async function coordinate(tx: AgentTransaction, target?: { tableId: string; rowId: string }) {
+  if (!prerequisitesInstalled(tx)) return;
+  const assignments = relation(tx, 'tf_row_assignments');
+  const rows = (
+    await tx.client.query(
+      `SELECT a.table_id,a.row_id,a.generation,a.reason,a.run_state,a.agent_id,a.sponsor_membership_id FROM ${assignments} a
+    WHERE ($1::uuid IS NULL OR (a.table_id=$1 AND a.row_id=$2)) AND a.current_task_id IS NULL AND ((a.run_state='waiting' AND a.prerequisite_hold=a.generation)
+      OR ($1 IS NOT NULL AND a.run_state='waiting' AND a.completion_hold IS NULL AND a.reason NOT IN ('Agent unavailable','Needs reassignment','Out of credits'))
+      OR (a.run_state='queued' AND EXISTS (SELECT FROM ${relation(tx, 'tf_assignment_prerequisites')} e
+        WHERE e.table_id=a.table_id AND e.row_id=a.row_id AND e.generation=a.generation AND e.removed_at IS NULL)))
+    ORDER BY a.hold_checked_at NULLS FIRST,a.table_id,a.row_id LIMIT 50 FOR UPDATE OF a SKIP LOCKED`,
+      [target?.tableId ?? null, target?.rowId ?? null],
+    )
+  ).rows;
+  for (const row of rows) {
+    const reason = await prerequisiteHold(tx, {
+      table_id: row.table_id,
+      row_id: row.row_id,
+      generation: Number(row.generation),
+    });
+    await tx.client.query(
+      `UPDATE ${assignments} SET hold_checked_at=clock_timestamp(),
+      prerequisite_hold=CASE WHEN $3::text IS NULL THEN NULL ELSE generation END
+      WHERE table_id=$1 AND row_id=$2`,
+      [row.table_id, row.row_id, reason],
+    );
+    if (!reason) {
+      if (row.run_state === 'waiting') await wakeRow(tx, row.table_id, row.row_id);
+    } else if (row.run_state !== 'waiting' || row.reason !== reason) {
+      await tx.client.query(
+        `UPDATE ${assignments} SET run_state='waiting',reason=$3,pending_wakes=0,wake_at=NULL,
+        updated_at=clock_timestamp() WHERE table_id=$1 AND row_id=$2`,
+        [row.table_id, row.row_id, reason],
+      );
+      await syncRunState(tx, row.table_id, row.row_id, 'waiting');
+      if (reason === 'Prerequisite blocked') {
+        const checkpoint = await tx.client.query(
+          `SELECT 1 FROM ${relation(tx, 'tf_assignment_checkpoints')}
+          WHERE table_id=$1 AND row_id=$2 AND generation=$3 AND retired_at IS NULL`,
+          [row.table_id, row.row_id, row.generation],
+        );
+        if (!checkpoint.rowCount)
+          await notifySponsor(
+            tx,
+            {
+              table_id: row.table_id,
+              row_id: row.row_id,
+              agent_id: row.agent_id,
+              sponsor_membership_id: row.sponsor_membership_id,
+            },
+            'waiting',
+            randomUUID(),
+            reason,
+          );
+      }
+    }
+  }
+}
+
 export function createRowAssignments(options: {
   runtime: AgentStorage;
   start: Starter;
@@ -574,10 +643,16 @@ export function createRowAssignments(options: {
           continue;
         }
         const active = ['pending', 'waiting-approval', 'waiting-clarification'].includes(row.status ?? '');
-        const blocked = active ? await blocker(tx, row) : null;
+        const prerequisite = await prerequisiteHold(tx, row);
+        const blocked = active ? ((await blocker(tx, row)) ?? prerequisite) : null;
         if (blocked) {
           if (row.owner_user) stops.push({ taskId, userId: row.owner_user });
           await close('stopped', 'waiting', blocked);
+          if (blocked === prerequisite)
+            await tx.client.query(
+              `UPDATE ${relation(tx, 'tf_row_assignments')} SET prerequisite_hold=generation WHERE table_id=$1 AND row_id=$2`,
+              [row.table_id, row.row_id],
+            );
           await tx.client.query(
             `UPDATE ${relation(tx, 'tf_row_assignments')} SET pending_wakes=0 WHERE table_id=$1 AND row_id=$2`,
             [row.table_id, row.row_id],
@@ -652,7 +727,13 @@ export function createRowAssignments(options: {
         let held: Awaited<ReturnType<typeof completionGate>> | null = null;
         let retry = false;
         if (row.status === 'completed') await recordReadbackEvidence(tx, row, taskId, parsed.evidence);
-        if (row.status === 'completed' && state === 'done') {
+        if (row.status === 'completed' && state === 'done' && prerequisite) {
+          [outcome, state, reason] = ['waiting', 'waiting', prerequisite];
+          await tx.client.query(
+            `UPDATE ${relation(tx, 'tf_row_assignments')} SET prerequisite_hold=generation WHERE table_id=$1 AND row_id=$2`,
+            [row.table_id, row.row_id],
+          );
+        } else if (row.status === 'completed' && state === 'done') {
           const gate = await completionGate(tx, row);
           if (gate.held.length) {
             held = gate;
@@ -770,6 +851,7 @@ export function createRowAssignments(options: {
           });
         }
       }
+      await coordinate(tx);
       await escalateCheckpoints(tx, stops);
       return { stops, installed: true };
     });
@@ -885,6 +967,15 @@ export function createRowAssignments(options: {
         }
       };
       for (const row of queued) {
+        const prerequisite = await prerequisiteHold(tx, row);
+        if (prerequisite) {
+          await tx.client.query(
+            `UPDATE ${relation(tx, 'tf_row_assignments')} SET prerequisite_hold=generation WHERE table_id=$1 AND row_id=$2`,
+            [row.table_id, row.row_id],
+          );
+          await hold(row, 'waiting', prerequisite);
+          continue;
+        }
         const blocked = row.sponsor_user ? await blocker(tx, row) : 'Needs reassignment';
         if (blocked || !row.sponsor_user) {
           await hold(row, 'waiting', blocked ?? 'Needs reassignment');

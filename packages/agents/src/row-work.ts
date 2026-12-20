@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { packageIdentity } from './system-package-compiler.ts';
+import {
+  editPrerequisite,
+  prerequisiteHold,
+  prerequisitesInstalled,
+  prerequisiteInputSchema,
+  readPrerequisites,
+} from './assignment-prerequisites.ts';
+export { prerequisiteInputSchema, prerequisitesSchema } from './assignment-prerequisites.ts';
 import { checkpointsInstalled, eligibleResponder, readCheckpoint, setCheckpoint } from './assignment-checkpoints.ts';
 export { checkpointInputSchema, checkpointSchema } from './assignment-checkpoints.ts';
 import { z } from 'zod';
@@ -50,7 +58,7 @@ import {
   readbackTargetSchema,
 } from './assignment-evidence-contracts.ts';
 import { completionGate, rowOperationExists } from './assignment-evidence.ts';
-import { deliverComment, deliverRowFiles, releaseHeldRow, rowExists, wakeRow } from './row-assignments.ts';
+import { coordinate, deliverComment, deliverRowFiles, releaseHeldRow, rowExists, wakeRow } from './row-assignments.ts';
 import {
   cancelReminder,
   createReminder,
@@ -327,26 +335,41 @@ export async function installedResultReadable(
   stepId: string,
   output: unknown,
 ) {
-  if (stepId !== 'triage' || !('commonVersion' in tx) || !(Number(tx.commonVersion) >= 161)) return false;
+  const employee = stepId === 'readiness';
+  if (
+    (!employee && stepId !== 'triage') ||
+    !('commonVersion' in tx) ||
+    !(Number(tx.commonVersion) >= (employee ? 163 : 161))
+  )
+    return false;
+  const workflow = employee ? 'employee-onboarding-readiness' : 'support-desk-triage';
+  const outcomes = employee ? relation(tx, 'tf_employee_outcomes') : relation(tx, 'tf_support_outcomes');
   const parsed = z.strictObject({ result: z.string() }).safeParse(output);
   if (!parsed.success) return false;
   const source = (
     await tx.client.query(
       `SELECT r.input->>'tableId' AS table_id, o.record_id, o.outcome, i.id, r.revision
      FROM ${relation(tx, 'tf_workflow_runs')} r
-     JOIN LATERAL (SELECT * FROM ${relation(tx, 'tf_support_outcomes')} WHERE run_id=r.id ORDER BY id DESC LIMIT 1) o ON o.record_id::text=r.input->>'recordId'
+     JOIN LATERAL (SELECT * FROM ${outcomes} WHERE run_id=r.id ORDER BY id DESC LIMIT 1) o ON o.record_id::text=r.input->>'recordId'
      JOIN ${relation(tx, 'tf_system_package_installations')} i ON i.id=o.installation_id
-     WHERE r.id=$1 AND r.membership_id=$2 AND i.identities->>'tickets'=r.input->>'tableId'
+     WHERE r.id=$1 AND r.membership_id=$2 AND i.identities->>$3::text=r.input->>'tableId'
        AND r.trigger_id='row' AND r.input->>'event'='created'
-       AND i.package->'package'->>'name'='support-desk' AND i.package->'package'->>'version'='1.2.0'
-       AND i.identities->>'support-desk-triage'=r.workflow_id::text`,
-      [runId, actor.membershipId],
+       AND i.package->'package'->>'name'=$4 AND i.package->'package'->>'version'=$5
+       AND i.identities->>$6::text=r.workflow_id::text`,
+      [
+        runId,
+        actor.membershipId,
+        employee ? 'hires' : 'tickets',
+        employee ? 'employee-onboarding' : 'support-desk',
+        employee ? '1.0.0' : '1.2.0',
+        workflow,
+      ],
     )
   ).rows[0];
   if (
     !source ||
     source.outcome?.status !== 'verified' ||
-    source.revision !== packageIdentity(source.id, 'revision:support-desk-triage')
+    source.revision !== packageIdentity(source.id, `revision:${workflow}`)
   )
     return false;
   try {
@@ -866,6 +889,37 @@ export function createRowWork(
         return rowAttachmentsSchema.parse({ attachments: (await listRowAttachments(tx, tableId, rowId)).description });
       }),
 
+    prerequisites: (workspaceId: string, userId: string, tableId: string, rowId: string) =>
+      as(workspaceId, userId, async (tx, actor) => {
+        await requireRow(tx, actor, tableId, rowId);
+        return readPrerequisites(tx, actor.membershipId, tableId, rowId);
+      }),
+    changePrerequisite: (workspaceId: string, userId: string, tableId: string, rowId: string, value: unknown) =>
+      as(workspaceId, userId, async (tx, actor) => {
+        if (!prerequisitesInstalled(tx)) throw new TaskTableError('tasks-unavailable');
+        const input = prerequisiteInputSchema.parse(value);
+        await tx.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 648301))', [
+          `${tx.schema}:assignments`,
+        ]);
+        await requireEvidenceWrite(tx, actor, tableId, rowId);
+        const number = parseTaskKey(input.requiredRowId);
+        const requiredRowId =
+          number === null
+            ? z.uuid().parse(input.requiredRowId).toLowerCase()
+            : await rowOfTaskNumber(tx, tableId, number);
+        if (!requiredRowId || requiredRowId === rowId.toLowerCase()) throw new AccessDenied();
+        await requireRow(tx, actor, tableId, requiredRowId);
+        await editPrerequisite(tx, actor.membershipId, tableId, rowId, { ...input, requiredRowId });
+        await coordinate(tx, { tableId, rowId });
+        await threadEvent(
+          tx,
+          actor,
+          tableId,
+          rowId,
+          input.action === 'require' ? 'prerequisite-added' : 'prerequisite-removed',
+        );
+        return readPrerequisites(tx, actor.membershipId, tableId, rowId);
+      }),
     checkpoint: (workspaceId: string, userId: string, tableId: string, rowId: string) =>
       as(workspaceId, userId, async (tx, actor) => {
         await requireRow(tx, actor, tableId, rowId);
@@ -1020,12 +1074,17 @@ export function createRowWork(
         await requireRowWrite(tx, actor, tableId, rowId);
         await requireTablePermission(tx, actor, tableId, 'table.row.update');
         const assignment = (
-          await tx.client.query<{ current_task_id: string | null }>(
-            `SELECT current_task_id FROM ${relation(tx, 'tf_row_assignments')} WHERE table_id=$1 AND row_id=$2 AND run_state<>'stopped' FOR UPDATE`,
+          await tx.client.query<{ current_task_id: string | null; generation: string }>(
+            `SELECT current_task_id,generation FROM ${relation(tx, 'tf_row_assignments')} WHERE table_id=$1 AND row_id=$2 AND run_state<>'stopped' FOR UPDATE`,
             [tableId, rowId],
           )
         ).rows[0];
         if (assignment?.current_task_id) throw new TaskTableError('run-state-protected');
+        if (
+          assignment &&
+          (await prerequisiteHold(tx, { table_id: tableId, row_id: rowId, generation: Number(assignment.generation) }))
+        )
+          throw new TaskTableError('run-state-protected');
         if (assignment)
           await tx.client.query(
             `UPDATE ${relation(tx, 'tf_row_assignments')} SET run_state='done',reason=NULL,wake_at=NULL,pending_wakes=0,updated_at=clock_timestamp() WHERE table_id=$1 AND row_id=$2`,

@@ -19,121 +19,245 @@ import { activate } from '../../../packages/workflows/test/commands.fixture.ts';
 import { fixture } from '../../../packages/workspace-storage/test/integration/fixture.ts';
 import { sandbox } from '../scripts/support-local.ts';
 import { installedSupport } from '../src/installed-support.ts';
+import { employeeSandbox } from '../scripts/employee-local.ts';
+import { installedEmployee } from '../src/installed-employee.ts';
+
+async function install(t, name) {
+  const pkg = JSON.parse(await readFile(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
+  const db = await fixture();
+  const w = await db.create(await workspaceTableMigrations());
+  const runtime = createWorkspaceRuntime({
+    replicaCount: 1,
+    reservedConnections: 2,
+    databaseConnectionBudget: 20,
+    resolveCredential: async workspaceId => ({
+      workspaceId: workspaceIdSchema.parse(workspaceId),
+      generation: 1,
+      connectionString: db.login(w),
+    }),
+  });
+  t.after(async () => {
+    await runtime.close();
+    await db.close();
+  });
+  const schema = `"${workspaceNames(w.id).schema}"`;
+  const team = randomUUID();
+  await db.platform.query(`INSERT INTO ${schema}.tf_teams(id,name) VALUES($1,'Support')`, [team]);
+  await db.platform.query(`INSERT INTO ${schema}.tf_member_teams(team_id,membership_id,role) VALUES($1,$2,'manager')`, [
+    team,
+    w.membershipId,
+  ]);
+  await db.platform.query(`UPDATE ${schema}.tf_soul_head SET revision=$1`, ['a'.repeat(40)]);
+  const bindings = {
+    'owning-team': { kind: 'team', id: team },
+    'package-manager': { kind: 'member', id: w.membershipId },
+  } as const;
+  const packages = createSystemPackages({
+    runtime,
+    identity: db.platform,
+    objects: memorySkillBytes(),
+    workflows: { agentSteps: true },
+    resolveConfirmationCredential: async () => db.login(w, 'confirmation'),
+  });
+  const access = { requireSources: requireTableSources, requireImportReference: requireTableImportReference };
+  const advance = createTableExecution({
+    ...access,
+    resolveMigrationCredential: async () => db.login(w, 'migration'),
+  });
+  let revision = 0;
+  const publish = createTablePublication({
+    runtime,
+    ...access,
+    prepareRevision: async input => ({
+      commit: (++revision).toString(16).padStart(40, '0'),
+      parentCommit: input.expectedParentCommit,
+      bundle: { key: `test/${input.commandId}`, sha256: 'b'.repeat(64) },
+      projection: { definition: input.definition },
+    }),
+  });
+  const publisher = createAgentAuthoring(runtime).withWriter(async input => {
+    const commit = (++revision).toString(16).padStart(40, '0');
+    return {
+      commit,
+      parentCommit: input.expectedParentCommit,
+      bundle: { key: `test/${input.commandId}`, sha256: 'b'.repeat(64) },
+      projection: {
+        workspaceId: w.id,
+        commit,
+        kind: 'agent',
+        id: input.definition.id,
+        path: `agents/${input.definition.id}.json`,
+        bucket: 'synthetic',
+        key: `projection-${commit}`,
+        sha256: createHash('sha256').update(serializeAgentDocument(input.definition)).digest('hex'),
+      },
+    };
+  });
+  let view = await packages.create(w.id, w.userId, { requestId: randomUUID(), package: pkg, bindings });
+  for (let i = 0; i < 80 && view.status !== 'completed'; i++) {
+    const node = view.nodes.find(item => item.state === 'waiting-review');
+    if (node) {
+      assert.ok(node.review);
+      view = await packages.review(w.id, w.userId, view.id, {
+        requestId: randomUUID(),
+        expectedVersion: view.version,
+        key: node.key,
+        digest: node.review.digest,
+        decision: 'approve',
+      });
+    }
+    view = await packages.resume(w.id, w.userId, view.id, { expectedVersion: view.version });
+    const running = view.nodes.find(item => item.state === 'running');
+    if (running?.kind === 'agent') {
+      const { rows } = await db.platform.query(
+        `SELECT s.definition_command_id FROM ${schema}.tf_agent_setup_commands s JOIN ${schema}.tf_agent_commands c ON c.id=s.definition_command_id WHERE c.status='preparing' AND s.membership_id=$1`,
+        [w.membershipId],
+      );
+      for (const command of rows)
+        assert.equal((await publisher.prepare(w.id, command.definition_command_id)).status, 'accepted');
+    }
+    if (running && ['table', 'seed-row'].includes(running.kind)) {
+      const {
+        rows: [proposal],
+      } = await db.platform.query(
+        `SELECT receipt->>'id' AS id FROM ${schema}.tf_system_package_operations
+         WHERE installation_id=$1 AND resource_key=$2 AND attempt=$3 AND operation='prepare'`,
+        [view.id, running.key, running.attempt],
+      );
+      for (let step = 0; step < 50; step++) {
+        const state = await advance(w.id, proposal.id);
+        if (state === 'completed') break;
+        assert.notEqual(state, 'blocked');
+        if (state === 'publish') await publish(w.id, proposal.id);
+      }
+    }
+  }
+  assert.equal(view.status, 'completed', JSON.stringify(view.nodes.map(n => [n.key, n.state, n.error])));
+  const compiler = packageCompiler(pkg, bindings, view.id);
+  return { compiler, view, pkg, runtime, db, schema, w, team };
+}
+
+for (const [scenario, recipient] of [
+  ['verified', null],
+  ['withdrawn', 'people-01'],
+  ['inactive', 'people-01'],
+  ['unauthorized', 'access-01'],
+  ['invited', 'access-01'],
+  ['ordered', 'equipment-01'],
+  ['duplicate', 'finance-01'],
+  ['missing', 'orientation-01'],
+  ['stale', 'people-01'],
+])
+  test(`installed employee: ${scenario}`, async t => {
+    const { compiler, view, runtime, db, schema, w } = await install(t, 'employee-onboarding-1.0.0');
+    const workflow = view.nodes.find(n => n.key === 'employee-onboarding-readiness');
+    assert.ok(workflow?.resourceId && workflow.revision);
+    const workflowId = workflow.resourceId;
+    const local = employeeSandbox(w.id, scenario === 'missing' ? 'verified' : scenario);
+    const binding = { workspaceId: w.id, installationId: view.id, userId: w.userId, providers: local.providers };
+    let lost = false;
+    let starts = 0;
+    const service = handler =>
+      createWorkflows(runtime, {
+        installedAgent: handler,
+        installedResultReadable,
+        agentTasks: {
+          async start() {
+            starts++;
+            assert.fail();
+          },
+          async result() {
+            assert.fail();
+          },
+        },
+      });
+    const first = service(async input => {
+      assert.deepEqual(await installedEmployee(runtime)(input), { status: 'failed' });
+      assert.deepEqual(await installedEmployee(runtime, { ...binding, userId: randomUUID() })(input), {
+        status: 'failed',
+      });
+      const result = await installedEmployee(runtime, binding)(input);
+      if (scenario === 'verified' || scenario === 'missing') {
+        lost = true;
+        throw new Error('lost workflow acknowledgement');
+      }
+      return result;
+    });
+    const saved = (await first.list(w.id, w.userId)).find(item => item.id === workflowId);
+    assert.equal(saved.enabled, false);
+    assert.ok(!saved.sponsorMembershipId);
+    await first.sponsorship(w.id, w.userId, workflowId, {
+      sponsorMembershipId: w.membershipId,
+      historyAudience: [w.membershipId],
+    });
+    await activate(first, w.id, w.userId, workflowId, workflow.revision, true);
+    const tables = createTableService(runtime, { readableFiles: async () => new Set() }, commonCompatibility);
+    const tableId = compiler.id('hires');
+    const recordId = randomUUID();
+    const values = Object.fromEntries(
+      Object.entries(local.hire).map(([key, value]) => [compiler.fieldId('hires', key), { kind: 'text', value }]),
+    );
+    await tables.mutate(w.id, w.userId, {
+      kind: 'create',
+      tableId,
+      recordId,
+      values,
+      revision: (await tables.describe(w.id, w.userId, { tableId })).revision,
+    });
+    await db.databaseAdmin.query(
+      `UPDATE ${schema}.tf_workflow_triggers SET next_run_at=clock_timestamp() WHERE workflow_id=$1`,
+      [workflowId],
+    );
+    await first.due(w.id);
+    const run = async () => (await first.history(w.id, w.userId, workflowId)).runs[0];
+    const work = { workspaceId: w.id, runId: (await run()).id };
+    const terminal = recipient ? 'blocked' : 'completed';
+    for (let i = 0; i < 30 && !lost && (await run()).status !== terminal; i++) await first.advance(work);
+    if (lost) {
+      if (scenario === 'missing') local.records.orientation.length = 0;
+      const restarted = service(installedEmployee(runtime, binding));
+      for (let i = 0; i < 10 && (await run()).status !== terminal; i++) await restarted.advance(work);
+    }
+    assert.equal(starts, 0);
+    assert.equal((await run()).status, terminal);
+    const { rows } = await db.platform.query(
+      `SELECT outcome FROM ${schema}.tf_employee_outcomes WHERE run_id=$1 AND record_id=$2 ORDER BY id`,
+      [work.runId, recordId],
+    );
+    assert.equal(rows.length, lost ? 2 : 1);
+    const outcome = rows.at(-1).outcome;
+    if (lost) {
+      assert.equal(rows[0].outcome.status, 'verified');
+      assert.deepEqual(local.effects, ['hris', 'access', 'equipment', 'finance', 'orientation']);
+      assert.equal(
+        (await db.platform.query(`SELECT operation FROM ${schema}.tf_employee_claims WHERE run_id=$1`, [work.runId]))
+          .rowCount,
+        5,
+      );
+    }
+    if (recipient) {
+      assert.equal(outcome.status, 'blocked');
+      assert.equal(outcome.recipient, recipient);
+      assert.ok(outcome.deadlineSeconds > 0);
+      if (['withdrawn', 'stale'].includes(scenario)) assert.deepEqual(local.effects, []);
+      if (scenario === 'unauthorized') assert.ok(!local.effects.includes('access'));
+    } else {
+      assert.equal(outcome.proofs.length, 6);
+      const output = async () => (await run()).steps.find(step => step.stepId === 'readiness').output;
+      assert.deepEqual(JSON.parse((await output()).result), outcome);
+      await db.databaseAdmin.query(
+        `UPDATE ${schema}.tf_workflow_runs SET input=jsonb_set(input,'{recordId}',to_jsonb($2::text)) WHERE id=$1`,
+        [work.runId, randomUUID()],
+      );
+      assert.deepEqual(await output(), { withheld: 'source-access' });
+    }
+    t.diagnostic(JSON.stringify({ scenario, effects: local.effects, evidence: rows }));
+  });
 
 for (const scenario of ['missing', 'verified', 'permission', 'approval', 'payment'])
   test(`installed support: ${scenario}`, async t => {
     const missing = scenario === 'missing';
-    const pkg = JSON.parse(await readFile(new URL('./fixtures/support-desk-1.2.0.json', import.meta.url), 'utf8'));
-    const db = await fixture();
-    const w = await db.create(await workspaceTableMigrations());
-    const runtime = createWorkspaceRuntime({
-      replicaCount: 1,
-      reservedConnections: 2,
-      databaseConnectionBudget: 20,
-      resolveCredential: async workspaceId => ({
-        workspaceId: workspaceIdSchema.parse(workspaceId),
-        generation: 1,
-        connectionString: db.login(w),
-      }),
-    });
-    t.after(async () => {
-      await runtime.close();
-      await db.close();
-    });
-    const schema = `"${workspaceNames(w.id).schema}"`;
-    const team = randomUUID();
-    await db.platform.query(`INSERT INTO ${schema}.tf_teams(id,name) VALUES($1,'Support')`, [team]);
-    await db.platform.query(
-      `INSERT INTO ${schema}.tf_member_teams(team_id,membership_id,role) VALUES($1,$2,'manager')`,
-      [team, w.membershipId],
-    );
-    await db.platform.query(`UPDATE ${schema}.tf_soul_head SET revision=$1`, ['a'.repeat(40)]);
-    const bindings = {
-      'owning-team': { kind: 'team', id: team },
-      'package-manager': { kind: 'member', id: w.membershipId },
-    } as const;
-    const packages = createSystemPackages({
-      runtime,
-      identity: db.platform,
-      objects: memorySkillBytes(),
-      workflows: { agentSteps: true },
-      resolveConfirmationCredential: async () => db.login(w, 'confirmation'),
-    });
-    const access = { requireSources: requireTableSources, requireImportReference: requireTableImportReference };
-    const advance = createTableExecution({
-      ...access,
-      resolveMigrationCredential: async () => db.login(w, 'migration'),
-    });
-    let revision = 0;
-    const publish = createTablePublication({
-      runtime,
-      ...access,
-      prepareRevision: async input => ({
-        commit: (++revision).toString(16).padStart(40, '0'),
-        parentCommit: input.expectedParentCommit,
-        bundle: { key: `test/${input.commandId}`, sha256: 'b'.repeat(64) },
-        projection: { definition: input.definition },
-      }),
-    });
-    const publisher = createAgentAuthoring(runtime).withWriter(async input => {
-      const commit = (++revision).toString(16).padStart(40, '0');
-      return {
-        commit,
-        parentCommit: input.expectedParentCommit,
-        bundle: { key: `test/${input.commandId}`, sha256: 'b'.repeat(64) },
-        projection: {
-          workspaceId: w.id,
-          commit,
-          kind: 'agent',
-          id: input.definition.id,
-          path: `agents/${input.definition.id}.json`,
-          bucket: 'synthetic',
-          key: `projection-${commit}`,
-          sha256: createHash('sha256').update(serializeAgentDocument(input.definition)).digest('hex'),
-        },
-      };
-    });
-    let view = await packages.create(w.id, w.userId, { requestId: randomUUID(), package: pkg, bindings });
-    for (let i = 0; i < 80 && view.status !== 'completed'; i++) {
-      const node = view.nodes.find(item => item.state === 'waiting-review');
-      if (node) {
-        assert.ok(node.review);
-        view = await packages.review(w.id, w.userId, view.id, {
-          requestId: randomUUID(),
-          expectedVersion: view.version,
-          key: node.key,
-          digest: node.review.digest,
-          decision: 'approve',
-        });
-      }
-      view = await packages.resume(w.id, w.userId, view.id, { expectedVersion: view.version });
-      const running = view.nodes.find(item => item.state === 'running');
-      if (running?.kind === 'agent') {
-        const { rows } = await db.platform.query(
-          `SELECT s.definition_command_id FROM ${schema}.tf_agent_setup_commands s JOIN ${schema}.tf_agent_commands c ON c.id=s.definition_command_id WHERE c.status='preparing' AND s.membership_id=$1`,
-          [w.membershipId],
-        );
-        for (const command of rows)
-          assert.equal((await publisher.prepare(w.id, command.definition_command_id)).status, 'accepted');
-      }
-      if (running && ['table', 'seed-row'].includes(running.kind)) {
-        const {
-          rows: [proposal],
-        } = await db.platform.query(
-          `SELECT receipt->>'id' AS id FROM ${schema}.tf_system_package_operations
-         WHERE installation_id=$1 AND resource_key=$2 AND attempt=$3 AND operation='prepare'`,
-          [view.id, running.key, running.attempt],
-        );
-        for (let step = 0; step < 50; step++) {
-          const state = await advance(w.id, proposal.id);
-          if (state === 'completed') break;
-          assert.notEqual(state, 'blocked');
-          if (state === 'publish') await publish(w.id, proposal.id);
-        }
-      }
-    }
-    assert.equal(view.status, 'completed', JSON.stringify(view.nodes.map(n => [n.key, n.state, n.error])));
-    const compiler = packageCompiler(pkg, bindings, view.id);
+    const { compiler, view, pkg, runtime, db, schema, w, team } = await install(t, 'support-desk-1.2.0');
     const workflow = view.nodes.find(n => n.key === 'support-desk-triage');
     assert.ok(workflow?.resourceId && workflow.revision);
     const workflowId = workflow.resourceId;
