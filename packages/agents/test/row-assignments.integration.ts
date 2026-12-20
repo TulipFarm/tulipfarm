@@ -865,7 +865,6 @@ async function finishRun(h, taskId, reply, calls) {
       FROM ${h.s}.tf_agent_tasks WHERE id=$2`,
     [runId, taskId],
   );
-  await h.query(`INSERT INTO ${h.s}.tf_agent_task_runs(task_id,generation,run_id) VALUES($1,0,$2)`, [taskId, runId]);
   const ids = [];
   for (const [sequence, call] of calls.entries()) {
     const id = randomUUID();
