@@ -114,7 +114,7 @@ test('ordinary editor retains optional family through save and uncertain retry',
       assert.equal(await page.getByRole('button', { name: 'Send request', exact: true }).isDisabled(), true);
       const basicsForm = page.locator('#agent-definition-form');
       await basicsForm.getByRole('textbox', { name: 'Instructions', exact: true }).fill('Inspect carefully.');
-      await basicsForm.getByRole('button', { name: 'Save agent', exact: true }).click();
+      await basicsForm.getByRole('button', { name: 'Save', exact: true }).click();
       await basicsForm.getByRole('button', { name: 'Retry same operation', exact: true }).waitFor();
       assert.equal(writes.length, 1);
       assert.deepEqual(writes[0].definition, {
@@ -129,7 +129,7 @@ test('ordinary editor retains optional family through save and uncertain retry',
         await basicsForm.getByRole('textbox', { name: 'Instructions', exact: true }).inputValue(),
         'Inspect carefully.',
       );
-      assert.equal(await basicsForm.getByRole('button', { name: 'Save agent', exact: true }).isDisabled(), true);
+      assert.equal(await basicsForm.getByRole('button', { name: 'Save', exact: true }).isDisabled(), true);
       await basicsForm.getByRole('button', { name: 'Retry same operation', exact: true }).click();
       await basicsForm
         .getByText('Saved. Assistant does not run until you activate a version.', { exact: true })
@@ -269,14 +269,14 @@ test('a manager limits an agent’s browser to listed sites and preselects login
       true,
     );
     await sites.fill('orchid.example\nhttps://shop.orchid.example/cart');
-    await advancedForm.getByRole('button', { name: 'Save agent', exact: true }).click();
+    await advancedForm.getByRole('button', { name: 'Save', exact: true }).click();
     await advancedForm
       .getByText('Enter one site per line, such as example.com, without https:// or a path.', { exact: true })
       .waitFor();
     assert.equal(writes.length, 0);
     await sites.fill('orchid.example\nwww.Petals.example');
     await advancedForm.getByRole('checkbox', { name: /Orchid Club/ }).check();
-    await advancedForm.getByRole('button', { name: 'Save agent', exact: true }).click();
+    await advancedForm.getByRole('button', { name: 'Save', exact: true }).click();
     await advancedForm
       .getByText('Saved. Renewer does not run until you activate a version.', { exact: true })
       .waitFor();

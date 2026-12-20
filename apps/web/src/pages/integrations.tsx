@@ -175,16 +175,18 @@ function IntegrationsContent({ workspaceId, slug }: { workspaceId: string; slug:
       const status = statusOf(statuses, entry.app);
       return status?.kind === 'unavailable' || actionFor(entry.app, status, admin).kind === 'none';
     };
-    const yours: Entry[] = [];
+    const attention: Entry[] = [];
+    const connected: Entry[] = [];
     const connectable: Entry[] = [];
     const unavailable: Entry[] = [];
     for (const entry of matching) {
       const group = groupOf(entry, statuses);
-      if (group === 'connected' || group === 'attention') yours.push(entry);
+      if (group === 'attention') attention.push(entry);
+      else if (group === 'connected') connected.push(entry);
       else if (group === 'soon' || blocked(entry)) unavailable.push(entry);
       else connectable.push(entry);
     }
-    return { yours, connectable, unavailable };
+    return { attention, connected, connectable, unavailable };
   }, [matching, statuses, admin, mcp.capabilities]);
   const owned = useMemo(
     () => entries.some(entry => ['connected', 'attention'].includes(groupOf(entry, statuses))),
@@ -229,6 +231,21 @@ function IntegrationsContent({ workspaceId, slug }: { workspaceId: string; slug:
         refresh={mcp.refresh}
       />
     ) : null;
+  const renderSection = (title: string, label: string, items: Entry[]) =>
+    items.length > 0 && (
+      <section aria-label={title}>
+        <h2 className="text-sm font-medium">
+          {title} <span className="text-muted-foreground tabular-nums">{items.length}</span>
+        </h2>
+        <ul aria-label={label} className="grid gap-3 pt-2 lg:grid-cols-2">
+          {items.map(entry => (
+            <li key={entryKey(entry)} className="min-w-0 rounded-2xl border bg-card">
+              {renderEntry(entry)}
+            </li>
+          ))}
+        </ul>
+      </section>
+    );
   const searched = `“${query.trim()}”`;
 
   return (
@@ -237,17 +254,27 @@ function IntegrationsContent({ workspaceId, slug }: { workspaceId: string; slug:
         <PageHeader
           title="Integrations"
           actions={
-            mcp.capabilities ? (
-              <Button
-                variant="outline"
-                size="sm"
-                aria-label="Add custom integration"
-                disabled={!mcp.capabilities.integrationsEnabled}
-                onClick={() => setSetup({})}
-              >
-                <AddIcon aria-hidden="true" />
-                <span className="hidden sm:inline">Add custom integration</span>
-              </Button>
+            view === 'yours' || mcp.capabilities ? (
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {mcp.capabilities && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    aria-label="Add custom integration"
+                    disabled={!mcp.capabilities.integrationsEnabled}
+                    onClick={() => setSetup({})}
+                  >
+                    <AddIcon aria-hidden="true" />
+                    <span className="hidden sm:inline">Add custom integration</span>
+                  </Button>
+                )}
+                {view === 'yours' && (
+                  <Button size="sm" aria-label="Connect integration" onClick={() => setView('browse')}>
+                    <span className="sm:hidden">Connect</span>
+                    <span className="hidden sm:inline">Connect integration</span>
+                  </Button>
+                )}
+              </div>
             ) : undefined
           }
           back={
@@ -312,8 +339,13 @@ function IntegrationsContent({ workspaceId, slug }: { workspaceId: string; slug:
                 {tabbed && (
                   <TabsList aria-label="Filter integrations">
                     <TabsTrigger value="yours">
-                      Connected
-                      {!holding && <span className="text-muted-foreground tabular-nums"> {sorted.yours.length}</span>}
+                      Your integrations
+                      {!holding && (
+                        <span className="text-muted-foreground tabular-nums">
+                          {' '}
+                          {sorted.connected.length + sorted.attention.length}
+                        </span>
+                      )}
                     </TabsTrigger>
                     <TabsTrigger value="browse">
                       Browse
@@ -340,20 +372,17 @@ function IntegrationsContent({ workspaceId, slug }: { workspaceId: string; slug:
               ) : (
                 <>
                   <TabsContent value="yours">
-                    {sorted.yours.length > 0 ? (
-                      <ul aria-label="Connected integrations" className="grid gap-3 pt-2 lg:grid-cols-2">
-                        {sorted.yours.map(entry => (
-                          <li key={entryKey(entry)} className="min-w-0 rounded-2xl border bg-card">
-                            {renderEntry(entry)}
-                          </li>
-                        ))}
-                      </ul>
+                    {sorted.attention.length || sorted.connected.length ? (
+                      <div className="space-y-6 pt-2">
+                        {renderSection('Needs attention', 'Integrations needing attention', sorted.attention)}
+                        {renderSection('Connected', 'Connected integrations', sorted.connected)}
+                      </div>
                     ) : (
                       <StatePanel
                         kind="empty"
                         heading="h3"
                         icon={PlugIcon}
-                        title={`No connected integrations match ${searched}`}
+                        title={`None of your integrations match ${searched}`}
                         description="Try Browse to find integrations you haven’t connected."
                       >
                         <Button variant="outline" onClick={() => setView('browse')}>

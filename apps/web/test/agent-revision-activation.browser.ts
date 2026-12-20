@@ -188,8 +188,10 @@ test('existing-agent instructions save and activation in the real app', { timeou
           if (state.accepted && state.newerBeforeActivation)
             state.detail = { ...state.detail, savedRevision: 'e'.repeat(40), definitionRevision: 'f'.repeat(64) };
           json = state.detail;
-        } else if (path.endsWith(`/agents/${id}/policy`)) json = state.policy;
-        else if (path.endsWith('/model-catalog')) json = catalogFixture();
+        } else if (path.endsWith(`/agents/${id}/policy`)) {
+          if (!state.policy) status = 503;
+          json = state.policy ?? { error: 'unavailable' };
+        } else if (path.endsWith('/model-catalog')) json = catalogFixture();
         else if (path.endsWith('/skills')) json = { workspace: [], nextCursor: null };
         else if (path.endsWith('/agents')) json = { agents: [state.detail], nextCursor: null };
         else if (path.endsWith('/tables')) json = { tables: [], nextCursor: null };
@@ -222,10 +224,9 @@ test('existing-agent instructions save and activation in the real app', { timeou
     }
     const instructions = page =>
       page.locator('#agent-definition-form').getByRole('textbox', { name: 'Instructions', exact: true });
-    const save = page =>
-      page.locator('#agent-definition-form').getByRole('button', { name: 'Save and activate', exact: true });
+    const save = page => page.locator('#agent-definition-form').getByRole('button', { name: 'Save', exact: true });
     const saveAdvanced = page =>
-      page.locator('#agent-advanced-form').getByRole('button', { name: 'Save and activate', exact: true });
+      page.locator('#agent-advanced-form').getByRole('button', { name: 'Save', exact: true });
     const openAdvanced = page => page.getByRole('button', { name: 'Advanced settings', exact: true }).click();
     const live = page =>
       page.getByText('Saved and activated. Handbook helper now uses these instructions.', { exact: true });
@@ -256,27 +257,42 @@ test('existing-agent instructions save and activation in the real app', { timeou
       }
     });
 
-    await t.test('draft save leaves the active version unchanged and places Activate beside its hint', async () => {
+    await t.test('Save preserves edits without activation if execution settings fail to load', async () => {
       const state = fixture();
+      state.policy = null;
+      const { page } = await open(state);
+      const form = page.locator('#agent-definition-form');
+      await form.getByText(/You can still save. Your changes won’t go live/).waitFor();
+      await instructions(page).fill('Edited while settings are unavailable.');
+      await save(page).click();
+      await form.getByText('Saved. Runs still use the active version.', { exact: true }).waitFor();
+      assert.deepEqual(
+        state.writes.map(write => write.kind),
+        ['save'],
+      );
+    });
+
+    await t.test('one Save leaves an inactive agent off', async () => {
+      const state = fixture();
+      state.detail.activations = [];
       const { page } = await open(state);
       const basicsForm = page.locator('#agent-definition-form');
       await instructions(page).fill('A draft revision.');
-      await basicsForm.getByRole('button', { name: 'Save without activating', exact: true }).click();
+      assert.equal(
+        await basicsForm
+          .getByRole('button', { name: /Save draft|Save and activate|Activate saved instructions/ })
+          .count(),
+        0,
+      );
+      await save(page).click();
       await basicsForm
-        .getByText('This saved version is not active yet. Runs still use the earlier version.', { exact: true })
+        .getByText('Saved. Handbook helper does not run until you activate a version.', { exact: true })
         .waitFor();
       assert.deepEqual(
         state.writes.map(write => write.kind),
         ['save'],
       );
-      await basicsForm.getByRole('button', { name: 'Activate saved instructions', exact: true }).click();
-      await page.getByRole('alertdialog').waitFor();
-      await page.getByRole('button', { name: 'Activate this version', exact: true }).click();
-      await live(page).waitFor();
-      assert.deepEqual(
-        state.writes.map(write => write.kind),
-        ['save', 'activate'],
-      );
+      assert.equal(state.detail.activations.length, 0);
     });
 
     await t.test('new actions require review in place; cancel keeps edits and makes no writes', async () => {
@@ -284,6 +300,10 @@ test('existing-agent instructions save and activation in the real app', { timeou
       const { page } = await open(state);
       await openAdvanced(page);
       await page.getByRole('button', { name: 'Knowledge and web', exact: false }).click();
+      const knowledge = page.getByRole('region', { name: 'Knowledge and web actions' });
+      await knowledge.getByRole('button', { name: 'Knowledge and web: read only' }).waitFor();
+      assert.equal(await knowledge.getByRole('checkbox').count(), 0);
+      await knowledge.getByRole('button', { name: 'Customize actions' }).click();
       await page.getByRole('checkbox', { name: 'Read a web page', exact: false }).check();
       await saveAdvanced(page).click();
       const dialog = page.getByRole('alertdialog');
@@ -362,7 +382,7 @@ test('existing-agent instructions save and activation in the real app', { timeou
       state.detail.replacedActivations = [{ id: replacedId, revision: '0'.repeat(64), scope }];
       const { page } = await open(state);
       await openAdvanced(page);
-      await page.getByRole('button', { name: 'Knowledge and web', exact: false }).click();
+      await page.locator('#agent-action-search').fill('Read a web page');
       await page.getByRole('checkbox', { name: 'Read a web page', exact: false }).check();
       await saveAdvanced(page).click();
       const dialog = page.getByRole('alertdialog');
@@ -411,10 +431,7 @@ test('existing-agent instructions save and activation in the real app', { timeou
       await page.getByRole('button', { name: 'Revoke activation', exact: true }).last().click();
       await page.getByText('Activation revoked.', { exact: true }).waitFor();
       state.activationError = null;
-      await page
-        .locator('#agent-definition-form')
-        .getByRole('button', { name: 'Activate saved instructions', exact: true })
-        .click();
+      await save(page).click();
       await page.getByRole('alertdialog').getByRole('button', { name: 'Activate this version', exact: true }).click();
       await live(page).waitFor();
       assert.equal(state.writes.filter(write => write.kind === 'save').length, 1);
@@ -490,9 +507,9 @@ test('existing-agent instructions save and activation in the real app', { timeou
       const state = fixture();
       state.detail.capabilities = ['read', 'edit'];
       const { page } = await open(state);
-      assert.equal(await save(page).count(), 0);
+      assert.equal(await page.getByRole('button', { name: 'Save and activate', exact: true }).count(), 0);
       await instructions(page).fill('Editor draft.');
-      await page.getByRole('button', { name: 'Save agent', exact: true }).click();
+      await save(page).click();
       await page.getByText('A manager needs to activate this version.', { exact: true }).first().waitFor();
       assert.equal(await page.getByRole('button', { name: 'Activate saved instructions', exact: true }).count(), 0);
       assert.deepEqual(

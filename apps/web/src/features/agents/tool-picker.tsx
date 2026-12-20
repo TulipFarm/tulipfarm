@@ -177,6 +177,58 @@ function ToolAppIcon({ app }: { app: string }) {
   );
 }
 
+function CustomActions({
+  app,
+  value,
+  disabled,
+  error,
+  searching,
+  replace,
+}: {
+  app: (typeof toolApps)[number];
+  value: readonly ToolName[];
+  disabled: boolean;
+  error: string | undefined;
+  searching: boolean;
+  replace: (tools: readonly ToolName[], next: readonly ToolName[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const forced = searching || !!error;
+  return (
+    <Collapsible open={forced || open} onOpenChange={setOpen}>
+      {!forced && (
+        <CollapsibleTrigger render={<Button variant="ghost" size="sm" />}>
+          Customize actions
+          <ChevronDownIcon aria-hidden="true" className={open ? 'size-4 rotate-180' : 'size-4'} />
+        </CollapsibleTrigger>
+      )}
+      <CollapsibleContent>
+        <div className="grid gap-4 pt-2">
+          {(['read', 'change'] as const).map(kind => {
+            const tools = app[kind];
+            if (!tools.length) return null;
+            const selected = value.filter(tool => tools.includes(tool));
+            return (
+              <ChoiceGroup
+                key={kind}
+                type="checkbox"
+                optional
+                disabled={disabled}
+                legend={kind === 'read' ? 'Read and inspect' : 'Create or change data'}
+                warning={kind === 'change' ? 'Changes data' : undefined}
+                error={selected.length ? error : undefined}
+                options={tools.map(option)}
+                value={selected}
+                onValueChange={next => replace(tools, next)}
+              />
+            );
+          })}
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
 export function AgentToolPicker({
   value,
   onChange,
@@ -220,6 +272,7 @@ export function AgentToolPicker({
     onChange(selection, preset ? next : next.filter(tool => !value.includes(tool)));
   };
   const matches = (tool: ToolName, app: string) =>
+    (!!error && value.includes(tool)) ||
     `${app} ${toolLabels[tool]} ${agentToolRuntimeDescription(tool)}`
       .toLowerCase()
       .includes(search.trim().toLowerCase());
@@ -362,7 +415,7 @@ export function AgentToolPicker({
                         </h3>
                         <CollapsibleContent keepMounted>
                           <div className="grid gap-4 px-3 pb-4 pt-1">
-                            <div className="flex gap-2">
+                            <div className="flex flex-wrap gap-2">
                               {app.read.length > 0 && (
                                 <Button
                                   variant="outline"
@@ -388,31 +441,14 @@ export function AgentToolPicker({
                                 </Button>
                               )}
                             </div>
-                            {reads.length > 0 && (
-                              <ChoiceGroup
-                                type="checkbox"
-                                optional
-                                disabled={disabled}
-                                legend="Read and inspect"
-                                error={app.read.some(tool => value.includes(tool)) ? flagged : undefined}
-                                options={reads.map(option)}
-                                value={value.filter(tool => reads.includes(tool))}
-                                onValueChange={next => replace(reads, next)}
-                              />
-                            )}
-                            {changes.length > 0 && (
-                              <ChoiceGroup
-                                type="checkbox"
-                                optional
-                                disabled={disabled}
-                                legend="Create or change data"
-                                warning="Changes data"
-                                error={app.change.some(tool => value.includes(tool)) ? flagged : undefined}
-                                options={changes.map(option)}
-                                value={value.filter(tool => changes.includes(tool))}
-                                onValueChange={next => replace(changes, next)}
-                              />
-                            )}
+                            <CustomActions
+                              app={{ ...app, read: reads, change: changes }}
+                              value={value}
+                              disabled={disabled}
+                              error={flagged}
+                              searching={!!search.trim()}
+                              replace={replace}
+                            />
                           </div>
                         </CollapsibleContent>
                       </Collapsible>

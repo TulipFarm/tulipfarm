@@ -765,7 +765,7 @@ try {
   await basicsForm
     .getByRole('textbox', { name: 'Instructions', exact: true })
     .fill('Inspect carefully without changing MCP permissions.');
-  await basicsForm.getByRole('button', { name: 'Save agent', exact: true }).click();
+  await basicsForm.getByRole('button', { name: 'Save', exact: true }).click();
   await basicsForm.getByText('Saved. Runs still use the active version.', { exact: true }).waitFor();
   assert.deepEqual(writes.find(write => write.suffix === '/ordinary-agent-save').body.definition.mcp, [
     { id: slot.slotId, serverIdentity: slot.serverIdentity, tools: slot.tools },

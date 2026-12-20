@@ -501,7 +501,9 @@ function Access({
         </section>
       )}
 
-      <GeneralAccess restrictedDescription={`Only people and teams with access can open this ${item.kind}`} />
+      <GeneralAccess
+        restrictedDescription={`Only people and teams with access can open this ${item.kind}. Copying the link doesn’t grant access.`}
+      />
     </div>
   );
 }

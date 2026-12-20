@@ -347,25 +347,23 @@ function FlowPath({
   );
 }
 
+const defaultFit = { minZoom: 0.25, maxZoom: 1, padding: '32px' } as const;
+const narrowFit = {
+  ...defaultFit,
+  padding: { top: '32px', bottom: '32px', left: '16px', right: '56px' },
+} as const;
+
 function WorkflowViewport({ adjusted, layoutKey }: { adjusted: RefObject<boolean>; layoutKey: string }) {
   const width = useViewportStore(state => state.width),
     height = useViewportStore(state => state.height);
   const flow = useReactFlow();
+  const fitViewOptions = width < 768 ? narrowFit : defaultFit;
   const fitted = useRef<{ width: number; height: number; layoutKey: string } | null>(null);
   useEffect(() => {
     if (!flow.viewportInitialized || !width || !height) return;
     const fit = () => {
       fitted.current = { width, height, layoutKey };
-      const allNodes = flow.getNodes();
-      if (!allNodes.length) return;
-      const bounds = flow.getNodesBounds(allNodes);
-      if (!bounds.width || !bounds.height) return;
-      const zoom = Math.max(0.25, Math.min(1, (width - 64) / bounds.width, (height - 64) / bounds.height));
-      void flow.setViewport({
-        x: width / 2 - (bounds.x + bounds.width / 2) * zoom,
-        y: height / 2 - (bounds.y + bounds.height / 2) * zoom,
-        zoom,
-      });
+      void flow.fitView(fitViewOptions);
     };
     if (fitted.current && fitted.current.layoutKey === layoutKey) {
       const previous = fitted.current;
@@ -389,8 +387,17 @@ function WorkflowViewport({ adjusted, layoutKey }: { adjusted: RefObject<boolean
       window.cancelAnimationFrame(frame);
       window.clearTimeout(timer);
     };
-  }, [width, height, flow, adjusted, layoutKey]);
-  return null;
+  }, [width, height, flow, adjusted, layoutKey, fitViewOptions]);
+  return (
+    <Controls
+      showInteractive={false}
+      position="bottom-right"
+      fitViewOptions={fitViewOptions}
+      onZoomIn={() => (adjusted.current = true)}
+      onZoomOut={() => (adjusted.current = true)}
+      onFitView={() => (adjusted.current = false)}
+    />
+  );
 }
 
 function useVisibleMotion(ref: RefObject<HTMLDivElement | null>) {
@@ -553,13 +560,6 @@ export function WorkflowDiagram({
       >
         <Background gap={20} size={1} />
         <WorkflowViewport adjusted={adjusted} layoutKey={layoutKey} />
-        <Controls
-          showInteractive={false}
-          position="bottom-right"
-          onZoomIn={() => (adjusted.current = true)}
-          onZoomOut={() => (adjusted.current = true)}
-          onFitView={() => (adjusted.current = false)}
-        />
       </ReactFlow>
     </div>
   );

@@ -211,6 +211,26 @@ test('workflow page and chat show inspectable, immutable diagrams', async t => {
       }
     });
 
+    await t.test('mobile Fit View restores the diagram clear of the controls', async () => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await load();
+      await fit();
+      const initial = await viewport();
+      await page.getByRole('button', { name: 'Zoom In', exact: true }).click();
+      await page.waitForFunction(
+        style => document.querySelector('.react-flow__viewport')?.getAttribute('style') !== style,
+        initial,
+      );
+      await page.getByRole('button', { name: 'Fit View', exact: true }).click();
+      await page.waitForFunction(
+        style => document.querySelector('.react-flow__viewport')?.getAttribute('style') === style,
+        initial,
+      );
+      const controls = await page.locator('.react-flow__controls').boundingBox();
+      const last = await page.locator('.workflow-node').last().boundingBox();
+      assert.ok(last && controls && last.x + last.width <= controls.x, 'last step stays left of the controls');
+    });
+
     for (const width of [320, 375, 414, 768]) {
       await t.test(`workflow and Canvas attach at ${width}px`, { timeout: 60000 }, async () => {
         await page.setViewportSize({ width, height: 900 });

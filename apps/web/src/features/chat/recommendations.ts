@@ -166,7 +166,7 @@ export function useRecommendations(workspaceId: string) {
     pending: 'Fresh suggestions are on the way.',
     running: 'Updating suggestions.',
     ready: null,
-    failed: "Suggestions couldn't refresh. The ones below still work.",
+    failed: null,
     'budget-paused': 'Suggestions stopped refreshing at the platform spending limit.',
     unavailable: null,
   };

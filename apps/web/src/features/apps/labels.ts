@@ -6,13 +6,15 @@ type Tone = BadgeVariant;
 
 export const kindLabels = { public: 'Public', private: 'Private' } as const;
 
-export function servingStatus(app: AppSummary): { label: string; tone: Tone } | null {
+type ServingStatus = { status: 'disabled' | 'paused' | 'draft' | 'live'; label: string; tone: Tone };
+
+export function servingStatus(app: AppSummary): ServingStatus | null {
   if (app.kind === 'private') return null;
-  if (app.stops.disabledAt) return { label: 'Turned off by an admin', tone: 'destructive' };
-  if (app.stops.budgetPausedAt) return { label: 'Paused: app credit limit reached', tone: 'warning' };
-  if (app.stops.editorPausedAt) return { label: 'Paused by an editor', tone: 'warning' };
-  if (!app.liveReleaseId) return { label: 'Draft', tone: 'secondary' };
-  return { label: 'Live', tone: 'success' };
+  if (app.stops.disabledAt) return { status: 'disabled', label: 'Turned off by an admin', tone: 'destructive' };
+  if (app.stops.budgetPausedAt) return { status: 'paused', label: 'Paused: app credit limit reached', tone: 'warning' };
+  if (app.stops.editorPausedAt) return { status: 'paused', label: 'Paused by an editor', tone: 'warning' };
+  if (!app.liveReleaseId) return { status: 'draft', label: 'Draft', tone: 'secondary' };
+  return { status: 'live', label: 'Live', tone: 'success' };
 }
 
 export const draftLabels: Record<AppDraftState, string> = {

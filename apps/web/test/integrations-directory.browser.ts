@@ -115,55 +115,79 @@ test('the integrations directory lists every app with one action per row', { tim
   const tab = name => page.getByRole('tab', { name });
   const row = name => page.getByRole('listitem').filter({ has: page.getByRole('link', { name, exact: true }) });
   const count = async view => Number((await tab(new RegExp(`^${view} \\d+$`)).innerText()).match(/\d+$/)[0]);
-  const yours = page.getByRole('list', { name: 'Connected integrations', exact: true }).getByRole('listitem');
+  const connected = page.getByRole('list', { name: 'Connected integrations', exact: true }).getByRole('listitem');
+  const attention = page
+    .getByRole('list', { name: 'Integrations needing attention', exact: true })
+    .getByRole('listitem');
+  const heading = name => page.getByRole('heading', { name, exact: true });
+  const yours = tab(/^Your integrations \d+$/);
   const search = page.getByRole('searchbox', { name: 'Search integrations', exact: true });
 
   try {
     await page.goto(`${origin}/${workspace.slug}/integrations`);
-    await tab('Connected 7').waitFor({ timeout: 90000 });
+    await heading('Connected 6').waitFor({ timeout: 90000 });
 
     await t.test(
-      'Connected lists connected integrations and ones needing attention; Browse lists the rest',
+      'Your integrations separates apps needing attention from connected apps; Connect integration opens Browse',
       async () => {
-        assert.equal(await tab(/^Connected /).getAttribute('aria-selected'), 'true');
-        assert.equal(await yours.first().getByRole('link').first().innerText(), 'GitHub');
-        assert.equal(await yours.count(), 7, 'GitHub and every granted Google app');
+        assert.equal(await yours.getAttribute('aria-selected'), 'true');
+        assert.equal(await count('Your integrations'), 7);
+        await heading('Needs attention 1').waitFor();
+        assert.equal(await row('GitHub').count(), 1);
+        assert.equal(await attention.count(), 1);
+        assert.equal(await attention.first().getByRole('link').first().innerText(), 'GitHub');
+        assert.equal(await connected.count(), 6, 'every granted Google app');
+        await connected.getByRole('link', { name: 'Gmail', exact: true }).waitFor();
         await row('GitHub').getByText('Needs attention', { exact: true }).waitFor();
         await row('Gmail').getByText('Connected', { exact: true }).waitFor();
         const browse = await count('Browse');
-        await tab(/^Browse /).click();
+        await page.getByRole('button', { name: 'Add custom integration', exact: true }).waitFor();
+        await page.getByRole('button', { name: 'Connect integration', exact: true }).click();
         await page.waitForURL(/\?view=browse$/);
+        assert.equal(await tab(/^Browse /).getAttribute('aria-selected'), 'true');
         const connectable = page
           .getByRole('list', { name: 'Integrations you can connect', exact: true })
           .getByRole('listitem');
         await connectable.first().waitFor();
         assert.equal(await connectable.count(), browse);
-        assert.equal(await row('Gmail').count(), 0, 'connected apps stay in Connected');
-        await tab(/^Connected /).click();
+        assert.equal(await row('Gmail').count(), 0);
+        assert.equal(await row('GitHub').count(), 0);
+        await yours.click();
         await page.waitForURL(/\?view=yours$/);
       },
     );
 
     await t.test('the view comes from the address, including older links', async () => {
       for (const [view, selected] of [
-        ['attention', 'Connected'],
-        ['connected', 'Connected'],
+        ['attention', 'Your integrations'],
+        ['connected', 'Your integrations'],
         ['available', 'Browse'],
-        ['email-and-calendar', 'Connected'],
+        ['email-and-calendar', 'Your integrations'],
       ]) {
         await page.goto(`${origin}/${workspace.slug}/integrations?view=${view}`);
-        await tab('Connected 7').waitFor();
-        assert.equal(await tab(new RegExp(`^${selected} `)).getAttribute('aria-selected'), 'true', view);
+        await tab(/^Browse \d+$/).waitFor();
+        const active = selected === 'Browse' ? tab(/^Browse /) : yours;
+        assert.equal(await active.getAttribute('aria-selected'), 'true', view);
+        if (selected !== 'Browse') {
+          await heading('Needs attention 1').waitFor();
+          await heading('Connected 6').waitFor();
+        }
       }
     });
 
     await t.test('while searching, the counts are of the matching apps', async () => {
       await search.fill('google');
-      await tab('Connected 5').waitFor();
-      assert.equal(await yours.count(), 5);
+      await heading('Connected 5').waitFor();
+      assert.equal(await connected.count(), 5);
+      assert.equal(await attention.count(), 0);
       assert.equal(await row('GitHub').count(), 0);
+      await search.fill('github');
+      await heading('Needs attention 1').waitFor();
+      assert.equal(await connected.count(), 0);
+      assert.equal(await attention.count(), 1);
       await search.fill('');
-      await tab('Connected 7').waitFor();
+      await heading('Connected 6').waitFor();
+      await heading('Needs attention 1').waitFor();
     });
 
     await t.test('connected apps manage, apps needing attention reconnect, and none disconnect here', async () => {
@@ -188,7 +212,7 @@ test('the integrations directory lists every app with one action per row', { tim
           .count(),
         0,
       );
-      await tab(/^Connected /).click();
+      await yours.click();
     });
 
     await t.test('clicking a row opens the app’s page, and its action stays a separate control', async () => {
@@ -199,7 +223,8 @@ test('the integrations directory lists every app with one action per row', { tim
       await row('Gmail').getByRole('link', { name: 'Manage Gmail', exact: true }).click();
       await page.waitForURL(new RegExp(`${origin}/${workspace.slug}/integrations/gmail(\\?|$)`));
       await page.goBack();
-      await tab('Connected 7').waitFor();
+      await heading('Connected 6').waitFor();
+      await heading('Needs attention 1').waitFor();
     });
 
     await t.test('apps nobody here can connect show why instead of a button', async () => {

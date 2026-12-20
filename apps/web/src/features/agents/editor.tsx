@@ -171,11 +171,18 @@ export function AgentEditor({
     | { kind: 'activate'; input: RevisionActivation }
     | null
   >(null);
-  const submitIntent = useRef<'save' | null>(null);
   const activateAfterSave = useRef<Omit<RevisionActivation, 'savedRevision'> | null>(null);
   const canActivate = !!detail?.capabilities.includes('manage');
-  const combined = canActivate && !!detail?.activations.length;
   const policy = useAgentPolicy(api, id, canActivate && !concealed);
+  const policyFailed =
+    policy.state.kind === 'error' ||
+    policy.state.kind === 'unavailable' ||
+    (policy.state.kind === 'ready' && !!policy.state.error);
+  const combined =
+    canActivate &&
+    !!detail?.activations.length &&
+    !policyFailed &&
+    (policy.state.kind === 'loading' || (policy.state.kind === 'ready' && policy.state.data.enabled));
   const activation = useTableWrite(
     (input: RevisionActivation) => activateRevision(api, id, input),
     result => {
@@ -259,7 +266,7 @@ export function AgentEditor({
         : policy.state.kind !== 'ready' || policy.state.error
           ? {
               kind: 'blocked',
-              reason: 'Execution settings could not load. You can still save.',
+              reason: 'Execution settings could not load. Try again before saving.',
               fix: { kind: 'action', label: 'Try again', onClick: () => void policy.refresh() },
             }
           : policy.state.refreshing
@@ -305,11 +312,7 @@ export function AgentEditor({
             ? savedText
             : commandStatus[latestCommand.status]
           : null));
-  const showSavedActivation = () => {
-    const next = activationContext();
-    if (next && detail && !dirty)
-      setReview({ kind: 'activate', input: { ...next, savedRevision: detail.savedRevision } });
-  };
+  const reviewSaved = combined && notLive && !dirty && (save.kind === 'ready' || (finished && activationFailed));
   const activationContext = () => {
     if (activationState.kind !== 'ready' || policy.state.kind !== 'ready') return null;
     return {
@@ -342,8 +345,11 @@ export function AgentEditor({
   }
 
   function submit(): 'invalid' | undefined {
-    const intent = submitIntent.current ?? (combined ? 'activate' : 'save');
-    submitIntent.current = null;
+    if (reviewSaved && detail) {
+      const next = activationContext();
+      if (next) setReview({ kind: 'activate', input: { ...next, savedRevision: detail.savedRevision } });
+      return;
+    }
     if (locked) return;
     setParseFailed(false);
     if (Object.keys(agentDraftErrors(draft)).length || (browsing && parseBrowserSites(draft.browserSites).error)) {
@@ -455,7 +461,7 @@ export function AgentEditor({
     };
     setLive(null);
     activation.reset();
-    if (intent === 'activate' && detail) {
+    if (combined && detail) {
       const next = activationContext();
       if (!next) return;
       if (notLive || needsActivationReview(detail.definition, parsed.data)) {
@@ -625,50 +631,29 @@ export function AgentEditor({
         (parseFailed ? 'Review the selected skills and actions, then save again.' : undefined)
       }
       submit={{
-        label: combined ? 'Save and activate' : 'Save agent',
+        label: 'Save',
         pendingLabel: activating ? 'Activating…' : 'Saving…',
-        state: combined && save.kind === 'ready' ? activationState : save,
+        state: combined && (save.kind === 'ready' || reviewSaved) ? activationState : save,
       }}
-      secondarySubmit={
-        combined
-          ? {
-              label: 'Save without activating',
-              disabled: locked,
-              onSelect: () => {
-                submitIntent.current = 'save';
-              },
-            }
-          : undefined
-      }
       summary={
         detail && notLive ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="text-sm text-warning">
-              {!canActivate
-                ? 'A manager needs to activate this version.'
-                : detail.activations.length
-                  ? 'This saved version is not active yet. Runs still use the earlier version.'
-                  : `No active version. ${detail.name} does not run until you activate one.`}
-            </p>
-            {canActivate && (
-              <Button
-                variant="outline"
-                state={dirty ? { kind: 'blocked', reason: 'Your changes are not saved yet.' } : activationState}
-                pendingLabel="Activating…"
-                onClick={showSavedActivation}
-              >
-                Activate saved instructions
-              </Button>
-            )}
-          </div>
+          <p className="text-sm text-warning">
+            {!canActivate
+              ? 'A manager needs to activate this version.'
+              : detail.activations.length
+                ? 'This saved version is not active yet. Runs still use the earlier version.'
+                : `No active version. ${detail.name} does not run until you activate one.`}
+          </p>
         ) : undefined
       }
       note={
-        detail
-          ? canActivate
-            ? 'Stay on this page until activation finishes.'
-            : 'A manager needs to activate this version.'
-          : 'Saving keeps the agent off until a manager configures access and activates it.'
+        activating
+          ? 'Stay on this page until activation finishes.'
+          : section === 'basics'
+            ? 'This saves only the agent basics, model and instructions. Save changes in Model & tools separately.'
+            : section === 'advanced'
+              ? 'This saves only changes in Model & tools. Save the agent basics, model and instructions separately.'
+              : 'Saving keeps the agent off until a manager configures access and activates it.'
       }
       cancel={
         detail
@@ -718,17 +703,16 @@ export function AgentEditor({
           </Button>
         </Alert>
       )}
-      {canActivate &&
-        (policy.state.kind === 'error' ||
-          policy.state.kind === 'unavailable' ||
-          (policy.state.kind === 'ready' && policy.state.error)) && (
-          <Alert variant="destructive">
-            <AlertDescription>Execution settings could not load. You can still save.</AlertDescription>
-            <Button variant="outline" onClick={() => void policy.refresh()}>
-              Try again
-            </Button>
-          </Alert>
-        )}
+      {canActivate && policyFailed && (
+        <Alert variant="destructive">
+          <AlertDescription>
+            Execution settings could not load. You can still save. Your changes won’t go live.
+          </AlertDescription>
+          <Button variant="outline" onClick={() => void policy.refresh()}>
+            Try again
+          </Button>
+        </Alert>
+      )}
       {(needsPoll || commandUnknown) && (
         <div>
           <Button variant="outline" onClick={() => void status.refresh()}>

@@ -827,7 +827,7 @@ function Library({
                     );
                   }}
                 >
-                  {data => (
+                  {(data, details) => (
                     <>
                       <div>
                         <DataList
@@ -842,6 +842,7 @@ function Library({
                             <Row
                               key={item.id}
                               item={item}
+                              detail={details.get(item.id)}
                               trash={view === 'trash'}
                               owned={item.creatorMembershipId === membershipId}
                               place={query ? place(item, membershipId) : null}
@@ -1101,7 +1102,7 @@ function Listing({
   retry: () => Promise<void>;
   folder: boolean;
   empty: () => ReactNode;
-  children: (page: LibraryPage) => ReactNode;
+  children: (page: LibraryPage, details: Map<string, string>) => ReactNode;
 }) {
   const { workspaceSlug } = workspaceRoute.useParams();
   const [retrying, setRetrying] = useState(false);
@@ -1171,13 +1172,35 @@ function Listing({
           {button('Retry loading files')}
         </div>
       )}
-      {state.data.items.length ? children(state.data) : empty()}
+      {state.data.items.length ? children(state.data, collisionDetails(state.data.items)) : empty()}
     </>
   );
 }
 
+function collisionDetails(items: LibraryPage['items']) {
+  const details = new Map<string, string>();
+  const groups = new Map<string, LibraryItem[]>();
+  for (const item of items) {
+    const group = groups.get(item.name);
+    if (group) group.push(item);
+    else groups.set(item.name, [item]);
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    for (const item of group) {
+      const modified = item.modifiedAt ? `Modified ${new Date(item.modifiedAt).toLocaleString()}` : null;
+      const bytes = item.size === null ? null : `${item.size.toLocaleString()} bytes`;
+      const suffix = item.id.slice(-8);
+      const ref = group.some(other => other !== item && other.id.endsWith(suffix)) ? item.id : suffix;
+      details.set(item.id, [typeLabel(item), modified, bytes, `ID ${ref}`].filter(Boolean).join(' · '));
+    }
+  }
+  return details;
+}
+
 function TrashActions({
   item,
+  label,
   owned,
   busy,
   restore,
@@ -1186,6 +1209,7 @@ function TrashActions({
   retryDeletion,
 }: {
   item: LibraryItem;
+  label: string;
   owned: boolean;
   busy: boolean;
   restore: () => void;
@@ -1204,7 +1228,7 @@ function TrashActions({
             size="sm"
             disabled={busy}
             aria-busy={busy}
-            aria-label={`Retry deleting ${item.name}`}
+            aria-label={`Retry deleting ${label}`}
             onClick={retryDeletion}
           >
             {busy ? 'Retrying…' : 'Retry deletion'}
@@ -1218,7 +1242,7 @@ function TrashActions({
         variant="outline"
         size="sm"
         disabled={busy}
-        aria-label={`Restore ${item.name} to a folder you choose`}
+        aria-label={`Restore ${label} to a folder you choose`}
         onClick={rescue}
       >
         Restore…
@@ -1231,7 +1255,7 @@ function TrashActions({
         size="sm"
         disabled={busy}
         aria-busy={busy}
-        aria-label={`Restore ${item.name}`}
+        aria-label={`Restore ${label}`}
         onClick={restore}
       >
         {busy ? 'Restoring…' : 'Restore'}
@@ -1241,7 +1265,7 @@ function TrashActions({
           variant="ghost"
           size="sm"
           disabled={busy}
-          aria-label={`Delete ${item.name} forever`}
+          aria-label={`Delete ${label} forever`}
           onClick={deleteForever}
         >
           Delete forever
@@ -1281,6 +1305,7 @@ function Modified({ at }: { at: string | null }) {
 
 function Row({
   item,
+  detail,
   trash,
   owned,
   owner,
@@ -1301,6 +1326,7 @@ function Row({
   retryDeletion,
 }: {
   item: LibraryItem;
+  detail: string | undefined;
   trash: boolean;
   owned: boolean;
   owner: string;
@@ -1321,6 +1347,7 @@ function Row({
   retryDeletion: () => void;
 }) {
   const type = typeLabel(item);
+  const label = detail ? `${item.name} · ${detail}` : item.name;
   const size = item.size === null ? '' : formatFileSize(item.size);
   const manager = item.role === 'manager';
   return (
@@ -1334,12 +1361,7 @@ function Row({
         {!trash && (
           <span className="relative z-10 flex w-4 shrink-0 justify-center">
             {manager && (
-              <Checkbox
-                checked={selected}
-                disabled={busy}
-                aria-label={`Select ${item.name}`}
-                onCheckedChange={select}
-              />
+              <Checkbox checked={selected} disabled={busy} aria-label={`Select ${label}`} onCheckedChange={select} />
             )}
           </span>
         )}
@@ -1360,13 +1382,20 @@ function Row({
             )}
           </span>
         ) : (
-          <DataListLink role="link" render={link}>
+          <DataListLink role="link" aria-label={label} render={link}>
             <span title={item.name}>{item.name}</span>
           </DataListLink>
         )}
-        <span className="text-xs text-muted-foreground list-wide:hidden">
-          {[type, `Modified ${modifiedText(item.modifiedAt)}`, size, owner].filter(Boolean).join(' · ')}
-        </span>
+        {detail ? (
+          <span className="w-full text-xs text-muted-foreground list-wide:pl-12">
+            {detail}
+            <span className="list-wide:hidden"> · {owner}</span>
+          </span>
+        ) : (
+          <span className="text-xs text-muted-foreground list-wide:hidden">
+            {[type, `Modified ${modifiedText(item.modifiedAt)}`, size, owner].filter(Boolean).join(' · ')}
+          </span>
+        )}
         {place && <span className="w-full text-xs text-muted-foreground list-wide:pl-12">{place}</span>}
       </DataListCell>
       <DataListSecondary visibility="wide">{owner}</DataListSecondary>
@@ -1380,6 +1409,7 @@ function Row({
         {trash ? (
           <TrashActions
             item={item}
+            label={label}
             owned={owned}
             busy={busy}
             restore={() => setTrashed(false)}
@@ -1391,7 +1421,7 @@ function Row({
           <DropdownMenu>
             <DropdownMenuTrigger
               disabled={busy}
-              render={<Button variant="ghost" size="icon-sm" aria-label={`More actions for ${item.name}`} />}
+              render={<Button variant="ghost" size="icon-sm" aria-label={`More actions for ${label}`} />}
             >
               <MoreIcon size="md" aria-hidden="true" />
             </DropdownMenuTrigger>
@@ -1418,7 +1448,9 @@ function Row({
               </DropdownMenuItem>
               <DropdownMenuItem onClick={copy}>
                 <LinkIcon size="sm" aria-hidden="true" />
-                Copy link
+                <span className="grid">
+                  Copy link<span className="text-xs text-muted-foreground">Doesn’t grant access</span>
+                </span>
               </DropdownMenuItem>
               {manager && (
                 <>

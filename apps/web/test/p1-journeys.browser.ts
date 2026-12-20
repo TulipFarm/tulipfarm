@@ -33,6 +33,31 @@ const teamId = '33333333-3333-4333-8333-333333333333';
 const otherTeam = '44444444-4444-4444-8444-444444444444';
 const tableId = '55555555-5555-4555-8555-555555555555';
 const agentId = '66666666-6666-4666-8666-666666666666';
+const privateApp = {
+  id: '99999999-9999-4999-8999-999999999999',
+  title: 'Team planner',
+  slug: 'team-planner',
+  kind: 'private',
+  publicName: null,
+  webAddress: null,
+  role: 'use',
+  approval: { state: 'not-requested' },
+  liveReleaseId: null,
+  edgeStatus: null,
+  stops: { disabledAt: null, editorPausedAt: null, budgetPausedAt: null },
+};
+const liveApp = {
+  ...privateApp,
+  id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  title: 'Event schedule',
+  slug: 'events',
+  kind: 'public',
+  publicName: 'Festival guide',
+  webAddress: 'events.example.test',
+  role: 'edit',
+  liveReleaseId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  edgeStatus: 'active',
+};
 const teams = [
   { id: teamId, name: 'Engineering' },
   { id: otherTeam, name: 'Support' },
@@ -299,6 +324,7 @@ try {
       } else if (path.endsWith('/rows/page')) json = { records: [], total: '0', nextCursor: null };
       else if (path.endsWith('/migrations')) json = [];
       else if (path.endsWith('/rows/query')) json = { records: [], total: '0', nextCursor: null };
+      else if (path.endsWith('/apps')) json = { apps: [privateApp, liveApp] };
       else if (path.endsWith('/agents/authoring-context'))
         json = { currentSoulRevision: 'a'.repeat(40), teams, admin: true };
       else if (path.endsWith(`/agents/${agentId}`))
@@ -335,6 +361,31 @@ try {
       else return route.fulfill({ status: 503, json: { error: 'unavailable' } });
       await route.fulfill({ json });
     });
+    await page.goto(`${origin}/acme/apps`);
+    const appSearch = page.getByRole('searchbox', { name: 'Find apps' });
+    const planner = page.getByText(privateApp.title, { exact: true });
+    const schedule = page.getByText(liveApp.title, { exact: true });
+    await planner.waitFor();
+    await page.getByText(liveApp.publicName, { exact: true }).waitFor();
+    await appSearch.fill(' FESTIVAL ');
+    await planner.waitFor({ state: 'detached' });
+    await schedule.waitFor();
+    await appSearch.fill('');
+    await planner.waitFor();
+    await page.getByRole('combobox', { name: 'App status' }).click();
+    await page.getByRole('option', { name: 'Live', exact: true }).click();
+    await planner.waitFor({ state: 'detached' });
+    await schedule.waitFor();
+    await page.getByRole('combobox', { name: 'Your access' }).click();
+    await page.getByRole('option', { name: 'Can use', exact: true }).click();
+    await page.getByRole('heading', { name: 'No matching apps' }).waitFor();
+    await appSearch.fill('events');
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    assert.equal(await appSearch.inputValue(), '');
+    await schedule.waitFor();
+    await planner.click();
+    await page.waitForURL(`${origin}/acme/apps/team-planner`);
+
     await page.goto(`${origin}/acme/workflows`);
     await page.getByRole('button', { name: 'New workflow', exact: true }).click();
     await page.waitForURL(url => /^\/acme\/?$/.test(url.pathname));

@@ -254,7 +254,11 @@ try {
       await shot('budget-paused');
       recommendations = { status: 200, json: { ...dynamic, status: 'failed', version: 2 } };
       await emit('changed', 2);
-      await page.getByText("Suggestions couldn't refresh. The ones below still work.").waitFor();
+      await page
+        .getByText('Suggestions stopped refreshing at the platform spending limit.')
+        .waitFor({ state: 'hidden' });
+      await region.getByRole('button', { name: /Triage my unread email/ }).waitFor();
+      assert.equal(await page.getByText("Suggestions couldn't refresh", { exact: false }).count(), 0);
       recommendations = {
         status: 200,
         json: {

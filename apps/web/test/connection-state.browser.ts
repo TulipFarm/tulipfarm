@@ -218,7 +218,10 @@ test(
       );
       slack = { ...slack, state: 'reconnect-required', teamId: 'TEXISTING', scopes: ['chat:write'] };
       await visit(undefined, undefined, true);
-      await page.getByRole('tab', { name: 'Connected 4', exact: true }).waitFor();
+      await page.getByRole('heading', { name: 'Needs attention 4', exact: true }).waitFor();
+      const attention = page.getByRole('list', { name: 'Integrations needing attention', exact: true });
+      assert.equal(await attention.getByRole('listitem').count(), 4);
+      assert.equal(await page.getByRole('list', { name: 'Connected integrations', exact: true }).count(), 0);
       await page.getByLabel('Integration authorization', { exact: true }).waitFor();
       for (const id of ['github', 'slack', 'jira', 'confluence']) {
         await visit(id);

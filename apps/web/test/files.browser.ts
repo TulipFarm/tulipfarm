@@ -630,6 +630,7 @@ test(
         0,
         'inherited access cannot be removed on the child',
       );
+      await dialog.getByText('Copying the link doesn’t grant access.', { exact: false }).waitFor();
       await dialog.getByRole('button', { name: 'Copy link' }).click();
       await dialog.getByText('Link copied. Copying a link doesn’t give anyone access.').waitFor();
       const contracts = await named('Contracts');
@@ -865,7 +866,7 @@ test(
       await page.getByRole('menuitem', { name: 'Details' }).waitFor();
       assert.deepEqual(
         await page.getByRole('menuitem').allTextContents(),
-        ['Details', 'Copy link'],
+        ['Details', 'Copy linkDoesn’t grant access'],
         'a viewer gets read-only actions',
       );
       await page.keyboard.press('Escape');
@@ -874,6 +875,20 @@ test(
         0,
         'a viewer cannot select shared items for move or trash',
       );
+      const duplicates = [randomUUID(), randomUUID()];
+      for (const id of duplicates) {
+        const response = await f.call(`${base}/${id}/folder`, {
+          method: 'PUT',
+          body: { name: 'Duplicate invoices', parentId: null },
+        });
+        assert.equal(response.status, 200);
+      }
+      await page.goto(`${origin}/${workspace.slug}/files`);
+      for (const id of duplicates) {
+        const reference = `ID ${id.slice(-8)}`;
+        await page.getByText(reference, { exact: false }).waitFor();
+        await page.getByRole('link', { name: new RegExp(`Duplicate invoices.*Modified.*${reference}`) }).waitFor();
+      }
       assert.deepEqual(errors, []);
       await context.close();
     } finally {
