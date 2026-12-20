@@ -789,7 +789,10 @@ function nativeWire(
                   function: {
                     name: tool.name,
                     description: tool.description,
-                    parameters: azureToolSchema(tool.parameters),
+                    parameters: azureToolSchema(
+                      tool.parameters,
+                      config.provider === 'openai-compatible' && base === 'http://host.docker.internal:11434/v1/',
+                    ),
                   },
                 })),
                 tool_choice: required ? { type: 'function', function: { name: required } } : 'auto',
