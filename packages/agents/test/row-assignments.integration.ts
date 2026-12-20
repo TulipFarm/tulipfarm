@@ -828,7 +828,20 @@ test(
       if (current_task_id && current_task_id !== firstTask) nextTask = current_task_id;
     }
     assert.ok(nextTask, 'The reassigned row starts a fresh run');
-    assert.doesNotMatch(h.started.at(-1).text, new RegExp(staleId), 'The new run brief omits the old requirement');
+    const reassigned = briefSections(h.started.at(-1).text);
+    assert.doesNotMatch(
+      reassigned.active,
+      /Verification requirements/,
+      'The new generation has no pending requirement',
+    );
+    assert.doesNotMatch(reassigned.active, new RegExp(staleId), 'The new run brief omits the old requirement');
+    assert.match(
+      reassigned.history,
+      new RegExp(
+        `"type":"requirement-added".*"requirementId":"${staleId}"|"requirementId":"${staleId}".*"type":"requirement-added"`,
+      ),
+      'The thread keeps the earlier requirement as history',
+    );
     assert.deepEqual(
       (await work.assignmentEvidence(h.workspace.id, h.workspace.userId, h.tableId, row.id)).requirements,
       [],
@@ -856,6 +869,12 @@ test(
     );
   },
 );
+
+function briefSections(text) {
+  const at = text.indexOf('\nRow thread, oldest first:');
+  assert.ok(at > 0, 'The brief carries row thread history');
+  return { active: text.slice(0, at), history: text.slice(at) };
+}
 
 async function finishRun(h, taskId, reply, calls) {
   const runId = randomUUID();
@@ -966,7 +985,20 @@ test(
     assert.equal((await h.assignment(row.id)).run_state, 'queued', 'Reconciliation resumes the work');
     await h.engine.step(h.workspace.id);
     assert.equal(h.started.length, 2);
-    assert.doesNotMatch(h.started[1].text, new RegExp(operationId), 'A reconciled action is no longer pending');
+    const resumed = briefSections(h.started[1].text);
+    assert.doesNotMatch(
+      resumed.active,
+      /Actions with an unconfirmed outcome/,
+      'No action is pending after reconciliation',
+    );
+    assert.doesNotMatch(resumed.active, new RegExp(operationId), 'A reconciled action is no longer pending');
+    assert.match(
+      resumed.history,
+      new RegExp(
+        `"type":"operation-reconciled".*"operationId":"${operationId}"|"operationId":"${operationId}".*"type":"operation-reconciled"`,
+      ),
+      'The thread keeps the reconciliation as history',
+    );
 
     const conflict = await work.reconcileOperation(h.workspace.id, h.workspace.userId, h.tableId, row.id, {
       operationId,
