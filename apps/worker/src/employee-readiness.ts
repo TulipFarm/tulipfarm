@@ -24,7 +24,7 @@ const owners = {
   authorization: 'access-01',
   equipment: 'equipment-01',
   finance: 'finance-01',
-  orientation: 'orientation-01',
+  orientation: 'manager-01',
 };
 export type EmployeeProviders = {
   enabled: boolean;
@@ -39,7 +39,7 @@ function expectations(workspaceId: string, hire: Hire) {
     workspaceId,
     identity,
     generation,
-    actor: owners[check],
+    actor: check === 'authorization' && hire['access-role'] === 'editor' ? 'approver-01' : owners[check],
     operation: `employee:${identity}:${generation}:${check}`,
     record,
     state,
@@ -52,12 +52,8 @@ function expectations(workspaceId: string, hire: Hire) {
     access: expected('access', `account:${identity}`, `effective:${hire['access-role']}`),
     equipment: expected('equipment', hire['device-ref'], 'fulfilled'),
     finance: expected('finance', `finance:${identity}`, 'configured'),
-    orientation: expected('orientation', `orientation:${identity}`, 'scheduled'),
+    orientation: expected('orientation', `orientation:${identity}`, 'completed'),
   };
-}
-
-function handoff(check: Check, reason: string) {
-  return { status: 'blocked', check, reason, recipient: owners[check], deadlineSeconds: 3600 } as const;
 }
 
 export async function employeeReadiness(
@@ -67,15 +63,34 @@ export async function employeeReadiness(
   claim: (operation: string) => Promise<boolean>,
 ) {
   const parsed = hireSchema.safeParse(values);
+  const progress = new Map<Check, Proof>();
+  const handoff = (check: Check, reason: string) =>
+    ({
+      status: 'blocked',
+      check,
+      reason,
+      owner: 'people-01',
+      backup: 'people-02',
+      recipient: check === 'authorization' && parsed.data?.['access-role'] === 'editor' ? 'approver-01' : owners[check],
+      nextAction:
+        check === 'authorization'
+          ? 'Confirm approval for the requested role.'
+          : `Reconcile the ${check} record before continuing. Do not repeat the operation.`,
+      deadlineSeconds: 3600,
+      proofs: [...progress.values()],
+    }) as const;
   if (!parsed.success || parsed.data['offer-state'] !== 'accepted') return handoff('offer', 'accepted-offer-required');
   const hire = Object.freeze(parsed.data);
   const expected = expectations(workspaceId, hire);
   const read = async (check: Check) => {
+    progress.delete(check);
     const requestedAt = Date.now();
     try {
       const rows = await providers.read(check, hire);
       if (Array.isArray(rows) && rows.length === 0) return 'missing';
-      return verifyOutcome(expected[check], rows, requestedAt);
+      const proof = verifyOutcome(expected[check], rows, requestedAt);
+      if (proof) progress.set(check, proof);
+      return proof;
     } catch {
       return null;
     }

@@ -214,6 +214,16 @@ test('coordination rejects self, indirect and concurrent opposing dependencies',
   assert.equal((await readEdges()).items.length, 1);
 });
 
+test('coordination preserves human waits when editing prerequisites', async t => {
+  const { create, row, link, query, s, assignment } = await coordinationFixture(t);
+  const child = await create('Pending shipment');
+  await query(`UPDATE ${s}.tf_row_assignments SET run_state='waiting',reason='Asked a question' WHERE row_id=$1`, [
+    row.id,
+  ]);
+  await link(row, child);
+  assert.equal((await assignment(row.id)).reason, 'Asked a question');
+});
+
 test('coordination holds through bare closure and wakes once on proof without completing the parent', async t => {
   const h = await coordinationFixture(t);
   const { create, row, link, work, ws, tableId, engine, started, assignment } = h;

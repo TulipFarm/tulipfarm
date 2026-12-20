@@ -509,6 +509,13 @@ export async function releaseHeldRow(
   return false;
 }
 
+async function markPrerequisiteHold(tx: AgentTransaction, row: { table_id: string; row_id: string }) {
+  await tx.client.query(
+    `UPDATE ${relation(tx, 'tf_row_assignments')} SET prerequisite_hold=generation WHERE table_id=$1 AND row_id=$2`,
+    [row.table_id, row.row_id],
+  );
+}
+
 export async function coordinate(tx: AgentTransaction, target?: { tableId: string; rowId: string }) {
   if (!prerequisitesInstalled(tx)) return;
   const assignments = relation(tx, 'tf_row_assignments');
@@ -516,7 +523,6 @@ export async function coordinate(tx: AgentTransaction, target?: { tableId: strin
     await tx.client.query(
       `SELECT a.table_id,a.row_id,a.generation,a.reason,a.run_state,a.agent_id,a.sponsor_membership_id FROM ${assignments} a
     WHERE ($1::uuid IS NULL OR (a.table_id=$1 AND a.row_id=$2)) AND a.current_task_id IS NULL AND ((a.run_state='waiting' AND a.prerequisite_hold=a.generation)
-      OR ($1 IS NOT NULL AND a.run_state='waiting' AND a.completion_hold IS NULL AND a.reason NOT IN ('Agent unavailable','Needs reassignment','Out of credits'))
       OR (a.run_state='queued' AND EXISTS (SELECT FROM ${relation(tx, 'tf_assignment_prerequisites')} e
         WHERE e.table_id=a.table_id AND e.row_id=a.row_id AND e.generation=a.generation AND e.removed_at IS NULL)))
     ORDER BY a.hold_checked_at NULLS FIRST,a.table_id,a.row_id LIMIT 50 FOR UPDATE OF a SKIP LOCKED`,
@@ -648,11 +654,7 @@ export function createRowAssignments(options: {
         if (blocked) {
           if (row.owner_user) stops.push({ taskId, userId: row.owner_user });
           await close('stopped', 'waiting', blocked);
-          if (blocked === prerequisite)
-            await tx.client.query(
-              `UPDATE ${relation(tx, 'tf_row_assignments')} SET prerequisite_hold=generation WHERE table_id=$1 AND row_id=$2`,
-              [row.table_id, row.row_id],
-            );
+          if (blocked === prerequisite) await markPrerequisiteHold(tx, row);
           await tx.client.query(
             `UPDATE ${relation(tx, 'tf_row_assignments')} SET pending_wakes=0 WHERE table_id=$1 AND row_id=$2`,
             [row.table_id, row.row_id],
@@ -729,10 +731,7 @@ export function createRowAssignments(options: {
         if (row.status === 'completed') await recordReadbackEvidence(tx, row, taskId, parsed.evidence);
         if (row.status === 'completed' && state === 'done' && prerequisite) {
           [outcome, state, reason] = ['waiting', 'waiting', prerequisite];
-          await tx.client.query(
-            `UPDATE ${relation(tx, 'tf_row_assignments')} SET prerequisite_hold=generation WHERE table_id=$1 AND row_id=$2`,
-            [row.table_id, row.row_id],
-          );
+          await markPrerequisiteHold(tx, row);
         } else if (row.status === 'completed' && state === 'done') {
           const gate = await completionGate(tx, row);
           if (gate.held.length) {
@@ -969,10 +968,7 @@ export function createRowAssignments(options: {
       for (const row of queued) {
         const prerequisite = await prerequisiteHold(tx, row);
         if (prerequisite) {
-          await tx.client.query(
-            `UPDATE ${relation(tx, 'tf_row_assignments')} SET prerequisite_hold=generation WHERE table_id=$1 AND row_id=$2`,
-            [row.table_id, row.row_id],
-          );
+          await markPrerequisiteHold(tx, row);
           await hold(row, 'waiting', prerequisite);
           continue;
         }

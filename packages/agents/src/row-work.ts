@@ -335,15 +335,28 @@ export async function installedResultReadable(
   stepId: string,
   output: unknown,
 ) {
-  const employee = stepId === 'readiness';
-  if (
-    (!employee && stepId !== 'triage') ||
-    !('commonVersion' in tx) ||
-    !(Number(tx.commonVersion) >= (employee ? 163 : 161))
-  )
-    return false;
-  const workflow = employee ? 'employee-onboarding-readiness' : 'support-desk-triage';
-  const outcomes = employee ? relation(tx, 'tf_employee_outcomes') : relation(tx, 'tf_support_outcomes');
+  const sourceType =
+    stepId === 'readiness'
+      ? {
+          minimum: 163,
+          workflow: 'employee-onboarding-readiness',
+          outcomes: relation(tx, 'tf_employee_outcomes'),
+          table: 'hires',
+          name: 'employee-onboarding',
+          version: '1.0.0',
+        }
+      : stepId === 'triage'
+        ? {
+            minimum: 161,
+            workflow: 'support-desk-triage',
+            outcomes: relation(tx, 'tf_support_outcomes'),
+            table: 'tickets',
+            name: 'support-desk',
+            version: '1.2.0',
+          }
+        : null;
+  if (!sourceType || !('commonVersion' in tx) || !(Number(tx.commonVersion) >= sourceType.minimum)) return false;
+  const { workflow, outcomes, table, name, version } = sourceType;
   const parsed = z.strictObject({ result: z.string() }).safeParse(output);
   if (!parsed.success) return false;
   const source = (
@@ -356,14 +369,7 @@ export async function installedResultReadable(
        AND r.trigger_id='row' AND r.input->>'event'='created'
        AND i.package->'package'->>'name'=$4 AND i.package->'package'->>'version'=$5
        AND i.identities->>$6::text=r.workflow_id::text`,
-      [
-        runId,
-        actor.membershipId,
-        employee ? 'hires' : 'tickets',
-        employee ? 'employee-onboarding' : 'support-desk',
-        employee ? '1.0.0' : '1.2.0',
-        workflow,
-      ],
+      [runId, actor.membershipId, table, name, version, workflow],
     )
   ).rows[0];
   if (

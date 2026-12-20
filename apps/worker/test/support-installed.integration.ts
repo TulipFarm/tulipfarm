@@ -139,13 +139,16 @@ async function install(t, name) {
 
 for (const [scenario, recipient] of [
   ['verified', null],
+  ['editor', null],
+  ['pending-editor', 'approver-01'],
+  ['scheduled', 'manager-01'],
   ['withdrawn', 'people-01'],
   ['inactive', 'people-01'],
   ['unauthorized', 'access-01'],
   ['invited', 'access-01'],
   ['ordered', 'equipment-01'],
   ['duplicate', 'finance-01'],
-  ['missing', 'orientation-01'],
+  ['missing', 'manager-01'],
   ['stale', 'people-01'],
 ])
   test(`installed employee: ${scenario}`, async t => {
@@ -238,11 +241,15 @@ for (const [scenario, recipient] of [
     if (recipient) {
       assert.equal(outcome.status, 'blocked');
       assert.equal(outcome.recipient, recipient);
+      assert.ok(outcome.backup && outcome.nextAction);
+      if (scenario === 'scheduled') assert.ok(outcome.proofs.some(proof => proof.state === 'configured'));
+      if (scenario === 'pending-editor') assert.ok(!local.effects.includes('access'));
       assert.ok(outcome.deadlineSeconds > 0);
       if (['withdrawn', 'stale'].includes(scenario)) assert.deepEqual(local.effects, []);
       if (scenario === 'unauthorized') assert.ok(!local.effects.includes('access'));
     } else {
       assert.equal(outcome.proofs.length, 6);
+      if (scenario === 'editor') assert.equal(outcome.authority.actor, 'approver-01');
       const output = async () => (await run()).steps.find(step => step.stepId === 'readiness').output;
       assert.deepEqual(JSON.parse((await output()).result), outcome);
       await db.databaseAdmin.query(

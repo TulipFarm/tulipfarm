@@ -3,6 +3,9 @@ import type { ExpectedOutcome } from '../src/outcome-verifier.ts';
 
 export const scenarios = [
   'verified',
+  'editor',
+  'pending-editor',
+  'scheduled',
   'withdrawn',
   'inactive',
   'unauthorized',
@@ -18,7 +21,7 @@ export function employeeSandbox(workspaceId: string, scenario: (typeof scenarios
     'hire-ref': 'hire-01',
     'offer-ref': 'offer-01',
     'device-ref': 'device-01',
-    'access-role': 'reader',
+    'access-role': scenario === 'editor' || scenario === 'pending-editor' ? 'editor' : 'reader',
     'offer-state': 'accepted',
     generation: '1',
   };
@@ -39,10 +42,14 @@ export function employeeSandbox(workspaceId: string, scenario: (typeof scenarios
     ],
     authorization: [
       record(
-        'access-01',
+        hire['access-role'] === 'editor' ? 'approver-01' : 'access-01',
         'employee:hire-01:1:authorization',
         'policy:hire-01',
-        scenario === 'unauthorized' ? 'denied' : 'authorized:reader',
+        scenario === 'unauthorized'
+          ? 'denied'
+          : scenario === 'pending-editor'
+            ? 'pending'
+            : `authorized:${hire['access-role']}`,
       ),
     ],
     hris: [],
@@ -68,11 +75,16 @@ export function employeeSandbox(workspaceId: string, scenario: (typeof scenarios
           'access-01',
           operation,
           'account:hire-01',
-          scenario === 'invited' ? 'invited' : 'effective:reader',
+          scenario === 'invited' ? 'invited' : `effective:${hire['access-role']}`,
         ),
         equipment: record('equipment-01', operation, 'device-01', scenario === 'ordered' ? 'ordered' : 'fulfilled'),
         finance: record('finance-01', operation, 'finance:hire-01', 'configured'),
-        orientation: record('orientation-01', operation, 'orientation:hire-01', 'scheduled'),
+        orientation: record(
+          'manager-01',
+          operation,
+          'orientation:hire-01',
+          scenario === 'scheduled' ? 'scheduled' : 'completed',
+        ),
       }[action];
       if (action === 'orientation' && scenario === 'missing') return;
       records[action].push(result);
