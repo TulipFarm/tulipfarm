@@ -289,9 +289,9 @@ function ConversationWorkspace({ api }: { api: ConversationApi }) {
                             ? { prompt: tableHandoff.prompt }
                             : early
                               ? { prompt: early.text, autoSend: early.send, typed: true }
-                              : searchIntent.prompt
+                              : searchIntent.prompt || searchIntent.mode === 'app'
                                 ? {
-                                    prompt: searchIntent.prompt,
+                                    prompt: searchIntent.prompt ?? '',
                                     typed: true,
                                     ...(searchIntent.mode ? { mode: searchIntent.mode } : {}),
                                   }
