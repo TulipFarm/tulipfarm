@@ -103,7 +103,7 @@ import {
 import { createWorkflowQueries } from './service-queries.ts';
 import { createWorkflowWebhooks } from './service-webhooks.ts';
 import { createWorkflowTriggers } from './service-triggers.ts';
-import { createWorkflowExecution, httpWriteReceiptSchema } from './service-execution.ts';
+import { createWorkflowExecution, httpWriteReceiptSchema, retryableWrite } from './service-execution.ts';
 
 export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptions = {}) {
   const providers = createWorkflowProviders(runtime, options);
@@ -909,7 +909,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
                   [id],
                 )
               ).rows[0] as { id: string; status: string } | undefined;
-              if (latestRun?.status === 'failed' && !(await unresolvedWrite(tx, idSchema.parse(latestRun.id)))) {
+              if (latestRun?.status === 'failed' && !(await writeRetryBlock(tx, idSchema.parse(latestRun.id)))) {
                 recoveredRunId = await resumeFailedRun(
                   tx,
                   id,
@@ -1483,15 +1483,19 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
       return { saved: true };
     });
   }
-  async function unresolvedWrite(tx: WorkflowTransaction, runId: string) {
-    return Boolean(
-      (
-        await tx.client.query(
-          `SELECT 1 FROM ${table(tx, 'tf_workflow_steps')} WHERE run_id=$1 AND status='waiting' AND output ? 'operationId' AND output->>'state' IN ('dispatching','unresolved') LIMIT 1`,
-          [runId],
-        )
-      ).rowCount,
+  async function writeRetryBlock(tx: WorkflowTransaction, runId: string) {
+    const { rows } = await tx.client.query(
+      `SELECT output FROM ${table(tx, 'tf_workflow_steps')} WHERE run_id=$1 AND status='waiting' AND (output ? 'operationId' OR output->>'state'='unsent')`,
+      [runId],
     );
+    if (!rows.length) return null;
+    if (rows.some(row => row.output?.state !== 'unsent')) return 'run-outcome-unresolved';
+    if (rows.some(row => !retryableWrite(row.output))) return 'run-not-retryable';
+    const child = await tx.client.query(
+      `SELECT 1 FROM ${table(tx, 'tf_workflow_runs')} WHERE request_key LIKE $1 OR request_key LIKE $2 LIMIT 1`,
+      [`retry:${runId}:%`, `manual:retry:${runId}:%`],
+    );
+    return child.rowCount ? 'run-not-retryable' : null;
   }
   async function resumeFailedRun(
     tx: WorkflowTransaction,
@@ -1603,7 +1607,8 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
       ).rows[0];
       if (!runRow) throw new AccessDenied();
       if (runRow.status !== 'failed' && runRow.status !== 'blocked') throw new WorkflowConflict('run-not-retryable');
-      if (await unresolvedWrite(tx, rId)) throw new WorkflowConflict('run-outcome-unresolved');
+      const blocked = await writeRetryBlock(tx, rId);
+      if (blocked) throw new WorkflowConflict(blocked);
       if (!workflowRow.enabled) {
         if (!(await hasGrant(tx, actor.membershipId, wfId, 'manage'))) throw new WorkflowConflict('workflow-disabled');
         await tx.client.query(

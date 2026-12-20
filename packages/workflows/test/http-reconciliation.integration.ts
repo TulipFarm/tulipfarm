@@ -197,8 +197,12 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         const failed = (await detail(workflowId, runId)).run;
         assert.equal(failed.status, 'failed');
         assert.equal(failed.error, 'http-request-failed');
+        const receipt = failed.steps.find(step => step.stepId === 'refund')?.output;
+        assert.equal(receipt.attempts, 1);
+        assert.ok(receipt.deadline > Date.now());
         behavior = 'commit';
         const { runId: retried } = await service.retry(w.id, w.userId, workflowId, runId);
+        await assert.rejects(service.retry(w.id, w.userId, workflowId, runId), { message: 'run-not-retryable' });
         await drain(retried);
         assert.deepEqual(effects, [{ method: 'POST', operationId: `${runId}:refund` }]);
         assert.equal((await detail(workflowId, retried)).run.status, 'completed');
@@ -207,6 +211,33 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       }
     });
 
+    for (const boundary of ['expired', 'legacy', 'exhausted']) {
+      await t.test(`refused writes cannot replay with ${boundary} bounds`, async t => {
+        install(t);
+        try {
+          const workflowId = await create('POST');
+          const runId = await start(workflowId);
+          behavior = 'refuse';
+          await drain(runId);
+          const receipt = (await detail(workflowId, runId)).run.steps.find(step => step.stepId === 'refund')?.output;
+          const changed =
+            boundary === 'expired'
+              ? { ...receipt, deadline: Date.now() - 1 }
+              : boundary === 'legacy'
+                ? { state: 'unsent', operationId: receipt.operationId, fingerprint: receipt.fingerprint }
+                : { ...receipt, attempts: receipt.limit };
+          await db.platform.query(
+            `UPDATE "${w.names.schema}".tf_workflow_steps SET output=$2 WHERE run_id=$1 AND step_id='refund'`,
+            [runId, JSON.stringify(changed)],
+          );
+          behavior = 'commit';
+          await assert.rejects(service.retry(w.id, w.userId, workflowId, runId), { message: 'run-not-retryable' });
+          assert.equal(effects.length, 0);
+        } finally {
+          restore(t);
+        }
+      });
+    }
     await t.test('a timed-out read stays a plain failure and retries normally', async t => {
       install(t);
       try {

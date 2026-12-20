@@ -103,11 +103,25 @@ type HttpWork = {
   headers: Record<string, string>;
   body?: string | undefined;
 };
+const writeLimit = 3;
+const writeWindowMs = 15 * 60_000;
 export const httpWriteReceiptSchema = z.object({
+  attempts: z.number().int().positive().max(writeLimit),
+  limit: z.literal(writeLimit),
+  deadline: z.number().int().positive(),
   operationId: z.string().min(1).max(200),
   fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
   state: z.enum(['dispatching', 'unsent', 'unresolved']),
 });
+export function retryableWrite(output: unknown) {
+  const parsed = httpWriteReceiptSchema.safeParse(output);
+  return (
+    parsed.success &&
+    parsed.data.state === 'unsent' &&
+    parsed.data.attempts < parsed.data.limit &&
+    parsed.data.deadline > Date.now()
+  );
+}
 const outcomeRecordAttempts = 3;
 type SlackWork = { kind: 'slack'; workspaceId: string; runId: string; stepId: string; actionId: string };
 type CodingWork = { kind: 'coding'; workspaceId: string; runId: string; stepId: string; jobId: string };
@@ -639,11 +653,20 @@ export function createWorkflowExecution(deps: {
             headers: { ...headers, 'idempotency-key': operationId },
             body,
           };
+          const serialize = (state: z.infer<typeof httpWriteReceiptSchema>['state']) =>
+            JSON.stringify({
+              operationId,
+              fingerprint,
+              state,
+              limit: writeLimit,
+              deadline: stored?.data?.deadline ?? Date.now() + writeWindowMs,
+              attempts: (stored?.data?.attempts ?? 0) + (state === 'dispatching' ? 1 : 0),
+            });
           const record = (state: z.infer<typeof httpWriteReceiptSchema>['state']) =>
             tx.client.query(`UPDATE ${table(tx, 'tf_workflow_steps')} SET output=$3 WHERE run_id=$1 AND step_id=$2`, [
               work.runId,
               step.id,
-              JSON.stringify({ operationId, fingerprint, state }),
+              serialize(state),
             ]);
           const unresolved = async () => {
             await record('unresolved');
@@ -665,16 +688,16 @@ export function createWorkflowExecution(deps: {
             ]);
             return { kind: 'continue' };
           }
-          if (write && receipt && stored?.data?.state !== 'unsent') return unresolved();
+          if (write && stored?.data?.state === 'dispatching' && stored.data.fingerprint === fingerprint)
+            return unresolved();
+          if (write && receipt && (stored?.data?.state !== 'unsent' || stored.data.fingerprint !== fingerprint))
+            return failStep('http-outcome-unresolved', null, 'blocked');
+          if (write && receipt && !retryableWrite(receipt.output))
+            return failStep('run-not-retryable', null, 'blocked');
           if (!receipt)
             await tx.client.query(
               `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status,output) VALUES ($1,$2,$3,'waiting',$4)`,
-              [
-                work.runId,
-                step.id,
-                ordinal,
-                write ? JSON.stringify({ operationId, fingerprint, state: 'dispatching' }) : null,
-              ],
+              [work.runId, step.id, ordinal, write ? serialize('dispatching') : null],
             );
           else if (write) await record('dispatching');
           if (!receipt || write)
