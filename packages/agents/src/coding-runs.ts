@@ -49,6 +49,22 @@ export function truncateCodingMessage(text: string, maxChars: number): string {
 }
 
 export type CodingRunPlan = { connectionId: string; ownerMembershipId: string; token: string };
+export type CodingRunPullRequestService = {
+  preparePush(
+    token: string,
+    repository: string,
+  ): Promise<{ ok: true; fork?: { fullName: string; owner: string } } | { ok: false; message: string }>;
+  openPullRequest(input: {
+    token: string;
+    repository: string;
+    task: string;
+    title: string | null;
+    branch: string;
+    base: string;
+    body: string;
+    forkOwner?: string;
+  }): Promise<{ ok: true; number: number; url: string } | { ok: false; message: string }>;
+};
 export type CodingRunServices = {
   plan(
     workspaceId: string,
@@ -68,6 +84,7 @@ export type CodingRunServices = {
       | { taskId: string; runId: string; callId: string },
     login?: string | null,
   ): Promise<{ token: string; login: string } | null>;
+  pullRequest?: CodingRunPullRequestService;
   propose(workspaceId: string, run: CodingRunRecord, preApproved?: boolean): Promise<void>;
 };
 
@@ -86,13 +103,22 @@ export type CodingRunResult =
   | { status: 'github-account-required'; instruction: string }
   | { status: 'plan-changed'; message: string }
   | {
-      status: 'completed' | 'failed' | 'timed-out' | 'cancelled' | 'clone-failed';
+      status:
+        | 'completed'
+        | 'failed'
+        | 'timed-out'
+        | 'cancelled'
+        | 'clone-failed'
+        | 'push-failed'
+        | 'pull-request-failed';
       exitCode?: number;
       message: string;
       files: string[];
       diff: string;
       diffTruncated: boolean;
       fullDiff: string;
+      branch?: string | null;
+      pullRequest?: { number: number; url: string } | null;
       log?: string;
     };
 
@@ -315,6 +341,7 @@ export function codingRunDigest(call: CodingRunCall, planOwnerMembershipId: stri
         call.task.trim(),
         planOwnerMembershipId,
         ...(call.model ? [call.model] : []),
+        ...(call.pullRequest ? ['pull-request', call.title ?? ''] : []),
       ]),
     )
     .digest('hex');
@@ -410,6 +437,8 @@ export function createCodingRuns(
           task: call.task,
           planOwnerMembershipId: plan.ownerMembershipId,
           githubLogin: github.login,
+          pullRequest: Boolean(call.pullRequest),
+          title: call.title ?? null,
           digest: codingRunDigest(call, plan.ownerMembershipId),
         },
         context.preApproved,
@@ -424,6 +453,8 @@ export function createCodingRuns(
         agent: run.agent,
         ...(run.model ? { model: run.model } : {}),
         ...(run.branch === null ? {} : { branch: run.branch }),
+        ...(run.pullRequest ? { pullRequest: true } : {}),
+        ...(run.title ? { title: run.title } : {}),
       });
       if (!agents.includes(call.agent)) throw new Error('coding-run-unavailable');
       const plan = await resolveCodingPlan(services, workspaceId, run.actor.membershipId, call.agent);
@@ -440,15 +471,36 @@ export function createCodingRuns(
         run.githubLogin,
       );
       if (!github) return run.githubLogin ? namedGitHubRequired(run.githubLogin) : githubRequired;
+      const branch = call.pullRequest ? `tulipfarm/${call.agent}-${run.id.slice(0, 8)}` : null;
+      let fork: { fullName: string; owner: string } | null = null;
+      if (branch && services.pullRequest) {
+        const prepared = await services.pullRequest.preparePush(github.token, call.repository);
+        if (!prepared.ok)
+          return {
+            status: 'push-failed',
+            message: prepared.message,
+            files: [],
+            diff: '',
+            diffTruncated: false,
+            fullDiff: '',
+            branch: null,
+            pullRequest: null,
+          };
+        fork = prepared.fork ?? null;
+      }
       const [memoryMiB, cpuMillis] = await Promise.all([
         services.resolveMemoryMiB?.(workspaceId),
         services.resolveCpuMillis?.(workspaceId),
       ]);
-      const {
-        base: _base,
-        pushed: _pushed,
-        ...result
-      } = await runCodingJob(
+      const commitMessage =
+        call.title ??
+        (call.task
+          .split(/\r?\n/)
+          .find(line => line.trim())
+          ?.trim()
+          .slice(0, 200) ||
+          'TulipFarm coding run');
+      const { base, pushed, ...result } = await runCodingJob(
         backend,
         configuration,
         {
@@ -463,9 +515,53 @@ export function createCodingRuns(
           githubToken: github.token,
           ...(memoryMiB !== undefined ? { memoryMiB } : {}),
           ...(cpuMillis !== undefined ? { cpuMillis } : {}),
+          ...(branch
+            ? {
+                push: {
+                  branch,
+                  name: github.login,
+                  email: `${github.login}@users.noreply.github.com`,
+                  message: commitMessage,
+                  ...(fork ? { repository: fork.fullName } : {}),
+                },
+              }
+            : {}),
         },
         signal,
       );
+      if (branch && result.status === 'completed' && pushed && base && services.pullRequest) {
+        const body = [
+          truncateCodingMessage(result.message, 60000) || 'A coding agent made these changes.',
+          '',
+          '---',
+          'Opened by a TulipFarm coding agent.',
+        ].join('\n');
+        const pullRequestResult = await services.pullRequest.openPullRequest({
+          token: github.token,
+          repository: call.repository,
+          task: call.task,
+          title: call.title ?? null,
+          branch,
+          base,
+          body,
+          ...(fork ? { forkOwner: fork.owner } : {}),
+        });
+        return {
+          ...result,
+          ...(pullRequestResult.ok
+            ? {
+                status: 'completed' as const,
+                pullRequest: { number: pullRequestResult.number, url: pullRequestResult.url },
+              }
+            : {
+                status: 'pull-request-failed' as const,
+                message: pullRequestResult.message,
+                pullRequest: null,
+              }),
+          branch,
+        };
+      }
+      if (branch) return { ...result, branch: pushed ? branch : null, pullRequest: null };
       return { ...result, status: result.status === 'push-failed' ? 'failed' : result.status };
     },
   };

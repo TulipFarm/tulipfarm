@@ -38,6 +38,35 @@ test('search provenance pins concrete provider objects rather than rerunning sea
     ),
     [{ kind: 'file.read', owner: 'octocat', repo: 'private', path: 'docs/read me.md', ref: 'main' }],
   );
+  assert.deepEqual(
+    searchAccessTargets(
+      { kind: 'file.search' },
+      {
+        items: [
+          {
+            url: 'https://api.github.com/repositories/1426686739/contents/packages/agents/src/coding-runs.ts?ref=a55c32f6',
+            repository: { full_name: 'octocat/private' },
+          },
+        ],
+      },
+    ),
+    [
+      {
+        kind: 'file.read',
+        owner: 'octocat',
+        repo: 'private',
+        path: 'packages/agents/src/coding-runs.ts',
+        ref: 'a55c32f6',
+      },
+    ],
+  );
+  assert.equal(
+    searchAccessTargets(
+      { kind: 'file.search' },
+      { items: [{ url: 'https://api.github.com/repositories/1426686739/contents/a.ts' }] },
+    ),
+    undefined,
+  );
   for (const url of [
     'https://evil.test/repos/octocat/private',
     'https://api.github.com/user',

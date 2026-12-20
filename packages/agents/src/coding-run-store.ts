@@ -32,6 +32,8 @@ export type CodingRunRecord = {
   task: string;
   planOwnerMembershipId: string;
   githubLogin: string | null;
+  pullRequest?: boolean;
+  title?: string | null;
   digest: string;
 };
 export type CodingRunOrigin = { conversationId: string; turnId: string; generation: number };
@@ -41,6 +43,7 @@ const runningGraceMs = 5 * 60 * 1000;
 const runTable = (tx: CodingRunTransaction) => qualified(tx.schema, 'tf_coding_runs');
 const githubLoginVersion = 88;
 const modelVersion = 127;
+const pullRequestVersion = 158;
 
 const rowSchema = z.object({
   id: uuidSchema,
@@ -56,6 +59,8 @@ const rowSchema = z.object({
   task: z.string(),
   plan_owner_membership_id: uuidSchema,
   github_login: z.string().nullable(),
+  pull_request: z.boolean(),
+  pr_title: z.string().nullable(),
   digest: z.string(),
   decision: z.enum(['pending', 'approved', 'denied']),
   decision_command_id: uuidSchema.nullable(),
@@ -73,7 +78,10 @@ async function loadRow(tx: CodingRunTransaction, id: string): Promise<Row | unde
       await tx.client.query(
         `SELECT id, membership_id, user_id, conversation_id, turn_id, generation, agent,
            to_jsonb(r)->>'model' AS model, repository, branch, task,
-           plan_owner_membership_id, to_jsonb(r)->>'github_login' AS github_login, digest, decision, decision_command_id, status, expires_at, result,
+           plan_owner_membership_id, to_jsonb(r)->>'github_login' AS github_login,
+           COALESCE((to_jsonb(r)->>'pull_request')::boolean, false) AS pull_request,
+           to_jsonb(r)->>'pr_title' AS pr_title,
+           digest, decision, decision_command_id, status, expires_at, result,
            expires_at <= clock_timestamp() AS expired,
            COALESCE(deadline_at <= clock_timestamp(), false) AS overdue
          FROM ${runTable(tx)} r WHERE id = $1`,
@@ -96,6 +104,8 @@ const recordOf = (row: Row): CodingRunRecord => ({
   task: row.task,
   planOwnerMembershipId: row.plan_owner_membership_id,
   githubLogin: row.github_login,
+  pullRequest: row.pull_request,
+  title: row.pr_title,
   digest: row.digest,
 });
 const originOf = (row: Row): CodingRunOrigin => ({
@@ -124,6 +134,8 @@ function viewOf(row: Row): CodingRunView {
     digest: row.digest,
     ownPlan: row.plan_owner_membership_id === row.membership_id,
     githubLogin: row.github_login,
+    pullRequest: row.pull_request,
+    title: row.pr_title,
     status: statusOf(row),
     expiresAt: row.expires_at.toISOString(),
     outcome: outcomeOf(row),
@@ -140,6 +152,7 @@ export async function proposeCodingRun(
     const version = (tx as { commonVersion?: number }).commonVersion ?? 0;
     const login = version >= githubLoginVersion;
     const hasModel = version >= modelVersion;
+    const hasPullRequest = version >= pullRequestVersion;
     const columns = [
       'id',
       'membership_id',
@@ -156,6 +169,7 @@ export async function proposeCodingRun(
       'expires_at',
       ...(login ? ['github_login'] : []),
       ...(hasModel ? ['model'] : []),
+      ...(hasPullRequest ? ['pull_request', 'pr_title'] : []),
       ...(preApproved ? ['decision', 'decision_command_id', 'decided_at'] : []),
     ];
     const values: unknown[] = [
@@ -174,6 +188,7 @@ export async function proposeCodingRun(
       CODING_RUN_APPROVAL_MS,
       ...(login ? [run.githubLogin] : []),
       ...(hasModel ? [run.model ?? null] : []),
+      ...(hasPullRequest ? [Boolean(run.pullRequest), run.title ?? null] : []),
       ...(preApproved ? ['approved', run.id] : []),
     ];
     const placeholders = values.map((_, index) =>

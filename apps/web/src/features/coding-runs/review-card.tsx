@@ -15,6 +15,8 @@ const outcomes: Record<string, string> = {
   'timed-out': 'Stopped at the 30-minute limit',
   cancelled: 'Cancelled',
   'clone-failed': 'Could not clone the repository',
+  'push-failed': 'Could not push the branch',
+  'pull-request-failed': 'Could not open the pull request',
   'plan-required': 'No plan was available to run it',
   'plan-changed': 'Not run because the plan changed',
   'github-account-required': 'Not run because no GitHub account is selected',

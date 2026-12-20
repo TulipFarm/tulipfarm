@@ -178,6 +178,8 @@ test('Asking only records the run for approval; nothing starts until it is execu
       task: 'Fix the failing test',
       planOwnerMembershipId: actor.membershipId,
       githubLogin: 'octocat',
+      pullRequest: false,
+      title: null,
       digest: undefined,
     },
   );
@@ -382,6 +384,66 @@ test('Only a 16 KiB slice of the diff is shown; the whole diff is kept for the c
   assert.equal(result.diff.length, 16 * 1024);
   assert.equal(result.diffTruncated, true);
   assert.equal(result.fullDiff, diff);
+});
+
+test('An approved chat coding run with pullRequest true pushes a branch and opens a pull request', async () => {
+  const { backend, calls } = fakeBackend({ stdout: summary({ base: 'main', pushed: true }) });
+  const opened = [];
+  const fake = fakeServices({
+    pullRequest: {
+      preparePush: async () => ({ ok: true, fork: { fullName: 'octocat/app', owner: 'octocat' } }),
+      openPullRequest: async input => {
+        opened.push(input);
+        return { ok: true, number: 42, url: 'https://github.com/octo/app/pull/42' };
+      },
+    },
+  });
+  const at = context();
+  const result = await approvedRun(backend, fake, { ...call, pullRequest: true, title: 'Fix test suite' }, at);
+  const expectedBranch = `tulipfarm/claude-code-${at.callId.slice(0, 8)}`;
+  assert.equal(result.status, 'completed');
+  assert.equal(result.branch, expectedBranch);
+  assert.deepEqual(result.pullRequest, { number: 42, url: 'https://github.com/octo/app/pull/42' });
+  assert.equal(fake.proposals[0].pullRequest, true);
+  assert.equal(fake.proposals[0].title, 'Fix test suite');
+  const [, started] = calls.find(([name]) => name === 'startJob');
+  assert.equal(started.command.args[9], expectedBranch);
+  assert.equal(started.command.args[13], 'octocat/app');
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].base, 'main');
+  assert.equal(opened[0].forkOwner, 'octocat');
+  assert.equal(opened[0].title, 'Fix test suite');
+});
+
+test('An approved chat coding run surfaces fork and pull request failures clearly', async () => {
+  const { backend: b1 } = fakeBackend({ stdout: summary({ base: 'main', pushed: true }) });
+  const forkFail = await approvedRun(
+    b1,
+    fakeServices({
+      pullRequest: {
+        preparePush: async () => ({ ok: false, message: 'Could not fork octo/app (GitHub 403).' }),
+        openPullRequest: async () => ({ ok: true, number: 1, url: 'https://github.com/octo/app/pull/1' }),
+      },
+    }),
+    { ...call, pullRequest: true },
+  );
+  assert.equal(forkFail.status, 'push-failed');
+  assert.match(forkFail.message, /Could not fork/);
+
+  const { backend: b2 } = fakeBackend({ stdout: summary({ base: 'main', pushed: true }) });
+  const prFail = await approvedRun(
+    b2,
+    fakeServices({
+      pullRequest: {
+        preparePush: async () => ({ ok: true }),
+        openPullRequest: async () => ({ ok: false, message: 'Could not open a pull request on octo/app.' }),
+      },
+    }),
+    { ...call, pullRequest: true },
+  );
+  assert.equal(prFail.status, 'pull-request-failed');
+  assert.equal(prFail.pullRequest, null);
+  assert.match(prFail.message, /Could not open a pull request/);
 });
 
 test('Calls reject unsafe repositories and branches', () => {

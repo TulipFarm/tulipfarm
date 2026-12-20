@@ -67,7 +67,7 @@ export const codingRunCallSchema = z.strictObject({
     .boolean()
     .optional()
     .describe(
-      'When true in a task run, commits changes to a new branch (forking the repository automatically if the account lacks direct push access) and opens a pull request.',
+      'When true, commits changes to a new branch (forking the repository automatically if the account lacks direct push access) and opens a pull request.',
     ),
   title: z
     .string()
@@ -132,6 +132,8 @@ export const codingRunViewSchema = z.strictObject({
   digest: z.string(),
   ownPlan: z.boolean(),
   githubLogin: z.string().nullable(),
+  pullRequest: z.boolean().default(false),
+  title: z.string().nullable().default(null),
   status: z.enum(codingRunStatuses),
   expiresAt: z.string(),
   outcome: z.string().nullable(),

@@ -98,6 +98,32 @@ export function codingRunServices(
       options.github ??
       ((workspaceId, actor, origin, login) =>
         (reads ??= githubChatReads(runtime)).cloneToken(workspaceId, actor, origin, login)),
+    pullRequest: {
+      async preparePush(token, repository) {
+        const directPush = await canPushRepository(token, repository).catch(() => false);
+        if (directPush) return { ok: true };
+        const forkResult = await ensureForkResult(token, repository).catch(() => ({
+          ok: false as const,
+          status: 0,
+          message: 'network error',
+        }));
+        if (!forkResult.ok) return { ok: false, message: formatGitHubForkFailure(repository, forkResult) };
+        return { ok: true, fork: { fullName: forkResult.fullName, owner: forkResult.owner } };
+      },
+      async openPullRequest(input) {
+        const pullRequestResult = await openPullRequestResult(
+          input.token,
+          { repository: input.repository, prompt: input.task, title: input.title },
+          input.branch,
+          input.base,
+          input.body,
+          input.forkOwner,
+        ).catch(() => ({ ok: false as const, status: 0, message: 'network error' }));
+        if (!pullRequestResult.ok)
+          return { ok: false, message: formatGitHubPullRequestFailure(input.repository, pullRequestResult) };
+        return { ok: true, number: pullRequestResult.number, url: pullRequestResult.url };
+      },
+    },
     propose: async (workspaceId, run, preApproved) => {
       await proposeCodingRun(runtime, workspaceId, run, preApproved);
     },
