@@ -6,6 +6,7 @@ An open-source workspace for AI agents, shared tables and workflows. Connect you
 
 ```sh
 curl -fsSL https://tulipfarm.ai/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
 tulipfarm web
 ```
 
@@ -21,23 +22,7 @@ Full-size screenshots with sample data: [Contacts](.github/readme/customers-ligh
 
 ## Other installation options
 
-### macOS & Linux (Homebrew)
-
-```sh
-brew install tulipfarm/tap/tulipfarm
-tulipfarm web
-```
-
-### Ubuntu / Debian (`apt-get`)
-
-```sh
-curl -fsSL https://tulipfarm.ai/apt/gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/tulipfarm.gpg
-echo "deb [signed-by=/usr/share/keyrings/tulipfarm.gpg] https://tulipfarm.ai/apt stable main" | sudo tee /etc/apt/sources.list.d/tulipfarm.list
-sudo apt-get update && sudo apt-get install -y tulipfarm
-tulipfarm web
-```
-
-### Run from `npm`
+### Run from `npm` (Node.js 22 or later)
 
 ```sh
 npx @tulipfarm/cli web
