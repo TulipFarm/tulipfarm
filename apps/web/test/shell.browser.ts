@@ -127,9 +127,9 @@ try {
     for (const [path, title, active] of [
       ['/acme/files', 'Files / Browse', null],
       ['/acme/agents/new', 'Agents / New agent', 'New agent'],
-      [`/acme/agents/${chatId}`, 'Agents / Agent details', null],
-      ['/acme/tables/new', 'Tables / New table', null],
-      [`/acme/tables/${chatId}/edit`, 'Tables / Edit table', null],
+      [`/acme/agents/${chatId}`, 'Agents / Agent details', 'Agents'],
+      ['/acme/tables/new', 'Tables / New table', 'Tables'],
+      [`/acme/tables/${chatId}/edit`, 'Tables / Edit table', 'Tables'],
       ['/acme/settings/models', 'Settings / Models', null],
     ]) {
       await page.goto(`${origin}${path}`);

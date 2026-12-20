@@ -6,7 +6,6 @@ import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { SidebarGroup, SidebarInput, SidebarMenuButton, useSidebar } from '@tulipfarm/sprout/sidebar';
 import { agentApi } from '@/features/agents/api';
 import { agentReads } from '@/features/agents/queries';
-import { Bud } from '@/features/chat/bud';
 import type { Chat } from '@/features/chat/conversation-api';
 import { AgentHoverCard, AgentHoverTrigger } from '@/features/navigation/agent-hover-card';
 import { BudSidebarItem } from '@/features/navigation/bud-sidebar-item';
@@ -258,156 +257,167 @@ export function OngoingAgentsSidebar({
         </div>
       )}
 
-      {agentsRead.state.kind === 'loading' || (tab === 'recent' && chatsLoading) ? (
-        <div className="ongoing-agents-skeletons" role="status" aria-label="Loading recent agent chats">
-          {[0, 1, 2, 3, 4].map(index => (
-            <div key={index} className="ongoing-agent-skeleton-row" aria-hidden="true">
-              <span className="ongoing-agent-skeleton-avatar" />
-              <span className="ongoing-agent-skeleton-lines">
-                <span className="ongoing-agent-skeleton-title" />
-                <span className="ongoing-agent-skeleton-sub" />
-              </span>
-              <span className="ongoing-agent-skeleton-dot" />
-            </div>
-          ))}
-        </div>
-      ) : agentsRead.state.kind === 'error' || agentsRead.state.kind === 'unavailable' ? (
-        <div className="ongoing-agents-empty" role="alert">
-          <p>Could not load agents.</p>
-          <Button variant="ghost" size="sm" aria-label="Retry loading agents" onClick={() => void agentsRead.refresh()}>
-            Retry
-          </Button>
-        </div>
-      ) : tab === 'recent' ? (
-        chatsError ? (
-          <div className="ongoing-agents-empty" role="alert">
-            <p>Could not load recent chats.</p>
-            {onRetryChats && (
-              <Button variant="ghost" size="sm" aria-label="Retry loading recent chats" onClick={onRetryChats}>
-                Retry
-              </Button>
-            )}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {agentsRead.state.kind === 'loading' || (tab === 'recent' && chatsLoading) ? (
+          <div className="ongoing-agents-skeletons" role="status" aria-label="Loading recent agent chats">
+            {[0, 1, 2, 3, 4].map(index => (
+              <div key={index} className="ongoing-agent-skeleton-row" aria-hidden="true">
+                <span className="ongoing-agent-skeleton-avatar" />
+                <span className="ongoing-agent-skeleton-lines">
+                  <span className="ongoing-agent-skeleton-title" />
+                  <span className="ongoing-agent-skeleton-sub" />
+                </span>
+                <span className="ongoing-agent-skeleton-dot" />
+              </div>
+            ))}
           </div>
-        ) : recentChats.length === 0 ? (
+        ) : agentsRead.state.kind === 'error' || agentsRead.state.kind === 'unavailable' ? (
+          <div className="ongoing-agents-empty" role="alert">
+            <p>Could not load agents.</p>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label="Retry loading agents"
+              onClick={() => void agentsRead.refresh()}
+            >
+              Retry
+            </Button>
+          </div>
+        ) : tab === 'recent' ? (
+          chatsError ? (
+            <div className="ongoing-agents-empty" role="alert">
+              <p>Could not load recent chats.</p>
+              {onRetryChats && (
+                <Button variant="ghost" size="sm" aria-label="Retry loading recent chats" onClick={onRetryChats}>
+                  Retry
+                </Button>
+              )}
+            </div>
+          ) : recentChats.length === 0 ? (
+            <div className="ongoing-agents-empty">
+              {query ? (
+                'No matching chats.'
+              ) : (
+                <>
+                  <p>No recent agent chats yet.</p>
+                  {allAgents.length > 0 && (
+                    <Button variant="ghost" size="sm" onClick={() => setTab('all')}>
+                      Browse {allAgents.length} agents
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
+          ) : (
+            <ul className="ongoing-agents-list" aria-label="Recent agent chats">
+              {recentChats.map(({ chat, owner, unread }) => {
+                const active = activeRoute.chatId === chat.id;
+                const agentTriggers = owner.kind === 'agent' ? (triggersByAgent.get(owner.agentId) ?? []) : [];
+                const status = deriveChatStatus(chat, unread, agentTriggers);
+                const markReadAndClose = () => {
+                  const now = Date.now();
+                  writeTimestamp(workspaceId, chat.id, now);
+                  setReadAt(current => ({ ...current, [chat.id]: now }));
+                  setOpenMobile(false);
+                };
+                const avatar = owner.kind === 'agent' && (
+                  <span className="ongoing-agent-avatar" aria-hidden="true">
+                    <MonsterAvatar agentId={owner.agentId} size={32} />
+                  </span>
+                );
+                const subname = <span className="ongoing-agent-subname">{owner.name}</span>;
+                const link =
+                  owner.kind === 'agent' ? (
+                    <Link
+                      to="/$workspaceSlug/agents/$agentId/chats/$chatId"
+                      params={{ workspaceSlug, agentId: owner.agentId, chatId: chat.id }}
+                    />
+                  ) : (
+                    <Link to="/$workspaceSlug/chat/$chatId" params={{ workspaceSlug, chatId: chat.id }} />
+                  );
+                const button = (
+                  <SidebarMenuButton nativeButton={false} isActive={active} render={link} onClick={markReadAndClose}>
+                    <span className="ongoing-agent-inner">
+                      {avatar && <AgentHoverTrigger render={avatar} />}
+                      <span className="ongoing-agent-copy">
+                        <span className="ongoing-agent-chat-primary">{chat.title}</span>
+                        {owner.kind === 'agent' && <AgentHoverTrigger render={subname} />}
+                      </span>
+                      {status.kind !== 'done' && (
+                        <ChatStatusHoverCard status={status} chatTitle={chat.title} agentName={owner.name} />
+                      )}
+                    </span>
+                  </SidebarMenuButton>
+                );
+                return (
+                  <li key={chat.id} className="ongoing-agent-row" data-active={active ? 'true' : 'false'}>
+                    {owner.kind === 'agent' ? (
+                      <AgentHoverCard
+                        workspaceId={workspaceId}
+                        workspaceSlug={workspaceSlug}
+                        agentId={owner.agentId}
+                        agentName={owner.name}
+                        chatCount={chatCountByAgent.get(owner.agentId) ?? 0}
+                        triggers={agentTriggers}
+                        onNavigate={() => setOpenMobile(false)}
+                      >
+                        {button}
+                      </AgentHoverCard>
+                    ) : (
+                      button
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )
+        ) : allAgents.length === 0 ? (
           <div className="ongoing-agents-empty">
-            {query ? (
-              'No matching chats.'
-            ) : (
-              <>
-                <p>No recent agent chats yet.</p>
-                {allAgents.length > 0 && (
-                  <Button variant="ghost" size="sm" onClick={() => setTab('all')}>
-                    Browse {allAgents.length} agents
-                  </Button>
-                )}
-              </>
-            )}
+            {query ? 'No matching agents.' : 'No agents yet. Create one with + above.'}
           </div>
         ) : (
-          <ul className="ongoing-agents-list" aria-label="Recent agent chats">
-            {recentChats.map(({ chat, owner, unread }) => {
-              const active = activeRoute.chatId === chat.id;
-              const agentTriggers = owner.kind === 'agent' ? (triggersByAgent.get(owner.agentId) ?? []) : [];
-              const status = deriveChatStatus(chat, unread, agentTriggers);
-              const markReadAndClose = () => {
-                const now = Date.now();
-                writeTimestamp(workspaceId, chat.id, now);
-                setReadAt(current => ({ ...current, [chat.id]: now }));
-                setOpenMobile(false);
-              };
-              const avatar = (
-                <span className="ongoing-agent-avatar" aria-hidden="true">
-                  {owner.kind === 'agent' ? <MonsterAvatar agentId={owner.agentId} size={32} /> : <Bud size={32} />}
-                </span>
-              );
-              const subname = <span className="ongoing-agent-subname">{owner.name}</span>;
-              const link =
-                owner.kind === 'agent' ? (
-                  <Link
-                    to="/$workspaceSlug/agents/$agentId/chats/$chatId"
-                    params={{ workspaceSlug, agentId: owner.agentId, chatId: chat.id }}
-                  />
-                ) : (
-                  <Link to="/$workspaceSlug/chat/$chatId" params={{ workspaceSlug, chatId: chat.id }} />
-                );
-              const button = (
-                <SidebarMenuButton nativeButton={false} isActive={active} render={link} onClick={markReadAndClose}>
-                  <span className="ongoing-agent-inner">
-                    {owner.kind === 'agent' ? <AgentHoverTrigger render={avatar} /> : avatar}
-                    <span className="ongoing-agent-copy">
-                      <span className="ongoing-agent-chat-primary">{chat.title}</span>
-                      {owner.kind === 'agent' ? <AgentHoverTrigger render={subname} /> : subname}
-                    </span>
-                    <ChatStatusHoverCard status={status} chatTitle={chat.title} agentName={owner.name} />
-                  </span>
-                </SidebarMenuButton>
-              );
+          <ul className="ongoing-agents-list" aria-label="All workspace agents">
+            {allAgents.map(agent => {
+              const active = activeRoute.agentId === agent.id;
               return (
-                <li key={chat.id} className="ongoing-agent-row" data-active={active ? 'true' : 'false'}>
-                  {owner.kind === 'agent' ? (
-                    <AgentHoverCard
-                      workspaceId={workspaceId}
-                      workspaceSlug={workspaceSlug}
-                      agentId={owner.agentId}
-                      agentName={owner.name}
-                      chatCount={chatCountByAgent.get(owner.agentId) ?? 0}
-                      triggers={agentTriggers}
-                      onNavigate={() => setOpenMobile(false)}
+                <li key={agent.id} className="ongoing-agent-row" data-active={active ? 'true' : 'false'}>
+                  <AgentHoverCard
+                    workspaceId={workspaceId}
+                    workspaceSlug={workspaceSlug}
+                    agentId={agent.id}
+                    agentName={agent.name}
+                    chatCount={chatCountByAgent.get(agent.id) ?? 0}
+                    triggers={triggersByAgent.get(agent.id) ?? []}
+                    onNavigate={() => setOpenMobile(false)}
+                  >
+                    <SidebarMenuButton
+                      nativeButton={false}
+                      isActive={active}
+                      render={
+                        <Link to="/$workspaceSlug/agents/$agentId" params={{ workspaceSlug, agentId: agent.id }} />
+                      }
+                      onClick={() => setOpenMobile(false)}
                     >
-                      {button}
-                    </AgentHoverCard>
-                  ) : (
-                    button
-                  )}
+                      <span className="ongoing-agent-inner">
+                        <AgentHoverTrigger
+                          render={
+                            <span className="ongoing-agent-hover-target">
+                              <span className="ongoing-agent-avatar" aria-hidden="true">
+                                <MonsterAvatar agentId={agent.id} size={24} />
+                              </span>
+                              <span className="ongoing-agent-name">{agent.name}</span>
+                            </span>
+                          }
+                        />
+                      </span>
+                    </SidebarMenuButton>
+                  </AgentHoverCard>
                 </li>
               );
             })}
           </ul>
-        )
-      ) : allAgents.length === 0 ? (
-        <div className="ongoing-agents-empty">
-          {query ? 'No matching agents.' : 'No agents yet. Create one with + above.'}
-        </div>
-      ) : (
-        <ul className="ongoing-agents-list" aria-label="All workspace agents">
-          {allAgents.map(agent => {
-            const active = activeRoute.agentId === agent.id;
-            return (
-              <li key={agent.id} className="ongoing-agent-row" data-active={active ? 'true' : 'false'}>
-                <AgentHoverCard
-                  workspaceId={workspaceId}
-                  workspaceSlug={workspaceSlug}
-                  agentId={agent.id}
-                  agentName={agent.name}
-                  chatCount={chatCountByAgent.get(agent.id) ?? 0}
-                  triggers={triggersByAgent.get(agent.id) ?? []}
-                  onNavigate={() => setOpenMobile(false)}
-                >
-                  <SidebarMenuButton
-                    nativeButton={false}
-                    isActive={active}
-                    render={<Link to="/$workspaceSlug/agents/$agentId" params={{ workspaceSlug, agentId: agent.id }} />}
-                    onClick={() => setOpenMobile(false)}
-                  >
-                    <span className="ongoing-agent-inner">
-                      <AgentHoverTrigger
-                        render={
-                          <span className="ongoing-agent-hover-target">
-                            <span className="ongoing-agent-avatar" aria-hidden="true">
-                              <MonsterAvatar agentId={agent.id} size={24} />
-                            </span>
-                            <span className="ongoing-agent-name">{agent.name}</span>
-                          </span>
-                        }
-                      />
-                    </span>
-                  </SidebarMenuButton>
-                </AgentHoverCard>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+        )}
+      </div>
     </SidebarGroup>
   );
 }

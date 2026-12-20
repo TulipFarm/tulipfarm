@@ -376,11 +376,11 @@ const workspacePages: Page[] = [agents, workflows, apps, tables, files, knowledg
 const moreGroups: { label?: string; items: { page: Page; label?: string }[] }[] = [
   {
     label: 'Data',
-    items: [{ page: files }, { page: tables, label: 'Data tables' }, { page: knowledge }, { page: integrations }],
+    items: [{ page: files }, { page: knowledge }, { page: integrations }],
   },
   {
     label: 'Automate',
-    items: [{ page: agents }, { page: workflows }, { page: apps }],
+    items: [{ page: apps }],
   },
   {
     items: [{ page: chats }],
@@ -603,7 +603,7 @@ function pageLink(page: Page, slug: string) {
     <Link
       to={page.to}
       params={{ workspaceSlug: slug }}
-      activeOptions={{ exact: page === newChat }}
+      activeOptions={{ exact: page === newChat || page === agents }}
       preload={false}
       onPointerEnter={preload}
       onFocus={preload}
@@ -615,7 +615,9 @@ function StandardNavItem({ page, action }: { page: Page; action?: ReactNode }) {
   const { workspace } = workspaceRoute.useRouteContext();
   const { setOpenMobile } = useSidebar();
   const current = useCurrentPage().to;
-  const active = current === page.to || (page === membersAndTeams && current === teams.to);
+  const creatingAgent = useLocation({ select: location => location.pathname === `/${workspace.slug}/agents/new` });
+  const active =
+    (current === page.to && !(page === agents && creatingAgent)) || (page === membersAndTeams && current === teams.to);
   const Icon = page.icon;
   return (
     <SidebarMenuItem>
@@ -1100,10 +1102,13 @@ function WorkspaceNavigation({ onSearch, backHref }: { onSearch: () => void; bac
                   <SidebarMockContent />
                 </Suspense>
               ) : (
-                <nav aria-label="Workspace navigation" data-record-links>
+                <nav aria-label="Workspace navigation" data-record-links className="flex min-h-0 flex-1 flex-col">
                   <SidebarGroup>
                     <SidebarMenu>
                       {workspace.status === 'ready' && <TasksNavItem />}
+                      <StandardNavItem page={agents} />
+                      <StandardNavItem page={workflows} />
+                      <StandardNavItem page={tables} />
                       <MoreNavItem />
                     </SidebarMenu>
                   </SidebarGroup>
