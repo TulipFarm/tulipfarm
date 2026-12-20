@@ -21,6 +21,8 @@ import { sandbox } from '../scripts/support-local.ts';
 import { installedSupport } from '../src/installed-support.ts';
 import { employeeSandbox } from '../scripts/employee-local.ts';
 import { installedEmployee } from '../src/installed-employee.ts';
+import { installedSales } from '../src/installed-sales.ts';
+import { salesSandbox } from '../scripts/sales-local.ts';
 
 async function install(t, name) {
   const pkg = JSON.parse(await readFile(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
@@ -136,6 +138,158 @@ async function install(t, name) {
   const compiler = packageCompiler(pkg, bindings, view.id);
   return { compiler, view, pkg, runtime, db, schema, w, team };
 }
+
+for (const [scenario, expected, attempts] of [
+  ['verified', 'verified', 1],
+  ['combined', 'verified', 1],
+  ['lost', 'verified', 1],
+  ['retry', 'verified', 2],
+  ['exhausted', 'blocked', 2],
+  ['unknown', 'escalated', 1],
+  ['unqualified', 'escalated', 0],
+  ['pending-legal', 'waiting', 0],
+  ['wrong-buyer', 'escalated', 0],
+  ['wrong-terms', 'escalated', 0],
+  ['duplicate', 'escalated', 1],
+  ['revoked', 'escalated', 1],
+  ['missing-finance', 'waiting', 1],
+  ['stale', 'escalated', 1],
+  ['wrong-order', 'escalated', 1],
+  ['unsigned', 'waiting', 0],
+  ['missing-order', 'escalated', 1],
+] as const)
+  test(`installed sales: ${scenario}`, async t => {
+    const { compiler, view, runtime, db, schema, w } = await install(t, 'sales-execution-1.0.0');
+    const workflow = view.nodes.find(n => n.key === 'sales-execution-order');
+    assert.ok(workflow?.resourceId && workflow.revision);
+    const workflowId = workflow.resourceId;
+    let now = Date.now();
+    const local = salesSandbox(scenario === 'missing-order' ? 'lost' : scenario);
+    const binding = {
+      workspaceId: w.id,
+      installationId: view.id,
+      userId: w.userId,
+      simulator: local.simulator,
+      now: () => now,
+    };
+    let restarted = false;
+    const service = createWorkflows(runtime, {
+      installedResultReadable,
+      agentTasks: {
+        async start() {
+          assert.fail();
+        },
+        async result() {
+          assert.fail();
+        },
+      },
+      async installedAgent(input) {
+        assert.deepEqual(await installedSales(runtime)(input), { status: 'failed' });
+        assert.deepEqual(await installedSales(runtime, { ...binding, userId: randomUUID() })(input), {
+          status: 'failed',
+        });
+        const result = await installedSales(runtime, binding)(input);
+        if (!restarted && result?.status === 'completed') {
+          restarted = true;
+          throw new Error('lost workflow acknowledgment');
+        }
+        return result;
+      },
+    });
+    await service.sponsorship(w.id, w.userId, workflowId, {
+      sponsorMembershipId: w.membershipId,
+      historyAudience: [w.membershipId],
+    });
+    await activate(service, w.id, w.userId, workflowId, workflow.revision, true);
+    const tables = createTableService(runtime, { readableFiles: async () => new Set() }, commonCompatibility);
+    const tableId = compiler.id('opportunities');
+    const recordId = randomUUID();
+    await tables.mutate(w.id, w.userId, {
+      kind: 'create',
+      tableId,
+      recordId,
+      values: Object.fromEntries(
+        Object.entries(local.offer).map(([key, value]) => [
+          compiler.fieldId('opportunities', key),
+          { kind: 'text', value },
+        ]),
+      ),
+      revision: (await tables.describe(w.id, w.userId, { tableId })).revision,
+    });
+    await db.databaseAdmin.query(
+      `UPDATE ${schema}.tf_workflow_triggers SET next_run_at=clock_timestamp() WHERE workflow_id=$1`,
+      [workflowId],
+    );
+    await service.due(w.id);
+    const run = async () => (await service.history(w.id, w.userId, workflowId)).runs[0];
+    const work = { workspaceId: w.id, runId: (await run()).id };
+    const latest = async () =>
+      (
+        await db.platform.query(
+          `SELECT outcome FROM ${schema}.tf_sales_outcomes WHERE run_id=$1 ORDER BY id DESC LIMIT 1`,
+          [work.runId],
+        )
+      ).rows[0]?.outcome;
+    for (let i = 0; i < 20; i++) {
+      await service.advance(work);
+      if (scenario === 'missing-order' && (await latest())?.status === 'pending') {
+        await db.databaseAdmin.query(
+          `DELETE FROM ${schema}.tf_sales_events WHERE run_id=$1 AND event->>'kind'='order'`,
+          [work.runId],
+        );
+      }
+      if (expected === 'verified' ? (await run()).status === 'completed' : (await latest())?.status === expected) break;
+    }
+    const outcome = await latest();
+    assert.equal(outcome.status, expected);
+    if (expected === 'verified') {
+      assert.ok(restarted);
+      const output = async () => (await run()).steps.find(step => step.stepId === 'execute').output;
+      assert.deepEqual(JSON.parse((await output()).result), outcome);
+      assert.deepEqual(
+        outcome.acknowledgments.map(a => a.actor),
+        ['delivery-01', 'finance-01'],
+      );
+      if (scenario === 'combined')
+        assert.deepEqual(
+          outcome.approvals.map(a => a.actor),
+          ['pricing-01', 'legal-01', 'finance-01'],
+        );
+      if (scenario === 'retry') assert.equal(outcome.approvals.filter(a => a.attempt === 2).length, 3);
+      assert.equal(outcome.handoffs.length, 2);
+      await db.databaseAdmin.query(
+        `UPDATE ${schema}.tf_workflow_runs SET input=jsonb_set(input,'{recordId}',to_jsonb($2::text)) WHERE id=$1`,
+        [work.runId, randomUUID()],
+      );
+      assert.deepEqual(await output(), { withheld: 'source-access' });
+    } else {
+      assert.notEqual((await run()).status, 'completed');
+      assert.ok(outcome.nextAction);
+      if (scenario === 'missing-finance') {
+        now += 300_000;
+        await service.advance(work);
+        assert.equal((await latest()).recipient, 'sales-01');
+        now += 300_000;
+        await service.advance(work);
+        assert.equal((await latest()).recipient, 'sales-backup-01');
+      }
+      if (scenario === 'unknown') await service.advance(work);
+      if (scenario === 'pending-legal') {
+        binding.simulator = salesSandbox('combined').simulator;
+        for (let i = 0; i < 6 && (await run()).status !== 'completed'; i++) await service.advance(work);
+        assert.equal((await run()).status, 'completed');
+      }
+    }
+    const events = (await db.platform.query(`SELECT event FROM ${schema}.tf_sales_events ORDER BY id`)).rows.map(
+      row => row.event,
+    );
+    const writes = events.filter(event => event.kind === 'attempt');
+    assert.equal(writes.length, scenario === 'pending-legal' ? 1 : attempts);
+    assert.equal(new Set(writes.map(event => event.operation)).size, writes.length ? 1 : 0);
+    if (scenario === 'pending-legal') assert.ok(!outcome.events.some(event => event.kind === 'proposal'));
+    if (scenario === 'revoked') assert.ok(!events.some(event => event.kind === 'acknowledgment'));
+    if (expected === 'verified') assert.equal(events.filter(event => event.kind === 'order').length, 1);
+  });
 
 for (const [scenario, recipient] of [
   ['verified', null],

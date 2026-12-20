@@ -7,6 +7,7 @@
     "support:local": "node scripts/support-local.ts",
     "support:worker": "node --env-file=.env.local scripts/support-worker.ts",
     "employee:worker": "node --env-file=.env.local scripts/employee-worker.ts",
+    "sales:worker": "node --env-file=.env.local scripts/sales-worker.ts",
     "dev:storage": "cargo run --manifest-path ../../Cargo.toml --bin tulipfarm-storage-worker -- --env-file-if-exists=.env.storage.local",
     "build": "tsc -p tsconfig.json && node scripts/bundle-workflows.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",

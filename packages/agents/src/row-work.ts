@@ -336,25 +336,34 @@ export async function installedResultReadable(
   output: unknown,
 ) {
   const sourceType =
-    stepId === 'readiness'
+    stepId === 'execute'
       ? {
-          minimum: 163,
-          workflow: 'employee-onboarding-readiness',
-          outcomes: relation(tx, 'tf_employee_outcomes'),
-          table: 'hires',
-          name: 'employee-onboarding',
+          minimum: 164,
+          workflow: 'sales-execution-order',
+          outcomes: relation(tx, 'tf_sales_outcomes'),
+          table: 'opportunities',
+          name: 'sales-execution',
           version: '1.0.0',
         }
-      : stepId === 'triage'
+      : stepId === 'readiness'
         ? {
-            minimum: 161,
-            workflow: 'support-desk-triage',
-            outcomes: relation(tx, 'tf_support_outcomes'),
-            table: 'tickets',
-            name: 'support-desk',
-            version: '1.2.0',
+            minimum: 163,
+            workflow: 'employee-onboarding-readiness',
+            outcomes: relation(tx, 'tf_employee_outcomes'),
+            table: 'hires',
+            name: 'employee-onboarding',
+            version: '1.0.0',
           }
-        : null;
+        : stepId === 'triage'
+          ? {
+              minimum: 161,
+              workflow: 'support-desk-triage',
+              outcomes: relation(tx, 'tf_support_outcomes'),
+              table: 'tickets',
+              name: 'support-desk',
+              version: '1.2.0',
+            }
+          : null;
   if (!sourceType || !('commonVersion' in tx) || !(Number(tx.commonVersion) >= sourceType.minimum)) return false;
   const { workflow, outcomes, table, name, version } = sourceType;
   const parsed = z.strictObject({ result: z.string() }).safeParse(output);
@@ -366,6 +375,13 @@ export async function installedResultReadable(
      JOIN LATERAL (SELECT * FROM ${outcomes} WHERE run_id=r.id ORDER BY id DESC LIMIT 1) o ON o.record_id::text=r.input->>'recordId'
      JOIN ${relation(tx, 'tf_system_package_installations')} i ON i.id=o.installation_id
      WHERE r.id=$1 AND r.membership_id=$2 AND i.identities->>$3::text=r.input->>'tableId'
+       ${
+         stepId === 'execute'
+           ? `AND o.membership_id=r.membership_id AND i.status='completed' AND o.outcome->'input'=r.input->'values'
+          AND o.outcome->'events'=(SELECT jsonb_agg(e.event ORDER BY e.id) FROM ${relation(tx, 'tf_sales_events')} e
+            WHERE e.operation=o.outcome->'order'->>'operation' OR (e.event->>'kind'='order' AND e.event->'offer'->>'lead-ref'=o.outcome->'order'->'offer'->>'lead-ref'))`
+           : ''
+       }
        AND r.trigger_id='row' AND r.input->>'event'='created'
        AND i.package->'package'->>'name'=$4 AND i.package->'package'->>'version'=$5
        AND i.identities->>$6::text=r.workflow_id::text`,
