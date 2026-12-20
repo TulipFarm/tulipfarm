@@ -70,6 +70,7 @@ import { createKnowledgeWorker } from './knowledge-worker.ts';
 import { workflowSource } from './workflow-source.ts';
 import { withKnowledgeSourceAuthorization } from '@tulipfarm/knowledge';
 import { createWorkflowAgentTasks } from './workflow-agent-tasks.ts';
+import { installedSupport } from './installed-support.ts';
 import { createSkillActivities } from './skill-activities.ts';
 import { createEvalActivities } from './eval-activities.ts';
 import { createWorkspaceMcpDiscoveryActivities, createWorkspaceMcpHostedSweep } from './workspace-mcp-composition.ts';
@@ -550,6 +551,7 @@ async function run() {
     });
     const workflowService = coreResources
       ? createWorkflows(coreResources.runtime, {
+          installedAgent: installedSupport(coreResources.runtime),
           decide: evaluateWorkflowDecision,
           gmailAccess: createWorkflowGmailAccess(
             coreResources.runtime,

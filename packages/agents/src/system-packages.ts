@@ -66,6 +66,7 @@ import {
 
 export { validatePackage } from './system-package-compiler.ts';
 export const systemPackageCompatibility = { minimum: 21, maximum: commonCompatibility.maximum };
+export { packageIdentity } from './system-package-compiler.ts';
 export class SystemPackageError extends Error {
   readonly code: string;
   readonly status: number;

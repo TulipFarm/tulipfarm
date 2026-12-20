@@ -53,6 +53,9 @@ import {
 type CodeWork = { kind: 'code'; job: SnippetJob };
 type AgentWork = {
   kind: 'agent';
+  workflowId: string;
+  runId: string;
+  stepId: string;
   workspaceId: string;
   userId: string;
   taskId?: string | undefined;
@@ -147,6 +150,7 @@ export function createWorkflowExecution(deps: {
     completed?: { job: SnippetJob; result: SnippetResult },
     agent?: {
       work: AgentWork;
+      handoff?: string;
       taskId?: string | undefined;
       result?: Awaited<ReturnType<AgentTaskClient['result']>> | undefined;
       failed?: boolean;
@@ -507,6 +511,9 @@ export function createWorkflowExecution(deps: {
             return fail('activation-unavailable');
           const task: AgentWork = {
             kind: 'agent',
+            workflowId: idSchema.parse(raw.workflow_id),
+            runId: work.runId,
+            stepId: step.id,
             workspaceId: work.workspaceId,
             userId: z.string().parse(raw.user_id),
             taskId,
@@ -529,6 +536,12 @@ export function createWorkflowExecution(deps: {
               work.runId,
             ]);
           }
+          if (
+            agent?.handoff !== undefined &&
+            agent.work.stepId === step.id &&
+            agent.work.request?.requestId === task.request?.requestId
+          )
+            return failStep('agent-handoff-required', agent.handoff, 'blocked');
           if (agent && agent.work.request?.requestId === task.request?.requestId && agent.failed)
             return fail('agent-task-unavailable');
           if (agent && agent.work.taskId === task.taskId && agent.failed) return fail('agent-task-unavailable');
@@ -539,7 +552,7 @@ export function createWorkflowExecution(deps: {
             );
             return { kind: 'wait', seconds: 2 };
           }
-          if (agent && agent.work.taskId === task.taskId && agent.result) {
+          if (agent && agent.work.stepId === step.id && agent.work.taskId === task.taskId && agent.result) {
             if (agent.result.status === 'completed') {
               await tx.client.query(
                 `UPDATE ${table(tx, 'tf_workflow_steps')} SET status='completed',output=$3 WHERE run_id=$1 AND step_id=$2`,
@@ -819,13 +832,17 @@ export function createWorkflowExecution(deps: {
     }
     if (progress.kind === 'agent') {
       let agentOutcome: {
+        handoff?: string;
         taskId?: string | undefined;
         result?: Awaited<ReturnType<AgentTaskClient['result']>> | undefined;
         failed?: true;
       };
       try {
         if (progress.request) {
-          if (typeof options.agentTasks?.start !== 'function') agentOutcome = { failed: true };
+          const installed = await options.installedAgent?.({ ...progress, request: progress.request });
+          if (installed?.status === 'blocked') agentOutcome = { handoff: installed.text };
+          else if (installed) agentOutcome = installed.status === 'failed' ? { failed: true } : { result: installed };
+          else if (typeof options.agentTasks?.start !== 'function') agentOutcome = { failed: true };
           else {
             const task = await options.agentTasks.start(progress.workspaceId, progress.userId, progress.request);
             agentOutcome = { taskId: task?.id };

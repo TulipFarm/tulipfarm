@@ -1,0 +1,232 @@
+import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+import { createAgentAuthoring } from '@tulipfarm/agents/authoring';
+import { serializeAgentDocument } from '@tulipfarm/workspaces/agent-document';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import { createSystemPackages } from '@tulipfarm/agents/system-packages';
+import { requireTableSources, requireTableImportReference } from '@tulipfarm/agents/table-sources';
+import { createTableExecution, createTablePublication } from '@tulipfarm/tables/execution';
+import { createTableService } from '@tulipfarm/tables/service';
+import { createWorkflows } from '@tulipfarm/workflows';
+import { commonCompatibility, createWorkspaceRuntime, workspaceIdSchema } from '@tulipfarm/workspace-storage/runtime';
+import { workspaceNames } from '@tulipfarm/workspace-storage/provisioning';
+import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
+import { packageCompiler } from '../../../packages/agents/src/system-package-compiler.ts';
+import { memorySkillBytes } from '../../../packages/agents/test/skill-draft-fixture.ts';
+import { activate } from '../../../packages/workflows/test/commands.fixture.ts';
+import { fixture } from '../../../packages/workspace-storage/test/integration/fixture.ts';
+import { sandbox } from '../scripts/support-local.ts';
+import { installedSupport } from '../src/installed-support.ts';
+
+for (const missing of [true, false])
+  test(`installed support after restart with ${missing ? 'missing' : 'verified'} sent evidence`, async t => {
+    const pkg = JSON.parse(await readFile(new URL('./fixtures/support-desk-1.2.0.json', import.meta.url), 'utf8'));
+    const db = await fixture();
+    const w = await db.create(await workspaceTableMigrations());
+    const runtime = createWorkspaceRuntime({
+      replicaCount: 1,
+      reservedConnections: 2,
+      databaseConnectionBudget: 20,
+      resolveCredential: async workspaceId => ({
+        workspaceId: workspaceIdSchema.parse(workspaceId),
+        generation: 1,
+        connectionString: db.login(w),
+      }),
+    });
+    t.after(async () => {
+      await runtime.close();
+      await db.close();
+    });
+    const schema = `"${workspaceNames(w.id).schema}"`;
+    const team = randomUUID();
+    await db.platform.query(`INSERT INTO ${schema}.tf_teams(id,name) VALUES($1,'Support')`, [team]);
+    await db.platform.query(
+      `INSERT INTO ${schema}.tf_member_teams(team_id,membership_id,role) VALUES($1,$2,'manager')`,
+      [team, w.membershipId],
+    );
+    await db.platform.query(`UPDATE ${schema}.tf_soul_head SET revision=$1`, ['a'.repeat(40)]);
+    const bindings = {
+      'owning-team': { kind: 'team', id: team },
+      'package-manager': { kind: 'member', id: w.membershipId },
+    } as const;
+    const packages = createSystemPackages({
+      runtime,
+      identity: db.platform,
+      objects: memorySkillBytes(),
+      workflows: { agentSteps: true },
+      resolveConfirmationCredential: async () => db.login(w, 'confirmation'),
+    });
+    const access = { requireSources: requireTableSources, requireImportReference: requireTableImportReference };
+    const advance = createTableExecution({
+      ...access,
+      resolveMigrationCredential: async () => db.login(w, 'migration'),
+    });
+    let revision = 0;
+    const publish = createTablePublication({
+      runtime,
+      ...access,
+      prepareRevision: async input => ({
+        commit: (++revision).toString(16).padStart(40, '0'),
+        parentCommit: input.expectedParentCommit,
+        bundle: { key: `test/${input.commandId}`, sha256: 'b'.repeat(64) },
+        projection: { definition: input.definition },
+      }),
+    });
+    const publisher = createAgentAuthoring(runtime).withWriter(async input => {
+      const commit = (++revision).toString(16).padStart(40, '0');
+      return {
+        commit,
+        parentCommit: input.expectedParentCommit,
+        bundle: { key: `test/${input.commandId}`, sha256: 'b'.repeat(64) },
+        projection: {
+          workspaceId: w.id,
+          commit,
+          kind: 'agent',
+          id: input.definition.id,
+          path: `agents/${input.definition.id}.json`,
+          bucket: 'synthetic',
+          key: `projection-${commit}`,
+          sha256: createHash('sha256').update(serializeAgentDocument(input.definition)).digest('hex'),
+        },
+      };
+    });
+    let view = await packages.create(w.id, w.userId, { requestId: randomUUID(), package: pkg, bindings });
+    for (let i = 0; i < 80 && view.status !== 'completed'; i++) {
+      const node = view.nodes.find(item => item.state === 'waiting-review');
+      if (node) {
+        assert.ok(node.review);
+        view = await packages.review(w.id, w.userId, view.id, {
+          requestId: randomUUID(),
+          expectedVersion: view.version,
+          key: node.key,
+          digest: node.review.digest,
+          decision: 'approve',
+        });
+      }
+      view = await packages.resume(w.id, w.userId, view.id, { expectedVersion: view.version });
+      const running = view.nodes.find(item => item.state === 'running');
+      if (running?.kind === 'agent') {
+        const { rows } = await db.platform.query(
+          `SELECT s.definition_command_id FROM ${schema}.tf_agent_setup_commands s JOIN ${schema}.tf_agent_commands c ON c.id=s.definition_command_id WHERE c.status='preparing' AND s.membership_id=$1`,
+          [w.membershipId],
+        );
+        for (const command of rows)
+          assert.equal((await publisher.prepare(w.id, command.definition_command_id)).status, 'accepted');
+      }
+      if (running && ['table', 'seed-row'].includes(running.kind)) {
+        const {
+          rows: [proposal],
+        } = await db.platform.query(
+          `SELECT receipt->>'id' AS id FROM ${schema}.tf_system_package_operations
+         WHERE installation_id=$1 AND resource_key=$2 AND attempt=$3 AND operation='prepare'`,
+          [view.id, running.key, running.attempt],
+        );
+        for (let step = 0; step < 50; step++) {
+          const state = await advance(w.id, proposal.id);
+          if (state === 'completed') break;
+          assert.notEqual(state, 'blocked');
+          if (state === 'publish') await publish(w.id, proposal.id);
+        }
+      }
+    }
+    assert.equal(view.status, 'completed', JSON.stringify(view.nodes.map(n => [n.key, n.state, n.error])));
+    const compiler = packageCompiler(pkg, bindings, view.id);
+    const workflow = view.nodes.find(n => n.key === 'support-desk-triage');
+    assert.ok(workflow?.resourceId && workflow.revision);
+    const workflowId = workflow.resourceId;
+    const local = sandbox('refund', w.id);
+    local.enabled = true;
+    local.approve('finance-01');
+    const binding = {
+      workspaceId: w.id,
+      installationId: view.id,
+      userId: w.userId,
+      providers: local.providers,
+    };
+    let starts = 0;
+    const service = handler =>
+      createWorkflows(runtime, {
+        installedAgent: handler,
+        agentTasks: {
+          async start() {
+            starts++;
+            assert.fail('unexpected model');
+          },
+          async result() {
+            assert.fail();
+          },
+        },
+      });
+    let lost = false;
+    const first = service(async input => {
+      assert.deepEqual(await installedSupport(runtime)(input), { status: 'failed' });
+      assert.deepEqual(await installedSupport(runtime, { ...binding, userId: randomUUID() })(input), {
+        status: 'failed',
+      });
+      const result = await installedSupport(runtime, binding)(input);
+      if (!lost) {
+        lost = true;
+        throw new Error('lost workflow acknowledgement');
+      }
+      return result;
+    });
+    await first.sponsorship(w.id, w.userId, workflow.resourceId, {
+      sponsorMembershipId: w.membershipId,
+      historyAudience: [w.membershipId],
+    });
+    await activate(first, w.id, w.userId, workflow.resourceId, workflow.revision, true);
+    const tables = createTableService(runtime, { readableFiles: async () => new Set() }, commonCompatibility);
+    const tableId = compiler.id('tickets');
+    const values = compiler.rows(pkg.resources.find(r => r.key === 'receipt-ticket'));
+    for (const [key, value] of Object.entries(local.ticket)) {
+      const field = compiler.table('tickets').fields.find(f => f.key === key);
+      assert.ok(field);
+      values[compiler.fieldId('tickets', key)] =
+        field.kind === 'single-select'
+          ? { kind: field.kind, optionId: compiler.optionId('tickets', key, String(value)) }
+          : { kind: field.kind, value: field.kind === 'numeric' ? String(value) : value };
+    }
+    const recordId = randomUUID();
+    await tables.mutate(w.id, w.userId, {
+      kind: 'create',
+      tableId,
+      recordId,
+      values,
+      revision: (await tables.describe(w.id, w.userId, { tableId })).revision,
+    });
+    await db.databaseAdmin.query(
+      `UPDATE ${schema}.tf_workflow_triggers SET next_run_at=clock_timestamp() WHERE workflow_id=$1`,
+      [workflow.resourceId],
+    );
+    await first.due(w.id);
+    const runs = async () => (await first.history(w.id, w.userId, workflowId)).runs;
+    const work = { workspaceId: w.id, runId: (await runs())[0].id };
+    for (let i = 0; i < 30 && !lost; i++) await first.advance(work);
+    assert.deepEqual(local.effects, ['refund', 'resolve', 'send']);
+    assert.ok(lost);
+    const sent = missing ? local.outbox.pop() : local.outbox[0];
+    assert.ok(sent);
+    const restarted = service(installedSupport(runtime, binding));
+    const terminal = missing ? 'blocked' : 'completed';
+    for (let i = 0; i < 10 && (await runs())[0].status !== terminal; i++) await restarted.advance(work);
+    assert.equal(starts, 0);
+    assert.equal((await runs())[0].status, terminal);
+    assert.deepEqual(local.effects, ['refund', 'resolve', 'send']);
+    const evidence = await db.platform.query(
+      `SELECT outcome FROM ${schema}.tf_support_outcomes WHERE run_id=$1 AND record_id=$2 ORDER BY id`,
+      [work.runId, recordId],
+    );
+    assert.deepEqual(evidence.rows[0].outcome, {
+      status: 'verified',
+      sentRecord: sent.id,
+      caseRecord: local.case.id,
+      refundRecord: local.ledger[0].id,
+    });
+    if (missing) {
+      assert.equal(evidence.rows[1].outcome.status, 'blocked');
+      assert.equal(evidence.rows[1].outcome.recipient, 'support-01');
+      assert.ok(evidence.rows[1].outcome.deadlineSeconds > 0);
+    } else assert.deepEqual(evidence.rows[1].outcome, evidence.rows[0].outcome);
+    t.diagnostic(JSON.stringify({ effects: local.effects, evidence: evidence.rows }));
+  });
