@@ -57,7 +57,7 @@ async fn run_credential_wizard(
                 "MODEL_ENDPOINT_HOSTS".to_string(),
                 Some(built.model_endpoint_hosts),
             );
-            for (k, v) in built.dummy_key_env {
+            for (k, v) in built.provider_env {
                 env_patch.insert(k, Some(v));
             }
             for server in &ready_local_servers {
@@ -154,7 +154,7 @@ async fn run_credential_wizard(
             "MODEL_ENDPOINT_HOSTS".to_string(),
             Some(built.model_endpoint_hosts),
         );
-        for (k, v) in built.dummy_key_env {
+        for (k, v) in built.provider_env {
             env_patch.insert(k, Some(v));
         }
     }

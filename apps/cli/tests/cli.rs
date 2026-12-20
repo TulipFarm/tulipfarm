@@ -158,12 +158,20 @@ fn build_local_model_catalog_emits_valid_unmetered_catalog() {
     let parsed: serde_json::Value =
         serde_json::from_str(&built.model_catalog_json).unwrap_or(serde_json::Value::Null);
     assert_eq!(parsed["version"], 1);
+    let provider = &parsed["providers"]["local-ollama"];
+    assert!(provider.get("endpoint").is_none());
+    assert_eq!(provider["endpointEnv"], "LOCAL_OLLAMA_BASE_URL");
     assert_eq!(
-        parsed["providers"]["local-ollama"]["endpoint"],
+        built.provider_env["LOCAL_OLLAMA_BASE_URL"],
         "http://host.docker.internal:11434/v1/"
     );
     let models = parsed["models"].as_array().cloned().unwrap_or_default();
     assert_eq!(models.len(), 2);
+    for model in &models {
+        for key in ["maxInputTokens", "maxOutputTokens"] {
+            assert!(model["limits"][key].as_u64().is_some_and(|n| n > 0));
+        }
+    }
     assert_eq!(models[0]["default"], true);
     assert_eq!(models[0]["pricing"], "unmetered");
     assert_eq!(
@@ -172,7 +180,7 @@ fn build_local_model_catalog_emits_valid_unmetered_catalog() {
     );
     assert_eq!(
         built
-            .dummy_key_env
+            .provider_env
             .get("LOCAL_OLLAMA_API_KEY")
             .map(String::as_str),
         Some("local-no-key-required")

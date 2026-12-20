@@ -148,7 +148,8 @@ struct CatalogProvider {
     provider_type: &'static str,
     #[serde(rename = "apiKeyEnv")]
     api_key_env: &'static str,
-    endpoint: String,
+    #[serde(rename = "endpointEnv")]
+    endpoint_env: &'static str,
 }
 
 #[derive(Serialize)]
@@ -165,6 +166,7 @@ struct CatalogModel {
     #[serde(skip_serializing_if = "Option::is_none")]
     default: Option<bool>,
     routes: [CatalogRoute; 1],
+    limits: serde_json::Value,
     pricing: &'static str,
 }
 
@@ -182,32 +184,36 @@ struct LocalModelCatalog {
 pub struct BuiltLocalModelCatalog {
     pub model_catalog_json: String,
     pub model_endpoint_hosts: String,
-    pub dummy_key_env: BTreeMap<String, String>,
+    pub provider_env: BTreeMap<String, String>,
 }
 
 pub fn build_local_model_catalog(servers: &[DetectedLocalServer]) -> BuiltLocalModelCatalog {
     let mut providers = BTreeMap::new();
     let mut models = Vec::new();
     let mut host_rules = Vec::new();
-    let mut dummy_key_env = BTreeMap::new();
+    let mut provider_env = BTreeMap::new();
 
     for server in servers {
         let kind_str = server.kind.as_str();
         let provider_key = format!("local-{kind_str}");
-        let api_key_env = match server.kind {
-            LocalServerKind::Ollama => "LOCAL_OLLAMA_API_KEY",
-            LocalServerKind::LmStudio => "LOCAL_LMSTUDIO_API_KEY",
+        let (api_key_env, endpoint_env) = match server.kind {
+            LocalServerKind::Ollama => ("LOCAL_OLLAMA_API_KEY", "LOCAL_OLLAMA_BASE_URL"),
+            LocalServerKind::LmStudio => ("LOCAL_LMSTUDIO_API_KEY", "LOCAL_LMSTUDIO_BASE_URL"),
         };
         providers.insert(
             provider_key.clone(),
             CatalogProvider {
                 provider_type: "openai-compatible",
                 api_key_env,
-                endpoint: format!("http://{}:{}/v1/", server.endpoint_host, server.port),
+                endpoint_env,
             },
         );
         host_rules.push(format!("{}:{};http", server.endpoint_host, server.port));
-        dummy_key_env.insert(api_key_env.to_string(), "local-no-key-required".to_string());
+        provider_env.insert(api_key_env.to_string(), "local-no-key-required".to_string());
+        provider_env.insert(
+            endpoint_env.to_string(),
+            format!("http://{}:{}/v1/", server.endpoint_host, server.port),
+        );
 
         let mut seen = HashSet::new();
         for model_name in &server.models {
@@ -225,6 +231,7 @@ pub fn build_local_model_catalog(servers: &[DetectedLocalServer]) -> BuiltLocalM
                     provider: provider_key.clone(),
                     model: model_name.clone(),
                 }],
+                limits: serde_json::json!({"maxInputTokens": 24576, "maxOutputTokens": 4096}),
                 pricing: "unmetered",
             });
         }
@@ -242,6 +249,6 @@ pub fn build_local_model_catalog(servers: &[DetectedLocalServer]) -> BuiltLocalM
     BuiltLocalModelCatalog {
         model_catalog_json,
         model_endpoint_hosts: host_rules.join(","),
-        dummy_key_env,
+        provider_env,
     }
 }
