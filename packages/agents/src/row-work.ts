@@ -40,13 +40,8 @@ import {
   taskSharingSchema,
 } from '@tulipfarm/tables/task-privacy';
 import { resolveTaskWaitingRecipients } from './escalation-recipients.ts';
-import {
-  activeRequirements,
-  completionGate,
-  reconciliationObservationSchema,
-  requirementVerifierSchema,
-  rowOperationExists,
-} from './assignment-evidence.ts';
+import { reconciliationObservationSchema, requirementVerifierSchema } from './assignment-evidence-contracts.ts';
+import { activeRequirements, completionGate, rowOperationExists } from './assignment-evidence.ts';
 import { deliverComment, deliverRowFiles, releaseHeldRow, rowExists, wakeRow } from './row-assignments.ts';
 import {
   cancelReminder,

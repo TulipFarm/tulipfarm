@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { reconciliationObservationSchema, requirementVerifierSchema } from './assignment-evidence-contracts.ts';
 import { hasAssignmentEvidence, relation, type AgentTransaction } from './store.ts';
 import { readOnlyCall } from './tools-catalog.ts';
 
@@ -13,9 +14,7 @@ export const heldReasons = Object.freeze({
 const heldReasonValues: readonly string[] = Object.values(heldReasons);
 export const isHeldReason = (reason: string | null | undefined) => heldReasonValues.includes(reason ?? '');
 
-export const requirementVerifierSchema = z.enum(['readback', 'person']);
 export type RequirementVerifier = z.infer<typeof requirementVerifierSchema>;
-export const reconciliationObservationSchema = z.enum(['completed', 'not-performed', 'still-unknown']);
 
 export type HeldItem =
   | { kind: 'approval'; operationId: string; tool: string; next: 'person' }
