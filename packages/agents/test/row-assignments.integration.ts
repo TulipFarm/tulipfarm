@@ -11,6 +11,7 @@ import { fixture, loadPlatformBaseline } from '../../workspace-storage/test/inte
 import { createInboxSlackNotifier } from '../src/inbox-slack.ts';
 import { invokeAgentChatTool } from '../src/agent-chat-tools.ts';
 import { heldReasons } from '../src/assignment-evidence.ts';
+import { defaultTaskLimits } from '../src/contracts.ts';
 import { createRowAssignments, deliverComment, deliverRowFiles } from '../src/row-assignments.ts';
 import { createRowWork } from '../src/row-work.ts';
 import { changeRowAttachments } from '../src/row-attachments.ts';
@@ -225,8 +226,13 @@ test(
   async t => {
     const { workspace: ws, s, query, agentId, create, assignment, started, engine } = await harness(t);
     await query(`UPDATE ${s}.tf_agent_assignment_limits SET concurrent=5 WHERE agent_id=$1`, [agentId]);
+    const budget = defaultTaskLimits.credits;
+    const unit = budget / 10;
+    assert.ok(Number.isInteger(unit), 'The fixture scales with the default run budget');
+    const cap = 15 * unit;
     await query(
-      `INSERT INTO ${s}.tf_workspace_assignment_limits(concurrent,time_zone,daily_credits) VALUES(10,'Pacific/Kiritimati',150)`,
+      `INSERT INTO ${s}.tf_workspace_assignment_limits(concurrent,time_zone,daily_credits) VALUES(10,'Pacific/Kiritimati',$1)`,
+      [cap],
     );
     const spend = (flow, credits, at) =>
       query(
@@ -237,27 +243,27 @@ test(
 
     const earlier = await create('Earlier row');
     await engine.step(ws.id);
-    assert.equal(started[0].limits.credits, 100, 'Without a cap reached, a run gets the usual 100-credit budget');
+    assert.equal(started[0].limits.credits, budget, 'Without a cap reached, a run gets the default budget');
     const { current_task_id: earlierTask } = await assignment(earlier.id);
     const [{ flow }] = await query(`SELECT flow_id::text AS flow FROM ${s}.tf_agent_tasks WHERE id=$1`, [earlierTask]);
     await query(`UPDATE ${s}.tf_agent_tasks SET status='completed' WHERE id=$1`, [earlierTask]);
-    await spend(flow, 40);
+    await spend(flow, 4 * unit);
     const [{ utc, local }] = await query(
       `SELECT date_trunc('day',clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS utc,
       date_trunc('day',clock_timestamp() AT TIME ZONE 'Pacific/Kiritimati') AT TIME ZONE 'Pacific/Kiritimati' AS local`,
     );
     const localLater = local > utc;
-    await spend(flow, 30, new Date(Math.max(utc.getTime(), local.getTime()) - 60_000));
-    const spentToday = 40 + (localLater ? 0 : 30);
+    await spend(flow, 3 * unit, new Date(Math.max(utc.getTime(), local.getTime()) - 60_000));
+    const spentToday = 4 * unit + (localLater ? 0 : 3 * unit);
 
     const first = await create('First capped row');
     await engine.step(ws.id);
-    const firstCredits = Math.min(100, 150 - spentToday);
+    const firstCredits = Math.min(budget, cap - spentToday);
     assert.equal(started[1].limits.credits, firstCredits);
     const second = await create('Second capped row');
     const third = await create('Third capped row');
     await engine.step(ws.id);
-    const left = 150 - spentToday - firstCredits;
+    const left = cap - spentToday - firstCredits;
     const held = left >= 1 ? third : second;
     if (left >= 1) assert.equal(started[2].limits.credits, left, 'A working run counts its whole budget');
     assert.equal(
