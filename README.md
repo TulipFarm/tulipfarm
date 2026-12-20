@@ -18,7 +18,7 @@ Sales Assistant finds an overdue lead and drafts a follow-up about pricing for 2
 
 ![Sales Assistant finds an overdue lead, drafts a follow-up about pricing for 25 seats and saves it to Leads after approval, without sending an email.](.github/readme/tour.gif)
 
-[Try the Sales Assistant and four other examples](examples/first-workspace/README.md) with fictional data.
+[Browse TulipFarm Packages](https://packages.tulipfarm.ai/) to preview sample records and install starter systems like Sales CRM and Support Desk.
 
 Want to use approvals like this on your team? [Star TulipFarm on GitHub](https://github.com/TulipFarm/tulipfarm) to find it again.
 
