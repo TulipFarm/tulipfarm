@@ -11,7 +11,31 @@ export function GitHubPostAsSetting({ workspaceId, memberLogin }: { workspaceId:
   const changes = useIntegrationChanges();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  if (state.kind !== 'ready' || !state.data.configured) return null;
+  if (state.kind === 'loading') {
+    return (
+      <section aria-labelledby="github-post-as-title" className="space-y-3">
+        <div className="space-y-1">
+          <h2 id="github-post-as-title" className="text-base font-semibold text-foreground">
+            Default GitHub author
+          </h2>
+          <p className="text-sm text-muted-foreground">Loading GitHub author preference…</p>
+        </div>
+      </section>
+    );
+  }
+  if (state.kind === 'failed') {
+    return (
+      <section aria-labelledby="github-post-as-title" className="space-y-3">
+        <h2 id="github-post-as-title" className="text-base font-semibold text-foreground">
+          Default GitHub author
+        </h2>
+        <Alert variant="destructive">
+          <AlertDescription>{githubError(state.error)}</AlertDescription>
+        </Alert>
+      </section>
+    );
+  }
+  if (!state.data.configured) return null;
   const current = state.data.postAs;
   const options: ReadonlyArray<{ value: GitHubPostAs; title: string; description: string }> = [
     {

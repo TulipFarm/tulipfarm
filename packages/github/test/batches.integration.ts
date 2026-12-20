@@ -5,6 +5,7 @@ import { githubFixture } from './fixture.ts';
 import { createConversations } from '../../conversations/dist/index.js';
 import { createGitHubReads } from '@tulipfarm/github/reads';
 import { GitHubAppError } from '@tulipfarm/github/app-provider';
+import { createGitHubPostAsSettings } from '@tulipfarm/github/bot';
 import { createGitHubBatches } from '@tulipfarm/github/batches';
 import { createGitHubBatchDecision } from '@tulipfarm/github/batch-approval';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
@@ -465,20 +466,15 @@ test('a member posts as the bot by default, falls back when uninstalled, and res
     },
   };
   const f = await fixture({ bot });
+  const settings = createGitHubPostAsSettings(f.runtime, { GITHUB_APP_PRIVATE_KEY: 'configured' });
   const decideAs = (view, author) =>
     f.decide(f.one.id, f.member.userId, f.conversationId, view.snapshot.id, {
       digest: view.digest,
       decision: 'approve',
       ...(author ? { author } : {}),
     });
-  const setPostAs = postAs =>
-    f.runtime.transaction(f.one.id, commonCompatibility, tx =>
-      tx.client.query(
-        `INSERT INTO ${f.table('tf_github_member_settings')} (membership_id,post_as) VALUES ($1,$2) ON CONFLICT (membership_id) DO UPDATE SET post_as=EXCLUDED.post_as`,
-        [f.member.membershipId, postAs],
-      ),
-    );
   try {
+    assert.deepEqual(await settings.get(f.one.id, f.member.userId), { configured: true, postAs: 'bot' });
     const proposed = await f.propose([create]);
     assert.equal(proposed.bot, true);
     assert.equal(proposed.postAs, 'bot');
@@ -511,7 +507,11 @@ test('a member posts as the bot by default, falls back when uninstalled, and res
     );
     assert.equal(f.effects.length, before);
 
-    await setPostAs('member');
+    assert.deepEqual(await settings.set(f.one.id, f.member.userId, { postAs: 'member' }), {
+      configured: true,
+      postAs: 'member',
+    });
+    assert.deepEqual(await settings.get(f.one.id, f.member.userId), { configured: true, postAs: 'member' });
     const member = await f.propose([create]);
     assert.equal(member.postAs, 'member');
     const memberApproved = await decideAs(member);
@@ -521,6 +521,13 @@ test('a member posts as the bot by default, falls back when uninstalled, and res
       ['succeeded'],
     );
     assert.doesNotMatch(f.tokens.at(-1), /bot-token/);
+
+    assert.deepEqual(await settings.set(f.one.id, f.member.userId, { postAs: 'ask' }), {
+      configured: true,
+      postAs: 'ask',
+    });
+    const askBatch = await f.propose([create]);
+    assert.equal(askBatch.postAs, 'ask');
   } finally {
     await f.close();
   }

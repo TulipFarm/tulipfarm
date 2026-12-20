@@ -17,13 +17,8 @@ import { authConfig, type registerAuth } from './auth.ts';
 import { routeValidation } from './route-validation.ts';
 import type { createGitHubReads } from '@tulipfarm/github/reads';
 import { GitHubReadError, selectAccountSchema, selectionSchema } from '@tulipfarm/github/read-contracts';
-import {
-  botGrantInputSchema,
-  botGrantListSchema,
-  githubPostAsInputSchema,
-  githubPostAsViewSchema,
-} from '@tulipfarm/github/batch-contracts';
-import type { createGitHubBotGrants, createGitHubPostAsSettings } from '@tulipfarm/github/bot';
+import { githubPostAsInputSchema, githubPostAsViewSchema } from '@tulipfarm/github/batch-contracts';
+import type { createGitHubPostAsSettings } from '@tulipfarm/github/bot';
 import { sourceCheckUnavailable, workspaceUpdatingError } from './security.ts';
 import { requestSession } from './request-session.ts';
 
@@ -63,7 +58,6 @@ export function registerGitHubAccounts(
   auth: Pick<ReturnType<typeof registerAuth>['auth'], 'api'>,
   accounts: ReturnType<typeof createGitHubAccounts> | null,
   reads?: ReturnType<typeof createGitHubReads>,
-  botGrants?: ReturnType<typeof createGitHubBotGrants>,
   onConnected?: (workspaceId: string, userId: string, accountId: string) => Promise<unknown>,
   postAsSettings?: ReturnType<typeof createGitHubPostAsSettings>,
 ) {
@@ -108,36 +102,6 @@ export function registerGitHubAccounts(
       return { ...session, accounts };
     };
     const base = '/workspaces/:workspaceId/github/accounts';
-    const grantsPath = '/workspaces/:workspaceId/github/bot-grants';
-    const grants = () => {
-      if (!botGrants) throw new GitHubAccountError('account-disabled');
-      return botGrants;
-    };
-    routes.get(
-      grantsPath,
-      {
-        logLevel: 'silent',
-        schema: { ...schema('listGitHubBotGrantsV1', botGrantListSchema), params: json(workspaceParams) },
-      },
-      async request => grants().list(workspaceParams.parse(request.params).workspaceId, context(request).userId),
-    );
-    for (const [path, action, operationId] of [
-      [grantsPath, 'add', 'addGitHubBotGrantV1'],
-      [`${grantsPath}/remove`, 'remove', 'removeGitHubBotGrantV1'],
-    ] as const)
-      routes.post(
-        path,
-        {
-          logLevel: 'silent',
-          schema: {
-            ...schema(operationId, botGrantListSchema),
-            params: json(workspaceParams),
-            body: json(botGrantInputSchema),
-          },
-        },
-        async request =>
-          grants()[action](workspaceParams.parse(request.params).workspaceId, context(request).userId, request.body),
-      );
     const postAsPath = '/workspaces/:workspaceId/github/post-as';
     const postAs = () => {
       if (!postAsSettings) throw new GitHubAccountError('account-disabled');

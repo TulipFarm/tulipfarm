@@ -309,7 +309,7 @@ export function createGitHubBatches(options: BatchOptions) {
             await check(tx, claimed.actor, claimed.row.snapshot);
             flushDeferredRemoteSourceChecks();
             try {
-              await requireWriteTarget(operation, credential, fetcher, true);
+              await requireWriteTarget(operation, credential, fetcher, true, claimed.author === 'bot');
             } catch (error) {
               if (error instanceof GitHubBatchError && error.code === 'batch-conflict')
                 return { status: 'rejected', result: null };

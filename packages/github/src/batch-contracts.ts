@@ -338,15 +338,3 @@ export class GitHubBatchError extends Error {
   }
 }
 
-export const botRepositorySchema = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .regex(/^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9._-]{1,100}$/);
-export const botGrantInputSchema = z.strictObject({ memberId: z.uuid(), repository: botRepositorySchema });
-export const botGrantListSchema = z.strictObject({
-  configured: z.boolean(),
-  manage: z.boolean(),
-  grants: z.array(z.strictObject({ memberId: z.uuid(), repository: z.string() })).max(10000),
-});
-export type BotGrantList = z.infer<typeof botGrantListSchema>;

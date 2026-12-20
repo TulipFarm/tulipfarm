@@ -67,7 +67,8 @@ let loseResponse = false,
   failRead = false,
   delayRead = 0;
 f.setProvider(async (url, init) => {
-  if (init.method === 'GET') return Response.json(String(url).includes('?') ? effects : { id: 1 });
+  if (init.method === 'GET')
+    return Response.json(String(url).includes('?') ? effects : { id: 1, permissions: { push: true } });
   const issue = { id: 100 + effects.length, number: effects.length + 1, ...JSON.parse(init.body), user: { id: 123 } };
   effects.push(issue);
   if (loseResponse) throw new Error('Lost acknowledgement');

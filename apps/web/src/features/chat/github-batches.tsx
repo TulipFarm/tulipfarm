@@ -63,8 +63,6 @@ export function GitHubBatches({
     try {
       const decision = action === 'approve' || action === 'reject';
       await writesAllowed();
-      const chosenAuthor =
-        batch.postAs === 'ask' ? (authors[batch.snapshot.id] ?? 'bot') : batch.postAs === 'bot' ? 'bot' : 'member';
       const response = await fetch(`${base}/${batch.snapshot.id}/${decision ? 'decision' : action}`, {
         method: 'POST',
         credentials: 'include',
@@ -73,7 +71,9 @@ export function GitHubBatches({
           ? JSON.stringify({
               digest: batch.digest,
               decision: action,
-              ...(action === 'approve' && batch.bot ? { author: chosenAuthor } : {}),
+              ...(action === 'approve' && batch.bot && batch.postAs === 'ask'
+                ? { author: authors[batch.snapshot.id] ?? 'bot' }
+                : {}),
             })
           : null,
         signal: AbortSignal.timeout(120000),

@@ -37,7 +37,7 @@ import { createPlanUsage } from './plan-usage.ts';
 import { registerUsage } from './usage.ts';
 import { registerGitHubInvestigation } from './github-investigation.ts';
 import { createGitHubInvestigation } from '@tulipfarm/github/investigation';
-import { createGitHubBotGrants, createGitHubPostAsSettings } from '@tulipfarm/github/bot';
+import { createGitHubPostAsSettings } from '@tulipfarm/github/bot';
 import { createGitHubReads } from '@tulipfarm/github/reads';
 import { withGitHubSourceAuthorization } from '@tulipfarm/github/source-runtime';
 import { withKnowledgeSourceAuthorization } from '@tulipfarm/knowledge';
@@ -257,7 +257,6 @@ export function buildApp(
           auth.auth,
           github,
           runtime && github ? createGitHubReads({ runtime, accounts: github }) : undefined,
-          runtime && github ? createGitHubBotGrants(runtime) : undefined,
           copilot
             ? (workspaceId, userId, accountId) => copilot.useGitHubAccount(workspaceId, userId, accountId, true)
             : undefined,
