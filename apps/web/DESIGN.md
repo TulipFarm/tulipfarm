@@ -160,8 +160,7 @@ on 25 October 2026.
   without approval). Exceptions: the app is a client-rendered single-page app
   behind sign-in, so it is not readable with JavaScript off. Colors, type,
   motion, and shadows must come from Sprout's `tulipfarm` theme. Must-keep
-  assets: `public/logo-ink.svg`, `public/logo-white.svg`, favicons, and the
-  research-preview status.
+  assets: `public/logo-ink.svg`, `public/logo-white.svg` and favicons.
 
 ## Personas
 

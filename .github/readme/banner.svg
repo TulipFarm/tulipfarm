@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="520" viewBox="0 0 1280 520" role="img" aria-labelledby="t d">
 <title id="t">TulipFarm</title>
-<desc id="d">TulipFarm. One platform to build and run your business operations with agents. Open source. Connected records, decisions, and actions across operations. Bring your existing tools and replace them at your own pace. Research preview, open to everyone.</desc>
+<desc id="d">TulipFarm. One platform to build and run your business operations with agents. Open source. Connected records, decisions, and actions across operations. Bring your existing tools and replace them at your own pace. TulipFarm Cloud is open to everyone.</desc>
 <defs>
 <filter id="grain" x="0" y="0" width="100%" height="100%">
 <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="3" seed="4" stitchTiles="stitch"/>
@@ -32,7 +32,7 @@
 <g transform="translate(80 408)">
 <rect width="266" height="38" rx="19" fill="#188038"/>
 <circle cx="22" cy="19" r="4" fill="#bff5cf"/><circle cx="22" cy="19" r="8" fill="#bff5cf" fill-opacity="0.25"/>
-<text x="38" y="24" font-family="'Geist Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="600" letter-spacing="1.8" fill="#ffffff">RESEARCH PREVIEW · 2026</text>
+<text x="38" y="24" font-family="'Geist Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="600" letter-spacing="1.8" fill="#ffffff">TULIPFARM CLOUD</text>
 </g>
 <text x="364" y="432" font-family="Geist, Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" fill="#5d6166">Open to everyone.</text>
 

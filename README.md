@@ -1,8 +1,8 @@
 # TulipFarm
 
-An open-source workspace for AI agents, shared tables and workflows. Connect your tools, give agents access to your records and documents, and choose which actions need your approval.
+**Build and run your business operations with AI.** Start with one process, then reuse the same records, knowledge and workflows across teams. Connect your tools and choose which actions need approval.
 
-**Run locally on macOS or Linux** · Requires Docker · Research preview
+**Run locally on macOS or Linux** · Requires Docker · Open source
 
 ```sh
 curl -fsSL https://tulipfarm.ai/install.sh | sh
@@ -106,7 +106,7 @@ Bring the tools you already use and replace them at your own pace. The repositor
 
 ## Get started
 
-**Cloud.** [Sign up at tulipfarm.ai](https://tulipfarm.ai). The research preview is open to everyone, your first sign-up includes $50 in free credits, and no card is needed. Paid plans aren't public yet.
+**Cloud.** [Sign up at tulipfarm.ai](https://tulipfarm.ai). TulipFarm Cloud is free for now within [usage limits](https://tulipfarm.ai/pricing/). No card or automatic charges. Your first workspace includes a one-time allowance. Check Usage for your balance or contact support to request more.
 
 **Self-host.** Free under AGPL-3.0-only. Follow the [self-hosting guide](https://tulipfarm.ai/docs/self-hosting/) and [self-host/README.md](self-host/README.md). Self-hosted installs are unsupported: you run the servers, upgrades and security.
 
@@ -125,9 +125,9 @@ A TypeScript monorepo using pnpm workspaces, Turborepo, and PostgreSQL with pgve
 | `packages/`   | Shared domain packages                             |
 | `self-host/`  | Self-hosting files ([README](self-host/README.md)) |
 
-## Research preview and community
+## Community
 
-TulipFarm is early and changes quickly. Tell us what breaks and what you'd want an agent to do: [open an issue](https://github.com/TulipFarm/tulipfarm/issues), post in [r/TulipFarmAI](https://www.reddit.com/r/TulipFarmAI/) or email [hello@tulipfarm.ai](mailto:hello@tulipfarm.ai).
+Tell us what you're building and where you need help: [open an issue](https://github.com/TulipFarm/tulipfarm/issues), post in [r/TulipFarmAI](https://www.reddit.com/r/TulipFarmAI/) or email [hello@tulipfarm.ai](mailto:hello@tulipfarm.ai).
 
 [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)
 
