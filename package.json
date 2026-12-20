@@ -1,7 +1,7 @@
 {
   "name": "tulipfarm",
   "description": "TulipFarm: describe business operations in chat; agents build and run the records, knowledge, and automations to do them.",
-  "license": "AGPL-3.0-only",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.5.3",

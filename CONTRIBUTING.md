@@ -41,4 +41,4 @@ example `fix(api): reject expired invitations` or `docs: clarify setup`.
 ## License
 
 By contributing, you agree that your contributions are licensed under the
-[AGPL-3.0](LICENSE) and the terms of the CLA.
+[MIT](LICENSE) and the terms of the CLA.

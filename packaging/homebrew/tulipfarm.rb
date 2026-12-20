@@ -2,7 +2,7 @@ class Tulipfarm < Formula
   desc "One-command local and self-hosted launcher for TulipFarm"
   homepage "https://tulipfarm.ai"
   version "0.1.3"
-  license "AGPL-3.0-only"
+  license "MIT"
 
   on_macos do
     if Hardware::CPU.arm?

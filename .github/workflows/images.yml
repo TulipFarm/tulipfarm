@@ -206,7 +206,7 @@ jobs:
             --label "org.opencontainers.image.source=https://github.com/$REPOSITORY"
             --label "org.opencontainers.image.revision=$COMMIT"
             --label "org.opencontainers.image.version=$VERSION"
-            --label "org.opencontainers.image.licenses=AGPL-3.0-only"
+            --label "org.opencontainers.image.licenses=MIT"
             --tag "$name:$VERSION-$ARCH")
           if [[ -n "$TARGET" ]]; then args+=(--target "$TARGET"); fi
           if [[ "$PUSH" == true ]]; then args+=(--push); else args+=(--load); fi

@@ -108,7 +108,7 @@ Bring the tools you already use and replace them at your own pace. The repositor
 
 **Cloud.** [Sign up at tulipfarm.ai](https://tulipfarm.ai). TulipFarm Cloud is free for now within [usage limits](https://tulipfarm.ai/pricing/). No card or automatic charges. Your first workspace includes a one-time allowance. Check Usage for your balance or contact support to request more.
 
-**Self-host.** Free under AGPL-3.0-only. Follow the [self-hosting guide](https://tulipfarm.ai/docs/self-hosting/) and [self-host/README.md](self-host/README.md). Self-hosted installs are unsupported: you run the servers, upgrades and security.
+**Self-host.** Free under MIT. Follow the [self-hosting guide](https://tulipfarm.ai/docs/self-hosting/) and [self-host/README.md](self-host/README.md). Self-hosted installs are unsupported: you run the servers, upgrades and security.
 
 **Develop locally.** `pnpm install && pnpm dev` starts PostgreSQL, Temporal and S3-compatible storage with Docker Compose, then the apps. See [DEVELOPMENT.md](DEVELOPMENT.md) for prerequisites and commands.
 
@@ -133,7 +133,7 @@ Tell us what you're building and where you need help: [open an issue](https://gi
 
 ## License
 
-[GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`).
+[MIT License](LICENSE) (`MIT`).
 
 <div align="center">
 <br>

@@ -148,7 +148,7 @@ on 25 October 2026.
 - **Why it's different:** People set the approval gates, so agents propose and
   a person approves the actions that matter. It replaces the copy and paste
   between a CRM, docs, the inbox, and spreadsheets, and it is open source
-  (AGPL-3.0) and self-hostable.
+  (MIT) and self-hostable.
 - **Surfaces:** workspace app: chat, Bud, Canvas, tables, files, agents, skills,
   workflows, connections, settings (Operate); auth and workspace signup
   (Persuade/Convert). The marketing site and docs live outside this repository.
