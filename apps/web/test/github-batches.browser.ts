@@ -242,7 +242,7 @@ try {
   await page.getByRole('button', { name: 'Approve exact batch' }).click();
   await page
     .getByText(/Posts as the TulipFarm bot/)
-    .first()
+    .last()
     .waitFor();
   await page.getByRole('heading', { name: '1. issue.create · succeeded', exact: true }).last().waitFor();
   assert.equal(effects.length, 3);
