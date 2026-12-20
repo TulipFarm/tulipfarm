@@ -3,6 +3,7 @@ pub mod discovery;
 pub mod docker;
 pub mod env_file;
 pub mod home;
+mod ollama;
 pub mod types;
 
 use std::collections::BTreeMap;
@@ -36,6 +37,7 @@ Commands:
   status          Show mode, URL, health, and container status
   logs [service]  Tail container logs
   auth            Re-run credential discovery and update AI providers
+  ollama-setup <model>  Create a separate local model for chat (uses more memory)
   promote         Promote local single-user setup to small-team HTTPS mode
   upgrade         Pull latest images and restart
   doctor          Check Docker, permissions, and health
@@ -384,6 +386,18 @@ pub async fn run_cli(argv: &[String], runtime: &CliRuntime) -> i32 {
         "status" => run_status_command(runtime).await,
         "logs" => run_logs_command(runtime, &flags).await,
         "auth" => run_auth_command(runtime, &flags).await,
+        "ollama-setup" => match ollama::setup(&parsed.positionals[1..]).await {
+            Ok(alias) => {
+                runtime.output.out(&format!(
+                    "Created {alias}. Run `tulipfarm web --reconfigure`, connect Ollama, then select {alias} in chat."
+                ));
+                0
+            }
+            Err(error) => {
+                runtime.output.err(&format!("Ollama setup failed: {error}"));
+                1
+            }
+        },
         "promote" => run_promote_command(runtime, &flags).await,
         "upgrade" => run_upgrade_command(runtime).await,
         "doctor" => run_doctor_command(runtime).await,

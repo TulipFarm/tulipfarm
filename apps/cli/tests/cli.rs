@@ -17,6 +17,18 @@ use tulipfarm_cli::types::{
 
 struct SilentPrompter;
 
+#[test]
+fn ollama_setup_requires_one_explicit_model() -> Result<(), std::io::Error> {
+    for args in [vec!["ollama-setup"], vec!["ollama-setup", "one", "two"]] {
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_tulipfarm"))
+            .args(args)
+            .output()?;
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("ollama-setup <model>"));
+    }
+    Ok(())
+}
+
 impl Prompter for SilentPrompter {
     fn confirm(&self, _question: &str, default_yes: bool) -> bool {
         default_yes
