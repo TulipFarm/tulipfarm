@@ -43,6 +43,7 @@ export type AgentTransaction = AuthorizationTransaction;
 export const agentCompatibility = commonCompatibility;
 export const hasChatReminders = (tx: AgentTransaction) => 'commonVersion' in tx && Number(tx.commonVersion) >= 156;
 export const hasPushDeliveries = (tx: AgentTransaction) => 'commonVersion' in tx && Number(tx.commonVersion) >= 157;
+export const hasAssignmentEvidence = (tx: AgentTransaction) => 'commonVersion' in tx && Number(tx.commonVersion) >= 159;
 const activationSchema = z.object({
   id: uuidSchema,
   agent_id: uuidSchema,

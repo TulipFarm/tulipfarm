@@ -10,6 +10,7 @@ test('a run reply ends with a status line, which is removed from the progress no
     reason: null,
     wakeAt: null,
     waitFor: [],
+    evidence: [],
     note: 'Sent the quote.',
   });
   const waiting = readRunReply('Drafted it.\nSTATUS: waiting Which supplier should I use?', now);
@@ -25,4 +26,16 @@ test('a wake time is kept only when it is in the future and at most 30 days ahea
   assert.equal(wake('2026-12-21T00:00:00Z'), null);
   assert.equal(wake('2026-11-19T00:00:00Z'), null);
   assert.equal(wake('tomorrow'), null);
+});
+
+test('evidence lines name a requirement and an exact record, and are removed from the progress note', () => {
+  const requirement = '6f1c2f0e-5d1a-4a8e-9a49-0c1d2e3f4a5b';
+  const reply = readRunReply(
+    `Read the order back.\nEVIDENCE: ${requirement} ORD-42 Status reads shipped\nEVIDENCE: not-a-uuid ORD-1 x\nSTATUS: done`,
+    now,
+  );
+  assert.deepEqual(reply.evidence, [
+    { requirementId: requirement, recordId: 'ORD-42', summary: 'Status reads shipped' },
+  ]);
+  assert.equal(reply.note, 'Read the order back.\nEVIDENCE: not-a-uuid ORD-1 x');
 });
