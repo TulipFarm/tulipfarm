@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type Ref } from 'react';
 import { z } from 'zod';
 import { Badge, type BadgeVariant } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
@@ -145,6 +145,7 @@ export function foldRepeats(items: ThreadItem[]) {
 }
 
 export function RowThreadPanel({
+  commentRef,
   workspaceId,
   tableId,
   rowId,
@@ -157,6 +158,7 @@ export function RowThreadPanel({
   rowId: string;
   changed?: () => void;
   conversationOnly?: boolean;
+  commentRef?: Ref<HTMLTextAreaElement>;
   noun?: string;
 }) {
   const { api, read } = useRowThread(workspaceId, tableId, rowId);
@@ -314,6 +316,7 @@ export function RowThreadPanel({
         }}
       >
         <BareText
+          ref={commentRef}
           aria-label="Comment"
           placeholder={thread?.assignment ? 'Leave a comment, or give the agent more direction…' : 'Leave a comment…'}
           value={draft}

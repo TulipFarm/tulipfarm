@@ -77,6 +77,7 @@ export function tasksApi() {
       ...row.values,
     },
   });
+  const activityOverrides = new Map();
   const activity = () => ({
     tableId,
     tasks: [...rows.values()]
@@ -91,6 +92,7 @@ export function tasksApi() {
         updatedAt: '2026-11-21T10:00:00.000Z',
         run: null,
         note: null,
+        ...activityOverrides.get(row.id),
       })),
     comments: [],
     me: membership.membershipId,
@@ -159,6 +161,7 @@ export function tasksApi() {
       if (path === teammatePhoto) return route.fulfill({ status: 200, contentType: 'image/png', body: photoPng });
       if (path === `${base}/tasks-table`) return json({ tableId });
       if (path === `${base}/tasks/activity`) return json(activity());
+      if (path.endsWith('/clarifications') && method === 'GET') return json({ items: [] });
       if (path === `${base}/tasks/keys`)
         return json({
           tableId,
@@ -259,7 +262,7 @@ export function tasksApi() {
     return json({ kind: 'available', ...record(row) });
   }
 
-  return { rows, reminders, thread, writes, unhandled, route };
+  return { rows, reminders, thread, writes, unhandled, route, activityOverrides };
 }
 
 export async function until(check, message, timeout = 10_000) {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import { BrandIcon } from '@tulipfarm/sprout/brand-icon';
 import { Button } from '@tulipfarm/sprout/button';
 import { Field } from '@tulipfarm/sprout/field';
@@ -45,13 +45,18 @@ export function TaskClarificationCard({
   tableId,
   rowId,
   onAnswered,
+  fallback,
+  waiting,
 }: {
   workspaceId: string;
   tableId: string;
   rowId: string;
   onAnswered: () => Promise<void>;
+  fallback?: ReactNode;
+  waiting: boolean;
 }) {
   const [items, setItems] = useState<TaskClarificationView[]>([]);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [valuesById, setValuesById] = useState<Record<string, Record<string, string>>>({});
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -62,8 +67,12 @@ export function TaskClarificationCard({
         `${apiOrigin}/v1/workspaces/${workspaceId}/tables/${tableId}/rows/${rowId}/clarifications`,
         { credentials: 'include' },
       );
-      if (!response.ok) return;
+      if (!response.ok) {
+        setLoadState('failed');
+        return;
+      }
       const data = (await response.json()) as ClarificationsResponse;
+      setLoadState('ready');
       setItems(data.items ?? []);
       setValuesById(prev => {
         const next = { ...prev };
@@ -81,7 +90,9 @@ export function TaskClarificationCard({
         }
         return next;
       });
-    } catch {}
+    } catch {
+      setLoadState('failed');
+    }
   }, [workspaceId, tableId, rowId]);
 
   useEffect(() => {
@@ -92,7 +103,25 @@ export function TaskClarificationCard({
     return () => window.clearInterval(timer);
   }, [load]);
 
-  if (items.length === 0) return null;
+  if (items.length === 0 && waiting && loadState !== 'ready') {
+    if (loadState === 'loading') return <p role="status">Loading questions…</p>;
+    return (
+      <div role="alert" className="flex flex-wrap items-center gap-2">
+        <span>Could not load questions.</span>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            setLoadState('loading');
+            void load();
+          }}
+        >
+          Retry questions
+        </Button>
+      </div>
+    );
+  }
+  if (items.length === 0) return fallback ?? null;
 
   const setField = (clarificationId: string, fieldId: string, value: string) => {
     setValuesById(prev => ({

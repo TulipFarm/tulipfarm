@@ -1,9 +1,8 @@
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { Badge } from '@tulipfarm/sprout/badge';
+import { MessageResponse } from '@tulipfarm/sprout/message-response';
 import { Button } from '@tulipfarm/sprout/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@tulipfarm/sprout/collapsible';
-import { Status, type StatusState } from '@tulipfarm/sprout/status';
 import type { TableWorkspace } from '@/features/tables/references';
 import { useRowThread } from '@/features/tables/row-thread';
 import { TableRequestError } from '@/features/tables/request-state';
@@ -11,7 +10,7 @@ import { GitHubTaskSourceCard } from '@/features/chat/github-investigation-card'
 import { taskCredits, type TaskSummary } from '@/features/tasks/api';
 import { ExecutionStageBar, executionPhaseFromCard, GroupedExecutionSteps } from '@/features/tasks/execution-steps';
 import type { TaskCard } from './api';
-import { currentStep, duration, sentence, useAssignmentRun } from './live';
+import { currentStep, duration, sentence } from './live';
 
 export const stateLabels = {
   queued: 'Queued',
@@ -27,41 +26,82 @@ export function taskStateLabel(card: Pick<TaskCard, 'state' | 'needsMe'>): strin
   return stateLabels[card.state];
 }
 
-function agentStage(
-  card: Pick<TaskCard, 'state' | 'needsMe'>,
-  run: TaskSummary | undefined,
-): { label: string; badge: 'secondary' | 'warning' | 'destructive' | 'success' | 'outline'; status: StatusState } {
-  if (card.state === 'working') return { label: 'Working', badge: 'secondary', status: 'running' };
-  if (card.state === 'queued') return { label: 'Queued', badge: 'secondary', status: 'paused' };
+type WorkProps = { card: TaskCard; workspace: TableWorkspace; run: TaskSummary | undefined };
+
+function needsApproval(run: TaskSummary | undefined) {
+  return run?.status === 'waiting-approval' || (run?.status === 'paused' && run.pauseReason === 'approval');
+}
+
+export function CurrentWork({ card, workspace, run, reply }: WorkProps & { reply: () => void }) {
+  const activity = card.activity;
+  const latest = activity?.run;
   if (card.state === 'waiting') {
-    if (run?.status === 'waiting-approval') return { label: 'Needs approval', badge: 'warning', status: 'warning' };
-    if (run?.status === 'waiting-clarification') return { label: 'Needs answer', badge: 'warning', status: 'warning' };
-    if (run?.status === 'paused') return { label: 'Paused', badge: 'warning', status: 'paused' };
-    return { label: card.needsMe ? 'Waiting for you' : 'Waiting for input', badge: 'warning', status: 'warning' };
+    const approval = needsApproval(run);
+    const canReply =
+      run?.status === 'waiting-clarification' ||
+      ((!latest || run?.status === 'completed') && Boolean(activity?.reason));
+    return (
+      <div className="space-y-3 border-l-2 border-l-warning pl-4">
+        <p className="text-base font-medium wrap-anywhere">
+          {activity?.reason
+            ? sentence(activity.reason)
+            : approval
+              ? 'Approval needed to continue'
+              : run?.status === 'paused'
+                ? 'Paused'
+                : canReply
+                  ? 'Needs answer'
+                  : 'Waiting for input'}
+        </p>
+        {approval && latest ? (
+          <Button
+            nativeButton={false}
+            render={
+              <Link
+                to="/$workspaceSlug/agent-tasks/$taskId"
+                params={{ workspaceSlug: workspace.slug, taskId: latest.taskId }}
+              />
+            }
+          >
+            Review &amp; approve
+          </Button>
+        ) : canReply ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant={card.needsMe ? 'default' : 'outline'} onClick={reply}>
+              Reply in thread
+            </Button>
+            {!card.needsMe && (
+              <span className="text-sm text-muted-foreground">Waiting on a task watcher to respond.</span>
+            )}
+          </div>
+        ) : null}
+      </div>
+    );
   }
-  if (card.state === 'failed') return { label: 'Stopped', badge: 'destructive', status: 'error' };
-  if (card.state === 'done') return { label: 'Done', badge: 'success', status: 'success' };
-  return { label: 'Not started', badge: 'outline', status: 'pending' };
+  if (card.state === 'done' && activity?.note?.body) return <MessageResponse>{activity.note.body}</MessageResponse>;
+  if (card.state === 'working')
+    return <p aria-live="polite">{currentStep(run) ?? activity?.reason ?? 'Working on this task…'}</p>;
+  if (card.state === 'failed' && activity?.reason)
+    return <p className="text-destructive">{sentence(activity.reason)}</p>;
+  if (card.state === 'queued') return <p>Waiting for a turn to start.</p>;
+  if (!latest && !card.state) return <p>Not started yet.</p>;
+  return null;
 }
 
 export function AgentWork({
   card,
   tableId,
   workspace,
-  me,
+  run,
   now,
   refresh,
-}: {
-  card: TaskCard;
+}: WorkProps & {
   tableId: string;
-  workspace: TableWorkspace;
-  me: string | undefined;
   now: number;
   refresh: () => Promise<void>;
 }) {
   const activity = card.activity;
   const latest = activity?.run;
-  const run = useAssignmentRun(workspace.id, activity, me);
   const { api, read } = useRowThread(workspace.id, tableId, card.id);
   const thread = read.state.kind === 'ready' ? read.state.data : null;
   const [busy, setBusy] = useState(false);
@@ -79,7 +119,6 @@ export function AgentWork({
       setBusy(false);
     }
   };
-  const step = currentStep(run);
   const wallElapsed = latest
     ? (latest.endedAt ? new Date(latest.endedAt).getTime() : now) - new Date(latest.startedAt).getTime()
     : 0;
@@ -89,114 +128,52 @@ export function AgentWork({
   const completedSteps = run ? run.activity.filter(item => item.status === 'completed').length : 0;
   const credits = run && run.cost.chargedCreditUnits !== '0' ? taskCredits(run.cost.chargedCreditUnits) : null;
   const runs = thread?.runs ?? [];
-  const stage = agentStage(card, run);
   const phase = executionPhaseFromCard(card.state, run?.status);
-  const waitingApproval = card.state === 'waiting' && run?.status === 'waiting-approval';
+  const waitingApproval = card.state === 'waiting' && needsApproval(run);
   const showRunNow =
     thread?.assignment?.canRunNow && card.state !== 'working' && card.state !== 'queued' && !waitingApproval;
 
   return (
     <section className="space-y-4" aria-label="Agent work">
-      <div className="space-y-3 rounded-lg border bg-card p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Badge variant={stage.badge}>
-              <Status state={stage.status} size="sm" tooltip={false} aria-hidden="true" />
-              {stage.label}
-            </Badge>
-            {latest && (
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {activeMs > 0 ? `${displayDuration} active` : displayDuration}
-                {' · '}
-                {run && run.activity.length > 0
-                  ? `${completedSteps}/${run.activity.length} steps`
-                  : `${steps} ${steps === 1 ? 'step' : 'steps'}`}
-                {credits ? ` · ${credits} credits` : ''}
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-1.5">
-            {run && latest && (
-              <Button
-                size="sm"
-                variant="outline"
-                nativeButton={false}
-                render={
-                  <Link
-                    to="/$workspaceSlug/agent-tasks/$taskId"
-                    params={{ workspaceSlug: workspace.slug, taskId: latest.taskId }}
-                  />
-                }
-              >
-                Full run
-              </Button>
-            )}
-            {showRunNow && (
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => void act(api.runNow)}>
-                Run now
-              </Button>
-            )}
-          </div>
-        </div>
-        <ExecutionStageBar phase={phase} hasCompletedSteps={completedSteps > 0} />
-      </div>
-
-      {card.state === 'waiting' && (
-        <div className="space-y-2.5 rounded-lg border border-border border-l-2 border-l-warning bg-card p-4">
-          <p className="text-sm font-medium">
-            {waitingApproval
-              ? 'Approval needed to continue'
-              : card.needsMe
-                ? 'Waiting for your input'
-                : 'Waiting for input'}
-          </p>
-          <p className="text-sm text-muted-foreground">
-            {activity?.reason ? `${sentence(activity.reason)} ` : ''}
-            {card.needsMe
-              ? 'Review the current step or reply in the thread to continue.'
-              : 'Waiting on a task watcher to respond.'}
-          </p>
-          {waitingApproval && latest && (
-            <div className="pt-1">
-              <Button
-                size="sm"
-                variant="default"
-                nativeButton={false}
-                render={
-                  <Link
-                    to="/$workspaceSlug/agent-tasks/$taskId"
-                    params={{ workspaceSlug: workspace.slug, taskId: latest.taskId }}
-                  />
-                }
-              >
-                Review &amp; approve
-              </Button>
+      {(latest || showRunNow || !card.state) && (
+        <div className="space-y-3 border-t pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {latest && (
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {activeMs > 0 ? `${displayDuration} active` : displayDuration}
+                  {' · '}
+                  {run && run.activity.length > 0
+                    ? `${completedSteps}/${run.activity.length} steps`
+                    : `${steps} ${steps === 1 ? 'step' : 'steps'}`}
+                  {credits ? ` · ${credits} credits` : ''}
+                </span>
+              )}
             </div>
-          )}
-        </div>
-      )}
-
-      {card.state === 'failed' && activity?.reason && (
-        <div className="space-y-1 rounded-lg border border-border border-l-2 border-l-destructive bg-card p-4">
-          <p className="text-sm font-medium text-destructive">Run stopped</p>
-          <p className="text-sm text-muted-foreground">{sentence(activity.reason)}</p>
-        </div>
-      )}
-
-      {card.state === 'queued' && (
-        <p className="rounded-lg border bg-card p-3.5 text-sm text-muted-foreground">Waiting for a turn to start.</p>
-      )}
-
-      {!latest && !card.state && (
-        <p className="rounded-lg border bg-card p-3.5 text-sm text-muted-foreground">Not started yet.</p>
-      )}
-
-      {card.state === 'working' && step && (
-        <div className="rounded-lg border border-border border-l-2 border-l-info bg-card px-4 py-3">
-          <p className="text-xs font-medium text-muted-foreground">Currently running</p>
-          <p className="mt-1 text-sm font-medium" aria-live="polite">
-            {step}
-          </p>
+            <div className="flex items-center gap-1.5">
+              {run && latest && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  nativeButton={false}
+                  render={
+                    <Link
+                      to="/$workspaceSlug/agent-tasks/$taskId"
+                      params={{ workspaceSlug: workspace.slug, taskId: latest.taskId }}
+                    />
+                  }
+                >
+                  Full run
+                </Button>
+              )}
+              {showRunNow && (
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => void act(api.runNow)}>
+                  Run now
+                </Button>
+              )}
+            </div>
+          </div>
+          <ExecutionStageBar phase={phase} hasCompletedSteps={completedSteps > 0} />
         </div>
       )}
 

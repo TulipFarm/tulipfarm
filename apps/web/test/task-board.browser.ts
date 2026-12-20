@@ -18,6 +18,54 @@ try {
   page.on('pageerror', error => errors.push(String(error)));
   await api.route(page);
 
+  for (const viewport of [
+    { width: 375, height: 812 },
+    { width: 1440, height: 900 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto(`${origin}/acme/tasks/TUL-003`);
+    const question = page.getByText('Which launch date should the note use?');
+    await question.waitFor();
+    const box = await question.boundingBox();
+    assert.ok(box && box.y > 0 && box.y + box.height < viewport.height, `Question visible at ${viewport.width}`);
+    for (const label of ['Ops Helper', 'Waiting for input']) {
+      const identity = await page.getByText(label, { exact: true }).boundingBox();
+      assert.ok(identity && identity.y < box.y);
+    }
+    const reply = page.getByRole('button', { name: 'Reply in thread' });
+    const action = await reply.boundingBox();
+    const reporter = await page.getByText('Reporter', { exact: true }).boundingBox();
+    assert.ok(
+      action && reporter && action.y >= box.y && action.y + action.height < Math.min(viewport.height, reporter.y),
+    );
+    await reply.click();
+    assert.ok(await page.getByRole('textbox', { name: 'Comment' }).evaluate(el => el === document.activeElement));
+  }
+  const reply = page.getByRole('button', { name: 'Reply in thread' });
+  await page.route('**/clarifications', route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  await page.reload();
+  await page.getByText('Could not load questions.').waitFor();
+  assert.equal(await reply.count(), 0);
+  await page.getByRole('button', { name: 'Retry questions' }).click();
+  await reply.waitFor();
+  const run = { taskId: rowId(8), startedAt: '2026-11-21T09:00:00Z', endedAt: null, outcome: null, steps: 1 };
+  api.activityOverrides.set(rowId(3), { sponsorMembershipId: rowId(6), run, reason: 'Waiting for approval' });
+  await page.reload();
+  await page.getByText('Waiting for approval.').waitFor();
+  assert.equal(await reply.count(), 0);
+  assert.equal(await page.getByText('Review & approve').count(), 0);
+  api.activityOverrides.set(rowId(3), {
+    sponsorMembershipId: rowId(6),
+    run,
+    runState: 'working',
+    reason: null,
+    note: { body: 'Previous run message', createdAt: '2026-11-20T10:00:00Z' },
+  });
+  await page.reload();
+  await page.getByText('Working on this task…').waitFor();
+  assert.equal(await page.getByText('Previous run message').count(), 0);
+  api.activityOverrides.clear();
+  await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto(`${origin}/acme/tasks`);
   const board = page.getByRole('region', { name: 'Tasks by status', exact: true });
   await board.waitFor();

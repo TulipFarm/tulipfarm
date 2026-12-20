@@ -26,7 +26,6 @@ import { toast } from '@tulipfarm/sprout/toast';
 import { BareText } from '@/components/ui/bare-text';
 import { RefreshingIndicator } from '@/components/read-feedback';
 import { useFeatureChanges, useFeatureRead } from '@/lib/query';
-import { useFlag } from '@/lib/feature-flags';
 import { tableApi, type TableApi, type TableDataRow, type TableDefinition } from '@/features/tables/api';
 import { FieldInput } from '@/features/tables/field-input';
 import { RecordMutationFeedback, useRecordMutation } from '@/features/tables/record-mutation';
@@ -36,12 +35,13 @@ import type { TableValues } from '@/features/tables/review-contracts';
 import { DescriptionFiles } from '@/features/tables/row-attachments';
 import { RowThreadPanel } from '@/features/tables/row-thread';
 import { CodeSessionTaskSection } from '@/features/code-sessions/CodeSessionTaskSection';
+import { useFlag } from '@/lib/feature-flags';
 import type { Actor } from '@/features/tables/actors';
 import { useSharingCandidates } from '@/features/agents/sharing';
 import { taskCards, type TaskCard } from './api';
-import { AgentWork, taskStateLabel } from './agent-work';
+import { AgentWork, CurrentWork, taskStateLabel } from './agent-work';
 import { TaskClarificationCard } from './TaskClarificationCard';
-import { useNow } from './live';
+import { useAssignmentRun, useNow } from './live';
 import { applyTaskMove, taskMove, type TaskMove } from './moves';
 import { TaskReminders } from './reminders';
 import type { TaskBoardSearch } from './search';
@@ -161,6 +161,8 @@ function TaskLoaded({
     void changed({ keys: [['tables', 'row-thread', workspace.id, task.tableId, task.rowId]] });
   }, [signature, refresh, changed, workspace.id, task.tableId, task.rowId]);
   const now = useNow(card.state === 'working' || card.state === 'queued');
+  const run = useAssignmentRun(workspace.id, card.activity, progress?.me);
+  const comment = useRef<HTMLTextAreaElement>(null);
   const codeSessionsEnabled = useFlag('code-sessions');
   const [composing, setComposing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -286,52 +288,80 @@ function TaskLoaded({
           </div>
         }
       />
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-6 lg:grid-cols-12 lg:gap-8">
-        <div className="min-w-0 space-y-6 lg:col-span-7">
-          <div className="space-y-4">
-            <InlineText
-              look="title"
-              label="Title"
-              value={card.title === 'Untitled task' ? '' : card.title}
-              placeholder="Task title"
-              disabled={!editable}
-              required
-              save={value => save({ [taskFields.title]: { kind: 'text', value } })}
+      <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-6 lg:grid-cols-12 lg:gap-x-8">
+        <div className="min-w-0 space-y-3 lg:col-span-12">
+          <InlineText
+            look="title"
+            label="Title"
+            value={card.title === 'Untitled task' ? '' : card.title}
+            placeholder="Task title"
+            disabled={!editable}
+            required
+            save={value => save({ [taskFields.title]: { kind: 'text', value } })}
+          />
+          <div className="grid max-w-2xl grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
+            <PropertyRow label="Assignee">
+              <ActorMenu
+                workspaceId={workspace.id}
+                look="property"
+                name="Assignee"
+                value={card.assignee}
+                disabled={!editable}
+                change={changeAssignee}
+              />
+            </PropertyRow>
+            <StatusProperty
+              workspaceId={workspace.id}
+              card={card}
+              tableId={task.tableId}
+              canEdit={task.canEdit}
+              refresh={refreshAll}
             />
-            <Description
-              value={card.description}
-              disabled={!editable}
-              save={value => save({ [taskFields.description]: value ? { kind: 'text', value } : null })}
-            />
-            <DescriptionFiles
+          </div>
+          <TaskClarificationCard
+            key={task.rowId}
+            waiting={card.state === 'waiting'}
+            workspaceId={workspace.id}
+            tableId={task.tableId}
+            rowId={task.rowId}
+            onAnswered={refreshAll}
+            fallback={
+              card.assignee?.type === 'agent' && (
+                <CurrentWork card={card} run={run} workspace={workspace} reply={() => comment.current?.focus()} />
+              )
+            }
+          />
+          <RecordMutationFeedback mutation={update} />
+        </div>
+        <div className="min-w-0 space-y-4 lg:col-span-7">
+          <Description
+            value={card.description}
+            disabled={!editable}
+            save={value => save({ [taskFields.description]: value ? { kind: 'text', value } : null })}
+          />
+          <DescriptionFiles
+            workspaceId={workspace.id}
+            tableId={task.tableId}
+            rowId={task.rowId}
+            saved={task.attachments}
+            editable={editable}
+            changed={refreshAll}
+          />
+          <section aria-label="Comments and thread" className="border-t pt-4">
+            <RowThreadPanel
+              commentRef={comment}
               workspaceId={workspace.id}
               tableId={task.tableId}
               rowId={task.rowId}
-              saved={task.attachments}
-              editable={editable}
-              changed={refreshAll}
+              changed={() => void refreshAll()}
+              conversationOnly
+              noun="task"
             />
-            <RecordMutationFeedback mutation={update} />
-          </div>
-          <section aria-label="Properties" className="space-y-4 rounded-lg border bg-card p-4">
-            <div className="grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
-              <StatusProperty
-                workspaceId={workspace.id}
-                card={card}
-                tableId={task.tableId}
-                canEdit={task.canEdit}
-                refresh={refreshAll}
-              />
-              <PropertyRow label="Assignee">
-                <ActorMenu
-                  workspaceId={workspace.id}
-                  look="property"
-                  name="Assignee"
-                  value={card.assignee}
-                  disabled={!editable}
-                  change={changeAssignee}
-                />
-              </PropertyRow>
+          </section>
+        </div>
+        <div className="min-w-0 space-y-6 lg:col-span-5 lg:border-l lg:pl-6">
+          <section aria-label="Properties" className="space-y-4">
+            <div className="space-y-1">
               <PropertyRow label="Reporter">
                 <ActorMenu
                   workspaceId={workspace.id}
@@ -400,33 +430,12 @@ function TaskLoaded({
               />
             )}
           </section>
-          <section aria-label="Comments and thread" className="border-t pt-4">
-            <RowThreadPanel
-              workspaceId={workspace.id}
-              tableId={task.tableId}
-              rowId={task.rowId}
-              changed={() => void refreshAll()}
-              conversationOnly
-              noun="task"
-            />
-          </section>
-        </div>
-        <aside aria-label="Execution" className="min-w-0 space-y-4 lg:col-span-5 lg:border-l lg:pl-6">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-xs font-medium text-muted-foreground">Execution</h2>
-          </div>
-          <TaskClarificationCard
-            workspaceId={workspace.id}
-            tableId={task.tableId}
-            rowId={task.rowId}
-            onAnswered={refreshAll}
-          />
           {card.assignee?.type === 'agent' && (
             <AgentWork
               card={card}
               tableId={task.tableId}
               workspace={workspace}
-              me={progress?.me}
+              run={run}
               now={now}
               refresh={refreshAll}
             />
@@ -441,11 +450,11 @@ function TaskLoaded({
             hideLauncherWhenEmpty={card.assignee?.type === 'agent'}
           />
           {!codeSessionsEnabled && card.assignee?.type !== 'agent' && (
-            <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               Assign an agent to this task to watch live execution, approvals, and questions here.
             </p>
           )}
-        </aside>
+        </div>
       </div>
       {composing && table && (
         <TaskComposer
