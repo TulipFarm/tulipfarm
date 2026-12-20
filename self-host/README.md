@@ -9,6 +9,22 @@ tulipfarm web
 
 See the [root README](../README.md#run) for Homebrew, Ubuntu/Debian `apt-get`, and `npx` install options.
 
+### Use a local Ollama model for chat
+
+Regular chat sends tool definitions with your message. A 4,096-token window can be too small even for a short question. With Ollama running locally, use CLI 0.1.4 or later to create a separate model with a larger window:
+
+```sh
+ollama pull qwen3:4b-instruct
+tulipfarm ollama-setup qwen3:4b-instruct
+tulipfarm web --reconfigure
+```
+
+Connect Ollama when prompted. In chat, select `tulipfarm-qwen3:4b-instruct (Ollama)` rather than the original model. Run `ollama ps` during a reply to check the active context.
+
+The new model uses more memory and reserves 28,672 tokens: 24,576 for input and 4,096 for output. You can substitute another installed local model that supports tools and at least that context length. Setup leaves the original model and global settings unchanged. If the alias already exists, setup stops rather than overwriting it.
+
+### Start with Docker Compose
+
 [`compose.yaml`](compose.yaml) runs TulipFarm on one machine with Docker Compose 2.20
 or later. Full guides live at [tulipfarm.ai/docs](https://tulipfarm.ai/docs/).
 
