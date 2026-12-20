@@ -9,6 +9,7 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { appChatPrompt, inferDecision, inferText, inferWithTools, measureToolRequest } from '../dist/inference.js';
 import { inferDecision as inferSourceDecision } from '../src/inference.ts';
+import { openAiShapedRequest } from '../src/inference-protocol.ts';
 import { nativeRequest } from '../src/inference-wire.ts';
 import Ajv2020 from '../../provider-mcp/node_modules/ajv/dist/2020.js';
 import {
@@ -52,7 +53,7 @@ test('local Ollama omits oversized grammar bounds without changing shared tools 
     properties: { maxLength: { anyOf: [field, { type: 'string', maxLength: 40 }] } },
   };
   const tools = [{ name: 'rows_create_batch', description: 'Create rows', parameters }];
-  function request(port: number) {
+  function request(port: number, structured: boolean) {
     const route = {
       provider: 'openai-compatible' as const,
       endpoint: `http://host.docker.internal:${port}/v1/`,
@@ -61,16 +62,22 @@ test('local Ollama omits oversized grammar bounds without changing shared tools 
       timeoutMs: 30000,
       maxOutputTokens: 1024,
     };
-    return JSON.stringify(nativeRequest(route, [], [], tools).body);
+    return JSON.stringify(
+      structured
+        ? openAiShapedRequest(route, [], 'Check text', parameters).body
+        : nativeRequest(route, [], [], tools).body,
+    );
   }
-  const other = request(1234);
-  assert.match(other, /"maxLength":100000/);
-  const local = request(11434);
-  assert.doesNotMatch(local, /"maxLength":100000/);
-  assert.match(local, /"maxLength":\{"anyOf"/);
-  assert.match(local, /"maxLength":40/);
-  assert.equal(request(1234), other);
-  assert.equal(field.maxLength, 100_000);
+  for (const structured of [true, false]) {
+    const other = request(1234, structured);
+    assert.match(other, /"maxLength":100000/);
+    const local = request(11434, structured);
+    assert.doesNotMatch(local, /"maxLength":100000/);
+    assert.match(local, /"maxLength":\{"anyOf"/);
+    assert.match(local, /"maxLength":40/);
+    assert.equal(request(1234, structured), other);
+    assert.equal(field.maxLength, 100_000);
+  }
 });
 
 const answer = { kind: 'answer', text: 'Synthetic answer.' };

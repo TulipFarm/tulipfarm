@@ -384,11 +384,9 @@ export function anthropicToolChoice(capabilities: ModelCapabilities) {
     ? { type: 'auto', disable_parallel_tool_use: true }
     : { type: 'tool', name: 'select_action', disable_parallel_tool_use: true };
 }
-function azureTools(capabilities: ModelCapabilities, description: string, parameters: object) {
+function azureTools(capabilities: ModelCapabilities, description: string, parameters: unknown) {
   return {
-    tools: [
-      { type: 'function', function: { name: 'select_action', description, parameters: azureToolSchema(parameters) } },
-    ],
+    tools: [{ type: 'function', function: { name: 'select_action', description, parameters } }],
     tool_choice:
       capabilities.toolChoice === 'auto' ? 'auto' : { type: 'function', function: { name: 'select_action' } },
     parallel_tool_calls: false,
@@ -397,7 +395,8 @@ function azureTools(capabilities: ModelCapabilities, description: string, parame
 
 const azureSchemas = new WeakMap<object, unknown>();
 const ollamaSchemas = new WeakMap<object, unknown>();
-export function azureToolSchema(parameters: object, localOllama = false) {
+export function chatToolSchema(parameters: object, provider: string, base: string) {
+  const localOllama = provider === 'openai-compatible' && base === 'http://host.docker.internal:11434/v1/';
   const cache = localOllama ? ollamaSchemas : azureSchemas;
   let converted = cache.get(parameters);
   if (converted === undefined) {
@@ -469,7 +468,7 @@ export function openAiShapedRequest(
       model: config.model,
       messages,
       max_completion_tokens: config.maxOutputTokens,
-      ...(schema ? azureTools(capabilities, description, schema) : {}),
+      ...(schema ? azureTools(capabilities, description, chatToolSchema(schema, config.provider, wire.base)) : {}),
       ...reasoningRequestFields(capabilities, Boolean(schema)),
     },
   };
