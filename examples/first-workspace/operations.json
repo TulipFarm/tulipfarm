@@ -1,0 +1,12 @@
+{
+  "name": "Operations Reviewer",
+  "table": "Dispatch queue",
+  "instructions": "Use 2026-06-10 as the review date. Flag unshipped orders past their ship-by date or short of packed units. Show days late and units missing. Prioritize overdue orders, then shortages. Recommend one next step per exception for the listed owner. Do not change orders or notify owners.",
+  "fields": ["Order", "Ship by", "Units", "Packed", "Status", "Owner"],
+  "rows": [
+    ["D-10", "2026-06-08", "12", "12", "Ready", "Rae"],
+    ["D-11", "2026-06-11", "20", "17", "Packing", "Bo"],
+    ["D-12", "2026-06-07", "8", "8", "Shipped", "Rae"],
+    ["D-13", "2026-06-12", "6", "6", "Ready", "Bo"]
+  ]
+}

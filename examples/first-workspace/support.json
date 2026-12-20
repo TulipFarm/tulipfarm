@@ -1,0 +1,15 @@
+{
+  "name": "Support Assistant",
+  "table": "Support desk",
+  "instructions": "Match ticket facts to the applicable policy rows. Only policy rows establish rules. Cite the rule IDs in an internal note, then draft a customer reply. Ask for missing evidence and escalate exceptions. Do not promise a refund, process one or send the reply.",
+  "fields": ["Reference", "Kind", "Details"],
+  "rows": [
+    [
+      "P-1",
+      "Policy",
+      "Annual plans qualify for refund review within 14 days of purchase if no data was exported. Request an invoice ID before review."
+    ],
+    ["P-2", "Policy", "After 14 days or following an export, refer the request to Billing for an exception decision."],
+    ["T-87", "Ticket", "I bought an annual plan nine days ago and have not exported anything. Can I get my money back?"]
+  ]
+}

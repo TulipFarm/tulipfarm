@@ -18,6 +18,10 @@ Sales Assistant finds an overdue lead and drafts a follow-up about pricing for 2
 
 ![Sales Assistant finds an overdue lead, drafts a follow-up about pricing for 25 seats and saves it to Leads after approval, without sending an email.](.github/readme/tour.gif)
 
+[Try the Sales Assistant and four other examples](examples/first-workspace/README.md) with fictional data.
+
+Want to use approvals like this on your team? [Star TulipFarm on GitHub](https://github.com/TulipFarm/tulipfarm) to find it again.
+
 Full-size screenshots with sample data: [Leads](.github/readme/leads.png) · [Sales Assistant](.github/readme/sales-assistant.png) · [Review the draft](.github/readme/review.png)
 
 ## Other installation options
@@ -137,7 +141,5 @@ Tell us what you're building and where you need help: [open an issue](https://gi
 
 <div align="center">
 <br>
-If TulipFarm fits how your team wants to work with agents, <a href="https://github.com/TulipFarm/tulipfarm/stargazers"><b>star the repository</b></a>.
-<br><br>
 <sub>Your team's work, in full bloom 🌷</sub>
 </div>
