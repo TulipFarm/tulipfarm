@@ -1,43 +1,25 @@
-<div align="center">
+# TulipFarm
 
-<a href="https://tulipfarm.ai"><img src=".github/readme/banner.svg" alt="TulipFarm: build and run your business operations with agents. Open source. Research preview." width="100%"></a>
+An open-source workspace for AI agents, shared tables and workflows. Connect your tools, give agents access to your records and documents, and choose which actions need your approval.
 
-**AI agents handle your team's busywork, using what your company already knows. You approve what matters.** Open source, with your existing tools connected while you decide what moves in.
-
-<p>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-188038?labelColor=202326" alt="License: AGPL-3.0-only"></a>
-  <a href="https://tulipfarm.ai"><img src="https://img.shields.io/badge/status-research%20preview-e8456b?labelColor=202326" alt="Status: research preview"></a>
-  <a href="https://tulipfarm.ai/docs/"><img src="https://img.shields.io/badge/docs-tulipfarm.ai%2Fdocs-188038?labelColor=202326" alt="Docs"></a>
-</p>
-
-**[Try Cloud free: $50 in credits, no card](https://tulipfarm.ai)** · [Self-host](https://tulipfarm.ai/docs/self-hosting/) · [Docs](https://tulipfarm.ai/docs/) · [Community](https://www.reddit.com/r/TulipFarmAI/)
-
-</div>
-
-Your operations depend on each other. Sales promises a delivery date, support finds a product issue, marketing starts a promotion, and each decision depends on records another team holds. Copying between tools slows the work and loses context.
-
-TulipFarm puts everything a business needs in one workspace:
-
-- **Agents** take tasks from you or your team and work from the same records and files. Your Inbox collects what waits on you.
-- **Data tables** hold customers, orders or anything you track. Field rules stop bad values before they save.
-- **Workflows** repeat the work with approval steps, and survive restarts on [Temporal](https://temporal.io).
-- **Context** is your files and knowledge, which chats and agents search and cite.
-- **Integrations** bring in Slack, Google Workspace, GitHub, Atlassian and a catalog of 351 apps with official MCP servers.
-
-Build one operation, then connect the next to the same information. Agents propose changes, and you approve the steps you choose.
-
-<!-- TODO: 10-20s demo GIF: assign a task -> agent proposes a Leads row change -> person approves -> row updates -->
-
-## Run
-
-Install Docker, then install the `tulipfarm` CLI with any of the options below and run `tulipfarm web`.
-
-### macOS & Linux (`curl`)
+**Run locally on macOS or Linux** · Requires Docker · Research preview
 
 ```sh
 curl -fsSL https://tulipfarm.ai/install.sh | sh
 tulipfarm web
 ```
+
+See [other installation options](#other-installation-options) · [Self-hosting guide](https://tulipfarm.ai/docs/self-hosting/) · [Try Cloud](https://tulipfarm.ai) · [Docs](https://tulipfarm.ai/docs/)
+
+## Inside a workspace
+
+For a return request, an agent can look up the order, check your policy and draft a reply. Review the proposed email and record change before approving them.
+
+![A tour of a demo workspace: chat, contacts, project files and the order assistant](.github/readme/tour.gif)
+
+Full-size screenshots with sample data: [Contacts](.github/readme/customers-light.webp) · [Project files](.github/readme/knowledge-light.webp) · [Order assistant](.github/readme/agents-light.webp)
+
+## Other installation options
 
 ### macOS & Linux (Homebrew)
 
