@@ -9,6 +9,7 @@ export const sessionIndependentOperations: ReadonlySet<string> = new Set([
   'getLivenessV1',
   'getHealthV1',
   'publicGuideOptionsV1',
+  'publicGuideOriginV1',
   'publicGuideSessionV1',
   'publicGuideMessageV1',
   'publicGuideSignupV1',

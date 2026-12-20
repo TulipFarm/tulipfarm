@@ -617,7 +617,7 @@ for (const commonVersion of [1, 25, 28]) {
         (await f.platform.query('SELECT status,payload FROM app.email_deliveries WHERE id=$1', [deliveryId])).rows[0],
         { status: 'cancelled', payload: null },
       );
-      assert.equal((await http(admin, 'GET', `/v1/workspaces/${a.id}/governance/me`)).statusCode, 404);
+      assert.equal((await http(admin, 'GET', `/v1/workspaces/${a.id}/governance/directory`)).statusCode, 404);
       await assert.rejects(
         runtime.transaction(a.id, compatibility, async () => 'stale cached credentials'),
         error => error.code === 'disabled',

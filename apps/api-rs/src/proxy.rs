@@ -168,7 +168,7 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
     request.headers_mut().remove(workspaces::HEADER);
     if matches!(
         request.uri().path(),
-        snapshot::AUTH_CONFIG | snapshot::GUIDE_CONFIG
+        snapshot::AUTH_CONFIG | snapshot::GUIDE_CONFIG | snapshot::GUIDE_ORIGIN
     ) {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -182,6 +182,11 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         .cloned();
     let native = policy.native(&request, front.fallback.is_some());
     let entry = entry_route(&method, request.uri().path());
+    let guide_policy = !native
+        && front.fallback.is_some()
+        && request.uri().path() == snapshot::GUIDE
+        && matches!(method, Method::GET | Method::HEAD)
+        && policy.matches_host(&request, true);
     let conversation = conversation_label(&method, request.uri().path());
     let route = match (native, request.uri().path()) {
         _ if workspace_request => workspaces::PATH,
@@ -189,7 +194,7 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         (true, "/v1/health") => "/v1/health",
         (true, "/v1/health/live") => "/v1/health/live",
         (true, snapshot::AUTH) => snapshot::AUTH,
-        (true, snapshot::GUIDE) => snapshot::GUIDE,
+        (_, snapshot::GUIDE) if native || guide_policy => snapshot::GUIDE,
         _ => entry.map_or(conversation, EntryRoute::label),
     };
     let label = method.as_str();
@@ -200,9 +205,7 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         if native {
             (policy.respond(request, ip, next).await, "rust")
         } else if let Some((address, client)) = &front.fallback {
-            if workspace_request
-                || (entry.is_some() && collection.is_some() && policy.matches_host(&request, true))
-            {
+            if workspace_request || (entry.is_some() && policy.matches_host(&request, true)) {
                 let mut response = if let Some(collection) = collection {
                     *request.method_mut() = if method == Method::HEAD {
                         Method::GET
@@ -226,11 +229,30 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
                 }
                 return (response, "rust");
             }
-            if request.uri().path() == snapshot::GUIDE
-                && matches!(method, Method::GET | Method::HEAD)
-                && policy.matches_host(&request, true)
-            {
-                *request.uri_mut() = Uri::from_static(snapshot::GUIDE_CONFIG);
+            if guide_policy {
+                let mut check = Request::new(Body::empty());
+                *check.method_mut() = method.clone();
+                *check.uri_mut() = Uri::from_static(snapshot::GUIDE_ORIGIN);
+                *check.headers_mut() = request.headers().clone();
+                check.headers_mut().remove(header::CONTENT_LENGTH);
+                check.headers_mut().remove(header::ACCEPT_ENCODING);
+                let mut response =
+                    match forward(client.clone(), *address, check, ip, context.as_ref()).await {
+                        Ok(admission) if admission.status() == StatusCode::NO_CONTENT => {
+                            let mut response = next.run(request).await;
+                            let (mut parts, _) = admission.into_parts();
+                            parts.headers.remove(header::CONTENT_LENGTH);
+                            parts.headers.remove(header::CONTENT_TYPE);
+                            response.headers_mut().extend(parts.headers);
+                            response
+                        }
+                        Ok(denial) => denial,
+                        Err(status) => status.into_response(),
+                    };
+                response
+                    .headers_mut()
+                    .remove(header::ACCESS_CONTROL_ALLOW_CREDENTIALS);
+                return (response, "rust");
             }
             match forward(client.clone(), *address, request, ip, context.as_ref()).await {
                 Ok(response) => (response, "typescript"),
@@ -467,6 +489,28 @@ mod tests {
             ensure!(stream.read_line(&mut text).await? != 0, "incomplete head");
         }
         Ok(text)
+    }
+
+    #[tokio::test]
+    async fn missing_storage_never_forwards_workspace_operations() -> Result<()> {
+        let (addr, upstream, client) = fixture().await?;
+        for (method, path) in [
+            (Method::GET, "/v1/workspaces"),
+            (Method::POST, "/v1/workspaces"),
+            (Method::GET, "/v1/workspaces/demo"),
+            (Method::HEAD, "/v1/workspaces/demo"),
+            (Method::PUT, "/v1/workspaces/demo/last-used"),
+            (Method::GET, "/v1/workspaces/id/governance/me"),
+        ] {
+            let send = client
+                .request(method, format!("http://{addr}{path}"))
+                .send();
+            tokio::select! {
+                result = send => assert_eq!(result?.status(), StatusCode::SERVICE_UNAVAILABLE),
+                _ = upstream.accept() => anyhow::bail!("forwarded {path}"),
+            }
+        }
+        Ok(())
     }
 
     #[tokio::test]

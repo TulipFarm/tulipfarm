@@ -49,7 +49,6 @@ import {
   invitationSchema,
   invitationTokenSchema,
   memberRoleInputSchema,
-  ownMembershipSchema,
   resendInvitationSchema,
   teamInputSchema,
   teamUpdateSchema,
@@ -377,44 +376,6 @@ export function createGovernanceService(dependencies: {
       [membershipId, teamId ?? null],
     );
     return Boolean(result.rowCount);
-  }
-
-  async function ownMembership(workspaceId: string, userId: string) {
-    return withHuman(workspaceId, userId, 'read', false, async (transaction, actor) => {
-      const member = await currentMember(transaction, actor);
-      const [teams, adminTeam, otherAdmin] = await pipelinedAll(transaction.client, [
-        () =>
-          transaction.client.query(
-            `SELECT t.id, t.name, mt.role FROM ${table(transaction, 'tf_teams')} t JOIN ${table(transaction, 'tf_member_teams')} mt ON mt.team_id = t.id WHERE mt.membership_id = $1 AND ${notInternal('t')} ORDER BY t.name, t.id`,
-            [actor.membershipId],
-          ),
-        () =>
-          transaction.client.query(
-            `SELECT t.id FROM ${table(transaction, 'tf_teams')} t JOIN ${table(transaction, 'tf_member_teams')} mt ON mt.team_id = t.id WHERE mt.membership_id = $1 AND t.name = '_admin'`,
-            [actor.membershipId],
-          ),
-        async () =>
-          member.role === 'admin'
-            ? transaction.client.query(
-                `SELECT id FROM ${table(transaction, 'tf_memberships')} WHERE role = 'admin' AND removed_at IS NULL AND id <> $1 LIMIT 1`,
-                [actor.membershipId],
-              )
-            : null,
-      ]);
-      return ownMembershipSchema.parse({
-        membershipId: actor.membershipId,
-        role: member.role,
-        teams: teams.rows,
-        adminTeamId: adminTeam.rows[0]?.id ?? null,
-        capabilities: {
-          manageGovernance: member.role === 'admin',
-          canLeave:
-            (member.role !== 'admin' || Boolean(otherAdmin?.rowCount)) &&
-            !(await isFinalTeamManager(transaction, actor.membershipId)) &&
-            !(await departureNeedsManagerHandoff(transaction, { kind: 'member', membershipId: actor.membershipId })),
-        },
-      });
-    });
   }
 
   async function relationInstalled(transaction: Transaction, name: string) {
@@ -2252,7 +2213,6 @@ export function createGovernanceService(dependencies: {
   return {
     invitationDetails,
     redeemInvitationForNewAccount,
-    ownMembership,
     snapshot,
     setMemberRole,
     createTeam,

@@ -8,6 +8,24 @@ test('workspace routes fail closed until isolated storage is configured', async 
   try {
     const front = await rustFront(app);
     t.after(front.close);
+    for (const headers of [{}, { origin: 'https://invalid.example' }]) {
+      const rejected = await front.inject({ url: '/v1/public/guide/options', headers });
+      assert.equal(rejected.statusCode, 403);
+      assert.deepEqual(rejected.json(), { error: 'untrusted-origin' });
+    }
+    const alternate = (process.env.PUBLIC_GUIDE_ORIGINS ?? 'http://localhost:5100').split(',')[0].trim();
+    const guide = await front.inject({
+      url: '/v1/public/guide/options',
+      headers: { origin: alternate, 'x-tulipfarm-expected-session': 'stale' },
+    });
+    assert.equal(guide.statusCode, 200);
+    assert.equal(guide.headers['access-control-allow-origin'], alternate);
+    assert.equal(guide.headers['access-control-allow-credentials'], undefined);
+    assert.equal(guide.json().enabled, true);
+    assert.equal(
+      (await front.inject({ url: '/v1/internal/guide-origin', headers: { origin: alternate } })).statusCode,
+      404,
+    );
     for (const url of ['/', '/v1/health/live', '/v1/auth/options', '/v1/public/guide/options']) {
       const response = await front.inject({
         url,

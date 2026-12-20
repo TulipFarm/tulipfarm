@@ -251,7 +251,7 @@ test(
       resolveConfirmationCredential: async () => db.login(ws, 'confirmation'),
     });
     registerTableDispatch(app, { pool, runtime, temporal });
-    const { registerTableShellApi } = await import('./table-shell-api.ts');
+    const { registerTableShellApi, tableWorkspaceFront } = await import('./table-shell-api.ts');
     await registerTableShellApi({
       app,
       auth,
@@ -834,6 +834,7 @@ test(
       const { proveTableBrowser } = await import('../../web/test/tables-e2e.browser.ts');
       await proveTableBrowser({
         app,
+        workspaceApi: await tableWorkspaceFront({ adapter: Fastify(), auth, pool, runtime, db, ws, temporal, cleanup }),
         cookie,
         origin: browserOrigin,
         workspaceId: ws.id,

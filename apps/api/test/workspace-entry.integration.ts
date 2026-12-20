@@ -154,6 +154,18 @@ test('workspace entry through the public listener checks live membership and rem
     return row.last_workspace_id;
   }
   const me = `${item.id}/governance/me`;
+  for (const path of ['entry', me, 'entry/last-used']) {
+    for (const headers of [{}, { 'x-workspace-adapter': '0'.repeat(64) }]) {
+      const response = await app.inject({
+        method: path.endsWith('/last-used') ? 'PUT' : 'GET',
+        url: `/v1/workspaces/${path}`,
+        headers: { cookie: member.cookie, origin, ...headers },
+      });
+      assert.equal(response.statusCode, 404, path);
+      assert.equal(response.body, '');
+    }
+  }
+  assert.equal(await last(member.id), null);
   const {
     rows: [workspace],
   } = await db.platform.query('SELECT created_at FROM app.workspaces WHERE id=$1', [item.id]);

@@ -8,6 +8,8 @@ import swagger from '@fastify/swagger';
 import { Pool, escapeIdentifier, escapeLiteral } from 'pg';
 import { createAuth } from '../src/auth.ts';
 import { registerGovernance } from '../src/governance.ts';
+import { rustFront } from './rust-front.ts';
+import { encryptCredential } from '../../../packages/workspaces/src/credentials.ts';
 import { protectWorkspaceRequests } from '../src/business.ts';
 import { registerTableChanges } from '../src/table-changes.ts';
 import { registerWorkspaceSettings } from '../src/workspace-settings.ts';
@@ -145,7 +147,7 @@ test('workspace HTTP conceals unknown, non-member and removed access before feat
     assert.equal(response.statusCode, 404, `${input.path}: ${response.body}`);
     assert.equal(response.body, '{"error":"not-found"}', input.path);
   }
-  for (const path of ['governance/me', 'tables', 'settings']) {
+  for (const path of ['governance/directory', 'tables', 'settings']) {
     await f.platform.query(`UPDATE "${workspace.names.schema}".tf_memberships SET removed_at=NULL WHERE id=$1`, [
       membershipId,
     ]);
@@ -159,6 +161,8 @@ test('workspace HTTP conceals unknown, non-member and removed access before feat
 test('governance HTTP uses local authority, serializes final-admin races, and grants exact resource actions', async () => {
   const f = await fixture();
   let app;
+  let front;
+  const old = { ...process.env };
   let runtime;
   let identity;
   const identities = [];
@@ -169,6 +173,13 @@ test('governance HTTP uses local authority, serializes final-admin races, and gr
     await f.platform.query(`SET search_path TO app; DROP TABLE IF EXISTS app.accounts;
 ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.meta.url), 'utf8')}`);
     const keys = { keyId: 'test-v1', key: Buffer.alloc(32, 1), previous: new Map() };
+    Object.assign(process.env, {
+      BETTER_AUTH_SECRET: randomUUID(),
+      WORKSPACE_STORAGE_CAPABILITY: 'isolated-v1',
+      WORKSPACE_RUNTIME_KEY_ID: keys.keyId,
+      WORKSPACE_RUNTIME_KEY: keys.key.toString('hex'),
+      WEB_ORIGIN: 'http://localhost:5173',
+    });
     const password = randomUUID();
     await f.admin.query(`CREATE ROLE ${escapeIdentifier(identityRole)} LOGIN PASSWORD ${escapeLiteral(password)}`);
     const identityUrl = new URL(f.connectionString);
@@ -240,7 +251,13 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       },
       { prefix: '/v1' },
     );
-    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    await markWorkspaceReady(f.platform, a.id);
+    await f.platform.query('UPDATE app.workspace_storage SET runtime_credential=$2 WHERE workspace_id=$1', [
+      a.id,
+      encryptCredential(f.login(a), { workspaceId: a.id, generation: 1, capability: 'runtime' }, keys),
+    ]);
+    front = await rustFront(app, identityUrl.href);
+    const { address } = front;
     const base = `/v1/workspaces/${a.id}/governance`;
     const http = async (who, method, path = '', payload) => {
       const response = await fetch(`${address}${path.startsWith('/v1') ? path : `${base}${path}`}`, {
@@ -299,7 +316,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       assert.equal(response.status, expectedStatus);
       assert.deepEqual(await response.json(), { error: expectedCode });
     }
-    await markWorkspaceReady(f.platform, a.id);
     const projected = await createMemberProfileProjection({
       runtime,
       source: memberProfileSource(f.platform),
@@ -606,10 +622,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       await f.platform.query(
         `UPDATE "${a.names.schema}".tf_invitations SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1`,
         [expiring.invitation.id],
-      );
-      await f.platform.query(
-        "UPDATE app.workspace_storage SET stage='ready', runtime_credential='{}', migration_credential='{}', confirmation_credential='{}' WHERE workspace_id=$1",
-        [a.id],
       );
       const sweep = createInvitationExpirySweep(f.platform, async () => ({
         connectionString: f.login(a, 'migration'),
@@ -1500,6 +1512,8 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
     assert.ok(spec.paths['/v1/invitations/redeem'].post.responses['413']);
     assert.ok(spec.paths['/v1/invitations/redeem'].post.responses['415']);
   } finally {
+    process.env = old;
+    await front?.close();
     await app?.close();
     await runtime?.close();
     await identity?.end();

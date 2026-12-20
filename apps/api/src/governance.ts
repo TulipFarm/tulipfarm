@@ -1,6 +1,6 @@
 import { authenticateRoutes } from './authenticated-routes.ts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { workspaceAdapter } from './workspace-adapter.ts';
+import { requireWorkspaceAdapter } from './workspace-adapter.ts';
 import { z } from 'zod';
 import { AccessDenied } from '@tulipfarm/access';
 import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
@@ -133,12 +133,13 @@ export function registerGovernance(
     );
     routes.get(
       `${base}/me`,
-      { schema: schema('getOwnMembershipV1', workspaceParams, undefined, ownMembershipSchema) },
+      {
+        onRequest: requireWorkspaceAdapter,
+        schema: schema('getOwnMembershipV1', workspaceParams, undefined, ownMembershipSchema),
+      },
       (request, reply) => {
         const { workspaceId } = workspaceParams.parse(request.params);
-        const principal = user(request);
-        if (workspaceAdapter(request)) return reply.serializer(JSON.stringify).send({ user: principal, workspaceId });
-        return service.ownMembership(workspaceId, principal);
+        return reply.serializer(JSON.stringify).send({ user: user(request), workspaceId });
       },
     );
     routes.get(

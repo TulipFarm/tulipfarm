@@ -122,6 +122,11 @@ export function registerPublicGuideRoutes(app: FastifyInstance, deps: PublicGuid
       );
     };
     routes.get(
+      '/internal/guide-origin',
+      { schema: { hide: true, operationId: 'publicGuideOriginV1' } },
+      async (_request, reply) => reply.code(204).send(),
+    );
+    routes.get(
       '/internal/guide-options',
       {
         schema: {

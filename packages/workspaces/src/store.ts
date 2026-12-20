@@ -174,12 +174,6 @@ export async function getLastWorkspace(store: WorkspaceStore, userId: string) {
   return (await isMember(store, row.id, userId)) ? workspace(row) : null;
 }
 
-export async function rememberLastWorkspace(store: WorkspaceStore, userId: string, slug: string) {
-  const workspace = await getWorkspace(store, userId, slug);
-  if (!workspace) throw new WorkspaceNotFound('Workspace not found');
-  await store.pool.query('UPDATE app.users SET last_workspace_id = $2 WHERE id = $1', [userId, workspace.id]);
-}
-
 export async function getWorkspaceSetup(pool: Pool, userId: string, id: string) {
   const result = await pool.query(
     `SELECT w.id, w.slug, s.stage, s.error_code FROM app.workspaces w

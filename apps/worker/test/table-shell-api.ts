@@ -1,4 +1,7 @@
-import { getWorkspace } from '@tulipfarm/workspaces/store';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { registerWorkspaces } from '../../api/dist/workspaces.js';
+import { rustFront } from '../../api/test/rust-front.ts';
+import { encryptCredential } from '../../../packages/workspaces/src/credentials.ts';
 import { registerGovernance } from '../../api/dist/governance.js';
 import { registerCredits } from '../../api/dist/credits.js';
 import { registerModelCatalog } from '../../api/dist/model-catalog.js';
@@ -15,6 +18,35 @@ import { requireDraftSources } from '@tulipfarm/agents/draft-sources';
 import { registerGitHubBatches } from '../../api/dist/github-batches.js';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 
+export async function tableWorkspaceFront({ adapter, auth, pool, runtime, db, ws, temporal, cleanup }) {
+  const key = { keyId: 'table-test', key: randomBytes(32) };
+  const old = { ...process.env };
+  cleanup.push(() => {
+    process.env = old;
+  });
+  Object.assign(process.env, {
+    BETTER_AUTH_SECRET: randomUUID(),
+    WORKSPACE_STORAGE_CAPABILITY: 'isolated-v1',
+    WORKSPACE_RUNTIME_KEY_ID: key.keyId,
+    WORKSPACE_RUNTIME_KEY: key.key.toString('hex'),
+  });
+  await db.platform.query('UPDATE app.workspace_storage SET runtime_credential=$2 WHERE workspace_id=$1', [
+    ws.id,
+    encryptCredential(db.login(ws), { workspaceId: ws.id, generation: 1, capability: 'runtime' }, key),
+  ]);
+  cleanup.push(() => adapter.close());
+  adapter.register(
+    async routes => {
+      registerWorkspaces(routes, { auth, pool }, temporal);
+      registerGovernance(routes, { auth, runtime, identity: pool, compatibility: commonCompatibility });
+    },
+    { prefix: '/v1' },
+  );
+  const front = await rustFront(adapter, db.connectionString);
+  cleanup.push(front.close);
+  return front.address;
+}
+
 export async function registerTableShellApi({ app, auth, pool, runtime, db, ws, workspaceId, userId, soulCommit }) {
   await db.platform.query(
     "UPDATE app.workspaces SET name='Acceptance support',slug='acceptance',created_by=$2,soul_commit=$3,soul_bucket='local-fixture',soul_key='unused',ready_at=clock_timestamp() WHERE id=$1",
@@ -24,15 +56,6 @@ export async function registerTableShellApi({ app, auth, pool, runtime, db, ws, 
     const session = await auth.api.getSession({ headers: new Headers(request.headers) });
     reply.header('Cache-Control', 'no-store');
     return session;
-  });
-  const store = { pool, runtime };
-  app.get('/workspaces/:slug', async (request, reply) => {
-    const session = await auth.api.getSession({ headers: new Headers(request.headers) });
-    if (!session) return reply.code(401).send({ error: 'sign-in-required' });
-    return (
-      (await getWorkspace(store, session.user.id, request.params.slug)) ??
-      reply.code(404).send({ error: 'workspace-not-found' })
-    );
   });
   registerGovernance(app, { auth, runtime, identity: pool, compatibility: commonCompatibility });
   registerCredits(app, { auth, runtime });

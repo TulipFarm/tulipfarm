@@ -1,5 +1,9 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { FastifyRequest } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+
+export async function requireWorkspaceAdapter(request: FastifyRequest, reply: FastifyReply) {
+  if (!workspaceAdapter(request)) return reply.code(404).send();
+}
 
 export function workspaceAdapter(request: FastifyRequest) {
   const secret = process.env.BETTER_AUTH_SECRET;

@@ -1,7 +1,7 @@
 import { APIError } from 'better-auth/api';
 import { createBackgroundJob, log } from '@tulipfarm/observability';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { workspaceAdapter } from './workspace-adapter.ts';
+import { requireWorkspaceAdapter } from './workspace-adapter.ts';
 import { z } from 'zod';
 import {
   createWorkspaceSchema,
@@ -9,13 +9,7 @@ import {
   workspaceListSchema,
   workspaceSetupSchema,
 } from '@tulipfarm/workspaces/contracts';
-import {
-  getWorkspace,
-  getWorkspaceSetup,
-  pendingWorkspaceIds,
-  rememberLastWorkspace,
-  WorkspaceNotFound,
-} from '@tulipfarm/workspaces/store';
+import { getWorkspaceSetup, pendingWorkspaceIds } from '@tulipfarm/workspaces/store';
 import { isolatedStorageEnabled, workspaceRuntime } from '@tulipfarm/workspaces/storage';
 import { pickWorkspaceSlug } from '@tulipfarm/workspaces/onboarding';
 import { authConfig, type registerAuth } from './auth.ts';
@@ -77,17 +71,6 @@ export const workspaceOperations = {
     },
   },
 };
-
-function failure(error: unknown) {
-  const detail = (value: unknown) =>
-    value instanceof Error
-      ? { name: value.name, code: (value as { code?: unknown }).code, message: value.message.slice(0, 300) }
-      : { value: String(value).slice(0, 300) };
-  return {
-    failure: detail(error),
-    cause: error instanceof Error && error.cause !== undefined ? detail(error.cause) : undefined,
-  };
-}
 
 export function registerWorkspaces(
   app: FastifyInstance,
@@ -155,9 +138,7 @@ export function registerWorkspaces(
     });
     const internal = {
       schema: { hide: true },
-      onRequest: async (request: FastifyRequest, reply: FastifyReply) => {
-        if (!workspaceAdapter(request)) return reply.code(404).send();
-      },
+      onRequest: requireWorkspaceAdapter,
     };
     async function listPolicy(request: FastifyRequest, reply: FastifyReply) {
       const session = await requestSession(request, auth);
@@ -241,6 +222,7 @@ export function registerWorkspaces(
     routes.put<{ Params: { slug: string } }>(
       '/workspaces/:slug/last-used',
       {
+        onRequest: requireWorkspaceAdapter,
         schema: {
           hide: true,
           params: { type: 'object', properties: { slug: { type: 'string' } }, required: ['slug'] },
@@ -249,20 +231,13 @@ export function registerWorkspaces(
       async (request, reply) => {
         const session = await requestSession(request, auth);
         if (!session) return reply.code(401).send({ error: 'Sign in to remember a workspace' });
-        if (!store) return reply.code(503).send({ error: 'Workspace storage is unavailable' });
-        try {
-          if (workspaceAdapter(request)) return { user: session.user.id, slug: request.params.slug };
-          await rememberLastWorkspace(store, session.user.id, request.params.slug);
-          return reply.code(204).send();
-        } catch (error) {
-          if (error instanceof WorkspaceNotFound) return reply.code(404).send({ error: error.message });
-          throw error;
-        }
+        return { user: session.user.id, slug: request.params.slug };
       },
     );
     routes.get<{ Params: { slug: string } }>(
       '/workspaces/:slug',
       {
+        onRequest: requireWorkspaceAdapter,
         schema: {
           operationId: 'getWorkspaceV1',
           summary: 'Get a workspace through current membership',
@@ -274,16 +249,7 @@ export function registerWorkspaces(
       async (request, reply) => {
         const session = await requestSession(request, auth);
         if (!session) return reply.code(401).send({ error: 'Sign in to open a workspace' });
-        if (!store) return reply.code(503).send({ error: 'Workspace storage is unavailable' });
-        try {
-          if (workspaceAdapter(request))
-            return reply.serializer(JSON.stringify).send({ user: session.user.id, slug: request.params.slug });
-          const workspace = await getWorkspace(store, session.user.id, request.params.slug);
-          return workspace ?? reply.code(404).send({ error: 'Workspace not found' });
-        } catch (error) {
-          request.log.error(failure(error), 'Workspace open unavailable');
-          return reply.code(503).send({ error: 'Workspace storage is unavailable. Retry.' });
-        }
+        return reply.serializer(JSON.stringify).send({ user: session.user.id, slug: request.params.slug });
       },
     );
   });

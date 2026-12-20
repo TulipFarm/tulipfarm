@@ -19,7 +19,10 @@ export async function proveTableBrowser(input) {
       host: 'localhost',
       port: Number(new URL(origin).port),
       strictPort: true,
-      proxy: { '/v1': { target: api, rewrite: path => path.replace(/^\/v1/, '') } },
+      proxy: {
+        '^/v1/workspaces(?:/[^/?]+(?:/last-used|/governance/me)?)?(?:\\?|$)': input.workspaceApi,
+        '/v1': { target: api, rewrite: path => path.replace(/^\/v1/, '') },
+      },
     },
   });
   let browser;

@@ -61,19 +61,19 @@ test('disabled workspace errors are concealed across business routes without con
   registerConversations(app, { auth, service: { list: unavailable } });
   registerIntegrations(app, { auth, service: { list: unavailable } });
   registerWorkspaceSettings(app, { auth, runtime, pool: {} });
-  for (const path of ['governance/me', 'agents', 'model-catalog', 'conversations', 'integrations', 'settings']) {
+  for (const path of ['governance/directory', 'agents', 'model-catalog', 'conversations', 'integrations', 'settings']) {
     const response = await app.inject(`/workspaces/${id}/${path}`);
     assert.equal(response.statusCode, 404, `${path}: ${response.body}`);
     assert.deepEqual(response.json(), { error: path === 'settings' ? 'workspace-settings-not-found' : 'not-found' });
     assert.equal(response.headers['cache-control'], 'no-store');
   }
   code = 'wait_timeout';
-  for (const path of ['governance/me', 'agents', 'model-catalog', 'conversations', 'integrations', 'settings']) {
+  for (const path of ['governance/directory', 'agents', 'model-catalog', 'conversations', 'integrations', 'settings']) {
     const response = await app.inject(`/workspaces/${id}/${path}`);
     assert.equal(response.statusCode, 503, `${path}: ${response.body}`);
   }
   code = 'updating';
-  for (const path of ['governance/me', 'agents', 'model-catalog', 'conversations', 'integrations', 'settings']) {
+  for (const path of ['governance/directory', 'agents', 'model-catalog', 'conversations', 'integrations', 'settings']) {
     const response = await app.inject(`/workspaces/${id}/${path}`);
     assert.equal(response.statusCode, 503, `${path}: ${response.body}`);
     assert.deepEqual(response.json(), { error: 'workspace-updating' }, path);
@@ -98,14 +98,14 @@ test('lock waits and deadlocks ask the client to retry; other storage faults sta
   });
   for (const code of ['55P03', '40P01']) {
     failure = Object.assign(new Error('canceling statement due to lock timeout'), { code });
-    const response = await app.inject(`/workspaces/${id}/governance/me`);
+    const response = await app.inject(`/workspaces/${id}/governance/directory`);
     assert.equal(response.statusCode, 503, `${code}: ${response.body}`);
     assert.equal(response.headers['retry-after'], '1');
     assert.deepEqual(response.json(), { error: 'temporarily-unavailable' });
   }
   for (const code of ['42P01', '08006']) {
     failure = Object.assign(new Error('storage failed'), { code });
-    assert.equal((await app.inject(`/workspaces/${id}/governance/me`)).statusCode, 500, code);
+    assert.equal((await app.inject(`/workspaces/${id}/governance/directory`)).statusCode, 500, code);
   }
 });
 

@@ -16,6 +16,7 @@ import { protectBusinessRequests } from '../src/business.ts';
 import { registerSecurity } from '../src/security.ts';
 import { registerViewer } from '../src/viewer.ts';
 import { registerWorkspaces } from '../src/workspaces.ts';
+import { rustFront } from './rust-front.ts';
 
 test(
   'viewer persists last workspace across sessions and rechecks membership, names, and deletion',
@@ -25,6 +26,7 @@ test(
     const key = { keyId: 'viewer-test', key: randomBytes(32) };
     Object.assign(process.env, {
       NODE_ENV: 'test',
+      BETTER_AUTH_SECRET: randomUUID(),
       WORKSPACE_STORAGE_CAPABILITY: 'isolated-v1',
       WORKSPACE_RUNTIME_KEY_ID: key.keyId,
       WORKSPACE_RUNTIME_KEY: key.key.toString('hex'),
@@ -79,7 +81,7 @@ test(
         .map(value => value.split(';')[0])
         .join('; ');
     }
-    function replica() {
+    async function replica() {
       const app = Fastify();
       registerSecurity(app, process.env.WEB_ORIGIN);
       app.register(
@@ -101,9 +103,12 @@ test(
         { prefix: '/v1' },
       );
       apps.push(app);
-      return app;
+      let front;
+      app.addHook('onClose', async () => front?.close());
+      front = await rustFront(app, db.connectionString);
+      return { inject: front.inject, close: () => app.close() };
     }
-    let app = replica();
+    let app = await replica();
     let cookie = await signIn(first.userId);
     const viewer = () => app.inject({ url: '/v1/viewer', headers: { origin: process.env.WEBSITE_ORIGIN, cookie } });
     const remember = (slug, headers = {}) =>
@@ -126,7 +131,7 @@ test(
       first.id,
     );
     await app.close();
-    app = replica();
+    app = await replica();
     cookie = await signIn(first.userId);
     assert.equal(
       (await viewer()).json().appUrl,

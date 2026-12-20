@@ -110,7 +110,7 @@ export function registerSecurity(app: FastifyInstance, webOrigin: string) {
     delegator: (request, callback) => {
       if (request.url?.startsWith('/v1/app-data/')) return callback(null, { origin: false });
       const guide =
-        /^\/v1\/(?:internal\/guide-options|public\/guide\/(?:options|session|messages|onboarding|signup))(?:\?|$)/.test(
+        /^\/v1\/(?:internal\/guide-(?:options|origin)|public\/guide\/(?:options|session|messages|onboarding|signup))(?:\?|$)/.test(
           request.url,
         );
       callback(null, {
