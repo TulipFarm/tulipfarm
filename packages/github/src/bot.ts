@@ -4,7 +4,17 @@ import { AccessDenied, type AuthorizationTransaction, currentMember, lockAndReso
 import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
 import { createGitHubAppProvider } from './app-provider.ts';
 import type { AccountRuntime, GitHubCredential } from './accounts.ts';
-import { botGrantInputSchema, botGrantListSchema, type BotGrantList, type GitHubWrite } from './batch-contracts.ts';
+import {
+  botGrantInputSchema,
+  botGrantListSchema,
+  githubPostAsInputSchema,
+  githubPostAsSchema,
+  githubPostAsViewSchema,
+  type BotGrantList,
+  type GitHubPostAs,
+  type GitHubPostAsView,
+  type GitHubWrite,
+} from './batch-contracts.ts';
 
 export type GitHubBot = {
   credential(member: GitHubCredential, owner: string, repo: string): Promise<GitHubCredential>;
@@ -20,6 +30,49 @@ export function botRepository(action: GitHubWrite): string | null {
   )
     return null;
   return `${action.owner}/${action.repo}`.toLowerCase();
+}
+
+export function botEligible(actions: readonly GitHubWrite[]): boolean {
+  return actions.length > 0 && actions.every(action => botRepository(action) !== null);
+}
+
+export async function readMemberPostAs(tx: AuthorizationTransaction, membershipId: string): Promise<GitHubPostAs> {
+  const result = await tx.client.query(
+    `SELECT post_as FROM ${qualified(tx.schema, 'tf_github_member_settings')} WHERE membership_id=$1`,
+    [membershipId],
+  );
+  const parsed = githubPostAsSchema.safeParse(result.rows[0]?.post_as);
+  return parsed.success ? parsed.data : 'bot';
+}
+
+export function createGitHubPostAsSettings(runtime: AccountRuntime, env: NodeJS.ProcessEnv = process.env) {
+  const run = <T>(
+    workspaceId: string,
+    userId: string,
+    operation: (tx: AuthorizationTransaction, membershipId: string) => Promise<T>,
+  ) =>
+    runtime.transaction(z.uuid().parse(workspaceId).toLowerCase(), commonCompatibility, async tx => {
+      const actor = await lockAndResolveHuman(tx, userId, 'read');
+      await currentMember(tx, actor);
+      return operation(tx, actor.membershipId);
+    });
+  const view = async (tx: AuthorizationTransaction, membershipId: string): Promise<GitHubPostAsView> =>
+    githubPostAsViewSchema.parse({
+      configured: Boolean(env.GITHUB_APP_PRIVATE_KEY),
+      postAs: await readMemberPostAs(tx, membershipId),
+    });
+  return {
+    get: (workspaceId: string, userId: string) => run(workspaceId, userId, view),
+    set: (workspaceId: string, userId: string, input: unknown) =>
+      run(workspaceId, userId, async (tx, membershipId) => {
+        const { postAs } = githubPostAsInputSchema.parse(input);
+        await tx.client.query(
+          `INSERT INTO ${qualified(tx.schema, 'tf_github_member_settings')} (membership_id, post_as, updated_at) VALUES ($1, $2, clock_timestamp()) ON CONFLICT (membership_id) DO UPDATE SET post_as = EXCLUDED.post_as, updated_at = clock_timestamp()`,
+          [membershipId, postAs],
+        );
+        return view(tx, membershipId);
+      }),
+  };
 }
 
 export async function botGranted(tx: AuthorizationTransaction, membershipId: string, actions: readonly GitHubWrite[]) {

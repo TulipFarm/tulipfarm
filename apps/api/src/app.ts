@@ -37,7 +37,7 @@ import { createPlanUsage } from './plan-usage.ts';
 import { registerUsage } from './usage.ts';
 import { registerGitHubInvestigation } from './github-investigation.ts';
 import { createGitHubInvestigation } from '@tulipfarm/github/investigation';
-import { createGitHubBotGrants } from '@tulipfarm/github/bot';
+import { createGitHubBotGrants, createGitHubPostAsSettings } from '@tulipfarm/github/bot';
 import { createGitHubReads } from '@tulipfarm/github/reads';
 import { withGitHubSourceAuthorization } from '@tulipfarm/github/source-runtime';
 import { withKnowledgeSourceAuthorization } from '@tulipfarm/knowledge';
@@ -261,6 +261,7 @@ export function buildApp(
           copilot
             ? (workspaceId, userId, accountId) => copilot.useGitHubAccount(workspaceId, userId, accountId, true)
             : undefined,
+          runtime && github ? createGitHubPostAsSettings(runtime) : undefined,
         );
         const chatGpt = chatGptPlan(runtime, auth.pool);
         registerChatGptPlan(business, auth.auth, chatGpt, auth.pool);

@@ -63,6 +63,8 @@ export function GitHubBatches({
     try {
       const decision = action === 'approve' || action === 'reject';
       await writesAllowed();
+      const chosenAuthor =
+        batch.postAs === 'ask' ? (authors[batch.snapshot.id] ?? 'bot') : batch.postAs === 'bot' ? 'bot' : 'member';
       const response = await fetch(`${base}/${batch.snapshot.id}/${decision ? 'decision' : action}`, {
         method: 'POST',
         credentials: 'include',
@@ -71,7 +73,7 @@ export function GitHubBatches({
           ? JSON.stringify({
               digest: batch.digest,
               decision: action,
-              ...(action === 'approve' && batch.bot ? { author: authors[batch.snapshot.id] ?? 'member' } : {}),
+              ...(action === 'approve' && batch.bot ? { author: chosenAuthor } : {}),
             })
           : null,
         signal: AbortSignal.timeout(120000),
@@ -544,7 +546,7 @@ export function GitHubBatches({
                 Actions run in this order and stop on failure or uncertainty. Recovery markers are part of the exact
                 approved body or commit message. An approval cannot be edited.
               </p>
-              {batch.bot && !batch.decision && !batch.expired && (
+              {batch.bot && !batch.decision && !batch.expired && batch.postAs === 'ask' && (
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm" id={`post-as-${batch.snapshot.id}`}>
                     Post as
@@ -553,17 +555,20 @@ export function GitHubBatches({
                     aria-labelledby={`post-as-${batch.snapshot.id}`}
                     variant="outline"
                     spacing={0}
-                    value={[authors[batch.snapshot.id] ?? 'member']}
+                    value={[authors[batch.snapshot.id] ?? 'bot']}
                     onValueChange={value => {
                       const next = value[0];
                       if (next === 'member' || next === 'bot')
                         setAuthors(current => ({ ...current, [batch.snapshot.id]: next }));
                     }}
                   >
-                    <ToggleGroupItem value="member">You</ToggleGroupItem>
                     <ToggleGroupItem value="bot">TulipFarm bot</ToggleGroupItem>
+                    <ToggleGroupItem value="member">You</ToggleGroupItem>
                   </ToggleGroup>
                 </div>
+              )}
+              {batch.bot && !batch.decision && !batch.expired && batch.postAs === 'bot' && (
+                <p className="text-sm text-muted-foreground">Will post as the TulipFarm bot when approved.</p>
               )}
               <div className="flex flex-wrap gap-2">
                 {!batch.decision && !batch.expired && (

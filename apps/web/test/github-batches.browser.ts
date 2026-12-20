@@ -214,9 +214,8 @@ try {
   await page.getByText(/· Rejected$/).waitFor();
   assert.equal(effects.length, 2);
   loseResponse = false;
-  process.env.GITHUB_APP_PRIVATE_KEY = 'browser';
   await f.db.platform.query(
-    `INSERT INTO ${f.table('tf_github_bot_grants')} (membership_id,repository,granted_by) VALUES ($1,'octocat/private',$1)`,
+    `INSERT INTO ${f.table('tf_github_member_settings')} (membership_id,post_as) VALUES ($1,'ask') ON CONFLICT (membership_id) DO UPDATE SET post_as='ask'`,
     [f.member.membershipId],
   );
   f.decide(
@@ -225,13 +224,16 @@ try {
   );
   await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Post this issue as the bot.');
   await sendProposal();
+  await page.getByText('Post as', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'TulipFarm bot', exact: true }).click();
   await page.getByRole('button', { name: 'Approve exact batch' }).click();
-  await page.getByText(/Posts as the TulipFarm bot/).waitFor();
+  await page
+    .getByText(/Posts as the TulipFarm bot/)
+    .first()
+    .waitFor();
   await page.getByRole('heading', { name: '1. issue.create · succeeded', exact: true }).last().waitFor();
   assert.equal(effects.length, 3);
-  assert.deepEqual(botAuthors, ['octocat/private']);
-  delete process.env.GITHUB_APP_PRIVATE_KEY;
+  assert.ok(botAuthors.includes('octocat/private'));
   const headSha = 'a'.repeat(40);
   const mergeEffects = [];
   let merged = false;

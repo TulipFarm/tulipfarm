@@ -17,8 +17,13 @@ import { authConfig, type registerAuth } from './auth.ts';
 import { routeValidation } from './route-validation.ts';
 import type { createGitHubReads } from '@tulipfarm/github/reads';
 import { GitHubReadError, selectAccountSchema, selectionSchema } from '@tulipfarm/github/read-contracts';
-import { botGrantInputSchema, botGrantListSchema } from '@tulipfarm/github/batch-contracts';
-import type { createGitHubBotGrants } from '@tulipfarm/github/bot';
+import {
+  botGrantInputSchema,
+  botGrantListSchema,
+  githubPostAsInputSchema,
+  githubPostAsViewSchema,
+} from '@tulipfarm/github/batch-contracts';
+import type { createGitHubBotGrants, createGitHubPostAsSettings } from '@tulipfarm/github/bot';
 import { sourceCheckUnavailable, workspaceUpdatingError } from './security.ts';
 import { requestSession } from './request-session.ts';
 
@@ -60,6 +65,7 @@ export function registerGitHubAccounts(
   reads?: ReturnType<typeof createGitHubReads>,
   botGrants?: ReturnType<typeof createGitHubBotGrants>,
   onConnected?: (workspaceId: string, userId: string, accountId: string) => Promise<unknown>,
+  postAsSettings?: ReturnType<typeof createGitHubPostAsSettings>,
 ) {
   app.register(async routes => {
     validation.install(routes, true);
@@ -132,6 +138,32 @@ export function registerGitHubAccounts(
         async request =>
           grants()[action](workspaceParams.parse(request.params).workspaceId, context(request).userId, request.body),
       );
+    const postAsPath = '/workspaces/:workspaceId/github/post-as';
+    const postAs = () => {
+      if (!postAsSettings) throw new GitHubAccountError('account-disabled');
+      return postAsSettings;
+    };
+    routes.get(
+      postAsPath,
+      {
+        logLevel: 'silent',
+        schema: { ...schema('getGitHubPostAsV1', githubPostAsViewSchema), params: json(workspaceParams) },
+      },
+      async request => postAs().get(workspaceParams.parse(request.params).workspaceId, context(request).userId),
+    );
+    routes.put(
+      postAsPath,
+      {
+        logLevel: 'silent',
+        schema: {
+          ...schema('setGitHubPostAsV1', githubPostAsViewSchema),
+          params: json(workspaceParams),
+          body: json(githubPostAsInputSchema),
+        },
+      },
+      async request =>
+        postAs().set(workspaceParams.parse(request.params).workspaceId, context(request).userId, request.body),
+    );
     const chatParams = workspaceParams.extend({ conversationId: uuidSchema });
     const selectionPath = '/workspaces/:workspaceId/github/chats/:conversationId/selection';
     const downloadParams = chatParams.extend({ downloadId: uuidSchema });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { test } from 'node:test';
-import { botRepository, githubBot } from '../src/bot.ts';
+import { botEligible, botRepository, githubBot } from '../src/bot.ts';
 
 test('only repository work may run as the bot', () => {
   assert.equal(
@@ -11,6 +11,21 @@ test('only repository work may run as the bot', () => {
   assert.equal(botRepository({ kind: 'pull.create-fork', owner: 'o', repo: 'r' }), null);
   assert.equal(botRepository({ kind: 'repository.create', owner: 'o', repo: 'r' }), null);
   assert.equal(botRepository({ kind: 'project.item-add', owner: 'o', repo: 'r' }), null);
+  assert.equal(
+    botEligible([
+      { kind: 'issue.create', owner: 'OctoCat', repo: 'Hello', title: 't', body: 'b' },
+      { kind: 'pull.review', owner: 'OctoCat', repo: 'Hello', number: 1, event: 'COMMENT', body: 'ok' },
+    ]),
+    true,
+  );
+  assert.equal(botEligible([]), false);
+  assert.equal(
+    botEligible([
+      { kind: 'issue.create', owner: 'OctoCat', repo: 'Hello', title: 't', body: 'b' },
+      { kind: 'repository.create', owner: 'o', repo: 'r' },
+    ]),
+    false,
+  );
 });
 
 test('a bad bot setting fails bot credentials, not bot construction', async () => {

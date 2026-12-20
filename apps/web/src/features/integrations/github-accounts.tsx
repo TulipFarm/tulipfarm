@@ -10,14 +10,14 @@ import { githubApi, githubConsent, githubError } from '@/lib/github';
 import { useGitHubAccounts, useIntegrationChanges } from './queries';
 import { GitHubKnowledgeSources } from './github-knowledge';
 import { githubMockEnabled } from './github-mock-api';
-import { GitHubBotGrants } from './github-bot-grants';
+import { GitHubPostAsSetting } from './github-post-as';
 import { accountConnectionState } from './connection-state';
 import { cn } from 'cn';
 import { AccountColumnHeads, UseSwitch, accountColumns } from '@/features/models/plan-accounts';
 
 export function GitHubAccounts({
   workspaceId,
-  workspaceSlug,
+  workspaceSlug: _workspaceSlug,
   onChanged,
 }: {
   workspaceId: string;
@@ -333,7 +333,10 @@ export function GitHubAccounts({
       {githubMockEnabled && (
         <p className="text-xs text-muted-foreground">Local demo · Mock GitHub data · No real GitHub changes</p>
       )}
-      <GitHubBotGrants workspaceId={workspaceId} workspaceSlug={workspaceSlug} />
+      <GitHubPostAsSetting
+        workspaceId={workspaceId}
+        memberLogin={visibleAccounts.find(account => account.identity)?.identity?.login ?? null}
+      />
     </section>
   );
 }

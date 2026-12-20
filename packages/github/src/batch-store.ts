@@ -20,7 +20,7 @@ import { batchDigest } from './write-provider.ts';
 import { requireGitHubTaskExecution } from '@tulipfarm/access';
 import { contextColumn, contextId, requireGitHubOrigin, type GitHubContext } from './origin.ts';
 import { chatUseFilter, githubSelection } from './selection.ts';
-import { botGranted } from './bot.ts';
+import { botEligible, readMemberPostAs } from './bot.ts';
 
 export const batchRange = commonCompatibility;
 export const batchTable = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, `tf_github_${name}`);
@@ -69,7 +69,7 @@ export async function loadBatch(tx: AuthorizationTransaction, actor: HumanActor,
   if (!row || batchDigest(row.snapshot) !== row.digest) throw new AccessDenied();
   return row;
 }
-export async function batchView(tx: AuthorizationTransaction, row: z.infer<typeof rowSchema>) {
+export async function batchView(tx: AuthorizationTransaction, row: z.infer<typeof rowSchema>, botEnabled = false) {
   const decided = z
     .object({ decision: z.enum(['approve', 'reject']), author: z.enum(['member', 'bot']) })
     .optional()
@@ -94,9 +94,8 @@ export async function batchView(tx: AuthorizationTransaction, row: z.infer<typeo
     ...row,
     decision: decided?.decision ?? null,
     author: decided?.author ?? null,
-    bot:
-      Boolean(process.env.GITHUB_APP_PRIVATE_KEY) &&
-      (await botGranted(tx, row.snapshot.membershipId, row.snapshot.actions)),
+    bot: botEnabled && botEligible(row.snapshot.actions),
+    postAs: await readMemberPostAs(tx, row.snapshot.membershipId),
     actions: row.snapshot.actions.map(
       (_, ordinal) =>
         receipts.find(receipt => receipt.ordinal === ordinal) ?? {
