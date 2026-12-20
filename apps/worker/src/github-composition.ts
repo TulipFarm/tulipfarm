@@ -7,7 +7,7 @@ import { integrationCredentialKeyring } from '@tulipfarm/integrations';
 import type { ConversationRuntime } from '@tulipfarm/conversations/runtime';
 import { createGitHubBatches } from '@tulipfarm/github/batches';
 import { githubWriteBindings } from '@tulipfarm/github/write-provider';
-import { requireDraftSources } from '@tulipfarm/agents/draft-sources';
+import { requireOwnDraftSources } from '@tulipfarm/agents/draft-sources';
 import { createGitHubTaskTools } from '@tulipfarm/agents/github-tasks';
 
 export function githubChatReads(runtime: ConversationRuntime, env: NodeJS.ProcessEnv = process.env) {
@@ -34,7 +34,7 @@ export function githubChatReads(runtime: ConversationRuntime, env: NodeJS.Proces
       runtime,
       accounts,
       bindings: githubWriteBindings(env),
-      requireSources: requireDraftSources,
+      requireSources: requireOwnDraftSources,
     }),
   };
 }
@@ -51,7 +51,7 @@ export function githubTaskTools(runtime: ConversationRuntime, env: NodeJS.Proces
     accounts,
     readBindings: githubReadBindings(env),
     bindings: githubWriteBindings(env),
-    requireSources: requireDraftSources,
+    requireSources: requireOwnDraftSources,
     teamKeyring: () => integrationCredentialKeyring(env),
   });
 }

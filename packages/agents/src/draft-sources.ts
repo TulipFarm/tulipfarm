@@ -56,6 +56,14 @@ export async function requireDraftSources(
   }
 }
 
+export function requireOwnDraftSources(
+  tx: AgentTransaction,
+  actor: HumanActor,
+  sources: readonly SourceDependency[],
+): Promise<void> {
+  return requireDraftSources(tx, actor, sources, new Set(), undefined, false, true);
+}
+
 const savedDefinitionSource = (source: SourceDependency) =>
   source.kind === 'workflow-definition' || source.kind === 'workspace-skill';
 

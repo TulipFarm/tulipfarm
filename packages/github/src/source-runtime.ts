@@ -9,6 +9,7 @@ import {
   remoteSourceCheckDeadline,
   remoteSourceCheckKey,
   requirePersonalGitHubSelection,
+  requirePersonalMemorySource,
   RemoteSourceChecksDeferred,
   requireProtectedSource,
   SourceAuthorizationUnavailable,
@@ -305,7 +306,9 @@ export function withGitHubSourceAuthorization<T extends AccountRuntime>(
       accounts: createGitHubAccounts({ runtime: sourceReads, configuration, keyring }),
       bindings: githubWriteBindings(env),
       requireSources: async (local, owner, sources) => {
-        for (const dependency of sources) await requireProtectedSource(local, owner, dependency);
+        for (const dependency of sources)
+          if (dependency.kind === 'personal-memory') await requirePersonalMemorySource(local, owner, dependency);
+          else await requireProtectedSource(local, owner, dependency);
       },
     }));
   const wrapped: T = {
@@ -404,7 +407,10 @@ export function withGitHubSourceAuthorization<T extends AccountRuntime>(
                 accounts: createGitHubAccounts({ runtime: batchRuntime, configuration, keyring }),
                 bindings: githubWriteBindings(env),
                 requireSources: async (local, owner, sources) => {
-                  for (const dependency of sources) await requireProtectedSource(local, owner, dependency);
+                  for (const dependency of sources)
+                    if (dependency.kind === 'personal-memory')
+                      await requirePersonalMemorySource(local, owner, dependency);
+                    else await requireProtectedSource(local, owner, dependency);
                 },
               }).read(workspaceId, actor, { taskId: source.taskId }, batchId);
               if (!sameBatch(batch.snapshot, source)) throw new AccessDenied();

@@ -74,7 +74,7 @@ import { githubAccounts } from './github-composition.ts';
 import { createGitHubBatches } from '@tulipfarm/github/batches';
 import { createGitHubBatchDecision } from '@tulipfarm/github/batch-approval';
 import { githubWriteBindings } from '@tulipfarm/github/write-provider';
-import { requireDraftSources } from '@tulipfarm/agents/draft-sources';
+import { requireOwnDraftSources } from '@tulipfarm/agents/draft-sources';
 import { registerGitHubBatches } from './github-batches.ts';
 import { registerGitHubTasks } from './github-tasks.ts';
 import { createGitHubReads } from '@tulipfarm/github/reads';
@@ -204,7 +204,7 @@ export function registerStorageComposition(
     const batchOptions = {
       runtime,
       accounts: github,
-      requireSources: requireDraftSources,
+      requireSources: requireOwnDraftSources,
       bindings: githubWriteBindings(),
     };
     registerGitHubBatches(app, {
