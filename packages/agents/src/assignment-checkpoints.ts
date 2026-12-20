@@ -128,7 +128,7 @@ export async function escalateCheckpoints(tx: AgentTransaction, stops: { taskId:
     CASE WHEN m.id IS NULL THEN 'Owner unavailable'
       WHEN a.run_state='failed' THEN 'Run failed'
       WHEN a.run_state='waiting' AND a.completion_hold='reconcile' THEN 'Reconciliation required'
-      WHEN a.reason IN ('Agent unavailable','Needs reassignment','Out of credits') THEN a.reason
+      WHEN a.reason IN ('Agent unavailable','Needs reassignment','Out of credits','Prerequisite blocked') THEN a.reason
       ELSE 'Missed checkpoint' END AS cause,
     (SELECT count(*) FROM ${relation(tx, 'tf_row_assignment_runs')} r WHERE r.table_id=a.table_id AND r.row_id=a.row_id AND r.generation=a.generation) AS attempts
     FROM ${assignments} a JOIN ${checkpoints} c USING(table_id,row_id,generation)
@@ -136,7 +136,7 @@ export async function escalateCheckpoints(tx: AgentTransaction, stops: { taskId:
     LEFT JOIN ${relation(tx, 'tf_agent_tasks')} t ON t.id=a.current_task_id
     WHERE c.retired_at IS NULL AND c.escalated_at IS NULL AND a.run_state NOT IN ('done','stopped')
       AND (c.deadline<=clock_timestamp() OR m.id IS NULL OR a.run_state='failed'
-        OR (a.run_state='waiting' AND a.completion_hold='reconcile') OR a.reason IN ('Agent unavailable','Needs reassignment','Out of credits'))
+        OR (a.run_state='waiting' AND a.completion_hold='reconcile') OR a.reason IN ('Agent unavailable','Needs reassignment','Out of credits','Prerequisite blocked'))
     ORDER BY c.deadline LIMIT 50 FOR UPDATE OF a SKIP LOCKED`)
   ).rows;
   for (const row of rows) {

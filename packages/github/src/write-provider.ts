@@ -343,7 +343,10 @@ export async function requireWriteTarget(
       repository.full_name.toLowerCase() !== `${operation.owner}/${operation.repo}`.toLowerCase()
     )
       throw new GitHubBatchError('batch-conflict');
-    if (dispatch && (repository.archived || ((operation.kind === 'pull.merge' || asBot) && !repository.permissions.push)))
+    if (
+      dispatch &&
+      (repository.archived || ((operation.kind === 'pull.merge' || asBot) && !repository.permissions.push))
+    )
       throw new GitHubBatchError('batch-conflict');
     if (operation.kind === 'pull.create-fork') {
       const headTarget = { owner: operation.headOwner, repo: operation.headRepo, branch: operation.head };

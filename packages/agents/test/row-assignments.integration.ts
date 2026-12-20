@@ -185,6 +185,86 @@ async function checkpointFixture(t) {
   return { ...h, ws, backup, user, row, read, input, save, expire, inbox };
 }
 
+async function coordinationFixture(t) {
+  const h = await checkpointFixture(t);
+  const work = createRowWork(h.runtime, commonCompatibility);
+  const { ws, tableId, row, input } = h;
+  const link = (from, to, actor = ws.userId) =>
+    work.changePrerequisite(ws.id, actor, tableId, from.id, {
+      generation: input.generation,
+      requiredRowId: to.id,
+      action: 'require',
+    });
+  const readEdges = (actor = ws.userId) => work.prerequisites(ws.id, actor, tableId, row.id);
+  return { ...h, work, link, readEdges };
+}
+
+test('coordination rejects self, indirect and concurrent opposing dependencies', async t => {
+  const { create, row, link, user, readEdges } = await coordinationFixture(t);
+  const b = await create('B');
+  const c = await create('C');
+  await assert.rejects(link(row, row), AccessDenied);
+  await assert.rejects(link(row, b, user), AccessDenied);
+  const race = await Promise.allSettled([link(row, b), link(b, row)]);
+  assert.equal(race.filter(result => result.status === 'fulfilled').length, 1);
+  assert.ok(race.find(result => result.status === 'rejected').reason instanceof AccessDenied);
+  const [first, last] = race[0].status === 'fulfilled' ? [row, b] : [b, row];
+  await link(last, c);
+  await assert.rejects(link(c, first), AccessDenied);
+  assert.equal((await readEdges()).items.length, 1);
+});
+
+test('coordination preserves human waits when editing prerequisites', async t => {
+  const { create, row, link, query, s, assignment } = await coordinationFixture(t);
+  const child = await create('Pending shipment');
+  await query(`UPDATE ${s}.tf_row_assignments SET run_state='waiting',reason='Asked a question' WHERE row_id=$1`, [
+    row.id,
+  ]);
+  await link(row, child);
+  assert.equal((await assignment(row.id)).reason, 'Asked a question');
+});
+
+test('coordination holds through bare closure and wakes once on proof without completing the parent', async t => {
+  const h = await coordinationFixture(t);
+  const { create, row, link, work, ws, tableId, engine, started, assignment } = h;
+  const child = await create('Check the shipment');
+  await link(row, child);
+  await engine.step(ws.id);
+  assert.equal((await assignment(row.id)).run_state, 'waiting');
+  await finishRun(h, (await assignment(child.id)).current_task_id, 'STATUS: done', []);
+  await engine.step(ws.id);
+  assert.equal(started.length, 1);
+  await assert.rejects(work.completeTask(ws.id, ws.userId, tableId, row.id));
+  const proof = await work.addRequirement(ws.id, ws.userId, tableId, child.id, {
+    description: 'Shipment received',
+    verifier: 'person',
+  });
+  await work.attestRequirement(ws.id, ws.userId, tableId, child.id, proof.id, {
+    summary: 'Warehouse confirmed receipt',
+    recordId: 'R-12',
+  });
+  await engine.step(ws.id);
+  await engine.step(ws.id);
+  assert.equal(started.length, 2);
+  assert.equal((await assignment(row.id)).run_state, 'working');
+  assert.equal((await h.readEdges()).items[0].state, 'verified');
+});
+
+test('coordination escalates a superseded prerequisite to the checkpoint backup without exposing private work', async t => {
+  const { create, row, link, ws, query, s, user, save, input, engine, inbox, readEdges } = await coordinationFixture(t);
+  const child = await create('Restricted shipment');
+  await save(ws.userId, input);
+  await link(row, child);
+  await query(`UPDATE ${s}.tf_task_access SET visibility='restricted' WHERE row_id=$1`, [child.id]);
+  await query(`UPDATE ${s}.tf_row_assignments SET generation=generation+1,run_state='done' WHERE row_id=$1`, [
+    child.id,
+  ]);
+  await engine.step(ws.id);
+  assert.equal((await readEdges()).items[0].state, 'blocked');
+  assert.doesNotMatch(JSON.stringify(await readEdges(user)), new RegExp(child.id));
+  assert.match((await inbox(user))[0].summary, /Prerequisite/);
+});
+
 test('checkpoint sweep blocks dispatch, delivers once and requires explicit acceptance with a new deadline', async t => {
   const { ws, backup, user, read, save, input, expire, inbox, engine, started } = await checkpointFixture(t);
   await assert.rejects(save(user, input), AccessDenied);

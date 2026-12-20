@@ -23,14 +23,15 @@ export function GitHubPostAsSetting({ workspaceId, memberLogin }: { workspaceId:
       </section>
     );
   }
-  if (state.kind === 'failed') {
+  if (state.kind === 'unavailable') return null;
+  if (state.kind === 'error') {
     return (
       <section aria-labelledby="github-post-as-title" className="space-y-3">
         <h2 id="github-post-as-title" className="text-base font-semibold text-foreground">
           Default GitHub author
         </h2>
         <Alert variant="destructive">
-          <AlertDescription>{githubError(state.error)}</AlertDescription>
+          <AlertDescription>{state.message}</AlertDescription>
         </Alert>
       </section>
     );

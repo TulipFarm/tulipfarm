@@ -337,4 +337,3 @@ export class GitHubBatchError extends Error {
     this.reason = reason;
   }
 }
-

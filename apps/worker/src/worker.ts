@@ -71,6 +71,7 @@ import { workflowSource } from './workflow-source.ts';
 import { withKnowledgeSourceAuthorization } from '@tulipfarm/knowledge';
 import { createWorkflowAgentTasks } from './workflow-agent-tasks.ts';
 import { installedSupport, type SupportWorkerBinding } from './installed-support.ts';
+import { installedEmployee, type EmployeeBinding } from './installed-employee.ts';
 import { createSkillActivities } from './skill-activities.ts';
 import { createEvalActivities } from './eval-activities.ts';
 import { createWorkspaceMcpDiscoveryActivities, createWorkspaceMcpHostedSweep } from './workspace-mcp-composition.ts';
@@ -136,7 +137,7 @@ const telemetry = startTelemetry(readBuildInfo('worker', new URL('../version.jso
   serviceName: service,
 });
 
-async function run(binding?: SupportWorkerBinding) {
+async function run(binding?: SupportWorkerBinding, employee?: EmployeeBinding) {
   const github = githubRuntimeConfiguration();
   if (github.oauth) {
     if (!isolatedStorageEnabled()) throw new Error('GitHub requires isolated workspace storage');
@@ -549,9 +550,11 @@ async function run(binding?: SupportWorkerBinding) {
           ? resourceBilling.agentTaskStep(workspaceId, taskId, () => activities.processAgentTask(workspaceId, taskId))
           : activities.processAgentTask(workspaceId, taskId),
     });
+    const supportHandler = coreResources && installedSupport(coreResources.runtime, binding);
+    const employeeHandler = coreResources && installedEmployee(coreResources.runtime, employee);
     const workflowService = coreResources
       ? createWorkflows(coreResources.runtime, {
-          installedAgent: installedSupport(coreResources.runtime, binding),
+          installedAgent: async input => (await supportHandler!(input)) ?? employeeHandler!(input),
           decide: evaluateWorkflowDecision,
           gmailAccess: createWorkflowGmailAccess(
             coreResources.runtime,
@@ -759,8 +762,8 @@ async function run(binding?: SupportWorkerBinding) {
   }
 }
 
-export function startWorker(binding?: SupportWorkerBinding) {
-  return run(binding)
+export function startWorker(binding?: SupportWorkerBinding, employee?: EmployeeBinding) {
+  return run(binding, employee)
     .catch(error => {
       captureException(error);
       log('error', 'lifecycle', 'startup_failed');
