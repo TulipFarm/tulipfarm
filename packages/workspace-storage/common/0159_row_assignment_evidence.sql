@@ -2,20 +2,23 @@ CREATE TABLE {{schema}}.tf_row_assignment_requirements (
   id uuid PRIMARY KEY,
   table_id uuid NOT NULL REFERENCES {{schema}}.tf_table_catalog(id),
   row_id uuid NOT NULL,
+  generation bigint NOT NULL CHECK (generation > 0),
   description text NOT NULL CHECK (char_length(description) BETWEEN 1 AND 500),
   verifier text NOT NULL CHECK (verifier IN ('readback','person')),
   created_by_membership_id uuid NOT NULL REFERENCES {{schema}}.tf_memberships(id),
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   withdrawn_at timestamptz,
   withdrawn_by_membership_id uuid REFERENCES {{schema}}.tf_memberships(id),
-  CHECK ((withdrawn_at IS NULL) = (withdrawn_by_membership_id IS NULL))
+  CHECK ((withdrawn_at IS NULL) = (withdrawn_by_membership_id IS NULL)),
+  UNIQUE (id, generation)
 );
-CREATE INDEX tf_row_assignment_requirements_row ON {{schema}}.tf_row_assignment_requirements(table_id,row_id,created_at)
+CREATE INDEX tf_row_assignment_requirements_row ON {{schema}}.tf_row_assignment_requirements(table_id,row_id,generation,created_at)
   WHERE withdrawn_at IS NULL;
 
 CREATE TABLE {{schema}}.tf_row_assignment_evidence (
   id uuid PRIMARY KEY,
-  requirement_id uuid NOT NULL REFERENCES {{schema}}.tf_row_assignment_requirements(id),
+  requirement_id uuid NOT NULL,
+  generation bigint NOT NULL,
   source text NOT NULL CHECK (source IN ('tool-call','person')),
   task_id uuid,
   call_id uuid,
@@ -25,9 +28,10 @@ CREATE TABLE {{schema}}.tf_row_assignment_evidence (
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   CHECK ((source = 'tool-call') = (task_id IS NOT NULL AND call_id IS NOT NULL)),
   CHECK ((source = 'person') = (membership_id IS NOT NULL)),
-  UNIQUE (requirement_id, call_id)
+  UNIQUE (requirement_id, call_id),
+  FOREIGN KEY (requirement_id, generation) REFERENCES {{schema}}.tf_row_assignment_requirements(id, generation)
 );
-CREATE INDEX tf_row_assignment_evidence_requirement ON {{schema}}.tf_row_assignment_evidence(requirement_id);
+CREATE INDEX tf_row_assignment_evidence_requirement ON {{schema}}.tf_row_assignment_evidence(requirement_id,generation);
 
 CREATE TABLE {{schema}}.tf_row_assignment_reconciliations (
   id uuid PRIMARY KEY,

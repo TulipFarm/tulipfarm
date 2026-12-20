@@ -388,7 +388,7 @@ async function readAssignmentEvidence(tx: AgentTransaction, tableId: string, row
     );
   if (!hasAssignmentEvidence(tx) || !assignment) return { requirements: [], held: [], next: null, reason: null };
   return {
-    requirements: await activeRequirements(tx, tableId, rowId),
+    requirements: await activeRequirements(tx, tableId, rowId, assignment.generation),
     ...(await completionGate(tx, { table_id: tableId, row_id: rowId, generation: assignment.generation })),
   };
 }
@@ -803,12 +803,12 @@ export function createRowWork(
     addRequirement: (workspaceId: string, userId: string, tableId: string, rowId: string, input: unknown) =>
       as(workspaceId, userId, async (tx, actor) => {
         const { description, verifier } = requirementInputSchema.parse(input);
-        await requireEvidenceWrite(tx, actor, tableId, rowId);
+        const assignment = await requireEvidenceWrite(tx, actor, tableId, rowId);
         const id = randomUUID();
         await tx.client.query(
-          `INSERT INTO ${relation(tx, 'tf_row_assignment_requirements')}(id,table_id,row_id,description,verifier,created_by_membership_id)
-          VALUES($1,$2,$3,$4,$5,$6)`,
-          [id, tableId, rowId, description, verifier, actor.membershipId],
+          `INSERT INTO ${relation(tx, 'tf_row_assignment_requirements')}(id,table_id,row_id,generation,description,verifier,created_by_membership_id)
+          VALUES($1,$2,$3,$4,$5,$6,$7)`,
+          [id, tableId, rowId, assignment.generation, description, verifier, actor.membershipId],
         );
         await threadEvent(tx, actor, tableId, rowId, 'requirement-added', { requirementId: id, verifier });
         return { id, ...(await readAssignmentEvidence(tx, tableId, rowId)) };
@@ -819,8 +819,8 @@ export function createRowWork(
         const assignment = await requireEvidenceWrite(tx, actor, tableId, rowId);
         const withdrawn = await tx.client.query(
           `UPDATE ${relation(tx, 'tf_row_assignment_requirements')} SET withdrawn_at=clock_timestamp(),withdrawn_by_membership_id=$4
-          WHERE id=$1 AND table_id=$2 AND row_id=$3 AND withdrawn_at IS NULL`,
-          [z.uuid().parse(requirementId), tableId, rowId, actor.membershipId],
+          WHERE id=$1 AND table_id=$2 AND row_id=$3 AND generation=$5 AND withdrawn_at IS NULL`,
+          [z.uuid().parse(requirementId), tableId, rowId, actor.membershipId, assignment.generation],
         );
         if (!withdrawn.rowCount) throw new AccessDenied();
         await threadEvent(tx, actor, tableId, rowId, 'requirement-withdrawn', { requirementId });
@@ -841,14 +841,14 @@ export function createRowWork(
         const assignment = await requireEvidenceWrite(tx, actor, tableId, rowId);
         const requirement = await tx.client.query(
           `SELECT 1 FROM ${relation(tx, 'tf_row_assignment_requirements')}
-          WHERE id=$1 AND table_id=$2 AND row_id=$3 AND withdrawn_at IS NULL FOR UPDATE`,
-          [z.uuid().parse(requirementId), tableId, rowId],
+          WHERE id=$1 AND table_id=$2 AND row_id=$3 AND generation=$4 AND withdrawn_at IS NULL FOR UPDATE`,
+          [z.uuid().parse(requirementId), tableId, rowId, assignment.generation],
         );
         if (!requirement.rowCount) throw new AccessDenied();
         await tx.client.query(
-          `INSERT INTO ${relation(tx, 'tf_row_assignment_evidence')}(id,requirement_id,source,membership_id,record_id,summary)
-          VALUES($1,$2,'person',$3,$4,$5)`,
-          [randomUUID(), requirementId, actor.membershipId, recordId ?? null, summary],
+          `INSERT INTO ${relation(tx, 'tf_row_assignment_evidence')}(id,requirement_id,generation,source,membership_id,record_id,summary)
+          VALUES($1,$2,$3,'person',$4,$5,$6)`,
+          [randomUUID(), requirementId, assignment.generation, actor.membershipId, recordId ?? null, summary],
         );
         await threadEvent(tx, actor, tableId, rowId, 'requirement-verified', { requirementId });
         await releaseHeldRow(tx, assignment);

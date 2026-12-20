@@ -126,7 +126,7 @@ async function reconciliations(tx: AgentTransaction, tableId: string, rowId: str
   return observed;
 }
 
-export async function activeRequirements(tx: AgentTransaction, tableId: string, rowId: string) {
+export async function activeRequirements(tx: AgentTransaction, tableId: string, rowId: string, generation: number) {
   return z
     .array(
       z.object({
@@ -141,12 +141,12 @@ export async function activeRequirements(tx: AgentTransaction, tableId: string, 
         await tx.client.query(
           `SELECT q.id,q.description,q.verifier,EXISTS (
             SELECT 1 FROM ${relation(tx, 'tf_row_assignment_evidence')} e
-            WHERE e.requirement_id=q.id AND (q.verifier='readback' OR e.source='person')
+            WHERE e.requirement_id=q.id AND e.generation=q.generation AND (q.verifier='readback' OR e.source='person')
           ) AS satisfied
           FROM ${relation(tx, 'tf_row_assignment_requirements')} q
-          WHERE q.table_id=$1 AND q.row_id=$2 AND q.withdrawn_at IS NULL
+          WHERE q.table_id=$1 AND q.row_id=$2 AND q.generation=$3 AND q.withdrawn_at IS NULL
           ORDER BY q.created_at,q.id`,
-          [tableId, rowId],
+          [tableId, rowId, generation],
         )
       ).rows,
     );
@@ -187,7 +187,12 @@ export async function completionGate(
         next: 'reconcile',
       });
   }
-  for (const requirement of await activeRequirements(tx, assignment.table_id, assignment.row_id)) {
+  for (const requirement of await activeRequirements(
+    tx,
+    assignment.table_id,
+    assignment.row_id,
+    assignment.generation,
+  )) {
     if (requirement.satisfied) continue;
     held.push({
       kind: 'requirement',
@@ -233,7 +238,7 @@ export function parseEvidenceLine(line: string): EvidenceClaim | null {
 
 export async function recordReadbackEvidence(
   tx: AgentTransaction,
-  assignment: { table_id: string; row_id: string },
+  assignment: { table_id: string; row_id: string; generation: number },
   taskId: string,
   claims: readonly EvidenceClaim[],
 ) {
@@ -247,8 +252,8 @@ export async function recordReadbackEvidence(
         (
           await tx.client.query(
             `SELECT created_at FROM ${relation(tx, 'tf_row_assignment_requirements')}
-            WHERE id=$1 AND table_id=$2 AND row_id=$3 AND withdrawn_at IS NULL AND verifier='readback'`,
-            [claim.requirementId, assignment.table_id, assignment.row_id],
+            WHERE id=$1 AND table_id=$2 AND row_id=$3 AND generation=$4 AND withdrawn_at IS NULL AND verifier='readback'`,
+            [claim.requirementId, assignment.table_id, assignment.row_id, assignment.generation],
           )
         ).rows[0],
       );
@@ -256,23 +261,32 @@ export async function recordReadbackEvidence(
     const candidates = z.array(z.object({ id: z.uuid(), call: z.record(z.string(), z.unknown()) })).parse(
       (
         await tx.client.query(
-          `SELECT c.id,c.call FROM ${relation(tx, 'tf_agent_task_runs')} b
+          `SELECT c.id,c.call FROM ${relation(tx, 'tf_row_assignment_runs')} r
+            JOIN ${relation(tx, 'tf_agent_task_runs')} b ON b.task_id=r.task_id
             JOIN ${relation(tx, 'tf_agent_runs')} ar ON ar.id=b.run_id
             JOIN ${relation(tx, 'tf_agent_tool_calls')} c ON c.run_id=b.run_id
-            WHERE b.task_id=$1 AND ar.created_at>=$2 AND c.status='completed' AND c.result IS NOT NULL
+            WHERE r.task_id=$1 AND r.table_id=$4 AND r.row_id=$5 AND r.generation=$6
+              AND ar.created_at>=$2 AND c.status='completed' AND c.result IS NOT NULL
               AND NOT (jsonb_typeof(c.result)='object' AND c.result ? 'error')
               AND jsonb_path_exists(c.result,'$.** ? (@ == $record)',jsonb_build_object('record',$3::text))
             ORDER BY c.sequence DESC`,
-          [taskId, requirement.created_at, claim.recordId],
+          [
+            taskId,
+            requirement.created_at,
+            claim.recordId,
+            assignment.table_id,
+            assignment.row_id,
+            assignment.generation,
+          ],
         )
       ).rows,
     );
     const readback = candidates.find(candidate => readOnlyCall(candidate.call as { tool: string }));
     if (!readback) continue;
     const inserted = await tx.client.query(
-      `INSERT INTO ${relation(tx, 'tf_row_assignment_evidence')}(id,requirement_id,source,task_id,call_id,record_id,summary)
-      VALUES($1,$2,'tool-call',$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
-      [randomUUID(), claim.requirementId, taskId, readback.id, claim.recordId, claim.summary],
+      `INSERT INTO ${relation(tx, 'tf_row_assignment_evidence')}(id,requirement_id,generation,source,task_id,call_id,record_id,summary)
+      VALUES($1,$2,$3,'tool-call',$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+      [randomUUID(), claim.requirementId, assignment.generation, taskId, readback.id, claim.recordId, claim.summary],
     );
     if (inserted.rowCount) accepted.push(claim.requirementId);
   }
@@ -298,7 +312,7 @@ export async function evidenceBrief(
 ) {
   if (!hasAssignmentEvidence(tx)) return [];
   const gate = await completionGate(tx, assignment);
-  const requirements = await activeRequirements(tx, assignment.table_id, assignment.row_id);
+  const requirements = await activeRequirements(tx, assignment.table_id, assignment.row_id, assignment.generation);
   const lines: string[] = [];
   if (requirements.length) {
     lines.push('Verification requirements (the row closes only when each one has evidence):');

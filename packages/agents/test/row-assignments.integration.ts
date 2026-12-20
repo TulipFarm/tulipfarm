@@ -794,6 +794,69 @@ test(
   },
 );
 
+test(
+  'requirements and their evidence belong to one assignment generation and do not carry into a reassignment',
+  { timeout: 60000 },
+  async t => {
+    const h = await harness(t);
+    const work = createRowWork(h.runtime, commonCompatibility);
+    const row = await h.create('Close out the supplier contract');
+    await h.engine.step(h.workspace.id);
+    const { current_task_id: firstTask } = await h.assignment(row.id);
+    const { id: staleId } = await work.addRequirement(h.workspace.id, h.workspace.userId, h.tableId, row.id, {
+      description: 'The contract record reads closed',
+      verifier: 'readback',
+    });
+
+    for (const assignee of [
+      { kind: 'actor', actor: { type: 'member', id: h.workspace.membershipId } },
+      { kind: 'actor', actor: { type: 'agent', id: h.agentId } },
+    ]) {
+      const current = await h.tables.read(h.workspace.id, h.workspace.userId, { ...h.base, recordId: row.id });
+      await h.tables.mutate(h.workspace.id, h.workspace.userId, {
+        ...h.base,
+        kind: 'update',
+        recordId: row.id,
+        expectedToken: current.token,
+        values: { [taskFields.assignee]: assignee },
+      });
+    }
+    let nextTask = null;
+    for (let step = 0; step < 3 && !nextTask; step++) {
+      await h.engine.step(h.workspace.id);
+      const { current_task_id } = await h.assignment(row.id);
+      if (current_task_id && current_task_id !== firstTask) nextTask = current_task_id;
+    }
+    assert.ok(nextTask, 'The reassigned row starts a fresh run');
+    assert.doesNotMatch(h.started.at(-1).text, new RegExp(staleId), 'The new run brief omits the old requirement');
+    assert.deepEqual(
+      (await work.assignmentEvidence(h.workspace.id, h.workspace.userId, h.tableId, row.id)).requirements,
+      [],
+    );
+    await assert.rejects(
+      work.attestRequirement(h.workspace.id, h.workspace.userId, h.tableId, row.id, staleId, {
+        summary: 'Checked the old contract',
+      }),
+      AccessDenied,
+    );
+    await assert.rejects(
+      work.withdrawRequirement(h.workspace.id, h.workspace.userId, h.tableId, row.id, staleId),
+      AccessDenied,
+    );
+
+    await finishRun(h, nextTask, `Closed.\nEVIDENCE: ${staleId} CT-5 closed\nSTATUS: done`, [
+      { call: { tool: 'members.find', query: 'CT-5' }, status: 'completed', result: { id: 'CT-5' } },
+    ]);
+    await h.engine.step(h.workspace.id);
+    assert.equal((await h.assignment(row.id)).run_state, 'done', 'An earlier generation requirement never holds');
+    assert.equal(
+      (await h.query(`SELECT count(*)::int AS n FROM ${h.s}.tf_row_assignment_evidence`))[0].n,
+      0,
+      'Evidence is never recorded against another generation requirement',
+    );
+  },
+);
+
 async function finishRun(h, taskId, reply, calls) {
   const runId = randomUUID();
   await h.query(
