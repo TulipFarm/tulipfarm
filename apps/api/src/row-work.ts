@@ -4,6 +4,10 @@ import { AccessDenied, lockAndResolveHuman } from '@tulipfarm/access';
 import { TaskTableError } from '@tulipfarm/tables/tasks-table';
 import {
   AssignmentLimitsError,
+  assignmentEvidenceSchema,
+  attestationInputSchema,
+  reconciliationInputSchema,
+  requirementInputSchema,
   assignmentLimitsInputSchema,
   assignmentLimitsSchema,
   commentInputSchema,
@@ -136,6 +140,77 @@ export function registerRowWork(
     });
     const thread = { 200: validation.json(rowThreadSchema), ...errors };
     const base = '/workspaces/:workspaceId/tables/:tableId/rows/:rowId';
+    const evidence = `${base}/assignment-evidence`;
+    const response = { 200: validation.json(assignmentEvidenceSchema), ...errors };
+    const requirement = row.extend({ requirementId: z.uuid() });
+    routes.get(
+      evidence,
+      { schema: { operationId: 'rowAssignmentEvidence', params: validation.json(row), response } },
+      request => {
+        const p = row.parse(request.params);
+        return service.assignmentEvidence(p.workspaceId, user(request), p.tableId, p.rowId);
+      },
+    );
+    routes.post(
+      `${evidence}/requirements`,
+      {
+        schema: {
+          operationId: 'rowAddRequirement',
+          params: validation.json(row),
+          body: validation.json(requirementInputSchema),
+          response,
+        },
+      },
+      request => {
+        const p = row.parse(request.params);
+        return service.addRequirement(p.workspaceId, user(request), p.tableId, p.rowId, request.body);
+      },
+    );
+    routes.post(
+      `${evidence}/requirements/:requirementId/withdraw`,
+      { schema: { operationId: 'rowWithdrawRequirement', params: validation.json(requirement), response } },
+      request => {
+        const p = requirement.parse(request.params);
+        return service.withdrawRequirement(p.workspaceId, user(request), p.tableId, p.rowId, p.requirementId);
+      },
+    );
+    routes.post(
+      `${evidence}/requirements/:requirementId/attest`,
+      {
+        schema: {
+          operationId: 'rowAttestRequirement',
+          params: validation.json(requirement),
+          body: validation.json(attestationInputSchema),
+          response,
+        },
+      },
+      request => {
+        const p = requirement.parse(request.params);
+        return service.attestRequirement(
+          p.workspaceId,
+          user(request),
+          p.tableId,
+          p.rowId,
+          p.requirementId,
+          request.body,
+        );
+      },
+    );
+    routes.post(
+      `${evidence}/reconciliations`,
+      {
+        schema: {
+          operationId: 'rowReconcileOperation',
+          params: validation.json(row),
+          body: validation.json(reconciliationInputSchema),
+          response,
+        },
+      },
+      request => {
+        const p = row.parse(request.params);
+        return service.reconcileOperation(p.workspaceId, user(request), p.tableId, p.rowId, request.body);
+      },
+    );
 
     routes.get(
       `${base}/thread`,

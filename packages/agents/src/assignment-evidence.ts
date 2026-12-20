@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { reconciliationObservationSchema, requirementVerifierSchema } from './assignment-evidence-contracts.ts';
+import {
+  reconciliationObservationSchema,
+  requirementVerifierSchema,
+  readbackTargetSchema,
+} from './assignment-evidence-contracts.ts';
 import { hasAssignmentEvidence, relation, type AgentTransaction } from './store.ts';
-import { readOnlyCall } from './tools-catalog.ts';
 
 export const maxEvidenceRetries = 2;
 export const heldReasons = Object.freeze({
@@ -11,8 +14,7 @@ export const heldReasons = Object.freeze({
   person: 'Waiting for a person to verify the work',
   evidence: 'Needs verification evidence before closing',
 });
-const heldReasonValues: readonly string[] = Object.values(heldReasons);
-export const isHeldReason = (reason: string | null | undefined) => heldReasonValues.includes(reason ?? '');
+export type AssignmentIdentity = { table_id: string; row_id: string; generation: number };
 
 export type RequirementVerifier = z.infer<typeof requirementVerifierSchema>;
 
@@ -28,7 +30,12 @@ export type HeldItem =
       verifier: RequirementVerifier;
       next: 'person' | 'agent';
     };
-export type CompletionGate = { held: HeldItem[]; reason: string | null; next: 'reconcile' | 'person' | 'agent' | null };
+export type CompletionGate = {
+  requirements: Awaited<ReturnType<typeof activeRequirements>>;
+  held: HeldItem[];
+  reason: string | null;
+  next: 'reconcile' | 'person' | 'agent' | null;
+};
 
 const operationRowSchema = z.object({
   id: z.uuid(),
@@ -113,8 +120,11 @@ async function reconciliations(tx: AgentTransaction, tableId: string, rowId: str
   const rows = z.array(z.object({ operation_id: z.uuid(), observation: reconciliationObservationSchema })).parse(
     (
       await tx.client.query(
-        `SELECT DISTINCT operation_id,observation FROM ${relation(tx, 'tf_row_assignment_reconciliations')}
-          WHERE table_id=$1 AND row_id=$2 AND observation<>'still-unknown'`,
+        `SELECT DISTINCT operation_id,observation FROM (
+          SELECT operation_id,observation,ordinal,max(ordinal) FILTER (WHERE resolves_conflict) OVER (PARTITION BY operation_id) AS resolved
+          FROM ${relation(tx, 'tf_row_assignment_reconciliations')}
+          WHERE table_id=$1 AND row_id=$2 AND observation<>'still-unknown'
+        ) history WHERE resolved IS NULL OR ordinal>=resolved`,
         [tableId, rowId],
       )
     ).rows,
@@ -125,20 +135,24 @@ async function reconciliations(tx: AgentTransaction, tableId: string, rowId: str
   return observed;
 }
 
-export async function activeRequirements(tx: AgentTransaction, tableId: string, rowId: string, generation: number) {
+async function activeRequirements(
+  tx: AgentTransaction,
+  { table_id: tableId, row_id: rowId, generation }: AssignmentIdentity,
+) {
   return z
     .array(
       z.object({
         id: z.uuid(),
         description: z.string(),
         verifier: requirementVerifierSchema,
+        target: readbackTargetSchema.nullable(),
         satisfied: z.boolean(),
       }),
     )
     .parse(
       (
         await tx.client.query(
-          `SELECT q.id,q.description,q.verifier,EXISTS (
+          `SELECT q.id,q.description,q.verifier,q.target,EXISTS (
             SELECT 1 FROM ${relation(tx, 'tf_row_assignment_evidence')} e
             WHERE e.requirement_id=q.id AND e.generation=q.generation AND (q.verifier='readback' OR e.source='person')
           ) AS satisfied
@@ -151,12 +165,10 @@ export async function activeRequirements(tx: AgentTransaction, tableId: string, 
     );
 }
 
-export async function completionGate(
-  tx: AgentTransaction,
-  assignment: { table_id: string; row_id: string; generation: number },
-): Promise<CompletionGate> {
-  if (!hasAssignmentEvidence(tx)) return { held: [], reason: null, next: null };
+export async function completionGate(tx: AgentTransaction, assignment: AssignmentIdentity): Promise<CompletionGate> {
+  if (!hasAssignmentEvidence(tx)) return { requirements: [], held: [], reason: null, next: null };
   const held: HeldItem[] = [];
+  const { readOnlyCall } = await import('./tools-catalog.ts');
   const observed = await reconciliations(tx, assignment.table_id, assignment.row_id);
   for (const operation of await operations(tx, assignment.table_id, assignment.row_id, assignment.generation)) {
     const reconciled = observed.get(operation.id);
@@ -186,12 +198,8 @@ export async function completionGate(
         next: 'reconcile',
       });
   }
-  for (const requirement of await activeRequirements(
-    tx,
-    assignment.table_id,
-    assignment.row_id,
-    assignment.generation,
-  )) {
+  const requirements = await activeRequirements(tx, assignment);
+  for (const requirement of requirements) {
     if (requirement.satisfied) continue;
     held.push({
       kind: 'requirement',
@@ -218,7 +226,7 @@ export async function completionGate(
         : next === 'agent'
           ? heldReasons.evidence
           : null;
-  return { held, reason, next };
+  return { requirements, held, reason, next };
 }
 
 const evidenceLine = /^\s*\**EVIDENCE:\**\s*([0-9a-fA-F-]{36})\s+(\S{1,500})\s*(.*)$/i;
@@ -237,7 +245,7 @@ export function parseEvidenceLine(line: string): EvidenceClaim | null {
 
 export async function recordReadbackEvidence(
   tx: AgentTransaction,
-  assignment: { table_id: string; row_id: string; generation: number },
+  assignment: AssignmentIdentity,
   taskId: string,
   claims: readonly EvidenceClaim[],
 ) {
@@ -245,42 +253,49 @@ export async function recordReadbackEvidence(
   const accepted: string[] = [];
   for (const claim of claims.slice(0, 16)) {
     const requirement = z
-      .object({ created_at: z.date() })
+      .object({ created_at: z.date(), target: readbackTargetSchema })
       .optional()
       .parse(
         (
           await tx.client.query(
-            `SELECT created_at FROM ${relation(tx, 'tf_row_assignment_requirements')}
+            `SELECT created_at,target FROM ${relation(tx, 'tf_row_assignment_requirements')}
             WHERE id=$1 AND table_id=$2 AND row_id=$3 AND generation=$4 AND withdrawn_at IS NULL AND verifier='readback'`,
             [claim.requirementId, assignment.table_id, assignment.row_id, assignment.generation],
           )
         ).rows[0],
       );
-    if (!requirement) continue;
-    const candidates = z.array(z.object({ id: z.uuid(), call: z.record(z.string(), z.unknown()) })).parse(
-      (
-        await tx.client.query(
-          `SELECT c.id,c.call FROM ${relation(tx, 'tf_row_assignment_runs')} r
+    if (!requirement || claim.recordId !== requirement.target.recordId) continue;
+    const readback = z
+      .object({ id: z.uuid() })
+      .optional()
+      .parse(
+        (
+          await tx.client.query(
+            `SELECT c.id FROM ${relation(tx, 'tf_row_assignment_runs')} r
             JOIN ${relation(tx, 'tf_agent_task_runs')} b ON b.task_id=r.task_id
             JOIN ${relation(tx, 'tf_agent_runs')} ar ON ar.id=b.run_id
             JOIN ${relation(tx, 'tf_agent_tool_calls')} c ON c.run_id=b.run_id
             WHERE r.task_id=$1 AND r.table_id=$4 AND r.row_id=$5 AND r.generation=$6
               AND ar.created_at>=$2 AND c.status='completed' AND c.result IS NOT NULL
               AND NOT (jsonb_typeof(c.result)='object' AND c.result ? 'error')
-              AND jsonb_path_exists(c.result,'$.** ? (@ == $record)',jsonb_build_object('record',$3::text))
-            ORDER BY c.sequence DESC`,
-          [
-            taskId,
-            requirement.created_at,
-            claim.recordId,
-            assignment.table_id,
-            assignment.row_id,
-            assignment.generation,
-          ],
-        )
-      ).rows,
-    );
-    const readback = candidates.find(candidate => readOnlyCall(candidate.call as { tool: string }));
+              AND c.call->>'tool'='rows.get' AND c.call->>'tableId'=$7 AND c.call->>'recordId'=$3
+              AND c.result#>>'{record,id}'=$3
+              AND c.result#>ARRAY['record','values',$8::text,'value']=to_jsonb($9::text)
+            ORDER BY c.sequence DESC LIMIT 1`,
+            [
+              taskId,
+              requirement.created_at,
+              claim.recordId,
+              assignment.table_id,
+              assignment.row_id,
+              assignment.generation,
+              requirement.target.tableId,
+              requirement.target.fieldId,
+              requirement.target.expected,
+            ],
+          )
+        ).rows[0],
+      );
     if (!readback) continue;
     const inserted = await tx.client.query(
       `INSERT INTO ${relation(tx, 'tf_row_assignment_evidence')}(id,requirement_id,generation,source,task_id,call_id,record_id,summary)
@@ -305,19 +320,16 @@ export async function heldRetries(tx: AgentTransaction, tableId: string, rowId: 
   );
 }
 
-export async function evidenceBrief(
-  tx: AgentTransaction,
-  assignment: { table_id: string; row_id: string; generation: number },
-) {
+export async function evidenceBrief(tx: AgentTransaction, assignment: AssignmentIdentity) {
   if (!hasAssignmentEvidence(tx)) return [];
   const gate = await completionGate(tx, assignment);
-  const requirements = await activeRequirements(tx, assignment.table_id, assignment.row_id, assignment.generation);
+  const { requirements } = gate;
   const lines: string[] = [];
   if (requirements.length) {
     lines.push('Verification requirements (the row closes only when each one has evidence):');
     for (const requirement of requirements)
       lines.push(
-        `- ${requirement.id} [${requirement.satisfied ? 'verified' : requirement.verifier === 'person' ? 'needs a person to verify' : 'needs your readback'}]: ${requirement.description.slice(0, 300)}`,
+        `- ${requirement.id} [${requirement.satisfied ? 'verified' : requirement.verifier === 'person' ? 'needs a person to verify' : 'needs your readback'}]: ${requirement.description.slice(0, 300)}${requirement.target ? ` rows.get ${JSON.stringify(requirement.target)}` : ''}`,
       );
     lines.push(
       'For a readback requirement, read the authoritative record back with a read-only tool, then add a line "EVIDENCE: <requirement id> <record id> <short summary>" naming the record ID exactly as that readback returned it.',

@@ -470,6 +470,26 @@ test('isolated buildApp documents success responses for all route groups while d
     const docs = await app.inject('/v1/docs/json');
     assert.equal(docs.statusCode, 200);
     const spec = docs.json();
+    const { registerRowWork } = await import('../src/row-work.ts');
+    const anonymous = Fastify();
+    registerRowWork(anonymous, { auth: { api: { getSession: async () => null } }, runtime: {} });
+    const evidencePath = `/workspaces/${randomUUID()}/tables/${randomUUID()}/rows/${randomUUID()}/assignment-evidence`;
+    try {
+      assert.equal((await anonymous.inject(evidencePath)).statusCode, 401);
+      for (const path of [
+        'requirements',
+        `requirements/${randomUUID()}/withdraw`,
+        `requirements/${randomUUID()}/attest`,
+        'reconciliations',
+      ]) {
+        assert.equal(
+          (await anonymous.inject({ method: 'POST', url: `${evidencePath}/${path}`, payload: {} })).statusCode,
+          403,
+        );
+      }
+    } finally {
+      await anonymous.close();
+    }
     const operations = Object.entries(spec.paths).flatMap(([path, methods]) =>
       Object.entries(methods)
         .filter(([method]) => ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace'].includes(method))

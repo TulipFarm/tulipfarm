@@ -40,8 +40,12 @@ import {
   taskSharingSchema,
 } from '@tulipfarm/tables/task-privacy';
 import { resolveTaskWaitingRecipients } from './escalation-recipients.ts';
-import { reconciliationObservationSchema, requirementVerifierSchema } from './assignment-evidence-contracts.ts';
-import { activeRequirements, completionGate, rowOperationExists } from './assignment-evidence.ts';
+import {
+  reconciliationObservationSchema,
+  requirementVerifierSchema,
+  readbackTargetSchema,
+} from './assignment-evidence-contracts.ts';
+import { completionGate, rowOperationExists } from './assignment-evidence.ts';
 import { deliverComment, deliverRowFiles, releaseHeldRow, rowExists, wakeRow } from './row-assignments.ts';
 import {
   cancelReminder,
@@ -331,21 +335,53 @@ async function threadEvent(
   );
 }
 
-const requirementInputSchema = z.object({
-  description: z.string().trim().min(1).max(500),
-  verifier: requirementVerifierSchema,
+export const requirementInputSchema = z
+  .strictObject({
+    description: z.string().trim().min(1).max(500),
+    verifier: requirementVerifierSchema,
+    target: readbackTargetSchema.optional(),
+  })
+  .refine(input => (input.verifier === 'readback') === (input.target !== undefined), { path: ['target'] });
+const nextActor = z.enum(['reconcile', 'person', 'agent']);
+export const assignmentEvidenceSchema = z.object({
+  id: z.uuid().optional(),
+  requirements: z.array(
+    z.object({
+      id: z.uuid(),
+      description: z.string(),
+      verifier: requirementVerifierSchema,
+      target: readbackTargetSchema.nullable(),
+      satisfied: z.boolean(),
+    }),
+  ),
+  held: z.array(
+    z.object({
+      kind: z.enum(['approval', 'approved', 'effect', 'conflict', 'requirement']),
+      operationId: z.uuid().optional(),
+      tool: z.string().optional(),
+      state: z.string().optional(),
+      requirementId: z.uuid().optional(),
+      description: z.string().optional(),
+      verifier: requirementVerifierSchema.optional(),
+      next: nextActor,
+    }),
+  ),
+  next: nextActor.nullable(),
+  reason: z.string().nullable(),
 });
-const attestationInputSchema = z.object({
+export const attestationInputSchema = z.strictObject({
   summary: z.string().trim().min(1).max(2000),
   recordId: z.string().trim().min(1).max(500).optional(),
 });
-const reconciliationInputSchema = z
-  .object({
+export const reconciliationInputSchema = z
+  .strictObject({
+    resolveConflict: z.boolean().optional(),
     operationId: z.uuid(),
     observation: reconciliationObservationSchema,
     providerRecordId: z.string().trim().min(1).max(500).optional(),
     notes: z.string().trim().min(1).max(8192),
   })
+  .refine(input => !input.resolveConflict || input.observation !== 'still-unknown', { path: ['observation'] })
   .refine(input => input.observation !== 'completed' || input.providerRecordId !== undefined, {
     path: ['providerRecordId'],
   });
@@ -355,12 +391,12 @@ async function requireEvidenceWrite(tx: AgentTransaction, actor: HumanActor, tab
   await requireRowWrite(tx, actor, tableId, rowId);
   await requireTablePermission(tx, actor, tableId, 'table.row.update');
   const assignment = z
-    .object({ generation: z.coerce.number(), reason: z.string().nullable() })
+    .object({ generation: z.coerce.number(), completion_hold: z.string().nullable() })
     .optional()
     .parse(
       (
         await tx.client.query(
-          `SELECT generation,reason FROM ${relation(tx, 'tf_row_assignments')} WHERE table_id=$1 AND row_id=$2 FOR UPDATE`,
+          `SELECT generation,CASE WHEN run_state='waiting' THEN completion_hold END AS completion_hold FROM ${relation(tx, 'tf_row_assignments')} WHERE table_id=$1 AND row_id=$2 FOR UPDATE`,
           [tableId, rowId],
         )
       ).rows[0],
@@ -382,10 +418,7 @@ async function readAssignmentEvidence(tx: AgentTransaction, tableId: string, row
       ).rows[0],
     );
   if (!hasAssignmentEvidence(tx) || !assignment) return { requirements: [], held: [], next: null, reason: null };
-  return {
-    requirements: await activeRequirements(tx, tableId, rowId, assignment.generation),
-    ...(await completionGate(tx, { table_id: tableId, row_id: rowId, generation: assignment.generation })),
-  };
+  return completionGate(tx, { table_id: tableId, row_id: rowId, generation: assignment.generation });
 }
 
 async function mayInvoke(tx: AgentTransaction, actor: HumanActor, agentId: string) {
@@ -797,13 +830,22 @@ export function createRowWork(
 
     addRequirement: (workspaceId: string, userId: string, tableId: string, rowId: string, input: unknown) =>
       as(workspaceId, userId, async (tx, actor) => {
-        const { description, verifier } = requirementInputSchema.parse(input);
+        const { description, verifier, target } = requirementInputSchema.parse(input);
         const assignment = await requireEvidenceWrite(tx, actor, tableId, rowId);
         const id = randomUUID();
         await tx.client.query(
-          `INSERT INTO ${relation(tx, 'tf_row_assignment_requirements')}(id,table_id,row_id,generation,description,verifier,created_by_membership_id)
-          VALUES($1,$2,$3,$4,$5,$6,$7)`,
-          [id, tableId, rowId, assignment.generation, description, verifier, actor.membershipId],
+          `INSERT INTO ${relation(tx, 'tf_row_assignment_requirements')}(id,table_id,row_id,generation,description,verifier,created_by_membership_id,target)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+          [
+            id,
+            tableId,
+            rowId,
+            assignment.generation,
+            description,
+            verifier,
+            actor.membershipId,
+            target ? JSON.stringify(target) : null,
+          ],
         );
         await threadEvent(tx, actor, tableId, rowId, 'requirement-added', { requirementId: id, verifier });
         return { id, ...(await readAssignmentEvidence(tx, tableId, rowId)) };
@@ -852,15 +894,42 @@ export function createRowWork(
 
     reconcileOperation: (workspaceId: string, userId: string, tableId: string, rowId: string, input: unknown) =>
       as(workspaceId, userId, async (tx, actor) => {
-        const { operationId, observation, providerRecordId, notes } = reconciliationInputSchema.parse(input);
+        const {
+          operationId,
+          observation,
+          providerRecordId,
+          notes,
+          resolveConflict = false,
+        } = reconciliationInputSchema.parse(input);
         const assignment = await requireEvidenceWrite(tx, actor, tableId, rowId);
         if (!(await rowOperationExists(tx, tableId, rowId, operationId))) throw new AccessDenied();
+        if (
+          resolveConflict &&
+          !(await completionGate(tx, assignment)).held.some(
+            item => item.kind === 'conflict' && item.operationId === operationId,
+          )
+        )
+          throw new AccessDenied();
         await tx.client.query(
-          `INSERT INTO ${relation(tx, 'tf_row_assignment_reconciliations')}(id,table_id,row_id,operation_id,membership_id,observation,provider_record_id,notes)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
-          [randomUUID(), tableId, rowId, operationId, actor.membershipId, observation, providerRecordId ?? null, notes],
+          `INSERT INTO ${relation(tx, 'tf_row_assignment_reconciliations')}(id,table_id,row_id,operation_id,membership_id,observation,provider_record_id,notes,resolves_conflict)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [
+            randomUUID(),
+            tableId,
+            rowId,
+            operationId,
+            actor.membershipId,
+            observation,
+            providerRecordId ?? null,
+            notes,
+            resolveConflict,
+          ],
         );
-        await threadEvent(tx, actor, tableId, rowId, 'operation-reconciled', { operationId, observation });
+        await threadEvent(tx, actor, tableId, rowId, 'operation-reconciled', {
+          operationId,
+          observation,
+          resolveConflict,
+        });
         await releaseHeldRow(tx, assignment);
         return readAssignmentEvidence(tx, tableId, rowId);
       }),

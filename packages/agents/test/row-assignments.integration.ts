@@ -811,6 +811,7 @@ test(
     const { current_task_id: firstTask } = await h.assignment(row.id);
     const { id: staleId } = await work.addRequirement(h.workspace.id, h.workspace.userId, h.tableId, row.id, {
       description: 'The contract record reads closed',
+      target: { tableId: h.tableId, recordId: row.id, fieldId: taskFields.title, expected: 'closed' },
       verifier: 'readback',
     });
 
@@ -875,6 +876,26 @@ test(
     );
   },
 );
+
+test('a second sweep reaches an eligible assignment behind fifty held rows', { timeout: 60000 }, async t => {
+  const h = await harness(t);
+  const last = await h.create('Verify release');
+  await h.query(
+    `INSERT INTO ${h.s}.tf_row_assignments(table_id,row_id,agent_id,sponsor_membership_id,generation,run_state,completion_hold)
+ SELECT $1,gen_random_uuid(),$2,$3,1,'waiting','person' FROM generate_series(1,50)`,
+    [h.tableId, h.agentId, h.workspace.membershipId],
+  );
+  await h.query(`INSERT INTO ${h.s}.tf_row_assignment_requirements(id,table_id,row_id,generation,description,verifier,created_by_membership_id)
+ SELECT gen_random_uuid(),table_id,row_id,generation,'Confirm','person',sponsor_membership_id FROM ${h.s}.tf_row_assignments WHERE completion_hold='person'`);
+  await h.query(
+    `UPDATE ${h.s}.tf_row_assignments SET run_state='waiting',pending_wakes=0,completion_hold='person',hold_checked_at=clock_timestamp()-interval '1 day' WHERE row_id=$1`,
+    [last.id],
+  );
+  await h.engine.step(h.workspace.id);
+  assert.equal(h.started.length, 0);
+  await h.engine.step(h.workspace.id);
+  assert.equal(h.started.length, 1);
+});
 
 function briefSections(text) {
   const at = text.indexOf('\nRow thread, oldest first:');
@@ -1012,6 +1033,26 @@ test(
       notes: 'Second look shows no refund',
     });
     assert.deepEqual(conflict.held, [{ kind: 'conflict', operationId, tool: 'rows.update', next: 'reconcile' }]);
+    const observe = (resolveConflict: boolean) =>
+      work.reconcileOperation(h.workspace.id, h.workspace.userId, h.tableId, row.id, {
+        operationId,
+        observation: 'completed',
+        providerRecordId: 'refund-1',
+        notes: 'Checked the posted ledger entry',
+        resolveConflict,
+      });
+    assert.equal((await observe(false)).held[0]?.kind, 'conflict');
+    assert.deepEqual((await observe(true)).held, []);
+    const later = await work.reconcileOperation(h.workspace.id, h.workspace.userId, h.tableId, row.id, {
+      operationId,
+      observation: 'not-performed',
+      notes: 'Provider disputes posting',
+    });
+    assert.equal(later.held[0]?.kind, 'conflict');
+    assert.ok(
+      (await h.query(`SELECT id FROM ${h.s}.tf_row_assignment_reconciliations WHERE operation_id=$1`, [operationId]))
+        .length >= 5,
+    );
   },
 );
 
@@ -1022,13 +1063,31 @@ test(
     const h = await harness(t);
     const work = createRowWork(h.runtime, commonCompatibility);
     const row = await h.create('Confirm the replacement order shipped');
+    const target = { tableId: h.tableId, recordId: randomUUID(), fieldId: taskFields.title, expected: 'shipped' };
+    const call = {
+      tool: 'rows.get',
+      tableId: h.tableId,
+      recordId: target.recordId,
+      expectedAppliedRevision: h.base.revision,
+    };
+    const result = {
+      record: { id: target.recordId, values: { [taskFields.title]: { kind: 'text', value: 'shipped' } } },
+    };
     await h.engine.step(h.workspace.id);
     const { current_task_id: firstTask } = await h.assignment(row.id);
     const { id: requirementId } = await work.addRequirement(h.workspace.id, h.workspace.userId, h.tableId, row.id, {
       description: 'The order record reads shipped',
+      target,
       verifier: 'readback',
     });
-    await finishRun(h, firstTask, `Shipped.\nEVIDENCE: ${requirementId} ORD-99 claimed\nSTATUS: done`, [
+    await finishRun(h, firstTask, `Shipped.\nEVIDENCE: ${requirementId} ${target.recordId} claimed\nSTATUS: done`, [
+      { call, status: 'completed', result: { related: result.record } },
+      { call: { ...call, tableId: randomUUID() }, status: 'completed', result },
+      {
+        call,
+        status: 'completed',
+        result: { record: { id: target.recordId, values: { [taskFields.title]: { kind: 'text', value: 'pending' } } } },
+      },
       { call: { tool: 'members.find', query: 'ORD-42' }, status: 'completed', result: { id: 'ORD-42' } },
       { call: { tool: 'rows.update', note: 'ORD-99' }, status: 'completed', result: { id: 'ORD-99' } },
     ]);
@@ -1050,9 +1109,12 @@ test(
     assert.match(h.started[1].text, new RegExp(requirementId));
     assert.match(h.started[1].text, /EVIDENCE: <requirement id> <record id>/);
     const { current_task_id: secondTask } = await h.assignment(row.id);
-    await finishRun(h, secondTask, `Read it back.\nEVIDENCE: ${requirementId} ORD-42 Status shipped\nSTATUS: done`, [
-      { call: { tool: 'members.find', query: 'ORD-42' }, status: 'completed', result: { order: { id: 'ORD-42' } } },
-    ]);
+    await finishRun(
+      h,
+      secondTask,
+      `Read it back.\nEVIDENCE: ${requirementId} ${target.recordId} Status shipped\nSTATUS: done`,
+      [{ call, status: 'completed', result }],
+    );
     await h.engine.step(h.workspace.id);
     assert.equal((await h.assignment(row.id)).run_state, 'done');
     assert.equal(
@@ -1061,7 +1123,7 @@ test(
           requirementId,
         ])
       )[0].record_id,
-      'ORD-42',
+      target.recordId,
     );
   },
 );
@@ -1105,6 +1167,7 @@ test(
     await h.engine.step(h.workspace.id);
     await work.addRequirement(h.workspace.id, h.workspace.userId, h.tableId, other.id, {
       description: 'The new key is read back',
+      target: { tableId: h.tableId, recordId: other.id, fieldId: taskFields.title, expected: 'rotated' },
       verifier: 'readback',
     });
     for (let attempt = 0; attempt <= 2; attempt++) {

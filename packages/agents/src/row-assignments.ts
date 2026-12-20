@@ -7,7 +7,13 @@ import { taskFields, type RunState } from '@tulipfarm/tables/tasks-table';
 import { canWriteTask, privateTasksInstalled, resolveTaskResponders } from '@tulipfarm/tables/task-privacy';
 import { enqueueTaskOriginUpdate } from '@tulipfarm/tables/task-origin';
 import type { TableDefinition, TableValues } from '@tulipfarm/tables/definition';
-import { agentCompatibility, relation, type AgentStorage, type AgentTransaction } from './store.ts';
+import {
+  agentCompatibility,
+  hasAssignmentEvidence,
+  relation,
+  type AgentStorage,
+  type AgentTransaction,
+} from './store.ts';
 import { lockTask } from './task-approval-gate.ts';
 import { recordsTaskFailure } from './task-pause.ts';
 import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
@@ -16,9 +22,8 @@ import { resolveTaskWaitingRecipients } from './escalation-recipients.ts';
 import {
   completionGate,
   evidenceBrief,
-  heldReasons,
+  type AssignmentIdentity,
   heldRetries,
-  isHeldReason,
   maxEvidenceRetries,
   parseEvidenceLine,
   recordReadbackEvidence,
@@ -462,15 +467,20 @@ async function blocker(
 }
 
 async function releaseHeld(tx: AgentTransaction) {
+  if (!hasAssignmentEvidence(tx)) return;
+  const assignments = relation(tx, 'tf_row_assignments');
   const rows = z
-    .array(z.object({ table_id: z.uuid(), row_id: z.uuid(), generation: z.coerce.number(), reason: z.string() }))
+    .array(
+      z.object({ table_id: z.uuid(), row_id: z.uuid(), generation: z.coerce.number(), completion_hold: z.string() }),
+    )
     .parse(
       (
         await tx.client.query(
-          `SELECT table_id,row_id,generation,reason FROM ${relation(tx, 'tf_row_assignments')}
-          WHERE current_task_id IS NULL AND run_state='waiting' AND pending_wakes=0 AND reason=ANY($1::text[])
-          ORDER BY updated_at,table_id,row_id LIMIT 50 FOR UPDATE`,
-          [Object.values(heldReasons)],
+          `WITH batch AS (SELECT table_id,row_id FROM ${assignments}
+          WHERE current_task_id IS NULL AND run_state='waiting' AND pending_wakes=0 AND completion_hold IS NOT NULL
+          ORDER BY hold_checked_at NULLS FIRST,table_id,row_id LIMIT 50 FOR UPDATE SKIP LOCKED)
+          UPDATE ${assignments} a SET hold_checked_at=clock_timestamp() FROM batch b
+          WHERE a.table_id=b.table_id AND a.row_id=b.row_id RETURNING a.table_id,a.row_id,a.generation,a.completion_hold`,
         )
       ).rows,
     );
@@ -479,11 +489,11 @@ async function releaseHeld(tx: AgentTransaction) {
 
 export async function releaseHeldRow(
   tx: AgentTransaction,
-  row: { table_id: string; row_id: string; generation: number; reason: string | null },
+  row: AssignmentIdentity & { completion_hold: string | null },
 ) {
-  if (!isHeldReason(row.reason)) return false;
+  if (!row.completion_hold) return false;
   const gate = await completionGate(tx, row);
-  if (gate.next === null || (gate.next === 'agent' && row.reason !== heldReasons.evidence))
+  if (gate.next === null || (gate.next === 'agent' && row.completion_hold !== 'agent'))
     return wakeRow(tx, row.table_id, row.row_id);
   return false;
 }
@@ -536,14 +546,14 @@ export function createRowAssignments(options: {
       const stops: { taskId: string; userId: string }[] = [];
       for (const row of rows) {
         const taskId = row.current_task_id!;
-        const close = async (outcome: string, state: string, reason: string | null) => {
+        const close = async (outcome: string, state: string, reason: string | null, hold: string | null = null) => {
           await tx.client.query(
             `UPDATE ${relation(tx, 'tf_row_assignment_runs')} SET ended_at=clock_timestamp(),outcome=$2 WHERE task_id=$1 AND ended_at IS NULL`,
             [taskId, outcome],
           );
           await tx.client.query(
-            `UPDATE ${relation(tx, 'tf_row_assignments')} SET current_task_id=NULL,run_state=$3,reason=$4,updated_at=clock_timestamp() WHERE table_id=$1 AND row_id=$2`,
-            [row.table_id, row.row_id, state, reason],
+            `UPDATE ${relation(tx, 'tf_row_assignments')} SET current_task_id=NULL,run_state=$3,reason=$4,updated_at=clock_timestamp() ${hasAssignmentEvidence(tx) ? ',completion_hold=$5,hold_checked_at=NULL' : ''} WHERE table_id=$1 AND row_id=$2`,
+            [row.table_id, row.row_id, state, reason, ...(hasAssignmentEvidence(tx) ? [hold] : [])],
           );
         };
         if (row.run_state === 'stopped' || row.run_generation !== row.generation) {
@@ -579,7 +589,7 @@ export function createRowAssignments(options: {
         if (row.status === 'pending') {
           if (row.run_state !== 'working') {
             await tx.client.query(
-              `UPDATE ${relation(tx, 'tf_row_assignments')} SET run_state='working',reason=NULL,updated_at=clock_timestamp() WHERE table_id=$1 AND row_id=$2`,
+              `UPDATE ${relation(tx, 'tf_row_assignments')} SET run_state='working',reason=NULL,updated_at=clock_timestamp() ${hasAssignmentEvidence(tx) ? ',completion_hold=NULL' : ''} WHERE table_id=$1 AND row_id=$2`,
               [row.table_id, row.row_id],
             );
             await syncRunState(tx, row.table_id, row.row_id, 'working');
@@ -686,7 +696,7 @@ export function createRowAssignments(options: {
             ? parsed.note
             : [parsed.note, clarificationDraft.summary].filter(Boolean).join('\n\n');
         if (visibleNote) await postNote(tx, row, taskId, 'progress', visibleNote);
-        await close(outcome, state, reason);
+        await close(outcome, state, reason, held?.next);
         if (held) {
           await postNote(tx, row, taskId, 'event', {
             type: 'completion-held',
