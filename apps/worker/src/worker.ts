@@ -136,7 +136,7 @@ const telemetry = startTelemetry(readBuildInfo('worker', new URL('../version.jso
   serviceName: service,
 });
 
-async function run() {
+async function run(binding?: Parameters<typeof installedSupport>[1]) {
   const github = githubRuntimeConfiguration();
   if (github.oauth) {
     if (!isolatedStorageEnabled()) throw new Error('GitHub requires isolated workspace storage');
@@ -551,7 +551,7 @@ async function run() {
     });
     const workflowService = coreResources
       ? createWorkflows(coreResources.runtime, {
-          installedAgent: installedSupport(coreResources.runtime),
+          installedAgent: installedSupport(coreResources.runtime, binding),
           decide: evaluateWorkflowDecision,
           gmailAccess: createWorkflowGmailAccess(
             coreResources.runtime,
@@ -759,10 +759,14 @@ async function run() {
   }
 }
 
-run()
-  .catch(error => {
-    captureException(error);
-    log('error', 'lifecycle', 'startup_failed');
-    process.exitCode = 1;
-  })
-  .finally(() => Promise.all([telemetry?.shutdown(), shutdownExtensions()]));
+export function startWorker(binding?: Parameters<typeof installedSupport>[1]) {
+  return run(binding)
+    .catch(error => {
+      captureException(error);
+      log('error', 'lifecycle', 'startup_failed');
+      process.exitCode = 1;
+    })
+    .finally(() => Promise.all([telemetry?.shutdown(), shutdownExtensions()]));
+}
+
+if (import.meta.main) await startWorker();
