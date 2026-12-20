@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { createWorkspace } from '@tulipfarm/workspaces/store';
 import { createWorkspaceMaintenance } from '@tulipfarm/workspaces/lifecycle';
+import { createMemberProfileProjection, memberProfileSource } from '@tulipfarm/workspaces/member-profiles';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { workspaceSlugError } from '@tulipfarm/workspaces/contracts';
 import { commonCompatibility } from '@tulipfarm/workspaces/storage';
@@ -87,6 +88,11 @@ export async function ensureWorkspace(
       await maintenance.close();
     }
   }
+  await createMemberProfileProjection({
+    runtime: context.runtime,
+    source: memberProfileSource(context.identity),
+    discover: async () => [id],
+  }).project(id);
   const snapshot = await context.governance.snapshot(id, owner.id);
   const existing = context.manifest.workspaces[slug];
   const workspace: ManifestWorkspace = {

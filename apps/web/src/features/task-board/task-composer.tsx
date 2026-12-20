@@ -7,7 +7,6 @@ import {
   CloseIcon,
   MaximizeIcon,
   MinimizeIcon,
-  MoreIcon,
   PaperclipIcon,
 } from '@tulipfarm/icons';
 import {
@@ -26,7 +25,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@tulipfarm/sprout/popov
 import { toast } from '@tulipfarm/sprout/toast';
 import { BareText } from '@/components/ui/bare-text';
 import { Chip } from '@/components/ui/chip';
-import { CompactButton, ComposerDialogContent, InlineSwitch, KeyTag } from '@/components/ui/composer-dialog';
+import { CompactButton, ComposerDialogContent, KeyTag } from '@/components/ui/composer-dialog';
 import { useFeatureChanges } from '@/lib/query';
 import type { TableApi, TableDefinition } from '@/features/tables/api';
 import type { Actor } from '@/features/tables/actors';
@@ -102,13 +101,13 @@ export function TaskComposer({
   const [reminder, setReminder] = useState<ScheduleDraft>(scheduleDraft);
   const [reminding, setReminding] = useState(false);
   const [custom, setCustom] = useState<TableValues>({});
-  const [createMore, setCreateMore] = useState(false);
   const [reminderOpen, setReminderOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [validated, setValidated] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [finishing, setFinishing] = useState(false);
-  const [recordId, setRecordId] = useState(() => crypto.randomUUID());
+  const [recordId] = useState(() => crypto.randomUUID());
   const fields = customTaskFields(table);
   const values: TableValues = {
     ...custom,
@@ -191,15 +190,7 @@ export function TaskComposer({
     } finally {
       setFinishing(false);
     }
-    if (!createMore) {
-      close();
-      return;
-    }
-    setTitle('');
-    setDescription('');
-    uploads.clear();
-    setValidated(false);
-    setRecordId(crypto.randomUUID());
+    close();
   };
 
   const shortcut = (event: KeyboardEvent) => {
@@ -250,214 +241,217 @@ export function TaskComposer({
               <CloseIcon size="xs" aria-hidden="true" />
             </Button>
           </div>
-          <div className={`min-h-0 flex-1 space-y-2 overflow-y-auto px-4 pt-1 pb-3 ${expanded ? 'min-h-80' : ''}`}>
-            <BareText
-              look="title"
-              autoFocus
-              placeholder="Task title"
-              aria-label="Task title"
-              aria-invalid={Boolean(errors[taskFields.title])}
-              value={title}
-              disabled={busy}
-              onChange={event => setTitle(event.target.value)}
-              onKeyDown={event => {
-                if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey) event.preventDefault();
-              }}
-            />
-            {errors[taskFields.title] && (
-              <p role="alert" className="text-xs text-destructive">
-                Write a title for the task.
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className={`space-y-2 px-4 pt-1 pb-3 ${expanded ? 'min-h-80' : ''}`}>
+              <BareText
+                look="title"
+                autoFocus
+                placeholder="Task title"
+                aria-label="Task title"
+                aria-invalid={Boolean(errors[taskFields.title])}
+                value={title}
+                disabled={busy}
+                onChange={event => setTitle(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey) event.preventDefault();
+                }}
+              />
+              {errors[taskFields.title] && (
+                <p role="alert" className="text-xs text-destructive">
+                  Write a title for the task.
+                </p>
+              )}
+              <BareText
+                placeholder="Add description…"
+                aria-label="Description"
+                value={description}
+                disabled={busy}
+                onChange={event => setDescription(event.target.value)}
+                onPaste={event => {
+                  const files = pastedFiles(event);
+                  if (files.length) void uploads.add(files);
+                }}
+              />
+              <RowFiles
+                workspaceId={workspace.id}
+                tableId={table.id}
+                rowId={null}
+                saved={[]}
+                uploads={uploads}
+                look="chip"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 px-4 pb-3">
+              <Input
+                ref={picker}
+                type="file"
+                multiple
+                hidden
+                onChange={event => {
+                  void uploads.add([...(event.target.files ?? [])]);
+                  event.target.value = '';
+                }}
+              />
+              <Chip icon={<PaperclipIcon aria-hidden />} disabled={busy} onClick={() => picker.current?.click()}>
+                Attach
+              </Chip>
+              <ActorMenu
+                workspaceId={workspace.id}
+                look="chip"
+                name="Assignee"
+                value={assignee}
+                change={next => {
+                  setAssignee(next);
+                  if (
+                    next?.type === 'member' &&
+                    next.id !== me &&
+                    !inheritingParent &&
+                    sharing.visibility === 'restricted' &&
+                    !sharing.grants.some(g => g.principalType === 'member' && g.principalId === next.id)
+                  ) {
+                    setSharing(prev => ({
+                      ...prev,
+                      grants: [...prev.grants, { principalType: 'member', principalId: next.id, role: 'write' }],
+                    }));
+                    setSharingTouched(true);
+                  }
+                }}
+                disabled={busy}
+              />
+              <ComposerSharingChip
+                workspaceId={workspace.id}
+                me={me}
+                value={sharing}
+                inheritingParent={inheritingParent}
+                onChange={next => {
+                  setSharing(next);
+                  setSharingTouched(true);
+                }}
+                disabled={busy}
+              />
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-expanded={detailsOpen}
+                onClick={() => setDetailsOpen(value => !value)}
+              >
+                {detailsOpen ? 'Hide details' : 'More details'}
+              </Button>
+            </div>
+            {assignee?.type === 'agent' && (
+              <p role="status" className="px-4 pb-3 text-sm text-muted-foreground">
+                {done
+                  ? 'The agent may start before the task is marked done.'
+                  : 'When you create this task, the agent starts work or queues it if busy.'}
               </p>
             )}
-            <BareText
-              placeholder="Add description…"
-              aria-label="Description"
-              value={description}
-              disabled={busy}
-              onChange={event => setDescription(event.target.value)}
-              onPaste={event => {
-                const files = pastedFiles(event);
-                if (files.length) void uploads.add(files);
-              }}
-            />
-            <RowFiles
-              workspaceId={workspace.id}
-              tableId={table.id}
-              rowId={null}
-              saved={[]}
-              uploads={uploads}
-              look="chip"
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5 px-4 pb-3">
-            <Input
-              ref={picker}
-              type="file"
-              multiple
-              hidden
-              onChange={event => {
-                void uploads.add([...(event.target.files ?? [])]);
-                event.target.value = '';
-              }}
-            />
-            <Chip icon={<PaperclipIcon aria-hidden />} disabled={busy} onClick={() => picker.current?.click()}>
-              Attach
-            </Chip>
-            <ChipMenu
-              look="chip"
-              name="Status"
-              icon={statusIcon(done ? 'success' : 'pending')}
-              text={done ? 'Done' : 'Todo'}
-              placeholder={false}
-              disabled={busy}
-              searchable={false}
-              choices={[
-                { value: 'todo', label: 'Todo', icon: statusIcon('pending') },
-                { value: 'done', label: 'Done', icon: statusIcon('success') },
-              ]}
-              value={done ? 'done' : 'todo'}
-              pick={next => setDone(next === 'done')}
-            />
-            <ActorMenu
-              workspaceId={workspace.id}
-              look="chip"
-              name="Assignee"
-              value={assignee}
-              change={next => {
-                setAssignee(next);
-                if (
-                  next?.type === 'member' &&
-                  next.id !== me &&
-                  !inheritingParent &&
-                  sharing.visibility === 'restricted' &&
-                  !sharing.grants.some(g => g.principalType === 'member' && g.principalId === next.id)
-                ) {
-                  setSharing(prev => ({
-                    ...prev,
-                    grants: [...prev.grants, { principalType: 'member', principalId: next.id, role: 'write' }],
-                  }));
-                  setSharingTouched(true);
-                }
-              }}
-              disabled={busy}
-            />
-            <ActorMenu
-              workspaceId={workspace.id}
-              look="chip"
-              name="Reporter"
-              value={reporter}
-              change={setReporter}
-              disabled={busy}
-            />
-            <ParentMenu look="chip" tasks={tasks} value={parent} change={setParent} disabled={busy} />
-            <ComposerSharingChip
-              workspaceId={workspace.id}
-              me={me}
-              value={sharing}
-              inheritingParent={inheritingParent}
-              onChange={next => {
-                setSharing(next);
-                setSharingTouched(true);
-              }}
-              disabled={busy}
-            />
-            <Popover open={reminderOpen} onOpenChange={setReminderOpen}>
-              <PopoverTrigger
-                render={
-                  <Chip
-                    icon={<AlarmClockIcon size="sm" aria-hidden="true" />}
-                    placeholder={!(reminderFor && reminding)}
+            <div className="space-y-3 px-4 has-[>:not(:empty)]:pb-3">
+              {required.map(fieldInput)}
+              {(detailsOpen || done) && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm text-muted-foreground">Status</span>
+                  <ChipMenu
+                    look="chip"
+                    name="Status"
+                    icon={statusIcon(done ? 'success' : 'pending')}
+                    text={done ? 'Done' : 'To do'}
+                    placeholder={false}
                     disabled={busy}
-                    title="Reminder"
-                    aria-label={`Reminder: ${reminderText}`}
+                    searchable={false}
+                    choices={[
+                      { value: 'todo', label: 'To do', icon: statusIcon('pending') },
+                      { value: 'done', label: 'Done', icon: statusIcon('success') },
+                    ]}
+                    value={done ? 'done' : 'todo'}
+                    pick={next => setDone(next === 'done')}
                   />
-                }
-              >
-                {reminderText}
-              </PopoverTrigger>
-              <PopoverContent size="picker" align="start" sideOffset={4}>
-                {reminderFor ? (
-                  <div className="space-y-3 p-3">
-                    <p className="text-sm font-medium">Remind the assignee</p>
-                    <ScheduleFields draft={reminder} change={setReminder} disabled={busy} />
-                    <div className="flex justify-end gap-2">
-                      {reminding && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            setReminding(false);
-                            setReminderOpen(false);
-                          }}
-                        >
-                          Remove
-                        </Button>
+                </div>
+              )}
+              {(detailsOpen || reporter?.id !== (me ?? undefined) || reporter?.type === 'agent') && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm text-muted-foreground">Reporter</span>
+                  <ActorMenu
+                    workspaceId={workspace.id}
+                    look="chip"
+                    name="Reporter"
+                    value={reporter}
+                    change={setReporter}
+                    disabled={busy}
+                  />
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-1.5 empty:hidden">
+                {(detailsOpen || parent) && (
+                  <ParentMenu look="chip" tasks={tasks} value={parent} change={setParent} disabled={busy} />
+                )}
+                {(detailsOpen || (reminding && reminderFor)) && (
+                  <Popover open={reminderOpen} onOpenChange={setReminderOpen}>
+                    <PopoverTrigger
+                      render={
+                        <Chip
+                          icon={<AlarmClockIcon size="sm" aria-hidden="true" />}
+                          placeholder={!(reminderFor && reminding)}
+                          disabled={busy}
+                          title="Reminder"
+                          aria-label={`Reminder: ${reminderText}`}
+                        />
+                      }
+                    >
+                      {reminderText}
+                    </PopoverTrigger>
+                    <PopoverContent size="picker" align="start" sideOffset={4}>
+                      {reminderFor ? (
+                        <div className="space-y-3 p-3">
+                          <p className="text-sm font-medium">Remind the assignee</p>
+                          <ScheduleFields draft={reminder} change={setReminder} disabled={busy} />
+                          <div className="flex justify-end gap-2">
+                            {reminding && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => {
+                                  setReminding(false);
+                                  setReminderOpen(false);
+                                }}
+                              >
+                                Remove
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              disabled={!draftSchedule(reminder)}
+                              onClick={() => {
+                                setReminding(true);
+                                setReminderOpen(false);
+                              }}
+                            >
+                              {reminding ? 'Update reminder' : 'Set reminder'}
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="p-3 text-sm text-muted-foreground">
+                          Reminders go to the assignee. Assign the task to a person first.
+                        </p>
                       )}
-                      <Button
-                        size="sm"
-                        disabled={!draftSchedule(reminder)}
-                        onClick={() => {
-                          setReminding(true);
-                          setReminderOpen(false);
-                        }}
-                      >
-                        {reminding ? 'Update reminder' : 'Set reminder'}
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="p-3 text-sm text-muted-foreground">
-                    Reminders go to the assignee. Assign the task to a person first.
-                  </p>
+                    </PopoverContent>
+                  </Popover>
                 )}
-              </PopoverContent>
-            </Popover>
-            {required.map(field => (
-              <Popover key={field.id}>
-                <PopoverTrigger
-                  render={
-                    <Chip
-                      placeholder={!custom[field.id]}
-                      disabled={busy}
-                      aria-invalid={Boolean(errors[field.id])}
-                      title={field.label}
-                    />
-                  }
-                >
-                  {field.label}
-                </PopoverTrigger>
-                <PopoverContent size="picker" align="start" sideOffset={4}>
-                  <div className="p-3">{fieldInput(field)}</div>
-                </PopoverContent>
-              </Popover>
-            ))}
-            <Popover>
-              <PopoverTrigger render={<Chip square aria-label="More fields" title="More fields" disabled={busy} />}>
-                <MoreIcon size="sm" aria-hidden="true" />
-              </PopoverTrigger>
-              <PopoverContent size="picker" align="start" sideOffset={4}>
-                {optional.length === 0 ? (
-                  <p className="p-3 text-sm text-muted-foreground">
-                    This workspace has no other task fields. Add them from Fields on the Tasks page.
-                  </p>
-                ) : (
-                  <div className="space-y-3 p-3">{optional.map(fieldInput)}</div>
-                )}
-              </PopoverContent>
-            </Popover>
-          </div>
-          {(errorList.length > 0 || create.state.kind === 'rejected' || create.state.kind === 'uncertain') && (
-            <div className="space-y-2 px-4 pb-3">
-              {errorList.map(([fieldId, message]) => (
-                <p key={fieldId} role="alert" className="text-xs text-destructive">
-                  {fields.find(field => field.id === fieldId)?.label ?? 'Field'}: {message}
-                </p>
-              ))}
-              <RecordMutationFeedback mutation={create} />
+              </div>
+              {optional.filter(field => detailsOpen || custom[field.id] != null || errors[field.id]).map(fieldInput)}
             </div>
-          )}
-          <div className="flex items-center justify-end gap-3 border-t px-4 py-2.5">
-            <InlineSwitch label="Create more" checked={createMore} change={setCreateMore} disabled={busy} />
+            {(errorList.length > 0 || create.state.kind === 'rejected' || create.state.kind === 'uncertain') && (
+              <div className="space-y-2 px-4 pb-3">
+                {errorList.map(([fieldId, message]) => (
+                  <p key={fieldId} role="alert" className="text-xs text-destructive">
+                    {fields.find(field => field.id === fieldId)?.label ?? 'Field'}: {message}
+                  </p>
+                ))}
+                <RecordMutationFeedback mutation={create} />
+              </div>
+            )}
+          </div>
+          <div className="flex shrink-0 justify-end border-t px-4 py-2.5">
             <CompactButton
               disabled={busy || !uploads.ready}
               title={`Create task (${isMac ? '⌘' : 'Ctrl'}+Enter)`}

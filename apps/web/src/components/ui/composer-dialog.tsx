@@ -1,7 +1,6 @@
 import type { ComponentProps, ReactNode } from 'react';
 import { Button } from '@tulipfarm/sprout/button';
 import { DialogContent } from '@tulipfarm/sprout/dialog';
-import { Switch } from '@tulipfarm/sprout/switch';
 
 export function ComposerDialogContent({
   expanded,
@@ -20,25 +19,6 @@ export function ComposerDialogContent({
     >
       {children}
     </DialogContent>
-  );
-}
-
-export function InlineSwitch({
-  label,
-  checked,
-  change,
-  disabled,
-}: {
-  label: ReactNode;
-  checked: boolean;
-  change: (checked: boolean) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <label className="flex cursor-default items-center gap-2 text-[13px] text-muted-foreground select-none">
-      <Switch size="sm" checked={checked} onCheckedChange={change} disabled={disabled} />
-      {label}
-    </label>
   );
 }
 
