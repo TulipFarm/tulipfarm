@@ -23,7 +23,13 @@ const botAuthors = [];
 const bot = {
   credential: async (member, owner, repo) => {
     botAuthors.push(`${owner}/${repo}`);
-    return { ...member, token: 'bot-token', identity: { id: '999', login: 'tulipfarm[bot]' }, scopes: [], app: true };
+    return {
+      ...member,
+      accessToken: 'bot-token',
+      identity: { id: '999', login: 'tulipfarm[bot]' },
+      scopes: [],
+      app: true,
+    };
   },
 };
 const options = { runtime: f.runtime, accounts: f.service, requireSources: requireDraftSources, bot };
