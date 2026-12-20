@@ -23,7 +23,7 @@ const botAuthors = [];
 const bot = {
   credential: async (member, owner, repo) => {
     botAuthors.push(`${owner}/${repo}`);
-    return { ...member, identity: { id: '999', login: 'tulipfarm[bot]' }, scopes: [], app: true };
+    return { ...member, token: 'bot-token', identity: { id: '999', login: 'tulipfarm[bot]' }, scopes: [], app: true };
   },
 };
 const options = { runtime: f.runtime, accounts: f.service, requireSources: requireDraftSources, bot };
@@ -69,7 +69,13 @@ let loseResponse = false,
 f.setProvider(async (url, init) => {
   if (init.method === 'GET')
     return Response.json(String(url).includes('?') ? effects : { id: 1, permissions: { push: true } });
-  const issue = { id: 100 + effects.length, number: effects.length + 1, ...JSON.parse(init.body), user: { id: 123 } };
+  const authHeader = new Headers(init.headers).get('authorization');
+  const issue = {
+    id: 100 + effects.length,
+    number: effects.length + 1,
+    ...JSON.parse(init.body),
+    user: { id: authHeader === 'Bearer bot-token' ? 999 : 123 },
+  };
   effects.push(issue);
   if (loseResponse) throw new Error('Lost acknowledgement');
   return Response.json(issue, { status: init.method === 'POST' ? 201 : 200 });
