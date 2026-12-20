@@ -50,6 +50,45 @@ try {
   assert.equal(await lane('Draft the launch note'), 'Needs you');
   await card('Draft the launch note').getByText('Which launch date should the note use?').waitFor();
 
+  for (const width of [1440, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    const viewport = page.locator('[data-task-board] .sprout-board-viewport');
+    assert.equal(await viewport.evaluate(el => el.scrollWidth <= el.clientWidth), true, `All lanes fit at ${width}`);
+    assert.equal(await page.locator('[data-task-board] .sprout-board-column-header').count(), 5);
+  }
+  const collapse = page.locator('.sprout-board-column-toggle').first();
+  await collapse.click();
+  assert.equal(await collapse.getAttribute('aria-expanded'), 'false');
+  await collapse.click();
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await board.getByRole('heading', { name: /Needs input/ }).waitFor();
+  assert.match(await board.getByRole('heading').first().innerText(), /Needs input/);
+  assert.equal(await page.getByRole('navigation', { name: 'Task columns' }).count(), 0);
+  assert.equal(await board.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  for (const label of ['Assignee', 'Visibility', 'Fields', 'Agent runs', 'New task']) {
+    const bounds = await page
+      .getByText(label, { exact: label !== 'Agent runs' })
+      .first()
+      .boundingBox();
+    assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 375, `${label} fits on mobile`);
+  }
+  const draft = board.getByRole('link', { name: 'Draft the launch note', exact: true });
+  const key = board.getByText('TUL-003');
+  assert.ok((await key.boundingBox()).y > (await draft.boundingBox()).y);
+  assert.equal(await key.evaluate(el => el.getClientRects().length), 1);
+  await board.getByText('Which launch date should the note use?').waitFor();
+  await page.getByRole('searchbox', { name: 'Search tasks' }).fill('no such task');
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await draft.waitFor();
+  await page.setViewportSize({ width: 640, height: 812 });
+  await card('Order new labels').waitFor();
+  await page.setViewportSize({ width: 1024, height: 768 });
+  assert.deepEqual(await drag('Order new labels', 'Working'), ['blocked']);
+  assert.equal(moves.length, 0);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await card('Order new labels').waitFor();
+
   assert.deepEqual(await drag('Order new labels', 'Done'), ['allowed', 'Drop to mark done']);
   await until(async () => (await lane('Order new labels')) === 'Done', 'The dropped card moves to Done');
   assert.deepEqual(await drag('Write the pricing FAQ', 'To do'), ['allowed', 'Drop to reopen']);

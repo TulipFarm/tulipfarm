@@ -2595,8 +2595,13 @@ body:not(:has(.workspace-viewport)) {
   min-height: 0;
 }
 [data-task-board] .sprout-board {
+  --sprout-board-column-width: minmax(10rem, 1fr);
   --sprout-board-height: 100%;
   --sprout-board-cell-height: none;
+}
+
+[data-task-board] .sprout-board-canvas {
+  width: 100%;
 }
 
 /* Live coding terminal preview inside the chat canvas (Dracula dark palette). */

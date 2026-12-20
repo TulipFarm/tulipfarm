@@ -10,6 +10,7 @@ import { Skeleton, SkeletonGroup } from '@tulipfarm/sprout/skeleton';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { Status, type StatusState } from '@tulipfarm/sprout/status';
 import { toast } from '@tulipfarm/sprout/toast';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import { ToggleGroup, ToggleGroupItem } from '@tulipfarm/sprout/toggle-group';
 import { RefreshingIndicator } from '@/components/read-feedback';
 import { tableApi } from '@/features/tables/api';
@@ -90,12 +91,12 @@ export function TaskBoard({
     seen.current = signature;
   }, [signature, tableId, changes]);
   const [creating, setCreating] = useState(false);
-  const openTask = (key: string) =>
-    void navigate({
-      to: '/$workspaceSlug/tasks/$key',
-      params: { workspaceSlug: workspace.slug, key },
-      search: { show: search.show, scope: search.scope, q: search.q },
-    });
+  const taskLink = (key: string) => ({
+    to: '/$workspaceSlug/tasks/$key' as const,
+    params: { workspaceSlug: workspace.slug, key },
+    search: { show: search.show, scope: search.scope, q: search.q },
+  });
+  const openTask = (key: string) => void navigate(taskLink(key));
   const legacy = search.task ? keyOf.get(search.task) : undefined;
   useEffect(() => {
     if (legacy)
@@ -155,13 +156,14 @@ export function TaskBoard({
     }
     return map;
   }, [codeSessionsRead.state]);
-  const boardContainer = useRef<HTMLDivElement>(null);
-  const scrollToLane = (index: number) => {
-    const columnsEl = boardContainer.current?.querySelectorAll<HTMLElement>(
-      '[data-slot="board-column"], [role="region"]',
-    );
-    columnsEl?.[index]?.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
-  };
+  const [media] = useState(() => window.matchMedia('(width < 640px)'));
+  const [compact, setCompact] = useState(media.matches);
+  useEffect(() => {
+    const update = () => setCompact(media.matches);
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, [media]);
   const columns = useMemo<BoardColumn[]>(
     () =>
       lanes.map(lane => ({
@@ -201,8 +203,26 @@ export function TaskBoard({
     );
   if (!table || rows.state.kind !== 'ready') return <TaskBoardSkeleton />;
 
+  const secondaryActions = (
+    <>
+      <TaskFieldsMenu table={table} />
+      <Button
+        variant="outline"
+        nativeButton={false}
+        render={<Link to="/$workspaceSlug/agent-tasks" params={{ workspaceSlug: workspace.slug }} />}
+      >
+        {agentRunCount > 0 ? `Agent runs (${agentRunCount})` : 'Agent runs'}
+      </Button>
+    </>
+  );
+  const renderBody = (card: TaskCard) => {
+    const codeSession = codeSessionByRow.get(card.id);
+    return hasCardBody(card) || codeSession ? (
+      <TaskCardBody card={card} codeSession={codeSession} workspace={workspace} me={progress?.me} now={now} />
+    ) : null;
+  };
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto">
       <PageHeader
         title="Tasks"
         description={
@@ -214,14 +234,7 @@ export function TaskBoard({
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <TaskFieldsMenu table={table} />
-            <Button
-              variant="outline"
-              nativeButton={false}
-              render={<Link to="/$workspaceSlug/agent-tasks" params={{ workspaceSlug: workspace.slug }} />}
-            >
-              {agentRunCount > 0 ? `Agent runs (${agentRunCount})` : 'Agent runs'}
-            </Button>
+            {!compact && secondaryActions}
             {canCreate && (
               <Button onClick={() => setCreating(true)} disabled={creating}>
                 New task
@@ -230,40 +243,61 @@ export function TaskBoard({
           </div>
         }
       />
-      <div className="flex flex-wrap items-center gap-3">
-        <ToggleGroup
-          variant="outline"
-          spacing={0}
-          value={[scope]}
-          onValueChange={value => {
-            const next = value[0] as TaskScope | undefined;
-            if (next) changeSearch({ scope: next === 'all' ? undefined : next });
-          }}
-          aria-label="Filter by visibility"
-        >
-          {taskScopes.map(item => (
-            <ToggleGroupItem key={item} value={item}>
-              {scopeLabels[item]}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-        <ToggleGroup
-          variant="outline"
-          spacing={0}
-          value={[show]}
-          onValueChange={value => {
-            const next = value[0] as TaskShow | undefined;
-            if (next) changeSearch({ show: next === 'all' ? undefined : next });
-          }}
-          aria-label="Show tasks"
-        >
-          {taskShows.map(item => (
-            <ToggleGroupItem key={item} value={item}>
-              {showLabels[item]}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-        <div className="w-64 max-w-full">
+      <div className={compact ? 'flex flex-wrap items-end gap-2' : 'flex flex-wrap items-center gap-3'}>
+        {compact ? (
+          <>
+            <TaskFilter
+              label="Assignee"
+              values={taskShows}
+              labels={showLabels}
+              value={show}
+              onChange={next => changeSearch({ show: next === 'all' ? undefined : next })}
+            />
+            <TaskFilter
+              label="Visibility"
+              values={taskScopes}
+              labels={scopeLabels}
+              value={scope}
+              onChange={next => changeSearch({ scope: next === 'all' ? undefined : next })}
+            />
+          </>
+        ) : (
+          <>
+            <ToggleGroup
+              variant="outline"
+              spacing={0}
+              value={[scope]}
+              onValueChange={value => {
+                const next = value[0] as TaskScope | undefined;
+                if (next) changeSearch({ scope: next === 'all' ? undefined : next });
+              }}
+              aria-label="Filter by visibility"
+            >
+              {taskScopes.map(item => (
+                <ToggleGroupItem key={item} value={item}>
+                  {scopeLabels[item]}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+            <ToggleGroup
+              variant="outline"
+              spacing={0}
+              value={[show]}
+              onValueChange={value => {
+                const next = value[0] as TaskShow | undefined;
+                if (next) changeSearch({ show: next === 'all' ? undefined : next });
+              }}
+              aria-label="Show tasks"
+            >
+              {taskShows.map(item => (
+                <ToggleGroupItem key={item} value={item}>
+                  {showLabels[item]}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          </>
+        )}
+        <div className="w-full sm:w-64">
           <SearchField
             label="Search tasks"
             placeholder="Search tasks"
@@ -271,6 +305,7 @@ export function TaskBoard({
             onChange={value => changeSearch({ q: value || undefined })}
           />
         </div>
+        {compact && secondaryActions}
         {rows.state.data.more && (
           <span className="text-xs text-muted-foreground">
             Showing the newest tasks. Search by key, such as TUL-042, to open an older one.
@@ -291,19 +326,53 @@ export function TaskBoard({
         >
           {canCreate && <Button onClick={() => setCreating(true)}>New task</Button>}
         </StatePanel>
-      ) : (
-        <div ref={boardContainer} data-task-board="" className="flex min-h-0 flex-1 flex-col gap-3">
-          <nav aria-label="Task columns" className="flex gap-1.5 overflow-x-auto pb-0.5 sm:hidden">
-            {lanes.map((lane, index) => {
-              const laneCount = visible.filter(card => card.lane === lane.id).length;
+      ) : compact ? (
+        <section aria-label="Tasks by status" className="space-y-4 pb-4 text-sm">
+          {[...lanes]
+            .sort((a, b) => Number(b.id === 'needs-you') - Number(a.id === 'needs-you'))
+            .map(lane => {
+              const group = visible.filter(card => card.lane === lane.id);
+              if (!group.length) return null;
               return (
-                <Button key={lane.id} variant="outline" size="sm" onClick={() => scrollToLane(index)}>
-                  <LaneIcon lane={lane.id} />
-                  {lane.title} ({laneCount})
-                </Button>
+                <div key={lane.id} className="space-y-2">
+                  <h2 className="flex items-center gap-2 font-medium">
+                    <LaneIcon lane={lane.id} />
+                    {lane.title} ({group.length})
+                  </h2>
+                  {group.map(card => {
+                    const key = keyOf.get(card.id);
+                    const link = key ? taskLink(key) : null;
+                    return (
+                      <article key={card.id} className="relative rounded-lg border border-border p-3 wrap-anywhere">
+                        {link ? (
+                          <Link aria-label={card.title} to={link.to} params={link.params} search={link.search}>
+                            <span className="absolute inset-0 rounded-lg" />
+                            <TaskTitle card={card} taskKey={key} />
+                          </Link>
+                        ) : (
+                          <TaskTitle card={card} taskKey={key} />
+                        )}
+                        {renderBody(card)}
+                      </article>
+                    );
+                  })}
+                </div>
               );
             })}
-          </nav>
+          {!visible.length && (
+            <div className="space-y-2">
+              <p>No matching tasks</p>
+              <Button
+                variant="outline"
+                onClick={() => changeSearch({ show: undefined, scope: undefined, q: undefined })}
+              >
+                Clear filters
+              </Button>
+            </div>
+          )}
+        </section>
+      ) : (
+        <div data-task-board="" className="flex min-h-0 flex-1 flex-col">
           <Board
             label="Tasks by status"
             columns={columns}
@@ -328,35 +397,8 @@ export function TaskBoard({
               const key = keyOf.get(card.id);
               if (key) openTask(key);
             }}
-            renderTitle={card => {
-              const key = keyOf.get(card.id);
-              return (
-                <span className="inline-flex items-center gap-1.5">
-                  {card.access.scope === 'only-me' && (
-                    <span className="text-muted-foreground" title="Only me" aria-label="Only me">
-                      <LockIcon size="xs" aria-hidden="true" />
-                    </span>
-                  )}
-                  {card.access.scope === 'shared' && (
-                    <span
-                      className="text-muted-foreground"
-                      title="Shared with specific people or teams"
-                      aria-label="Shared"
-                    >
-                      <UsersIcon size="xs" aria-hidden="true" />
-                    </span>
-                  )}
-                  {key && <span className="text-xs font-normal text-muted-foreground tabular-nums">{key}</span>}
-                  <span>{card.title}</span>
-                </span>
-              );
-            }}
-            renderBody={card => {
-              const codeSession = codeSessionByRow.get(card.id);
-              return hasCardBody(card) || codeSession ? (
-                <TaskCardBody card={card} codeSession={codeSession} workspace={workspace} me={progress?.me} now={now} />
-              ) : null;
-            }}
+            renderTitle={card => <TaskTitle card={card} taskKey={keyOf.get(card.id)} />}
+            renderBody={renderBody}
           />
         </div>
       )}
@@ -371,6 +413,65 @@ export function TaskBoard({
         />
       )}
     </div>
+  );
+}
+
+function TaskFilter<T extends string>({
+  label,
+  values,
+  labels,
+  value,
+  onChange,
+}: {
+  label: string;
+  values: readonly T[];
+  labels: Record<T, string>;
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="flex min-w-0 flex-1 flex-col gap-1">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <Select
+        items={labels}
+        value={value}
+        onValueChange={next => {
+          if (next) onChange(next);
+        }}
+      >
+        <SelectTrigger aria-label={label}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {values.map(item => (
+            <SelectItem key={item} value={item}>
+              {labels[item]}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
+function TaskTitle({ card, taskKey }: { card: TaskCard; taskKey: string | undefined }) {
+  return (
+    <span className="flex flex-col gap-1 font-medium">
+      <span>{card.title}</span>
+      <span className="flex items-center gap-1.5 text-xs font-normal whitespace-nowrap text-muted-foreground tabular-nums">
+        {taskKey}
+        {card.access.scope === 'only-me' && (
+          <span className="text-muted-foreground" title="Only me" aria-label="Only me">
+            <LockIcon size="xs" aria-hidden="true" />
+          </span>
+        )}
+        {card.access.scope === 'shared' && (
+          <span className="text-muted-foreground" title="Shared with specific people or teams" aria-label="Shared">
+            <UsersIcon size="xs" aria-hidden="true" />
+          </span>
+        )}
+      </span>
+    </span>
   );
 }
 
@@ -472,7 +573,7 @@ function TaskCardBody({
       )}
       {card.lane === 'queued' && activity && <p>Waiting for a turn · queued {ago(activity.updatedAt, now)}</p>}
       {card.lane === 'needs-you' && activity?.reason && (
-        <p className="line-clamp-2 rounded-md bg-warning-subtle px-2 py-1.5 text-warning">
+        <p className="rounded-md bg-warning-subtle px-2 py-1.5 wrap-anywhere text-warning sm:line-clamp-2">
           {sentence(activity.reason)}
           {activity.wakeAt &&
             ` Checks again ${new Date(activity.wakeAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}.`}

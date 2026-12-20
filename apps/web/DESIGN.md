@@ -762,6 +762,8 @@ the status filter is the same outline `ToggleGroup` at the default control heigh
 that every list page uses for its status or view filter (Tables, Agents,
 Workflows, Tasks, Skills, Knowledge). Preserve search recovery, rename
 validation, archive/Undo, deletion confirmation, and project isolation.
+Below 640px, Tasks uses a grouped list with labelled Assignee and Visibility
+selects above search so both filters fit without horizontal scrolling.
 
 The list has enough bottom space to scroll its final action clear of Bud.
 Verify both themes and narrow widths through the
