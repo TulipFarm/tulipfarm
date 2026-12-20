@@ -1045,7 +1045,7 @@ export function ConversationDetail({
               : empty
                 ? (composerPlaceholder ??
                   (agent
-                    ? `Ask ${agent.name} anything…`
+                    ? 'Ask anything…'
                     : isMobile
                       ? 'What would you like to get done?'
                       : 'What would you like to get done? / for commands, @ for files, agents, or people'))

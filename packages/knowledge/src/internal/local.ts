@@ -152,7 +152,7 @@ export function createLocalKnowledge({ runtime, files, recognition, recognitionA
     tx: Transaction,
     actor: HumanActor,
     documentId: string,
-    includeText = false,
+    includeText: boolean | 'excerpt' = false,
     includeTrash = false,
   ): Promise<KnowledgeDocument> {
     const { doc, revision } = await context(tx, actor, documentId, includeTrash);
@@ -183,6 +183,9 @@ export function createLocalKnowledge({ runtime, files, recognition, recognitionA
             ).rows[0],
           )
       : undefined;
+    const text = includeText
+      ? new TextDecoder('utf-8', { fatal: true }).decode(await noteBytes(tx, revision))
+      : undefined;
     return {
       ...base,
       kind: 'note',
@@ -196,9 +199,7 @@ export function createLocalKnowledge({ runtime, files, recognition, recognitionA
             },
           }
         : {}),
-      ...(includeText
-        ? { noteText: new TextDecoder('utf-8', { fatal: true }).decode(await noteBytes(tx, revision)) }
-        : {}),
+      ...(includeText === 'excerpt' ? { notePreview: text?.slice(0, 180) } : includeText ? { noteText: text } : {}),
     };
   }
   async function finalDocuments(tx: Transaction, actor: HumanActor, ids: string[], includeTrash = false) {
@@ -438,7 +439,7 @@ export function createLocalKnowledge({ runtime, files, recognition, recognitionA
       const items: KnowledgeDocument[] = [];
       for (const row of rows.slice(0, 100)) {
         try {
-          items.push(await dto(tx, actor, row.id, false, true));
+          items.push(await dto(tx, actor, row.id, 'excerpt', true));
         } catch (error) {
           if (!hidden(error)) throw error;
         }

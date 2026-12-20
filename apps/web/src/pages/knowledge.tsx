@@ -377,7 +377,10 @@ export default function KnowledgePage() {
   const [learnedOnly, setLearnedOnly] = useState(false);
   return (
     <PageContent>
-      <PageHeader title="Knowledge" description="Your notes, files, and connected sources." />
+      <PageHeader
+        title="Knowledge"
+        description="Notes, files and connected sources that Bud can cite. Manage your private preferences in Settings → Assistant & memory."
+      />
       <ReadResult state={entries.state} label="your knowledge" retry={entries.refresh}>
         {items => (
           <KnowledgeLibrary

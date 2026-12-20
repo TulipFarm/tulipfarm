@@ -24,6 +24,7 @@ import {
 } from '@tulipfarm/sprout/dialog';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { useFeatureChanges, useFeatureRead } from '@/lib/query';
+import { knowledgeRoute } from '@/router';
 import { KnowledgeCitation } from '@/features/chat/knowledge-citation';
 import { CommandFeedback, ReadResult, useCommand, useExpired } from '@/features/integrations/slack-knowledge-shared';
 import { AddToKnowledgeDialog } from './add-to-knowledge';
@@ -376,6 +377,20 @@ export function KnowledgeLibrary({
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
   const shown = learnedOnly ? entries.filter(entry => entry.learned) : entries;
+  const entryId = knowledgeRoute.useSearch({ select: search => search.entry });
+  const reading = useFeatureRead({
+    key: [...personalKnowledgeKeys, 'entry', entryId],
+    load: signal => api.get(entryId!, signal),
+    enabled: !!entryId,
+    staleTime: 0,
+  });
+  const openEntry = (entry?: string) =>
+    void navigate({
+      to: '/$workspaceSlug/knowledge',
+      params: { workspaceSlug: slug },
+      search: { entry },
+      replace: !entry,
+    });
   const changed = () => {
     restart();
     return change({ kind: 'conceal', keys: [personalKnowledgeKeys] });
@@ -395,13 +410,15 @@ export function KnowledgeLibrary({
           </Button>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => setPicking(true)}>
+            Add from Files
+          </Button>
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button variant="ghost" />}>
               More ways to add
               <ChevronDownIcon size="sm" aria-hidden="true" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => setPicking(true)}>Add from Files</DropdownMenuItem>
+            <DropdownMenuContent align="end" size="menu">
               <DropdownMenuItem
                 onClick={() => void navigate({ to: '/$workspaceSlug/files', params: { workspaceSlug: slug } })}
               >
@@ -475,12 +492,22 @@ export function KnowledgeLibrary({
             <li key={entry.documentId} className="flex flex-wrap items-center justify-between gap-3 p-4">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="break-words font-medium">{entry.title}</h3>
+                  <h3 className="break-words font-medium hover:underline">
+                    <Link
+                      to="/$workspaceSlug/knowledge"
+                      params={{ workspaceSlug: slug }}
+                      search={{ entry: entry.documentId }}
+                    >
+                      {entry.title}
+                    </Link>
+                  </h3>
                   <span role="status">
                     <Badge variant={tones[entry.parsing]}>{labels[entry.parsing]}</Badge>
                   </span>
                 </div>
-                <p className="text-sm text-muted-foreground">{entry.kind === 'note' ? 'Note' : 'File'}</p>
+                <p className="line-clamp-2 break-words text-sm text-muted-foreground">
+                  {entry.kind === 'note' ? entry.notePreview || entry.noteText || 'Note' : 'File'}
+                </p>
                 <LearnedFrom entry={entry} slug={slug} />
                 {entry.failure && <p className="text-sm text-destructive">Reason: {entry.failure}</p>}
               </div>
@@ -519,9 +546,6 @@ export function KnowledgeLibrary({
           description="Add a note, or bring in files and connected sources so agents can use them."
         >
           <div className="flex flex-wrap justify-center gap-2">
-            <Button variant="outline" onClick={() => setPicking(true)}>
-              Add from Files
-            </Button>
             <Button
               variant="outline"
               onClick={() => void navigate({ to: '/$workspaceSlug/files', params: { workspaceSlug: slug } })}
@@ -536,6 +560,49 @@ export function KnowledgeLibrary({
             </Button>
           </div>
         </StatePanel>
+      )}
+      {entryId && (
+        <Dialog
+          open
+          onOpenChange={open => {
+            if (!open) openEntry();
+          }}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{entries.find(item => item.documentId === entryId)?.title ?? 'Knowledge entry'}</DialogTitle>
+              <DialogDescription>Personal knowledge</DialogDescription>
+            </DialogHeader>
+            <ReadResult state={reading.state} label="entry" retry={reading.refresh}>
+              {entry => (
+                <>
+                  <LearnedFrom entry={entry} slug={slug} />
+                  {entry.kind === 'note' ? (
+                    <p className="max-h-96 overflow-y-auto whitespace-pre-wrap break-words">{entry.noteText}</p>
+                  ) : (
+                    entry.fileId && (
+                      <Link to="/$workspaceSlug/files/$fileId" params={{ workspaceSlug: slug, fileId: entry.fileId }}>
+                        Open source file
+                      </Link>
+                    )
+                  )}
+                  <DialogFooter>
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        openEntry();
+                        setEditor({ entry });
+                      }}
+                    >
+                      {entry.kind === 'note' ? 'Edit note' : 'Retitle'}
+                    </Button>
+                    <Button onClick={() => openEntry()}>Done</Button>
+                  </DialogFooter>
+                </>
+              )}
+            </ReadResult>
+          </DialogContent>
+        </Dialog>
       )}
       {editor && (
         <Dialog

@@ -1,4 +1,5 @@
-import { useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { Button } from '@tulipfarm/sprout/button';
 import { WindowIcon } from '@tulipfarm/icons';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { PageContent } from '@tulipfarm/sprout/page-content';
@@ -29,6 +30,14 @@ export function AppsPage() {
         titleId="apps-heading"
         focusable
         title="Apps"
+        actions={
+          <Button
+            nativeButton={false}
+            render={<Link to="/$workspaceSlug" params={{ workspaceSlug: workspace.slug }} search={{ mode: 'app' }} />}
+          >
+            Create app
+          </Button>
+        }
         description="Tools your workspace builds in chat. Private apps stay inside TulipFarm. Public apps get their own web address."
       />
       {read.state.kind === 'ready' && read.state.refreshing && <RefreshingIndicator label="Refreshing apps…" />}
@@ -73,7 +82,7 @@ export function AppsPage() {
             heading="h2"
             icon={WindowIcon}
             title="No apps yet"
-            description="Describe what you want to build in chat and TulipFarm will create and publish it for you."
+            description="Choose Create app to describe what you want in chat. Try it out before you publish."
           />
         }
       />

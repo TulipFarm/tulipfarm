@@ -35,7 +35,6 @@ import { CoachSlackBindPopoverBody } from '@/features/coach/coach-slack-popover'
 import { coachBrandNames, CoachBundleStrip, CoachPreviewPanel, CoachStepGlyph } from '@/features/coach/coach-visuals';
 import { ChoiceCardsPopoverBody } from '@/features/coach/sidebar-coach';
 import { AttentionList, useAttention } from './inbox-list';
-import { InboxPushPrompt } from './inbox-push-prompt';
 
 function formatResumeTime(iso: string): string {
   const date = new Date(iso);
@@ -532,7 +531,6 @@ export function HeaderInboxCoach({ workspaceId, workspaceSlug }: { workspaceId: 
                 </div>
               )}
 
-              <InboxPushPrompt workspaceId={workspaceId} />
               {hasNeedsAction && (
                 <AttentionList
                   queue={queue}

@@ -3,7 +3,18 @@ import type { WorkspacePath } from '../../pages/workspace.tsx';
 
 export type SearchPath = WorkspacePath | '/$workspaceSlug/agents/new' | '/$workspaceSlug/tables/new';
 
-export type SearchCategory = 'all' | 'pages' | 'chats' | 'agents' | 'tables' | 'workflows' | 'apps' | 'files';
+export type SearchCategory =
+  | 'all'
+  | 'pages'
+  | 'chats'
+  | 'agents'
+  | 'tables'
+  | 'workflows'
+  | 'apps'
+  | 'files'
+  | 'knowledge'
+  | 'tasks'
+  | 'members';
 export type ContentCategory = Exclude<SearchCategory, 'all' | 'pages'>;
 
 export type SearchTarget =
@@ -15,6 +26,9 @@ export type SearchTarget =
   | { kind: 'table'; tableId: string }
   | { kind: 'workflow'; workflowId: string }
   | { kind: 'app'; appSlug: string }
+  | { kind: 'knowledge'; documentId: string }
+  | { kind: 'task'; key: string }
+  | { kind: 'member'; memberId: string }
   | { kind: 'file'; fileId: string };
 
 export type StoredRecentEntry = {

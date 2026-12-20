@@ -300,8 +300,11 @@ test(
     await library.getByRole('heading', { name: 'New note', exact: true }).waitFor();
     assert.equal(entries[0].title, 'New note');
     assert.equal(await library.getByText('No personal entries yet').count(), 0);
-    await library.getByRole('button', { name: 'More ways to add', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Add from Files', exact: true }).click();
+    await library.getByRole('link', { name: 'New note', exact: true }).click();
+    const reader = page.getByRole('dialog', { name: 'New note', exact: true });
+    await reader.getByText('Bring the release checklist.', { exact: true }).waitFor();
+    await reader.getByRole('button', { name: 'Done' }).click();
+    await library.getByRole('button', { name: 'Add from Files', exact: true }).click();
     await page
       .getByRole('dialog', { name: 'Add a file from Files' })
       .getByRole('button', { name: 'Reference handbook.txt' })

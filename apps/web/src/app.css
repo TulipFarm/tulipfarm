@@ -531,6 +531,14 @@
   background-image: inherit;
 }
 
+[data-sidebar-redesign='true'],
+[data-sidebar-redesign='true'] > .sprout-sidebar-group {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+
 .ongoing-agents-header {
   display: flex;
   align-items: center;
@@ -699,6 +707,8 @@
 }
 
 .ongoing-agent-row[data-active='true'] .sprout-sidebar-menu-button {
+  box-shadow: inset 3px 0 var(--sidebar-primary);
+  font-weight: 600;
   background: var(--sidebar-accent);
   color: var(--sidebar-accent-foreground);
 }

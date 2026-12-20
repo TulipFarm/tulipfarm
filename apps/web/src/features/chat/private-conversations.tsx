@@ -1,6 +1,5 @@
 import { lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { AgentIcon } from '@tulipfarm/icons';
 import { newChatSearch, workspaceChatRoute, workspaceRoute } from '@/router';
 import { lazyCard } from '@/components/lazy-card';
 import { takeEarlyComposer } from '@/lib/early-composer';
@@ -115,12 +114,6 @@ function AgentConversationWorkspace({
     if (!chatId && previousChatId.current === draftChatId) setDraftChatId(crypto.randomUUID());
     previousChatId.current = chatId;
   }, [chatId, draftChatId]);
-  const agentScope = () => (
-    <span className="inline-flex min-w-0 items-center gap-1.5 px-1 text-xs font-medium text-muted-foreground">
-      <AgentIcon size="sm" aria-hidden="true" />
-      <span className="truncate">{agent.name}</span>
-    </span>
-  );
   return (
     <section aria-label={`Chat with ${agent.name}`} className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {chatId && (
@@ -142,7 +135,6 @@ function AgentConversationWorkspace({
                 models={models}
                 draft={draft}
                 unsaved={chatId === draftChatId && createdDraftId !== draftChatId}
-                scope={agentScope}
                 agent={agent}
               />
             </ChatWithCanvas>
@@ -289,9 +281,9 @@ function ConversationWorkspace({ api }: { api: ConversationApi }) {
                             ? { prompt: tableHandoff.prompt }
                             : early
                               ? { prompt: early.text, autoSend: early.send, typed: true }
-                              : searchIntent.prompt
+                              : searchIntent.prompt || searchIntent.mode === 'app'
                                 ? {
-                                    prompt: searchIntent.prompt,
+                                    prompt: searchIntent.prompt ?? '',
                                     typed: true,
                                     ...(searchIntent.mode ? { mode: searchIntent.mode } : {}),
                                   }
