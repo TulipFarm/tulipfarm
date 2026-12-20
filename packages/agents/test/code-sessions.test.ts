@@ -12,7 +12,10 @@ import {
 } from '../src/code-session-contracts.ts';
 
 test('co-author trailer attributes TulipFarm commits', () => {
-  assert.equal(CODE_SESSION_COMMIT_TRAILER, 'Co-Authored-By: TulipFarm <code@tulipfarm.ai>');
+  assert.equal(
+    CODE_SESSION_COMMIT_TRAILER,
+    'Co-authored-by: TulipFarm <346931170+tulipfarm-app[bot]@users.noreply.github.com>',
+  );
 });
 
 test('code session stage transitions allow lifecycle progression and reject illegal jumps', () => {

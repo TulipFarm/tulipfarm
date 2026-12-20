@@ -79,7 +79,8 @@ export const DEFAULT_CODE_SESSION_BUDGET_MINUTES = 240;
 export const MAX_CODE_SESSION_FIX_ATTEMPTS = 3;
 export const MAX_CODE_SESSION_REVIEW_ROUNDS = 3;
 export const DEFAULT_BRANCH_PREFIX = 'tulipfarm';
-export const CODE_SESSION_COMMIT_TRAILER = 'Co-Authored-By: TulipFarm <code@tulipfarm.ai>';
+export const CODE_SESSION_COMMIT_TRAILER =
+  'Co-authored-by: TulipFarm <346931170+tulipfarm-app[bot]@users.noreply.github.com>';
 
 export const sessionReviewerSchema = z.strictObject({
   agent: z.enum(codingAgents),
