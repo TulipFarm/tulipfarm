@@ -314,6 +314,61 @@ test('merge rejection, racing head conflicts, uncertain errors, and denied autho
   );
 });
 
+test('review recovery verifies every original inline finding before confirming an interrupted write', async () => {
+  const marker = '<!-- tulipfarm:abcdef:0 -->';
+  const body = `Review\n\n${marker}`;
+  const comments = [4, 9].map(line => ({ line, path: 'src/main.ts', side: 'RIGHT', body: 'Empty input' }));
+  const operation = { kind: 'pull.review', ...target, headSha: sha, event: 'COMMENT', body, comments };
+  const review = { id: 81, body, user: { id: 123 }, commit_id: sha, state: 'COMMENTED' };
+  const findings = comments.map((item, index) => ({
+    id: 91 + index,
+    pull_request_review_id: 81,
+    user: review.user,
+    original_commit_id: sha,
+    original_line: item.line,
+    side: item.side,
+    path: item.path,
+    body: `${item.body}\n\n<!-- tulipfarm:abcdef:0:${index} -->`,
+  }));
+  const run = items =>
+    reconcileGitHubWrite({
+      operation,
+      credential,
+      marker,
+      fetcher: async (url, init) => {
+        assert.equal(init.method, 'GET');
+        const path = new URL(url).pathname;
+        if (path === '/repos/octocat/private/pulls/7/reviews') return Response.json([review]);
+        assert.equal(path, '/repos/octocat/private/pulls/7/comments');
+        return Response.json([{ ...findings[0], pull_request_review_id: 82, id: 100 }, ...items]);
+      },
+    });
+  for (const items of [
+    [],
+    [findings[0]],
+    [findings[0], findings[0]],
+    ...[
+      { user: { id: 999 } },
+      { original_commit_id: 'b'.repeat(40) },
+      { pull_request_review_id: 82 },
+      { original_line: 10 },
+      { in_reply_to_id: 5 },
+      { side: 'LEFT' },
+      { path: 'other.ts' },
+      { body: 'Edited' },
+      { id: 91 },
+    ].map(change => [findings[0], { ...findings[1], ...change }]),
+  ]) {
+    const recovered = await run(items);
+    assert.equal(recovered.result, null);
+    assert.equal(recovered.evidence.outcome, 'unresolved');
+  }
+  const result = await run([...findings].reverse());
+  assert.equal(result.result.id, 81);
+  assert.deepEqual(result.result.findingIds, [91, 92]);
+  assert.equal(result.evidence.outcome, 'confirmed-original-success');
+});
+
 test('recovery attributes create, comment and review markers but never infers merge success from state alone', async () => {
   const body = `Exact\n\n${marker}`;
   for (const operation of [

@@ -6,6 +6,59 @@ export const isPullWrite = (operation: GitHubWrite): operation is PullWrite => o
 export const pullPath = (operation: PullWrite) =>
   `/repos/${encodeURIComponent(operation.owner)}/${encodeURIComponent(operation.repo)}/pulls${'pullNumber' in operation ? `/${operation.pullNumber}` : ''}`;
 
+type Review = Extract<PullWrite, { kind: 'pull.review' }>;
+
+function reviewFindings(operation: Review) {
+  const marker = operation.body.match(/\n\n<!-- tulipfarm:([a-f0-9-]+:\d+) -->$/)?.[1];
+  return marker
+    ? operation.comments?.map((comment, index) => ({
+        ...comment,
+        body: `${comment.body}\n\n<!-- tulipfarm:${marker}:${index} -->`,
+      }))
+    : undefined;
+}
+
+export function recoverFindings(operation: Review, reviewId: number, actorId: string, value: unknown) {
+  const expected = reviewFindings(operation);
+  if (!expected?.length || !Array.isArray(value) || value.length > 100) return null;
+  const own = value.filter(item => item?.pull_request_review_id === reviewId);
+  const comments = z
+    .array(
+      z.object({
+        id: z.number().int().positive(),
+        in_reply_to_id: z.nullish(z.never()),
+        user: z.object({
+          id: z
+            .number()
+            .int()
+            .positive()
+            .refine(id => String(id) === actorId),
+        }),
+        original_commit_id: z.literal(operation.headSha),
+        original_line: z.number().int().positive(),
+        side: z.enum(['LEFT', 'RIGHT']),
+        path: z.string(),
+        body: z.string(),
+      }),
+    )
+    .length(expected.length)
+    .safeParse(own);
+  if (!comments.success) return null;
+  const findingIds: number[] = [];
+  for (const item of expected) {
+    const found = comments.data.find(
+      comment =>
+        comment.body === item.body &&
+        comment.path === item.path &&
+        comment.side === item.side &&
+        comment.original_line === item.line,
+    );
+    if (!found || findingIds.includes(found.id)) return null;
+    findingIds.push(found.id);
+  }
+  return { id: reviewId, findingIds };
+}
+
 export function pullRequest(operation: PullWrite) {
   const path = pullPath(operation);
   switch (operation.kind) {
@@ -47,13 +100,7 @@ export function pullRequest(operation: PullWrite) {
         body: { body: operation.body },
       };
     case 'pull.review': {
-      const marker = operation.body.match(/\n\n<!-- tulipfarm:([a-f0-9-]+:\d+) -->$/)?.[1];
-      const comments = marker
-        ? operation.comments?.map((comment, index) => ({
-            ...comment,
-            body: `${comment.body}\n\n<!-- tulipfarm:${marker}:${index} -->`,
-          }))
-        : operation.comments;
+      const comments = reviewFindings(operation) ?? operation.comments;
       return {
         path: `${path}/reviews`,
         method: 'POST',

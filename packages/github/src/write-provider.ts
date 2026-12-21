@@ -11,6 +11,7 @@ import {
   pullRecoveryPath,
   pullRequest,
   pullResult,
+  recoverFindings,
   recoverPull,
 } from './pull-writes.ts';
 import { mcpWriteResult, writeSuccessStatus } from './write-results.ts';
@@ -701,18 +702,21 @@ export async function reconcileGitHubWrite(input: {
       : operation.kind === 'issue.comment'
         ? `${request.path}?per_page=100`
         : request.path;
-  const response = await input.fetcher(`https://api.github.com${path}`, {
-    method: 'GET',
-    headers: githubHeaders(credential),
-    redirect: 'error',
-    signal: AbortSignal.timeout(10000),
-  });
-  if (response.status === 401) throw new GitHubCredentialRejected();
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new GitHubBatchError('batch-unavailable');
-  }
-  const result = await providerJson(response, credential.accessToken);
+  const readEvidence = async (route: string) => {
+    const response = await input.fetcher(`https://api.github.com${route}`, {
+      method: 'GET',
+      headers: githubHeaders(credential),
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000),
+    });
+    if (response.status === 401) throw new GitHubCredentialRejected();
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new GitHubBatchError('batch-unavailable');
+    }
+    return providerJson(response, credential.accessToken);
+  };
+  const result = await readEvidence(path);
   const evidence = {
     checkedAt: new Date().toISOString(),
     provider: 'github',
@@ -721,6 +725,18 @@ export async function reconcileGitHubWrite(input: {
   };
   if (isPullWrite(operation)) {
     const recovered = recoverPull(operation, result, input.marker, credential.identity.id);
+    if (operation.kind === 'pull.review' && operation.comments && recovered && 'id' in recovered) {
+      const comments = await readEvidence(`${pullPath(operation)}/comments?sort=created&direction=desc&per_page=100`);
+      const receipt = recoverFindings(operation, recovered.id, credential.identity.id, comments);
+      return {
+        result: receipt,
+        evidence: {
+          ...evidence,
+          responseDigest: batchDigest([result, comments]),
+          outcome: receipt ? 'confirmed-original-success' : 'unresolved',
+        },
+      };
+    }
     return {
       result: recovered,
       evidence: { ...evidence, outcome: recovered ? 'confirmed-original-success' : 'unresolved' },
