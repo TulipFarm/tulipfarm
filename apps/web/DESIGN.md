@@ -773,17 +773,11 @@ Inspected 13 October 2026 in
 
 ### Workspace signup
 
-Ask for a workspace name, then work areas and tools. Suggest three editable
-chat drafts or offer first-agent setup. Never connect tools or send a draft
-automatically. Signed-in users confirm the name with **Create workspace**;
-setup runs in the background while they personalize. Back lets them change
-preferences, not the confirmed name. Every workspace is a business workspace.
-Signed-out users create the workspace only after authentication. Finish with
-the account: a summary card with an **Edit** button that goes back, Google
-first, then the email form with one primary submit; the email link is the
-secondary action. The workspace details stay in memory until the draft is
-saved, so a sign-in error that reloads the page returns to step 1 with an
-alert.
+Ask for a workspace name, then an account if signed out. **Edit** returns to
+the name. Signed-in users confirm with **Create workspace**. Open chat with
+the visitor's original message as an editable draft, or offer optional
+examples if there is no message. Never send automatically or require a tool
+connection during signup. Operations can be configured separately.
 
 Every auth page keeps the animated agent gradient in the aside. Moving between
 steps focuses the page title, which is underlined only for keyboard focus.

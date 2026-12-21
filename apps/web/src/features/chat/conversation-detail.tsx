@@ -94,6 +94,7 @@ import { RichMessage } from './rich-message';
 import { SentSkill } from './skill-picker';
 import { useSlashCommandPicker } from './slash-commands';
 import { OperationsHome } from '@/features/operations/operations-home';
+import { OperationExamples } from '@/features/operations/operation-prompt';
 import { useOperationsOverview } from '@/features/workflows/queries';
 import { StartingTasks } from './starting-tasks';
 import { LiveNarration, StepNarration } from './step-details';
@@ -162,6 +163,7 @@ export function ConversationDetail({
   scope,
   agent,
   prefill = null,
+  firstChat = false,
   onPrefillApplied,
   notice = null,
   persistent = false,
@@ -178,6 +180,7 @@ export function ConversationDetail({
   scope?: ((disabled: boolean) => ReactNode) | undefined;
   agent?: AgentChatConfig | undefined;
   prefill?: NewChatPrefill | null;
+  firstChat?: boolean;
   onPrefillApplied?: () => void;
   notice?: ReactNode;
   persistent?: boolean;
@@ -238,6 +241,7 @@ export function ConversationDetail({
   const sharedChat = draft ? draftProjectId !== null : read.state.kind === 'ready' && !!read.state.data.chat.projectId;
   const privateChat = data !== null && !sharedChat;
   const [content, setContent] = useState<ChatDraft>(emptyRichDocument);
+  const [example, setExample] = useState('');
   const [mode, setMode] = useState<TurnMode>(() => {
     if (draft || sharedChat || compact || typeof window === 'undefined') return 'normal';
     try {
@@ -1805,6 +1809,21 @@ export function ConversationDetail({
                       <OperationsHome overview={operationsHome} chatDisabled={promptDisabled} onAskBud={sendPrompt} />
                     );
                   if (operationsPending) return null;
+                  if (firstChat)
+                    return (
+                      <section aria-label="Try an example" className="space-y-2">
+                        <p className="text-sm text-muted-foreground">Try an example</p>
+                        <OperationExamples
+                          disabled={locked || staged || (!!text && text !== example)}
+                          value={text === example ? example : ''}
+                          onChoose={title => {
+                            setExample(title);
+                            setContent(textDocument(title));
+                            selectPrefill(title, true);
+                          }}
+                        />
+                      </section>
+                    );
                   return (
                     <StartingTasks
                       disabled={promptDisabled}

@@ -13,6 +13,7 @@ import { firstTaskFromHash, type FirstTask } from '@/features/onboarding/first-t
 import { useWorkspaceChanges } from '@/features/workspaces/changes';
 import {
   completeOnboarding,
+  firstChatState,
   markOnboardingToContinue,
   resumeOnboarding,
   waitForWorkspace,
@@ -115,6 +116,8 @@ function OnboardingResume({ token, chat, task }: { token: string; chat: boolean;
             });
           return;
         }
+        const firstChat = !chat && !firstAgent && !task && !draft?.details.profile && !draft?.details.messages.length;
+        const state = firstChat ? firstChatState(draft?.details.firstChatPrompt) : {};
         const ready =
           chat ||
           created.status === 'ready' ||
@@ -138,6 +141,7 @@ function OnboardingResume({ token, chat, task }: { token: string; chat: boolean;
             to: '/$workspaceSlug',
             params: { workspaceSlug: created.slug },
             search: task ? { prompt: task.prompt } : {},
+            state,
             replace: true,
           });
         } else {
@@ -146,6 +150,7 @@ function OnboardingResume({ token, chat, task }: { token: string; chat: boolean;
             to: '/workspace-setups/$setupId',
             params: { setupId: created.id },
             hash: task ? `task=${task.id}` : '',
+            state,
             replace: true,
           });
         }

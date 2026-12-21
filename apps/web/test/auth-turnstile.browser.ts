@@ -44,8 +44,7 @@ test(
         panel.style.cssText = 'position:fixed;inset:auto 0 0;height:90px;z-index:50';
         document.body.append(panel);
       });
-      await page.getByRole('button', { name: 'Qualify leads', exact: true }).click();
-      for (const name of ['Back', 'Run with sample data', 'Skip for now']) {
+      for (const name of ['Edit', 'Continue with Google']) {
         const action = page.getByRole('button', { name, exact: true });
         await action.waitFor();
         assert.ok(
@@ -59,12 +58,13 @@ test(
           `${name} must be above the consent banner`,
         );
       }
-      await page.getByRole('button', { name: 'Skip for now' }).click();
+      await page.getByRole('button', { name: 'Edit', exact: true }).click();
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
       await page.evaluate(() => {
         document.documentElement.style.removeProperty('--consent-inset');
         document.getElementById('consent-fixture').remove();
       });
-      await page.getByText('Step 3', { exact: true }).waitFor();
+      await page.getByText('Step 2', { exact: true }).waitFor();
       await page.getByRole('heading', { name: 'Create your account' }).waitFor();
       assert.equal(checkedSlugs.length, 0, 'Guided onboarding does not prompt for a workspace URL');
       const widget = page.getByText('Test verification widget');

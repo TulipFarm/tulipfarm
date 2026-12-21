@@ -87,7 +87,6 @@ try {
   await page.getByText('Test verification widget').waitFor();
   await page.evaluate(() => window.challenge.solve());
   await page.getByRole('button', { name: 'Create workspace', exact: true }).click();
-  await page.getByRole('button', { name: 'Skip for now', exact: true }).click();
   await page.waitForURL(`**/workspace-setups/${workspace.id}`);
   await page.getByRole('heading', { name: 'Setting up your workspace' }).waitFor();
   assert.equal(posts, 1);

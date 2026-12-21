@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
+import { CheckIcon } from '@tulipfarm/icons';
 import { Button } from '@tulipfarm/sprout/button';
 import { Field } from '@tulipfarm/sprout/field';
 import { Input } from '@tulipfarm/sprout/input';
@@ -16,31 +17,45 @@ const examples = Object.entries(operationExamples).map(([kind, value]) =>
   operationDefinitionSchema.parse({ kind, ...value }),
 );
 
-export function OperationPrompt({
-  initial,
-  draft,
-  onDraftChange,
-  busy,
+export function OperationExamples({
+  value,
   disabled,
-  onPreview,
-  onSkip,
-  children,
+  onChoose,
 }: {
-  initial?: OperationDefinition | string | null | undefined;
-  draft?: { title: string; threshold: string } | undefined;
-  onDraftChange?: (draft: { title: string; threshold: string }) => void;
-  busy: boolean;
+  value: string;
   disabled: boolean;
-  onPreview: (operation: OperationDefinition) => void;
-  onSkip?: () => void;
-  children?: ReactNode;
+  onChoose: (title: string) => void;
 }) {
-  const [local, setLocal] = useState({
-    title: typeof initial === 'string' ? initial : (initial?.title ?? ''),
-    threshold: typeof initial === 'object' && initial?.metric === quoteRule.metric ? String(initial.threshold) : '',
-  });
-  const { title, threshold } = draft ?? local;
-  const change = onDraftChange ?? setLocal;
+  return (
+    <div className="flex flex-wrap gap-2">
+      {examples.map(item => {
+        const selected = item.title.toLowerCase() === value.trim().toLowerCase();
+        return (
+          <Button
+            key={item.kind}
+            type="button"
+            variant={selected ? 'default' : 'outline'}
+            disabled={disabled}
+            aria-pressed={selected}
+            onClick={() => onChoose(item.title)}
+          >
+            {selected && <CheckIcon size="sm" aria-hidden="true" />}
+            {item.title}
+          </Button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function OperationPrompt({
+  busy,
+  onPreview,
+}: {
+  busy: boolean;
+  onPreview: (operation: OperationDefinition) => void;
+}) {
+  const [{ title, threshold }, change] = useState({ title: '', threshold: '' });
   const example = examples.find(item => item.title.toLowerCase() === title.trim().toLowerCase());
   const quote = /supplier quotes?|vendor quotes?/i.test(title);
   const rule = operationDefinitionSchema.safeParse(
@@ -55,7 +70,7 @@ export function OperationPrompt({
       className="space-y-5"
       onSubmit={event => {
         event.preventDefault();
-        if (!busy && !disabled && rule.success) onPreview(rule.data);
+        if (!busy && rule.success) onPreview(rule.data);
       }}
     >
       <h1 className="text-2xl font-semibold tracking-tight">What would you like to run?</h1>
@@ -67,20 +82,7 @@ export function OperationPrompt({
         disabled={busy}
         onChange={event => change({ title: event.target.value, threshold })}
       />
-      <div className="flex flex-wrap gap-2">
-        {examples.map(item => (
-          <Button
-            key={item.kind}
-            type="button"
-            variant="outline"
-            disabled={busy}
-            aria-pressed={example?.kind === item.kind}
-            onClick={() => change({ title: item.title, threshold: '' })}
-          >
-            {item.title}
-          </Button>
-        ))}
-      </div>
+      <OperationExamples value={title} disabled={busy} onChoose={title => change({ title, threshold: '' })} />
       {quote && !example && (
         <div className="space-y-3">
           <Field optional id="threshold" label="How far above the expected price should we flag a quote (%)?">
@@ -100,16 +102,10 @@ export function OperationPrompt({
       <p className="text-sm text-muted-foreground">
         Try two sample cases in a private draft. Nothing will be sent or changed in your connected tools.
       </p>
-      {children}
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" disabled={disabled || busy || !rule.success}>
+        <Button type="submit" disabled={busy || !rule.success}>
           {busy ? 'Saving…' : 'Run with sample data'}
         </Button>
-        {onSkip && (
-          <Button type="button" variant="ghost" disabled={disabled || busy} onClick={onSkip}>
-            Skip for now
-          </Button>
-        )}
       </div>
     </form>
   );
