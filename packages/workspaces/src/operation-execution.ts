@@ -6,7 +6,7 @@ import { operationRecords } from './operation-sources.ts';
 import type { WorkspaceStore } from './storage.ts';
 
 type Tx = AuthorizationTransaction;
-export const operationCompatibility = { minimum: 166, maximum: commonCompatibility.maximum };
+export const operationCompatibility = { minimum: 167, maximum: commonCompatibility.maximum };
 export function operationTables(tx: Tx) {
   return {
     ops: qualified(tx.schema, 'tf_operations'),

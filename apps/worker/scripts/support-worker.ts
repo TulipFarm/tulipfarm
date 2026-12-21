@@ -18,15 +18,17 @@ if (scenario === 'approved-refund') local.approve('finance-01');
 local.lose.add('send');
 const { startWorker } = await import('../src/worker.ts');
 await startWorker({
-  workspaceId,
-  installationId,
-  userId,
-  providers: {
-    ...local.providers,
-    async read(ticket) {
-      const snapshot = await local.providers.read(ticket);
-      console.log(JSON.stringify({ scenario, effects: local.effects, snapshot }));
-      return snapshot;
+  support: {
+    workspaceId,
+    installationId,
+    userId,
+    providers: {
+      ...local.providers,
+      async read(ticket) {
+        const snapshot = await local.providers.read(ticket);
+        console.log(JSON.stringify({ scenario, effects: local.effects, snapshot }));
+        return snapshot;
+      },
     },
   },
 });

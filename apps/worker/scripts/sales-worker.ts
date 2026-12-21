@@ -24,4 +24,4 @@ const { simulator, offer } = salesSandbox(
 );
 console.log(JSON.stringify({ scenario, offer }));
 const { startWorker } = await import('../src/worker.ts');
-await startWorker(undefined, undefined, { workspaceId, installationId, userId, simulator });
+await startWorker({ sales: { workspaceId, installationId, userId, simulator } });

@@ -15,16 +15,18 @@ if (
 const local = employeeSandbox(workspaceId, scenario);
 console.log(JSON.stringify({ scenario, hire: local.hire }));
 const { startWorker } = await import('../src/worker.ts');
-await startWorker(undefined, {
-  workspaceId,
-  installationId,
-  userId,
-  providers: {
-    ...local.providers,
-    async read(check, hire) {
-      const snapshot = await local.providers.read(check, hire);
-      console.log(JSON.stringify({ scenario, check, effects: local.effects, snapshot }));
-      return snapshot;
+await startWorker({
+  employee: {
+    workspaceId,
+    installationId,
+    userId,
+    providers: {
+      ...local.providers,
+      async read(check, hire) {
+        const snapshot = await local.providers.read(check, hire);
+        console.log(JSON.stringify({ scenario, check, effects: local.effects, snapshot }));
+        return snapshot;
+      },
     },
   },
 });
