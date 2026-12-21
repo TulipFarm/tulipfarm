@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { beginExecution, type Config } from './runtime-executor.ts';
 import { packageIdentity, systemPackageCompatibility } from '@tulipfarm/agents/system-packages';
 import { createTableService } from '@tulipfarm/tables/service';
 import type { createWorkflows } from '@tulipfarm/workflows';
@@ -17,6 +18,7 @@ import {
 
 type Handler = NonNullable<NonNullable<Parameters<typeof createWorkflows>[1]>['installedAgent']>;
 export type JourneyBinding = {
+  executor?: Config;
   workspaceId: string;
   installationId: string;
   userId: string;
@@ -98,6 +100,7 @@ export function installedJourney(
     });
     const operation = differences.some(([key]) => !repairs[key]) ? `${stepId}:${recordId}` : spec.operation;
     const compatibility = { minimum: 166, maximum: commonCompatibility.maximum };
+    const lease = await beginExecution(runtime, { workspaceId, runId, stepId }, binding.executor);
     const clock = binding.now ?? Date.now;
     const current = async () => {
       const row = await tables.read(workspaceId, userId, { tableId, recordId, revision });
@@ -184,7 +187,7 @@ export function installedJourney(
             mode === 'block' || now >= takeover + windowMs ? 'blocked' : now >= escalation ? 'escalated' : 'waiting',
         };
       };
-      function decide() {
+      async function decide() {
         if (invalid || provider.revoked()) return hold('changed input, authority or provider evidence', 'block');
         for (const [key, value] of differences) {
           const actor = repairs[key];
@@ -203,7 +206,8 @@ export function installedJourney(
           if (status === 'done') return hold(`missing receipt for completed ${next}`, 'block');
           if (status === 'unknown') return hold(`uncertain ${next}`, 'escalate');
           if (unresolved.attempt >= 2 || now > unresolved.deadline) {
-            if (next === 'published' && !provider.release(unresolved)) return hold('unsettled reservation', 'escalate');
+            if (next === 'published' && !(await lease.dispatch(() => provider.release(unresolved))))
+              return hold('unsettled reservation', 'escalate');
             return hold(`${next} attempts exhausted`, 'block');
           }
         }
@@ -212,7 +216,8 @@ export function installedJourney(
         if (now > deadline) return hold(`expired ${next}`, 'escalate', spec.owner, deadline);
         if (decisionOwners.has(next)) {
           if (grew) return { ...base, status: 'recorded' };
-          if (provider.observe(operation, next, records, now)) return { ...base, status: 'observed' };
+          if (await lease.dispatch(() => provider.observe(operation, next, records, now)))
+            return { ...base, status: 'observed' };
           return hold(next, 'wait', decisionOwners.get(next), next === 'lead-accepted' ? last?.at : undefined);
         }
         if (!provider.authorized(operation, next, now))
@@ -226,9 +231,10 @@ export function installedJourney(
           pending: { operation, action: next, attempt, deadline },
         };
       }
-      const outcome = decide();
+      const outcome = await decide();
       if (outcome.status === 'observed') continue;
       const saved = await runtime.transaction(workspaceId, compatibility, async tx => {
+        await lease.guard(tx);
         const ledger = qualified(tx.schema, 'tf_journey_outcomes');
         await tx.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`${workspaceId}:${operation}`]);
         const latest = (
@@ -244,14 +250,20 @@ export function installedJourney(
       });
       if (!saved) continue;
       if (outcome.status === 'recorded') continue;
+      if (outcome.status === 'blocked' || outcome.status === 'verified') await lease.check('report');
       if (outcome.status === 'blocked') return { status: 'blocked', text: JSON.stringify(outcome) };
       if (outcome.status === 'verified')
         return (await current()) ? { status: 'completed', text: JSON.stringify(outcome) } : failed;
       if (outcome.status !== 'pending' || !('pending' in outcome) || !outcome.pending)
         throw new Error('Journey reconciliation pending');
-      if (!(await current())) return failed;
-      if (provider.dispatch(outcome.pending, records, clock()) !== 'sent')
-        throw new Error('Journey reconciliation pending');
+      const command = outcome.pending;
+      await lease.check('dispatch');
+      const response = await lease.dispatch(async () => {
+        if (!(await current())) return 'denied';
+        return provider.dispatch(command, records, clock());
+      });
+      if (response === 'denied') return failed;
+      if (response !== 'sent') throw new Error('Journey reconciliation pending');
     }
     return failed;
   };

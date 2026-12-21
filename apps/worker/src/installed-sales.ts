@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { beginExecution, type Config } from './runtime-executor.ts';
 import { packageIdentity, systemPackageCompatibility } from '@tulipfarm/agents/system-packages';
 import { createTableService } from '@tulipfarm/tables/service';
 import type { createWorkflows } from '@tulipfarm/workflows';
@@ -14,6 +15,7 @@ import {
 
 type Handler = NonNullable<NonNullable<Parameters<typeof createWorkflows>[1]>['installedAgent']>;
 export type SalesBinding = {
+  executor?: Config;
   workspaceId: string;
   installationId: string;
   userId: string;
@@ -88,6 +90,7 @@ export function installedSales(runtime: ReturnType<typeof createWorkspaceRuntime
     const operation = `sales:${offer['lead-ref']}`;
     const { revision } = await tables.describe(workspaceId, userId, { tableId });
     const compatibility = { minimum: 165, maximum: commonCompatibility.maximum };
+    const lease = await beginExecution(runtime, { workspaceId, runId, stepId }, binding.executor);
     let empty = false;
     for (let pass = 0; pass < 32; pass++) {
       const row = await tables.read(workspaceId, userId, { tableId, recordId, revision });
@@ -100,6 +103,7 @@ export function installedSales(runtime: ReturnType<typeof createWorkspaceRuntime
         return failed;
       const provider = simulator.read(operation);
       const result = await runtime.transaction(workspaceId, compatibility, async tx => {
+        await lease.guard(tx);
         const ledger = qualified(tx.schema, 'tf_sales_events');
         const outcomes = qualified(tx.schema, 'tf_sales_outcomes');
         await tx.client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, [`${workspaceId}:${operation}`]);
@@ -217,13 +221,18 @@ export function installedSales(runtime: ReturnType<typeof createWorkspaceRuntime
       if (result === 'continue') continue;
       if (result === 'wait') throw new Error('Sales reconciliation pending');
       if (result.status === 'dispatch') {
-        const now = binding.now?.() ?? Date.now();
-        if (result.deadline !== undefined && now > result.deadline) continue;
-        const response = simulator.dispatch(result.command, operation, provider, now);
+        await lease.check('dispatch');
+        const response = await lease.dispatch(() => {
+          const now = binding.now?.() ?? Date.now();
+          if (result.deadline !== undefined && now > result.deadline) return 'expired';
+          return simulator.dispatch(result.command, operation, provider, now);
+        });
+        if (response === 'expired') continue;
         if (response === 'lost') throw new Error('Sales reconciliation pending');
         empty = response === 'empty';
         continue;
       }
+      await lease.check('report');
       return result;
     }
     return failed;
