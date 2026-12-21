@@ -121,7 +121,11 @@ test('An approved run starts the agent template with held secrets, never the tok
   const job = JSON.stringify(started);
   for (const secret of [planToken, githubToken, prepared.secrets[0].value]) assert.equal(job.includes(secret), false);
   assert.equal(started.command.program, 'bash');
-  assert.deepEqual(started.command.args.slice(3, 7), ['octo/app', 'Fix the failing test', '', 'claude-code']);
+  assert.equal(started.command.args[3], 'octo/app');
+  assert.match(started.command.args[4], /install missing.*sandbox/i);
+  assert.match(started.command.args[4], /retry the original command once/i);
+  assert.ok(started.command.args[4].endsWith('\n\nFix the failing test'));
+  assert.deepEqual(started.command.args.slice(5, 7), ['', 'claude-code']);
   assert.equal(calls.at(-1)[0], 'destroy');
 });
 
