@@ -46,6 +46,7 @@ import type { WorkflowReference } from '@/features/workflows/workflow-detail';
 import { ApprovalDock } from './approval-dock';
 import { BudPreferences } from './bud-preferences';
 import { ChatCanvasToggle } from './canvas-items';
+import { useComposerFocus } from './use-composer-focus';
 import { useCanvas, useResultAttention, type LayoutHost } from './canvas-state';
 import { ChatModelStatus, useChatModelFor, type useChatModels } from './chat-models';
 import { compactCommand, compactCommandError } from './compaction-copy';
@@ -307,6 +308,7 @@ export function ConversationDetail({
   const text = validContent ? chatDocumentText(validContent) : '';
   const composerInput = useRef<RichTextEditorHandle>(null);
   const composerFileInput = useRef<HTMLInputElement>(null);
+  useComposerFocus(composerInput, visible && !compact, draft ? 'new' : chatId);
   const canvas = useCanvas();
   useLiveBrowserOpening(workspace.id, chatId, activityTools, privateChat && !compact);
   const { setOpen: setNavigationOpen } = useSidebar();
