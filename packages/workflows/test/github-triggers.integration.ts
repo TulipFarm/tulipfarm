@@ -39,12 +39,19 @@ ${await migration('0009_github_workflow_trigger_subscriptions.sql')}`);
       const fanOut = createGitHubWorkflowFanOut(db.platform, runtime);
       const id = randomUUID(),
         revision = randomUUID();
+      const reviewEvents = [
+        { event: 'check_run', actions: ['completed'] },
+        { event: 'check_suite', actions: ['completed'] },
+        { event: 'pull_request_review', actions: ['submitted'] },
+        { event: 'pull_request_review_comment', actions: ['created'] },
+      ];
       const definition = {
         version: 1,
         name: 'Stars',
         triggers: [
           { id: 'github', kind: 'github', repositories: ['42'], events: [{ event: 'star', actions: ['created'] }] },
           { id: 'stars', kind: 'github', repositories: ['42'], events: [{ event: 'star' }] },
+          { id: 'review', kind: 'github', repositories: ['42'], events: reviewEvents },
         ],
         steps: [{ id: 'copy', kind: 'transform', fields: { login: { kind: 'input', path: ['sender'] } } }],
       };
@@ -59,7 +66,7 @@ ${await migration('0009_github_workflow_trigger_subscriptions.sql')}`);
           await db.platform.query(
             `SELECT s.trigger_id,s.events,ARRAY(SELECT r.repository_id FROM app.github_workflow_subscription_repositories r
               WHERE (r.workspace_id,r.workflow_id,r.trigger_id)=(s.workspace_id,s.workflow_id,s.trigger_id)) AS repositories
-            FROM app.github_workflow_subscriptions s WHERE s.workflow_id=$1`,
+            FROM app.github_workflow_subscriptions s WHERE s.workflow_id=$1 ORDER BY s.trigger_id`,
             [id],
           )
         ).rows;
@@ -105,6 +112,7 @@ ${await migration('0009_github_workflow_trigger_subscriptions.sql')}`);
       await activate(service, w.id, w.userId, id, revision, true);
       assert.deepEqual(await subscriptions(), [
         { trigger_id: 'github', events: [{ event: 'star', actions: ['created'] }], repositories: ['42'] },
+        { trigger_id: 'review', events: reviewEvents, repositories: ['42'] },
         { trigger_id: 'stars', events: [{ event: 'star' }], repositories: ['42'] },
       ]);
 
@@ -138,6 +146,52 @@ ${await migration('0009_github_workflow_trigger_subscriptions.sql')}`);
         'a redelivery stays one event when a trigger switch changes which trigger matches it',
       );
 
+      const sha = 'a'.repeat(40);
+      const pull = { number: 9, base: { repo: { id: 42 } }, head: { sha } };
+      for (const { event, actions } of reviewEvents) {
+        const body = {
+          action: actions[0],
+          repository: { id: 42, full_name: 'acme/app' },
+          pull_request: pull,
+          review: { id: 71, state: 'approved', commit_id: sha },
+          comment: { id: 72, in_reply_to_id: 70, commit_id: sha, body: 'Fixed' },
+          [event]: {
+            id: 73,
+            head_sha: sha,
+            conclusion: 'failure',
+            pull_requests: [pull],
+            output: { text: 'not exported' },
+          },
+        };
+        if (event.startsWith('check_')) {
+          await fanOut({
+            event,
+            deliveryId: `wrong-${event}`,
+            body: { ...body, [event]: { ...body[event], head_sha: 'b'.repeat(40) } },
+          });
+        }
+        await fanOut({ event, deliveryId: event, body });
+        await fanOut({ event, deliveryId: event, body });
+      }
+      const queued = (
+        await db.platform.query(
+          `SELECT payload FROM ${table('tf_provider_events')} WHERE workflow_id=$1 AND fired_trigger_ids=ARRAY['review']`,
+          [id],
+        )
+      ).rows.map(row => row.payload);
+      assert.equal(queued.length, 4);
+      assert.doesNotMatch(JSON.stringify(queued), /not exported/);
+      for (const { event } of reviewEvents) {
+        const input = queued.find(item => item.event === event);
+        assert.equal(input.pullRequest.number, 9);
+        assert.equal(input.pullRequest.headSha, sha);
+        if (event.startsWith('check_')) assert.equal(input.check.conclusion, 'failure');
+        if (event === 'pull_request_review') assert.equal(input.review.state, 'approved');
+        if (event === 'pull_request_review_comment') assert.equal(input.comment.replyToId, 70);
+      }
+      await service.due(w.id);
+      const started = (await service.history(w.id, w.userId, id)).runs.map(run => run.input.event);
+      assert.deepEqual(started.sort(), ['star', ...reviewEvents.map(item => item.event)].sort());
       await activate(service, w.id, w.userId, id, revision, false);
       for (let tries = 0; (await subscriptions()).length && tries < 50; tries++) await sleep(20);
       assert.deepEqual(await subscriptions(), [], 'disabling removes the subscription');

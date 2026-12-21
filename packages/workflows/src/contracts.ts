@@ -597,6 +597,10 @@ export const rowTriggerSchema = z
   });
 export const rowEventBatchSize = 100;
 export const githubTriggerEvents = {
+  check_run: ['completed'],
+  check_suite: ['completed'],
+  pull_request_review: ['submitted', 'edited', 'dismissed'],
+  pull_request_review_comment: ['created', 'edited', 'deleted'],
   star: ['created', 'deleted'],
   watch: ['started'],
   issues: ['opened', 'edited', 'closed', 'reopened', 'assigned', 'unassigned', 'labeled', 'unlabeled', 'deleted'],

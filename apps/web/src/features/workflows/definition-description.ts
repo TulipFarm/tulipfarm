@@ -64,6 +64,10 @@ export function filterPhrase(filter: RecordFilter, shown: string | null) {
   }
 }
 const githubEventText: Record<GitHubTriggerEvent, string> = {
+  check_run: 'When a GitHub check finishes on a pull request',
+  check_suite: 'When a GitHub check suite finishes on a pull request',
+  pull_request_review: 'When a GitHub pull request review changes',
+  pull_request_review_comment: 'When someone comments on a GitHub pull request review',
   star: 'When someone stars a GitHub repository',
   watch: 'When someone watches a GitHub repository',
   issues: 'When a GitHub issue changes',
@@ -74,6 +78,10 @@ const githubEventText: Record<GitHubTriggerEvent, string> = {
 };
 export const githubInstallNote = 'Events arrive only after the TulipFarm GitHub App is installed on this repository.';
 export const githubEventNames: Record<GitHubTriggerEvent, string> = {
+  check_run: 'check run',
+  check_suite: 'check suite',
+  pull_request_review: 'pull request review',
+  pull_request_review_comment: 'review comment',
   star: 'star',
   watch: 'watch',
   issues: 'issue',

@@ -140,6 +140,15 @@ export function createGitHubWorkflowFanOut(pool: Pool, runtime: Runtime) {
     const repositoryId = String(body.data.repository.id),
       ownerId = body.data.repository.owner ? String(body.data.repository.owner.id) : '',
       action = body.data.action ?? '';
+    if (
+      event === 'check_run' ||
+      event === 'check_suite' ||
+      event === 'pull_request_review' ||
+      event === 'pull_request_review_comment'
+    ) {
+      const actions: readonly string[] = githubTriggerEvents[event];
+      if (!actions.includes(action)) return;
+    }
     const subscriptions = z.array(subscriptionSchema).parse(
       (
         await pool.query(
@@ -158,7 +167,9 @@ export function createGitHubWorkflowFanOut(pool: Pool, runtime: Runtime) {
       ).rows,
     );
     if (!subscriptions.length) return;
-    const payload = JSON.stringify(payloadSchema.parse(githubWorkflowPayload(event, body.data)));
+    const input = githubWorkflowPayload(event, body.data);
+    if (!input) return;
+    const payload = JSON.stringify(payloadSchema.parse(input));
     const observedWorkspaces = new Set<string>();
     const failures: unknown[] = [];
     for (const subscription of subscriptions) {
@@ -245,6 +256,21 @@ function text(value: unknown, max = 512) {
   return Array.from(clean).slice(0, max).join('');
 }
 
+const sha = z.string().regex(/^[a-f0-9]{40}$/);
+const positiveId = z.number().int().positive();
+const target = z.object({
+  number: positiveId,
+  base: z.object({ repo: z.object({ id: positiveId }) }),
+  head: z.object({ sha }),
+});
+const completedCheck = z.object({
+  id: positiveId,
+  head_sha: sha,
+  conclusion: z.string().regex(/^[a-z_]{1,40}$/),
+  pull_requests: z.tuple([target]),
+});
+const reviewEntry = z.object({ id: positiveId, commit_id: sha.nullish(), in_reply_to_id: positiveId.nullish() });
+
 export function githubWorkflowPayload(event: GitHubTriggerEvent, body: Json) {
   const base = {
     event,
@@ -255,6 +281,40 @@ export function githubWorkflowPayload(event: GitHubTriggerEvent, body: Json) {
     senderUrl: text(object(body.sender).html_url),
   };
   switch (event) {
+    case 'check_run':
+    case 'check_suite': {
+      const parsed = completedCheck.safeParse(body[event]);
+      if (!parsed.success) return null;
+      const check = parsed.data;
+      const [pull] = check.pull_requests;
+      if (pull.base.repo.id !== object(body.repository).id || pull.head.sha !== check.head_sha) return null;
+      return {
+        ...base,
+        pullRequest: { number: pull.number, headSha: pull.head.sha },
+        check: { id: check.id, conclusion: check.conclusion, name: text(object(body[event]).name) },
+      };
+    }
+    case 'pull_request_review':
+    case 'pull_request_review_comment': {
+      const pull = target.safeParse(body.pull_request);
+      const isReview = event === 'pull_request_review';
+      const raw = object(isReview ? body.review : body.comment);
+      const entry = reviewEntry.safeParse(raw);
+      if (!pull.success || pull.data.base.repo.id !== object(body.repository).id || !entry.success) return null;
+      const detail = {
+        id: entry.data.id,
+        commitSha: entry.data.commit_id ?? null,
+        url: text(raw.html_url),
+        body: text(raw.body, 4000),
+      };
+      return {
+        ...base,
+        pullRequest: { number: pull.data.number, headSha: pull.data.head.sha },
+        ...(isReview
+          ? { review: { ...detail, state: text(raw.state, 32) } }
+          : { comment: { ...detail, replyToId: entry.data.in_reply_to_id ?? null } }),
+      };
+    }
     case 'star':
       return { ...base, starredAt: text(body.starred_at, 64), stars: number(object(body.repository).stargazers_count) };
     case 'watch':
@@ -300,6 +360,7 @@ export function githubWorkflowPayload(event: GitHubTriggerEvent, body: Json) {
           body: text(pull.body, 4000),
           base: text(object(pull.base).ref, 256),
           head: text(object(pull.head).ref, 256),
+          headSha: text(object(pull.head).sha, 40),
         },
       };
     }
