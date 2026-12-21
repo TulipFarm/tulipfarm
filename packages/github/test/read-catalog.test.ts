@@ -19,6 +19,39 @@ const credential = {
 const repo = { owner: 'octocat', repo: 'private' };
 const pageInfo = { hasNextPage: false, endCursor: null };
 const page = nodes => ({ nodes, pageInfo });
+
+test('review threads preserve original authorship, replies and revision without mixing PRs', async () => {
+  const operation = { kind: 'pull.threads', ...repo, number: 7, perPage: 2 };
+  const comment = {
+    id: 'C1',
+    body: 'Check empty input',
+    viewerDidAuthor: true,
+    commit: { oid: 'a'.repeat(40) },
+    author: { login: 'owner' },
+  };
+  const thread = {
+    id: 'T1',
+    path: 'index.ts',
+    line: 7,
+    isResolved: false,
+    isOutdated: true,
+    viewerCanResolve: true,
+    viewerCanUnresolve: false,
+    comments: page([comment, { ...comment, id: 'C2', viewerDidAuthor: false, author: null }]),
+  };
+  const pull = { number: 7, headRefOid: 'b'.repeat(40), reviewThreads: page([thread]) };
+  const read = data =>
+    dispatchGitHubRead({
+      operation,
+      credential,
+      fetcher: async () => Response.json({ data: { target: { nameWithOwner: 'octocat/private', pullRequest: data } } }),
+    });
+  const result = await read(pull);
+  assert.equal(result.data.headRefOid, pull.headRefOid);
+  assert.deepEqual(result.data.reviewThreads.nodes, [thread]);
+  await assert.rejects(read({ ...pull, number: 8 }));
+  await assert.rejects(read({ ...pull, reviewThreads: page([thread, thread, thread]) }));
+});
 const project = {
   id: 'PVT_1',
   number: 7,
@@ -137,6 +170,8 @@ test('all fixed GraphQL reads execute against the published GitHub schema over H
         user: owner,
         organization: owner,
         repository: {
+          nameWithOwner: 'octocat/private',
+          pullRequest: { number: 7, headRefOid: 'a'.repeat(40), reviewThreads: page([]) },
           discussions: page([discussion]),
           discussion: { ...discussion, comments: page([{ ...comment, replyTo: null, replies: { totalCount: 1 } }]) },
           discussionCategories: page([category]),
@@ -196,6 +231,7 @@ test('all fixed GraphQL reads execute against the published GitHub schema over H
           'project.items',
           'project.item',
           'project.item-field',
+          'pull.threads',
           'discussion.read',
           'discussion.comments',
           'discussion.replies',
@@ -215,6 +251,7 @@ test('all fixed GraphQL reads execute against the published GitHub schema over H
           ...project,
           owner: { ...project.owner, __typename: ownerType === 'organization' ? 'Organization' : 'User' },
         });
+      else if (kind === 'pull.threads') assert.deepEqual(result.data.reviewThreads, page([]));
       else if (kind === 'discussion.read') assert.equal(result.data.answer.body, 'Private answer');
       else if (kind === 'project.item') assert.equal(result.data.fieldValues.nodes[0].text, 'Review');
       else if (kind === 'project.item-field')
@@ -238,7 +275,7 @@ test('all fixed GraphQL reads execute against the published GitHub schema over H
       }
     }
   }
-  assert.equal(observed.length, 18);
+  assert.equal(observed.length, 19);
 });
 
 test('GraphQL errors, null roots, foreign nodes, oversized pages and arbitrary documents fail closed', async () => {

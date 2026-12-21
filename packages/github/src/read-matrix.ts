@@ -33,6 +33,7 @@ export const githubReadMatrix = {
   'pull.read': { transport: 'rest', path: `${repository}/pulls/{number}`, mcp: pull('get') },
   'pull.diff': { transport: 'rest', path: `${repository}/pulls/{number}`, format: 'diff', mcp: pull('get_diff') },
   'pull.files': { transport: 'rest', path: `${repository}/pulls/{number}/files${paging}`, mcp: pull('get_files') },
+  'pull.threads': { transport: 'graphql', query: githubGraphqlQueries['pull.threads'] },
   'pull.reviews': {
     transport: 'rest',
     path: `${repository}/pulls/{number}/reviews${paging}`,

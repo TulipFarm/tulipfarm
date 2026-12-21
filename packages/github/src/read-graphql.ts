@@ -43,6 +43,14 @@ const args = 'first: $perPage, after: $after';
 const singleFieldValue = fieldValue(args);
 
 export const githubGraphqlQueries = {
+  'pull.threads': repositoryQuery(
+    `, $number: Int!${paging}`,
+    `nameWithOwner pullRequest(number: $number) { number headRefOid reviewThreads(${args}) {
+      nodes { id path line isResolved isOutdated viewerCanResolve viewerCanUnresolve
+        comments(first: 10) { nodes { id body viewerDidAuthor commit { oid } author { login } } ${pageInfo} }
+      } ${pageInfo}
+    } }`,
+  ),
   'project.list': ownerQueries(
     `${paging}, $query: String`,
     `id login __typename viewerCanCreateProjects result: projectsV2(${args}, query: $query) { nodes { ${project} } ${pageInfo} }`,
@@ -92,6 +100,33 @@ function checkProjectOwner(operation: Extract<GitHubRead, { ownerType: unknown }
   )
     throw new GitHubReadError('read-forbidden');
 }
+const revision = z.string().regex(/^[a-f0-9]{40}$/);
+const reviewPage = z
+  .object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() })
+  .refine(page => !page.hasNextPage || Boolean(page.endCursor));
+const reviewThread = z.object({
+  id: z.string().min(1),
+  path: z.string(),
+  line: z.number().int().positive().nullable(),
+  isResolved: z.boolean(),
+  isOutdated: z.boolean(),
+  viewerCanResolve: z.boolean(),
+  viewerCanUnresolve: z.boolean(),
+  comments: z.object({
+    nodes: z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          body: z.string(),
+          viewerDidAuthor: z.boolean(),
+          commit: z.object({ oid: revision }).nullable(),
+          author: z.object({ login: z.string() }).nullable(),
+        }),
+      )
+      .max(10),
+    pageInfo: reviewPage,
+  }),
+});
 export function parseGraphqlRead(value: unknown, operation: GitHubRead) {
   const envelope = z
     .object({ data: object.nullable().optional(), errors: z.array(z.unknown()).optional() })
@@ -99,6 +134,22 @@ export function parseGraphqlRead(value: unknown, operation: GitHubRead) {
   if (envelope.errors?.some(error => z.object({ type: z.literal('RATE_LIMITED') }).safeParse(error).success))
     throw new GitHubReadError('read-rate-limited');
   if (envelope.errors?.length || !envelope.data) throw new GitHubReadError('read-forbidden');
+  if (operation.kind === 'pull.threads') {
+    const target = z
+      .object({
+        nameWithOwner: z.string(),
+        pullRequest: z.object({
+          number: z.literal(operation.number),
+          headRefOid: revision,
+          reviewThreads: z.object({ nodes: z.array(reviewThread), pageInfo: reviewPage }),
+        }),
+      })
+      .parse(envelope.data.target);
+    if (target.nameWithOwner.toLowerCase() !== `${operation.owner}/${operation.repo}`.toLowerCase())
+      throw new GitHubReadError('read-forbidden');
+    if (target.pullRequest.reviewThreads.nodes.length > operation.perPage) throw new GitHubReadError('read-limit');
+    return target.pullRequest;
+  }
   let result: unknown;
   let sourceIdentity: unknown;
   let ownerIdentity: unknown;
