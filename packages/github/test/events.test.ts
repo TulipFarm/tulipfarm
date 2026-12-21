@@ -43,6 +43,34 @@ const filter = () => ({
 });
 const failure = code => error => error instanceof GitHubEventError && error.code === code;
 
+test('review replies retain their parent and current revision without confusing the reviewed commit with the head', () => {
+  const body = payload();
+  const reply = {
+    ...body,
+    action: 'created',
+    pull_request: { ...body.pull_request, head: { ref: 'feature', sha: 'a'.repeat(40) } },
+    comment: {
+      body: 'Fixed in the latest revision',
+      html_url: `${body.pull_request.html_url}#discussion_r99`,
+      in_reply_to_id: 81,
+      commit_id: 'b'.repeat(40),
+    },
+  };
+  const result = normalizeGitHubEvent('pull_request_review_comment', reply);
+  assert.equal(result.kind, 'event');
+  assert.equal(result.fields['pullRequest.headSha'], 'a'.repeat(40));
+  assert.equal(result.fields['comment.replyToId'], '81');
+  assert.equal(result.fields['comment.commitSha'], 'b'.repeat(40));
+  assert.throws(
+    () =>
+      normalizeGitHubEvent('pull_request_review_comment', {
+        ...reply,
+        comment: { ...reply.comment, in_reply_to_id: Number.MAX_SAFE_INTEGER + 1 },
+      }),
+    failure('event-invalid'),
+  );
+});
+
 test('normalization retains bounded approved fields and stable IDs, not the raw provider body', () => {
   const event = normalizeGitHubEvent('pull_request', payload());
   assert.equal(event.kind, 'event');

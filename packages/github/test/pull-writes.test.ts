@@ -212,6 +212,29 @@ test('target checks pin repository and pull identity while review access survive
   await assert.rejects(run({ permissions: { push: false } }, {}, true), /batch-conflict/);
 });
 
+test('approval dispatch requires an independent identity and an open, current, non-draft pull request', async () => {
+  const approve = { kind: 'pull.review', ...target, headSha: sha, event: 'APPROVE', body: 'Reviewed' };
+  const run = change =>
+    requireWriteTarget(
+      approve,
+      credential,
+      async url =>
+        Response.json(String(url).endsWith('/pulls/7') ? { ...pull, user: { id: 456 }, ...change } : repository),
+      true,
+    );
+  await run({});
+  for (const change of [
+    { user: { id: 123 } },
+    { user: null },
+    { user: undefined },
+    { state: 'closed' },
+    { draft: true },
+    { merged: true },
+    { head: { sha: 'b'.repeat(40), ref: 'fix' } },
+  ])
+    await assert.rejects(run(change), /batch-conflict/);
+});
+
 test('merge rejection, racing head conflicts, uncertain errors, and denied authorization never claim success', async () => {
   for (const status of [403, 405, 409, 422, 500])
     assert.deepEqual(

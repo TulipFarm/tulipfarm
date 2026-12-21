@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export const githubEventIdSchema = z.string().regex(/^[1-9][0-9]{0,15}$/);
+export const githubEventShaSchema = z.string().regex(/^[a-f0-9]{40}$/);
 const unique = (values: readonly string[]) => new Set(values).size === values.length;
 const branchName = z
   .string()
@@ -137,6 +138,9 @@ export const githubEventFieldsSchema = z
     'pullRequest.state': z.enum(['open', 'closed', 'merged']),
     'pullRequest.baseBranch': branchName,
     'pullRequest.headBranch': branchName,
+    'pullRequest.headSha': githubEventShaSchema,
+    'comment.replyToId': githubEventIdSchema,
+    'comment.commitSha': githubEventShaSchema,
     'event.action': z.union([githubPullRequestActionSchema, githubReviewActionSchema, githubCommentActionSchema]),
     'review.state': z.enum(['approved', 'changes_requested', 'commented', 'dismissed', 'pending']),
     'review.body': text,

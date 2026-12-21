@@ -12,6 +12,7 @@ import {
   githubEventFieldsSchema,
   githubEventIdSchema,
   githubEventSelectionSchema,
+  githubEventShaSchema,
   githubPullRequestActionSchema,
   githubRepositorySelectionSchema,
   githubReviewActionSchema,
@@ -56,7 +57,7 @@ const pullRequest = z
     merged: z.boolean().optional(),
     merged_at: z.iso.datetime().nullable(),
     base: z.object({ ref: z.string(), repo: z.object({ id: providerId }) }),
-    head: z.object({ ref: z.string() }),
+    head: z.object({ ref: z.string(), sha: githubEventShaSchema.optional() }),
   })
   .refine(
     pull =>
@@ -156,6 +157,7 @@ function pullFields(route: Routing, value: unknown) {
     'pullRequest.state': pull.merged_at !== null ? 'merged' : pull.state,
     'pullRequest.baseBranch': pull.base.ref,
     'pullRequest.headBranch': pull.head.ref,
+    ...(pull.head.sha ? { 'pullRequest.headSha': pull.head.sha } : {}),
   } as const;
 }
 function commentFields(route: Routing, value: unknown) {
@@ -170,7 +172,17 @@ function commentFields(route: Routing, value: unknown) {
   ) {
     throw new GitHubEventError('event-context-mismatch');
   }
-  return { 'comment.body': comment.body, 'comment.url': comment.html_url };
+  const fields = { 'comment.body': comment.body, 'comment.url': comment.html_url };
+  if (route.event !== 'pull_request_review_comment') return fields;
+  const review = parse(
+    z.object({ in_reply_to_id: providerId.nullish(), commit_id: githubEventShaSchema.nullish() }),
+    value,
+  );
+  return {
+    ...fields,
+    ...(review.in_reply_to_id ? { 'comment.replyToId': review.in_reply_to_id } : {}),
+    ...(review.commit_id ? { 'comment.commitSha': review.commit_id } : {}),
+  };
 }
 
 export function normalizeGitHubEvent(name: string, value: unknown): GitHubEventNormalization {

@@ -111,6 +111,7 @@ export function pullMcpArguments(operation: PullWrite) {
 }
 
 export const pullIdentitySchema = z.object({
+  user: z.object({ id: z.number().int().positive() }).nullish(),
   id: z.number().int().positive(),
   number: z.number().int().positive(),
   base: z.object({ ref: z.string(), repo: z.object({ id: z.number().int().positive() }) }),
@@ -123,6 +124,7 @@ export function checkPullIdentity(
   operation: Exclude<PullWrite, { kind: 'pull.create' | 'pull.create-fork' }>,
   value: unknown,
   dispatch: boolean,
+  actorId: string,
 ) {
   const pull = pullIdentitySchema.parse(value);
   if (
@@ -133,6 +135,12 @@ export function checkPullIdentity(
     throw new GitHubBatchError('batch-conflict');
   if (!dispatch) return;
   if ('headSha' in operation && pull.head.sha !== operation.headSha) throw new GitHubBatchError('batch-conflict');
+  if (
+    operation.kind === 'pull.review' &&
+    operation.event === 'APPROVE' &&
+    (!pull.user || String(pull.user.id) === actorId || pull.state !== 'open' || pull.merged || pull.draft)
+  )
+    throw new GitHubBatchError('batch-conflict');
   if (
     operation.kind === 'pull.merge' &&
     (pull.base.ref !== operation.base || pull.state !== 'open' || pull.merged || pull.draft)

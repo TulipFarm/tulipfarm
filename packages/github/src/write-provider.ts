@@ -380,7 +380,7 @@ export async function requireWriteTarget(
         await read(branchPath({ ...operation, branch: operation.base }));
       }
     } else if (operation.kind !== 'pull.create')
-      checkPullIdentity(operation, await read(pullPath(operation)), dispatch);
+      checkPullIdentity(operation, await read(pullPath(operation)), dispatch, credential.identity.id);
     return;
   }
   const response = await fetcher(
