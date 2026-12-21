@@ -146,7 +146,7 @@ type LocalBindings = {
   sales?: SalesBinding;
   journey?: JourneyBinding;
 };
-async function run({ support: binding, employee, sales, journey }: LocalBindings) {
+async function run({ support, employee, sales, journey }: LocalBindings) {
   const github = githubRuntimeConfiguration();
   if (github.oauth) {
     if (!isolatedStorageEnabled()) throw new Error('GitHub requires isolated workspace storage');
@@ -566,7 +566,7 @@ async function run({ support: binding, employee, sales, journey }: LocalBindings
           ? resourceBilling.agentTaskStep(workspaceId, taskId, () => activities.processAgentTask(workspaceId, taskId))
           : activities.processAgentTask(workspaceId, taskId),
     });
-    const supportHandler = coreResources && installedSupport(coreResources.runtime, binding);
+    const supportHandler = coreResources && installedSupport(coreResources.runtime, support);
     const employeeHandler = coreResources && installedEmployee(coreResources.runtime, employee);
     const salesHandler = coreResources && installedSales(coreResources.runtime, sales);
     const journeyHandler = coreResources && installedJourney(coreResources.runtime, journey);

@@ -5,6 +5,8 @@ import type { createWorkflows } from '@tulipfarm/workflows';
 import { commonCompatibility, qualified, type createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import {
   journeys,
+  decisionOwners,
+  conversionWindowMs,
   invalidEvidence,
   windowMs,
   type Provider,
@@ -23,7 +25,7 @@ export type JourneyBinding = {
   now?: () => number;
 };
 type Checkpoint = {
-  status: string;
+  status: 'pending' | 'verified' | 'waiting' | 'blocked' | 'escalated';
   records: Receipt[];
   attempts: Record<string, number>;
   pending?: Request;
@@ -83,11 +85,18 @@ export function installedJourney(
     const { provider, installationId } = binding;
     const { tableId, recordId, values } = installation.input;
     const { revision } = await tables.describe(workspaceId, userId, { tableId });
-    const matches = Object.entries(spec.input).every(([key, value]) => {
+    const repairs: Record<string, string> = {
+      claim: 'editor-01',
+      channel: 'editor-01',
+      audience: 'audience-01',
+      cents: 'finance-01',
+      criteria: 'product-01',
+    };
+    const differences = Object.entries(spec.input).filter(([key, value]) => {
       const cell = values[packageIdentity(installationId, `field:${spec.table}:${key}`)];
-      return cell?.kind === 'text' && cell.value === value;
+      return cell?.kind !== 'text' || cell.value !== value;
     });
-    const operation = `${stepId}:${matches ? ('brief' in spec.input ? spec.input.brief : spec.input.item) : recordId}`;
+    const operation = differences.some(([key]) => !repairs[key]) ? `${stepId}:${recordId}` : spec.operation;
     const compatibility = { minimum: 166, maximum: commonCompatibility.maximum };
     const clock = binding.now ?? Date.now;
     const current = async () => {
@@ -123,16 +132,24 @@ export function installedJourney(
       const next = spec.evidence[records.length]?.action;
       const { pending } = prior;
       const grew = records.length > prior.records.length;
+      const last = records.at(-1);
+      const observation =
+        last &&
+        decisionOwners.has(last.data.action) &&
+        !pending &&
+        spec.evidence[prior.records.length]?.action === last.data.action;
+      const foreign =
+        stepId === 'publish' &&
+        last?.data.action === 'conversion-attributed' &&
+        last.data.post !== records[2]?.data.post;
       const invalid =
-        !matches ||
         !isDeepStrictEqual(values, prior.input) ||
-        invalidEvidence(stepId, records, now) ||
+        invalidEvidence(stepId, foreign ? records.slice(0, -1) : records, now) ||
         !isDeepStrictEqual(records.slice(0, prior.records.length), prior.records) ||
         (grew &&
-          (!pending ||
-            provider.disposition(pending) !== 'done' ||
-            records.length !== prior.records.length + 1 ||
-            records.at(-1)?.data.action !== pending.action));
+          (records.length !== prior.records.length + 1 ||
+            (!observation &&
+              (!pending || provider.disposition(pending) !== 'done' || last?.data.action !== pending.action))));
       const base = {
         input: values,
         operation,
@@ -141,37 +158,67 @@ export function installedJourney(
         owner: spec.owner,
         backup: spec.backup,
       };
-      const hold = (reason: string, immediate = false, blocked = false) => {
-        const since = grew ? now : (prior.since ?? now);
-        const escalation = since + (immediate ? 0 : windowMs);
+      const hold = (
+        reason: string,
+        mode: 'wait' | 'escalate' | 'block' = 'wait',
+        recipient = spec.owner,
+        start?: number,
+      ) => {
+        const since = start ?? (grew ? now : (prior.since ?? now));
+        const escalation = since + (mode === 'wait' ? windowMs : 0);
         const backup = now >= escalation + windowMs;
+        const takeover = escalation + 2 * windowMs;
         return {
           ...base,
           since,
           pending: grew ? undefined : pending,
           nextAction: `Reconcile ${reason} before continuing. Do not repeat an uncertain operation.`,
-          recipient: backup ? spec.backup : spec.owner,
-          deadline: now < escalation ? escalation : escalation + (backup ? 2 : 1) * windowMs,
-          status: blocked || now >= escalation + 2 * windowMs ? 'blocked' : now >= escalation ? 'escalated' : 'waiting',
+          recipient: backup ? spec.backup : now < escalation || mode === 'block' ? recipient : spec.owner,
+          deadline:
+            now < escalation
+              ? escalation
+              : now >= takeover
+                ? takeover + windowMs
+                : escalation + (backup ? 2 : 1) * windowMs,
+          status:
+            mode === 'block' || now >= takeover + windowMs ? 'blocked' : now >= escalation ? 'escalated' : 'waiting',
         };
       };
       function decide() {
-        if (invalid) return hold('changed input or provider evidence', true, true);
+        if (invalid || provider.revoked()) return hold('changed input, authority or provider evidence', 'block');
+        for (const [key, value] of differences) {
+          const actor = repairs[key];
+          if (!actor) return hold(`invalid ${key}`, 'block');
+          if (!provider.repaired(operation, actor, key, value))
+            return hold(`repair ${key} with ${actor}`, 'wait', actor);
+        }
+        if (last?.data.action === 'conversion-attributed' && (foreign || last.at > records[2]!.at + conversionWindowMs))
+          return hold('unmatched conversion', 'escalate');
+        if (last?.data.action === 'lead-accepted' && last.at > records[records.length - 2]!.at + windowMs)
+          return hold('late sales acceptance', 'escalate', spec.owner, records[records.length - 2]!.at + windowMs);
         if (!next) return { ...base, status: 'verified' };
         const unresolved = pending && !grew ? pending : undefined;
         if (unresolved) {
           const status = provider.disposition(unresolved);
-          if (status === 'done') return hold(`missing receipt for completed ${next}`, true, true);
-          if (status === 'unknown') return hold(`uncertain ${next}`, true);
-          if (unresolved.attempt >= 2 || now > unresolved.deadline)
-            return hold(`${next} attempts exhausted`, true, true);
+          if (status === 'done') return hold(`missing receipt for completed ${next}`, 'block');
+          if (status === 'unknown') return hold(`uncertain ${next}`, 'escalate');
+          if (unresolved.attempt >= 2 || now > unresolved.deadline) {
+            if (next === 'published' && !provider.release(unresolved)) return hold('unsettled reservation', 'escalate');
+            return hold(`${next} attempts exhausted`, 'block');
+          }
         }
         const deadline =
           unresolved?.deadline ?? (next === 'lead-accepted' ? records.at(-1)!.at + windowMs : now + windowMs);
-        if (now > deadline) return hold(`expired ${next}`, true, true);
-        if (!provider.authorized(operation, next, now)) return hold(next);
+        if (now > deadline) return hold(`expired ${next}`, 'escalate', spec.owner, deadline);
+        if (decisionOwners.has(next)) {
+          if (grew) return { ...base, status: 'recorded' };
+          if (provider.observe(operation, next, records, now)) return { ...base, status: 'observed' };
+          return hold(next, 'wait', decisionOwners.get(next), next === 'lead-accepted' ? last?.at : undefined);
+        }
+        if (!provider.authorized(operation, next, now))
+          return hold(next, 'wait', next === 'checks-passed' ? 'ci-01' : spec.owner);
         const attempt = (prior.attempts[next] ?? 0) + 1;
-        if (attempt > 2) return hold(`${next} attempts exhausted`, true, true);
+        if (attempt > 2) return hold(`${next} attempts exhausted`, 'block');
         return {
           ...base,
           status: 'pending',
@@ -180,6 +227,7 @@ export function installedJourney(
         };
       }
       const outcome = decide();
+      if (outcome.status === 'observed') continue;
       const saved = await runtime.transaction(workspaceId, compatibility, async tx => {
         const ledger = qualified(tx.schema, 'tf_journey_outcomes');
         await tx.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`${workspaceId}:${operation}`]);
@@ -195,6 +243,7 @@ export function installedJourney(
         return true;
       });
       if (!saved) continue;
+      if (outcome.status === 'recorded') continue;
       if (outcome.status === 'blocked') return { status: 'blocked', text: JSON.stringify(outcome) };
       if (outcome.status === 'verified')
         return (await current()) ? { status: 'completed', text: JSON.stringify(outcome) } : failed;

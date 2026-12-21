@@ -385,13 +385,15 @@ export async function installedResultReadable(
      JOIN ${relation(tx, 'tf_system_package_installations')} i ON i.id=o.installation_id
      WHERE r.id=$1 AND r.membership_id=$2 AND i.identities->>$3::text=r.input->>'tableId'
        ${
-         stepId === 'publish' || stepId === 'deliver'
+         stepId === 'publish' || stepId === 'deliver' || stepId === 'execute'
            ? `AND o.membership_id=r.membership_id AND i.status='completed' AND o.outcome->'input'=r.input->'values'`
-           : stepId === 'execute'
-             ? `AND o.membership_id=r.membership_id AND i.status='completed' AND o.outcome->'input'=r.input->'values'
-          AND o.outcome->'events'=(SELECT jsonb_agg(e.event ORDER BY e.id) FROM ${relation(tx, 'tf_sales_events')} e
+           : ''
+       }
+       ${
+         stepId === 'execute'
+           ? `AND o.outcome->'events'=(SELECT jsonb_agg(e.event ORDER BY e.id) FROM ${relation(tx, 'tf_sales_events')} e
             WHERE e.operation=o.outcome->'order'->>'operation' OR (e.event->>'kind'='order' AND e.event->'offer'->>'lead-ref'=o.outcome->'order'->'offer'->>'lead-ref'))`
-             : ''
+           : ''
        }
        AND r.trigger_id='row' AND r.input->>'event'='created'
        AND i.package->'package'->>'name'=$4 AND i.package->'package'->>'version'=$5

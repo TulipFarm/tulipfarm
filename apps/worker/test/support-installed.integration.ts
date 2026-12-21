@@ -147,9 +147,15 @@ for (const [step, scenario, expected] of [
   ['publish', 'lost', 'verified'],
   ['deliver', 'lost', 'verified'],
   ['publish', 'retry', 'verified'],
+  ['publish', 'exhausted', 'blocked'],
+  ['publish', 'unknown', 'escalated'],
+  ['publish', 'no-approval', 'waiting'],
+  ['deliver', 'no-merge', 'waiting'],
+  ['deliver', 'no-deploy', 'waiting'],
+  ['deliver', 'revoked', 'blocked'],
   ['deliver', 'unknown', 'escalated'],
   ['publish', 'no-acceptance', 'waiting'],
-  ['publish', 'overspend', 'blocked'],
+  ['publish', 'overspend', 'waiting'],
   ['deliver', 'failed-ci', 'waiting'],
   ['deliver', 'production', 'blocked'],
   ['deliver', 'stale-review', 'blocked'],
@@ -246,6 +252,23 @@ for (const [step, scenario, expected] of [
     }
     const result = await latest();
     assert.equal(result.status, expected);
+    assert.equal(
+      store
+        .prepare(
+          "SELECT count(*) AS n FROM dispatches WHERE action IN ('approved','reviewed','accepted','merge-authorized','deploy-authorized','lead-accepted')",
+        )
+        .get().n,
+      0,
+    );
+    if (step === 'publish' && (scenario === 'exhausted' || scenario === 'unknown')) {
+      const held = scenario === 'unknown' ? 4000 : 0;
+      assert.equal(
+        store.prepare('SELECT count(*) AS n FROM budgets WHERE held=? AND remaining=?').get(held, 5000 - held).n,
+        4,
+      );
+    }
+    if (scenario === 'failed-ci') assert.equal(result.recipient, 'ci-01');
+    if (scenario === 'overspend') assert.equal(result.recipient, 'finance-01');
     const records = store
       .prepare('SELECT action FROM receipts ORDER BY id')
       .all()
@@ -255,17 +278,23 @@ for (const [step, scenario, expected] of [
       assert.equal((await run()).status, 'completed');
       assert.deepEqual(JSON.parse((await run()).steps.find(s => s.stepId === step).output.result), result);
       assert.equal(records.filter(a => a === spec.effect).length, 1);
-      assert.equal(records.at(-1), step === 'publish' ? 'lead-accepted' : 'criteria-verified');
+      assert.equal(records.at(-1), spec.evidence.at(-1).action);
       if (mode === 'retry') assert.equal(result.attempts[spec.effect], 2);
     } else {
       assert.notEqual((await run()).status, 'completed');
       assert.ok(result.owner && result.nextAction);
       if (expected === 'waiting') {
-        now += 600001;
+        now += 300001;
+        await service.advance(work);
+        assert.equal((await latest()).status, 'escalated');
+        assert.equal((await latest()).recipient, spec.owner);
+        now += 300000;
         await service.advance(work);
         assert.equal((await latest()).recipient, spec.backup);
+        assert.equal((await latest()).status, 'escalated');
+        assert.ok((await latest()).deadline > now);
       }
-      if (scenario !== 'no-acceptance') assert.ok(!records.includes(spec.effect));
+      if (scenario !== 'no-acceptance' && scenario !== 'no-deploy') assert.ok(!records.includes(spec.effect));
       assert.ok(!records.includes('staging-deployed'));
     }
   });
