@@ -68,6 +68,7 @@ export const onboardingDetailsSchema = createWorkspaceSchema
   .extend({
     accountType: z.enum(['personal', 'business']),
     operation: operationDefinitionSchema.optional(),
+    firstChatPrompt: z.string().trim().min(1).max(1000).optional(),
     autoSlug: z.boolean().optional(),
     messages: z
       .array(

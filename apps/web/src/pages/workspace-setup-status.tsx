@@ -53,6 +53,7 @@ export function WorkspaceSetupStatusPage() {
   const { setupId } = useParams({ from: '/workspace-setups/$setupId' });
   const { redirect } = useSearch({ from: '/workspace-setups/$setupId' });
   const task = useRouterState({ select: state => firstTaskFromHash(state.location.hash) });
+  const firstChat = useRouterState({ select: state => state.location.state.firstChat });
   const destination = useRouterState({ select: state => state.location.href });
   const navigate = useNavigate();
   const read = useWorkspaceSetup(setupId);
@@ -124,6 +125,7 @@ export function WorkspaceSetupStatusPage() {
         to: '/$workspaceSlug',
         params: { workspaceSlug: targetSlug },
         search: task ? { prompt: task.prompt } : {},
+        state: firstChat ? { firstChat } : {},
         replace: true,
       });
     } catch {

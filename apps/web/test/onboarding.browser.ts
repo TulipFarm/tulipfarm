@@ -6,7 +6,7 @@ import { installTurnstileFixture } from './turnstile-fixture.ts';
 import { ownMembership } from './workspace-query.fixture.ts';
 
 test(
-  'fresh-user guided onboarding saves the operation, resumes on another device, and recovers without duplicate creation',
+  'free chat resumes on another device as an editable draft without duplicate creation',
   { timeout: 90000 },
   async () => {
     const server = await createServer({ server: { host: '127.0.0.1', port: 0 } });
@@ -96,31 +96,19 @@ test(
       page.setDefaultTimeout(15000);
       page.on('pageerror', error => errors.push(error.message));
 
-      await page.goto(`${origin}/register`);
+      const original = 'Review supplier quotes & compare delivery dates';
+      await page.goto(`${origin}/hello?prompt=${encodeURIComponent(original)}`);
       assert.equal(await page.getByLabel('Workspace URL', { exact: true }).count(), 0);
       await page.getByLabel('Workspace name', { exact: true }).fill(workspace.name);
       await page.getByRole('button', { name: 'Next', exact: true }).click();
 
-      await page.getByRole('heading', { name: 'What would you like to run?' }).waitFor();
-      await page.getByLabel('Describe your operation').fill('Review supplier quotes');
-      await page.getByRole('spinbutton').fill('15');
-      await page.reload();
-      await page.getByText('Step 2', { exact: true }).waitFor();
-      assert.equal(await page.getByLabel('Describe your operation').inputValue(), 'Review supplier quotes');
-      assert.equal(await page.getByRole('spinbutton').inputValue(), '15');
-      await page.getByRole('button', { name: 'Run with sample data' }).click();
       await page.getByRole('heading', { name: 'Create your account' }).waitFor();
       await page.reload();
       await page.getByText(workspace.name, { exact: true }).waitFor();
-      await page.getByText('Review supplier quotes', { exact: true }).waitFor();
+      await page.getByText(original, { exact: true }).waitFor();
       await page.getByRole('button', { name: 'Edit', exact: true }).click();
-      await page.getByRole('button', { name: 'Back', exact: true }).click();
       assert.equal(await page.getByLabel('Workspace name', { exact: true }).inputValue(), workspace.name);
       await page.getByRole('button', { name: 'Next', exact: true }).click();
-      await page.getByRole('button', { name: 'Triage tickets' }).click();
-      await page.reload();
-      await page.getByRole('button', { name: 'Triage tickets', pressed: true }).waitFor();
-      await page.getByRole('button', { name: 'Run with sample data' }).click();
 
       await page.getByRole('heading', { name: 'Create your account' }).waitFor();
       await page.getByLabel('Name', { exact: true }).fill('Sample user');
@@ -149,7 +137,8 @@ test(
       await page.getByText('Check your email', { exact: true }).waitFor();
       assert.equal(saves[0]?.token, saves[1]?.token, 'An uncertain save reuses its token');
 
-      assert.equal((saves[1]?.details.operation as { kind: string } | undefined)?.kind, 'support');
+      assert.equal(saves[1]?.details.firstChatPrompt, original);
+      assert.equal(saves[1]?.details.operation, undefined);
       assert.equal(saves[1]?.details.profile, undefined);
 
       const callback = emails[0]?.callbackURL ?? '';
@@ -182,22 +171,16 @@ test(
       await resumed.getByText('Test verification widget').waitFor();
       await resumed.evaluate(() => (window as unknown as { challenge: { solve: () => void } }).challenge.solve());
       await resumed.getByRole('button', { name: 'Try again', exact: true }).dblclick();
-      await resumed.waitForURL(
-        url =>
-          url.pathname === `/workspace-setups/${id}` &&
-          url.searchParams.get('redirect') === `/${workspace.slug}/operations/${id}`,
-      );
+      await resumed.waitForURL(`${origin}/workspace-setups/${id}`);
+      assert.equal(await resumed.evaluate(() => history.state.firstChat.prompt), original);
       assert.equal(completions.length, 2);
       assert.ok(completions.every(body => body.token === saves[0]?.token));
 
       await resumed.goto(callback);
       await resumed.getByText('Test verification widget').waitFor();
       await resumed.evaluate(() => (window as unknown as { challenge: { solve: () => void } }).challenge.solve());
-      await resumed.waitForURL(
-        url =>
-          url.pathname === `/workspace-setups/${id}` &&
-          url.searchParams.get('redirect') === `/${workspace.slug}/operations/${id}`,
-      );
+      await resumed.waitForURL(`${origin}/workspace-setups/${id}`);
+      assert.equal(await resumed.evaluate(() => history.state.firstChat.prompt), original);
       assert.equal(completions.length, 3, 'Reload uses the same server-side creation identity');
 
       expired = true;
@@ -213,8 +196,35 @@ test(
   },
 );
 
+test('profile completion returns to the original free-chat prompt', async () => {
+  const server = await createServer({ server: { host: '127.0.0.1', port: 0 } });
+  await server.listen();
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.route('**/v1/auth/get-session', route =>
+      route.fulfill({
+        json: {
+          session: { id: 'session', expiresAt: '2099-01-01T00:00:00.000Z' },
+          user: { id: '22222222-2222-4222-8222-222222222222', name: '', email: 'sample@example.test' },
+        },
+      }),
+    );
+    const origin = server.resolvedUrls.local[0];
+    const prompt = 'Sort leads & invoices';
+    await page.goto(new URL(`/hello?prompt=${encodeURIComponent(prompt)}`, origin).href);
+    await page.waitForURL(url => url.pathname === '/complete-profile');
+    const destination = new URL(new URL(page.url()).searchParams.get('redirect') ?? '/', origin);
+    assert.equal(destination.pathname, '/hello');
+    assert.equal(destination.searchParams.get('prompt'), prompt);
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+});
+
 test(
-  'signed-in new workspace flow opens the private operation without provisioning an unrelated agent',
+  'signed-in workspace creation opens chat with editable examples and no automatic requests',
   { timeout: 90000 },
   async () => {
     const server = await createServer({ server: { host: '127.0.0.1', port: 0 } });
@@ -224,7 +234,6 @@ test(
     try {
       const errors: string[] = [];
       const creations: Array<Record<string, unknown>> = [];
-      const choices: Array<{ workspaceId: string; operation: { kind: string } }> = [];
       const unexpectedWrites: string[] = [];
 
       const workspaceId = '33333333-3333-4333-8333-333333333333';
@@ -267,27 +276,12 @@ test(
         if (path === '/v1/onboarding/complete' && method === 'POST') {
           return route.fulfill({ status: 201, json: createdWorkspace });
         }
-        if (path === '/v1/onboarding/preferences' && method === 'POST') {
-          choices.push(route.request().postDataJSON());
-          return route.fulfill({ json: { saved: true } });
-        }
         if (path === `/v1/workspaces/${createdWorkspace.slug}`) return route.fulfill({ json: createdWorkspace });
         if (path.endsWith('/governance/me')) return route.fulfill({ json: ownMembership });
-        if (path === `/v1/workspaces/${createdWorkspace.slug}/operation-drafts` && method === 'GET') {
-          const definition = choices[0]?.operation;
-          const cases = [
-            { record: 'Invoice 4082', outcome: 'Draft reminder', explanation: '14 days overdue.' },
-            { record: 'Invoice 4083', outcome: 'Hold for finance', explanation: 'The customer disputes this invoice.' },
-          ];
-          return route.fulfill({
-            json: {
-              drafts: [{ id: draftId, revision: 1, definition, preview: { definition, cases }, previousPreview: null }],
-              remaining: 2,
-              approvalRequired: false,
-            },
-          });
-        }
-        if (method !== 'GET' && (path.includes('/agents/') || path.endsWith('/bud/onboarding')))
+        if (
+          method !== 'GET' &&
+          /agents\/|bud\/onboarding|messages\/|operation-drafts|onboarding\/preferences/.test(path)
+        )
           unexpectedWrites.push(path);
         return route.fulfill({ json: {} });
       });
@@ -304,23 +298,17 @@ test(
       const started = page.waitForRequest(request => request.url().endsWith('/v1/onboarding/complete'));
       await page.getByRole('button', { name: 'Create workspace', exact: true }).click();
       await started;
-      assert.equal(choices.length, 0);
-      await page.getByRole('button', { name: 'Follow up on overdue invoices' }).click();
-      await page.getByRole('button', { name: 'Run with sample data' }).click();
-
-      await page.waitForURL(url => url.pathname === `/${createdWorkspace.slug}/operations/${draftId}`);
-      await page.getByText('Private draft', { exact: true }).waitFor();
-      await page.getByRole('heading', { name: 'Follow up on overdue invoices' }).waitFor();
-      const cases = page.getByRole('list', { name: 'Sample cases' });
-      await cases.getByText('Draft reminder').waitFor();
-      await cases.getByText('Hold for finance').waitFor();
+      await page.waitForURL(`${origin}/${createdWorkspace.slug}`);
+      await page.getByRole('button', { name: 'Qualify leads' }).click();
+      await page.getByRole('button', { name: 'Qualify leads', pressed: true }).waitFor();
+      const composer = page.getByRole('textbox', { name: 'Message' });
+      await composer.getByText('Qualify leads').waitFor();
+      await page.getByRole('button', { name: 'Triage tickets' }).click();
+      await composer.getByText('Triage tickets').waitFor();
       assert.equal(creations.length, 1);
       assert.equal(creations[0]?.name, 'Launch Lab');
       assert.equal('slug' in (creations[0] ?? {}), false, 'Slug is auto-generated on the server');
       assert.equal(creations[0]?.operation, undefined);
-      assert.equal(choices.length, 1);
-      assert.equal(choices[0]?.workspaceId, workspaceId);
-      assert.equal(choices[0]?.operation.kind, 'invoices');
       assert.equal(creations[0]?.profile, undefined);
       assert.deepEqual(unexpectedWrites, []);
       assert.deepEqual(errors, []);

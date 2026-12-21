@@ -247,7 +247,7 @@ function Operations({ slug, id }: { slug: string; id: string | undefined }) {
         )
       ) : (
         <>
-          <OperationPrompt busy={busy} disabled={false} onPreview={save} />
+          <OperationPrompt busy={busy} onPreview={save} />
           <OperationInbox slug={slug} />
           {drafts.length > 0 && (
             <section className="space-y-3">

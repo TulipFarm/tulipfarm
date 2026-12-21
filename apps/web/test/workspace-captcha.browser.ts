@@ -138,8 +138,6 @@ test(
       outcome = 'success';
       await page.evaluate(() => window.challenge.solve());
       await submit.dblclick();
-      await page.getByRole('heading', { name: 'What would you like to run?' }).waitFor();
-      await page.getByRole('button', { name: 'Skip for now' }).click();
       await page.waitForURL(`**/workspace-setups/${workspace.id}`);
       assert.equal(sends.length, 4, 'Double-click creates one request');
       assert.equal(
