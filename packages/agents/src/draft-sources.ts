@@ -18,6 +18,7 @@ import { relation, type AgentTransaction } from './store.ts';
 import { requireAgentPermission } from './saved-policy.ts';
 import { requirePersonalDefinitionSources } from './personal-definition-sources.ts';
 import { requireNoMcpDerived } from '@tulipfarm/access';
+import { pinnedLearning } from './learning-rollout.ts';
 
 export async function requireDraftSources(
   tx: AgentTransaction,
@@ -109,9 +110,16 @@ export async function requireTaskDefinitionSources(
         )
       ).rows[0],
     );
+  const pin = task.skills.length ? await pinnedLearning(tx, owner, taskId, runId) : undefined;
   const skills: SourceDependency[] = task.skills.flatMap(skill =>
     z.uuid().safeParse(skill.id).success
-      ? [{ kind: 'workspace-skill' as const, skillId: skill.id, revision: skill.revision }]
+      ? [
+          {
+            kind: 'workspace-skill' as const,
+            skillId: skill.id,
+            revision: pin?.id === skill.id ? pin.baseline : skill.revision,
+          },
+        ]
       : [],
   );
   await requireDraftSources(tx, owner, skills, new Set(), runId);
