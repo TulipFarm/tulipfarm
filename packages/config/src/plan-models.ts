@@ -137,8 +137,6 @@ export function planModelName(model: string, label?: string | null): string {
   return named.slice(0, 100);
 }
 
-const sameModel = (a: string, b: string) => a.replaceAll('.', '-') === b.replaceAll('.', '-');
-
 const vendorNamespacePrefixes: ReadonlyArray<readonly [string, string]> = [
   ['anthropic/', 'anthropic'],
   ['openai/', 'openai'],
@@ -200,6 +198,14 @@ export type DiscoveredModelMetadata = {
   connectionId?: string | null;
 };
 
+export function knownCatalogFamily(catalog: ModelCatalogFile, model: string) {
+  return catalog.models.find(
+    family =>
+      !family.routes.some(route => isPlanProvider(route.provider)) &&
+      family.routes.some(route => comparableProviderModel(route.model) === comparableProviderModel(model)),
+  );
+}
+
 export function planCatalogModel(
   catalog: ModelCatalogFile,
   provider: PlanProvider,
@@ -211,14 +217,11 @@ export function planCatalogModel(
   if (!id || !catalogOffersPlan(catalog, provider)) return null;
   const name = planModelName(model, label);
   const listed = catalogPlanFamily(catalog, provider, model);
-  if (listed) return { ...listed, id, name: label ? name : listed.name };
+  if (listed) return { ...listed, id, name: listed.name };
   const defaults = planModelDefaultLimits[provider];
-  const known = catalog.models.find(
-    family =>
-      !family.routes.some(route => isPlanProvider(route.provider)) &&
-      family.routes.some(route => sameModel(route.model, model)),
-  );
+  const known = knownCatalogFamily(catalog, model);
   const byok = isByokProvider(provider);
+  if (!byok && catalog.planDiscovery === 'catalog' && !(known && known.selectable)) return null;
   const imageInput =
     metadata?.imageInput ?? (known?.capabilities?.imageInput === true && (provider === 'chatgpt' || byok));
   const maxInputTokens =
@@ -235,7 +238,7 @@ export function planCatalogModel(
         : Math.min(known?.limits.maxOutputTokens ?? Infinity, defaults.maxOutputTokens);
   return {
     id,
-    name,
+    name: known?.name ?? name,
     vendor: known?.vendor ?? inferModelVendor(model) ?? planVendors[provider],
     routes: [{ provider, model }],
     default: false,

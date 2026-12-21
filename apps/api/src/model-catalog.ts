@@ -5,6 +5,7 @@ import { AccessDenied, currentMember, lockAndResolveHuman, uuidSchema } from '@t
 import {
   equivalentPlanFamilyIds,
   isPlanProvider,
+  knownCatalogFamily,
   loadModelCatalog,
   planProviderNames,
   type PlanProvider,
@@ -147,7 +148,8 @@ function projectCatalog(
       const model = id ? catalog.model(id) : undefined;
       if (!model || hidden.has(model.id)) return [];
       planOf.set(model.id, offered);
-      return [{ ...model, name: planModelName(slug, label) }];
+      const knownName = knownCatalogFamily(catalog.catalog, slug)?.name;
+      return [{ ...model, name: knownName ?? planModelName(slug, label) }];
     }),
   ];
   const resolutions = new Map(
