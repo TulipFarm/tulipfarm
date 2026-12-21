@@ -102,7 +102,24 @@ test(
       await page.getByRole('button', { name: 'Next', exact: true }).click();
 
       await page.getByRole('heading', { name: 'What would you like to run?' }).waitFor();
+      await page.getByLabel('Describe your operation').fill('Review supplier quotes');
+      await page.getByRole('spinbutton').fill('15');
+      await page.reload();
+      await page.getByText('Step 2', { exact: true }).waitFor();
+      assert.equal(await page.getByLabel('Describe your operation').inputValue(), 'Review supplier quotes');
+      assert.equal(await page.getByRole('spinbutton').inputValue(), '15');
+      await page.getByRole('button', { name: 'Run with sample data' }).click();
+      await page.getByRole('heading', { name: 'Create your account' }).waitFor();
+      await page.reload();
+      await page.getByText(workspace.name, { exact: true }).waitFor();
+      await page.getByText('Review supplier quotes', { exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Edit', exact: true }).click();
+      await page.getByRole('button', { name: 'Back', exact: true }).click();
+      assert.equal(await page.getByLabel('Workspace name', { exact: true }).inputValue(), workspace.name);
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
       await page.getByRole('button', { name: 'Triage tickets' }).click();
+      await page.reload();
+      await page.getByRole('button', { name: 'Triage tickets', pressed: true }).waitFor();
       await page.getByRole('button', { name: 'Run with sample data' }).click();
 
       await page.getByRole('heading', { name: 'Create your account' }).waitFor();

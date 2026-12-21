@@ -547,7 +547,7 @@ export function AuthForm({
   const inputScale = chooseMethodFirst ? 'md' : 'lg';
 
   return (
-    <div className={chooseMethodFirst ? 'space-y-3' : 'space-y-6'}>
+    <div className={chooseMethodFirst ? 'space-y-3' : 'space-y-6 [@media(max-height:740px)]:space-y-2'}>
       {chooseMethodFirst && (
         <div className="flex items-center justify-between gap-2">
           <Button
@@ -575,7 +575,7 @@ export function AuthForm({
       {!chooseMethodFirst && providersFirst && separator}
       {emailForm && (
         <Form onSubmit={submit} disabled={pending}>
-          <div className={chooseMethodFirst ? 'space-y-3.5' : 'space-y-5'}>
+          <div className={chooseMethodFirst ? 'space-y-3.5' : 'space-y-5 [@media(max-height:740px)]:space-y-3'}>
             {withName && !name?.trim() && (
               <Field id="name" label="Name" required error={nameError}>
                 <Input
@@ -636,7 +636,7 @@ export function AuthForm({
                 )}
               </div>
             )}
-            <AuthVerification key={challengeAttempt} onToken={setChallengeToken} />
+            <AuthVerification key={challengeAttempt} onToken={setChallengeToken} footerHint={Boolean(workspace)} />
             <FormFooter
               dirty={false}
               layout="stack"

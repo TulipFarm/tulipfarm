@@ -351,6 +351,7 @@ try {
     assert.equal(await composer.isEditable(), true);
     assert.equal(submissions.length, 0);
     await shot('first-task');
+    await page.getByRole('button', { name: 'Send message', exact: true, disabled: false }).waitFor();
     const firstTask = page.waitForRequest(request => /\/messages\/[\w-]+$/.test(new URL(request.url()).pathname));
     await composer.press('Enter');
     assert.match((await firstTask).postDataJSON().parts[0].text, /Prepare a draft for GitHub/);

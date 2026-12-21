@@ -12,10 +12,12 @@ export function TurnstileChallenge({
   siteKey,
   onToken,
   action = 'sign_in',
+  footerHint = false,
 }: {
   siteKey: string;
   onToken: (token: string | null) => void;
   action?: 'sign_in' | 'create_workspace' | 'public_guide';
+  footerHint?: boolean;
 }) {
   const widget = useRef<TurnstileInstance>(undefined);
   const [state, setState] = useState<ChallengeState>({ kind: 'loading' });
@@ -45,7 +47,7 @@ export function TurnstileChallenge({
   }
 
   return (
-    <div className={state.kind === 'interactive' || state.kind === 'error' ? 'space-y-3' : undefined}>
+    <div className={footerHint && state.kind !== 'verified' ? 'min-h-16' : 'space-y-3'}>
       <Turnstile
         ref={widget}
         siteKey={siteKey}
@@ -77,7 +79,7 @@ export function TurnstileChallenge({
           Verifying your browser…
         </p>
       )}
-      {state.kind === 'interactive' && (
+      {state.kind === 'interactive' && !footerHint && (
         <p role="status" className="text-sm text-muted-foreground">
           Complete the verification above to continue.
         </p>

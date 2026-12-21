@@ -18,6 +18,8 @@ const examples = Object.entries(operationExamples).map(([kind, value]) =>
 
 export function OperationPrompt({
   initial,
+  draft,
+  onDraftChange,
   busy,
   disabled,
   onPreview,
@@ -25,16 +27,20 @@ export function OperationPrompt({
   children,
 }: {
   initial?: OperationDefinition | string | null | undefined;
+  draft?: { title: string; threshold: string } | undefined;
+  onDraftChange?: (draft: { title: string; threshold: string }) => void;
   busy: boolean;
   disabled: boolean;
   onPreview: (operation: OperationDefinition) => void;
   onSkip?: () => void;
   children?: ReactNode;
 }) {
-  const [title, setTitle] = useState(typeof initial === 'string' ? initial : (initial?.title ?? ''));
-  const [threshold, setThreshold] = useState(
-    typeof initial === 'object' && initial?.metric === quoteRule.metric ? String(initial.threshold) : '',
-  );
+  const [local, setLocal] = useState({
+    title: typeof initial === 'string' ? initial : (initial?.title ?? ''),
+    threshold: typeof initial === 'object' && initial?.metric === quoteRule.metric ? String(initial.threshold) : '',
+  });
+  const { title, threshold } = draft ?? local;
+  const change = onDraftChange ?? setLocal;
   const example = examples.find(item => item.title.toLowerCase() === title.trim().toLowerCase());
   const quote = /supplier quotes?|vendor quotes?/i.test(title);
   const rule = operationDefinitionSchema.safeParse(
@@ -59,7 +65,7 @@ export function OperationPrompt({
         maxLength={300}
         value={title}
         disabled={busy}
-        onChange={event => setTitle(event.target.value)}
+        onChange={event => change({ title: event.target.value, threshold })}
       />
       <div className="flex flex-wrap gap-2">
         {examples.map(item => (
@@ -69,7 +75,7 @@ export function OperationPrompt({
             variant="outline"
             disabled={busy}
             aria-pressed={example?.kind === item.kind}
-            onClick={() => setTitle(item.title)}
+            onClick={() => change({ title: item.title, threshold: '' })}
           >
             {item.title}
           </Button>
@@ -86,7 +92,7 @@ export function OperationPrompt({
               step="any"
               value={threshold}
               disabled={busy}
-              onChange={event => setThreshold(event.target.value)}
+              onChange={event => change({ title, threshold: event.target.value })}
             />
           </Field>
         </div>

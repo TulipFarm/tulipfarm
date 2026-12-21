@@ -11,9 +11,11 @@ export const noChallenge = '';
 export function AuthVerification({
   onToken,
   action = 'sign_in',
+  footerHint = false,
 }: {
   onToken: (token: string | null) => void;
   action?: 'sign_in' | 'create_workspace' | 'public_guide';
+  footerHint?: boolean | undefined;
 }) {
   const options = useAuthOptions();
   const unchallenged = options.data?.turnstileSiteKey === null;
@@ -22,7 +24,14 @@ export function AuthVerification({
   }, [unchallenged, onToken]);
   if (unchallenged) return null;
   if (options.data?.turnstileSiteKey)
-    return <TurnstileChallenge siteKey={options.data.turnstileSiteKey} onToken={onToken} action={action} />;
+    return (
+      <TurnstileChallenge
+        siteKey={options.data.turnstileSiteKey}
+        onToken={onToken}
+        action={action}
+        footerHint={footerHint}
+      />
+    );
   if (options.isPending || options.isFetching)
     return (
       <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">

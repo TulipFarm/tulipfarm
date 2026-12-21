@@ -40,17 +40,8 @@ function slug(heading: string): string {
 export function headingAnchors(markdown: string): Set<string> {
   const anchors = new Set<string>();
   const occurrences = new Map<string, number>();
-  let openFence: string | undefined;
-  for (const line of markdown.split(/\r?\n/)) {
-    const fence = fencePattern.exec(line);
-    if (fence) {
-      const [, marker, rest] = fence;
-      if (!openFence) openFence = marker;
-      else if (marker[0] === openFence[0] && marker.length >= openFence.length && !rest.trim()) openFence = undefined;
-      continue;
-    }
-    if (openFence) continue;
-    const heading = headingPattern.exec(line);
+  for (const { text } of unfencedLines(markdown)) {
+    const heading = headingPattern.exec(text);
     if (!heading) continue;
     const base = slug(heading[1] ?? '');
     let anchor = base;
@@ -62,6 +53,28 @@ export function headingAnchors(markdown: string): Set<string> {
     anchors.add(anchor);
   }
   return anchors;
+}
+
+function* unfencedLines(markdown: string): Generator<{ text: string; number: number }> {
+  let openFence: string | undefined;
+  for (const [index, text] of markdown.split(/\r?\n/).entries()) {
+    const fence = fencePattern.exec(text);
+    if (fence) {
+      const [, marker, rest] = fence;
+      if (!openFence) openFence = marker;
+      else if (marker[0] === openFence[0] && marker.length >= openFence.length && !rest.trim()) openFence = undefined;
+      continue;
+    }
+    if (!openFence) yield { text, number: index + 1 };
+  }
+}
+
+function decode(value: string): string | undefined {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return undefined;
+  }
 }
 
 export interface DocumentLinkReport {
@@ -81,6 +94,32 @@ function memoize<T>(load: (path: string) => Promise<T>): (path: string) => Promi
   };
 }
 
+function isLocalLink(link: string): boolean {
+  return link !== '#' && !/^[a-z]+:/i.test(link);
+}
+
+async function linkProblem(
+  path: string,
+  link: string,
+  anchorsOf: (path: string) => Promise<Set<string>>,
+): Promise<string | undefined> {
+  const hashIndex = link.indexOf('#');
+  const target = hashIndex === -1 ? link : link.slice(0, hashIndex);
+  const fragment = hashIndex === -1 ? '' : link.slice(hashIndex + 1);
+  const decodedTarget = decode(target);
+  if (decodedTarget === undefined) return `${target} (malformed percent escape)`;
+  const destination = target ? resolve(dirname(path), decodedTarget) : path;
+  try {
+    await access(destination);
+  } catch {
+    return target;
+  }
+  if (!fragment || extname(destination).toLowerCase() !== '.md') return undefined;
+  const decodedFragment = decode(fragment);
+  if (decodedFragment === undefined) return `${link} (malformed percent escape)`;
+  return (await anchorsOf(destination)).has(decodedFragment) ? undefined : `${link} (no matching heading)`;
+}
+
 export async function checkDocumentLinks(root: string, files: readonly string[]): Promise<DocumentLinkReport> {
   const read = memoize(path => readFile(path, 'utf8'));
   const anchorsOf = memoize(async path => headingAnchors(await read(path)));
@@ -89,25 +128,13 @@ export async function checkDocumentLinks(root: string, files: readonly string[])
   let checked = 0;
   for (const file of files) {
     const path = resolve(root, file);
-    const text = await read(path);
-    for (const match of text.matchAll(linkPattern)) {
-      const link = match[1];
-      const hashIndex = link.indexOf('#');
-      const target = hashIndex === -1 ? link : link.slice(0, hashIndex);
-      const fragment = hashIndex === -1 ? '' : link.slice(hashIndex + 1);
-      if (/^[a-z]+:/i.test(target) || (!target && !fragment)) continue;
-      checked++;
-      const line = text.slice(0, match.index).split('\n').length;
-      const destination = target ? resolve(dirname(path), decodeURIComponent(target)) : path;
-      try {
-        await access(destination);
-      } catch {
-        failures.push(`${file}:${line}: ${target}`);
-        continue;
+    for (const { text, number } of unfencedLines(await read(path))) {
+      for (const [, link] of text.matchAll(linkPattern)) {
+        if (!isLocalLink(link)) continue;
+        checked++;
+        const problem = await linkProblem(path, link, anchorsOf);
+        if (problem) failures.push(`${file}:${number}: ${problem}`);
       }
-      if (!fragment || extname(destination).toLowerCase() !== '.md') continue;
-      if (!(await anchorsOf(destination)).has(decodeURIComponent(fragment)))
-        failures.push(`${file}:${line}: ${link} (no matching heading)`);
     }
   }
   return { checked, failures };

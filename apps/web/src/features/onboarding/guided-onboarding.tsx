@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import { z } from 'zod';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
 import { Field } from '@tulipfarm/sprout/field';
 import { Input } from '@tulipfarm/sprout/input';
 import type { SaveOnboardingDetails } from '@tulipfarm/workspaces/onboarding-contracts';
-import type { OperationDefinition } from '@tulipfarm/workspaces/operation-contracts';
+import { operationDefinitionSchema, type OperationDefinition } from '@tulipfarm/workspaces/operation-contracts';
 import { accountExistsMessage, AuthForm, SignInAvailable } from '@/features/auth/form';
 import { PublicAuthQueryProvider } from '@/features/auth/public-query';
 import { AuthVerification } from '@/features/auth/verification';
@@ -19,6 +20,25 @@ import {
   saveOnboardingOperation,
 } from '@/lib/onboarding';
 import { WorkspaceRequestError } from '@/lib/workspaces';
+
+const signupKey = 'tulipfarm:signup';
+const signupProgress = z.object({
+  entry: z.string(),
+  expiresAt: z.number(),
+  step: z.enum(['name', 'operation', 'account']),
+  name: z.string().max(80),
+  choice: operationDefinitionSchema.optional(),
+  prompt: z.object({ title: z.string().max(300), threshold: z.string() }).optional(),
+});
+
+function restoreSignup() {
+  try {
+    const saved = signupProgress.parse(JSON.parse(sessionStorage.getItem(signupKey) ?? 'null'));
+    if (saved.entry === window.history.state?.__TSR_key && saved.expiresAt > Date.now()) return saved;
+  } catch {
+    return;
+  }
+}
 
 export function GuidedOnboarding({
   mode,
@@ -34,10 +54,35 @@ export function GuidedOnboarding({
   const navigate = useNavigate();
   const destination = useRouterState({ select: state => state.location.href });
   const fresh = mode === 'fresh-user';
-  const [step, setStep] = useState<'name' | 'operation' | 'account'>('name');
-  const [name, setName] = useState('');
+  const remember = fresh && !initialPrompt;
+  const [saved] = useState(() => (remember ? restoreSignup() : undefined));
+  const [step, setStep] = useState<z.infer<typeof signupProgress>['step']>(saved?.step ?? 'name');
+  const [name, setName] = useState(saved?.name ?? '');
   const [submitted, setSubmitted] = useState(false);
-  const [choice, setChoice] = useState<OperationDefinition>();
+  const [choice, setChoice] = useState<OperationDefinition | undefined>(saved?.choice);
+  const [prompt, setPrompt] = useState(saved?.prompt);
+  useEffect(() => {
+    if (!remember) return;
+    const save = () => {
+      try {
+        sessionStorage.setItem(
+          signupKey,
+          JSON.stringify({
+            entry: window.history.state?.__TSR_key,
+            expiresAt: Date.now() + 30 * 60_000,
+            step,
+            name,
+            choice,
+            prompt,
+          }),
+        );
+      } catch {
+        return;
+      }
+    };
+    window.addEventListener('pagehide', save);
+    return () => window.removeEventListener('pagehide', save);
+  }, [remember, step, name, choice, prompt]);
   const [busy, setBusy] = useState(false);
   const [challenge, setChallenge] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -175,14 +220,12 @@ export function GuidedOnboarding({
 
   return (
     <PublicAuthQueryProvider>
-      <div className="flex min-h-svh flex-col bg-background text-foreground">
-        <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-5 sm:px-10">
+      <div className="workspace-viewport flex h-dvh flex-col overflow-y-auto bg-background text-foreground">
+        <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-5 sm:px-10 [@media(max-height:740px)]:py-2">
           <div className="flex items-center gap-3">
             <img src="/logo-ink.svg" alt="TulipFarm" className="h-7 dark:hidden" />
             <img src="/logo-white.svg" alt="TulipFarm" className="hidden h-7 dark:block" />
-            <Badge variant="outline">
-              Step {step === 'name' ? 1 : step === 'operation' ? 2 : 3} of {fresh ? 3 : 2}
-            </Badge>
+            <Badge variant="outline">Step {step === 'name' ? 1 : step === 'operation' ? 2 : 3}</Badge>
           </div>
           <nav aria-label="Onboarding navigation">
             {fresh ? (
@@ -211,7 +254,7 @@ export function GuidedOnboarding({
             )}
           </nav>
         </header>
-        <main className="mx-auto flex w-full max-w-lg flex-1 flex-col justify-center gap-5 px-4 pb-16">
+        <main className="mx-auto flex w-full max-w-lg flex-1 flex-col justify-center gap-5 px-4 pb-16 [@media(max-height:740px)]:gap-3 [@media(max-height:740px)]:pb-3">
           {step === 'name' && (
             <>
               <h1 className="text-3xl font-semibold tracking-tight">
@@ -281,6 +324,8 @@ export function GuidedOnboarding({
               )}
               <OperationPrompt
                 initial={choice ?? initialPrompt}
+                draft={prompt}
+                onDraftChange={setPrompt}
                 busy={busy}
                 disabled={!fresh && !creation.current}
                 onPreview={proceed}

@@ -54,6 +54,9 @@ function withActivity(schema: Record<string, unknown>, tool: string): Record<str
   };
 }
 
+const rowUpdateHint =
+  'Match each requested destination label to its field ID in schema.inspect, even for empty cells. Do not copy source field IDs. Text example: {"<field ID>":{"kind":"text","value":"..."}}.';
+
 function rowParameters(tool: string, schema: Record<string, unknown>) {
   const compact = compactSchema(schema);
   if (tool === 'rows.update.batch')
@@ -62,8 +65,7 @@ function rowParameters(tool: string, schema: Record<string, unknown>) {
       minProperties: 1,
       maxProperties: 64,
       additionalProperties: true,
-      description:
-        'Partial field-ID keyed values. Use the same typed value objects as rows_create_batch and rows_list results, matching schema.inspect. Omitted fields stay unchanged.',
+      description: `Partial typed values. Omitted fields stay unchanged. ${rowUpdateHint}`,
     };
   if (tool === 'agents.context')
     compact.properties.triggers.items = {
@@ -337,7 +339,14 @@ function googleValidationHint(tool: 'google.propose' | 'google.read', input: unk
   return `Pass operation.kind from valid ${effect} kinds: ${matchingKinds().join(', ')}.`;
 }
 
+const rowFilterHint =
+  'Keep query.where filters. A leaf requires "kind":"rule", fieldId from schema.inspect, op and a values array. Preserve groups with kind "all" or "any" and their nodes. Invalid input is not an access denial.';
+
 const toolValidationHints: Readonly<Record<string, string>> = {
+  'rows.update': rowUpdateHint,
+  'rows.update.batch': rowUpdateHint,
+  'rows.list': rowFilterHint,
+  'rows.summarize': rowFilterHint,
   'browser.act':
     'Use {"activity":"...","action":{"action":"navigate","url":"https://..."}} (or snapshot/click/type/press/select/scroll/back/wait).',
   'github.personal.propose':
