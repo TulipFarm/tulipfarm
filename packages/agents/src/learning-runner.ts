@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { frozenCases, journeySchema, type Journey } from './learning-replay.ts';
+import { frozenCases } from './learning-replay.ts';
+import { journeySchema, type Journey } from './learning-contracts.ts';
 
 const kinds = [
   'target',

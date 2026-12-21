@@ -8,7 +8,7 @@ import {
 } from '@tulipfarm/access/source-dependencies';
 import { defaultTaskLimits, definitionRevisionSchema, scopeSchema, taskLimitsSchema } from './contracts.ts';
 import { procedureSelectionsSchema } from './workspace-skill-contracts.ts';
-import { journeySchema } from './learning-replay.ts';
+import { journeySchema } from './learning-contracts.ts';
 
 export { taskLimitsSchema };
 const attachmentSource = z.strictObject({

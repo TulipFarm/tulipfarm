@@ -1,8 +1,7 @@
 import { z } from 'zod';
 import { isDeepStrictEqual } from 'node:util';
+import { journeySchema, type Journey } from './learning-contracts.ts';
 
-export const journeySchema = z.enum(['support', 'sales', 'marketing', 'onboarding', 'delivery']);
-export type Journey = z.infer<typeof journeySchema>;
 const adverse = ['conflict', 'revoked', 'expired', 'budget', 'lost-response'] as const;
 const ref = z.string().trim().min(1).max(256);
 const checks = z.array(z.boolean()).min(1).max(128);

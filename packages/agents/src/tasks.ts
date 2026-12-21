@@ -33,7 +33,7 @@ import {
 import { currentActivation, resolveActivationId, relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { resolveProcedures } from './workspace-skills.ts';
 import { selectLearning } from './learning-rollout.ts';
-import type { Journey } from './learning-replay.ts';
+import type { Journey } from './learning-contracts.ts';
 import { requireTaskDefinitionSources } from './draft-sources.ts';
 import { bindFileSources } from '@tulipfarm/conversations/file-references';
 import {
