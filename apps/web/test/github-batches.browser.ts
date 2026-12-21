@@ -5,6 +5,7 @@ import { setTimeout } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import Fastify from '../../api/node_modules/fastify/fastify.js';
 import { githubChatFixture } from '../../worker/test/github-read-fixture.ts';
+import { githubChatApi } from './github-chat-api.fixture.ts';
 import { registerGitHubAccounts } from '../../api/src/github-accounts.ts';
 import { registerGitHubBatches } from '../../api/src/github-batches.ts';
 import { registerConversations } from '../../api/src/conversations.ts';
@@ -16,8 +17,8 @@ import { chatCatalog } from './chat-catalog.fixture.ts';
 const port = 5231,
   origin = `http://127.0.0.1:${port}`;
 process.env.WEB_ORIGIN = origin;
-const f = await githubChatFixture(),
-  app = Fastify();
+const { f, start } = await githubChatApi(githubChatFixture);
+const app = Fastify();
 const auth = { api: { getSession: async () => ({ user: { id: f.member.userId }, session: { id: 'browser' } }) } };
 const botAuthors = [];
 const bot = {
@@ -49,7 +50,7 @@ await app.register(
   },
   { prefix: '/v1' },
 );
-await app.ready();
+const inject = await start(app);
 const server = spawn(
   process.execPath,
   ['test/serve-built-app.ts', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
@@ -111,12 +112,7 @@ try {
         await setTimeout(delayRead);
         if (failRead) return route.fulfill({ status: 503, json: { error: 'batch-unavailable' } });
       }
-      const response = await app.inject({
-        method: req.method(),
-        url: path + url.search,
-        headers: { origin, ...(req.postData() ? { 'content-type': 'application/json' } : {}) },
-        ...(req.postData() ? { payload: req.postData() } : {}),
-      });
+      const response = await inject(req, path + url.search);
       if (
         req.method() === 'PUT' &&
         path.includes('/messages/') &&

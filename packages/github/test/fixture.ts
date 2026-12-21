@@ -6,7 +6,7 @@ import { verifyWorkspaceIsolation } from '@tulipfarm/workspace-storage/provision
 import { workspaceTableMigrations } from '../../workspaces/src/table-migrations.ts';
 import { createGitHubAccounts } from '@tulipfarm/github';
 
-export async function githubFixture({ connectionsPerPool = 4 } = {}) {
+export async function githubFixture({ connectionsPerPool = 4, createMember } = {}) {
   const db = await fixture();
   let runtime;
   try {
@@ -29,7 +29,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       },
     });
     const table = (name, workspace = one) => qualified(workspace.names.schema, name);
-    const member = { userId: randomUUID(), membershipId: randomUUID() };
+    const member = { userId: createMember ? await createMember(db) : randomUUID(), membershipId: randomUUID() };
     await db.platform.query(`INSERT INTO ${table('tf_memberships')} (id,user_id,role) VALUES ($1,$2,'member')`, [
       member.membershipId,
       member.userId,
