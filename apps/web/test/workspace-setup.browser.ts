@@ -52,6 +52,8 @@ try {
     }
     if (path === '/v1/onboarding/drafts' && route.request().method() === 'POST') {
       const body = route.request().postDataJSON();
+      assert.equal(body.details.operation, undefined);
+      assert.equal(body.details.profile, undefined);
       return route.fulfill({
         json: {
           id: workspace.id,
@@ -82,22 +84,11 @@ try {
   });
   await page.goto(`${origin}create-workspace`);
   await page.getByLabel('Workspace name', { exact: true }).fill(workspace.name);
-  await page.route('**/v1/onboarding/preferences', route => route.fulfill({ json: { saved: true } }));
   await page.getByText('Test verification widget').waitFor();
   await page.evaluate(() => window.challenge.solve());
   await page.getByRole('button', { name: 'Create workspace', exact: true }).click();
-  await page.getByRole('button', { name: 'Next', exact: true }).click();
-  await page.getByRole('button', { name: 'Next', exact: true }).click();
-  await page.getByRole('button', { name: 'Draft a reply to a customer' }).click();
-  await page.getByText('Getting your workspace ready…').waitFor();
-  await page.getByRole('button', { name: 'Turn meeting notes into tasks' }).click();
-  await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await page.getByRole('button', { name: 'Next', exact: true }).click();
-  await page.getByRole('button', { name: 'Set up an agent instead' }).click();
-  await page.getByRole('button', { name: 'Launch agent', exact: true }).click();
-  await page.getByText('Getting your workspace ready…').waitFor();
-  assert.equal(new URL(page.url()).pathname, '/create-workspace');
-  await page.goto(`${origin}workspace-setups/${workspace.id}`);
+  await page.getByRole('button', { name: 'Skip for now', exact: true }).click();
+  await page.waitForURL(`**/workspace-setups/${workspace.id}`);
   await page.getByRole('heading', { name: 'Setting up your workspace' }).waitFor();
   assert.equal(posts, 1);
   stage = 'database';

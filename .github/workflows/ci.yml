@@ -294,6 +294,7 @@ jobs:
             pnpm --filter @tulipfarm/api exec node --experimental-test-module-mocks --test --test-concurrency=1 test/agent-tasks.integration.ts
             pnpm --filter @tulipfarm/api run test:external-access
             pnpm --filter @tulipfarm/access exec node --test --test-concurrency=1 test/authorization-lock.integration.ts
+            pnpm --filter @tulipfarm/workspaces exec node --test --test-concurrency=1 test/operations.integration.ts
             pnpm --filter @tulipfarm/api exec node --test --test-concurrency=1 --test-name-pattern='Rust discovery with 8 workspaces' test/workspace-discovery.integration.ts
             pnpm --filter @tulipfarm/api exec node --experimental-test-module-mocks --test --test-concurrency=1 test/workspace-entry.integration.ts
             pnpm --filter @tulipfarm/api exec node --test --test-name-pattern='workspace HTTP conceals' test/governance.integration.ts
@@ -342,6 +343,7 @@ jobs:
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/plan-chat.integration.ts
             pnpm --filter @tulipfarm/workspace-storage exec node --test --test-concurrency=1 test/integration/resource-credits.test.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/browser-usage.integration.ts
+            pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/operation-samples.integration.ts
           ) & pids+=($!)
           (
             set -euo pipefail

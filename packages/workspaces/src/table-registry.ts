@@ -48,6 +48,16 @@ const appHostingAccess: readonly {
   readonly update?: readonly string[];
 }[] = [
   {
+    table: 'operation_drafts',
+    select: ['id', 'workspace_id', 'owner_id', 'definition', 'sample_result', 'sample_job', 'revision', 'updated_at'],
+    update: ['definition', 'sample_result', 'previous_preview', 'sample_job', 'revision', 'updated_at'],
+  },
+  {
+    table: 'operation_preview_usage',
+    select: ['user_id', 'free_runs'],
+    update: ['free_runs'],
+  },
+  {
     table: 'app_hostnames',
     select: ['name', 'workspace_id', 'app_id', 'state', 'kind', 'release_id', 'status', 'edge_version', 'claimed_at'],
     insert: ['name', 'workspace_id', 'app_id', 'state'],

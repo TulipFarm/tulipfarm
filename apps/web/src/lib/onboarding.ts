@@ -70,8 +70,12 @@ export async function completeOnboarding(token: string, challengeToken: string) 
   return workspaceSchema.parse(await request('complete', { token, ...(challengeToken ? { challengeToken } : {}) }));
 }
 
-export async function saveOnboardingPreferences(token: string, workspaceId: string, details: SaveOnboardingDetails) {
-  await request('preferences', { token, workspaceId, profile: details.profile, messages: details.messages });
+export async function saveOnboardingOperation(
+  token: string,
+  workspaceId: string,
+  operation: NonNullable<SaveOnboardingDetails['operation']>,
+) {
+  await request('preferences', { token, workspaceId, operation });
 }
 
 const continueKey = 'tulipfarm:continue-onboarding';

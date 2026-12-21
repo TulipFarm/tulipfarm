@@ -90,10 +90,18 @@ test(
       assert.equal(await submit.isDisabled(), true);
       await page.locator('form').evaluate(form => form.requestSubmit());
       assert.equal(sends.length, 0, 'Keyboard submission cannot bypass missing verification');
-      await page.getByRole('button', { name: 'Retry verification' }).click();
+      const retryOptions = async () => {
+        const [response] = await Promise.all([
+          page.waitForResponse(response => response.url().endsWith('/v1/auth/options')),
+          page.getByRole('button', { name: 'Retry verification' }).click(),
+        ]);
+        await response.finished();
+        return response.status();
+      };
+      assert.equal(await retryOptions(), 503);
       await page.getByRole('alert').waitFor();
       optionsFailure = false;
-      await page.getByRole('button', { name: 'Retry verification' }).click();
+      assert.equal(await retryOptions(), 200);
       await page.getByText('Test verification widget').waitFor();
       assert.equal(await page.evaluate(() => window.challengeAction), 'create_workspace');
       assert.equal(await submit.isDisabled(), true);
@@ -130,7 +138,9 @@ test(
       outcome = 'success';
       await page.evaluate(() => window.challenge.solve());
       await submit.dblclick();
-      await page.getByRole('heading', { name: 'What will you be working on most?' }).waitFor();
+      await page.getByRole('heading', { name: 'What would you like to run?' }).waitFor();
+      await page.getByRole('button', { name: 'Skip for now' }).click();
+      await page.waitForURL(`**/workspace-setups/${workspace.id}`);
       assert.equal(sends.length, 4, 'Double-click creates one request');
       assert.equal(
         new Set(sends.map(input => input.token)).size,

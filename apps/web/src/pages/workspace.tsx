@@ -130,6 +130,7 @@ export type WorkspacePath =
   | '/$workspaceSlug/files'
   | '/$workspaceSlug/knowledge'
   | '/$workspaceSlug/workflows'
+  | '/$workspaceSlug/operations'
   | '/$workspaceSlug/apps'
   | '/$workspaceSlug/settings'
   | '/p/settings'
@@ -320,6 +321,13 @@ const agents: Page = {
   detail: 'Build, configure, and run autonomous agents',
   keywords: ['bots', 'assistants', 'automations'],
 };
+const operations: Page = {
+  label: 'Operations',
+  to: '/$workspaceSlug/operations',
+  icon: WorkflowIcon,
+  detail: 'Design and test repeatable business processes',
+  keywords: ['processes', 'drafts', 'sample data'],
+};
 const workflows: Page = {
   label: 'Workflows',
   to: '/$workspaceSlug/workflows',
@@ -372,7 +380,7 @@ const help: Page = {
   detail: 'Guides, documentation, and support options',
   keywords: ['docs', 'support', 'contact', 'faq'],
 };
-const workspacePages: Page[] = [agents, workflows, apps, tables, files, knowledge, integrations];
+const workspacePages: Page[] = [operations, agents, workflows, apps, tables, files, knowledge, integrations];
 const moreGroups: { label?: string; items: { page: Page; label?: string }[] }[] = [
   {
     label: 'Data',
@@ -1106,6 +1114,7 @@ function WorkspaceNavigation({ onSearch, backHref }: { onSearch: () => void; bac
                   <SidebarGroup>
                     <SidebarMenu>
                       {workspace.status === 'ready' && <TasksNavItem />}
+                      {workspace.status === 'ready' && <StandardNavItem page={operations} />}
                       <StandardNavItem page={agents} />
                       <StandardNavItem page={workflows} />
                       <StandardNavItem page={tables} />

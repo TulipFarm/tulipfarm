@@ -37,10 +37,7 @@ test(
         `Next ends at ${nextBox ? nextBox.y + nextBox.height : 'an unknown position'}px`,
       );
       await page.getByRole('button', { name: 'Next', exact: true }).click();
-      await page.getByRole('button', { name: 'Next', exact: true }).click();
-      await page.getByRole('button', { name: 'Next', exact: true }).click();
-      await page.getByRole('button', { name: 'Set up an agent instead' }).click();
-      await page.getByRole('button', { name: 'Get started' }).click();
+      await page.getByRole('button', { name: 'Skip for now' }).click();
       await page.getByRole('heading', { name: 'Create your account' }).waitFor();
       assert.equal(checkedSlugs.length, 0, 'Guided onboarding does not prompt for a workspace URL');
       const submit = await page.getByRole('button', { name: 'Create workspace with email' }).boundingBox();
@@ -50,7 +47,7 @@ test(
       );
       assert.equal(
         await page
-          .getByRole('region', { name: 'Create your account' })
+          .getByRole('navigation', { name: 'Onboarding navigation' })
           .getByRole('link', { name: 'Log in' })
           .getAttribute('href'),
         '/login?redirect=%2F',

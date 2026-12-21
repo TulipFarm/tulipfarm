@@ -35,6 +35,18 @@
       "types": "./dist/soul-explorer-contracts.d.ts",
       "default": "./dist/soul-explorer-contracts.js"
     },
+    "./operation-controls": {
+      "types": "./dist/operation-controls.d.ts",
+      "default": "./dist/operation-controls.js"
+    },
+    "./operation-service": {
+      "types": "./dist/operation-service.d.ts",
+      "default": "./dist/operation-service.js"
+    },
+    "./operation-contracts": {
+      "types": "./dist/operation-contracts.d.ts",
+      "default": "./dist/operation-contracts.js"
+    },
     "./onboarding": {
       "types": "./dist/onboarding.d.ts",
       "default": "./dist/onboarding.js"
