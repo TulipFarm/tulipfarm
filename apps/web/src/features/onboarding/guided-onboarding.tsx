@@ -440,7 +440,7 @@ export function GuidedOnboarding({
           await navigate({
             to: '/$workspaceSlug',
             params: { workspaceSlug: workspace.slug },
-            search: sample ? { prompt: sample.prompt } : {},
+            state: sample ? { firstTaskPrompt: sample.prompt } : {},
             replace: true,
           });
         }
@@ -620,9 +620,8 @@ export function GuidedOnboarding({
                 </h1>
                 <p className="text-muted-foreground">
                   {mode === 'fresh-user'
-                    ? 'Choose an example to open in chat after signup.'
-                    : 'Choose an example to open in chat.'}{' '}
-                  You can edit it before sending.
+                    ? 'Choose a task to start in chat after signup.'
+                    : 'Choose a task to start it in chat.'}
                 </p>
               </header>
               <div className="mx-auto grid max-w-lg gap-3">
@@ -1118,7 +1117,7 @@ export function GuidedOnboarding({
                 </h1>
                 <p className="text-sm text-muted-foreground">
                   {task
-                    ? 'Your example will open in chat. Nothing is sent automatically.'
+                    ? 'Your selected task will start in chat after signup.'
                     : `Sign in to launch ${workspaceName.trim()} with ${agentName.trim()} ready to go.`}
                 </p>
               </header>
