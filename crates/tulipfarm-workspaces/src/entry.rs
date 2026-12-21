@@ -40,13 +40,18 @@ impl From<DbError> for EntryError {
     }
 }
 
+pub(super) fn stored_data_error(field: &'static str) -> EntryError {
+    tracing::error!(field, "invalid stored conversation data");
+    EntryError::Internal
+}
+
 impl From<tokio_postgres::Error> for EntryError {
     fn from(error: tokio_postgres::Error) -> Self {
         DbError::from(error).into()
     }
 }
 
-fn operation_error(version: i32, error: tokio_postgres::Error) -> EntryError {
+pub(super) fn operation_error(version: i32, error: tokio_postgres::Error) -> EntryError {
     if version < COMMON_COMPATIBILITY_MAX
         && error
             .code()

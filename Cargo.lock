@@ -3523,6 +3523,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "tulipfarm-admission"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "hmac 0.12.1",
+ "lru",
+ "percent-encoding",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+ "tulipfarm-db",
+ "uuid",
+]
+
+[[package]]
 name = "tulipfarm-api"
 version = "0.1.0"
 dependencies = [
@@ -3534,6 +3552,7 @@ dependencies = [
  "opentelemetry",
  "opentelemetry-http",
  "opentelemetry_sdk",
+ "percent-encoding",
  "regex",
  "reqwest 0.12.28",
  "serde",
@@ -3544,6 +3563,7 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "tracing",
+ "tulipfarm-admission",
  "tulipfarm-config",
  "tulipfarm-db",
  "tulipfarm-telemetry",
@@ -3673,6 +3693,22 @@ dependencies = [
  "tulipfarm-object-storage",
  "tulipfarm-telemetry",
  "url",
+ "uuid",
+]
+
+[[package]]
+name = "tulipfarm-github-verifier"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tulipfarm-keyring",
+ "tulipfarm-workspaces",
  "uuid",
 ]
 
@@ -3831,6 +3867,7 @@ dependencies = [
  "tulipfarm-db",
  "tulipfarm-error",
  "tulipfarm-keyring",
+ "url",
  "uuid",
 ]
 

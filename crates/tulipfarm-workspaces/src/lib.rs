@@ -1,6 +1,10 @@
 #![forbid(unsafe_code)]
 
+mod conversation;
 mod entry;
+mod history;
+pub mod history_sources;
+pub use conversation::ConversationRead;
 pub use entry::EntryError;
 
 use std::time::{Duration, Instant};

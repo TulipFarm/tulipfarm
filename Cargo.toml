@@ -10,9 +10,11 @@ members = [
   "crates/tulipfarm-workspace-storage",
   "crates/tulipfarm-access",
   "crates/tulipfarm-workspaces",
+  "crates/tulipfarm-admission",
   "crates/tulipfarm-error",
   "crates/tulipfarm-tables",
   "apps/api-rs",
+  "crates/tulipfarm-github-verifier",
   "apps/cli",
   "apps/gateway-rs",
   "apps/database-rs",
@@ -53,6 +55,7 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "ring", "tls12", "native-tokio"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+lru = "0.19.2"
 opentelemetry = "=0.33.1"
 opentelemetry-http = { version = "=0.33.1", default-features = false }
 opentelemetry-appender-tracing = "=0.33.1"
@@ -112,6 +115,7 @@ tulipfarm-apps = { path = "crates/tulipfarm-apps" }
 tulipfarm-workspace-storage = { path = "crates/tulipfarm-workspace-storage" }
 tulipfarm-access = { path = "crates/tulipfarm-access" }
 tulipfarm-workspaces = { path = "crates/tulipfarm-workspaces" }
+tulipfarm-admission = { path = "crates/tulipfarm-admission" }
 tulipfarm-error = { path = "crates/tulipfarm-error" }
 tulipfarm-tables = { path = "crates/tulipfarm-tables" }
 

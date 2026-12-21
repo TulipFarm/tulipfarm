@@ -34,4 +34,6 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+percent-encoding.workspace = true
+tulipfarm-admission.workspace = true
 tempfile.workspace = true

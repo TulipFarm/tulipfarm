@@ -1,0 +1,1436 @@
+use crate::{EntryError, entry::operation_error};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
+use tulipfarm_access::{AccessError, HumanActor, can_access_table, require_table_sources};
+use tulipfarm_db::WorkspaceTx;
+use uuid::Uuid;
+
+pub(crate) const HIDDEN: &str =
+    "This reply is hidden because it uses information you cannot access.";
+const GOOGLE: &str = "This reply is unavailable because its Google account or access changed. Reconnect Google and make a new request.";
+const REVOKED: &str = "This reply is unavailable because its selected GitHub account or access changed. Select an active account to start fresh context.";
+const CHANGED: &str = "This reply is unavailable because a GitHub source it used changed. Make a new request to use current GitHub data.";
+const MCP: &str = "This reply is hidden because an app or source it used was removed or you can no longer access it.";
+const KNOWLEDGE: &str = "This reply is unavailable because a knowledge source it cited changed or your access to it ended. Search knowledge again to make a new request.";
+const REMOVED: &str = "This reply is unavailable because a Knowledge source it used was removed or replaced by you. Make a new request to use current Knowledge.";
+
+#[derive(Debug, thiserror::Error)]
+pub enum HistoryError {
+    #[error(transparent)]
+    Entry(#[from] EntryError),
+    #[error("source authorization unavailable")]
+    Unavailable,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Decision {
+    Granted,
+    Changed,
+    Revoked,
+    Unavailable,
+}
+
+pub trait Authority: Sync {
+    fn check(&self, request: &GitHubCheck) -> impl Future<Output = Decision> + Send;
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubCheck {
+    pub workspace: Uuid,
+    pub user: String,
+    pub membership: Uuid,
+    pub origin: Origin,
+    pub generation: i32,
+    pub selection_version: i32,
+    revision: String,
+    pub binding: Binding,
+}
+
+pub struct WorkerSnapshot {
+    pub envelope: Value,
+    pub repository: Option<(String, String)>,
+}
+
+impl GitHubCheck {
+    pub async fn snapshot(
+        &self,
+        store: &crate::Store,
+        config_hash: &str,
+    ) -> Result<Option<WorkerSnapshot>, EntryError> {
+        let request = self.clone();
+        let config_hash = config_hash.to_owned();
+        store
+            .runtime
+            .transaction_with_error(self.workspace, move |w| {
+                Box::pin(async move { request.load(&w, &config_hash).await })
+            })
+            .await
+    }
+
+    async fn load(
+        self,
+        w: &WorkspaceTx<'_>,
+        config_hash: &str,
+    ) -> Result<Option<WorkerSnapshot>, EntryError> {
+        let policy = Policy::new(
+            self.workspace,
+            self.user,
+            self.membership,
+            Uuid::nil(),
+            false,
+            Checks::default(),
+        );
+        let member = tulipfarm_access::current_member(w.tx, w.schema, &policy.actor).await;
+        if !allowed(member.map(|_| ()), w.version)? {
+            return Ok(None);
+        }
+        let revision = policy
+            .github_selection(
+                w,
+                &self.origin,
+                self.generation,
+                self.selection_version,
+                &self.binding,
+            )
+            .await?;
+        if revision.as_ref() != Some(&self.revision) {
+            return Ok(None);
+        }
+        match self.binding {
+            Binding::Personal { account_id, proof } => {
+                if !proof.supported() {
+                    return Ok(None);
+                }
+                let sql=format!("SELECT credential FROM {} WHERE id=$1 AND owner_membership_id=$2 AND generation=$3
+                    AND config_hash=$4 AND credential IS NOT NULL AND xmin::text=split_part($5,':',2)",w.table("tf_github_accounts"));
+                let Some(row) =
+                    w.tx.query_opt(
+                        &sql,
+                        &[
+                            &account_id,
+                            &self.membership,
+                            &self.generation,
+                            &config_hash,
+                            &self.revision,
+                        ],
+                    )
+                    .await?
+                else {
+                    return Ok(None);
+                };
+                Ok(Some(WorkerSnapshot {
+                    envelope: row.try_get(0)?,
+                    repository: None,
+                }))
+            }
+            Binding::Team {
+                integration_id,
+                source_id,
+                proof,
+                ..
+            } => {
+                if !proof
+                    .operation
+                    .supports(proof.access_targets.as_deref(), true)
+                {
+                    return Ok(None);
+                }
+                let sql=format!("SELECT i.credential,r.owner,r.repo FROM {} i JOIN {} r ON r.integration_id=i.id
+                    WHERE i.id=$1 AND r.id=$2 AND i.generation=$3 AND i.credential IS NOT NULL
+                    AND i.xmin::text=split_part($4,':',2) AND r.xmin::text=split_part($4,':',3)",w.table("tf_integrations"),w.table("tf_integration_sources"));
+                let Some(row) =
+                    w.tx.query_opt(
+                        &sql,
+                        &[
+                            &integration_id,
+                            &source_id,
+                            &self.generation,
+                            &self.revision,
+                        ],
+                    )
+                    .await?
+                else {
+                    return Ok(None);
+                };
+                Ok(Some(WorkerSnapshot {
+                    envelope: row.try_get(0)?,
+                    repository: Some((row.try_get(1)?, row.try_get(2)?)),
+                }))
+            }
+        }
+    }
+
+    fn provider_calls(&self) -> usize {
+        let targets = match &self.binding {
+            Binding::Personal { proof, .. } => &proof.access_targets,
+            Binding::Team { proof, .. } if matches!(proof.operation, Read::Comments { .. }) => {
+                return 2;
+            }
+            Binding::Team { proof, .. } => &proof.access_targets,
+        };
+        targets.as_ref().map_or(1, Vec::len)
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Origin {
+    Chat { conversation_id: Uuid },
+    Task { task_id: Uuid, generation: u32 },
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum Binding {
+    Personal {
+        account_id: Uuid,
+        proof: Proof,
+    },
+    Team {
+        integration_id: Uuid,
+        source_id: Uuid,
+        grants_version: i32,
+        permissions: Vec<String>,
+        proof: TeamProof,
+    },
+}
+
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Proof {
+    pub operation: Read,
+    pub transport: Transport,
+    pub digest: String,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub access_targets: Option<Vec<Read>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub download: Option<Download>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Download {
+    pub id: Uuid,
+    pub operation: DownloadOperation,
+    pub filename: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DownloadOperation {
+    pub kind: DownloadKind,
+    pub owner: String,
+    pub repo: String,
+    pub id: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
+pub enum DownloadKind {
+    #[serde(rename = "release.download")]
+    Release,
+    #[serde(rename = "actions.artifact-download")]
+    Artifact,
+    #[serde(rename = "actions.run-logs-download")]
+    Logs,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TeamProof {
+    pub operation: Read,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub access_targets: Option<Vec<Read>>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Transport {
+    Rest,
+    Graphql,
+    OfficialMcp,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all_fields = "camelCase", deny_unknown_fields)]
+pub enum Read {
+    #[serde(rename = "issue.search")]
+    IssueSearch {
+        query: String,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "pull.search")]
+    PullSearch {
+        query: String,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "repository.search")]
+    RepositorySearch {
+        query: String,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "file.search")]
+    FileSearch {
+        query: String,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "repository.list")]
+    RepositoryList { page: u8, per_page: u8 },
+    #[serde(rename = "issue.comments")]
+    Comments {
+        owner: String,
+        repo: String,
+        number: u64,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "release.asset")]
+    ReleaseAsset {
+        owner: String,
+        repo: String,
+        id: u64,
+    },
+    #[serde(rename = "actions.artifact")]
+    Artifact {
+        owner: String,
+        repo: String,
+        id: u64,
+    },
+    #[serde(rename = "actions.run")]
+    Run {
+        owner: String,
+        repo: String,
+        id: u64,
+    },
+    #[serde(rename = "issue.read")]
+    Issue {
+        owner: String,
+        repo: String,
+        number: u64,
+    },
+    #[serde(rename = "pull.read")]
+    Pull {
+        owner: String,
+        repo: String,
+        number: u64,
+    },
+    #[serde(rename = "repository.read")]
+    Repository { owner: String, repo: String },
+    #[serde(rename = "file.read")]
+    File {
+        owner: String,
+        repo: String,
+        path: String,
+        #[serde(
+            rename = "ref",
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        reference: Option<String>,
+    },
+}
+
+impl Read {
+    fn permission(&self) -> &'static str {
+        match self {
+            Self::Issue { .. } | Self::Comments { .. } | Self::IssueSearch { .. } => {
+                "github.issues.read"
+            }
+            Self::Pull { .. } | Self::PullSearch { .. } => "github.pulls.read",
+            Self::ReleaseAsset { .. } => "github.releases.read",
+            Self::Run { .. } | Self::Artifact { .. } => "github.actions.read",
+            _ => "github.code.read",
+        }
+    }
+    fn supports(&self, targets: Option<&[Read]>, team: bool) -> bool {
+        if !self.valid() {
+            return false;
+        }
+        let Some(targets) = targets else {
+            return !matches!(
+                self,
+                Self::IssueSearch { .. }
+                    | Self::PullSearch { .. }
+                    | Self::FileSearch { .. }
+                    | Self::RepositorySearch { .. }
+                    | Self::RepositoryList { .. }
+            );
+        };
+        !targets.is_empty()
+            && targets.len() <= 30
+            && targets.iter().all(|target| {
+                target.valid()
+                    && match self {
+                        Self::IssueSearch { .. } => matches!(target, Self::Issue { .. }),
+                        Self::PullSearch { .. } => {
+                            matches!(target, Self::Pull { .. } | Self::Issue { .. })
+                        }
+                        Self::RepositorySearch { .. } => matches!(target, Self::Repository { .. }),
+                        Self::RepositoryList { .. } => {
+                            !team && matches!(target, Self::Repository { .. })
+                        }
+                        Self::FileSearch { .. } => matches!(target, Self::File { .. }),
+                        _ => false,
+                    }
+            })
+    }
+    fn valid(&self) -> bool {
+        let segment = |s: &str| !matches!(s, "" | "." | "..");
+        let safe = |s: &str| {
+            segment(s)
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+        };
+        let paging = |p: &u8, n: &u8| (1..=100).contains(p) && (1..=30).contains(n);
+        let (owner, repo, valid) = match self {
+            Self::IssueSearch {
+                query,
+                page,
+                per_page,
+            }
+            | Self::PullSearch {
+                query,
+                page,
+                per_page,
+            }
+            | Self::RepositorySearch {
+                query,
+                page,
+                per_page,
+            }
+            | Self::FileSearch {
+                query,
+                page,
+                per_page,
+            } => return paging(page, per_page) && !query.trim().is_empty() && query.len() <= 256,
+            Self::RepositoryList { page, per_page } => return paging(page, per_page),
+            Self::Comments {
+                owner,
+                repo,
+                number,
+                page,
+                per_page,
+            } => (
+                owner,
+                repo,
+                paging(page, per_page) && (1..=9007199254740991).contains(number),
+            ),
+            Self::Run { owner, repo, id }
+            | Self::Artifact { owner, repo, id }
+            | Self::ReleaseAsset { owner, repo, id } => {
+                (owner, repo, (1..=9007199254740991).contains(id))
+            }
+            Self::Issue {
+                owner,
+                repo,
+                number,
+            }
+            | Self::Pull {
+                owner,
+                repo,
+                number,
+            } => (owner, repo, (1..=9007199254740991).contains(number)),
+            Self::Repository { owner, repo } => (owner, repo, true),
+            Self::File {
+                owner,
+                repo,
+                path,
+                reference,
+            } => (
+                owner,
+                repo,
+                path.len() <= 1024
+                    && path.split('/').all(segment)
+                    && !path.chars().any(|c| c.is_control() || c == '\\')
+                    && reference
+                        .as_ref()
+                        .is_none_or(|r| r.len() <= 256 && r.split('/').all(safe)),
+            ),
+        };
+        valid && owner.len() <= 100 && repo.len() <= 100 && safe(owner) && safe(repo)
+    }
+}
+
+impl Proof {
+    fn supported(&self) -> bool {
+        if self.transport != Transport::Rest
+            || !digest(&self.digest)
+            || !self
+                .operation
+                .supports(self.access_targets.as_deref(), false)
+        {
+            return false;
+        }
+        let Some(receipt) = &self.download else {
+            return true;
+        };
+        let (kind, owner, repo, id) = match &self.operation {
+            Read::ReleaseAsset { owner, repo, id } => (DownloadKind::Release, owner, repo, id),
+            Read::Artifact { owner, repo, id } => (DownloadKind::Artifact, owner, repo, id),
+            Read::Run { owner, repo, id } => (DownloadKind::Logs, owner, repo, id),
+            _ => return false,
+        };
+        let op = &receipt.operation;
+        kind == op.kind
+            && owner == &op.owner
+            && repo == &op.repo
+            && id == &op.id
+            && (1..=10485760).contains(&receipt.size)
+            && digest(&receipt.sha256)
+            && (1..=180).contains(&receipt.filename.len())
+            && receipt
+                .filename
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+    }
+}
+
+fn digest(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+#[derive(Default)]
+pub(crate) struct Checks {
+    outcomes: HashMap<GitHubCheck, Decision>,
+    pending: Vec<GitHubCheck>,
+    unavailable: bool,
+    provider_calls: usize,
+    deadline: Option<tokio::time::Instant>,
+}
+
+impl Checks {
+    fn decision(&mut self, key: GitHubCheck) -> Decision {
+        if let Some(answer) = self.outcomes.get(&key) {
+            self.unavailable |= *answer == Decision::Unavailable;
+            return *answer;
+        }
+        if self.pending.contains(&key) {
+            return Decision::Revoked;
+        }
+        self.provider_calls += key.provider_calls();
+        if self.provider_calls > 32 {
+            self.unavailable = true;
+        } else {
+            self.pending.push(key);
+        }
+        Decision::Revoked
+    }
+
+    pub(crate) fn complete(&self) -> Result<bool, HistoryError> {
+        if self.unavailable
+            || self
+                .deadline
+                .is_some_and(|d| tokio::time::Instant::now() >= d)
+        {
+            return Err(HistoryError::Unavailable);
+        }
+        Ok(self.pending.is_empty())
+    }
+
+    pub(crate) async fn resolve(
+        mut self,
+        authority: &impl Authority,
+    ) -> Result<Self, HistoryError> {
+        let deadline = *self
+            .deadline
+            .get_or_insert_with(|| tokio::time::Instant::now() + Duration::from_secs(10));
+        tokio::time::timeout_at(deadline, async {
+            for key in self.pending.drain(..) {
+                let decision = authority.check(&key).await;
+                self.outcomes.insert(key, decision);
+            }
+        })
+        .await
+        .map_err(|_| HistoryError::Unavailable)?;
+        Ok(self)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Investigation {
+    membership_id: Uuid,
+    selection_version: i32,
+    origin: Origin,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum Source {
+    #[serde(rename = "atlassian-source")]
+    Atlassian {
+        account_id: Uuid,
+        source_id: Uuid,
+        membership_id: Uuid,
+        generation: i32,
+        grants_version: i32,
+        binding: String,
+    },
+    GithubPersonal {
+        membership_id: Uuid,
+        account_id: Uuid,
+        generation: i32,
+        selection_version: i32,
+        #[serde(default, deserialize_with = "present")]
+        origin: Option<String>,
+        #[serde(default, deserialize_with = "present")]
+        conversation_id: Option<Uuid>,
+        #[serde(default, deserialize_with = "present")]
+        task_id: Option<Uuid>,
+        #[serde(default, deserialize_with = "present")]
+        task_generation: Option<u32>,
+        proof: Option<Proof>,
+    },
+    #[serde(rename = "github-source")]
+    Github {
+        integration_id: Uuid,
+        source_id: Uuid,
+        generation: i32,
+        grants_version: i32,
+        #[serde(default, deserialize_with = "present")]
+        required_permissions: Option<Vec<String>>,
+        #[serde(default, deserialize_with = "present")]
+        investigation: Option<Investigation>,
+        #[serde(default, deserialize_with = "present")]
+        read_proof: Option<TeamProof>,
+    },
+    #[serde(rename = "integration-source")]
+    Integration {
+        integration_id: Uuid,
+        source_id: Uuid,
+    },
+    GoogleIntegration {
+        integration_id: Uuid,
+        membership_id: Uuid,
+        account_id: String,
+        generation: i32,
+        #[serde(rename = "scopes")]
+        _scopes: Vec<String>,
+        required_scopes: Vec<String>,
+    },
+    GoogleFile {
+        integration_id: Uuid,
+        membership_id: Uuid,
+        account_id: String,
+        generation: i32,
+        file_id: String,
+        conversation_id: Uuid,
+        read: FileReceipt,
+    },
+    PrivateConversation {
+        conversation_id: Uuid,
+        snapshot: Option<bool>,
+    },
+    PersonalMemory {
+        membership_id: Uuid,
+    },
+    PublicWeb {
+        url: String,
+    },
+    KnowledgeDocument(Citation),
+    #[serde(untagged)]
+    Local(Local),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Citation {
+    workspace_id: Uuid,
+    source_id: Uuid,
+    document_id: Uuid,
+    revision_id: Uuid,
+    publication_id: Uuid,
+    access_epoch: i32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Context {
+    Reply,
+    Receipt,
+    Dependency,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FileReceipt {
+    read_at: String,
+    sha256: String,
+    representation: String,
+    version: Option<String>,
+    modified_time: Option<String>,
+}
+
+impl FileReceipt {
+    fn valid(&self, google: bool) -> bool {
+        let iso = |s: &str| s.ends_with('Z') && chrono::DateTime::parse_from_rfc3339(s).is_ok();
+        iso(&self.read_at)
+            && digest(&self.sha256)
+            && (matches!(
+                self.representation.as_str(),
+                "text" | "extracted" | "metadata"
+            ) || google && self.representation == "export")
+            && self
+                .version
+                .as_ref()
+                .is_none_or(|s| google && s.len() <= 64)
+            && self.modified_time.as_ref().is_none_or(|s| google && iso(s))
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum Local {
+    Table {
+        table_id: Uuid,
+    },
+    TableRows {
+        table_id: Uuid,
+        revision: String,
+    },
+    TableSchema {
+        table_id: Uuid,
+        revision: String,
+    },
+    PrivateTask {
+        task_id: Uuid,
+    },
+    Project {
+        project_id: Uuid,
+        revision: u32,
+    },
+    WorkspaceSkill {
+        skill_id: Uuid,
+        revision: String,
+    },
+    AgentDefinition {
+        agent_id: Uuid,
+        revision: String,
+    },
+    CreationTeam {
+        team_id: Uuid,
+        authority: String,
+    },
+    WorkflowDefinition {
+        workflow_id: Uuid,
+        revision: Uuid,
+    },
+    WorkflowProvider {
+        integration_id: Uuid,
+        generation: i32,
+    },
+    McpIntegration {
+        integration_id: Uuid,
+        authorization_epoch: i32,
+        catalog: Option<bool>,
+    },
+    TulipfarmFile {
+        file_id: Uuid,
+        conversation_id: Uuid,
+        membership_id: Uuid,
+        read: FileReceipt,
+    },
+    LibraryFile {
+        file_id: Uuid,
+        membership_id: Uuid,
+        read: Option<FileReceipt>,
+    },
+}
+
+pub(crate) struct Policy {
+    workspace: Uuid,
+    actor: HumanActor,
+    chat: Uuid,
+    project: bool,
+    pub checks: Checks,
+    cache: HashMap<(Context, Value), Option<&'static str>>,
+}
+
+fn allowed(result: Result<(), AccessError>, version: i32) -> Result<bool, EntryError> {
+    match result {
+        Ok(()) => Ok(true),
+        Err(AccessError::Denied | AccessError::McpEgressDenied) => Ok(false),
+        Err(AccessError::Pg(e)) => Err(operation_error(version, e)),
+        Err(AccessError::InvalidPolicy(_)) => Err(EntryError::Internal),
+    }
+}
+
+impl Policy {
+    pub(crate) fn new(
+        workspace: Uuid,
+        user_id: String,
+        membership_id: Uuid,
+        chat: Uuid,
+        project: bool,
+        checks: Checks,
+    ) -> Self {
+        Self {
+            workspace,
+            actor: HumanActor {
+                user_id,
+                membership_id,
+            },
+            chat,
+            project,
+            checks,
+            cache: HashMap::new(),
+        }
+    }
+
+    pub(crate) async fn authorize(
+        &mut self,
+        w: &WorkspaceTx<'_>,
+        sources: &Value,
+        context: Context,
+    ) -> Result<Option<&'static str>, EntryError> {
+        let Some(items) = sources.as_array().filter(|v| v.len() <= 1000) else {
+            return Ok(Some(HIDDEN));
+        };
+        let context =
+            if context == Context::Reply && items.iter().any(|v| v["kind"] == "mcp-integration") {
+                Context::Receipt
+            } else {
+                context
+            };
+        let mut denial = None;
+        for item in items {
+            let key = (context, item.clone());
+            let reason = if let Some(cached) = self.cache.get(&key) {
+                *cached
+            } else {
+                let reason = if item["kind"] == "knowledge-document" {
+                    self.knowledge(w, item).await?
+                } else {
+                    match serde_json::from_value::<Source>(item.clone()) {
+                        Ok(source) => self.source(w, source, context).await?,
+                        Err(_) => Some(HIDDEN),
+                    }
+                };
+                let reason = reason.map(|text| if self.project { HIDDEN } else { text });
+                self.cache.insert(key, reason);
+                reason
+            };
+            if let Some(reason) = reason {
+                let priority = |text: &str| match text {
+                    GOOGLE => 1,
+                    KNOWLEDGE | REMOVED => 2,
+                    REVOKED | CHANGED => 3,
+                    _ => 4,
+                };
+                if denial.is_none_or(|old| priority(reason) > priority(old)) {
+                    denial = Some(reason)
+                }
+            }
+        }
+        Ok(denial)
+    }
+
+    async fn knowledge(
+        &mut self,
+        w: &WorkspaceTx<'_>,
+        root: &Value,
+    ) -> Result<Option<&'static str>, EntryError> {
+        enum Visit {
+            Enter(Value),
+            Leave(Uuid),
+        }
+        let mut stack = vec![Visit::Enter(root.clone())];
+        let mut seen = HashSet::new();
+        let mut active = HashSet::new();
+        let mut leaves = Vec::new();
+        let mut total = 1;
+        while let Some(visit) = stack.pop() {
+            let raw = match visit {
+                Visit::Leave(id) => {
+                    active.remove(&id);
+                    continue;
+                }
+                Visit::Enter(raw) => raw,
+            };
+            let top_level = active.is_empty();
+            let Ok(source) = serde_json::from_value::<Source>(raw.clone()) else {
+                return Ok(Some(if top_level { HIDDEN } else { KNOWLEDGE }));
+            };
+            if let Source::KnowledgeDocument(doc) = &source
+                && active.contains(&doc.document_id)
+            {
+                return Ok(Some(KNOWLEDGE));
+            }
+            if !seen.insert(raw.clone()) {
+                continue;
+            }
+            if seen.len() > 1000 {
+                return Ok(Some(KNOWLEDGE));
+            }
+            let Source::KnowledgeDocument(doc) = source else {
+                leaves.push(source);
+                continue;
+            };
+            if doc.workspace_id != self.workspace || doc.access_epoch <= 0 {
+                return Ok(Some(KNOWLEDGE));
+            }
+            let Some(row) = self.current_revision(w, &doc, &raw).await? else {
+                return Ok(Some(KNOWLEDGE));
+            };
+            if top_level && row.try_get::<_, bool>(0)? {
+                return Ok(Some(REMOVED));
+            }
+            let Some(Value::Array(children)) = row.try_get::<_, Option<Value>>(1)? else {
+                return Ok(Some(KNOWLEDGE));
+            };
+            total += children.len();
+            if total > 10000 {
+                return Ok(Some(KNOWLEDGE));
+            }
+            active.insert(doc.document_id);
+            stack.push(Visit::Leave(doc.document_id));
+            stack.extend(children.into_iter().rev().map(Visit::Enter));
+        }
+        let mut denied = false;
+        for source in leaves {
+            denied |= self.source(w, source, Context::Dependency).await?.is_some();
+        }
+        Ok(denied.then_some(KNOWLEDGE))
+    }
+
+    async fn current_revision(
+        &self,
+        w: &WorkspaceTx<'_>,
+        doc: &Citation,
+        raw: &Value,
+    ) -> Result<Option<tokio_postgres::Row>, EntryError> {
+        w.tx.query_opt(
+            &format!(
+                "SELECT (s.provider IN ('note','file') AND s.owner_membership_id=$3 AND
+                   (d.tombstoned_at IS NOT NULL OR d.observed_revision_id<>$4)) IS TRUE,
+                 CASE WHEN s.provider<>'conversation' THEN {}($3,$5,$6)
+                 WHEN d.tombstoned_at IS NULL AND d.observed_revision_id=$4
+                   AND d.lexical_publication_id=$7 AND s.access_epoch=$8 THEN (
+                   SELECT kr.sources FROM {} kr
+                   JOIN {} p ON p.document_id=kr.document_id AND p.revision_id=kr.id
+                   JOIN {} r ON r.revision_id=kr.id
+                   JOIN {} c ON c.id=r.conversation_id AND c.id::text=d.native_id
+                   JOIN {} reader ON reader.source_id=d.source_id AND reader.conversation_id=c.id
+                   JOIN {} m ON m.id=r.coverage_message_id AND m.conversation_id=c.id
+                   WHERE kr.id=$4 AND kr.document_id=d.id AND p.id=$7
+                     AND reader.membership_id=$3 AND reader.user_id=$5
+                     AND c.is_closed AND c.activity_generation=r.generation AND c.deleted_at IS NULL
+                     AND NOT EXISTS(SELECT FROM {} t WHERE t.conversation_id=c.id
+                       AND t.status IN ('queued','processing','waiting','reconciling'))
+                     AND (kr.original->>'kind'<>'file' OR EXISTS(
+                       SELECT FROM {} f WHERE f.id::text=kr.original->>'fileId'
+                         AND f.sha256=kr.original->>'sha256' AND f.size::text=kr.original->>'bytes'
+                         AND {}($3,$5,f.id)))
+                 ) END
+                 FROM {} d JOIN {} s ON s.id=d.source_id WHERE d.id=$1 AND s.id=$2",
+                w.table("tf_table_knowledge_sources"),
+                w.table("tf_knowledge_revisions"),
+                w.table("tf_knowledge_publications"),
+                w.table("tf_knowledge_conversation_revisions"),
+                w.table("tf_conversations"),
+                w.table("tf_knowledge_conversation_readers"),
+                w.table("tf_conversation_messages"),
+                w.table("tf_conversation_turns"),
+                w.table("tf_files"),
+                w.table("tf_table_file_allowed"),
+                w.table("tf_knowledge_documents"),
+                w.table("tf_knowledge_sources")
+            ),
+            &[
+                &doc.document_id,
+                &doc.source_id,
+                &self.actor.membership_id,
+                &doc.revision_id,
+                &self.actor.user_id,
+                raw,
+                &doc.publication_id,
+                &doc.access_epoch,
+            ],
+        )
+        .await
+        .map_err(|e| operation_error(w.version, e))
+    }
+
+    async fn source(
+        &mut self,
+        w: &WorkspaceTx<'_>,
+        source: Source,
+        context: Context,
+    ) -> Result<Option<&'static str>, EntryError> {
+        let member = self.actor.membership_id;
+        let project = self.project && context != Context::Dependency;
+        let mut denial = HIDDEN;
+        let ok = match source {
+            Source::KnowledgeDocument(_) => false,
+            Source::Atlassian {
+                account_id,
+                source_id,
+                membership_id,
+                generation,
+                grants_version,
+                binding,
+            } => {
+                denial = MCP;
+                !project && (context == Context::Reply || (membership_id == member &&
+                    w.tx.query_opt(&format!(
+                        "SELECT FROM {} s JOIN {} a ON a.id=s.account_id
+                         WHERE s.id=$1 AND a.id=$2 AND s.membership_id=$3 AND s.enabled
+                           AND a.state='active' AND a.generation=$4 AND a.grants_version=$5
+                           AND a.expires_at>clock_timestamp()
+                           AND s.binding=(CASE WHEN pg_input_is_valid($6::text,'jsonb') THEN $6::text END)::jsonb
+                           AND ((a.ownership='personal' AND a.owner_membership_id=$3)
+                             OR (a.ownership='business' AND (
+                               EXISTS(SELECT FROM {} WHERE account_id=a.id AND membership_id=$3)
+                               OR EXISTS(SELECT FROM {} g JOIN {} m ON m.team_id=g.team_id
+                                 WHERE g.account_id=a.id AND m.membership_id=$3))))",
+                        w.table("tf_atlassian_sources"),w.table("tf_atlassian_accounts"),
+                        w.table("tf_atlassian_account_member_grants"),w.table("tf_atlassian_account_team_grants"),
+                        w.table("tf_member_teams")),
+                        &[&source_id,&account_id,&member,&generation,&grants_version,&binding]).await?.is_some()))
+            }
+            Source::PublicWeb { url } => url.len() <= 2048 && url::Url::parse(&url).is_ok(),
+            Source::PersonalMemory { membership_id } => {
+                context != Context::Dependency && !project && membership_id == member
+            }
+            Source::PrivateConversation {
+                conversation_id,
+                snapshot,
+            } => {
+                if context == Context::Dependency {
+                    snapshot != Some(false) && self.owned_chat(w, conversation_id, false).await?
+                } else {
+                    conversation_id == self.chat
+                        && snapshot != Some(false)
+                        && (!self.project
+                            || snapshot.is_none()
+                            || self.owned_chat(w, conversation_id, false).await?)
+                }
+            }
+            Source::GoogleIntegration {
+                integration_id,
+                membership_id,
+                account_id,
+                generation,
+                required_scopes,
+                ..
+            } => {
+                denial = GOOGLE;
+                membership_id == member
+                    && self
+                        .google(w, integration_id, &account_id, generation, &required_scopes)
+                        .await?
+                    && !project
+            }
+            Source::GoogleFile {
+                integration_id,
+                membership_id,
+                account_id,
+                generation,
+                file_id,
+                conversation_id,
+                read,
+            } => {
+                denial = GOOGLE;
+                membership_id==member && !project && read.valid(true) && (1..=512).contains(&account_id.len())
+                && (1..=256).contains(&file_id.len()) && file_id.bytes().all(|c|c.is_ascii_alphanumeric() || b"_-".contains(&c))
+                && self.google(w,integration_id,&account_id,generation,&["https://www.googleapis.com/auth/drive".into()]).await?
+                && w.tx.query_opt(&format!("SELECT 1 FROM {} p JOIN {} m ON m.id=p.message_id AND m.conversation_id=p.conversation_id
+                    JOIN {} c ON c.id=p.conversation_id WHERE c.project_id IS NULL AND c.id=$1 AND m.membership_id=$2
+                    AND m.author_kind='human' AND p.kind='google-file' AND p.google_file @> $3 LIMIT 1",
+                    w.table("tf_conversation_parts"),w.table("tf_conversation_messages"),w.table("tf_conversations")),
+                    &[&conversation_id,&member,&serde_json::json!({"fileId":file_id,"integrationId":integration_id,"generation":generation,"accountId":account_id})]).await?.is_some()
+            }
+            Source::GithubPersonal {
+                membership_id,
+                account_id,
+                generation,
+                selection_version,
+                origin,
+                conversation_id,
+                task_id,
+                task_generation,
+                proof,
+            } => {
+                let origin = match (origin.as_deref(), conversation_id, task_id, task_generation) {
+                    (None | Some("chat"), Some(conversation_id), None, None) => {
+                        Origin::Chat { conversation_id }
+                    }
+                    (Some("task"), None, Some(task_id), Some(generation)) => Origin::Task {
+                        task_id,
+                        generation,
+                    },
+                    _ => return Ok(Some(REVOKED)),
+                };
+                let Some(proof) = proof else {
+                    return Ok(Some(REVOKED));
+                };
+                if membership_id != member || !proof.supported() {
+                    return Ok(Some(REVOKED));
+                }
+                return self
+                    .github(
+                        w,
+                        origin,
+                        generation,
+                        selection_version,
+                        Binding::Personal { account_id, proof },
+                    )
+                    .await;
+            }
+            Source::Integration {
+                integration_id,
+                source_id,
+            } => {
+                self.integration(
+                    w,
+                    integration_id,
+                    source_id,
+                    None,
+                    &["github.issue.read".into()],
+                )
+                .await?
+            }
+            Source::Github {
+                integration_id,
+                source_id,
+                generation,
+                grants_version,
+                investigation,
+                required_permissions,
+                read_proof,
+            } => {
+                let versions = Some((generation, grants_version));
+                if let Some(inv) = investigation {
+                    let (Some(permissions), Some(proof)) = (required_permissions, read_proof)
+                    else {
+                        return Ok(Some(REVOKED));
+                    };
+                    if inv.membership_id != member
+                        || permissions != [proof.operation.permission()]
+                        || !proof
+                            .operation
+                            .supports(proof.access_targets.as_deref(), true)
+                    {
+                        return Ok(Some(REVOKED));
+                    }
+                    return self
+                        .github(
+                            w,
+                            inv.origin,
+                            generation,
+                            inv.selection_version,
+                            Binding::Team {
+                                integration_id,
+                                source_id,
+                                grants_version,
+                                permissions,
+                                proof,
+                            },
+                        )
+                        .await;
+                }
+                !project
+                    && required_permissions.is_none()
+                    && read_proof.is_none()
+                    && self
+                        .integration(
+                            w,
+                            integration_id,
+                            source_id,
+                            versions,
+                            &["github.issue.read".into()],
+                        )
+                        .await?
+            }
+            Source::Local(local) => {
+                if matches!(local, Local::McpIntegration { .. }) {
+                    denial = MCP;
+                }
+                self.local(w, local, project).await?
+            }
+        };
+        Ok((!ok).then_some(denial))
+    }
+
+    async fn google(
+        &self,
+        w: &WorkspaceTx<'_>,
+        id: Uuid,
+        account: &str,
+        generation: i32,
+        required: &[String],
+    ) -> Result<bool, EntryError> {
+        Ok(generation>0 && w.tx.query_opt(&format!("SELECT 1 FROM {} i WHERE i.id=$1 AND i.account_id=$2 AND i.generation=$3
+            AND i.status='connected' AND i.scopes @> $4::text[] AND ((i.ownership='personal' AND i.membership_id=$5 AND i.user_id=$6)
+            OR (i.ownership='shared' AND EXISTS(SELECT FROM {} g WHERE g.integration_id=i.id AND
+              (g.grantee='workspace' OR g.membership_id=$5 OR EXISTS(SELECT FROM {} mt WHERE mt.team_id=g.team_id AND mt.membership_id=$5)))))",
+            w.table("tf_google_integrations"),w.table("tf_google_grants"),w.table("tf_member_teams")),
+            &[&id,&account,&generation,&required,&self.actor.membership_id,&self.actor.user_id]).await?.is_some())
+    }
+
+    async fn owned_chat(
+        &self,
+        w: &WorkspaceTx<'_>,
+        id: Uuid,
+        ordinary: bool,
+    ) -> Result<bool, EntryError> {
+        Ok(w.tx.query_opt(&format!("SELECT 1 FROM {} c WHERE c.id=$1 AND c.kind='private' AND c.deleted_at IS NULL
+            AND c.owner_user_id=$2 AND c.owner_membership_id=$3 AND (c.project_id IS NULL OR EXISTS(
+              SELECT FROM {} p JOIN {} m ON m.project_id=p.id WHERE p.id=c.project_id AND p.archived_at IS NULL AND m.membership_id=$3 AND m.removed_at IS NULL))
+            AND (NOT $4 OR (NOT EXISTS(SELECT FROM {} WHERE conversation_id=$1) AND NOT EXISTS(SELECT FROM {} WHERE conversation_id=$1)))",
+            w.table("tf_conversations"),w.table("tf_projects"),w.table("tf_project_members"),w.table("tf_slack_dm_roots"),w.table("tf_slack_default_turns")),
+            &[&id,&self.actor.user_id,&self.actor.membership_id,&ordinary]).await?.is_some())
+    }
+
+    async fn integration(
+        &self,
+        w: &WorkspaceTx<'_>,
+        id: Uuid,
+        source: Uuid,
+        versions: Option<(i32, i32)>,
+        permissions: &[String],
+    ) -> Result<bool, EntryError> {
+        Ok(w.tx.query_opt(&format!("SELECT 1 FROM {} i JOIN {} s ON s.integration_id=i.id WHERE i.id=$1 AND s.id=$2
+            AND i.enabled AND i.deleted_at IS NULL AND ($3::integer IS NULL OR (i.generation=$3 AND i.grants_version=$4))
+            AND NOT EXISTS(SELECT FROM unnest(ARRAY['read','use']) p WHERE NOT EXISTS(
+                SELECT FROM {} g WHERE g.integration_id=i.id AND g.membership_id=$5 AND g.permission=p
+                UNION ALL SELECT FROM {} g JOIN {teams} mt ON mt.team_id=g.team_id WHERE g.integration_id=i.id AND mt.membership_id=$5 AND g.permission=p))
+            AND NOT EXISTS(SELECT FROM unnest($6::text[]) p WHERE NOT EXISTS(
+                SELECT FROM {} g WHERE g.source_id=s.id AND g.membership_id=$5 AND g.permission=p
+                UNION ALL SELECT FROM {} g JOIN {teams} mt ON mt.team_id=g.team_id WHERE g.source_id=s.id AND mt.membership_id=$5 AND g.permission=p))",
+            w.table("tf_integrations"),w.table("tf_integration_sources"),w.table("tf_integration_person_grants"),
+            w.table("tf_integration_grants"),w.table("tf_integration_source_person_grants"),w.table("tf_integration_source_grants"),teams=w.table("tf_member_teams")),
+            &[&id,&source,&versions.map(|v|v.0),&versions.map(|v|v.1),&self.actor.membership_id,&permissions]).await?.is_some())
+    }
+
+    async fn github(
+        &mut self,
+        w: &WorkspaceTx<'_>,
+        origin: Origin,
+        generation: i32,
+        selection_version: i32,
+        binding: Binding,
+    ) -> Result<Option<&'static str>, EntryError> {
+        let denied = Some(REVOKED);
+        let Some(revision) = self
+            .github_selection(w, &origin, generation, selection_version, &binding)
+            .await?
+        else {
+            return Ok(denied);
+        };
+        let result = self.checks.decision(GitHubCheck {
+            workspace: self.workspace,
+            user: self.actor.user_id.clone(),
+            membership: self.actor.membership_id,
+            origin,
+            generation,
+            selection_version,
+            revision,
+            binding,
+        });
+        Ok(match result {
+            Decision::Granted => None,
+            Decision::Changed => Some(CHANGED),
+            _ => denied,
+        })
+    }
+
+    async fn github_selection(
+        &self,
+        w: &WorkspaceTx<'_>,
+        origin: &Origin,
+        generation: i32,
+        selection_version: i32,
+        binding: &Binding,
+    ) -> Result<Option<String>, EntryError> {
+        let membership = self.actor.membership_id;
+        if selection_version <= 0 || generation <= 0 {
+            return Ok(None);
+        }
+        let (selection, column, id, chat) = match *origin {
+            Origin::Chat { conversation_id } => {
+                if !self.owned_chat(w, conversation_id, true).await? {
+                    return Ok(None);
+                }
+                (
+                    w.table("tf_github_chat_selection"),
+                    "conversation_id",
+                    conversation_id,
+                    true,
+                )
+            }
+            Origin::Task {
+                task_id,
+                generation,
+            } => {
+                if w.tx.query_opt(&format!("SELECT FROM {} WHERE id=$1 AND owner_user_id=$2 AND owner_membership_id=$3 AND generation >= $4::bigint",
+                    w.table("tf_agent_tasks")), &[&task_id,&self.actor.user_id,&membership,&i64::from(generation)]).await?.is_none(){return Ok(None)}
+                (
+                    w.table("tf_github_task_selection"),
+                    "task_id",
+                    task_id,
+                    false,
+                )
+            }
+        };
+        let selected=match binding {
+            Binding::Personal{account_id,..}=>w.tx.query_opt(&format!("SELECT concat_ws(':',s.xmin,a.xmin) FROM {selection} s JOIN {} a ON a.id=s.account_id
+                WHERE s.{column}=$1 AND s.version=$2 AND a.id=$3 AND a.generation=$4 AND s.account_generation=a.generation
+                AND a.owner_membership_id=$5 AND a.state='active' AND a.credential IS NOT NULL AND (NOT $6 OR a.use_for_chat)
+                AND (a.expires_at IS NULL OR a.expires_at>clock_timestamp())",w.table("tf_github_accounts")),
+                &[&id,&selection_version,account_id,&generation,&membership,&chat]).await?,
+            Binding::Team{integration_id,source_id,grants_version,permissions,proof}=>{
+                if *grants_version<=0 || permissions.as_slice()!=[proof.operation.permission()] ||
+                    !self.integration(w,*integration_id,*source_id,Some((generation,*grants_version)),permissions).await? {return Ok(None)}
+                w.tx.query_opt(&format!("SELECT concat_ws(':',s.xmin,i.xmin,r.xmin) FROM {selection} s
+                    JOIN {} i ON i.id=s.integration_id JOIN {} r ON r.integration_id=i.id
+                    WHERE s.{column}=$1 AND s.version=$2 AND i.id=$3 AND s.integration_generation=$4
+                    AND s.investigation AND s.account_id IS NULL AND r.id=$5 AND i.credential IS NOT NULL",w.table("tf_integrations"),w.table("tf_integration_sources")),
+                    &[&id,&selection_version,integration_id,&generation,source_id]).await?
+            },
+        };
+        Ok(selected.map(|r| r.try_get(0)).transpose()?)
+    }
+
+    async fn local(
+        &self,
+        w: &WorkspaceTx<'_>,
+        local: Local,
+        project: bool,
+    ) -> Result<bool, EntryError> {
+        let project_allowed = matches!(
+            local,
+            Local::Table { .. }
+                | Local::TableRows { .. }
+                | Local::TableSchema { .. }
+                | Local::TulipfarmFile { .. }
+                | Local::LibraryFile { .. }
+        );
+        if project && !project_allowed {
+            return Ok(false);
+        }
+        match local {
+            Local::Table { table_id }
+            | Local::TableRows { table_id, .. }
+            | Local::TableSchema { table_id, .. } => {
+                let valid = match local {
+                    Local::TableRows { ref revision, .. }
+                    | Local::TableSchema { ref revision, .. } => {
+                        let column = if matches!(local, Local::TableRows { .. }) {
+                            "applied_revision"
+                        } else {
+                            "target_revision"
+                        };
+                        w.tx.query_opt(
+                            &format!(
+                                "SELECT FROM {} WHERE id=$1 AND {column}::text=$2",
+                                w.table("tf_table_catalog")
+                            ),
+                            &[&table_id, revision],
+                        )
+                        .await?
+                        .is_some()
+                    }
+                    _ => true,
+                };
+                if !valid {
+                    return Ok(false);
+                }
+                if project
+                    && !allowed(
+                        can_access_table(w.tx, w.schema, &self.actor, table_id, "table.row.read")
+                            .await
+                            .and_then(|ok| ok.then_some(()).ok_or(AccessError::Denied)),
+                        w.version,
+                    )?
+                {
+                    return Ok(false);
+                }
+            }
+            Local::McpIntegration {
+                integration_id,
+                authorization_epoch,
+                catalog,
+            } => {
+                if authorization_epoch <= 0 || catalog == Some(false) {
+                    return Ok(false);
+                }
+                let m = self.actor.membership_id;
+                return Ok(w.tx.query_opt(&format!("SELECT 1 FROM {} c WHERE c.id=$1 AND c.authorization_epoch=$2 AND c.lifecycle='active' AND c.credential IS NOT NULL
+                    AND ((c.ownership='personal' AND c.owner_membership_id=$3) OR (c.ownership='shared' AND (c.shared_with_workspace
+                    OR EXISTS(SELECT FROM {} WHERE integration_id=c.id AND membership_id=$3)
+                    OR EXISTS(SELECT FROM {} g JOIN {} t ON t.team_id=g.team_id WHERE g.integration_id=c.id AND t.membership_id=$3))))",
+                    w.table("tf_mcp_integrations"),w.table("tf_mcp_member_grants"),w.table("tf_mcp_team_grants"),w.table("tf_member_teams")),
+                    &[&integration_id,&authorization_epoch,&m]).await?.is_some());
+            }
+            Local::CreationTeam { ref authority, .. }
+                if !matches!(authority.as_str(), "agent" | "table") =>
+            {
+                return Ok(false);
+            }
+            Local::WorkflowProvider { generation, .. } if generation <= 0 => return Ok(false),
+            Local::TulipfarmFile { ref read, .. }
+            | Local::LibraryFile {
+                read: Some(ref read),
+                ..
+            } if !read.valid(false) => return Ok(false),
+            _ => {}
+        }
+        allowed(
+            require_table_sources(
+                w.tx,
+                w.schema,
+                self.workspace,
+                &self.actor,
+                &[serde_json::to_value(local).map_err(|_| EntryError::Internal)?],
+            )
+            .await,
+            w.version,
+        )
+    }
+}

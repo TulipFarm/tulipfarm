@@ -274,6 +274,9 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y protobuf-compiler
           cargo build --locked -p tulipfarm-api
+      - name: Verify native conversation parity
+        if: matrix.group == 'workspace'
+        run: pnpm --filter @tulipfarm/api test:native-conversations
       - name: Run workspace integration checks in parallel
         if: matrix.group == 'workspace'
         env:
