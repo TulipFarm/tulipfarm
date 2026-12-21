@@ -12,14 +12,30 @@ use tulipfarm_workspaces::{ConversationRead, EntryError};
 use uuid::Uuid;
 
 pub(super) const DETAIL: &str = "/v1/workspaces/:workspaceId/conversations/:chatId";
+pub(super) const PLANS: &str = "/v1/workspaces/:workspaceId/conversations/:chatId/plans";
 
-fn failure(error: EntryError) -> Response {
+pub(super) fn projection(label: &str) -> Option<ConversationRead> {
+    match label {
+        DETAIL => Some(ConversationRead::Detail),
+        PLANS => Some(ConversationRead::Plans),
+        _ => None,
+    }
+}
+
+fn failure(read: ConversationRead, error: EntryError) -> Response {
     let (status, message) = match error {
         EntryError::Disabled | EntryError::MembershipDenied => (StatusCode::NOT_FOUND, "not-found"),
+        EntryError::NotFound if read == ConversationRead::Plans => {
+            (StatusCode::NOT_FOUND, "plan-not-found")
+        }
         EntryError::NotFound => (StatusCode::NOT_FOUND, "conversation-not-found"),
         EntryError::Invalid => (StatusCode::BAD_REQUEST, "invalid-request"),
         EntryError::Temporary => (StatusCode::SERVICE_UNAVAILABLE, "temporarily-unavailable"),
         EntryError::Updating => (StatusCode::SERVICE_UNAVAILABLE, "workspace-updating"),
+        EntryError::Unavailable | EntryError::Internal if read == ConversationRead::Plans => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "plan-operation-unavailable",
+        ),
         EntryError::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "conversations-unavailable"),
         EntryError::Internal => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -48,12 +64,17 @@ pub(super) async fn respond(
     collection: Option<&Collection>,
     request: Request,
     ip: IpAddr,
+    read: ConversationRead,
 ) -> Response {
+    let failure = |error| failure(read, error);
     let Some(collection) = collection else {
         return failure(EntryError::Unavailable);
     };
     let (parts, _) = request.into_parts();
     let mut path = parts.uri.path().rsplit('/');
+    if read == ConversationRead::Plans {
+        path.next();
+    }
     let (Some(chat), Some(workspace)) = (path.next(), path.nth(1)) else {
         return failure(EntryError::Invalid);
     };
@@ -85,7 +106,7 @@ pub(super) async fn respond(
     };
     match collection
         .store
-        .read_conversation(&user, workspace, chat, ConversationRead::Detail)
+        .read_conversation(&user, workspace, chat, read)
         .await
     {
         Ok(value) => Json(value).into_response(),

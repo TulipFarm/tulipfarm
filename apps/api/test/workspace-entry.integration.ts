@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { escapeIdentifier, escapeLiteral } from 'pg';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
+import { lockRolloutTarget } from '../../../packages/workspace-storage/src/migrations.ts';
 import {
   fixture,
   markWorkspaceReady,
@@ -81,6 +82,8 @@ test('workspace entry through the public listener checks live membership and rem
     EMAIL_DELIVERY_KEY_ID: 'test',
     EMAIL_DELIVERY_KEY: randomBytes(32).toString('hex'),
   });
+  const historical = await db.create(db.baseline.slice(0, 27));
+  await lockRolloutTarget(db.platform, db.baseline, true);
   const item = await db.create();
   process.env.TULIPFARM_API_ROLE = 'requests';
   process.env.TEMPORAL_ADDRESS = '127.0.0.1:1';
@@ -128,29 +131,42 @@ test('workspace entry through the public listener checks live membership and rem
     await registry.end();
   }
   const membershipId = randomUUID();
-  await db.platform.query(`INSERT INTO ${memberships}(id,user_id,role) VALUES($1,$2,'member')`, [
-    membershipId,
-    member.id,
-  ]);
-  await markWorkspaceReady(db.platform, item.id);
-  await db.platform.query('UPDATE app.workspace_storage SET runtime_credential=$2 WHERE workspace_id=$1', [
-    item.id,
-    encryptCredential(
-      db.login(item),
-      { workspaceId: item.id, generation: 1, capability: 'runtime' },
-      { key, keyId: 'test' },
-    ),
-  ]);
   await db.platform.query(
     `UPDATE app.workspaces SET slug='entry',soul_commit=$2,soul_bucket='b',soul_key='k',ready_at=now() WHERE id=$1`,
     [item.id, 'a'.repeat(40)],
   );
   const chat = randomUUID();
   const detail = `/v1/workspaces/${item.id}/conversations/${chat}`;
-  await db.platform.query(
-    `INSERT INTO ${qualified(item.names.schema, 'tf_conversations')}(id,owner_user_id,owner_membership_id,next_message_sequence) VALUES($1,$2,$3,1)`,
-    [chat, member.id, membershipId],
-  );
+  const plans = `${detail}/plans`;
+  async function seedChat(workspace: typeof item, title: string) {
+    const table = (name: string) => qualified(workspace.names.schema, name);
+    await db.platform.query(`INSERT INTO ${table('tf_memberships')}(id,user_id,role) VALUES($1,$2,'member')`, [
+      membershipId,
+      member.id,
+    ]);
+    await markWorkspaceReady(db.platform, workspace.id);
+    await db.platform.query('UPDATE app.workspace_storage SET runtime_credential=$2 WHERE workspace_id=$1', [
+      workspace.id,
+      encryptCredential(
+        db.login(workspace),
+        { workspaceId: workspace.id, generation: 1, capability: 'runtime' },
+        { key, keyId: 'test' },
+      ),
+    ]);
+    await db.platform.query(
+      `INSERT INTO ${table('tf_conversations')}(id,owner_user_id,owner_membership_id,next_message_sequence) VALUES($1,$2,$3,1)`,
+      [chat, member.id, membershipId],
+    );
+    await db.platform.query(
+      `WITH p AS (
+        INSERT INTO ${table('tf_agent_plans')}(id,conversation_id,starter_user_id,starter_membership_id,title,lifecycle,budget)
+        VALUES(gen_random_uuid(),$1,$2,$3,$4,'completed','{}') RETURNING id)
+       INSERT INTO ${table('tf_agent_plan_tasks')}(id,plan_id,key,position,kind,order_mode,title,state,created_version)
+       SELECT gen_random_uuid(),id,'review',0,'work','serial','Review','completed',0 FROM p`,
+      [chat, member.id, membershipId, title],
+    );
+  }
+  await seedChat(item, 'Current');
   async function read(url: string, status: number, cookie: string, method: 'GET' | 'HEAD' = 'GET', extra = {}) {
     const headers = { origin, cookie, ...extra };
     const expected = await app.inject({ url, method, headers });
@@ -170,7 +186,10 @@ test('workspace entry through the public listener checks live membership and rem
     ])
       assert.equal(actual.headers[name], expected.headers[name], name);
     if (method === 'HEAD') assert.equal(actual.body, '');
-    else assert.deepEqual(actual.json(), expected.json());
+    else {
+      assert.deepEqual(actual.json(), expected.json());
+      return actual.json();
+    }
   }
   await read(detail, 200, member.cookie);
   await read(detail, 200, member.cookie, 'HEAD', { origin: 'null' });
@@ -178,11 +197,31 @@ test('workspace entry through the public listener checks live membership and rem
   await read(detail, 401, member.cookie, 'GET', { 'x-tulipfarm-expected-session': randomUUID() });
   await read(detail, 404, other.cookie);
   await read(detail.replace(chat, 'invalid'), 400, member.cookie);
-  for (const suffix of ['/plans', '/messages', '/plans/']) {
+  const [current] = (await read(plans, 200, member.cookie)).plans;
+  assert.equal(current.title, 'Current');
+  assert.equal(current.counts.completed, 1);
+  assert.equal(current.canControl, true);
+  await read(plans, 200, member.cookie, 'HEAD', { origin: 'https://other.example' });
+  await read(plans, 401, '');
+  await read(plans, 401, member.cookie, 'GET', { 'x-tulipfarm-expected-session': randomUUID() });
+  await read(plans, 404, other.cookie);
+  await read(plans.replace(chat, 'invalid'), 400, member.cookie);
+  await read(plans.replace(chat, randomUUID()), 404, member.cookie);
+  await seedChat(historical, 'Historical');
+  const [previous] = (await read(plans.replace(item.id, historical.id), 200, member.cookie)).plans;
+  assert.equal(previous.title, 'Historical');
+  assert.equal(previous.contentRevision, 1);
+  assert.equal(previous.counts.completed, 1);
+  const beforePost = hits;
+  await front.inject({ url: plans, method: 'POST', headers: { origin, cookie: member.cookie } });
+  assert.equal(hits, beforePost + 1);
+  for (const suffix of ['/messages', '/plans/', '/plans/extra']) {
     const before = hits;
-    await front.inject({ url: detail + suffix, headers: { origin, cookie: member.cookie } });
+    const response = await front.inject({ url: detail + suffix, headers: { origin, cookie: member.cookie } });
     assert.equal(hits, before + 1);
+    if (suffix === '/messages') assert.equal(response.statusCode, 200);
   }
+  await db.platform.query(`UPDATE app.api_rate_limits SET expires_at=now()-interval '1 second'`);
   const limited = await login('budget@example.test');
   const reverse = await login('reverse@example.test');
   const control = await login('control@example.test');
@@ -312,6 +351,7 @@ test('workspace entry through the public listener checks live membership and rem
   await request(member.cookie, me, 404, { error: 'not-found' });
   assert.equal(revokeAfterAdmission, false);
   await read(detail, 404, member.cookie);
+  await read(plans, 404, member.cookie);
   await missing(member.cookie);
   assert.equal(await last(member.id), null);
   await db.platform.query(`UPDATE app.api_rate_limits SET expires_at=now()-interval '1 second'`);
@@ -321,9 +361,12 @@ test('workspace entry through the public listener checks live membership and rem
     assert.equal(response.statusCode, 401);
   }
   assert.equal((await front.inject({ url: detail, headers: anonymous })).statusCode, 429);
+  const beforeLimit = hits;
+  assert.equal((await front.inject({ url: plans, method: 'HEAD', headers: anonymous })).statusCode, 429);
+  assert.equal(hits, beforeLimit);
   assert.equal((await front.inject({ url: directoryUrl, headers: anonymous })).statusCode, 429);
   const changed = { ...limitedHeaders, 'x-tulipfarm-expected-session': randomUUID() };
-  for (let i = 34; i < 320; i++) {
+  for (let i = 35; i < 320; i++) {
     const response = await front.inject({
       url: i % 2 ? directoryUrl : detail,
       headers: { ...changed, 'x-forwarded-for': `192.0.2.${i % 250}` },
@@ -333,7 +376,7 @@ test('workspace entry through the public listener checks live membership and rem
   for (const url of [detail, directoryUrl])
     assert.equal((await front.inject({ url, headers: changed })).statusCode, 429);
   await db.databaseAdmin.query(`REVOKE UPDATE ON app.api_rate_limits FROM ${role}`);
-  for (const url of [detail, directoryUrl]) {
+  for (const url of [detail, plans, directoryUrl]) {
     const before = hits;
     const response = await front.inject({ url, headers: limitedHeaders });
     assert.equal(hits, before + Number(url === directoryUrl));
@@ -350,4 +393,5 @@ test('workspace entry through the public listener checks live membership and rem
   await missing(member.cookie);
   assert.equal(await last(member.id), null);
   await read(detail, 404, member.cookie);
+  await read(plans, 404, member.cookie);
 });

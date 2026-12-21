@@ -127,9 +127,10 @@ fn conversation_label(method: &Method, path: &str) -> &'static str {
     }
     match (parts.next(), parts.next()) {
         (None, None) => conversations::DETAIL,
-        _ if method == Method::HEAD => "fallback",
-        (Some("messages"), None) => "/v1/workspaces/:workspaceId/conversations/:chatId/messages",
-        (Some("plans"), None) => "/v1/workspaces/:workspaceId/conversations/:chatId/plans",
+        (Some("plans"), None) => conversations::PLANS,
+        (Some("messages"), None) if method == Method::GET => {
+            "/v1/workspaces/:workspaceId/conversations/:chatId/messages"
+        }
         _ => "fallback",
     }
 }
@@ -207,8 +208,9 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         if native {
             (policy.respond(request, ip, next).await, "rust")
         } else if let Some((address, client)) = &front.fallback {
-            if conversation == conversations::DETAIL {
-                let mut response = conversations::respond(collection.as_deref(), request, ip).await;
+            if let Some(read) = conversations::projection(conversation) {
+                let mut response =
+                    conversations::respond(collection.as_deref(), request, ip, read).await;
                 policy.decorate(&mut response);
                 response.headers_mut().insert(
                     header::CONTENT_TYPE,
@@ -445,6 +447,14 @@ mod tests {
                 format!("{template}{suffix}")
             );
             assert_eq!(conversation_label(&Method::POST, uri.path()), "fallback");
+            assert_eq!(
+                conversation_label(&Method::HEAD, uri.path()),
+                if suffix == "/messages" {
+                    "fallback"
+                } else {
+                    conversation_label(&Method::GET, uri.path())
+                }
+            );
             assert!(entry_route(&Method::GET, uri.path()).is_none());
         }
         for other in [
