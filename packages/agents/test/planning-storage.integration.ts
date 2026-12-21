@@ -85,8 +85,24 @@ test(
       );
       return { callId: id, summary: 'Read the live prerequisite.' };
     }
+    const fileId = randomUUID();
+    const owner = randomUUID();
+    await db.platform.query(`INSERT INTO ${table('tf_memberships')} (id,user_id,role) VALUES ($1,'owner','member')`, [
+      owner,
+    ]);
+    await db.platform.query(
+      `INSERT INTO ${table('tf_files')} (id,kind,name,creator_membership_id,ready) VALUES ($1,'folder','Research',$2,true)`,
+      [fileId, owner],
+    );
+    const shareFolder = () =>
+      db.platform.query(
+        `INSERT INTO ${table('tf_file_grants')} (item_id,subject_kind,subject_id,role) VALUES ($1,'individual',$2,'viewer')`,
+        [fileId, w.membershipId],
+      );
+    await shareFolder();
     const good = await receipt(chat, 1, { available: true, channel: 'C_SYNTHETIC' }, 'slack.resolve', [
       { kind: 'personal-memory', membershipId: w.membershipId },
+      { kind: 'library-file', fileId, membershipId: w.membershipId, read: null },
     ]);
     const othersMemory = await receipt(chat, 5, { available: true }, 'slack.resolve', [
       { kind: 'personal-memory', membershipId: randomUUID() },
@@ -211,7 +227,20 @@ test(
     assert.equal(approved.approval.approvedByMembershipId, w.membershipId);
     assert.equal(approved.approval.timeZone, 'Europe/London');
     assert.deepEqual(approved.changesSinceApproval, []);
-    await scheduler.step(w.id, created.id);
+    await t.test('plan reads and scheduling recheck revoked and restored library access', async () => {
+      await db.platform.query(`DELETE FROM ${table('tf_file_grants')} WHERE item_id=$1 AND subject_id=$2`, [
+        fileId,
+        w.membershipId,
+      ]);
+      await assert.rejects(plans.read(w.id, w.userId, created.id), AccessDenied);
+      await scheduler.step(w.id, created.id);
+      await shareFolder();
+      const blocked = await plans.read(w.id, w.userId, created.id);
+      assert.equal(blocked.tasks.find(task => task.key === 'agent').state, 'blocked');
+      await scheduler.step(w.id, created.id);
+      const recovered = await plans.read(w.id, w.userId, created.id);
+      assert.equal(recovered.tasks.find(task => task.key === 'agent').state, 'ready');
+    });
     assert.equal(
       (
         await db.platform.query(
