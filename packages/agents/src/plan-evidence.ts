@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { HumanActor } from '@tulipfarm/access';
 import { sourceDependencySchema } from '@tulipfarm/access/source-dependencies';
+import { bindFileSources } from '@tulipfarm/conversations/file-references';
 import { toolOutcomeStatus } from '@tulipfarm/conversations/tool-activity';
 import { requireDraftSources } from './draft-sources.ts';
 import { PlanGraphError, type planEvidenceSchema } from './plan-contracts.ts';
@@ -85,6 +86,6 @@ export async function requirePlanEvidence(
     throw new PlanGraphError('planning-evidence');
   }
   const sources = receipts.flatMap(receipt => [...receipt.sources, ...receipt.output!.sources]);
-  await requireDraftSources(tx, actor, sources, undefined, undefined, false, true);
+  await requireDraftSources(bindFileSources(tx), actor, sources, undefined, undefined, false, true);
   return sources;
 }
