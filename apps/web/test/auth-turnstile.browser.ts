@@ -44,7 +44,8 @@ test(
         panel.style.cssText = 'position:fixed;inset:auto 0 0;height:90px;z-index:50';
         document.body.append(panel);
       });
-      for (const name of ['Back', 'Next']) {
+      await page.getByRole('button', { name: 'Qualify leads', exact: true }).click();
+      for (const name of ['Back', 'Run with sample data', 'Skip for now']) {
         const action = page.getByRole('button', { name, exact: true });
         await action.waitFor();
         assert.ok(
@@ -58,15 +59,12 @@ test(
           `${name} must be above the consent banner`,
         );
       }
-      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByRole('button', { name: 'Skip for now' }).click();
       await page.evaluate(() => {
         document.documentElement.style.removeProperty('--consent-inset');
         document.getElementById('consent-fixture').remove();
       });
-      await page.getByRole('button', { name: 'Next', exact: true }).click();
-      await page.getByRole('button', { name: 'Set up an agent instead' }).click();
-      await page.getByText('Step 5', { exact: true }).waitFor();
-      await page.getByRole('button', { name: 'Get started' }).click();
+      await page.getByText('Step 3', { exact: true }).waitFor();
       await page.getByRole('heading', { name: 'Create your account' }).waitFor();
       assert.equal(checkedSlugs.length, 0, 'Guided onboarding does not prompt for a workspace URL');
       const widget = page.getByText('Test verification widget');
@@ -84,7 +82,7 @@ test(
       );
       assert.equal(
         await page
-          .getByRole('region', { name: 'Create your account' })
+          .getByRole('navigation', { name: 'Onboarding navigation' })
           .getByRole('link', { name: 'Log in' })
           .getAttribute('href'),
         '/login?redirect=%2F',

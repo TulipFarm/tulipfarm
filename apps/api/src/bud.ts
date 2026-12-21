@@ -35,7 +35,11 @@ const schema = (operationId: string, body?: z.ZodType) => ({
   params: validation.json(params),
   ...(body ? { body: validation.json(body) } : {}),
   response: {
-    200: validation.json(budStateSchema),
+    200: validation.json(
+      operationId === 'getBudV1'
+        ? z.union([budStateSchema, z.strictObject({ initialized: z.literal(false) })])
+        : budStateSchema,
+    ),
     400: failure,
     401: failure,
     403: failure,
@@ -131,9 +135,14 @@ export function registerBud(
       app.log.error('Bud operation failed');
       return reply.code(500).send({ error: 'bud-operation-failed' });
     });
-    routes.get('/workspaces/:workspaceId/bud', { logLevel: 'silent', schema: schema('getBudV1') }, request =>
-      dependencies.service.read(params.parse(request.params).workspaceId, user(request)),
-    );
+    routes.get('/workspaces/:workspaceId/bud', { logLevel: 'silent', schema: schema('getBudV1') }, async request => {
+      try {
+        return await dependencies.service.read(params.parse(request.params).workspaceId, user(request));
+      } catch (error) {
+        if (error instanceof BudConflict && error.message === 'bud-not-initialized') return { initialized: false };
+        throw error;
+      }
+    });
     routes.post(
       '/workspaces/:workspaceId/bud',
       { logLevel: 'silent', schema: schema('commandBudV1', budCommandSchema) },

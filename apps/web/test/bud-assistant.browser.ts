@@ -177,8 +177,8 @@ test(
               };
             } else if (command.kind === 'undo-preference') state.preferences = [];
           }
-          json = state ?? { error: 'bud-not-initialized' };
-          status = state ? 200 : 409;
+          json = state ?? { initialized: false };
+          status = 200;
         } else if (request.method() === 'PUT' && path.includes(`/conversations/${chatId}/messages/`)) {
           const command = request.postDataJSON();
           if (failSend) return route.fulfill({ status: 400, json: { error: 'invalid-input' } });
@@ -233,10 +233,21 @@ test(
       const budChat = page.locator('[data-bud-conversation]');
       const composer = budChat.getByRole('textbox', { name: 'Message', exact: true });
       const budButton = page.getByRole('button', { name: 'Bud Personal agent', exact: true });
+      const budRequests: string[] = [];
+      page.on('response', response => {
+        if (new URL(response.url()).pathname.endsWith('/bud') && response.request().method() === 'GET')
+          budRequests.push(`GET ${response.status()}`);
+      });
+      page.on('request', request => {
+        if (new URL(request.url()).pathname.endsWith('/bud') && request.method() === 'POST') budRequests.push('POST');
+      });
       await page.goto(`${origin}/acme/chat`);
       await budButton.waitFor();
       assert.equal(await page.locator('[aria-label="Bud assistant"]').count(), 0);
       while (!commands.some(command => command.kind === 'bootstrap')) await delay(50);
+      const bootstrap = budRequests.indexOf('POST');
+      assert.ok(bootstrap > 0, 'bootstrap requires an earlier successful read');
+      assert.ok(budRequests.slice(0, bootstrap).every(event => event === 'GET 200'));
       await delay(1000);
       assert.equal(new URL(page.url()).pathname, '/acme/chat', 'a new member is not sent to a Bud chat');
       assert.equal(history.length, 0, 'no greeting before the member opens Bud');

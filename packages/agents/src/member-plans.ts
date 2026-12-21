@@ -96,6 +96,7 @@ export async function memberPlans(input: {
   model: string;
   familyId?: string | null;
   preferredConnectionId?: string | null;
+  ownerOnly?: boolean;
 }) {
   const { credentials, subscriptions, workspaceId } = input;
   const targetLower = input.model.toLowerCase();
@@ -110,6 +111,7 @@ export async function memberPlans(input: {
           input.preferredConnectionId ?? null,
         )
       ).filter(candidate => {
+        if (input.ownerOnly && (!input.caller || candidate.ownerMembershipId !== input.caller)) return false;
         if (requiredPrefix && !candidate.connectionId.replaceAll('-', '').toLowerCase().startsWith(requiredPrefix)) {
           return false;
         }

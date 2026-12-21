@@ -47,6 +47,7 @@ export const help = () => import('@/pages/help');
 export const calendar = () => import('@/pages/calendar');
 export const skillsCreateForm = () => import('@/features/skills/create-form');
 export const workflows = () => import('@/pages/workflows');
+export const operations = () => import('@/pages/operations');
 export const soulExplorer = () => import('@/pages/soul-explorer');
 export const appsList = () => import('@/features/apps/list');
 export const knowledge = () => import('@/pages/knowledge');

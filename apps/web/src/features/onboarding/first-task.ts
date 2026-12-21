@@ -1,17 +1,12 @@
-import {
-  onboardingTools,
-  type OnboardingToolId,
-  type OnboardingWorkAreaId,
-} from '@tulipfarm/workspaces/onboarding-catalog';
+import { onboardingTools, type OnboardingToolId } from '@tulipfarm/workspaces/onboarding-catalog';
 
 export type FirstTask = { id: string; title: string; prompt: string };
 
-type Example = FirstTask & { areas: OnboardingWorkAreaId[]; tools: OnboardingToolId[]; toolTitle?: string };
+type Example = FirstTask & { tools: OnboardingToolId[]; toolTitle?: string };
 
 const examples: Example[] = [
   {
     id: 'reply',
-    areas: ['customer-support'],
     tools: ['zendesk', 'gmail', 'shopify', 'google', 'microsoft'],
     toolTitle: 'Draft a reply in {tool}',
     title: 'Draft a reply to a customer',
@@ -20,7 +15,6 @@ const examples: Example[] = [
   },
   {
     id: 'notes',
-    areas: ['productivity'],
     tools: ['trello', 'asana', 'clickup', 'notion', 'google-calendar', 'microsoft'],
     toolTitle: 'Plan tasks for {tool}',
     title: 'Turn meeting notes into tasks',
@@ -29,7 +23,6 @@ const examples: Example[] = [
   },
   {
     id: 'bug',
-    areas: ['engineering'],
     tools: ['github', 'gitlab', 'linear', 'jira'],
     title: 'Draft a bug report',
     toolTitle: 'Draft a {tool} issue',
@@ -38,7 +31,6 @@ const examples: Example[] = [
   },
   {
     id: 'design',
-    areas: ['design'],
     tools: ['figma'],
     title: 'Review a checkout flow',
     toolTitle: 'Draft {tool} review notes',
@@ -47,7 +39,6 @@ const examples: Example[] = [
   },
   {
     id: 'launch',
-    areas: ['marketing'],
     tools: ['slack', 'discord', 'gmail', 'shopify'],
     title: 'Write a launch announcement',
     toolTitle: 'Draft a launch post for {tool}',
@@ -56,7 +47,6 @@ const examples: Example[] = [
   },
   {
     id: 'brief',
-    areas: ['product', 'design'],
     tools: ['notion', 'confluence', 'google-drive', 'dropbox'],
     title: 'Write a product brief',
     toolTitle: 'Draft a brief for {tool}',
@@ -65,7 +55,6 @@ const examples: Example[] = [
   },
   {
     id: 'payments',
-    areas: ['ops-finance'],
     tools: ['stripe', 'airtable', 'google-sheets'],
     title: 'Review overdue invoices',
     toolTitle: 'Summarize {tool} invoices',
@@ -74,7 +63,6 @@ const examples: Example[] = [
   },
   {
     id: 'interview',
-    areas: ['recruiting-people'],
     tools: ['calendly', 'google-calendar', 'google', 'microsoft'],
     title: 'Plan a candidate interview',
     toolTitle: 'Draft a {tool} interview invite',
@@ -83,7 +71,6 @@ const examples: Example[] = [
   },
   {
     id: 'follow-up',
-    areas: ['sales'],
     tools: ['hubspot', 'gmail', 'calendly'],
     title: 'Draft a sales follow-up',
     toolTitle: 'Draft a {tool} follow-up',
@@ -92,16 +79,6 @@ const examples: Example[] = [
   },
   {
     id: 'update',
-    areas: [
-      'engineering',
-      'product',
-      'productivity',
-      'ops-finance',
-      'marketing',
-      'sales',
-      'customer-support',
-      'recruiting-people',
-    ],
     tools: ['slack', 'discord', 'google', 'microsoft'],
     title: 'Write a team update',
     toolTitle: 'Write a {tool} team update',
@@ -117,21 +94,6 @@ function formatTask(example: Example, tool?: (typeof onboardingTools)[number]): 
     title: example.toolTitle.replace('{tool}', tool.label),
     prompt: `Prepare a draft for ${tool.label} in this chat only. Use just the sample details below, without accessing any apps or sending anything. ${example.prompt}`,
   };
-}
-
-export function suggestTasks(areas: OnboardingWorkAreaId[], tools: OnboardingToolId[]) {
-  return examples
-    .map(example => {
-      const toolId = tools.find(id => example.tools.includes(id));
-      const tool = onboardingTools.find(item => item.id === toolId);
-      const areaMatch = example.areas.some(area => areas.includes(area));
-      const score = (areaMatch ? 3 : 0) + (tool ? 2 : 0) + (areaMatch && example.areas.length === 1 ? 1 : 0);
-      const fallback = example.id === 'notes' || example.id === 'update';
-      return { task: formatTask(example, tool), score: score || (fallback ? 1 : 0) };
-    })
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 3)
-    .map(item => item.task);
 }
 
 export function firstTaskFromHash(hash: string) {

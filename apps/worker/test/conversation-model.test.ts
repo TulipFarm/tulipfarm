@@ -11,6 +11,48 @@ import {
   roleModel,
 } from '../src/conversation-model.ts';
 import { chatTitleRoute, meteredReply } from '../src/conversation-activities.ts';
+import { customSample, cappedSampleCost, sampleReceipt } from '../src/operation-sample-model.ts';
+
+test('custom sample values are durable and generated text cannot override the rule', () => {
+  const definition = {
+    kind: 'custom',
+    title: 'Flag late deliveries',
+    threshold: 5,
+    metric: 'Days late',
+    action: 'Escalate',
+  };
+  const cases = [
+    { record: 'Juniper order', value: 5, draft: 'Check with shipping.' },
+    { record: 'Oak order', value: 3, draft: 'No follow-up.' },
+  ];
+  const result = customSample(definition, JSON.stringify({ ...definition, cases }));
+  assert.deepEqual(
+    result.cases.map(item => item.outcome),
+    ['Escalate', 'No action'],
+  );
+  const changed = customSample({ ...definition, threshold: 6 }, undefined, result);
+  assert.deepEqual(
+    changed.cases.map(item => item.value),
+    [5, 3],
+  );
+  assert.deepEqual(
+    changed.cases.map(item => item.outcome),
+    ['No action', 'No action'],
+  );
+  assert.equal(changed.cases[0].draft, undefined);
+  assert.throws(() => customSample(definition, JSON.stringify({ ...definition, cases: [cases[0]] })));
+  assert.throws(() => customSample(definition, JSON.stringify({ ...definition, cases: [cases[0], cases[0]] })));
+});
+
+test('sample settlement never substitutes a maximum for missing usage or exceeds the approved cost', () => {
+  assert.equal(cappedSampleCost(null, '25'), '0');
+  assert.equal(cappedSampleCost('11', '25'), '11');
+  assert.equal(cappedSampleCost('300', '25'), '25');
+  assert.deepEqual(sampleReceipt(null, '25'), { actual: '0', usageUnavailable: true });
+  assert.deepEqual(sampleReceipt('0', '25'), { actual: '0', usageUnavailable: false });
+  assert.deepEqual(sampleReceipt('11', '25'), { actual: '11', usageUnavailable: false });
+  assert.deepEqual(sampleReceipt('300', '25'), { actual: '25', usageUnavailable: false });
+});
 
 const runtime = { transaction: async () => assert.fail('An unavailable model must not reach storage') };
 const shippedCatalog = JSON.parse(readFileSync(shippedModelCatalogPath, 'utf8'));

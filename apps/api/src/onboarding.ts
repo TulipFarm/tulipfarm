@@ -34,6 +34,7 @@ import { routeValidation } from './route-validation.ts';
 import { workspaceUpdatingError } from './security.ts';
 import { workspaceLimitOptions } from './workspaces.ts';
 import { requestSession } from './request-session.ts';
+import { saveOperation } from './operation-drafts.ts';
 
 const validation = routeValidation({
   target: 'openapi-3.0',
@@ -140,8 +141,7 @@ export function registerOnboarding(
     );
     const preferences = resumeOnboardingSchema.extend({
       workspaceId: z.uuid(),
-      profile: onboardingDetailsSchema.shape.profile.unwrap(),
-      messages: onboardingDetailsSchema.shape.messages,
+      operation: onboardingDetailsSchema.shape.operation.unwrap(),
     });
     routes.post(
       '/onboarding/preferences',
@@ -164,11 +164,13 @@ export function registerOnboarding(
           [input.workspaceId, session.user.id, draft.id],
         );
         if (!workspace.rowCount) return reply.code(404).send({ error: 'Workspace unavailable.' });
-        await keepOnboardingProfile(pool, input.workspaceId, session.user.id, {
-          ...draft.details,
-          profile: input.profile,
-          messages: input.messages,
+        const result = await saveOperation(pool, session.user.id, input.workspaceId, {
+          id: draft.id,
+          revision: 0,
+          definition: input.operation,
+          preview: true,
         });
+        if (result === 'conflict') throw new OnboardingConflict();
         return { saved: true };
       },
     );
@@ -237,6 +239,15 @@ export function registerOnboarding(
             }
           }
           workspace = created!;
+        }
+        if (saved.details.operation) {
+          const result = await saveOperation(pool, session.user.id, workspace.id, {
+            id: saved.id,
+            revision: 0,
+            definition: saved.details.operation,
+            preview: true,
+          });
+          if (result === 'conflict') throw new OnboardingConflict();
         }
         await keepOnboardingProfile(pool, workspace.id, session.user.id, saved.details).catch((error: unknown) =>
           request.log.error({ err: error }, 'Onboarding profile could not be kept'),

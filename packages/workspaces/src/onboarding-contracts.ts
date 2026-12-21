@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { createWorkspaceSchema } from './contracts.ts';
+import { operationDefinitionSchema } from './operation-contracts.ts';
 import { onboardingGoalIds, onboardingPersonas, onboardingWorkAreaIds, starterAgentIds } from './onboarding-catalog.ts';
 
 export const onboardingTokenSchema = z.string().regex(/^[a-f0-9]{64}$/);
@@ -66,6 +67,7 @@ export const onboardingDetailsSchema = createWorkspaceSchema
   .pick({ name: true, slug: true })
   .extend({
     accountType: z.enum(['personal', 'business']),
+    operation: operationDefinitionSchema.optional(),
     autoSlug: z.boolean().optional(),
     messages: z
       .array(

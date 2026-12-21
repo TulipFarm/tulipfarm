@@ -5,7 +5,7 @@ import { Button } from '@tulipfarm/sprout/button';
 import { Label } from '@tulipfarm/sprout/label';
 import { RadioGroup, RadioGroupItem } from '@tulipfarm/sprout/radio-group';
 import { Textarea } from '@tulipfarm/sprout/textarea';
-import { BudRequestError, request } from '@/features/chat/bud-api';
+import { request } from '@/features/chat/bud-api';
 
 const styles: { value: OutputStyle; label: string; description: string; example: string }[] = [
   {
@@ -58,13 +58,7 @@ export function OutputStyleSetting({ workspaceId }: { workspaceId: string }) {
   async function read() {
     setLoad({ kind: 'loading' });
     const controller = AbortSignal.timeout(15_000);
-    const state = await request(workspaceId, controller)
-      .catch(error =>
-        error instanceof BudRequestError && error.message === 'bud-not-initialized'
-          ? request(workspaceId, controller, { kind: 'bootstrap' })
-          : null,
-      )
-      .catch(() => null);
+    const state = await request(workspaceId, controller).catch(() => null);
     if (!state) return setLoad({ kind: 'error' });
     setLoad({ kind: 'ready', style: state.outputStyle, custom: state.outputStyleCustom ?? '' });
     setStyle(state.outputStyle);

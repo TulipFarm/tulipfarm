@@ -1,4 +1,5 @@
 import { proxyActivities } from '@temporalio/workflow';
+import type { createOperationDispatch } from './operation-dispatch.ts';
 import type { EmailMessage } from '@tulipfarm/email';
 import type * as activities from './activities.ts';
 import type { createEmailDeliveryComposition } from './email-delivery-composition.ts';
@@ -10,6 +11,13 @@ export { conversationMaintenance } from './conversation-maintenance-workflows.ts
 export { slackLinkPrompt, slackDirectMessage, slackDirectMessageFiles, slackChannelAgent } from './slack-workflows.ts';
 export { gmailHeartbeat } from './google-heartbeat-workflows.ts';
 export { businessWorkflowV1 } from '@tulipfarm/workflows/temporal';
+export async function businessOperationV1(workspace: string, id: string) {
+  const activities = proxyActivities<ReturnType<typeof createOperationDispatch>['activities']>({
+    startToCloseTimeout: '45 seconds',
+    retry: { maximumAttempts: 3 },
+  });
+  await activities.evaluateBusinessOperation(workspace, id);
+}
 export { agentTaskStep, agentTaskRecovery } from './task-workflows.ts';
 export { agentPlanStep, agentPlanRecovery } from './plan-workflows.ts';
 export { planDocument } from './plan-document-workflows.ts';
