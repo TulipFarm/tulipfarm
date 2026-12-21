@@ -8,6 +8,41 @@ import { Client, Connection } from '@temporalio/client';
 import { createTaskComposition } from '../dist/task-composition.js';
 
 const workflowsPath = fileURLToPath(new URL('../dist/workflows.js', import.meta.url));
+test('a bounded wait rechecks once at its deadline without an external signal', { timeout: 30000 }, async t => {
+  const address = process.env.TASK_TEST_TEMPORAL_ADDRESS;
+  assert.ok(address);
+  const connection = await NativeConnection.connect({ address });
+  const clientConnection = await Connection.connect({ address });
+  t.after(async () => {
+    await clientConnection.close();
+    await connection.close();
+  });
+  const client = new Client({ connection: clientConnection });
+  const taskQueue = randomUUID();
+  let steps = 0;
+  const worker = await Worker.create({
+    connection,
+    taskQueue,
+    workflowsPath,
+    activities: {
+      processAgentTaskStep: async () =>
+        ++steps === 1 ? { kind: 'waiting', wakeAt: Date.now() + 500 } : { kind: 'terminal' },
+    },
+  });
+  await worker.runUntil(async () => {
+    const handle = await client.workflow.start('agentTaskStep', {
+      workflowId: randomUUID(),
+      taskQueue,
+      args: [randomUUID(), randomUUID()],
+      workflowExecutionTimeout: '10 seconds',
+    });
+    await handle.result();
+    const history = await handle.fetchHistory();
+    assert.equal(history.events.filter(event => event.timerFiredEventAttributes).length, 1);
+    assert.equal(steps, 2);
+  });
+});
+
 test('a waiting task resumes once after duplicate signals arrive between workers', { timeout: 60000 }, async t => {
   const address = process.env.TASK_TEST_TEMPORAL_ADDRESS;
   assert.ok(address, 'Owned Temporal is required');

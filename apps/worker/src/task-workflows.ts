@@ -70,7 +70,7 @@ export async function agentTaskStep(workspaceId: string, taskId: string): Promis
         return;
       case 'waiting':
         if (!observed) return;
-        await observed.wait();
+        await observed.wait(result.wakeAt === undefined ? undefined : Math.max(1, result.wakeAt - Date.now()));
         break;
       case 'accounting':
       case 'runnable':

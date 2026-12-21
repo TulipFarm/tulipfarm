@@ -6,7 +6,11 @@ import { recoverableTaskModels } from './task-model-accounting.ts';
 import { taskGitHubWaiting } from './github-tasks.ts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 
-export type TaskProgress = { kind: 'accounting' } | { kind: 'runnable' } | { kind: 'waiting' } | { kind: 'terminal' };
+export type TaskProgress =
+  | { kind: 'accounting' }
+  | { kind: 'runnable' }
+  | { kind: 'waiting'; wakeAt?: number }
+  | { kind: 'terminal' };
 
 export function createTaskProgress(runtime: AgentStorage) {
   return async (workspaceId: string, taskId: string): Promise<TaskProgress> => {
@@ -82,10 +86,11 @@ export function createTaskProgress(runtime: AgentStorage) {
         );
       if (secret.runnable) return { kind: 'runnable' };
       const handoff = await tx.client.query(
-        `SELECT 1 FROM ${relation(tx, 'tf_agent_task_runs')} b JOIN ${relation(tx, 'tf_agent_tool_calls')} c ON c.run_id=b.run_id WHERE b.task_id=$1 AND b.generation=$2 AND c.status='waiting' AND c.call->>'tool'='browser.handoff' AND (c.result->>'waitingUntil')::timestamptz<=clock_timestamp()`,
+        `SELECT min((c.result->>'waitingUntil')::timestamptz) AS deadline FROM ${relation(tx, 'tf_agent_task_runs')} b JOIN ${relation(tx, 'tf_agent_tool_calls')} c ON c.run_id=b.run_id WHERE b.task_id=$1 AND b.generation=$2 AND c.status='waiting' AND c.call->>'tool'='browser.handoff'`,
         [taskId, task.generation],
       );
-      if (handoff.rowCount) return { kind: 'runnable' };
+      const deadline = z.coerce.date().nullable().parse(handoff.rows[0].deadline);
+      if (deadline && deadline.getTime() <= Date.now()) return { kind: 'runnable' };
       const step = z
         .object({ proposal_id: z.uuid().nullable() })
         .optional()
@@ -97,7 +102,7 @@ export function createTaskProgress(runtime: AgentStorage) {
             )
           ).rows[0],
         );
-      if (!step?.proposal_id) return { kind: 'waiting' };
+      if (!step?.proposal_id) return deadline ? { kind: 'waiting', wakeAt: deadline.getTime() } : { kind: 'waiting' };
       let proposalId = step.proposal_id;
       for (let depth = 0; depth < 100; depth++) {
         const successor = z
