@@ -41,13 +41,20 @@ const repositoryQuery = (declarations: string, selection: string) =>
 const paging = ', $perPage: Int!, $after: String';
 const args = 'first: $perPage, after: $after';
 const singleFieldValue = fieldValue(args);
+const reviewComments = `nodes { id body viewerDidAuthor commit { oid } author { login } } ${pageInfo}`;
 
 export const githubGraphqlQueries = {
+  'pull.thread-comments': `query($threadId: ID!${paging}) {
+    target: node(id: $threadId) { ... on PullRequestReviewThread {
+      id repository { nameWithOwner } pullRequest { number headRefOid }
+      comments(${args}) { ${reviewComments} }
+    } }
+  }`,
   'pull.threads': repositoryQuery(
     `, $number: Int!${paging}`,
     `nameWithOwner pullRequest(number: $number) { number headRefOid reviewThreads(${args}) {
       nodes { id path line isResolved isOutdated viewerCanResolve viewerCanUnresolve
-        comments(first: 10) { nodes { id body viewerDidAuthor commit { oid } author { login } } ${pageInfo} }
+        comments(first: 10) { ${reviewComments} }
       } ${pageInfo}
     } }`,
   ),
@@ -134,6 +141,22 @@ export function parseGraphqlRead(value: unknown, operation: GitHubRead) {
   if (envelope.errors?.some(error => z.object({ type: z.literal('RATE_LIMITED') }).safeParse(error).success))
     throw new GitHubReadError('read-rate-limited');
   if (envelope.errors?.length || !envelope.data) throw new GitHubReadError('read-forbidden');
+  if (operation.kind === 'pull.thread-comments') {
+    const target = z
+      .object({
+        id: z.literal(operation.threadId),
+        repository: z.object({ nameWithOwner: z.string() }),
+        pullRequest: z.object({ number: z.literal(operation.number), headRefOid: z.literal(operation.headSha) }),
+        comments: reviewThread.shape.comments.extend({
+          nodes: z.array(reviewThread.shape.comments.shape.nodes.element),
+        }),
+      })
+      .parse(envelope.data.target);
+    if (target.repository.nameWithOwner.toLowerCase() !== `${operation.owner}/${operation.repo}`.toLowerCase())
+      throw new GitHubReadError('read-forbidden');
+    if (target.comments.nodes.length > operation.perPage) throw new GitHubReadError('read-limit');
+    return target;
+  }
   if (operation.kind === 'pull.threads') {
     const target = z
       .object({

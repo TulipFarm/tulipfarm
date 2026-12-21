@@ -110,6 +110,14 @@ export const githubReadSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.enum(['discussion.list', 'discussion.categories']), ...repo, ...cursor }),
   z.strictObject({ kind: z.literal('discussion.search'), query, ...cursor }),
   z.strictObject({ kind: z.literal('pull.threads'), ...repo, number, ...cursor }),
+  z.strictObject({
+    kind: z.literal('pull.thread-comments'),
+    ...repo,
+    number,
+    threadId: nodeId,
+    headSha: z.string().regex(/^[a-f0-9]{40}$/),
+    ...cursor,
+  }),
   z.strictObject({ kind: z.literal('discussion.comments'), ...repo, number, ...cursor }),
   z.strictObject({ kind: z.literal('discussion.replies'), ...repo, number, commentId: nodeId, ...cursor }),
 ]);

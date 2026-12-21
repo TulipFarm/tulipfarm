@@ -135,6 +135,39 @@ async function http(t, handle) {
   };
 }
 
+test('thread reply pages reject foreign repositories, threads, pull numbers and changed heads', async () => {
+  const operation = {
+    kind: 'pull.thread-comments',
+    ...repo,
+    number: 7,
+    threadId: 'T_1',
+    headSha: 'a'.repeat(40),
+    after: 'cursor-one',
+    perPage: 2,
+  };
+  const target = {
+    id: 'T_1',
+    repository: { nameWithOwner: 'octocat/private' },
+    pullRequest: { number: 7, headRefOid: operation.headSha },
+    comments: page([]),
+  };
+  const read = overrides =>
+    dispatchGitHubRead({
+      operation,
+      credential,
+      fetcher: async () => Response.json({ data: { target: { ...target, ...overrides } } }),
+    });
+  assert.deepEqual((await read({})).data.comments, page([]));
+  for (const change of [
+    { id: 'T_2' },
+    { repository: { nameWithOwner: 'octocat/other' } },
+    { pullRequest: { ...target.pullRequest, number: 8 } },
+    { pullRequest: { ...target.pullRequest, headRefOid: 'b'.repeat(40) } },
+  ]) {
+    await assert.rejects(read(change));
+  }
+});
+
 test('all fixed GraphQL reads execute against the published GitHub schema over HTTP and return private objects', async t => {
   const observed = [];
   const fetcher = await http(t, async (request, response) => {
@@ -178,38 +211,50 @@ test('all fixed GraphQL reads execute against the published GitHub schema over H
         },
         search: { ...page([{ ...discussion, __typename: 'Discussion' }]), discussionCount: 1 },
         node: ({ id }) =>
-          id === 'PVTI_1'
+          id === 'T_1'
             ? {
-                ...item,
-                fieldValueByName: ({ name }) => {
-                  assert.equal(name, 'Assignees');
-                  return {
-                    __typename: 'ProjectV2ItemFieldUserValue',
-                    field: { __typename: 'ProjectV2Field', id: 'PVTF_2', name },
-                    users: ({ first, after }) => {
-                      assert.equal(first, 2);
-                      assert.equal(after, 'cursor-one');
-                      return page([{ id: 'U_1', login: 'octocat' }]);
-                    },
-                  };
+                __typename: 'PullRequestReviewThread',
+                id,
+                repository: { nameWithOwner: 'octocat/private' },
+                pullRequest: { number: 7, headRefOid: 'a'.repeat(40) },
+                comments: ({ first, after }) => {
+                  assert.equal(first, 2);
+                  assert.equal(after, 'cursor-one');
+                  return page([]);
                 },
-                project: {
-                  id: 'PVT_1',
-                  number: 7,
-                  owner: {
-                    id: 'U_1',
-                    __typename: body.variables.ownerType === 'organization' ? 'Organization' : 'User',
-                    login: 'octocat',
-                  },
-                },
-                __typename: 'ProjectV2Item',
               }
-            : {
-                ...comment,
-                __typename: 'DiscussionComment',
-                discussion,
-                replies: page([{ ...comment, id: 'DC_2', replyTo: { id: 'DC_1' } }]),
-              },
+            : id === 'PVTI_1'
+              ? {
+                  ...item,
+                  fieldValueByName: ({ name }) => {
+                    assert.equal(name, 'Assignees');
+                    return {
+                      __typename: 'ProjectV2ItemFieldUserValue',
+                      field: { __typename: 'ProjectV2Field', id: 'PVTF_2', name },
+                      users: ({ first, after }) => {
+                        assert.equal(first, 2);
+                        assert.equal(after, 'cursor-one');
+                        return page([{ id: 'U_1', login: 'octocat' }]);
+                      },
+                    };
+                  },
+                  project: {
+                    id: 'PVT_1',
+                    number: 7,
+                    owner: {
+                      id: 'U_1',
+                      __typename: body.variables.ownerType === 'organization' ? 'Organization' : 'User',
+                      login: 'octocat',
+                    },
+                  },
+                  __typename: 'ProjectV2Item',
+                }
+              : {
+                  ...comment,
+                  __typename: 'DiscussionComment',
+                  discussion,
+                  replies: page([{ ...comment, id: 'DC_2', replyTo: { id: 'DC_1' } }]),
+                },
       },
     });
     assert.equal(result.errors, undefined, JSON.stringify(result.errors));
@@ -244,6 +289,8 @@ test('all fixed GraphQL reads execute against the published GitHub schema over H
       if (kind === 'project.item' || kind === 'project.item-field') operation.itemId = 'PVTI_1';
       if (kind === 'project.item-field') operation.fieldName = 'Assignees';
       if (kind === 'discussion.replies') operation.commentId = 'DC_1';
+      if (kind === 'pull.thread-comments')
+        Object.assign(operation, { number: 7, threadId: 'T_1', headSha: 'a'.repeat(40) });
       const result = await dispatchGitHubRead({ operation, credential, fetcher });
       assert.equal(result.transport, 'graphql');
       if (kind === 'project.read')
@@ -252,6 +299,7 @@ test('all fixed GraphQL reads execute against the published GitHub schema over H
           owner: { ...project.owner, __typename: ownerType === 'organization' ? 'Organization' : 'User' },
         });
       else if (kind === 'pull.threads') assert.deepEqual(result.data.reviewThreads, page([]));
+      else if (kind === 'pull.thread-comments') assert.deepEqual(result.data.comments, page([]));
       else if (kind === 'discussion.read') assert.equal(result.data.answer.body, 'Private answer');
       else if (kind === 'project.item') assert.equal(result.data.fieldValues.nodes[0].text, 'Review');
       else if (kind === 'project.item-field')
@@ -275,7 +323,7 @@ test('all fixed GraphQL reads execute against the published GitHub schema over H
       }
     }
   }
-  assert.equal(observed.length, 19);
+  assert.equal(observed.length, 20);
 });
 
 test('GraphQL errors, null roots, foreign nodes, oversized pages and arbitrary documents fail closed', async () => {

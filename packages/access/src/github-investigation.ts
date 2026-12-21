@@ -32,6 +32,7 @@ export function githubInvestigationPermissions(operation: GitHubRead): readonly 
     case 'pull.read':
     case 'pull.reviews':
     case 'pull.threads':
+    case 'pull.thread-comments':
     case 'pull.comments':
       return ['github.pulls.read'];
     case 'pull.diff':
