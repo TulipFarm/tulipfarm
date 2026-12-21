@@ -24,6 +24,9 @@ import { employeeSandbox } from '../scripts/employee-local.ts';
 import { installedEmployee } from '../src/installed-employee.ts';
 import { installedSales } from '../src/installed-sales.ts';
 import { salesSandbox } from '../scripts/sales-local.ts';
+import { installedJourney } from '../src/installed-journey.ts';
+import { localJourney } from '../scripts/journey-local.ts';
+import { journeys } from '../src/business-journey.ts';
 
 async function install(t, name) {
   const pkg = JSON.parse(await readFile(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
@@ -139,6 +142,133 @@ async function install(t, name) {
   const compiler = packageCompiler(pkg, bindings, view.id);
   return { compiler, view, pkg, runtime, db, schema, w, team };
 }
+
+for (const [step, scenario, expected] of [
+  ['publish', 'lost', 'verified'],
+  ['deliver', 'lost', 'verified'],
+  ['publish', 'retry', 'verified'],
+  ['deliver', 'unknown', 'escalated'],
+  ['publish', 'no-acceptance', 'waiting'],
+  ['publish', 'overspend', 'blocked'],
+  ['deliver', 'failed-ci', 'waiting'],
+  ['deliver', 'production', 'blocked'],
+  ['deliver', 'stale-review', 'blocked'],
+  ['publish', 'missing-post', 'blocked'],
+] as const)
+  test(`installed journey: ${step} ${scenario}`, async t => {
+    const spec = journeys[step];
+    const { compiler, view, runtime, w, db, schema } = await install(t, `${spec.name}-1.0.0`);
+    const workflow = view.nodes.find(n => n.key === `${spec.name}-${step}`);
+    assert.ok(workflow?.resourceId && workflow.revision);
+    const workflowId = workflow.resourceId;
+    const store = new DatabaseSync(':memory:');
+    t.after(() => store.close());
+    const mode =
+      scenario === 'missing-post'
+        ? 'lost'
+        : scenario === 'production' || scenario === 'overspend'
+          ? 'verified'
+          : scenario;
+    let now = Date.now();
+    const binding = {
+      workspaceId: w.id,
+      installationId: view.id,
+      userId: w.userId,
+      step,
+      provider: localJourney(store, step, mode),
+      now: () => now,
+    };
+    let replaced = false;
+    const service = createWorkflows(runtime, {
+      installedResultReadable,
+      agentTasks: {
+        async start() {
+          assert.fail();
+        },
+        async result() {
+          assert.fail();
+        },
+      },
+      async installedAgent(input) {
+        assert.deepEqual(await installedJourney(runtime)(input), { status: 'failed' });
+        return installedJourney(runtime, binding)(input);
+      },
+    });
+    await service.sponsorship(w.id, w.userId, workflowId, {
+      sponsorMembershipId: w.membershipId,
+      historyAudience: [w.membershipId],
+    });
+    await activate(service, w.id, w.userId, workflowId, workflow.revision, true);
+    const tables = createTableService(runtime, { readableFiles: async () => new Set() }, commonCompatibility);
+    const tableId = compiler.id(spec.table);
+    const fields = {
+      ...spec.input,
+      ...(scenario === 'production'
+        ? { environment: 'production' }
+        : scenario === 'overspend'
+          ? { cents: '6000' }
+          : {}),
+    };
+    await tables.mutate(w.id, w.userId, {
+      kind: 'create',
+      tableId,
+      recordId: randomUUID(),
+      values: Object.fromEntries(
+        Object.entries(fields).map(([key, value]) => [compiler.fieldId(spec.table, key), { kind: 'text', value }]),
+      ),
+      revision: (await tables.describe(w.id, w.userId, { tableId })).revision,
+    });
+    await db.databaseAdmin.query(
+      `UPDATE ${schema}.tf_workflow_triggers SET next_run_at=clock_timestamp() WHERE workflow_id=$1`,
+      [workflowId],
+    );
+    await service.due(w.id);
+    const run = async () => (await service.history(w.id, w.userId, workflowId)).runs[0];
+    const work = { workspaceId: w.id, runId: (await run()).id };
+    const latest = async () =>
+      (
+        await db.platform.query(
+          `SELECT outcome FROM ${schema}.tf_journey_outcomes WHERE run_id=$1 ORDER BY id DESC LIMIT 1`,
+          [work.runId],
+        )
+      ).rows[0]?.outcome;
+    for (let i = 0; i < 15; i++) {
+      await service.advance(work);
+      const checkpoint = await latest();
+      if (mode === 'lost' && !replaced && checkpoint?.pending) {
+        const old = binding.provider;
+        binding.provider = localJourney(store, step, mode);
+        assert.equal(old.current(), false);
+        if (scenario === 'missing-post') store.exec("DELETE FROM receipts WHERE action='published'");
+        replaced = true;
+      }
+      if (checkpoint?.status === expected && (expected !== 'verified' || (await run()).status === 'completed')) break;
+    }
+    const result = await latest();
+    assert.equal(result.status, expected);
+    const records = store
+      .prepare('SELECT action FROM receipts ORDER BY id')
+      .all()
+      .map(row => row.action);
+    if (expected === 'verified') {
+      if (mode === 'lost') assert.ok(replaced);
+      assert.equal((await run()).status, 'completed');
+      assert.deepEqual(JSON.parse((await run()).steps.find(s => s.stepId === step).output.result), result);
+      assert.equal(records.filter(a => a === spec.effect).length, 1);
+      assert.equal(records.at(-1), step === 'publish' ? 'lead-accepted' : 'criteria-verified');
+      if (mode === 'retry') assert.equal(result.attempts[spec.effect], 2);
+    } else {
+      assert.notEqual((await run()).status, 'completed');
+      assert.ok(result.owner && result.nextAction);
+      if (expected === 'waiting') {
+        now += 600001;
+        await service.advance(work);
+        assert.equal((await latest()).recipient, spec.backup);
+      }
+      if (scenario !== 'no-acceptance') assert.ok(!records.includes(spec.effect));
+      assert.ok(!records.includes('staging-deployed'));
+    }
+  });
 
 for (const [scenario, expected, attempts] of [
   ['verified', 'verified', 1],

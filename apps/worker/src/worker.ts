@@ -73,6 +73,7 @@ import { createWorkflowAgentTasks } from './workflow-agent-tasks.ts';
 import { installedSupport, type SupportWorkerBinding } from './installed-support.ts';
 import { installedEmployee, type EmployeeBinding } from './installed-employee.ts';
 import { installedSales, type SalesBinding } from './installed-sales.ts';
+import { installedJourney, type JourneyBinding } from './installed-journey.ts';
 import { createSkillActivities } from './skill-activities.ts';
 import { createEvalActivities } from './eval-activities.ts';
 import { createWorkspaceMcpDiscoveryActivities, createWorkspaceMcpHostedSweep } from './workspace-mcp-composition.ts';
@@ -139,7 +140,13 @@ const telemetry = startTelemetry(readBuildInfo('worker', new URL('../version.jso
   serviceName: service,
 });
 
-async function run(binding?: SupportWorkerBinding, employee?: EmployeeBinding, sales?: SalesBinding) {
+type LocalBindings = {
+  support?: SupportWorkerBinding;
+  employee?: EmployeeBinding;
+  sales?: SalesBinding;
+  journey?: JourneyBinding;
+};
+async function run({ support: binding, employee, sales, journey }: LocalBindings) {
   const github = githubRuntimeConfiguration();
   if (github.oauth) {
     if (!isolatedStorageEnabled()) throw new Error('GitHub requires isolated workspace storage');
@@ -562,10 +569,14 @@ async function run(binding?: SupportWorkerBinding, employee?: EmployeeBinding, s
     const supportHandler = coreResources && installedSupport(coreResources.runtime, binding);
     const employeeHandler = coreResources && installedEmployee(coreResources.runtime, employee);
     const salesHandler = coreResources && installedSales(coreResources.runtime, sales);
+    const journeyHandler = coreResources && installedJourney(coreResources.runtime, journey);
     const workflowService = coreResources
       ? createWorkflows(coreResources.runtime, {
           installedAgent: async input =>
-            (await supportHandler!(input)) ?? (await employeeHandler!(input)) ?? salesHandler!(input),
+            (await journeyHandler!(input)) ??
+            (await supportHandler!(input)) ??
+            (await employeeHandler!(input)) ??
+            salesHandler!(input),
           decide: evaluateWorkflowDecision,
           gmailAccess: createWorkflowGmailAccess(
             coreResources.runtime,
@@ -774,8 +785,8 @@ async function run(binding?: SupportWorkerBinding, employee?: EmployeeBinding, s
   }
 }
 
-export function startWorker(binding?: SupportWorkerBinding, employee?: EmployeeBinding, sales?: SalesBinding) {
-  return run(binding, employee, sales)
+export function startWorker(bindings: LocalBindings = {}) {
+  return run(bindings)
     .catch(error => {
       captureException(error);
       log('error', 'lifecycle', 'startup_failed');

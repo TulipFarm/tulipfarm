@@ -22,7 +22,7 @@ use tulipfarm_keyring::{Keyring, VersionedEnvelope, decrypt_versioned, workspace
 use uuid::Uuid;
 
 pub const COMMON_COMPATIBILITY_MIN: i32 = 1;
-pub const COMMON_COMPATIBILITY_MAX: i32 = 165;
+pub const COMMON_COMPATIBILITY_MAX: i32 = 166;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StorageUnavailableCode {
