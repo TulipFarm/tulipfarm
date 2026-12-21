@@ -259,6 +259,7 @@ export const stepSchema = z.discriminatedUnion('kind', [
     resumeOn: z
       .strictObject({
         trigger: name,
+        fromStep: name.optional(),
         match: z
           .array(
             z

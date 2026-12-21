@@ -1280,18 +1280,26 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     if (sponsor && activeDefinition && (trigger?.kind === 'github' || trigger?.kind === 'provider')) {
       for (const step of activeDefinition.steps) {
         if (step.kind !== 'delay' || step.resumeOn?.trigger !== trigger.id) continue;
-        const paths = step.resumeOn.match;
+        const { fromStep, match } = step.resumeOn;
+        const coding =
+          trigger.kind === 'github' &&
+          activeDefinition.steps.some(source => source.id === fromStep && source.kind === 'coding');
+        const paths = coding
+          ? [...match, ['pullRequest', 'repositoryId'], ['pullRequest', 'pullRequestId'], ['pullRequest', 'number']]
+          : match;
+        const source = fromStep ? 'prior.output' : 'r.input';
         const comparisons = paths.map((_, index) => {
-          const path = `$${index + 9}::text[]`;
-          return `jsonb_typeof(r.input #> ${path}) IN ('string','number') AND r.input #> ${path} = $8::jsonb #> ${path} AND r.input #> ${path} <> '""'::jsonb`;
+          const path = `$${index + 10}::text[]`;
+          return `jsonb_typeof(${source} #> ${path}) IN ('string','number') AND ${source} #> ${path} = $8::jsonb #> ${path} AND ${source} #> ${path} <> '""'::jsonb`;
         });
         const resumed = await tx.client.query(
           `WITH candidate AS (
             SELECT r.id FROM ${table(tx, 'tf_workflow_runs')} r
             JOIN ${table(tx, 'tf_workflow_steps')} s ON s.run_id=r.id AND s.step_id=$6
+            LEFT JOIN ${table(tx, 'tf_workflow_steps')} prior ON prior.run_id=r.id AND prior.step_id=$9 AND prior.status='completed'
             WHERE r.workflow_id=$1 AND r.revision=$2 AND r.sponsorship_id=$3 AND r.membership_id=$4 AND r.trigger_id=$5
               AND r.status='waiting' AND s.status='waiting' AND s.due_at>clock_timestamp()
-              AND ($7::boolean=false OR r.input->>'repository'=$8::jsonb->>'repository')
+              AND ($7::boolean=false OR ${coding ? 'prior.output' : 'r.input'}->>'repository'=$8::jsonb->>'repository')
               AND ${comparisons.join(' AND ')}
             ORDER BY r.created_at,r.id LIMIT 1 FOR UPDATE OF r,s
           )
@@ -1306,6 +1314,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
             step.id,
             trigger.kind === 'github',
             JSON.stringify(input),
+            fromStep ?? null,
             ...paths,
           ],
         );

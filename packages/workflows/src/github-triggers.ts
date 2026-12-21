@@ -339,6 +339,7 @@ function text(value: unknown, max = 512) {
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
 const positiveId = z.number().int().positive();
 const target = z.object({
+  id: positiveId.optional(),
   number: positiveId,
   base: z.object({ repo: z.object({ id: positiveId }) }),
   head: z.object({ sha }),
@@ -370,7 +371,12 @@ export function githubWorkflowPayload(event: GitHubTriggerEvent, body: Json) {
       if (pull.base.repo.id !== object(body.repository).id || pull.head.sha !== check.head_sha) return null;
       return {
         ...base,
-        pullRequest: { number: pull.number, headSha: pull.head.sha },
+        pullRequest: {
+          number: pull.number,
+          headSha: pull.head.sha,
+          repositoryId: pull.base.repo.id,
+          pullRequestId: pull.id ?? null,
+        },
         check: { id: check.id, conclusion: check.conclusion, name: text(object(body[event]).name) },
       };
     }
@@ -389,7 +395,12 @@ export function githubWorkflowPayload(event: GitHubTriggerEvent, body: Json) {
       };
       return {
         ...base,
-        pullRequest: { number: pull.data.number, headSha: pull.data.head.sha },
+        pullRequest: {
+          number: pull.data.number,
+          headSha: pull.data.head.sha,
+          repositoryId: pull.data.base.repo.id,
+          pullRequestId: pull.data.id ?? null,
+        },
         ...(isReview
           ? { review: { ...detail, state: text(raw.state, 32) } }
           : { comment: { ...detail, replyToId: entry.data.in_reply_to_id ?? null } }),
@@ -432,6 +443,8 @@ export function githubWorkflowPayload(event: GitHubTriggerEvent, body: Json) {
         ...base,
         pullRequest: {
           number: number(pull.number),
+          repositoryId: number(object(body.repository).id),
+          pullRequestId: number(pull.id),
           title: text(pull.title),
           url: text(pull.html_url),
           state: text(pull.state, 32),

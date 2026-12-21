@@ -58,6 +58,14 @@ export function stepValueEntries(step: Step): { value: Value; path: (string | nu
         ...('right' in step.when ? [{ value: step.when.right, path: ['when', 'right'] }] : []),
       ];
     case 'delay':
+      if (step.resumeOn?.fromStep) {
+        const source = step.resumeOn.fromStep;
+        return step.resumeOn.match.map((path, index) => ({
+          value: { kind: 'step', step: source, path },
+          path: ['resumeOn', 'match', index],
+        }));
+      }
+      return [];
     case 'human':
       return [];
   }

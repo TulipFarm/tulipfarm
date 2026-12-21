@@ -35,7 +35,15 @@ ${await migration('0009_github_workflow_trigger_subscriptions.sql')}`);
         query: (...args) => db.platform.query(...args),
         connect: async () => ({ query: (...args) => db.platform.query(...args), release() {} }),
       };
-      const service = createWorkflows(runtime, { githubSubscriptions: createGitHubSubscriptions(pool) });
+      const jobs = [];
+      const service = createWorkflows(runtime, {
+        githubSubscriptions: createGitHubSubscriptions(pool),
+        codingRuns: {
+          start: async (...args) => {
+            jobs.push(args);
+          },
+        },
+      });
       const fanOut = createGitHubWorkflowFanOut(db.platform, runtime);
       await db.platform.query(await migration('0028_event_waits.sql'));
       {
@@ -94,12 +102,18 @@ ${await migration('0009_github_workflow_trigger_subscriptions.sql')}`);
           { id: 'review', kind: 'github', repositories: ['42'], events: reviewEvents },
         ],
         steps: [
-          { id: 'copy', kind: 'transform', fields: { login: { kind: 'input', path: ['sender'] } } },
+          {
+            id: 'fix',
+            kind: 'coding',
+            agent: 'claude-code',
+            repository: { kind: 'input', path: ['repository'] },
+            prompt: { kind: 'literal', value: 'Fix the failing check' },
+          },
           {
             id: 'followup',
             kind: 'delay',
             seconds: 300,
-            resumeOn: { trigger: 'review', match: [['pullRequest', 'number']] },
+            resumeOn: { trigger: 'review', fromStep: 'fix', match: [['pullRequest', 'number']] },
           },
         ],
       };
@@ -242,27 +256,55 @@ ${await migration('0009_github_workflow_trigger_subscriptions.sql')}`);
       assert.deepEqual(started.sort(), ['star', ...reviewEvents.map(item => item.event)].sort());
       const original = (await service.history(w.id, w.userId, id)).runs.find(run => run.input.event === 'check_run');
       const work = { workspaceId: w.id, runId: original.id };
+      assert.equal((await service.activity(work)).kind, 'wait');
+      const [, runId, stepId, jobId] = jobs[0];
+      assert.equal(runId, original.id);
+      assert.equal(
+        await service.recordCodingResult(w.id, runId, stepId, jobId, {
+          kind: 'completed',
+          output: {
+            status: 'changed',
+            agent: 'claude-code',
+            repository: 'acme/app',
+            base: 'main',
+            branch: 'feature',
+            message: 'Fixed',
+            files: ['a.txt'],
+            diffTruncated: false,
+            pullRequest: {
+              number: 10,
+              url: 'https://github.com/acme/app/pull/10',
+              repositoryId: 42,
+              pullRequestId: 110,
+              headSha: sha,
+            },
+          },
+        }),
+        true,
+      );
       assert.equal((await service.advance(work)).kind, 'continue');
       assert.equal((await service.advance(work)).kind, 'wait');
-      const reply = number =>
+      const reply = (number, prId) =>
         fanOut({
           event: 'pull_request_review_comment',
-          deliveryId: `reply-${number}`,
+          deliveryId: `reply-${number}-${prId}`,
           body: {
             action: 'created',
             repository: { id: 42, full_name: 'acme/app' },
-            pull_request: { ...pull, number },
+            pull_request: { ...pull, number, id: prId },
             comment: { id: 85, body: 'Fixed' },
           },
         });
-      await reply(10);
+      await reply(9, 109);
+      await reply(10, 111);
       await service.due(w.id);
       assert.equal((await service.advance(work)).kind, 'wait');
-      await reply(9);
-      await reply(9);
+      await reply(10, 110);
+      await reply(10, 110);
       await service.due(w.id);
       assert.equal((await service.advance(work)).kind, 'done');
-      assert.equal((await service.history(w.id, w.userId, id)).runs.length, started.length + 1);
+      assert.equal((await service.history(w.id, w.userId, id)).runs.length, started.length + 2);
+      assert.equal(jobs.length, 1);
       await activate(service, w.id, w.userId, id, revision, false);
       for (let tries = 0; (await subscriptions()).length && tries < 50; tries++) await sleep(20);
       assert.deepEqual(await subscriptions(), [], 'disabling removes the subscription');
