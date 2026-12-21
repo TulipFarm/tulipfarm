@@ -21,6 +21,7 @@ test('ready requires an independent approval of the latest commit and complete r
         mergeable: 'MERGEABLE',
         mergeStateStatus: 'CLEAN',
         reviewDecision: 'APPROVED',
+        reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } },
         latestOpinionatedReviews: { nodes, pageInfo: { hasNextPage } },
         commits: { nodes: [{ commit: { oid: headRefOid, statusCheckRollup: { state: 'SUCCESS' } } }] },
         ...changes,
@@ -29,6 +30,11 @@ test('ready requires an independent approval of the latest commit and complete r
       'ready',
     );
   assert.deepEqual(decide([approval]), { status: 'ready' });
+  assert.equal(
+    decide([approval], false, { reviewThreads: { nodes: [{ isResolved: false }], pageInfo: { hasNextPage: false } } }),
+    null,
+  );
+  assert.equal(decide([approval], false, { reviewThreads: { nodes: [], pageInfo: { hasNextPage: true } } }), null);
   assert.equal(decide([]), null);
   assert.equal(decide([{ ...approval, author }]), null);
   assert.equal(decide([{ ...approval, author: null }]), null);

@@ -9,6 +9,48 @@ import { createTaskComposition } from '../dist/task-composition.js';
 
 const workflowsPath = fileURLToPath(new URL('../dist/workflows.js', import.meta.url));
 test(
+  'saved-task repair uses a fresh phase and reconciles the pushed revision before finishing',
+  { timeout: 30000 },
+  async t => {
+    const address = process.env.TASK_TEST_TEMPORAL_ADDRESS;
+    assert.ok(address);
+    const connection = await NativeConnection.connect({ address });
+    const clientConnection = await Connection.connect({ address });
+    t.after(async () => {
+      await clientConnection.close();
+      await connection.close();
+    });
+    const client = new Client({ connection: clientConnection });
+    const taskQueue = randomUUID(),
+      seen = [];
+    const worker = await Worker.create({
+      connection,
+      taskQueue,
+      workflowsPath,
+      activities: {
+        runTaskCodingRun: async () => ({ pullRequest: { headSha: 'a'.repeat(40) } }),
+        reconcileTaskCodingRun: async (_, saved) => {
+          seen.push(saved.pullRequest.headSha);
+          return seen.length === 1 ? { waiting: true, effect: 'repair' } : { waiting: false };
+        },
+        performTaskShipping: async (_, saved, effect) => {
+          assert.equal(effect, 'repair');
+          return { ...saved, pullRequest: { headSha: 'b'.repeat(40) }, repairs: 1 };
+        },
+      },
+    });
+    await worker.runUntil(async () => {
+      await client.workflow.execute('taskCodingRun', {
+        workflowId: randomUUID(),
+        taskQueue,
+        args: [{ call: { completion: 'merge' } }],
+        workflowExecutionTimeout: '6 seconds',
+      });
+      assert.deepEqual(seen, ['a'.repeat(40), 'b'.repeat(40)]);
+    });
+  },
+);
+test(
   'a saved task retains the PR target across a wake without repeating the coding phase',
   { timeout: 30000 },
   async t => {

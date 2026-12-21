@@ -14,6 +14,7 @@ import {
   createCodingRuns,
   planRequiredMessage,
   resolveCodingModel,
+  runCodingJob,
   truncateCodingMessage,
 } from '../src/coding-runs.ts';
 import { discoverToolNames } from '../src/tools.ts';
@@ -538,7 +539,7 @@ test('Calls reject unsafe repositories and branches', () => {
   assert.match(codingRunScript('claude-code'), /target="https:\/\/github\.com\/\$pushRepo\.git"/);
 });
 
-function scriptFixture(t) {
+function scriptFixture(t, branch = '') {
   const root = mkdtempSync(join(import.meta.dirname, '.coding-run-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe', encoding: 'utf8' });
@@ -567,7 +568,18 @@ function scriptFixture(t) {
     const [model = '', ...push] = rest;
     const output = spawnSync(
       'bash',
-      ['-c', codingRunScript('claude-code'), 'coding-run', 'octo/app', task, '', 'claude-code', '60', model, ...push],
+      [
+        '-c',
+        codingRunScript('claude-code'),
+        'coding-run',
+        'octo/app',
+        task,
+        branch,
+        'claude-code',
+        '60',
+        model,
+        ...push,
+      ],
       {
         cwd: work,
         encoding: 'utf8',
@@ -585,8 +597,132 @@ function scriptFixture(t) {
     const line = output.stdout.split('\n').find(item => item.startsWith('TULIPFARM_CODING_RUN '));
     return JSON.parse(line.slice('TULIPFARM_CODING_RUN '.length));
   };
-  return { root, origin, git, run };
+  return { root, origin, git, run, tool };
 }
+
+const repairBranch = 'tulipfarm/repair';
+
+function repairFixture(t) {
+  const { origin, git: invoke, run, tool } = scriptFixture(t, repairBranch);
+  const git = (dir, ...args) => invoke(dir, `--git-dir=${dir}`, ...args);
+  git(origin, 'branch', repairBranch, 'main');
+  const head = () => git(origin, 'rev-parse', repairBranch).trim();
+  const pin = head();
+  const repair = (sha = pin) => run('repair', '', repairBranch, 'Ada', 'ada@example.com', 'Fix CI', '', sha);
+  return { origin, git, repair, pin, head, tool };
+}
+
+test('repair advances only the checked-out PR ref and reports its new SHA', t => {
+  const { origin, git, repair, pin, head } = repairFixture(t);
+  const result = repair();
+  assert.equal(result.base, repairBranch);
+  assert.equal(result.pushed, true, result.log);
+  assert.equal(result.headSha, head());
+  assert.notEqual(head(), pin);
+  assert.equal(git(origin, 'rev-parse', `${repairBranch}^`).trim(), pin);
+  assert.equal(git(origin, 'rev-parse', 'main').trim(), pin);
+});
+
+test('a stale repair pin prevents agent execution', t => {
+  const { repair, head, pin } = repairFixture(t);
+  const result = repair('a'.repeat(40));
+  assert.equal(result.stage, 'clone');
+  assert.equal(result.exitCode, null);
+  assert.match(result.log, /stale/i);
+  assert.equal(head(), pin);
+});
+
+test('repair never recreates a PR branch deleted during the run', t => {
+  const { repair, tool, origin, git } = repairFixture(t);
+  tool('claude', `cat >/dev/null; git --git-dir="${origin}" branch -D ${repairBranch}; echo change > a.txt`);
+  const result = repair();
+  assert.equal(result.stage, 'push');
+  assert.equal(result.pushed, false);
+  assert.equal(git(origin, 'branch', '--list', repairBranch), '');
+});
+
+test('failed repair preserves the diff without publishing it', t => {
+  const { repair, tool, pin, head } = repairFixture(t);
+  tool('claude', 'cat >/dev/null; echo change > a.txt; exit 1');
+  const result = repair();
+  assert.equal(result.exitCode, 1);
+  assert.match(result.diff, /change/);
+  assert.equal(head(), pin);
+});
+
+test('repair rejects a rewritten local history', t => {
+  const { repair, tool, pin, head } = repairFixture(t);
+  tool(
+    'claude',
+    `cat >/dev/null
+echo change > a.txt
+git -c user.name=t -c user.email=t@example.com commit -qam rewrite --amend`,
+  );
+  const result = repair();
+  assert.equal(result.stage, 'push');
+  assert.equal(result.pushed, false);
+  assert.equal(head(), pin);
+});
+
+test('locked dependency setup failure is recorded without retrying or changing lockfiles', t => {
+  const { run, tool } = scriptFixture(t);
+  tool('pnpm', 'test "$*" = "install --frozen-lockfile --ignore-scripts" || exit 99; exit 7');
+  tool(
+    'claude',
+    `cat >/dev/null
+touch pnpm-lock.yaml
+bash "$out/verify" locked false`,
+  );
+  const result = run('verify');
+  assert.equal(result.exitCode, 7);
+  assert.match(result.message, /false.*exit 1.*locked.*exit 7/);
+  assert.doesNotMatch(result.message, /retry/);
+});
+
+test('sandbox verification installs local Chromium once and retains both test exits outside the diff', t => {
+  const { run, tool } = scriptFixture(t);
+  tool('check-ui', 'echo "$1" >> "$out/attempts"; test -f "$out/browser" || exit 2');
+  tool(
+    'claude',
+    `cat >/dev/null
+mkdir -p node_modules/.bin
+echo node_modules/ >> .git/info/exclude
+printf '%s\\n' '#!/bin/bash' 'test "$*" = "install chromium" && touch "$out/browser"' > node_modules/.bin/playwright
+chmod +x node_modules/.bin/playwright
+bash "$out/verify" chromium check-ui "one argument" || exit 1
+test "$(cat "$out/attempts")" = $'one argument\\none argument'`,
+  );
+  const result = run('verify');
+  assert.equal(result.exitCode, 0, result.log);
+  assert.deepEqual(result.files, []);
+  assert.match(result.message, /check-ui.*exit 2.*chromium.*exit 0.*retry.*exit 0/i);
+});
+
+test('repair jobs use the pinned branch for checkout and push and require a new SHA receipt', async () => {
+  const headSha = 'a'.repeat(40);
+  const job = {
+    ...call,
+    workspaceId: randomUUID(),
+    areaId: randomUUID(),
+    branch: 'main',
+    githubToken,
+    planToken,
+    repair: { branch: repairBranch, headSha },
+  };
+  for (const updated of ['b'.repeat(40), headSha, undefined]) {
+    const { backend, calls } = fakeBackend({
+      stdout: summary({ base: repairBranch, pushed: true, headSha: updated }),
+    });
+    const result = await runCodingJob(backend, configuration, job);
+    const args = calls.find(([name]) => name === 'startJob')[1].command.args;
+    assert.equal(args[5], repairBranch);
+    assert.equal(args[9], repairBranch);
+    assert.equal(args[14], headSha);
+    const valid = updated && updated !== headSha;
+    assert.equal(result.status, valid ? 'completed' : 'push-failed');
+    assert.equal(result.headSha, valid ? updated : undefined);
+  }
+});
 
 test('The run script clones, runs the agent and reports its message, files and diff', t => {
   const { run } = scriptFixture(t);

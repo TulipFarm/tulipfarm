@@ -136,6 +136,16 @@ type Wake = (workflowId: string) => Promise<void>;
 
 export function createPullWaits(pool: Client) {
   return {
+    async claim(workspaceId: string, id: string, effect: 'merge' | 'repair', head: string) {
+      const result = await pool.query(
+        `INSERT INTO app.event_wait_deliveries(workspace_id,kind,objective_id,delivery_id)
+        SELECT workspace_id,kind,objective_id,$4 FROM app.event_waits WHERE workspace_id=$1 AND kind='task'
+        AND objective_id=$2 AND revision=$3 AND expires_at>clock_timestamp()
+        ON CONFLICT DO NOTHING RETURNING objective_id`,
+        [workspaceId, id, head, `effect:${effect}:${head}`],
+      );
+      return result.rows.length === 1;
+    },
     async watch(
       workspaceId: string,
       kind: WaitKind,

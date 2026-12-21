@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { createMcpSession } from '@tulipfarm/provider-mcp';
 import { GitHubCredentialRejected, type GitHubCredential } from './accounts.ts';
 import { type GitHubWrite, GitHubBatchError } from './batch-contracts.ts';
+import { isThread, threadWrite, type findingProof } from './review-threads.ts';
 import {
   checkPullIdentity,
   isPullWrite,
@@ -122,6 +123,9 @@ const writeTools = {
   'pull.close': 'update_pull_request',
   'pull.reopen': 'update_pull_request',
   'pull.review': 'pull_request_review_write',
+  'pull.thread-reply': null,
+  'pull.thread-resolve': null,
+  'pull.thread-reopen': null,
   'pull.request-reviewers': 'request_pull_request_reviewers',
   'pull.merge': 'merge_pull_request',
 } satisfies Record<GitHubWrite['kind'], string | null>;
@@ -423,6 +427,7 @@ export async function requireWriteTarget(
   }
 }
 export async function dispatchGitHubWrite(input: {
+  finding?: ReturnType<typeof findingProof>;
   operation: GitHubWrite;
   credential: GitHubCredential;
   bindings: readonly WriteBinding[];
@@ -432,6 +437,16 @@ export async function dispatchGitHubWrite(input: {
   beforeVisibleWrite?: (candidate: z.infer<typeof fileCandidateSchema> | null) => Promise<void>;
 }): Promise<WriteOutcome> {
   const { operation, credential, fetcher } = input;
+  if (isThread(operation))
+    return threadWrite(
+      operation,
+      input.finding,
+      credential.identity.id,
+      projectReader(credential, fetcher),
+      input.authorize,
+    );
+  if (operation.kind === 'pull.review' && operation.reviewerId && operation.reviewerId !== credential.identity.id)
+    return { status: 'rejected', result: null };
   if (isFileWrite(operation)) return dispatchFileWrite({ ...input, operation });
   const binding = credential.app ? undefined : input.bindings.find(item => item.operation === operation.kind);
   if (binding) {
@@ -540,6 +555,29 @@ export async function dispatchGitHubWrite(input: {
         );
   if (operation.kind === 'pull.merge' && z.object({ merged: z.literal(false) }).safeParse(value).success)
     return { status: 'rejected', result: null };
+  if (operation.kind === 'pull.review' && operation.comments && operation.body.includes('<!-- tulipfarm:')) {
+    const review = z.object({ id: z.number().int().positive() }).parse(value);
+    const comments = await fetcher(
+      `https://api.github.com${pullPath(operation)}/reviews/${review.id}/comments?per_page=100`,
+      {
+        method: 'GET',
+        headers: githubHeaders(credential),
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+    if (!comments.ok) {
+      await comments.body?.cancel();
+      return { status: 'unknown', result: null };
+    }
+    const receipt = recoverFindings(
+      operation,
+      review.id,
+      credential.identity.id,
+      await providerJson(comments, credential.accessToken),
+    );
+    return receipt ? { status: 'succeeded', result: receipt } : { status: 'unknown', result: null };
+  }
   const result = isProjectWrite(operation)
     ? projectResult(operation, value)
     : isDiscussionWrite(operation)
@@ -559,6 +597,7 @@ export async function dispatchGitHubWrite(input: {
 }
 
 export async function reconcileGitHubWrite(input: {
+  finding?: ReturnType<typeof findingProof>;
   operation: GitHubWrite;
   credential: GitHubCredential;
   fetcher: typeof fetch;
@@ -566,6 +605,22 @@ export async function reconcileGitHubWrite(input: {
   previousEvidence?: unknown;
 }) {
   const { operation, credential } = input;
+  if (isThread(operation)) {
+    const { result } = await threadWrite(
+      operation,
+      input.finding,
+      credential.identity.id,
+      projectReader(credential, input.fetcher),
+    );
+    return {
+      result,
+      evidence: {
+        checkedAt: new Date().toISOString(),
+        provider: 'github',
+        outcome: result ? 'confirmed-original-success' : 'unresolved',
+      },
+    };
+  }
   if (isProjectWrite(operation)) {
     const result = await recoverProject(operation, credential, input.marker, projectReader(credential, input.fetcher));
     return {

@@ -62,6 +62,10 @@ export function recoverFindings(operation: Review, reviewId: number, actorId: st
 export function pullRequest(operation: PullWrite) {
   const path = pullPath(operation);
   switch (operation.kind) {
+    case 'pull.thread-reply':
+    case 'pull.thread-resolve':
+    case 'pull.thread-reopen':
+      throw new GitHubBatchError('batch-unavailable');
     case 'pull.create':
       return {
         path,
@@ -142,6 +146,10 @@ export function pullMcpArguments(operation: PullWrite) {
     return { ...repository, ...pullRequest(operation).body };
   const target = { ...repository, pullNumber: operation.pullNumber };
   switch (operation.kind) {
+    case 'pull.thread-reply':
+    case 'pull.thread-resolve':
+    case 'pull.thread-reopen':
+      throw new GitHubBatchError('batch-unavailable');
     case 'pull.update':
     case 'pull.close':
     case 'pull.reopen':
@@ -196,6 +204,12 @@ export function checkPullIdentity(
     throw new GitHubBatchError('batch-conflict');
   if (!dispatch) return;
   if ('headSha' in operation && pull.head.sha !== operation.headSha) throw new GitHubBatchError('batch-conflict');
+  if (
+    'reviewerId' in operation &&
+    operation.reviewerId &&
+    (!pull.user || String(pull.user.id) === operation.reviewerId || pull.state !== 'open' || pull.merged || pull.draft)
+  )
+    throw new GitHubBatchError('batch-conflict');
   if (
     operation.kind === 'pull.review' &&
     operation.event === 'APPROVE' &&

@@ -19,10 +19,33 @@ test('an approved coding run gets its clone token while its turn waits on it', a
     await store.create(f.one.id, actor.userId, { chatId: conversationId, commandId: randomUUID() });
     const accountId = await f.connect();
     let requests = 0;
+    let failure = false;
+    let denied = false;
+    let actionsRunId = 91;
+    const jobs = [];
+    const check = {
+      conclusion: 'FAILURE',
+      detailsUrl: 'https://github.com/octocat/hello/actions/runs/91/job/81',
+      checkSuite: { app: { slug: 'github-actions' }, commit: { oid: 'a'.repeat(40) } },
+    };
     const reads = createGitHubReads({
       runtime: f.runtime,
       accounts: f.service,
-      fetcher: async () => {
+      fetcher: async url => {
+        if (new URL(url).pathname !== '/graphql') {
+          jobs.push(new URL(url).pathname);
+          if (new URL(url).pathname.endsWith('/jobs/81'))
+            return Response.json({
+              id: 81,
+              run_id: actionsRunId,
+              head_sha: 'a'.repeat(40),
+              status: 'completed',
+              conclusion: 'failure',
+            });
+          return denied
+            ? new Response(null, { status: 403 })
+            : new Response('x'.repeat(70000) + '\nAssertionError: expected valid result\nTOKEN=never-print-this');
+        }
         requests++;
         return Response.json({
           data: {
@@ -37,15 +60,37 @@ test('an approved coding run gets its clone token while its turn waits on it', a
                 headRefOid: 'a'.repeat(40),
                 headRefName: 'feature',
                 baseRefName: 'main',
-                state: 'MERGED',
-                merged: true,
-                mergedAt: '2026-01-02T00:00:00Z',
-                mergeCommit: { oid: 'b'.repeat(40) },
+                state: failure ? 'OPEN' : 'MERGED',
+                merged: !failure,
+                mergedAt: failure ? null : '2026-01-02T00:00:00Z',
+                mergeCommit: failure ? null : { oid: 'b'.repeat(40) },
                 isDraft: false,
                 mergeable: 'UNKNOWN',
                 mergeStateStatus: 'UNKNOWN',
                 reviewDecision: null,
-                commits: { nodes: [{ commit: { oid: 'a'.repeat(40), statusCheckRollup: null } }] },
+                commits: {
+                  nodes: [
+                    {
+                      commit: {
+                        oid: 'a'.repeat(40),
+                        statusCheckRollup: failure
+                          ? {
+                              state: 'FAILURE',
+                              contexts: {
+                                nodes: [
+                                  { ...check, checkSuite: { ...check.checkSuite, app: { slug: 'external' } } },
+                                  { ...check, checkSuite: { ...check.checkSuite, commit: { oid: 'b'.repeat(40) } } },
+                                  { ...check, detailsUrl: check.detailsUrl.replace('hello', 'other') },
+                                  check,
+                                  check,
+                                ],
+                              },
+                            }
+                          : null,
+                      },
+                    },
+                  ],
+                },
               },
             },
           },
@@ -96,8 +141,21 @@ test('an approved coding run gets its clone token while its turn waits on it', a
       const pull = await shipping();
       assert.equal(pull.mergeCommit.oid, 'b'.repeat(40));
       assert.equal(requests, 1);
+      failure = true;
+      const failed = await shipping();
+      assert.deepEqual(jobs, ['/repos/octocat/hello/actions/jobs/81', '/repos/octocat/hello/actions/jobs/81/logs']);
+      assert.match(failed.failures[0].summary, /AssertionError/);
+      assert.doesNotMatch(JSON.stringify(failed.failures), /never-print-this/);
+      denied = true;
+      assert.equal((await shipping()).failures[0].status, 'read-forbidden');
+      actionsRunId = 92;
+      assert.deepEqual((await shipping()).failures, []);
+      assert.equal(jobs.length, 5);
+      assert.equal(requests, 4);
+      requests = 1;
       await setRun(`pull_checkpoint=jsonb_set(pull_checkpoint,'{pullRequest,repositoryId}','43')`);
       await assert.rejects(shipping(), AccessDenied);
+      assert.equal(jobs.length, 5);
       assert.equal(requests, 2);
       await setRun(`github_login='different'`);
       await assert.rejects(shipping());

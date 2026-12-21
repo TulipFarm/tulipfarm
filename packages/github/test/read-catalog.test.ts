@@ -21,9 +21,10 @@ const pageInfo = { hasNextPage: false, endCursor: null };
 const page = nodes => ({ nodes, pageInfo });
 
 const shippingPull = {
+  reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } },
   author: { id: 'author' },
   latestOpinionatedReviews: {
-    nodes: [{ author: { id: 'reviewer' }, state: 'APPROVED', commit: { oid: 'a'.repeat(40) } }],
+    nodes: [{ author: { id: 'reviewer' }, state: 'APPROVED', body: 'Approved', commit: { oid: 'a'.repeat(40) } }],
     pageInfo: { hasNextPage: false },
   },
   fullDatabaseId: '5000000001',
@@ -40,7 +41,9 @@ const shippingPull = {
   mergeable: 'MERGEABLE',
   mergeStateStatus: 'UNSTABLE',
   reviewDecision: null,
-  commits: { nodes: [{ commit: { oid: 'a'.repeat(40), statusCheckRollup: { state: 'FAILURE' } } }] },
+  commits: {
+    nodes: [{ commit: { oid: 'a'.repeat(40), statusCheckRollup: { state: 'FAILURE', contexts: { nodes: [] } } } }],
+  },
 };
 
 test('shipping evidence requires the pinned head, repository, pull and complete merge readback', async () => {

@@ -54,6 +54,9 @@ ${await migration('0009_github_workflow_trigger_subscriptions.sql')}`);
         const target = { repositoryId: 42, pullRequestId: 99, number: 7, headSha: 'a'.repeat(40) };
         await waits.watch(w.id, 'chat', runs[0], target);
         await waits.watch(w.id, 'task', runs[1], target);
+        assert.equal(await waits.claim(w.id, runs[1], 'merge', target.headSha), true);
+        assert.equal(await waits.claim(w.id, runs[1], 'merge', target.headSha), false);
+        assert.equal(await waits.claim(w.id, runs[1], 'repair', 'b'.repeat(40)), false);
         const pull = { id: 99, number: 7, head: { sha: target.headSha }, base: { repo: { id: 42 } } };
         const event = {
           event: 'pull_request',

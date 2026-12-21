@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { findingProof, isThread } from './review-threads.ts';
+export { planIndependentReview, type IndependentReviewInput } from './review-lifecycle.ts';
 import { observeFetch } from '@tulipfarm/observability';
 import { z } from 'zod';
 import {
@@ -140,6 +142,18 @@ export function createGitHubBatches(options: BatchOptions) {
       ),
     );
   }
+  async function verifiedFinding(
+    tx: AuthorizationTransaction,
+    actor: HumanActor,
+    snapshot: BatchSnapshot,
+    operation: BatchSnapshot['actions'][number],
+  ) {
+    if (!isThread(operation)) return {};
+    const prior = await loadBatch(tx, actor, snapshotContext(snapshot), operation.batchId);
+    const finding = findingProof(operation, snapshot, await viewBatch(tx, prior));
+    await check(tx, actor, prior.snapshot);
+    return { finding };
+  }
   async function read(workspaceId: string, principal: string | HumanActor, conversationId: GitHubContext, id: string) {
     const prepared = await access(workspaceId, principal, conversationId, async (tx, actor) => {
       const row = await loadBatch(tx, actor, conversationId, id);
@@ -237,6 +251,26 @@ export function createGitHubBatches(options: BatchOptions) {
         const approved = row.snapshot.actions[ordinal];
         if (!approved) throw new GitHubBatchError('batch-conflict');
         const operation = receiptWrite(approved, view);
+        if (operation && (isThread(operation) || (operation.kind === 'pull.review' && operation.reviewerId))) {
+          await verifiedFinding(tx, actor, row.snapshot, operation);
+          const duplicate = await tx.client.query(
+            `SELECT 1 FROM ${batchTable(tx, 'batches')} b JOIN ${batchTable(tx, 'action_receipts')} r ON b.id=r.batch_id
+             WHERE b.membership_id=$1 AND b.account_id=$2 AND r.status='succeeded'
+             AND b.snapshot->'actions'->(r.ordinal::int) @> $3::jsonb LIMIT 1`,
+            [
+              actor.membershipId,
+              row.snapshot.accountId,
+              {
+                kind: operation.kind,
+                pullRequestId: operation.pullRequestId,
+                repositoryId: operation.repositoryId,
+                headSha: operation.headSha,
+                ...(isThread(operation) ? { commentId: operation.commentId } : { reviewerId: operation.reviewerId }),
+              },
+            ],
+          );
+          if (duplicate.rowCount) throw new GitHubBatchError('batch-conflict');
+        }
         await tx.client.query(`INSERT INTO ${batchTable(tx, 'action_receipts')} (batch_id,ordinal) VALUES ($1,$2)`, [
           id,
           ordinal,
@@ -325,8 +359,10 @@ export function createGitHubBatches(options: BatchOptions) {
             )
               throw new GitHubBatchError('batch-conflict');
             const writer = await author(credential, claimed.author, operation);
-            attempted = !isFileWrite(operation);
+            const proof = await verifiedFinding(tx, claimed.actor, claimed.row.snapshot, operation);
+            attempted = !isFileWrite(operation) && !isThread(operation);
             return dispatchGitHubWrite({
+              ...proof,
               operation,
               credential: writer,
               bindings,
@@ -337,6 +373,7 @@ export function createGitHubBatches(options: BatchOptions) {
               },
               authorize: async () => {
                 await freshBatch(tx, claimed.actor, await loadBatch(tx, claimed.actor, conversationId, id));
+                if (isThread(operation)) attempted = true;
                 return true;
               },
             });
@@ -354,6 +391,7 @@ export function createGitHubBatches(options: BatchOptions) {
         if (
           !attempted &&
           (claimed.author === 'bot' ||
+            isThread(operation) ||
             isProjectWrite(operation) ||
             isDiscussionWrite(operation) ||
             isActionsWrite(operation) ||
@@ -587,6 +625,7 @@ export function createGitHubBatches(options: BatchOptions) {
                     'pull.create',
                     'pull.create-fork',
                     'pull.comment',
+                    'pull.thread-reply',
                     'pull.review',
                   ].includes(action.kind) && 'body' in action
                 ? { ...action, body: `${action.body}\n\n<!-- tulipfarm:${id}:${ordinal} -->` }
@@ -681,6 +720,7 @@ export function createGitHubBatches(options: BatchOptions) {
           const current = receiptWrite(operation, view);
           if (!current) throw new GitHubBatchError('batch-conflict');
           const evidence = await reconcileGitHubWrite({
+            ...(await verifiedFinding(tx, actor, view.snapshot, current)),
             operation: current,
             credential: await author(credential, view.author, current),
             fetcher,
@@ -709,6 +749,8 @@ export function createGitHubBatches(options: BatchOptions) {
         action &&
         operation &&
         (isProjectWrite(operation) ||
+          isThread(operation) ||
+          operation.kind === 'pull.review' ||
           isDiscussionWrite(operation) ||
           isActionsWrite(operation) ||
           isReleaseWrite(operation) ||
@@ -723,7 +765,10 @@ export function createGitHubBatches(options: BatchOptions) {
             await requirePersonalGitHubSelection(tx, prepared.actor, selectionSource(prepared.view.snapshot));
             const current = receiptWrite(operation, prepared.view);
             if (!current) throw new GitHubBatchError('batch-conflict');
+            if (isThread(current) || current.kind === 'pull.review')
+              await check(tx, prepared.actor, prepared.view.snapshot);
             const evidence = await reconcileGitHubWrite({
+              ...(await verifiedFinding(tx, prepared.actor, prepared.view.snapshot, current)),
               operation: current,
               credential: await author(credential, prepared.view.author, current),
               fetcher,

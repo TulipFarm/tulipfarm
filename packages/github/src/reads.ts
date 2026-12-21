@@ -43,11 +43,71 @@ type ReadOrigin = { conversationId: string; turnId: string } | { taskId: string;
 const readContext = (origin: ReadOrigin): GitHubContext =>
   'taskId' in origin ? { taskId: origin.taskId } : origin.conversationId;
 const table = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, name);
-function verifiedShipping(data: unknown, expected: { repositoryId: number; pullRequestId: number }) {
-  const pull = shippingPull.parse(data);
+async function verifiedShipping(
+  input: Parameters<typeof dispatchGitHubRead>[0],
+  expected: { repositoryId: number; pullRequestId: number },
+  identityId: string,
+) {
+  const { operation } = input;
+  if (operation.kind !== 'pull.shipping') throw new AccessDenied();
+  const pull = shippingPull.parse((await dispatchGitHubRead(input)).data);
   if (pull.fullDatabaseId !== String(expected.pullRequestId) || pull.repository.databaseId !== expected.repositoryId)
     throw new AccessDenied();
-  return pull;
+  const failures: { id: number; url: string; status: string; summary: string }[] = [];
+  const rollup = pull.commits.nodes[0].commit.statusCheckRollup;
+  if (pull.state === 'OPEN' && (rollup?.state === 'FAILURE' || rollup?.state === 'ERROR')) {
+    const seen = new Set<number>();
+    for (const check of rollup.contexts?.nodes ?? []) {
+      if (
+        check.conclusion !== 'FAILURE' ||
+        check.checkSuite?.app?.slug !== 'github-actions' ||
+        check.checkSuite.commit.oid !== pull.headRefOid
+      )
+        continue;
+      const url = check.detailsUrl ?? '';
+      const match = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/actions\/runs\/([1-9]\d*)\/job\/([1-9]\d*)$/.exec(url);
+      if (
+        !match ||
+        match[1]?.toLowerCase() !== operation.owner.toLowerCase() ||
+        match[2]?.toLowerCase() !== operation.repo.toLowerCase()
+      )
+        continue;
+      const runId = Number(match[3]);
+      const id = Number(match[4]);
+      if (!Number.isSafeInteger(runId) || !Number.isSafeInteger(id) || seen.has(id)) continue;
+      seen.add(id);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const result = await dispatchGitHubRead({
+            ...input,
+            operation: { kind: 'actions.logs', owner: operation.owner, repo: operation.repo, id, tail: true },
+            expectedJob: { runId, headSha: pull.headRefOid },
+          });
+          const log = z.object({ text: z.string(), complete: z.boolean() }).parse(result.data);
+          const summary = log.text
+            .split(/\r?\n/)
+            .filter(
+              line =>
+                /assertionerror|error:|failed|expected:|received:|\.spec\.|\.test\./i.test(line) &&
+                !/token|password|secret|authorization|cookie|https?:|gh[pousr]_|github_pat_|bearer/i.test(line),
+            )
+            .slice(-12)
+            .map(line => line.slice(0, 240))
+            .join('\n');
+          failures.push({ id, url, status: log.complete ? 'complete' : 'tail', summary });
+          break;
+        } catch (error) {
+          if (!(error instanceof GitHubReadError)) throw error;
+          if (error.code === 'read-unqualified') break;
+          if (error.code === 'read-unavailable' && attempt < 2) continue;
+          failures.push({ id, url, status: error.code, summary: '' });
+          break;
+        }
+      }
+      if (seen.size === 3) break;
+    }
+  }
+  return { ...pull, identityId, failures };
 }
 
 export function createGitHubReads(options: {
@@ -215,20 +275,24 @@ export function createGitHubReads(options: {
         target.source.accountId,
         async credential => {
           if (credential.identity.login.toLowerCase() !== origin.login.toLowerCase()) throw new AccessDenied();
-          return dispatchGitHubRead({
-            operation,
-            credential,
-            fetcher: async (url, init) => {
-              await authorized(workspaceId, actor, context, recheck);
-              return (options.fetcher ?? fetch)(url, init);
+          return verifiedShipping(
+            {
+              operation,
+              credential,
+              fetcher: async (url, init) => {
+                await authorized(workspaceId, actor, context, recheck);
+                return (options.fetcher ?? fetch)(url, init);
+              },
             },
-          });
+            origin,
+            credential.identity.id,
+          );
         },
         target.source.generation,
         recheck,
       );
       await authorized(workspaceId, actor, context, recheck);
-      return verifiedShipping(result.data, origin);
+      return result;
     },
     async codingShipping(
       workspaceId: string,
@@ -292,20 +356,24 @@ export function createGitHubReads(options: {
         target.source.accountId,
         async credential => {
           if (credential.identity.login.toLowerCase() !== target.login.toLowerCase()) throw new AccessDenied();
-          return dispatchGitHubRead({
-            operation: target.operation,
-            credential,
-            fetcher: async (url, init) => {
-              await authorized(workspaceId, actor, origin.conversationId, recheck);
-              return (options.fetcher ?? fetch)(url, init);
+          return verifiedShipping(
+            {
+              operation: target.operation,
+              credential,
+              fetcher: async (url, init) => {
+                await authorized(workspaceId, actor, origin.conversationId, recheck);
+                return (options.fetcher ?? fetch)(url, init);
+              },
             },
-          });
+            target,
+            credential.identity.id,
+          );
         },
         target.source.generation,
         recheck,
       );
       await authorized(workspaceId, actor, origin.conversationId, recheck);
-      return verifiedShipping(output.data, target);
+      return output;
     },
     async cloneToken(
       workspaceId: string,

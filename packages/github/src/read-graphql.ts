@@ -51,11 +51,19 @@ export const githubGraphqlQueries = {
     number headRefOid headRefName baseRefName state merged mergedAt mergeCommit { oid }
     isDraft mergeable mergeStateStatus reviewDecision
     author { ... on Node { id } }
-    latestOpinionatedReviews(first: 50) {
-      nodes { author { ... on Node { id } } state commit { oid } }
+    reviewThreads(first: 30) {
+      nodes { path line isResolved isOutdated comments(last: 1) {
+        nodes { body viewerDidAuthor commit { oid } }
+      } }
       pageInfo { hasNextPage }
     }
-    commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
+    latestOpinionatedReviews(first: 50) {
+      nodes { author { ... on Node { id } } state commit { oid } body }
+      pageInfo { hasNextPage }
+    }
+    commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first:100) {
+      nodes { ... on CheckRun { conclusion detailsUrl checkSuite { app { slug } commit { oid } } } }
+    } } } } }
   }`,
   ),
   'pull.thread-comments': `query($threadId: ID!${paging}) {
@@ -140,12 +148,39 @@ export const shippingPull = z
     mergeStateStatus: z.enum(['DIRTY', 'UNKNOWN', 'BLOCKED', 'BEHIND', 'UNSTABLE', 'HAS_HOOKS', 'CLEAN', 'DRAFT']),
     reviewDecision: z.enum(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED']).nullable(),
     author: reviewActor,
+    reviewThreads: z
+      .object({
+        nodes: z
+          .array(
+            z.object({
+              path: z.string(),
+              line: z.int().nullable(),
+              isResolved: z.boolean(),
+              isOutdated: z.boolean(),
+              comments: z.object({
+                nodes: z
+                  .array(
+                    z.object({
+                      body: z.string(),
+                      viewerDidAuthor: z.boolean(),
+                      commit: z.object({ oid: revision }).nullable(),
+                    }),
+                  )
+                  .max(1),
+              }),
+            }),
+          )
+          .max(30),
+        pageInfo: z.object({ hasNextPage: z.boolean() }),
+      })
+      .optional(),
     latestOpinionatedReviews: z
       .object({
         nodes: z
           .array(
             z.object({
               author: reviewActor,
+              body: z.string().nullish(),
               state: z.enum(['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED', 'PENDING']),
               commit: z.object({ oid: revision }).nullable(),
             }),
@@ -160,7 +195,27 @@ export const shippingPull = z
           commit: z.object({
             oid: revision,
             statusCheckRollup: z
-              .object({ state: z.enum(['ERROR', 'EXPECTED', 'FAILURE', 'PENDING', 'SUCCESS']) })
+              .object({
+                state: z.enum(['ERROR', 'EXPECTED', 'FAILURE', 'PENDING', 'SUCCESS']),
+                contexts: z
+                  .object({
+                    nodes: z
+                      .array(
+                        z.object({
+                          conclusion: z.string().nullish(),
+                          detailsUrl: z.string().nullish(),
+                          checkSuite: z
+                            .object({
+                              app: z.object({ slug: z.string().nullable() }).nullable(),
+                              commit: z.object({ oid: revision }),
+                            })
+                            .nullish(),
+                        }),
+                      )
+                      .max(100),
+                  })
+                  .optional(),
+              })
               .nullable(),
           }),
         }),

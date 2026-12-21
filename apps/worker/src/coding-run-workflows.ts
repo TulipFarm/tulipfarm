@@ -4,7 +4,7 @@ import type { createCodingRunActivities, TaskCodingRunWorkflowInput } from './co
 
 type Activities = ReturnType<typeof createCodingRunActivities>;
 
-const { runCodingRun, runTaskCodingRun } = proxyActivities<Activities>({
+const { runCodingRun, runTaskCodingRun, performTaskShipping } = proxyActivities<Activities>({
   startToCloseTimeout: '4 hours',
   heartbeatTimeout: '2 minutes',
   retry: { maximumAttempts: 1 },
@@ -38,8 +38,17 @@ export async function codingRun(workspaceId: string, runId: string) {
 export async function taskCodingRun(input: TaskCodingRunWorkflowInput) {
   const wake = createWorkWake('wakeCodingRun');
   try {
-    const phase = await runTaskCodingRun(input);
-    if (phase) await waitForPull(wake, () => reconcileTaskCodingRun(input, phase));
+    let phase = await runTaskCodingRun(input);
+    while (phase) {
+      const observed = wake.observe();
+      const result = await reconcileTaskCodingRun(input, phase);
+      if (!result.waiting) return;
+      if (result.effect) {
+        phase = await performTaskShipping(input, phase, result.effect);
+        continue;
+      }
+      await observed.wait(15 * 60 * 1000);
+    }
   } catch (error) {
     await interruptTaskCodingRun(input);
     throw error;

@@ -271,8 +271,7 @@ export type CodingRunEnd = { status: string; [key: string]: unknown };
 const endings = {
   denied: "The person chose not to run this. Nothing ran. Don't run it again unless they ask.",
   expired: 'Nobody approved this run within 24 hours, so it expired. Nothing ran.',
-  interrupted:
-    'The run stopped before it finished, so there is no result. Nothing was pushed. Ask the person before running it again.',
+  interrupted: 'The run stopped before completion was confirmed. Check the branch and pull request before retrying.',
 } as const;
 const ended = (status: keyof typeof endings) => ({
   state: 'done' as const,

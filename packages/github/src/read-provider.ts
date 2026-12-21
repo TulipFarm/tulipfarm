@@ -214,6 +214,7 @@ export async function dispatchGitHubRead(input: {
   bindings?: readonly GitHubReadBinding[];
   fetcher?: typeof fetch;
   accessCheck?: boolean;
+  expectedJob?: { runId: number; headSha: string };
 }) {
   const operation = githubReadSchema.parse(input.operation);
   const definition = readDefinition(operation);
@@ -295,6 +296,18 @@ export async function dispatchGitHubRead(input: {
     }
     const route = readRoute(operation);
     if (definition.format === 'logs') {
+      if (input.expectedJob && operation.kind === 'actions.logs') {
+        const metadata = await request(route.replace(/\/logs$/, ''));
+        await status(metadata);
+        const job = z.object({
+          id: z.literal(operation.id),
+          run_id: z.literal(input.expectedJob.runId),
+          head_sha: z.literal(input.expectedJob.headSha),
+          status: z.literal('completed'),
+          conclusion: z.literal('failure'),
+        });
+        if (!job.safeParse(await jsonBody(metadata)).success) throw new GitHubReadError('read-unqualified');
+      }
       let response = await fetcher(`https://api.github.com${route}`, {
         method: 'GET',
         redirect: 'manual',

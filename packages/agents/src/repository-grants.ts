@@ -1,7 +1,9 @@
 import { z } from 'zod';
-import { AccessDenied, type HumanActor } from '@tulipfarm/access';
+import { AccessDenied, requireTaskInvocation, type HumanActor } from '@tulipfarm/access';
+import { requireTaskDefinitionSources } from './draft-sources.ts';
+import { verifiedMerge, type MergeProvider } from './repository-merge.ts';
 import { requireAgentPermission, withHuman } from './saved-policy.ts';
-import { relation, type AgentStorage, type AgentTransaction } from './store.ts';
+import { currentActivation, relation, type AgentStorage, type AgentTransaction } from './store.ts';
 
 const providerId = z.string().regex(/^[1-9][0-9]{0,19}$/);
 const scope = z.strictObject({
@@ -11,6 +13,20 @@ const scope = z.strictObject({
   identityId: providerId,
 });
 const action = z.enum(['repair', 'review', 'resolve', 'approve', 'merge']);
+const taskBinding = z.strictObject({
+  taskId: z.uuid(),
+  generation: z.int32().nonnegative(),
+  runId: z.uuid(),
+  callId: z.uuid(),
+  repositoryId: z.int().positive(),
+  identityId: providerId,
+});
+const taskAction = taskBinding.extend({ action });
+const taskMerge = taskBinding.extend({
+  pullRequestId: z.int().positive(),
+  number: z.int().positive(),
+  headSha: z.string().regex(/^[a-f0-9]{40}$/),
+});
 export const repositoryGrantScope = scope;
 export const repositoryGrantSelection = z.strictObject({ actions: z.array(action).max(action.options.length) });
 type Scope = z.infer<typeof scope>;
@@ -22,14 +38,81 @@ async function current(tx: AgentTransaction, actor: HumanActor, target: Scope) {
     `SELECT 1 FROM ${relation(tx, 'tf_agents')} a
      JOIN ${relation(tx, 'tf_agent_saved_revisions')} s ON s.agent_id=a.id AND s.soul_revision=a.saved_revision
      JOIN ${relation(tx, 'tf_agent_activations')} x ON x.agent_id=a.id AND x.definition_revision=s.definition_revision
-     WHERE a.id=$1 AND s.definition_revision=$2 AND a.enabled AND a.archived_at IS NULL AND x.revoked_at IS NULL`,
+     WHERE a.id=$1 AND s.definition_revision=$2 AND a.enabled AND a.archived_at IS NULL AND a.deleted_at IS NULL
+       AND x.revoked_at IS NULL AND ${currentActivation(tx, 'x')}`,
     [target.agentId, target.revision],
   );
   return Boolean(active.rowCount);
 }
 
 export function repositoryGrants(runtime: AgentStorage) {
+  async function allowedForTask(workspaceId: string, user: HumanActor, input: z.infer<typeof taskAction>) {
+    const parsed = taskAction.safeParse(input);
+    if (!parsed.success) return false;
+    const target = parsed.data;
+    try {
+      return await withHuman(runtime, workspaceId, user, 'read', async (tx, actor) => {
+        if (tx.commonVersion < 169) return false;
+        const result = await tx.client.query(
+          `SELECT t.agent_id FROM ${relation(tx, 'tf_agent_tasks')} t
+           JOIN ${relation(tx, 'tf_agent_task_runs')} b ON b.task_id=t.id AND b.generation=t.generation
+           JOIN ${relation(tx, 'tf_agent_runs')} r ON r.id=b.run_id AND r.task_id=t.id AND r.task_generation=t.generation
+             AND r.agent_id=t.agent_id AND r.activation_id=t.activation_id AND r.definition_revision=t.definition_revision
+             AND r.membership_id=t.owner_membership_id AND r.user_id=t.owner_user_id
+           JOIN ${relation(tx, 'tf_agent_tool_calls')} c ON c.run_id=r.id
+           JOIN ${relation(tx, 'tf_agents')} a ON a.id=t.agent_id
+           JOIN ${relation(tx, 'tf_agent_saved_revisions')} s ON s.agent_id=a.id AND s.soul_revision=a.saved_revision
+             AND s.definition_revision=t.definition_revision
+           JOIN ${relation(tx, 'tf_agent_definitions')} d ON d.agent_id=a.id AND d.revision=s.definition_revision
+           JOIN ${relation(tx, 'tf_agent_activations')} x ON x.id=t.activation_id AND x.agent_id=a.id AND x.definition_revision=d.revision
+           JOIN ${relation(tx, 'tf_agent_repository_grants')} g ON g.agent_id=a.id AND g.revision=d.revision AND g.membership_id=t.owner_membership_id
+           WHERE t.id=$1 AND t.generation=$2 AND r.id=$3 AND c.id=$4 AND t.owner_membership_id=$5 AND t.owner_user_id=$6
+             AND g.repository_id=$7 AND g.identity_id=$8 AND g.action=$9
+             AND t.status IN ('pending','waiting-approval') AND r.status='waiting' AND c.status='waiting' AND c.call->>'tool'='coding.run'
+             AND a.enabled AND a.archived_at IS NULL AND a.deleted_at IS NULL
+             AND x.revoked_at IS NULL AND ${currentActivation(tx, 'x')}
+             AND d.definition->'tools' @> '["coding.run"]'::jsonb
+             AND (t.delegation_tools IS NULL OR t.delegation_tools ? 'coding.run')`,
+          [
+            target.taskId,
+            target.generation,
+            target.runId,
+            target.callId,
+            actor.membershipId,
+            actor.userId,
+            String(target.repositoryId),
+            target.identityId,
+            target.action,
+          ],
+        );
+        const row = result.rows[0];
+        if (!row) return false;
+        await requireAgentPermission(tx, actor, row.agent_id, 'manage');
+        await requireTaskInvocation(tx, actor, row.agent_id);
+        await requireTaskDefinitionSources(tx, actor, target.taskId, target.runId);
+        return true;
+      });
+    } catch (error) {
+      if (error instanceof AccessDenied) return false;
+      throw error;
+    }
+  }
+
   return {
+    allowedForTask,
+    async mergeForTask(
+      workspaceId: string,
+      actor: HumanActor,
+      input: z.infer<typeof taskMerge>,
+      provider: MergeProvider,
+    ) {
+      const { pullRequestId, number, headSha, ...binding } = taskMerge.parse(input);
+      return verifiedMerge(
+        { repositoryId: binding.repositoryId, pullRequestId, number, headSha },
+        () => allowedForTask(workspaceId, actor, { ...binding, action: 'merge' }),
+        provider,
+      );
+    },
     async read(workspaceId: string, user: string | HumanActor, input: Scope) {
       const target = scope.parse(input);
       return withHuman(runtime, workspaceId, user, 'read', async (tx, actor) => {
