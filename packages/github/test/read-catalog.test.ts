@@ -341,6 +341,19 @@ test('REST additions parse diffs, raw text, directory pages, PR head checks and 
   assert.equal((await read({ kind: 'commit.status', ref: 'feature/test' })).data.check_runs[0].conclusion, 'success');
 });
 
+test('explicit job log tails keep late failures, mark omissions and preserve credential and download limits', async () => {
+  const operation = { kind: 'actions.logs', ...repo, id: 7, tail: true };
+  const read = body => dispatchGitHubRead({ operation, credential, fetcher: async () => new Response(body) });
+  const result = await read('initial setup\n' + '🚀'.repeat(90000) + '\nAssertionError: expected false\n');
+  assert.equal(result.data.complete, false);
+  assert.ok(Buffer.byteLength(result.data.text) <= 32768);
+  assert.doesNotMatch(result.data.text, /initial setup|�/);
+  assert.match(result.data.text, /AssertionError: expected false/);
+  assert.deepEqual((await read('short')).data, { text: 'short', complete: true });
+  await assert.rejects(read(credential.accessToken + 'x'.repeat(90000)), /read-unavailable/);
+  await assert.rejects(read('x'.repeat(8 * 1024 * 1024 + 1)), /read-limit/);
+});
+
 test('job logs strip authorization across the approved redirect and reject unsafe destinations and oversized text', async () => {
   const operation = { kind: 'actions.logs', ...repo, id: 7 };
   let location = 'https://productionresultssa1.blob.core.windows.net/logs/job.txt?sig=private';

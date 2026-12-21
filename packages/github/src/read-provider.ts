@@ -118,15 +118,18 @@ function compactRepositoryList(value: unknown, operation: { page: number }, link
   };
 }
 
-function checkedResult(value: unknown, token: string) {
-  const text = JSON.stringify(value);
-  if (!text || Buffer.byteLength(text) > 131072) throw new GitHubReadError('read-limit');
+function checkCredential(text: string, token: string) {
   if (
     [token, Buffer.from(token).toString('base64'), Buffer.from(token).toString('base64url')].some(secret =>
       text.includes(secret),
     )
   )
     throw new GitHubReadError('read-unavailable');
+}
+function checkedResult(value: unknown, token: string) {
+  const text = JSON.stringify(value);
+  if (!text || Buffer.byteLength(text) > 131072) throw new GitHubReadError('read-limit');
+  checkCredential(text, token);
   return z.json().parse(value);
 }
 async function boundedBody(response: Response, limit = 131072) {
@@ -323,10 +326,19 @@ export async function dispatchGitHubRead(input: {
       }
       await status(response);
       if (input.accessCheck) return accessChecked(response);
-      return {
-        transport: 'rest' as const,
-        data: checkedResult({ text: utf8(await boundedBody(response, 65536)), complete: true }, token),
-      };
+      const tail = operation.kind === 'actions.logs' && operation.tail;
+      const bytes = await boundedBody(response, tail ? 8 * 1024 * 1024 : 65536);
+      const text = utf8(bytes);
+      if (tail && bytes.length > 32768) {
+        checkCredential(text, token);
+        let start = bytes.length - 32768;
+        while ((bytes[start]! & 0xc0) === 0x80) start++;
+        return {
+          transport: 'rest' as const,
+          data: checkedResult({ text: utf8(bytes.subarray(start)), complete: false }, token),
+        };
+      }
+      return { transport: 'rest' as const, data: checkedResult({ text, complete: true }, token) };
     }
     if (definition.format === 'content') {
       const metadataResponse = await request(route);
