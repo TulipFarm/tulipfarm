@@ -21,6 +21,11 @@ const pageInfo = { hasNextPage: false, endCursor: null };
 const page = nodes => ({ nodes, pageInfo });
 
 const shippingPull = {
+  author: { id: 'author' },
+  latestOpinionatedReviews: {
+    nodes: [{ author: { id: 'reviewer' }, state: 'APPROVED', commit: { oid: 'a'.repeat(40) } }],
+    pageInfo: { hasNextPage: false },
+  },
   fullDatabaseId: '5000000001',
   repository: { databaseId: 42 },
   number: 7,

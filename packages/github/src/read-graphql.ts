@@ -50,6 +50,11 @@ export const githubGraphqlQueries = {
     fullDatabaseId repository { databaseId }
     number headRefOid headRefName baseRefName state merged mergedAt mergeCommit { oid }
     isDraft mergeable mergeStateStatus reviewDecision
+    author { ... on Node { id } }
+    latestOpinionatedReviews(first: 50) {
+      nodes { author { ... on Node { id } } state commit { oid } }
+      pageInfo { hasNextPage }
+    }
     commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
   }`,
   ),
@@ -117,6 +122,7 @@ function checkProjectOwner(operation: Extract<GitHubRead, { ownerType: unknown }
     throw new GitHubReadError('read-forbidden');
 }
 const revision = z.string().regex(/^[a-f0-9]{40}$/);
+const reviewActor = z.object({ id: z.string().min(1).optional() }).nullable();
 export const shippingPull = z
   .object({
     fullDatabaseId: z.string().regex(/^[1-9]\d{0,19}$/),
@@ -133,6 +139,21 @@ export const shippingPull = z
     mergeable: z.enum(['MERGEABLE', 'CONFLICTING', 'UNKNOWN']),
     mergeStateStatus: z.enum(['DIRTY', 'UNKNOWN', 'BLOCKED', 'BEHIND', 'UNSTABLE', 'HAS_HOOKS', 'CLEAN', 'DRAFT']),
     reviewDecision: z.enum(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED']).nullable(),
+    author: reviewActor,
+    latestOpinionatedReviews: z
+      .object({
+        nodes: z
+          .array(
+            z.object({
+              author: reviewActor,
+              state: z.enum(['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED', 'PENDING']),
+              commit: z.object({ oid: revision }).nullable(),
+            }),
+          )
+          .max(50),
+        pageInfo: z.object({ hasNextPage: z.boolean() }),
+      })
+      .nullable(),
     commits: z.object({
       nodes: z.tuple([
         z.object({

@@ -69,7 +69,7 @@ type TaskPullCheckpoint = {
   pullRequest: { number: number; url: string; headSha: string; repositoryId: number; pullRequestId: number };
 };
 
-function shippingDecision(
+export function shippingDecision(
   pull: Awaited<ReturnType<ReturnType<typeof githubChatReads>['codingShipping']>>,
   branch: string,
   completion: CodingRunCall['completion'],
@@ -78,12 +78,25 @@ function shippingDecision(
   if (pull.merged && pull.mergeCommit) return { status: 'merged' as const, mergeSha: pull.mergeCommit.oid };
   if (pull.state === 'CLOSED')
     return { status: 'blocked' as const, message: 'The pull request was closed without merging.' };
+  const reviews = pull.latestOpinionatedReviews;
+  const author = pull.author?.id;
   if (
     completion === 'ready' &&
     !pull.isDraft &&
     pull.mergeable === 'MERGEABLE' &&
     pull.mergeStateStatus === 'CLEAN' &&
     pull.reviewDecision === 'APPROVED' &&
+    author &&
+    reviews &&
+    !reviews.pageInfo.hasNextPage &&
+    !reviews.nodes.some(review => review.state === 'CHANGES_REQUESTED') &&
+    reviews.nodes.some(
+      review =>
+        review.state === 'APPROVED' &&
+        review.author?.id &&
+        review.author.id !== author &&
+        review.commit?.oid === pull.headRefOid,
+    ) &&
     pull.commits.nodes[0].commit.statusCheckRollup?.state === 'SUCCESS'
   )
     return { status: 'ready' as const };

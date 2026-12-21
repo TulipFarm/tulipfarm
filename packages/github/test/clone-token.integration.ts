@@ -31,6 +31,8 @@ test('an approved coding run gets its clone token while its turn waits on it', a
               pullRequest: {
                 number: 7,
                 fullDatabaseId: '5000000001',
+                author: null,
+                latestOpinionatedReviews: null,
                 repository: { databaseId: 42 },
                 headRefOid: 'a'.repeat(40),
                 headRefName: 'feature',
@@ -165,6 +167,8 @@ test('a waiting task coding.run gets its clone token and refuses non-waiting or 
               pullRequest: {
                 number: 7,
                 fullDatabaseId: '5000000001',
+                author: null,
+                latestOpinionatedReviews: null,
                 repository: { databaseId: 42 },
                 headRefOid: 'a'.repeat(40),
                 headRefName: 'feature',

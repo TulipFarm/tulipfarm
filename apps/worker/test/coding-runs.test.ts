@@ -3,7 +3,40 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { taskCodingRunResultSchema } from '@tulipfarm/agents/coding-run-contracts';
 import { TokenPlanError } from '@tulipfarm/integrations/token-plans';
-import { codingRunServices, taskCodingRunResult } from '../src/coding-runs.ts';
+import { codingRunServices, taskCodingRunResult, shippingDecision } from '../src/coding-runs.ts';
+
+test('ready requires an independent approval of the latest commit and complete review evidence', () => {
+  const headRefOid = 'a'.repeat(40);
+  const author = { id: 'author' };
+  const approval = { author: { id: 'reviewer' }, state: 'APPROVED', commit: { oid: headRefOid } };
+  const decide = (nodes, hasNextPage = false, changes = {}) =>
+    shippingDecision(
+      {
+        headRefName: 'feature',
+        headRefOid,
+        author,
+        state: 'OPEN',
+        merged: false,
+        isDraft: false,
+        mergeable: 'MERGEABLE',
+        mergeStateStatus: 'CLEAN',
+        reviewDecision: 'APPROVED',
+        latestOpinionatedReviews: { nodes, pageInfo: { hasNextPage } },
+        commits: { nodes: [{ commit: { oid: headRefOid, statusCheckRollup: { state: 'SUCCESS' } } }] },
+        ...changes,
+      },
+      'feature',
+      'ready',
+    );
+  assert.deepEqual(decide([approval]), { status: 'ready' });
+  assert.equal(decide([]), null);
+  assert.equal(decide([{ ...approval, author }]), null);
+  assert.equal(decide([{ ...approval, author: null }]), null);
+  assert.equal(decide([{ ...approval, commit: { oid: 'b'.repeat(40) } }]), null);
+  assert.equal(decide([approval], true), null);
+  assert.equal(decide([approval], false, { author: null }), null);
+  assert.equal(decide([approval, { ...approval, author: { id: 'other' }, state: 'CHANGES_REQUESTED' }]), null);
+});
 
 test('task settlement distinguishes missing PR evidence from ordinary no-change runs and actual failures', () => {
   const outcome = {
