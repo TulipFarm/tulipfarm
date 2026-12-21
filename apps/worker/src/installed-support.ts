@@ -4,9 +4,11 @@ import { createTableService } from '@tulipfarm/tables/service';
 import type { createWorkflows } from '@tulipfarm/workflows';
 import { commonCompatibility, qualified, type createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { fulfillSupport, type SupportPort } from './support-fulfillment.ts';
+import { beginExecution, type Config } from './runtime-executor.ts';
 
 type Handler = NonNullable<NonNullable<Parameters<typeof createWorkflows>[1]>['installedAgent']>;
 export type SupportWorkerBinding = {
+  executor?: Config;
   workspaceId: string;
   installationId: string;
   userId: string;
@@ -93,17 +95,20 @@ export function installedSupport(
       return row && isDeepStrictEqual(expected, ticketValues(installationId, row.values));
     };
     if (!(await current())) return failed;
+    const lease = await beginExecution(runtime, { workspaceId, runId, stepId }, binding.executor);
     const compatibility = { minimum: 161, maximum: commonCompatibility.maximum };
     const outcome = await fulfillSupport(workspaceId, expected, {
       enabled: providers.enabled,
       investigate: ticket => providers.investigate(ticket),
       read: ticket => providers.read(ticket),
-      postRefund: (operation, approval) => providers.postRefund(operation, approval),
-      resolve: (operation, ticket) => providers.resolve(operation, ticket),
-      reply: (operation, message) => providers.reply(operation, message),
+      postRefund: (operation, approval) => lease.dispatch(() => providers.postRefund(operation, approval)),
+      resolve: (operation, ticket) => lease.dispatch(() => providers.resolve(operation, ticket)),
+      reply: (operation, message) => lease.dispatch(() => providers.reply(operation, message)),
       async claim(operation) {
+        await lease.check('dispatch');
         if (!providers.enabled || !(await current())) return false;
         return runtime.transaction(workspaceId, compatibility, async tx => {
+          await lease.guard(tx);
           const result = await tx.client.query(
             `INSERT INTO ${qualified(tx.schema, 'tf_support_claims')}(operation,installation_id,run_id,record_id)
              SELECT $1,$2,r.id,$4 FROM ${qualified(tx.schema, 'tf_workflow_runs')} r
@@ -116,7 +121,9 @@ export function installedSupport(
         });
       },
       async record(ticket, result) {
+        await lease.check('report');
         await runtime.transaction(workspaceId, compatibility, async tx => {
+          await lease.guard(tx);
           await tx.client.query(
             `INSERT INTO ${qualified(tx.schema, 'tf_support_outcomes')}(installation_id,run_id,record_id,ticket,outcome)
              VALUES($1,$2,$3,$4,$5)`,

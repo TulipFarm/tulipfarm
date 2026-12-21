@@ -4,9 +4,11 @@ import { createTableService } from '@tulipfarm/tables/service';
 import type { createWorkflows } from '@tulipfarm/workflows';
 import { commonCompatibility, qualified, type createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { employeeReadiness, hireSchema, type EmployeeProviders } from './employee-readiness.ts';
+import { beginExecution, type Config } from './runtime-executor.ts';
 
 type Handler = NonNullable<NonNullable<Parameters<typeof createWorkflows>[1]>['installedAgent']>;
 export type EmployeeBinding = {
+  executor?: Config;
   workspaceId: string;
   installationId: string;
   userId: string;
@@ -95,22 +97,43 @@ export function installedEmployee(
     };
     if (!(await current())) return failed;
     const compatibility = { minimum: 163, maximum: commonCompatibility.maximum };
-    const outcome = await employeeReadiness(workspaceId, hire, providers, async operation => {
-      if (!(await current())) return false;
-      return runtime.transaction(workspaceId, compatibility, async tx => {
-        const result = await tx.client.query(
-          `INSERT INTO ${qualified(tx.schema, 'tf_employee_claims')}(operation,installation_id,run_id,record_id)
+    const lease = await beginExecution(runtime, { workspaceId, runId, stepId }, binding.executor);
+    const outcome = await employeeReadiness(
+      workspaceId,
+      hire,
+      {
+        get enabled() {
+          return providers.enabled;
+        },
+        read: (check, input) => providers.read(check, input),
+        simulate: (action, input, operation) => lease.dispatch(() => providers.simulate(action, input, operation)),
+      },
+      async operation => {
+        await lease.check('dispatch');
+        if (!(await current())) return false;
+        return runtime.transaction(workspaceId, compatibility, async tx => {
+          await lease.guard(tx);
+          const result = await tx.client.query(
+            `INSERT INTO ${qualified(tx.schema, 'tf_employee_claims')}(operation,installation_id,run_id,record_id)
            SELECT $1,$2,r.id,$4 FROM ${qualified(tx.schema, 'tf_workflow_runs')} r
            JOIN ${qualified(tx.schema, 'tf_workflows')} w ON w.id=r.workflow_id AND w.enabled
              AND w.active_revision=r.revision AND w.sponsorship_id=r.sponsorship_id AND w.sponsor_membership_id=r.membership_id
            WHERE r.id=$3 AND r.status='waiting' ON CONFLICT(operation) DO NOTHING`,
-          [operation, installationId, runId, recordId],
-        );
-        return result.rowCount === 1;
-      });
-    });
+            [operation, installationId, runId, recordId],
+          );
+          return result.rowCount === 1;
+        });
+      },
+      async () => {
+        const first = await lease.choose(['equipment', 'finance'].map(id => ({ id, state: 'ready', requires: [] })));
+        if (first !== 'equipment' && first !== 'finance') throw new Error('Invalid onboarding action');
+        return first;
+      },
+    );
+    await lease.check('report');
     if (!(await current())) return failed;
     await runtime.transaction(workspaceId, compatibility, async tx => {
+      await lease.guard(tx);
       await tx.client.query(
         `INSERT INTO ${qualified(tx.schema, 'tf_employee_outcomes')}(installation_id,run_id,record_id,hire,outcome)
          VALUES($1,$2,$3,$4,$5)`,

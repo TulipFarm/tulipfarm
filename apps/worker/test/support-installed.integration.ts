@@ -27,6 +27,152 @@ import { salesSandbox } from '../scripts/sales-local.ts';
 import { installedJourney } from '../src/installed-journey.ts';
 import { localJourney } from '../scripts/journey-local.ts';
 import { journeys } from '../src/business-journey.ts';
+import { beginExecution, runtimeExecutor } from '../src/runtime-executor.ts';
+import { schedule } from '../src/runtime-scheduler.ts';
+
+function installedCases(name, matrix, run) {
+  test(name, t => run(t, {}));
+  if (!matrix) return;
+  for (const kind of ['native', 'external']) {
+    for (const successor of [null, kind, kind === 'native' ? 'external' : 'native']) {
+      test(`continuity: ${name} ${kind} -> ${successor ?? 'baseline'}`, async t => {
+        const initial = { kind, id: randomUUID() };
+        const replacement = successor && {
+          kind: successor,
+          id: randomUUID(),
+          replaces: initial.id,
+          reason: kind === successor ? 'restart' : 'interrupted',
+        };
+        await run(t, {
+          initial,
+          baseline: !replacement,
+          replacement,
+          async verify(db, schema, runId) {
+            const { rows } = await db.platform.query(
+              `SELECT executor,kind,epoch,profile,process_id FROM ${schema}.tf_runtime_epochs WHERE run_id=$1 ORDER BY epoch`,
+              [runId],
+            );
+            const expected = replacement ? [initial, replacement] : [initial];
+            assert.equal(rows.length, expected.length);
+            for (const [index, entry] of rows.entries()) {
+              assert.equal(entry.executor, expected[index].id);
+              assert.equal(entry.kind, expected[index].kind);
+              assert.equal(entry.epoch, index + 1);
+              assert.equal(entry.process_id === process.pid, entry.kind === 'native');
+              assert.deepEqual(entry.profile, {
+                model: null,
+                provider: null,
+                configuration: 'offline-v1',
+                tools: ['schedule'],
+                destinations: [],
+              });
+            }
+          },
+        });
+      });
+    }
+  }
+}
+
+test('runtime: missing, cyclic and failed prerequisites do not release a child', () => {
+  const child = { id: 'deliver', requires: ['review'], state: 'ready' };
+  assert.equal(schedule([child]), null);
+  assert.equal(schedule([child, { id: 'review', requires: ['deliver'], state: 'ready' }]), null);
+  assert.equal(schedule([child, { id: 'review', requires: [], state: 'blocked' }]), null);
+  assert.equal(schedule([child, { id: 'review', requires: [], state: 'verified' }]), 'deliver');
+  assert.equal(
+    schedule([
+      child,
+      { id: 'review', requires: [], state: 'blocked' },
+      { id: 'sibling', requires: [], state: 'ready' },
+    ]),
+    'sibling',
+  );
+});
+
+test('runtime: default local restart resumes an old run without replacing an explicit executor', async t => {
+  const { runtime, w, db, schema } = await install(t, 'sales-execution-1.0.0');
+  const scope = { workspaceId: w.id, runId: randomUUID(), stepId: 'execute' };
+  const old = await beginExecution(runtime, scope);
+  await db.databaseAdmin.query(
+    `UPDATE ${schema}.tf_runtime_epochs SET executor=$2,worker_pid=2147483647,acknowledged_at=clock_timestamp()-interval '31 minutes' WHERE run_id=$1`,
+    [scope.runId, randomUUID()],
+  );
+  const resumed = await beginExecution(runtime, scope);
+  assert.equal(resumed.epoch, 2);
+  await assert.rejects(old.check('report'), /superseded/);
+  await resumed.check('report');
+  const other = { ...scope, runId: randomUUID() };
+  await beginExecution(runtime, other, { kind: 'native', id: randomUUID() });
+  await assert.rejects(beginExecution(runtime, other), /superseded/);
+});
+
+test('runtime: dispatch excludes takeover and configuration omission cannot bypass ownership', async t => {
+  const { runtime, w } = await install(t, 'sales-execution-1.0.0');
+  const scope = { workspaceId: w.id, runId: randomUUID(), stepId: 'execute' };
+  const first = await beginExecution(runtime, scope, { id: randomUUID(), kind: 'external' });
+  const next = { id: randomUUID(), kind: 'native', replaces: first.id, reason: 'interrupted' };
+  await assert.rejects(beginExecution(runtime, scope), /superseded/);
+  await first.dispatch(async () => {
+    await assert.rejects(beginExecution(runtime, scope, next), /in progress/);
+    await assert.rejects(
+      first.dispatch(() => assert.fail()),
+      /in progress/,
+    );
+  });
+  await beginExecution(runtime, scope, next);
+  await assert.rejects(
+    first.dispatch(() => assert.fail()),
+    /superseded/,
+  );
+});
+
+for (const step of ['triage', 'readiness', 'execute', 'publish', 'deliver']) {
+  test(`runtime: ${step} fences replaced executors and resumes in both directions`, async t => {
+    const { runtime, w, db, schema } = await install(t, 'sales-execution-1.0.0');
+    for (const kind of ['native', 'external']) {
+      for (const replacement of [null, kind, kind === 'native' ? 'external' : 'native']) {
+        const scope = { workspaceId: w.id, runId: randomUUID(), stepId: step };
+        const before = runtimeExecutor(runtime, { kind, id: randomUUID() });
+        const initial = await before.acquire(scope);
+        assert.equal(initial.epoch, 1);
+        assert.equal(initial.kind, kind);
+        assert.equal(initial.pid === process.pid, kind === 'native');
+        await initial.check('reconcile');
+        if (!replacement) {
+          await initial.check('report');
+          continue;
+        }
+        const options = { kind: replacement, id: randomUUID(), replaces: initial.id, reason: 'interrupted' };
+        const after = runtimeExecutor(runtime, options);
+        const contenders = await Promise.allSettled([
+          after.acquire(scope),
+          runtimeExecutor(runtime, { ...options, id: randomUUID() }).acquire(scope),
+        ]);
+        const winner = contenders.filter(r => r.status === 'fulfilled');
+        assert.equal(winner.length, 1);
+        const next = winner[0].value;
+        assert.equal(next.epoch, 2);
+        assert.equal(next.pid === process.pid, replacement === 'native');
+        assert.equal(next.kind, replacement);
+        await assert.rejects(initial.check('dispatch'), /superseded/);
+        await assert.rejects(initial.check('report'), /superseded/);
+        await assert.rejects(before.acquire(scope), /superseded/);
+        await next.check('reconcile');
+        await next.check('report');
+        const history = await db.platform.query(
+          `SELECT epoch,reason,executor FROM ${schema}.tf_runtime_epochs WHERE run_id=$1 ORDER BY epoch`,
+          [scope.runId],
+        );
+        assert.deepEqual(
+          history.rows.map(r => r.executor),
+          [initial.id, next.id],
+        );
+        assert.equal(history.rows[1].reason, 'interrupted');
+      }
+    }
+  });
+}
 
 async function install(t, name) {
   const pkg = JSON.parse(await readFile(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
@@ -161,7 +307,7 @@ for (const [step, scenario, expected] of [
   ['deliver', 'stale-review', 'blocked'],
   ['publish', 'missing-post', 'blocked'],
 ] as const)
-  test(`installed journey: ${step} ${scenario}`, async t => {
+  installedCases(`installed journey: ${step} ${scenario}`, scenario === 'lost', async (t, execution) => {
     const spec = journeys[step];
     const { compiler, view, runtime, w, db, schema } = await install(t, `${spec.name}-1.0.0`);
     const workflow = view.nodes.find(n => n.key === `${spec.name}-${step}`);
@@ -169,8 +315,9 @@ for (const [step, scenario, expected] of [
     const workflowId = workflow.resourceId;
     const store = new DatabaseSync(':memory:');
     t.after(() => store.close());
-    const mode =
-      scenario === 'missing-post'
+    const mode = execution.baseline
+      ? 'verified'
+      : scenario === 'missing-post'
         ? 'lost'
         : scenario === 'production' || scenario === 'overspend'
           ? 'verified'
@@ -181,6 +328,7 @@ for (const [step, scenario, expected] of [
       installationId: view.id,
       userId: w.userId,
       step,
+      executor: execution.initial,
       provider: localJourney(store, step, mode),
       now: () => now,
     };
@@ -244,6 +392,7 @@ for (const [step, scenario, expected] of [
       if (mode === 'lost' && !replaced && checkpoint?.pending) {
         const old = binding.provider;
         binding.provider = localJourney(store, step, mode);
+        binding.executor = execution.replacement;
         assert.equal(old.current(), false);
         if (scenario === 'missing-post') store.exec("DELETE FROM receipts WHERE action='published'");
         replaced = true;
@@ -252,6 +401,7 @@ for (const [step, scenario, expected] of [
     }
     const result = await latest();
     assert.equal(result.status, expected);
+    await execution.verify?.(db, schema, work.runId);
     assert.equal(
       store
         .prepare(
@@ -320,7 +470,7 @@ for (const [scenario, expected, attempts] of [
   ['missing-signature', 'escalated', 1],
   ['late-recovery', 'escalated', 1],
 ] as const)
-  test(`installed sales: ${scenario}`, async t => {
+  installedCases(`installed sales: ${scenario}`, scenario === 'lost', async (t, execution) => {
     const { compiler, view, runtime, db, schema, w } = await install(t, 'sales-execution-1.0.0');
     const workflow = view.nodes.find(n => n.key === 'sales-execution-order');
     assert.ok(workflow?.resourceId && workflow.revision);
@@ -329,12 +479,13 @@ for (const [scenario, expected, attempts] of [
     const provider = new DatabaseSync(':memory:');
     t.after(() => provider.close());
     const recovering = scenario === 'missing-order' || scenario === 'missing-signature' || scenario === 'late-recovery';
-    const local = salesSandbox(recovering ? 'lost' : scenario, provider);
+    const local = salesSandbox(execution.baseline ? 'verified' : recovering ? 'lost' : scenario, provider);
     const binding = {
       workspaceId: w.id,
       installationId: view.id,
       userId: w.userId,
       simulator: local.simulator,
+      executor: execution.initial,
       now: () => now,
     };
     let restarted = false;
@@ -354,7 +505,7 @@ for (const [scenario, expected, attempts] of [
           status: 'failed',
         });
         const result = await installedSales(runtime, binding)(input);
-        if (!restarted && result?.status === 'completed') {
+        if (!execution.baseline && !restarted && result?.status === 'completed') {
           restarted = true;
           throw new Error('lost workflow acknowledgment');
         }
@@ -400,6 +551,7 @@ for (const [scenario, expected, attempts] of [
       if ((recovering || scenario === 'lost') && (await latest())?.status === 'pending') {
         assert.equal((await latest()).events.at(-1).kind, 'attempt');
         binding.simulator = salesSandbox('lost', provider).simulator;
+        binding.executor = execution.replacement;
         assert.equal(binding.simulator.read('sales:lead-1').filter(r => r.event.kind === 'order').length, 1);
         if (scenario === 'missing-order' || scenario === 'missing-signature')
           provider
@@ -411,8 +563,9 @@ for (const [scenario, expected, attempts] of [
     }
     const outcome = await latest();
     assert.equal(outcome.status, expected);
+    await execution.verify?.(db, schema, work.runId);
     if (expected === 'verified') {
-      assert.ok(restarted);
+      assert.equal(restarted, !execution.baseline);
       const output = async () => (await run()).steps.find(step => step.stepId === 'execute').output;
       assert.deepEqual(JSON.parse((await output()).result), outcome);
       assert.deepEqual(
@@ -474,13 +627,19 @@ for (const [scenario, recipient] of [
   ['missing', 'manager-01'],
   ['stale', 'people-01'],
 ])
-  test(`installed employee: ${scenario}`, async t => {
+  installedCases(`installed employee: ${scenario}`, scenario === 'verified', async (t, execution) => {
     const { compiler, view, runtime, db, schema, w } = await install(t, 'employee-onboarding-1.0.0');
     const workflow = view.nodes.find(n => n.key === 'employee-onboarding-readiness');
     assert.ok(workflow?.resourceId && workflow.revision);
     const workflowId = workflow.resourceId;
     const local = employeeSandbox(w.id, scenario === 'missing' ? 'verified' : scenario);
-    const binding = { workspaceId: w.id, installationId: view.id, userId: w.userId, providers: local.providers };
+    const binding = {
+      workspaceId: w.id,
+      installationId: view.id,
+      userId: w.userId,
+      providers: local.providers,
+      executor: execution.initial,
+    };
     let lost = false;
     let starts = 0;
     const service = handler =>
@@ -503,7 +662,7 @@ for (const [scenario, recipient] of [
         status: 'failed',
       });
       const result = await installedEmployee(runtime, binding)(input);
-      if (scenario === 'verified' || scenario === 'missing') {
+      if (!execution.baseline && (scenario === 'verified' || scenario === 'missing')) {
         lost = true;
         throw new Error('lost workflow acknowledgement');
       }
@@ -541,11 +700,12 @@ for (const [scenario, recipient] of [
     for (let i = 0; i < 30 && !lost && (await run()).status !== terminal; i++) await first.advance(work);
     if (lost) {
       if (scenario === 'missing') local.records.orientation.length = 0;
-      const restarted = service(installedEmployee(runtime, binding));
+      const restarted = service(installedEmployee(runtime, { ...binding, executor: execution.replacement }));
       for (let i = 0; i < 10 && (await run()).status !== terminal; i++) await restarted.advance(work);
     }
     assert.equal(starts, 0);
     assert.equal((await run()).status, terminal);
+    await execution.verify?.(db, schema, work.runId);
     const { rows } = await db.platform.query(
       `SELECT outcome FROM ${schema}.tf_employee_outcomes WHERE run_id=$1 AND record_id=$2 ORDER BY id`,
       [work.runId, recordId],
@@ -554,7 +714,12 @@ for (const [scenario, recipient] of [
     const outcome = rows.at(-1).outcome;
     if (lost) {
       assert.equal(rows[0].outcome.status, 'verified');
-      assert.deepEqual(local.effects, ['hris', 'access', 'equipment', 'finance', 'orientation']);
+      assert.deepEqual(
+        local.effects,
+        execution.initial?.kind === 'external'
+          ? ['hris', 'access', 'finance', 'equipment', 'orientation']
+          : ['hris', 'access', 'equipment', 'finance', 'orientation'],
+      );
       assert.equal(
         (await db.platform.query(`SELECT operation FROM ${schema}.tf_employee_claims WHERE run_id=$1`, [work.runId]))
           .rowCount,
@@ -585,7 +750,7 @@ for (const [scenario, recipient] of [
   });
 
 for (const scenario of ['missing', 'verified', 'permission', 'approval', 'payment'])
-  test(`installed support: ${scenario}`, async t => {
+  installedCases(`installed support: ${scenario}`, scenario === 'verified', async (t, execution) => {
     const missing = scenario === 'missing';
     const { compiler, view, pkg, runtime, db, schema, w, team } = await install(t, 'support-desk-1.2.0');
     const workflow = view.nodes.find(n => n.key === 'support-desk-triage');
@@ -601,6 +766,7 @@ for (const scenario of ['missing', 'verified', 'permission', 'approval', 'paymen
       installationId: view.id,
       userId: w.userId,
       providers: local.providers,
+      executor: execution.initial,
     };
     let starts = 0;
     const service = handler =>
@@ -624,7 +790,7 @@ for (const scenario of ['missing', 'verified', 'permission', 'approval', 'paymen
         status: 'failed',
       });
       const result = await installedSupport(runtime, binding)(input);
-      if (!lost && (missing || scenario === 'verified')) {
+      if (!execution.baseline && !lost && (missing || scenario === 'verified')) {
         lost = true;
         throw new Error('lost workflow acknowledgement');
       }
@@ -663,7 +829,7 @@ for (const scenario of ['missing', 'verified', 'permission', 'approval', 'paymen
     const work = { workspaceId: w.id, runId: (await runs())[0].id };
     for (let i = 0; i < 30 && !lost; i++) {
       await first.advance(work);
-      if ((await runs())[0].status === 'blocked') break;
+      if (['blocked', 'completed'].includes((await runs())[0].status)) break;
     }
     if (!missing && scenario !== 'verified') {
       assert.equal((await runs())[0].status, 'blocked');
@@ -676,14 +842,15 @@ for (const scenario of ['missing', 'verified', 'permission', 'approval', 'paymen
       return;
     }
     assert.deepEqual(local.effects, ['refund', 'resolve', 'send']);
-    assert.ok(lost);
+    assert.equal(lost, !execution.baseline);
     const sent = missing ? local.outbox.pop() : local.outbox[0];
     assert.ok(sent);
-    const restarted = service(installedSupport(runtime, binding));
+    const restarted = service(installedSupport(runtime, { ...binding, executor: execution.replacement }));
     const terminal = missing ? 'blocked' : 'completed';
     for (let i = 0; i < 10 && (await runs())[0].status !== terminal; i++) await restarted.advance(work);
     assert.equal(starts, 0);
     assert.equal((await runs())[0].status, terminal);
+    await execution.verify?.(db, schema, work.runId);
     assert.deepEqual(local.effects, ['refund', 'resolve', 'send']);
     const evidence = await db.platform.query(
       `SELECT outcome FROM ${schema}.tf_support_outcomes WHERE run_id=$1 AND record_id=$2 ORDER BY id`,
@@ -700,9 +867,10 @@ for (const scenario of ['missing', 'verified', 'permission', 'approval', 'paymen
       assert.equal(evidence.rows[1].outcome.recipient, 'support-01');
       assert.ok(evidence.rows[1].outcome.deadlineSeconds > 0);
     } else {
-      assert.deepEqual(evidence.rows[1].outcome, evidence.rows[0].outcome);
+      assert.equal(evidence.rows.length, execution.baseline ? 1 : 2);
+      assert.deepEqual(evidence.rows.at(-1).outcome, evidence.rows[0].outcome);
       const output = async () => (await runs())[0].steps.find(step => step.stepId === 'triage').output;
-      assert.deepEqual(JSON.parse((await output()).result), evidence.rows[1].outcome);
+      assert.deepEqual(JSON.parse((await output()).result), evidence.rows.at(-1).outcome);
       const detail = await first.runDetail(w.id, w.userId, workflowId, work.runId);
       assert.deepEqual(detail.run.steps, (await runs())[0].steps);
       const receipt = await output();

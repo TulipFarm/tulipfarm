@@ -61,6 +61,7 @@ export async function employeeReadiness(
   values: unknown,
   providers: EmployeeProviders,
   claim: (operation: string) => Promise<boolean>,
+  chooseFirst?: () => Promise<'finance' | 'equipment'>,
 ) {
   const parsed = hireSchema.safeParse(values);
   const progress = new Map<Check, Proof>();
@@ -95,8 +96,16 @@ export async function employeeReadiness(
       return null;
     }
   };
-  for (const check of checks) {
-    if (check === 'offer') continue;
+  const remaining: Action[] = ['hris', 'access', 'equipment', 'finance', 'orientation'];
+  while (remaining.length) {
+    if (
+      remaining[0] === 'equipment' &&
+      remaining[1] === 'finance' &&
+      chooseFirst &&
+      (await chooseFirst()) === 'finance'
+    )
+      remaining.splice(0, 2, 'finance', 'equipment');
+    const check = remaining.shift()!;
     const offer = await read('offer');
     if (!offer || offer === 'missing') return handoff('offer', 'accepted-offer-required');
     if (check === 'access') {

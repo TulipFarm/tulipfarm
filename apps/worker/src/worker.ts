@@ -76,6 +76,7 @@ import { installedSupport, type SupportWorkerBinding } from './installed-support
 import { installedEmployee, type EmployeeBinding } from './installed-employee.ts';
 import { installedSales, type SalesBinding } from './installed-sales.ts';
 import { installedJourney, type JourneyBinding } from './installed-journey.ts';
+import { executorConfig } from './runtime-executor.ts';
 import { createSkillActivities } from './skill-activities.ts';
 import { createEvalActivities } from './eval-activities.ts';
 import { createWorkspaceMcpDiscoveryActivities, createWorkspaceMcpHostedSweep } from './workspace-mcp-composition.ts';
@@ -149,6 +150,12 @@ type LocalBindings = {
   journey?: JourneyBinding;
 };
 async function run({ support, employee, sales, journey }: LocalBindings) {
+  if ((support || employee || sales || journey) && process.env.TULIPFARM_LOCAL_EXECUTOR) {
+    if (process.env.NODE_ENV !== 'development' || process.env.TULIPFARM_ALLOW_PLAN_ONLY_MODELS !== 'true')
+      throw new Error('Local runtime requires isolated development mode');
+    const executor = executorConfig.parse(JSON.parse(process.env.TULIPFARM_LOCAL_EXECUTOR));
+    for (const binding of [support, employee, sales, journey]) if (binding) binding.executor = executor;
+  }
   const github = githubRuntimeConfiguration();
   if (github.oauth) {
     if (!isolatedStorageEnabled()) throw new Error('GitHub requires isolated workspace storage');
