@@ -9,6 +9,8 @@ export type IndependentReviewInput = {
   authorId: string;
   reviewerId: string;
   reviewedHeads: readonly string[];
+  reply?: { id: number; replyToId: number; body: string };
+  answeredReplies?: readonly number[];
   findings: readonly {
     batchId: string;
     ordinal: number;
@@ -51,10 +53,15 @@ export async function planIndependentReview(
   input: IndependentReviewInput,
   assess: (input: IndependentReviewInput) => Promise<unknown>,
 ) {
-  const { target, reviewerId, findings } = input;
-  if (!/^[1-9]\d*$/.test(input.authorId) || input.authorId === reviewerId) throw new GitHubBatchError('batch-conflict');
-  if (input.reviewedHeads.includes(target.headSha)) return null;
-  const decision = assessment.parse(await assess(structuredClone(input)));
+  const { target, reviewerId, reply } = input;
+  if (!/^[1-9]\d*$/.test(input.authorId) || !/^[1-9]\d*$/.test(reviewerId) || input.authorId === reviewerId)
+    throw new GitHubBatchError('batch-conflict');
+  const findings = reply ? input.findings.filter(item => item.commentId === reply.replyToId) : input.findings;
+  if (
+    reply ? !findings.length || input.answeredReplies?.includes(reply.id) : input.reviewedHeads.includes(target.headSha)
+  )
+    return null;
+  const decision = assessment.parse(await assess(structuredClone({ ...input, findings })));
   const byId = new Map(decision.decisions.map(item => [item.commentId, item]));
   if (
     target.headSha !== decision.headSha ||
@@ -70,24 +77,27 @@ export async function planIndependentReview(
     seen.add(key);
     return true;
   });
-  if (decision.verdict === 'APPROVE' && (comments.length || decision.decisions.some(item => !item.fixed)))
+  if (decision.verdict === 'APPROVE' && (decision.comments.length || decision.decisions.some(item => !item.fixed)))
     throw new GitHubBatchError('batch-conflict');
   const actions: GitHubWrite[] = [];
   for (const { commentId, threadId, batchId, ordinal, resolved } of findings) {
     const item = byId.get(commentId);
     if (!item) throw new GitHubBatchError('batch-conflict');
     const thread = { ...target, reviewerId, commentId, threadId, batchId, ordinal };
-    if (item.reply) actions.push({ ...thread, kind: 'pull.thread-reply', body: item.reply });
+    if (reply && !item.reply) throw new GitHubBatchError('batch-conflict');
+    if (item.reply)
+      actions.push({ ...thread, kind: 'pull.thread-reply', body: item.reply, ...(reply ? { replyId: reply.id } : {}) });
     if (resolved !== item.fixed)
       actions.push({ ...thread, kind: item.fixed ? 'pull.thread-resolve' : 'pull.thread-reopen' });
   }
-  actions.push({
-    ...target,
-    reviewerId,
-    kind: 'pull.review',
-    event: decision.verdict,
-    body: decision.body,
-    ...(comments.length ? { comments } : {}),
-  });
+  if (!reply)
+    actions.push({
+      ...target,
+      reviewerId,
+      kind: 'pull.review',
+      event: decision.verdict,
+      body: decision.body,
+      ...(comments.length ? { comments } : {}),
+    });
   return githubBatchInputSchema.parse({ actions });
 }

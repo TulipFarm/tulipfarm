@@ -1,4 +1,4 @@
-import { proxyActivities } from '@temporalio/workflow';
+import { proxyActivities, sleep } from '@temporalio/workflow';
 import type { createWorkflowCodingActivities } from './workflow-coding-steps.ts';
 
 type Activities = ReturnType<typeof createWorkflowCodingActivities>;
@@ -8,14 +8,15 @@ const { runWorkflowCodingStep } = proxyActivities<Activities>({
   heartbeatTimeout: '2 minutes',
   retry: { maximumAttempts: 1 },
 });
-const { interruptWorkflowCodingStep } = proxyActivities<Activities>({
+const { interruptWorkflowCodingStep, reconcileWorkflowCodingStep } = proxyActivities<Activities>({
   startToCloseTimeout: '30 seconds',
   retry: { maximumAttempts: 5, initialInterval: '2 seconds' },
 });
 
 export async function workflowCodingStepV1(workspaceId: string, runId: string, stepId: string, jobId: string) {
   try {
-    await runWorkflowCodingStep(workspaceId, runId, stepId, jobId);
+    if (!(await runWorkflowCodingStep(workspaceId, runId, stepId, jobId))) return;
+    while (await reconcileWorkflowCodingStep(workspaceId, runId, stepId, jobId)) await sleep('15 minutes');
   } catch (error) {
     await interruptWorkflowCodingStep(workspaceId, runId, stepId, jobId);
     throw error;

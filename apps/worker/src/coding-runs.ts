@@ -1,4 +1,6 @@
 import { Context } from '@temporalio/activity';
+import { AccessDenied } from '@tulipfarm/access';
+import { GitHubReadError } from '@tulipfarm/github/read-contracts';
 import { z } from 'zod';
 import { repositoryGrants } from '@tulipfarm/agents/repository-grants';
 import { Client, Connection } from '@temporalio/client';
@@ -34,6 +36,7 @@ import {
 } from '@tulipfarm/agents/coding-run-store';
 import type { Subscriptions } from '@tulipfarm/integrations/subscriptions';
 import { githubChatReads } from './github-composition.ts';
+import { reviewSubscribedPull } from './subscribed-review.ts';
 import {
   isUnusablePlan,
   planCredentialsFromEnvironment,
@@ -115,11 +118,34 @@ function taskBinding(input: TaskCodingRunWorkflowInput, checkpoint: TaskPullChec
   };
 }
 
-export function shippingDecision(
-  pull: Awaited<ReturnType<ReturnType<typeof githubChatReads>['codingShipping']>>,
-  branch: string,
-  completion: CodingRunCall['completion'],
-) {
+type ShippingPull = Omit<ShippingRead, 'identityId' | 'failures'>;
+
+export function humanShippingDecision(pull: ShippingPull, branch: string, completion: CodingRunCall['completion']) {
+  const decision = shippingDecision(pull, branch, completion);
+  if (decision) return decision;
+  const checks = pull.commits.nodes[0].commit.statusCheckRollup?.state;
+  if (
+    checks === 'FAILURE' ||
+    checks === 'ERROR' ||
+    pull.mergeable === 'CONFLICTING' ||
+    pull.reviewDecision === 'CHANGES_REQUESTED' ||
+    pull.reviewThreads?.nodes.some(thread => !thread.isResolved && !thread.isOutdated) ||
+    pull.latestOpinionatedReviews?.nodes.some(review => review.state === 'CHANGES_REQUESTED')
+  ) {
+    return {
+      status: 'blocked' as const,
+      message: 'Review the checks, conflicts and requested changes on GitHub. Automatic repairs are not authorized.',
+    };
+  }
+  if (completion === 'merge' && shippingDecision(pull, branch, 'ready')?.status === 'ready')
+    return {
+      status: 'blocked' as const,
+      message: 'The pull request is ready. Merge it on GitHub; automatic merging is not authorized.',
+    };
+  return null;
+}
+
+export function shippingDecision(pull: ShippingPull, branch: string, completion: CodingRunCall['completion']) {
   if (pull.headRefName !== branch) return { status: 'blocked' as const, message: 'The pull request branch changed.' };
   if (pull.merged && pull.mergeCommit) return { status: 'merged' as const, mergeSha: pull.mergeCommit.oid };
   if (pull.state === 'CLOSED')
@@ -339,14 +365,31 @@ export function createCodingRunActivities(
         pullRequest: { headSha },
         branch,
       } = checkpoint;
-      const pull = await githubChatReads(runtime).codingShipping(workspaceId, run.actor, {
-        conversationId: run.conversationId,
-        turnId: run.turnId,
-        runId,
-      });
-      const decision = shippingDecision(pull, branch, run.completion);
+      const pull = await githubChatReads(runtime)
+        .codingShipping(workspaceId, run.actor, {
+          conversationId: run.conversationId,
+          turnId: run.turnId,
+          runId,
+        })
+        .catch(error => {
+          if (
+            error instanceof AccessDenied ||
+            (error instanceof GitHubReadError &&
+              (error.code === 'read-forbidden' || error.code === 'selection-required'))
+          )
+            return null;
+          throw error;
+        });
+      const decision = pull
+        ? humanShippingDecision(pull, branch, run.completion)
+        : {
+            status: 'blocked' as const,
+            message:
+              'Check the pull request and GitHub access. The original pull request and commit could not be verified.',
+          };
       if (!decision) return { waiting: true };
-      await settleCodingObjective(runtime, workspaceId, runId, { ...decision, headSha });
+      if (!(await settleCodingObjective(runtime, workspaceId, runId, { ...decision, headSha })))
+        await interruptCodingRun(runtime, workspaceId, runId);
       await waits?.remove(workspaceId, 'chat', runId);
       return { waiting: false };
     },
@@ -568,6 +611,50 @@ export function createCodingRunActivities(
             instruction: input.call.githubSecret
               ? 'Save a GitHub token secret allowed for github.com and api.github.com (for example via browser-assisted setup) and pass its secret reference in githubSecret, then try again.'
               : 'Connect a personal GitHub account in Settings → Integrations and turn it on for coding runs, then try again.',
+          });
+          return;
+        }
+        const review =
+          !input.call.pullRequest && !input.call.githubSecret && input.generation !== undefined
+            ? await grants.reviewContext(input.workspaceId, input.actor, input)
+            : null;
+        if (review) {
+          const result = await reviewSubscribedPull(
+            input,
+            review,
+            grants,
+            githubChatReads(runtime).batches,
+            account.token,
+            async job => {
+              const sizes = await loadWorkspaceMachineSizes(runtime, input.workspaceId);
+              const outcome = await runCodingJob(
+                backend,
+                configuration,
+                {
+                  ...job,
+                  workspaceId: input.workspaceId,
+                  areaId: input.taskId,
+                  repository: review.call.repository,
+                  agent: review.call.agent,
+                  model: review.call.model ?? null,
+                  branch: null,
+                  memoryMiB: sizes.codingMemoryMiB,
+                  cpuMillis: sizes.codingCpuMillis,
+                  planToken: plan.token,
+                  githubToken: account.token,
+                },
+                context.cancellationSignal,
+              );
+              if (outcome.status !== 'completed' || outcome.pushed) throw new Error('review-assessment-failed');
+              return outcome.message;
+            },
+          );
+          await settleTask(input, {
+            status: result === 'blocked' ? 'failed' : 'completed',
+            message: `Independent review ${result}.`,
+            files: [],
+            diff: '',
+            diffTruncated: false,
           });
           return;
         }

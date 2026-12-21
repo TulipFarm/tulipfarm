@@ -180,6 +180,7 @@ export function stepOutputShapes(steps: readonly Step[], tables: readonly Output
           message: scalar,
           files: array(scalar),
           diffTruncated: scalar,
+          shipping: object({ status: scalar, headSha: scalar, mergeSha: scalar }),
           branch: scalar,
           pullRequest: object({
             number: scalar,

@@ -21,6 +21,7 @@ import {
   workSchema,
   codingBranchSchema,
   codingReceiptSchema,
+  codingShippingSchema,
   codingStepJobSchema,
   codingStepResultSchema,
   workflowRepositorySchema,
@@ -460,6 +461,7 @@ export function createWorkflowExecution(deps: {
                 branch: branch === null || branch === '' ? null : codingBranchSchema.parse(branch),
                 prompt,
                 pullRequest: step.pullRequest,
+                completion: step.completion,
                 title:
                   typeof title === 'string' && title.trim() ? Array.from(title.trim()).slice(0, 256).join('') : null,
                 githubAccount: step.githubAccount ?? null,
@@ -492,6 +494,14 @@ export function createWorkflowExecution(deps: {
             return { kind: 'continue' };
           }
           if (result?.kind === 'failed') return fail(`coding-${result.error}`, result.message ?? null);
+          if (stored.data.checkpoint) {
+            if (z.number().parse(receipt.remaining) <= 0)
+              return fail(
+                'coding-human-intervention-required',
+                `Check ${stored.data.checkpoint.pullRequest?.url}. The pull request wait expired.`,
+              );
+            return { kind: 'wait', seconds: 900 };
+          }
           if (z.number().parse(receipt.remaining) <= 0) return fail('coding-deadline');
           if (coding?.work.jobId === jobId && coding.started && stored.data.state === 'starting') {
             await tx.client.query(
@@ -1021,7 +1031,7 @@ export function createWorkflowExecution(deps: {
              JOIN ${table(tx, 'tf_workflow_steps')} s ON s.run_id=r.id AND s.step_id=$2 AND s.status='waiting'
              JOIN ${table(tx, 'tf_workflows')} w ON w.id=r.workflow_id
              JOIN ${table(tx, 'tf_workflow_revisions')} d ON d.workflow_id=r.workflow_id AND d.id=r.revision
-             WHERE r.id=$1 AND r.status IN ('running','waiting')`,
+             WHERE r.id=$1 AND r.status IN ('running','waiting') AND s.due_at>clock_timestamp()`,
             [idSchema.parse(runId), stepId],
           )
         ).rows[0];
@@ -1038,6 +1048,7 @@ export function createWorkflowExecution(deps: {
           userId: z.string().parse(row.user_id),
           workflowName: z.string().parse(row.name),
           job: stored.data.job,
+          checkpoint: stored.data.checkpoint,
         };
       },
       'read',
@@ -1052,6 +1063,34 @@ export function createWorkflowExecution(deps: {
   ) {
     const result = codingStepResultSchema.parse(value);
     return wakeAfter(workspaceId, async (tx, woken) => {
+      const args = [idSchema.parse(runId), stepId, jobId];
+      const row = (
+        await tx.client.query(
+          `SELECT output FROM ${table(tx, 'tf_workflow_steps')} WHERE run_id=$1 AND step_id=$2 AND status='waiting' AND output->>'jobId'=$3 AND NOT output ? 'result' AND due_at>clock_timestamp() FOR UPDATE`,
+          args,
+        )
+      ).rows[0];
+      if (!row) return false;
+      const { job, checkpoint } = codingReceiptSchema.parse(row.output);
+      if (checkpoint && (result.kind !== 'failed' || result.error !== 'human-intervention-required')) return false;
+      if (result.kind === 'completed' && job.completion && job.completion !== 'open') {
+        const { output } = result;
+        const pull = output.pullRequest;
+        if (
+          !output.branch ||
+          output.repository !== job.repository ||
+          !pull?.repositoryId ||
+          !pull.pullRequestId ||
+          !pull.headSha ||
+          output.shipping
+        )
+          return false;
+        await tx.client.query(
+          `UPDATE ${table(tx, 'tf_workflow_steps')} SET output=output||jsonb_build_object('checkpoint',$4::jsonb,'state','running'),due_at=clock_timestamp()+interval '7 days' WHERE run_id=$1 AND step_id=$2 AND output->>'jobId'=$3`,
+          [...args, JSON.stringify(output)],
+        );
+        return true;
+      }
       const updated = await tx.client.query(
         `UPDATE ${table(tx, 'tf_workflow_steps')} SET output=output||jsonb_build_object('result',$4::jsonb) WHERE run_id=$1 AND step_id=$2 AND status='waiting' AND output->>'jobId'=$3 AND NOT output ? 'result'`,
         [idSchema.parse(runId), stepId, jobId, JSON.stringify(result)],
@@ -1061,9 +1100,38 @@ export function createWorkflowExecution(deps: {
     });
   }
 
+  async function settleCodingStep(
+    workspaceId: string,
+    runId: string,
+    stepId: string,
+    jobId: string,
+    input: z.infer<typeof codingShippingSchema>,
+  ) {
+    const shipping = codingShippingSchema.parse(input);
+    const found = await codingJob(workspaceId, runId, stepId, jobId);
+    if (
+      !found?.checkpoint ||
+      found.checkpoint.pullRequest?.headSha !== shipping.headSha ||
+      (shipping.status === 'ready' && found.job.completion !== 'ready')
+    )
+      return false;
+    const result = { kind: 'completed', output: { ...found.checkpoint, shipping } };
+    return wakeAfter(workspaceId, async (tx, woken) => {
+      const updated = await tx.client.query(
+        `UPDATE ${table(tx, 'tf_workflow_steps')} SET output=output||jsonb_build_object('result',$4::jsonb)
+         WHERE run_id=$1 AND step_id=$2 AND status='waiting' AND output->>'jobId'=$3 AND NOT output ? 'result'
+         AND output->'checkpoint'=$5::jsonb AND due_at>clock_timestamp()`,
+        [runId, stepId, jobId, JSON.stringify(result), JSON.stringify(found.checkpoint)],
+      );
+      if (updated.rowCount) woken.add(runId);
+      return Boolean(updated.rowCount);
+    });
+  }
+
   return {
     advance,
     codingJob,
     recordCodingResult,
+    settleCodingStep,
   };
 }

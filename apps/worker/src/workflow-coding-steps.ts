@@ -14,6 +14,8 @@ import {
   type CodingJobOutcome,
 } from '@tulipfarm/agents/coding-runs';
 import { createGitHubAccounts, githubConfiguration } from '@tulipfarm/github';
+import { dispatchGitHubRead, shippingPull } from '@tulipfarm/github/read-provider';
+import { githubReadSchema } from '@tulipfarm/github/read-contracts';
 import { integrationCredentialKeyring } from '@tulipfarm/integrations';
 import { log } from '@tulipfarm/observability';
 import type { SecretOrigin, Secrets } from '@tulipfarm/secrets';
@@ -22,7 +24,7 @@ import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
 import { createWorkflows, type CodingStepRunner } from '@tulipfarm/workflows';
 import type { CodingStepJob, CodingStepResult } from '@tulipfarm/workflows/contracts';
-import { codingRunServices } from './coding-runs.ts';
+import { codingRunServices, humanShippingDecision } from './coding-runs.ts';
 import { secretsServices } from './secrets-composition.ts';
 
 const github = 'https://api.github.com';
@@ -388,23 +390,28 @@ export function createWorkflowCodingActivities(
   const { capabilities, templates = [] } = backend.descriptor;
   const agents = capabilities.secrets ? codingAgents.filter(agent => templates.includes(agent)) : [];
 
-  async function run(workspaceId: string, runId: string, stepId: string, jobId: string, signal: AbortSignal) {
-    const found = await workflows.codingJob(workspaceId, runId, stepId, jobId);
-    if (!found) return null;
+  function resolveAccount(workspaceId: string, found: NonNullable<Awaited<ReturnType<typeof workflows.codingJob>>>) {
     const { job } = found;
-    if (!agents.includes(job.agent))
-      return { kind: 'failed', error: 'unavailable', message: '' } satisfies CodingStepResult;
-    const plan = await resolveCodingPlan(services, workspaceId, found.membershipId, job.agent, job.planConnectionId);
-    if (!plan) return { kind: 'failed', error: 'plan-required', message: '' } satisfies CodingStepResult;
-    const account = job.githubSecret
-      ? await secretGitHubAccount(
+    return job.githubSecret
+      ? secretGitHubAccount(
           secretService,
           workspaceId,
           { kind: 'human', userId: found.userId, membershipId: found.membershipId },
           job.githubSecret,
           job.repository,
         ).catch(() => null)
-      : await repositoryAccount(accounts, workspaceId, found, job);
+      : repositoryAccount(accounts, workspaceId, found, job);
+  }
+
+  async function run(workspaceId: string, runId: string, stepId: string, jobId: string, signal: AbortSignal) {
+    const found = await workflows.codingJob(workspaceId, runId, stepId, jobId);
+    if (!found || found.checkpoint) return null;
+    const { job } = found;
+    if (!agents.includes(job.agent))
+      return { kind: 'failed', error: 'unavailable', message: '' } satisfies CodingStepResult;
+    const plan = await resolveCodingPlan(services, workspaceId, found.membershipId, job.agent, job.planConnectionId);
+    if (!plan) return { kind: 'failed', error: 'plan-required', message: '' } satisfies CodingStepResult;
+    const account = await resolveAccount(workspaceId, found);
     if (!account) return { kind: 'failed', error: 'github-account-required', message: '' } satisfies CodingStepResult;
     const branch = job.pullRequest ? `tulipfarm/${job.agent}-${jobId.slice(0, 8)}` : null;
     let fork: { fullName: string; owner: string } | null = null;
@@ -487,15 +494,56 @@ export function createWorkflowCodingActivities(
       try {
         const result = await run(workspaceId, runId, stepId, jobId, context.cancellationSignal);
         if (result) await workflows.recordCodingResult(workspaceId, runId, stepId, jobId, result);
+        return Boolean((await workflows.codingJob(workspaceId, runId, stepId, jobId))?.checkpoint);
       } finally {
         clearInterval(heartbeat);
       }
     },
+    async reconcileWorkflowCodingStep(workspaceId: string, runId: string, stepId: string, jobId: string) {
+      const args = [workspaceId, runId, stepId, jobId] as const;
+      const found = await workflows.codingJob(...args);
+      if (!found?.checkpoint) return false;
+      const { job, checkpoint } = found;
+      const receipt = checkpoint.pullRequest;
+      const block = async (message: string) => {
+        await workflows.recordCodingResult(...args, {
+          kind: 'failed',
+          error: 'human-intervention-required',
+          message: `${message} ${receipt?.url ?? ''}`,
+        });
+        return false;
+      };
+      if (!receipt?.headSha || !checkpoint.branch) return block('Verify the pull request manually.');
+      const account = await resolveAccount(workspaceId, found);
+      if (!account) return block('Restore GitHub access and check the pull request.');
+      const [owner, repo] = job.repository.split('/');
+      const operation = githubReadSchema.parse({
+        kind: 'pull.shipping',
+        owner,
+        repo,
+        number: receipt.number,
+        headSha: receipt.headSha,
+      });
+      const read = await dispatchGitHubRead({ operation, credential: { accessToken: account.token } });
+      const pull = shippingPull.parse(read.data);
+      if (
+        pull.repository.databaseId !== receipt.repositoryId ||
+        pull.fullDatabaseId !== String(receipt.pullRequestId) ||
+        pull.baseRefName !== checkpoint.base
+      )
+        return block('The pull request target changed. Verify it manually.');
+      const decision = humanShippingDecision(pull, checkpoint.branch, job.completion);
+      if (!decision) return true;
+      if (decision.status === 'blocked') return block(decision.message);
+      await workflows.settleCodingStep(...args, { ...decision, headSha: receipt.headSha });
+      return false;
+    },
     async interruptWorkflowCodingStep(workspaceId: string, runId: string, stepId: string, jobId: string) {
+      const checkpoint = (await workflows.codingJob(workspaceId, runId, stepId, jobId))?.checkpoint;
       await workflows.recordCodingResult(workspaceId, runId, stepId, jobId, {
         kind: 'failed',
-        error: 'interrupted',
-        message: '',
+        error: checkpoint ? 'human-intervention-required' : 'interrupted',
+        message: checkpoint ? `Pull request state could not be verified. Check ${checkpoint.pullRequest?.url}.` : '',
       });
     },
   };

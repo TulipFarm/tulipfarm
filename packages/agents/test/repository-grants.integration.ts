@@ -26,7 +26,15 @@ test('unattended actions require explicit live member, agent revision, account, 
     databaseConnectionBudget: 20,
     resolveCredential: async id => ({ workspaceId: id, generation: 1, connectionString: db.login(w) }),
   });
-  const agent = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId, [], ['coding.run']);
+  const agent = await savedTaskAgent(
+    db,
+    w,
+    runtime,
+    w.userId,
+    w.membershipId,
+    [],
+    ['coding.run', 'github.personal.propose'],
+  );
   const grants = repositoryGrants(runtime);
   const target = { agentId: agent.agentId, revision: agent.revision, repositoryId: '42', identityId: '81' };
   const allowed = (action, scope = target) => grants.allowed(w.id, w.userId, scope, action);
@@ -66,6 +74,7 @@ test('unattended actions require explicit live member, agent revision, account, 
   await db.platform.query(`UPDATE ${table('tf_agent_runs')} SET status='waiting' WHERE id=$1`, [runId]);
   await db.platform.query(`UPDATE ${table('tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`, [callId]);
   assert.equal(await check(), true);
+  assert.equal(await grants.reviewContext(w.id, actor, binding), null);
   for (const change of [
     { taskId: randomUUID() },
     { runId: randomUUID() },
@@ -78,6 +87,48 @@ test('unattended actions require explicit live member, agent revision, account, 
     assert.equal(await check(change), false);
 
   const headSha = 'a'.repeat(40);
+  const workflowId = randomUUID(),
+    revision = randomUUID(),
+    sponsorship = randomUUID(),
+    workflowRun = randomUUID();
+  const payload = {
+    event: 'pull_request',
+    action: 'synchronize',
+    repository: 'octocat/hello',
+    pullRequest: { repositoryId: 42, pullRequestId: 123, number: 7, headSha },
+  };
+  await db.platform.query(
+    `WITH created AS (
+       INSERT INTO ${table('tf_workflows')} (id,revision,sponsor_membership_id,sponsorship_id,sponsorship_revision)
+       VALUES ($1,$2,$3,$4,$2) RETURNING id,revision
+     ) INSERT INTO ${table('tf_workflow_revisions')} (workflow_id,id,definition,author_membership_id)
+       SELECT id,revision,'{}',$3 FROM created`,
+    [workflowId, revision, w.membershipId, sponsorship],
+  );
+  await db.platform.query(`UPDATE ${table('tf_workflows')} SET active_revision=revision,enabled=true WHERE id=$1`, [
+    workflowId,
+  ]);
+  await db.platform.query(
+    `INSERT INTO ${table('tf_workflow_triggers')} (workflow_id,trigger_id,kind) VALUES ($1,'review','github')`,
+    [workflowId],
+  );
+  await db.platform.query(
+    `INSERT INTO ${table('tf_workflow_runs')} (workflow_id,id,revision,request_key,membership_id,input,sponsorship_id,status,trigger_id,fired_trigger_ids)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,'waiting','review',ARRAY['review'])`,
+    [workflowId, workflowRun, revision, `github:${revision}:review:delivery`, w.membershipId, payload, sponsorship],
+  );
+  await db.platform.query(
+    `INSERT INTO ${table('tf_workflow_steps')} (run_id,step_id,ordinal,status,output) VALUES ($1,'agent',0,'waiting',$2)`,
+    [workflowRun, { taskId: task.id }],
+  );
+  await grants.replace(w.id, actor, target, ['repair', 'review']);
+  assert.equal(await grants.reviewContext(w.id, actor, binding), null);
+  await db.platform.query(
+    `INSERT INTO ${table('tf_provider_events')} (workflow_id,revision,event_key,payload,admitted,trigger_id,fired_trigger_ids,github_repository_id)
+     VALUES ($1,$2,'delivery',$3,true,'review',ARRAY['review'],'42')`,
+    [workflowId, revision, payload],
+  );
+  assert.deepEqual((await grants.reviewContext(w.id, actor, binding)).event, payload);
   const mergeSha = 'b'.repeat(40);
   const pull = { id: 123, number: 7, base: { repo: { id: 42 } }, head: { sha: headSha } };
   const open = { ...pull, state: 'open', draft: false, merged: false, mergeable: true, mergeable_state: 'clean' };

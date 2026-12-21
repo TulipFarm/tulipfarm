@@ -70,6 +70,31 @@ test('recheck deduplicates prior findings and requires independent, current verd
     comments: [comment],
     decisions: [{ commentId: 5, fixed: false }],
   });
+
+  test('a new reply on a reviewed head only answers its own finding once', async () => {
+    const input = {
+      target,
+      reviewerId: '7',
+      authorId: '8',
+      reviewedHeads: [target.headSha],
+      findings: [{ ...finding, resolved: false, comment }],
+      reply: { id: 99, replyToId: 5, body: 'Please clarify' },
+      answeredReplies: [],
+    };
+    const plan = await planIndependentReview(input, async () => ({
+      headSha: target.headSha,
+      verdict: 'COMMENT',
+      body: 'Reviewed',
+      decisions: [{ commentId: 5, fixed: false, reply: 'Add the guard' }],
+    }));
+    assert.deepEqual(
+      plan.actions.map(action => action.kind),
+      ['pull.thread-reply'],
+    );
+    assert.equal(plan.actions[0].replyId, 99);
+    for (const change of [{ answeredReplies: [99] }, { reply: { ...input.reply, replyToId: 10 } }])
+      assert.equal(await planIndependentReview({ ...input, ...change }, async () => assert.fail()), null);
+  });
   const plan = await planIndependentReview(input, assess);
   assert.equal(plan.actions.length, 1);
   assert.equal(plan.actions[0].comments, undefined);

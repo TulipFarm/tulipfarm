@@ -223,7 +223,7 @@ else if (agent === 'pi') {
 else message = readText('message.txt', ${outputBytes});
 const exit = read('agent.exit', 16)[0].trim();
 const evidence = tail('verification.log', 2048).trim().split('\\n').join('; ');
-if (evidence) message += '\\n\\nVerification: ' + evidence;
+if (evidence && !process.argv[4]) message += '\\n\\nVerification: ' + evidence;
 const [diff, diffTruncated] = read('diff.patch', ${diffBytes});
 process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({
   headSha: read('head.txt', 41)[0].trim() || undefined,
@@ -287,6 +287,9 @@ export function codingRunScript(agent: CodingAgent, tokenPrefix = '') {
     'checkout() {',
     '  git "${args[@]}" -- "https://github.com/$repo.git" "$work/repo" || return 1',
     '  cd "$work/repo" || return 1',
+    '  if [ -n "$reviewNumber" ]; then',
+    '    git fetch --quiet --no-tags origin "refs/pull/$reviewNumber/head" && [ "$(git rev-parse FETCH_HEAD)" = "$reviewSha" ] && git checkout --quiet --detach "$reviewSha" || return 1',
+    '  fi',
     '  start=$(git rev-parse HEAD) || return 1',
     '  git rev-parse --abbrev-ref HEAD >"$out/base.txt" || return 1',
     '  if [ -n "$pin" ] && { [ "$start" != "$pin" ] || [ "$branch" != "$push" ] || [ "$(git symbolic-ref HEAD)" != "refs/heads/$branch" ]; }; then',
@@ -303,6 +306,7 @@ export function codingRunScript(agent: CodingAgent, tokenPrefix = '') {
     '  git -c core.hooksPath="$out/hooks" push --quiet --no-follow-tags "https://github.com/$repo.git" "$updatedHead:$expectedRef" || return 1',
     '  echo "$updatedHead" >"$out/head.txt"',
     '}',
+    'reviewNumber=${13} reviewSha=${14}',
     'if checkout >"$out/clone.log" 2>&1; then',
     `  printf %s ${shellQuote(verificationScript)} >"$out/verify"`,
     '  stage=agent',
@@ -325,7 +329,7 @@ export function codingRunScript(agent: CodingAgent, tokenPrefix = '') {
     '    fi',
     '  fi',
     'fi',
-    `node -e ${shellQuote(summary)} "$out" "$stage" "$agent"`,
+    `node -e ${shellQuote(summary)} "$out" "$stage" "$agent" "$reviewNumber"`,
   ].join('\n');
 }
 function shellQuote(value: string) {
@@ -670,6 +674,7 @@ export type CodingJob = {
   cpuMillis?: number | undefined;
   push?: { branch: string; name: string; email: string; message: string; repository?: string };
   repair?: { branch: string; headSha: string };
+  review?: { number: number; headSha: string };
 };
 export type CodingJobOutcome = {
   status: 'completed' | 'failed' | 'timed-out' | 'cancelled' | 'clone-failed' | 'push-failed';
@@ -757,6 +762,16 @@ export async function runCodingJob(
 ): Promise<CodingJobOutcome> {
   const agentSeconds = Math.floor(codingRunLimitMs / 1000) - Math.min(300, Math.floor(codingRunLimitMs / 4000));
   const repair = job.repair;
+  if (
+    job.review &&
+    (job.push ||
+      repair ||
+      job.branch ||
+      !Number.isSafeInteger(job.review.number) ||
+      job.review.number <= 0 ||
+      !/^[a-f0-9]{40}$/.test(job.review.headSha))
+  )
+    throw new Error('invalid-review-target');
   if (repair !== undefined) {
     if (
       !repair ||
@@ -806,12 +821,15 @@ export async function runCodingJob(
           codingRunScript(job.agent, tokenPrefix),
           'coding-run',
           job.repository,
-          `${verificationInstructions}${repair ? ' Repair only the checked-out PR. Leave changes in the working tree; do not switch branches, commit, push, or open a PR.' : ''}\n\n${job.task}`,
+          job.review
+            ? job.task
+            : `${verificationInstructions}${repair ? ' Repair only the checked-out PR. Leave changes in the working tree; do not switch branches, commit, push, or open a PR.' : ''}\n\n${job.task}`,
           repair?.branch ?? job.branch ?? '',
           job.agent,
           String(agentSeconds),
           resolveCodingModel(job.agent, job.model),
           ...push,
+          ...(job.review ? ['', '', '', '', '', '', String(job.review.number), job.review.headSha] : []),
         ],
       },
       limitMs: codingRunLimitMs,

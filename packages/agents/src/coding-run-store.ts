@@ -302,7 +302,9 @@ export async function resumeCodingRun(
     case 'interrupted':
       return ended(row.status);
     case 'running':
-      return row.overdue ? settle('interrupted', 'running') : { state: 'waiting' };
+      if (row.overdue) return settle('interrupted', 'running');
+      if (row.pull_checkpoint) await start();
+      return { state: 'waiting' };
   }
   if (row.decision === 'denied') return ended('denied');
   if (row.decision === 'pending') return row.expired ? settle('expired', 'waiting') : { state: 'waiting' };
@@ -421,7 +423,7 @@ export async function interruptCodingRun(storage: CodingRunStorage, workspaceId:
     const row = await loadRow(tx, runId);
     if (!row || row.status !== 'running') return;
     await tx.client.query(
-      `UPDATE ${runTable(tx)} SET status='interrupted', finished_at=clock_timestamp() WHERE id=$1 AND status='running'`,
+      `UPDATE ${runTable(tx)} AS r SET status='interrupted', finished_at=clock_timestamp() WHERE id=$1 AND status='running' AND (to_jsonb(r)->>'pull_checkpoint' IS NULL OR deadline_at<=clock_timestamp())`,
       [runId],
     );
     await wakeCodingRunChat(tx, originOf(row));

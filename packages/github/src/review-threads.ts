@@ -98,6 +98,17 @@ export async function threadWrite(
   )
     return denied;
   if (action.kind === 'pull.thread-reply') {
+    if (
+      action.replyId &&
+      !replies.some(
+        item =>
+          item.fullDatabaseId === String(action.replyId) &&
+          item.replyTo?.fullDatabaseId === root.fullDatabaseId &&
+          item.author &&
+          String(item.author.databaseId) !== actorId,
+      )
+    )
+      return denied;
     if (!/\n\n<!-- tulipfarm:[a-f0-9-]+:\d+ -->$/.test(action.body)) return denied;
     const matches = (item: z.infer<typeof comment>) =>
       item.body === action.body &&

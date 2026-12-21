@@ -1730,7 +1730,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     skip,
   });
 
-  const { advance, codingJob, recordCodingResult } = createWorkflowExecution({
+  const { advance, codingJob, recordCodingResult, settleCodingStep } = createWorkflowExecution({
     options,
     providers,
     codingStepsAvailable,
@@ -1800,6 +1800,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     activity,
     codingJob,
     recordCodingResult,
+    settleCodingStep,
     pollGmailTrigger,
     pollGmailTriggers,
     providers,

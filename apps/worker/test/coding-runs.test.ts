@@ -3,7 +3,59 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { taskCodingRunResultSchema } from '@tulipfarm/agents/coding-run-contracts';
 import { TokenPlanError } from '@tulipfarm/integrations/token-plans';
-import { codingRunServices, taskCodingRunResult, shippingDecision } from '../src/coding-runs.ts';
+import { codingRunServices, taskCodingRunResult, shippingDecision, humanShippingDecision } from '../src/coding-runs.ts';
+import { executeSubscribedReview } from '../src/subscribed-review.ts';
+
+test('subscribed review pins the CLI, forwards procedures and separately authorizes approval', async () => {
+  const headSha = 'a'.repeat(40);
+  const target = { owner: 'org', repo: 'app', repositoryId: 42, pullRequestId: 123, pullNumber: 7, headSha };
+  const input = { target, reviewerId: '81', authorId: '82', reviewedHeads: [], findings: [] };
+  const writes = [];
+  let runs = 0;
+  const services = {
+    allowed: async action => action === 'review',
+    run: async job => {
+      runs++;
+      assert.deepEqual(job.review, { number: 7, headSha });
+      assert.match(job.task, /Check invariants/);
+      return JSON.stringify({ headSha, verdict: 'APPROVE', body: 'Verified', decisions: [] });
+    },
+    publish: async batch => writes.push(batch),
+  };
+  const context = { procedures: ['Check invariants'], baseSha: 'b'.repeat(40) };
+  assert.equal(await executeSubscribedReview(input, context, services), 'blocked');
+  assert.equal(writes.length, 0);
+  assert.equal(await executeSubscribedReview({ ...input, reviewedHeads: [headSha] }, context, services), 'skipped');
+  assert.equal(await executeSubscribedReview({ ...input, authorId: '81' }, context, services), 'blocked');
+  assert.equal(runs, 1);
+  assert.equal(await executeSubscribedReview(input, context, { ...services, allowed: async () => true }), 'published');
+  assert.equal(writes[0].actions[0].reviewerId, '81');
+  assert.equal(writes[0].actions[0].event, 'APPROVE');
+});
+
+test('read-only shipping waits for checks but hands repairs and merges to a person', () => {
+  const pull = {
+    headRefName: 'feature',
+    headRefOid: 'a'.repeat(40),
+    state: 'OPEN',
+    mergeable: 'MERGEABLE',
+    reviewDecision: 'APPROVED',
+    mergeStateStatus: 'CLEAN',
+    author: { id: 'author' },
+    reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } },
+    latestOpinionatedReviews: {
+      nodes: [{ state: 'APPROVED', author: { id: 'other' }, commit: { oid: 'a'.repeat(40) } }],
+      pageInfo: { hasNextPage: false },
+    },
+    commits: { nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS' } } }] },
+  };
+  assert.equal(humanShippingDecision(pull, 'feature', 'merge').status, 'blocked');
+  assert.equal(humanShippingDecision(pull, 'feature', 'ready').status, 'ready');
+  pull.commits.nodes[0].commit.statusCheckRollup.state = 'PENDING';
+  assert.equal(humanShippingDecision(pull, 'feature', 'merge'), null);
+  pull.commits.nodes[0].commit.statusCheckRollup.state = 'FAILURE';
+  assert.equal(humanShippingDecision(pull, 'feature', 'ready').status, 'blocked');
+});
 
 test('ready requires an independent approval of the latest commit and complete review evidence', () => {
   const headRefOid = 'a'.repeat(40);

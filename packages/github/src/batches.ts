@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { findingProof, isThread } from './review-threads.ts';
+import type { IndependentReviewInput } from './review-lifecycle.ts';
 export { planIndependentReview, type IndependentReviewInput } from './review-lifecycle.ts';
 import { observeFetch } from '@tulipfarm/observability';
 import { z } from 'zod';
@@ -149,7 +150,18 @@ export function createGitHubBatches(options: BatchOptions) {
     operation: BatchSnapshot['actions'][number],
   ) {
     if (!isThread(operation)) return {};
-    const prior = await loadBatch(tx, actor, snapshotContext(snapshot), operation.batchId);
+    let context = snapshotContext(snapshot);
+    if (operation.reviewerId && snapshot.origin.kind === 'task') {
+      const previous = await tx.client.query(
+        `SELECT b.task_id FROM ${batchTable(tx, 'batches')} b
+         JOIN ${qualified(tx.schema, 'tf_agent_tasks')} p ON p.id=b.task_id
+         JOIN ${qualified(tx.schema, 'tf_agent_tasks')} t ON t.id=$1 AND t.agent_id=p.agent_id AND t.owner_membership_id=p.owner_membership_id
+         WHERE b.id=$2 AND b.membership_id=$3 AND b.snapshot->'actions'->$4::int->>'reviewerId'=$5`,
+        [snapshot.origin.taskId, operation.batchId, actor.membershipId, operation.ordinal, operation.reviewerId],
+      );
+      if (previous.rows[0]) context = { taskId: previous.rows[0].task_id };
+    }
+    const prior = await loadBatch(tx, actor, context, operation.batchId);
     const finding = findingProof(operation, snapshot, await viewBatch(tx, prior));
     await check(tx, actor, prior.snapshot);
     return { finding };
@@ -211,6 +223,7 @@ export function createGitHubBatches(options: BatchOptions) {
     id: string,
     executionTurnId: string | undefined,
     requireRecordedApproval: boolean,
+    authorizeReview?: () => Promise<boolean>,
   ) {
     const initial = await read(workspaceId, principal, conversationId, id);
     for (let ordinal = 0; ordinal < initial.snapshot.actions.length; ordinal++) {
@@ -264,7 +277,9 @@ export function createGitHubBatches(options: BatchOptions) {
                 kind: operation.kind,
                 pullRequestId: operation.pullRequestId,
                 repositoryId: operation.repositoryId,
-                headSha: operation.headSha,
+                ...(operation.kind === 'pull.thread-reply' && operation.replyId
+                  ? { replyId: operation.replyId }
+                  : { headSha: operation.headSha }),
                 ...(isThread(operation) ? { commentId: operation.commentId } : { reviewerId: operation.reviewerId }),
               },
             ],
@@ -373,6 +388,7 @@ export function createGitHubBatches(options: BatchOptions) {
               },
               authorize: async () => {
                 await freshBatch(tx, claimed.actor, await loadBatch(tx, claimed.actor, conversationId, id));
+                if (authorizeReview && !(await authorizeReview())) return false;
                 if (isThread(operation)) attempted = true;
                 return true;
               },
@@ -692,17 +708,79 @@ export function createGitHubBatches(options: BatchOptions) {
     ) {
       return runBatch(workspaceId, principal, conversationId, id, executionTurnId, false);
     },
+    async reviewHistory(
+      workspaceId: string,
+      actor: HumanActor,
+      origin: { taskId: string; generation: number },
+      target: IndependentReviewInput['target'],
+      reviewerId: string,
+    ) {
+      return access(workspaceId, actor, { taskId: origin.taskId }, async tx => {
+        await requireGitHubTaskExecution(tx, actor, origin.taskId, origin.generation, 'github.personal.propose');
+        await selectOnlyAccount(tx, actor, origin);
+        const selection = await tx.client.query(
+          `SELECT s.account_id,s.account_generation FROM ${qualified(tx.schema, selectionTable(origin))} s
+           JOIN ${batchTable(tx, 'accounts')} a ON a.id=s.account_id AND a.generation=s.account_generation
+           WHERE s.task_id=$1 AND a.owner_membership_id=$2 AND a.identity->>'id'=$3 AND a.state='active'`,
+          [origin.taskId, actor.membershipId, reviewerId],
+        );
+        const account = selection.rows[0];
+        if (!account) throw new GitHubBatchError('selection-required');
+        const rows = await tx.client.query(
+          `SELECT b.id,b.task_id,r.ordinal FROM ${batchTable(tx, 'batches')} b
+           JOIN ${batchTable(tx, 'action_receipts')} r ON r.batch_id=b.id AND r.status='succeeded'
+           JOIN ${qualified(tx.schema, 'tf_agent_tasks')} p ON p.id=b.task_id
+           JOIN ${qualified(tx.schema, 'tf_agent_tasks')} t ON t.id=$1 AND t.agent_id=p.agent_id AND t.owner_membership_id=p.owner_membership_id
+           WHERE b.membership_id=$2 AND b.account_id=$3 AND b.snapshot->>'generation'=$4
+             AND b.snapshot->'actions'->(r.ordinal::int) @> $5::jsonb`,
+          [
+            origin.taskId,
+            actor.membershipId,
+            account.account_id,
+            String(account.account_generation),
+            {
+              reviewerId,
+              repositoryId: target.repositoryId,
+              pullRequestId: target.pullRequestId,
+              pullNumber: target.pullNumber,
+            },
+          ],
+        );
+        const reviewedHeads: string[] = [];
+        const answeredReplies: number[] = [];
+        const roots: Omit<IndependentReviewInput['findings'][number], 'threadId' | 'resolved'>[] = [];
+        for (const row of rows.rows) {
+          const prior = await loadBatch(tx, actor, { taskId: row.task_id }, row.id);
+          await check(tx, actor, prior.snapshot);
+          const action = prior.snapshot.actions[row.ordinal];
+          if (action?.kind === 'pull.thread-reply' && action.replyId) answeredReplies.push(action.replyId);
+          if (action?.kind !== 'pull.review') continue;
+          reviewedHeads.push(action.headSha);
+          if (!action.comments?.length) continue;
+          const receipt = (await viewBatch(tx, prior)).actions[row.ordinal];
+          const { findingIds } = z
+            .object({ findingIds: z.array(z.int().positive()).length(action.comments.length) })
+            .parse(receipt?.result);
+          action.comments.forEach((comment, index) =>
+            roots.push({ batchId: row.id, ordinal: row.ordinal, commentId: findingIds[index]!, comment }),
+          );
+        }
+        return { reviewedHeads, answeredReplies, roots };
+      });
+    },
     async executePreApproved(
       workspaceId: string,
       principal: HumanActor,
       commandId: string,
       origin: Parameters<typeof this.propose>[3],
       input: unknown,
+      authorizeReview?: () => Promise<boolean>,
     ) {
+      if (authorizeReview && !(await authorizeReview())) throw new AccessDenied();
       const proposed = await this.propose(workspaceId, principal, commandId, origin, input);
       const context: GitHubContext = 'conversationId' in origin ? origin.conversationId : { taskId: origin.taskId };
       const executionTurnId = 'turnId' in origin ? origin.turnId : undefined;
-      return runBatch(workspaceId, principal, context, proposed.snapshot.id, executionTurnId, false);
+      return runBatch(workspaceId, principal, context, proposed.snapshot.id, executionTurnId, false, authorizeReview);
     },
     async reconcile(workspaceId: string, userId: string, conversationId: GitHubContext, id: string) {
       const view = await read(workspaceId, userId, conversationId, id);

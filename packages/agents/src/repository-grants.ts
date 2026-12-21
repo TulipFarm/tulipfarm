@@ -1,5 +1,14 @@
 import { z } from 'zod';
-import { AccessDenied, requireTaskInvocation, type HumanActor } from '@tulipfarm/access';
+import {
+  AccessDenied,
+  protectedSourceClosure,
+  requireGitHubTaskExecution,
+  requireTaskInvocation,
+  sourceDependenciesSchema,
+  type HumanActor,
+} from '@tulipfarm/access';
+import { resolveRunProcedures } from './workspace-skills.ts';
+import { codingRunCallSchema } from './coding-run-contracts.ts';
 import { requireTaskDefinitionSources } from './draft-sources.ts';
 import { verifiedMerge, type MergeProvider } from './repository-merge.ts';
 import { requireAgentPermission, withHuman } from './saved-policy.ts';
@@ -100,6 +109,69 @@ export function repositoryGrants(runtime: AgentStorage) {
 
   return {
     allowedForTask,
+    async reviewContext(
+      workspaceId: string,
+      user: HumanActor,
+      binding: Pick<z.infer<typeof taskBinding>, 'taskId' | 'generation' | 'runId' | 'callId'>,
+    ) {
+      const { taskId, generation, runId, callId } = binding;
+      return withHuman(runtime, workspaceId, user, 'read', async (tx, actor) => {
+        if (tx.commonVersion < 169) return null;
+        const result = await tx.client.query(
+          `SELECT e.payload,c.call FROM ${relation(tx, 'tf_agent_tasks')} t
+           JOIN ${relation(tx, 'tf_agent_task_runs')} b ON b.task_id=t.id AND b.generation=t.generation
+           JOIN ${relation(tx, 'tf_agent_tool_calls')} c ON c.run_id=b.run_id
+           JOIN ${relation(tx, 'tf_workflow_steps')} s ON s.output->>'taskId'=t.id::text AND s.status='waiting'
+           JOIN ${relation(tx, 'tf_workflow_runs')} r ON r.id=s.run_id AND r.membership_id=t.owner_membership_id
+           JOIN ${relation(tx, 'tf_workflows')} w ON w.id=r.workflow_id AND w.enabled AND w.active_revision=r.revision AND w.sponsorship_id=r.sponsorship_id
+           JOIN ${relation(tx, 'tf_workflow_triggers')} tr ON tr.workflow_id=w.id AND tr.trigger_id=r.trigger_id AND tr.enabled AND tr.kind='github'
+           JOIN ${relation(tx, 'tf_provider_events')} e ON e.workflow_id=w.id AND e.revision=r.revision AND e.admitted
+             AND r.request_key='github:'||e.revision::text||':'||e.trigger_id||':'||e.event_key AND r.input=e.payload
+           WHERE t.id=$1 AND t.generation=$2 AND b.run_id=$3 AND c.id=$4 AND t.owner_membership_id=$5
+             AND c.status='waiting' AND c.call->>'tool'='coding.run' AND r.status IN ('running','waiting')
+             AND w.sponsor_membership_id=t.owner_membership_id AND w.sponsorship_revision=w.active_revision
+             AND (t.delegation_tools IS NULL OR t.delegation_tools ? 'github.personal.propose')
+             AND e.github_repository_id=e.payload->'pullRequest'->>'repositoryId'
+             AND lower(c.call->>'repository')=lower(e.payload->>'repository')
+             AND EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_repository_grants')} g WHERE g.agent_id=t.agent_id
+               AND g.membership_id=t.owner_membership_id AND g.revision=t.definition_revision AND g.action='review'
+               AND g.repository_id=e.github_repository_id)`,
+          [taskId, generation, runId, callId, actor.membershipId],
+        );
+        if (result.rows.length !== 1) return null;
+        const row = result.rows[0]!;
+        const call = codingRunCallSchema.parse(row.call);
+        if (call.pullRequest || call.githubSecret) return null;
+        const event = z
+          .object({
+            event: z.enum(['pull_request', 'pull_request_review_comment']),
+            repository: z.string(),
+            action: z.string(),
+            pullRequest: z.object({
+              repositoryId: z.int().positive(),
+              pullRequestId: z.int().positive(),
+              number: z.int().positive(),
+              headSha: z.string().regex(/^[a-f0-9]{40}$/),
+            }),
+            comment: z.object({ id: z.int().positive(), replyToId: z.int().positive(), body: z.string() }).optional(),
+          })
+          .safeParse(row.payload);
+        if (
+          !event.success ||
+          (event.data.event === 'pull_request'
+            ? !['opened', 'reopened', 'synchronize', 'ready_for_review', 'review_requested'].includes(event.data.action)
+            : event.data.action !== 'created' || !event.data.comment)
+        )
+          return null;
+        if ((await requireGitHubTaskExecution(tx, actor, taskId, generation, 'github.personal.propose')) !== runId)
+          throw new AccessDenied();
+        const procedures = await resolveRunProcedures(tx, runId);
+        const sources = sourceDependenciesSchema
+          .parse(await protectedSourceClosure(tx, [{ kind: 'private-task', taskId }]))
+          .filter(source => source.kind !== 'private-task');
+        return { event: event.data, call, procedures: procedures.map(item => item.instructions), sources };
+      });
+    },
     async mergeForTask(
       workspaceId: string,
       actor: HumanActor,

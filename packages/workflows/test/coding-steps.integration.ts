@@ -162,6 +162,33 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       await service.activity(invalid);
       assert.equal((await latest(invalid.runId)).error, 'coding-input-invalid');
       assert.equal(started.length, 2, 'an invalid job never reaches the runner');
+      let previous = revision;
+      for (const completion of ['ready', 'merge']) {
+        const next = randomUUID();
+        await service.save(w.id, w.userId, id, {
+          revision: next,
+          expectedRevision: previous,
+          definition: { ...definition, steps: [{ ...definition.steps[0], completion }, definition.steps[1]] },
+        });
+        await activate(service, w.id, w.userId, id, next, true);
+        previous = next;
+        const shipping = await run({ repository: 'octo/app', task: 'Ship it' });
+        await service.activity(shipping);
+        const args = started.at(-1);
+        assert.equal((await service.codingJob(...args)).job.completion, completion);
+        assert.equal(await service.recordCodingResult(...args, { kind: 'completed', output }), true);
+        assert.equal((await service.activity(shipping)).kind, 'wait');
+        assert.deepEqual((await service.codingJob(...args)).checkpoint, output);
+        const ready = { status: 'ready', headSha: output.pullRequest.headSha };
+        assert.equal(await service.settleCodingStep(...args, { ...ready, headSha: 'c'.repeat(40) }), false);
+        if (completion === 'merge') assert.equal(await service.settleCodingStep(...args, ready), false);
+        const evidence = completion === 'ready' ? ready : { ...ready, status: 'merged', mergeSha: 'b'.repeat(40) };
+        assert.equal(await service.settleCodingStep(...args, evidence), true);
+        assert.equal(await service.settleCodingStep(...args, evidence), false);
+        for (let i = 0; i < 5 && (await latest(shipping.runId)).status !== 'completed'; i++)
+          await service.activity(shipping);
+        assert.deepEqual((await latest(shipping.runId)).steps[0].output.shipping, evidence);
+      }
     } finally {
       await runtime?.close();
       await db.close();

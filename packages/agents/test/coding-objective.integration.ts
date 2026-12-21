@@ -11,6 +11,7 @@ import {
   resumeCodingRun,
   settleCodingObjective,
   readCodingObjective,
+  interruptCodingRun,
 } from '../src/coding-run-store.ts';
 import { codingRunDigest } from '../src/coding-runs.ts';
 
@@ -67,8 +68,18 @@ test('a shipping objective survives the coding phase and releases the chat only 
     return { status: 'waiting-for-pull-request', message: 'PR open', pullRequest, branch: 'fix' };
   });
   assert.ok(phase);
-  const resume = () => resumeCodingRun(runtime, w.id, id, async () => assert.fail('must not restart sandbox'));
+  await interruptCodingRun(runtime, w.id, id);
+  let recoveries = 0;
+  const resume = () =>
+    resumeCodingRun(runtime, w.id, id, async () => {
+      recoveries++;
+      assert.equal(
+        await runApprovedCodingRun(runtime, w.id, id, 5000, async () => assert.fail('must not restart sandbox')),
+        false,
+      );
+    });
   assert.deepEqual(await resume(), { state: 'waiting' });
+  assert.equal(recoveries, 1);
   assert.deepEqual((await readCodingObjective(runtime, w.id, id)).pullRequest, pullRequest);
   const evidence = { headSha: pullRequest.headSha, mergeSha: 'b'.repeat(40), status: 'merged' };
   assert.equal(await settleCodingObjective(runtime, w.id, id, { ...evidence, headSha: 'c'.repeat(40) }), false);

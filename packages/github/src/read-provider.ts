@@ -6,6 +6,7 @@ import { githubReadSchema, GitHubReadError, type GitHubRead } from './read-contr
 import { githubReadMatrix, readDefinition, readRoute, mcpReadArguments } from './read-matrix.ts';
 import { parseGraphqlRead } from './read-graphql.ts';
 export { readRoute } from './read-matrix.ts';
+export { shippingPull } from './read-graphql.ts';
 
 export const githubReadBindingsSchema = z
   .array(

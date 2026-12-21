@@ -182,7 +182,12 @@ export const githubWriteSchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({ kind: z.literal('pull.update'), ...pullTarget, title: z.string().min(1), body, base: ref }),
   z.strictObject({ kind: z.literal('pull.comment'), ...pullTarget, body: body.min(1) }),
-  z.strictObject({ kind: z.literal('pull.thread-reply'), ...threadTarget, body: body.trim().min(1).max(4100) }),
+  z.strictObject({
+    kind: z.literal('pull.thread-reply'),
+    ...threadTarget,
+    replyId: identity.optional(),
+    body: body.trim().min(1).max(4100),
+  }),
   z.strictObject({ kind: z.enum(['pull.thread-resolve', 'pull.thread-reopen']), ...threadTarget }),
   z.strictObject({
     kind: z.literal('pull.review'),
