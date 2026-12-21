@@ -7,58 +7,12 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use hmac::{Hmac, Mac};
-use lru::LruCache;
 use percent_encoding::percent_decode_str;
 use serde_json::json;
 use sha2::Sha256;
-use std::{
-    hash::Hash,
-    net::IpAddr,
-    num::NonZeroUsize,
-    sync::Mutex,
-    time::{Duration, Instant},
-};
+use std::net::IpAddr;
 use tulipfarm_db::{DbError, Pool};
 use uuid::Uuid;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Lane {
-    Read,
-    Write,
-}
-
-struct Budget<K> {
-    max: usize,
-    windows: Mutex<LruCache<K, (Instant, usize)>>,
-}
-
-impl<K: Hash + Eq> Budget<K> {
-    fn new(max: usize) -> Self {
-        Self {
-            max,
-            windows: Mutex::new(LruCache::new(
-                NonZeroUsize::new(10_000).unwrap_or(NonZeroUsize::MIN),
-            )),
-        }
-    }
-
-    fn charge(&self, key: K) -> Result<(), Denial> {
-        let mut windows = self.windows.lock().map_err(|_| Denial::Internal)?;
-        let now = Instant::now();
-        let (end, count) = windows.get_or_insert_mut(key, || (now, 0));
-        if *end <= now {
-            *end = now + Duration::from_secs(60);
-            *count = 0;
-        }
-        if *count >= self.max {
-            return Err(Denial::Limited(
-                (*end - now).as_millis().div_ceil(1000).max(1),
-            ));
-        }
-        *count += 1;
-        Ok(())
-    }
-}
 
 fn network(ip: IpAddr) -> IpAddr {
     match ip.to_canonical() {
@@ -71,7 +25,7 @@ pub enum Denial {
     Anonymous,
     Changed,
     Origin,
-    Limited(u128),
+    Limited(i32),
     Internal,
 }
 
@@ -96,26 +50,27 @@ impl IntoResponse for Denial {
 }
 
 pub struct Admission {
+    secure: bool,
     db: Pool,
     key: Vec<u8>,
     pub origin: HeaderValue,
-    address: Budget<(Lane, IpAddr)>,
-    general: Budget<IpAddr>,
-    account: Budget<(Lane, Uuid)>,
-    workspace: Budget<(Lane, Uuid, String)>,
+    max: usize,
 }
 
 impl Admission {
     pub fn new(db: Pool, key: Vec<u8>, origin: HeaderValue, max: usize) -> Self {
         Self {
+            secure: false,
             db,
             key,
             origin,
-            address: Budget::new(max * 10),
-            general: Budget::new(max),
-            account: Budget::new(max * 2),
-            workspace: Budget::new(max),
+            max,
         }
+    }
+
+    pub fn secure_cookies(mut self, secure: bool) -> Self {
+        self.secure = secure;
+        self
     }
 
     fn signed(&self, headers: &HeaderMap, name: &str) -> Option<String> {
@@ -125,7 +80,13 @@ impl Admission {
             .filter_map(|v| v.to_str().ok())
             .flat_map(|s| s.split(';'))
             .filter_map(|p| p.split_once('='))
-            .find(|(key, _)| key.trim() == name)?
+            .find(|(key, _)| {
+                if self.secure {
+                    key.trim().strip_prefix("__Secure-") == Some(name)
+                } else {
+                    key.trim() == name
+                }
+            })?
             .1
             .trim();
         let raw = raw
@@ -173,6 +134,37 @@ impl Admission {
         row.map(|r| Ok((r.try_get(0)?, r.try_get(1)?))).transpose()
     }
 
+    async fn charge(
+        &self,
+        budget: &'static str,
+        identity: String,
+        multiplier: usize,
+    ) -> Result<(), Denial> {
+        let max = i32::try_from(self.max.checked_mul(multiplier).ok_or(Denial::Internal)?)
+            .map_err(|_| Denial::Internal)?;
+        let mut mac = Hmac::<Sha256>::new_from_slice(&self.key).map_err(|_| Denial::Internal)?;
+        mac.update(format!("admission-{budget}:{identity}").as_bytes());
+        let key = hex::encode(mac.finalize().into_bytes());
+        let result: Result<(i32,i32),DbError> = async {
+            let row = self.db.get().await?.query_one(
+                "INSERT INTO app.api_rate_limits AS limits (key,hits,expires_at)
+                 VALUES ($1,1,statement_timestamp()+interval '60 seconds')
+                 ON CONFLICT (key) DO UPDATE SET
+                   hits=CASE WHEN limits.expires_at<=statement_timestamp() THEN 1 ELSE LEAST(limits.hits+1,$2+1) END,
+                   expires_at=CASE WHEN limits.expires_at<=statement_timestamp() THEN EXCLUDED.expires_at ELSE limits.expires_at END
+                 RETURNING hits,GREATEST(1,CEIL(EXTRACT(EPOCH FROM (expires_at-statement_timestamp()))))::integer",
+                &[&key,&max],
+            ).await?;
+            Ok((row.try_get(0)?,row.try_get(1)?))
+        }.await;
+        let (hits, retry) = result.map_err(database_failure)?;
+        if hits > max {
+            tracing::warn!(event = "api_rate_limited", budget, retry);
+            return Err(Denial::Limited(retry));
+        }
+        Ok(())
+    }
+
     pub async fn workspace_session(
         &self,
         peer: IpAddr,
@@ -180,27 +172,12 @@ impl Admission {
         headers: &HeaderMap,
         workspace: &str,
     ) -> Result<Uuid, Denial> {
-        let lane = if matches!(*method, Method::GET | Method::HEAD) {
-            Lane::Read
-        } else {
-            Lane::Write
-        };
+        let is_write = !matches!(*method, Method::GET | Method::HEAD);
+        let lane = if is_write { "write" } else { "read" };
         let ip = network(peer);
-        self.address.charge((lane, ip))?;
-        let session = self.session(headers).await.map_err(|e| {
-            let (kind, detail) = match &e {
-                DbError::Postgres(err) => ("postgres", err.as_db_error()),
-                DbError::Pool(_) => ("pool", None),
-                DbError::Config(_) => ("config", None),
-                DbError::Unavailable(_) => ("unavailable", None),
-            };
-            let sqlstate = detail.map(|d| d.code().code());
-            let diagnostic = detail
-                .filter(|d| d.code().code().starts_with("42"))
-                .map(|d| d.message());
-            tracing::error!(event = "session_lookup_failed", kind, sqlstate, diagnostic);
-            Denial::Internal
-        })?;
+        self.charge("workspace-address", format!("{lane}:{ip}"), 10)
+            .await?;
+        let session = self.session(headers).await.map_err(database_failure)?;
         let expected = headers.get_all("x-tulipfarm-expected-session");
         if let Some((id, user)) = session {
             if expected.iter().count() > 1
@@ -211,16 +188,20 @@ impl Admission {
             {
                 return Err(Denial::Changed);
             }
-            self.account.charge((lane, user))?;
-            self.workspace
-                .charge((lane, user, workspace.to_ascii_lowercase()))?;
+            self.charge("account", format!("{lane}:{user}"), 2).await?;
+            self.charge(
+                "account-workspace",
+                format!("{lane}:{user}:{}", workspace.to_ascii_lowercase()),
+                1,
+            )
+            .await?;
         } else {
-            self.general.charge(ip)?;
+            self.charge("address", ip.to_string(), 1).await?;
             if expected.iter().next().is_some() {
                 return Err(Denial::Anonymous);
             }
         }
-        if lane == Lane::Write
+        if is_write
             && method != Method::OPTIONS
             && (headers.get_all("origin").iter().count() != 1
                 || headers.get("origin") != Some(&self.origin))
@@ -231,12 +212,27 @@ impl Admission {
     }
 }
 
+fn database_failure(e: DbError) -> Denial {
+    let (kind, detail) = match &e {
+        DbError::Postgres(err) => ("postgres", err.as_db_error()),
+        DbError::Pool(_) => ("pool", None),
+        DbError::Config(_) => ("config", None),
+        DbError::Unavailable(_) => ("unavailable", None),
+    };
+    let sqlstate = detail.map(|d| d.code().code());
+    let diagnostic = detail
+        .filter(|d| d.code().code().starts_with("42"))
+        .map(|d| d.message());
+    tracing::error!(event = "admission_failed", kind, sqlstate, diagnostic);
+    Denial::Internal
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn anonymous_origin_and_address_order() -> anyhow::Result<()> {
+    async fn unavailable_address_budget_precedes_session_and_origin() -> anyhow::Result<()> {
         let origin = HeaderValue::from_static("http://localhost:5173");
         let admission = Admission::new(
             tulipfarm_db::build_pool("postgres://127.0.0.1:1/test", 1, None)?,
@@ -245,45 +241,13 @@ mod tests {
             1,
         );
         let ip = "127.0.0.1".parse()?;
-        let mut headers = HeaderMap::new();
+        let headers = HeaderMap::new();
         assert!(matches!(
             admission
                 .workspace_session(ip, &Method::POST, &headers, "a")
                 .await,
-            Err(Denial::Origin)
+            Err(Denial::Internal)
         ));
-        headers.insert("origin", origin);
-        let other = "127.0.0.2".parse()?;
-        assert!(matches!(
-            admission
-                .workspace_session(other, &Method::POST, &headers, "a")
-                .await,
-            Err(Denial::Anonymous)
-        ));
-        headers.remove("origin");
-        headers.insert(
-            "x-tulipfarm-expected-session",
-            HeaderValue::from_static("changed"),
-        );
-        assert!(matches!(
-            admission
-                .workspace_session("127.0.0.3".parse()?, &Method::POST, &headers, "a")
-                .await,
-            Err(Denial::Anonymous)
-        ));
-        for _ in 0..10 {
-            assert!(matches!(
-                admission
-                    .workspace_session(ip, &Method::HEAD, &headers, "b")
-                    .await,
-                Err(Denial::Limited(60))
-            ));
-        }
-        assert!(matches!(
-            admission.address.charge((Lane::Read, ip)),
-            Err(Denial::Limited(60))
-        ));
-        assert!(admission.address.charge((Lane::Write, ip)).is_ok());
         Ok(())
     }
 

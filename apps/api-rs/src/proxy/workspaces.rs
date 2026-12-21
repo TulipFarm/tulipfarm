@@ -17,7 +17,8 @@ pub(super) const HEADER: &str = "x-workspace-adapter";
 pub(super) struct Collection {
     address: SocketAddr,
     key: HeaderValue,
-    store: store::Store,
+    pub(super) store: store::Store,
+    pub(super) admission: tulipfarm_admission::Admission,
     actions: reqwest::Client,
 }
 
@@ -72,19 +73,35 @@ fn entry_error(error: EntryError, route: EntryRoute) -> Response {
 }
 
 impl Collection {
-    pub(super) fn new(address: SocketAddr) -> Result<Self> {
+    pub(super) fn new(address: SocketAddr, policy: &super::Policy) -> Result<Self> {
         let mut key = HeaderValue::from_str(&store::adapter_key()?)?;
         key.set_sensitive(true);
+        let store = store::Store::configured()?;
+        let env = tulipfarm_config::env_map_with_secret_files(&["BETTER_AUTH_SECRET"])?;
+        let secure = url::Url::parse(
+            env.get("BETTER_AUTH_URL")
+                .map_or("http://localhost:3001", String::as_str),
+        )?
+        .scheme()
+            == "https";
+        let origin = policy.web_origin.clone();
+        let admission = tulipfarm_admission::Admission::new(
+            store.platform_pool(),
+            env.get("BETTER_AUTH_SECRET")
+                .context("Missing auth secret")?
+                .as_bytes()
+                .to_vec(),
+            origin.clone(),
+            policy.requests_per_minute(),
+        )
+        .secure_cookies(secure);
         Ok(Self {
             address,
             key,
-            store: store::Store::configured()?,
+            store,
+            admission,
             actions: reqwest::Client::builder()
-                .default_headers(
-                    [(header::ORIGIN, super::Policy::configured()?.web_origin)]
-                        .into_iter()
-                        .collect(),
-                )
+                .default_headers([(header::ORIGIN, origin)].into_iter().collect())
                 .no_proxy()
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(15))

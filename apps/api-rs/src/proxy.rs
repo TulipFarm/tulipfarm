@@ -1,3 +1,4 @@
+mod conversations;
 mod policy;
 mod snapshot;
 mod workspaces;
@@ -65,17 +66,13 @@ pub async fn configure(app: Router, local: SocketAddr) -> Result<Router> {
         app = snapshot::register(app, snapshot::AUTH, auth);
         app = snapshot::register(app, snapshot::GUIDE, guide);
     }
-    let router = router(app, fallback, policy);
     if let Some(address) = fallback
         && tulipfarm_config::isolated_storage_enabled(&env::vars().collect())?
     {
-        return Ok(
-            router.layer(axum::Extension(Arc::new(workspaces::Collection::new(
-                address,
-            )?))),
-        );
+        let collection = workspaces::Collection::new(address, &policy)?;
+        return Ok(router(app, fallback, policy).layer(axum::Extension(Arc::new(collection))));
     }
-    Ok(router)
+    Ok(router(app, fallback, policy))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -108,27 +105,32 @@ fn entry_route(method: &Method, path: &str) -> Option<EntryRoute> {
     }
 }
 
-fn conversation_label(method: &Method, path: &str) -> &'static str {
-    if method != Method::GET {
-        return "fallback";
+#[derive(Clone, Copy)]
+enum ConversationRoute {
+    Native(tulipfarm_workspaces::ConversationRead),
+    Messages,
+}
+
+fn conversation_route(method: &Method, path: &str) -> Option<ConversationRoute> {
+    use tulipfarm_workspaces::ConversationRead;
+    if !matches!(*method, Method::GET | Method::HEAD) {
+        return None;
     }
-    let Some(rest) = path.strip_prefix("/v1/workspaces/") else {
-        return "fallback";
-    };
+    let rest = path.strip_prefix("/v1/workspaces/")?;
     let mut parts = rest.split('/');
     let (Some(workspace), Some("conversations"), Some(chat)) =
         (parts.next(), parts.next(), parts.next())
     else {
-        return "fallback";
+        return None;
     };
     if workspace.is_empty() || chat.is_empty() {
-        return "fallback";
+        return None;
     }
     match (parts.next(), parts.next()) {
-        (None, None) => "/v1/workspaces/:workspaceId/conversations/:chatId",
-        (Some("messages"), None) => "/v1/workspaces/:workspaceId/conversations/:chatId/messages",
-        (Some("plans"), None) => "/v1/workspaces/:workspaceId/conversations/:chatId/plans",
-        _ => "fallback",
+        (None, None) => Some(ConversationRoute::Native(ConversationRead::Detail)),
+        (Some("plans"), None) => Some(ConversationRoute::Native(ConversationRead::Plans)),
+        (Some("messages"), None) if method == Method::GET => Some(ConversationRoute::Messages),
+        _ => None,
     }
 }
 
@@ -187,7 +189,7 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         && request.uri().path() == snapshot::GUIDE
         && matches!(method, Method::GET | Method::HEAD)
         && policy.matches_host(&request, true);
-    let conversation = conversation_label(&method, request.uri().path());
+    let conversation = conversation_route(&method, request.uri().path());
     let route = match (native, request.uri().path()) {
         _ if workspace_request => workspaces::PATH,
         (true, "/") => "/",
@@ -195,7 +197,7 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         (true, "/v1/health/live") => "/v1/health/live",
         (true, snapshot::AUTH) => snapshot::AUTH,
         (_, snapshot::GUIDE) if native || guide_policy => snapshot::GUIDE,
-        _ => entry.map_or(conversation, EntryRoute::label),
+        _ => entry.map_or_else(|| conversations::label(conversation), EntryRoute::label),
     };
     let label = method.as_str();
     let context = metrics
@@ -205,6 +207,19 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         if native {
             (policy.respond(request, ip, next).await, "rust")
         } else if let Some((address, client)) = &front.fallback {
+            if let Some(ConversationRoute::Native(read)) = conversation {
+                let mut response =
+                    conversations::respond(collection.as_deref(), request, ip, read).await;
+                policy.decorate(&mut response);
+                response.headers_mut().insert(
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static("application/json; charset=utf-8"),
+                );
+                if method == Method::HEAD {
+                    *response.body_mut() = Body::empty();
+                }
+                return (response, "rust");
+            }
             if workspace_request || (entry.is_some() && policy.matches_host(&request, true)) {
                 let mut response = if let Some(collection) = collection {
                     *request.method_mut() = if method == Method::HEAD {
@@ -409,6 +424,9 @@ async fn forward(
 
 #[cfg(test)]
 mod tests {
+    fn conversation_label(method: &axum::http::Method, path: &str) -> &'static str {
+        super::conversations::label(super::conversation_route(method, path))
+    }
     use super::*;
     use axum::routing::get;
     use std::time::Duration;
@@ -431,6 +449,14 @@ mod tests {
                 format!("{template}{suffix}")
             );
             assert_eq!(conversation_label(&Method::POST, uri.path()), "fallback");
+            assert_eq!(
+                conversation_label(&Method::HEAD, uri.path()),
+                if suffix == "/messages" {
+                    "fallback"
+                } else {
+                    conversation_label(&Method::GET, uri.path())
+                }
+            );
             assert!(entry_route(&Method::GET, uri.path()).is_none());
         }
         for other in [

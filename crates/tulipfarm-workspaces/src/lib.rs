@@ -66,6 +66,10 @@ pub struct Store {
 }
 
 impl Store {
+    pub fn platform_pool(&self) -> Pool {
+        self.pool.clone()
+    }
+
     pub fn configured() -> Result<Self> {
         let env = env_map_with_secret_files(&[
             "DATABASE_URL",
