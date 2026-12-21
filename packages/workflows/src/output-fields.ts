@@ -136,6 +136,8 @@ export function stepOutputShapes(steps: readonly Step[], tables: readonly Output
         shape = unknown;
         break;
       case 'delay':
+        shape = step.resumeOn ? unknown : scalar;
+        break;
       case 'wait-until':
         shape = scalar;
         break;

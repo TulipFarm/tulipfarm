@@ -252,7 +252,25 @@ export const stepSchema = z.discriminatedUnion('kind', [
     kind: z.literal('transform'),
     fields: z.record(name, valueSchema),
   }),
-  z.strictObject({ id: name, kind: z.literal('delay'), seconds: z.number().int().min(1).max(maxWaitSeconds) }),
+  z.strictObject({
+    id: name,
+    kind: z.literal('delay'),
+    seconds: z.number().int().min(1).max(maxWaitSeconds),
+    resumeOn: z
+      .strictObject({
+        trigger: name,
+        match: z
+          .array(
+            z
+              .array(z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/))
+              .min(1)
+              .max(8),
+          )
+          .min(1)
+          .max(8),
+      })
+      .optional(),
+  }),
   z.strictObject({ id: name, kind: z.literal('wait-until'), at: valueSchema }),
   z.strictObject({
     id: name,
@@ -818,6 +836,15 @@ export const definitionSchema = z
     const positions = new Map(definition.steps.map((step, index) => [step.id, index]));
     const gates = stepGates(definition.steps);
     for (const [index, step] of definition.steps.entries()) {
+      if (step.kind === 'delay' && step.resumeOn) {
+        const source = definition.triggers.find(trigger => trigger.id === step.resumeOn?.trigger);
+        if (source?.kind !== 'github' && source?.kind !== 'provider')
+          context.addIssue({
+            code: 'custom',
+            message: 'Name a GitHub or provider trigger',
+            path: ['steps', index, 'resumeOn', 'trigger'],
+          });
+      }
       if (known.has(step.id))
         context.addIssue({ code: 'custom', message: 'Duplicate step ID', path: ['steps', index, 'id'] });
       for (const value of stepValues(step)) {

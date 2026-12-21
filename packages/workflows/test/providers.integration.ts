@@ -76,7 +76,15 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         version: 1,
         name: 'New orders',
         triggers: [{ id: 'provider', kind: 'provider', integrationId, event: 'created', minutes: 1 }],
-        steps: [{ id: 'copy', kind: 'transform', fields: { order: { kind: 'input', path: [] } } }],
+        steps: [
+          { id: 'copy', kind: 'transform', fields: { order: { kind: 'input', path: [] } } },
+          { id: 'followup', kind: 'delay', seconds: 600, resumeOn: { trigger: 'provider', match: [['values', '1']] } },
+          {
+            id: 'consume',
+            kind: 'transform',
+            fields: { values: { kind: 'step', step: 'followup', path: ['values'] } },
+          },
+        ],
       };
       await service.save(w.id, w.userId, id, { revision, expectedRevision: null, definition });
       await service.sponsorship(w.id, w.userId, id, {
@@ -106,7 +114,22 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       assert.deepEqual(history[0].input.values, ['b', 'new']);
       for (const work of await service.due(w.id)) {
         await service.advance(work);
-        await service.advance(work);
+        assert.equal((await service.advance(work)).kind, 'wait');
+        rows.push(['followup', 'new']);
+        await due();
+        await service.providers.poll(w.id);
+        await runtime.close();
+        runtime = createWorkspaceRuntime(options);
+        service = createWorkflows(runtime, providerOptions);
+        await Promise.all([service.due(w.id), service.due(w.id)]);
+        assert.equal((await service.history(w.id, w.userId, id)).runs.length, 1);
+        assert.equal((await service.advance(work)).kind, 'continue');
+        assert.equal((await service.advance(work)).kind, 'done');
+        const receipt = await db.platform.query(
+          `SELECT output FROM ${table('tf_workflow_steps')} WHERE run_id=$1 AND step_id='consume'`,
+          [work.runId],
+        );
+        assert.deepEqual(receipt.rows[0].output.values, ['followup', 'new']);
       }
       assert.equal((await service.history(w.id, w.userId, id).then(page => page.runs))[0].status, 'completed');
       await due();
@@ -230,6 +253,9 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       const ready2 = new Promise(resolve => {
         arrived = resolve;
       });
+      const storedEvents = async () =>
+        (await db.platform.query(`SELECT event_key FROM ${table('tf_provider_events')} ORDER BY event_key`)).rows;
+      const beforeRevocation = await storedEvents();
       const revokeFlight = service.providers.poll(w.id);
       await ready2;
       await db.platform.query(`UPDATE ${table('tf_memberships')} SET removed_at=clock_timestamp() WHERE id=$1`, [
@@ -238,10 +264,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       release();
       await revokeFlight;
       await assert.rejects(service.providers.list(w.id, w.userId), AccessDenied);
-      assert.equal(
-        (await db.platform.query(`SELECT count(*)::int AS count FROM ${table('tf_provider_events')}`)).rows[0].count,
-        2,
-      );
+      assert.deepEqual(await storedEvents(), beforeRevocation);
       await db.platform.query(`UPDATE ${table('tf_memberships')} SET removed_at=NULL,role='member' WHERE id=$1`, [
         w.membershipId,
       ]);

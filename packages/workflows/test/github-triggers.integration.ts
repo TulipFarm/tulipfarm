@@ -53,7 +53,15 @@ ${await migration('0009_github_workflow_trigger_subscriptions.sql')}`);
           { id: 'stars', kind: 'github', repositories: ['42'], events: [{ event: 'star' }] },
           { id: 'review', kind: 'github', repositories: ['42'], events: reviewEvents },
         ],
-        steps: [{ id: 'copy', kind: 'transform', fields: { login: { kind: 'input', path: ['sender'] } } }],
+        steps: [
+          { id: 'copy', kind: 'transform', fields: { login: { kind: 'input', path: ['sender'] } } },
+          {
+            id: 'followup',
+            kind: 'delay',
+            seconds: 300,
+            resumeOn: { trigger: 'review', match: [['pullRequest', 'number']] },
+          },
+        ],
       };
       const star = (deliveryId, action = 'created', login = 'octocat') =>
         fanOut({
@@ -192,6 +200,29 @@ ${await migration('0009_github_workflow_trigger_subscriptions.sql')}`);
       await service.due(w.id);
       const started = (await service.history(w.id, w.userId, id)).runs.map(run => run.input.event);
       assert.deepEqual(started.sort(), ['star', ...reviewEvents.map(item => item.event)].sort());
+      const original = (await service.history(w.id, w.userId, id)).runs.find(run => run.input.event === 'check_run');
+      const work = { workspaceId: w.id, runId: original.id };
+      assert.equal((await service.advance(work)).kind, 'continue');
+      assert.equal((await service.advance(work)).kind, 'wait');
+      const reply = number =>
+        fanOut({
+          event: 'pull_request_review_comment',
+          deliveryId: `reply-${number}`,
+          body: {
+            action: 'created',
+            repository: { id: 42, full_name: 'acme/app' },
+            pull_request: { ...pull, number },
+            comment: { id: 85, body: 'Fixed' },
+          },
+        });
+      await reply(10);
+      await service.due(w.id);
+      assert.equal((await service.advance(work)).kind, 'wait');
+      await reply(9);
+      await reply(9);
+      await service.due(w.id);
+      assert.equal((await service.advance(work)).kind, 'done');
+      assert.equal((await service.history(w.id, w.userId, id)).runs.length, started.length + 1);
       await activate(service, w.id, w.userId, id, revision, false);
       for (let tries = 0; (await subscriptions()).length && tries < 50; tries++) await sleep(20);
       assert.deepEqual(await subscriptions(), [], 'disabling removes the subscription');

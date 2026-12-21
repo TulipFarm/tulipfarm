@@ -1277,6 +1277,48 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
       return { runId: idSchema.parse(existing.id), replayed: true };
     }
     if (!current.enabled || !current.activeRevision) throw new WorkflowConflict('workflow-disabled');
+    if (sponsor && activeDefinition && (trigger?.kind === 'github' || trigger?.kind === 'provider')) {
+      for (const step of activeDefinition.steps) {
+        if (step.kind !== 'delay' || step.resumeOn?.trigger !== trigger.id) continue;
+        const paths = step.resumeOn.match;
+        const comparisons = paths.map((_, index) => {
+          const path = `$${index + 9}::text[]`;
+          return `jsonb_typeof(r.input #> ${path}) IN ('string','number') AND r.input #> ${path} = $8::jsonb #> ${path} AND r.input #> ${path} <> '""'::jsonb`;
+        });
+        const resumed = await tx.client.query(
+          `WITH candidate AS (
+            SELECT r.id FROM ${table(tx, 'tf_workflow_runs')} r
+            JOIN ${table(tx, 'tf_workflow_steps')} s ON s.run_id=r.id AND s.step_id=$6
+            WHERE r.workflow_id=$1 AND r.revision=$2 AND r.sponsorship_id=$3 AND r.membership_id=$4 AND r.trigger_id=$5
+              AND r.status='waiting' AND s.status='waiting' AND s.due_at>clock_timestamp()
+              AND ($7::boolean=false OR r.input->>'repository'=$8::jsonb->>'repository')
+              AND ${comparisons.join(' AND ')}
+            ORDER BY r.created_at,r.id LIMIT 1 FOR UPDATE OF r,s
+          )
+          UPDATE ${table(tx, 'tf_workflow_steps')} SET status='completed',output=$8::jsonb,due_at=clock_timestamp()
+          WHERE run_id IN (SELECT id FROM candidate) AND step_id=$6 AND status='waiting' RETURNING run_id`,
+          [
+            workflowId,
+            current.activeRevision,
+            sponsor.sponsorship_id,
+            membershipId,
+            trigger.id,
+            step.id,
+            trigger.kind === 'github',
+            JSON.stringify(input),
+            ...paths,
+          ],
+        );
+        if (resumed.rowCount) {
+          const runId = idSchema.parse(resumed.rows[0].run_id);
+          await tx.client.query(
+            `UPDATE ${table(tx, 'tf_workflow_runs')} SET status='running',dispatched_at=NULL WHERE id=$1`,
+            [runId],
+          );
+          return { runId, replayed: false, resumed: true };
+        }
+      }
+    }
     const counts = z
       .object({ workspace: z.number(), member: z.number(), workflow: z.number(), parked: z.number() })
       .parse(
