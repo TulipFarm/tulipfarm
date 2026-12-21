@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
+import { z } from 'zod';
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -38,6 +39,7 @@ import { Textarea } from '@tulipfarm/sprout/textarea';
 import {
   onboardingAgentTemplates,
   onboardingTools,
+  onboardingWorkAreaIds,
   onboardingWorkAreas,
   type OnboardingAgentTemplate,
   type OnboardingToolId,
@@ -65,7 +67,35 @@ import { WorkspaceRequestError } from '@/lib/workspaces';
 
 import { suggestTasks, type FirstTask } from './first-task';
 
-type Step = 'welcome' | 'task' | 'work' | 'tools' | 'agent' | 'account';
+const signupProgress = z.object({
+  step: z.enum(['welcome', 'task', 'work', 'tools', 'agent', 'account']),
+  workspaceName: z.string(),
+  workAreas: z.array(z.enum(onboardingWorkAreaIds)),
+  tools: z.array(z.enum(onboardingTools.map(tool => tool.id))),
+  taskId: z.string().optional(),
+  agentName: z.string(),
+  agentInstructions: z.string(),
+  selectedTemplateId: z.string().nullable(),
+  agentTouched: z.boolean(),
+  color: z.enum(monsterAvatarParts.color),
+  body: z.enum(monsterAvatarParts.body),
+});
+type Step = z.infer<typeof signupProgress>['step'];
+
+const signupKey = 'tulipfarm:signup';
+
+function restoreSignup() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(signupKey) ?? 'null');
+    if (!saved || saved.entry !== window.history.state?.__TSR_key || saved.expiresAt <= Date.now()) return;
+    const progress = signupProgress.parse(saved);
+    const task = suggestTasks(progress.workAreas, progress.tools).find(item => item.id === progress.taskId);
+    if (progress.taskId && !task) return;
+    return { ...progress, task };
+  } catch {
+    return;
+  }
+}
 
 const showcaseAgents: readonly { id: string; label: string; color: MonsterColor; body: MonsterBody }[] = [
   { id: 'invoice-chaser', label: 'Invoice Chaser', color: 'orange', body: 'round' },
@@ -217,22 +247,70 @@ export function GuidedOnboarding({
   const navigate = useNavigate();
   const destination = useRouterState({ select: state => state.location.href });
   const offerTasks = !initialPrompt && !redirectAfter;
-  const [task, setTask] = useState<FirstTask>();
-  const [step, setStep] = useState<Step>('welcome');
-  const [workspaceName, setWorkspaceName] = useState('');
+  const rememberSignup = mode === 'fresh-user' && !initialPrompt;
+  const [saved] = useState(() => (rememberSignup ? restoreSignup() : undefined));
+  const [task, setTask] = useState<FirstTask | undefined>(saved?.task);
+  const [step, setStep] = useState<Step>(saved?.step ?? 'welcome');
+  const [workspaceName, setWorkspaceName] = useState(saved?.workspaceName ?? '');
   const [workspaceSubmitted, setWorkspaceSubmitted] = useState(false);
-  const [workAreas, setWorkAreas] = useState<OnboardingWorkAreaId[]>([]);
-  const [tools, setTools] = useState<OnboardingToolId[]>([]);
+  const [workAreas, setWorkAreas] = useState<OnboardingWorkAreaId[]>(saved?.workAreas ?? []);
+  const [tools, setTools] = useState<OnboardingToolId[]>(saved?.tools ?? []);
   const [toolQuery, setToolQuery] = useState('');
-  const [agentName, setAgentName] = useState(() => (initialPrompt ? 'My Assistant' : 'Chief of Staff'));
+  const [agentName, setAgentName] = useState(
+    () => saved?.agentName ?? (initialPrompt ? 'My Assistant' : 'Chief of Staff'),
+  );
   const [agentInstructions, setAgentInstructions] = useState(
-    () => initialPrompt?.trim() || onboardingAgentTemplates[0].instructions,
+    () => saved?.agentInstructions ?? (initialPrompt?.trim() || onboardingAgentTemplates[0].instructions),
   );
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(() =>
-    initialPrompt ? null : onboardingAgentTemplates[0].id,
+    saved ? saved.selectedTemplateId : initialPrompt ? null : onboardingAgentTemplates[0].id,
   );
-  const [avatarConfig, setAvatarConfig] = useState<MonsterAvatarConfig>(() => monsterAvatar('chief-of-staff'));
-  const [agentTouched, setAgentTouched] = useState(Boolean(initialPrompt));
+  const [avatarConfig, setAvatarConfig] = useState<MonsterAvatarConfig>(() => {
+    const avatar = monsterAvatar(selectedTemplateId ?? 'chief-of-staff');
+    return saved ? { ...avatar, color: saved.color, body: saved.body } : avatar;
+  });
+  const [agentTouched, setAgentTouched] = useState(saved?.agentTouched ?? Boolean(initialPrompt));
+  useEffect(() => {
+    if (!rememberSignup) return;
+    const save = () => {
+      try {
+        sessionStorage.setItem(
+          signupKey,
+          JSON.stringify({
+            entry: window.history.state?.__TSR_key,
+            expiresAt: Date.now() + 30 * 60_000,
+            step,
+            workspaceName,
+            workAreas,
+            tools,
+            taskId: step === 'account' ? task?.id : undefined,
+            agentName,
+            agentInstructions,
+            selectedTemplateId,
+            agentTouched,
+            color: avatarConfig.color,
+            body: avatarConfig.body,
+          }),
+        );
+      } catch {
+        return;
+      }
+    };
+    window.addEventListener('pagehide', save);
+    return () => window.removeEventListener('pagehide', save);
+  }, [
+    rememberSignup,
+    step,
+    workspaceName,
+    workAreas,
+    tools,
+    task,
+    agentName,
+    agentInstructions,
+    selectedTemplateId,
+    agentTouched,
+    avatarConfig,
+  ]);
   const [agentSubmitted, setAgentSubmitted] = useState(false);
   const [authPending, setAuthPending] = useState(false);
   const [creating, setCreating] = useState<'idle' | 'workspace' | 'saving' | 'agent'>('idle');
@@ -481,15 +559,12 @@ export function GuidedOnboarding({
 
   return (
     <PublicAuthQueryProvider>
-      <div className="flex min-h-svh flex-col bg-background text-foreground">
+      <div className="workspace-viewport flex h-dvh flex-col overflow-y-auto bg-background text-foreground">
         <header className="flex items-center justify-between px-6 py-5 sm:px-10 [@media(max-height:900px)]:py-3">
           <div className="flex items-center gap-3">
             <img src="/logo-ink.svg" alt="TulipFarm" className="h-7 dark:hidden" />
             <img src="/logo-white.svg" alt="TulipFarm" className="hidden h-7 dark:block" />
-            <Badge variant="outline">
-              Step {steps.indexOf(step) + 1}
-              {` of ${steps.length}`}
-            </Badge>
+            <Badge variant="outline">Step {steps.indexOf(step) + 1}</Badge>
           </div>
           <nav aria-label="Onboarding navigation" className="flex items-center gap-3">
             {mode === 'fresh-user' ? (
@@ -704,7 +779,7 @@ export function GuidedOnboarding({
               className="w-full max-w-4xl space-y-8 [@media(max-height:900px)]:space-y-4"
             >
               <header className="space-y-2 text-center">
-                <div className="flex justify-center">
+                <div className="flex justify-center [@media(max-height:700px)]:hidden">
                   <Badge variant="outline">Personalize your workspace</Badge>
                 </div>
                 <h1 id="onboarding-work-title" className="text-3xl font-semibold tracking-tight sm:text-4xl">
@@ -1111,7 +1186,10 @@ export function GuidedOnboarding({
           )}
 
           {step === 'account' && mode === 'fresh-user' && (
-            <section aria-labelledby="onboarding-account-title" className="w-full max-w-md space-y-6">
+            <section
+              aria-labelledby="onboarding-account-title"
+              className="w-full max-w-md space-y-6 [@media(max-height:740px)]:space-y-3"
+            >
               <header className="space-y-2 text-center">
                 <h1 id="onboarding-account-title" className="text-2xl font-medium tracking-tight">
                   Create your account
