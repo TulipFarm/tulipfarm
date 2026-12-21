@@ -233,10 +233,15 @@ test(
       const budChat = page.locator('[data-bud-conversation]');
       const composer = budChat.getByRole('textbox', { name: 'Message', exact: true });
       const budButton = page.getByRole('button', { name: 'Bud Personal agent', exact: true });
+      const budRequests: string[] = [];
+      page.on('request', request => {
+        if (new URL(request.url()).pathname.endsWith('/bud')) budRequests.push(request.method());
+      });
       await page.goto(`${origin}/acme/chat`);
       await budButton.waitFor();
       assert.equal(await page.locator('[aria-label="Bud assistant"]').count(), 0);
       while (!commands.some(command => command.kind === 'bootstrap')) await delay(50);
+      assert.equal(budRequests[0], 'POST', 'first use initializes Bud without a failed read');
       await delay(1000);
       assert.equal(new URL(page.url()).pathname, '/acme/chat', 'a new member is not sent to a Bud chat');
       assert.equal(history.length, 0, 'no greeting before the member opens Bud');

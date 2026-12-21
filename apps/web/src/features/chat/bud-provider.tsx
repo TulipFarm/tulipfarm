@@ -39,18 +39,6 @@ async function continueOnboarding(workspaceId: string) {
   if (!response.ok) throw new BudRequestError(response.status, responseError(body, 'bud-unavailable'));
   return budStateSchema.parse(body);
 }
-async function load(workspaceId: string, signal: AbortSignal) {
-  try {
-    const state = await request(workspaceId, signal);
-    return state.onboarding === 'active' && state.conversationId
-      ? request(workspaceId, signal, { kind: 'sync' })
-      : state;
-  } catch (error) {
-    if (error instanceof BudRequestError && error.message === 'bud-not-initialized')
-      return request(workspaceId, signal, { kind: 'bootstrap' });
-    throw error;
-  }
-}
 const canInterrupt = () =>
   document.visibilityState === 'visible' &&
   !Array.from(document.querySelectorAll('[role="dialog"]')).some(dialog => dialog.getClientRects().length > 0) &&
@@ -69,7 +57,13 @@ export function BudProvider({ children }: { children: ReactNode }) {
   const changes = useConversationChanges();
   const read = useFeatureRead({
     key,
-    load: signal => load(workspace.id, signal),
+    load: async signal => {
+      const initialized = runtime.client.getQueryData(featureKey(scope, key)) !== undefined;
+      const state = await request(workspace.id, signal, initialized ? undefined : { kind: 'bootstrap' });
+      return state.onboarding === 'active' && state.conversationId
+        ? request(workspace.id, signal, { kind: 'sync' })
+        : state;
+    },
     staleTime: freshness.chat,
     pollWhile: data =>
       (data.onboarding === 'active' && !!data.conversationId) ||
