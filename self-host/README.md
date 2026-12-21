@@ -78,6 +78,29 @@ terminal it refuses unless you pass `--confirm`.
 
 `TULIPFARM_HOME` replaces `~/.tulipfarm` when set.
 
+### Follow logs when startup stalls
+
+If the API is not healthy in time, `tulipfarm web` stops waiting and names the
+URL it checked:
+
+```text
+Timed out waiting for http://127.0.0.1:3080/v1/health. Run `tulipfarm logs api` to inspect startup.
+```
+
+`tulipfarm logs api` follows only the API's output. `tulipfarm logs` follows
+every service at once, interleaved, and `tulipfarm logs <service>` follows any
+other service listed by `tulipfarm status`. Both keep printing new lines until
+you press Ctrl+C. That stops only the log view; the containers keep running.
+Then check the workspace again:
+
+```sh
+tulipfarm logs api   # Ctrl+C to stop following
+tulipfarm status     # Health: healthy (200) once the API is ready
+```
+
+Logs can contain secrets, email addresses and workspace data. Before you share
+an excerpt, copy only the lines around the error and redact sensitive values.
+
 ### Use a local Ollama model for chat
 
 Regular chat sends tool definitions with your message. A 4,096-token window can be too small even for a short question. With Ollama running locally, use CLI 0.1.4 or later to create a separate model with a larger window:
@@ -294,6 +317,24 @@ cd self-host && docker compose run --rm --entrypoint node setup \
 It applies the stream to every ready workspace and is safe to rerun. Outside
 Compose, run `pnpm db workspace-rollout --env local` with
 `WORKSPACE_PROVISIONING_DATABASE_URL` set.
+
+### Upgrade a CLI install
+
+The launcher and the application update separately. `tulipfarm --version`
+reports only the launcher. The application runs from the TulipFarm images tagged
+`latest` that Docker has already downloaded, and `tulipfarm web` downloads an
+image only when it is missing, so a newly installed CLI can keep starting the
+images you already have. To download the current images and recreate the
+containers, run:
+
+```sh
+tulipfarm upgrade
+tulipfarm status   # Health: healthy (200)
+```
+
+`upgrade` keeps your data volumes and settings. With `--build-from-source` it
+rebuilds from your checkout instead of downloading. It does not run the
+workspace rollout above.
 
 ## Email transport
 
