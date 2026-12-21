@@ -96,7 +96,14 @@ export class KnowledgeParserBusy extends Error {
   }
 }
 
+export const workbookWindowSchema = z.strictObject({
+  sheet: z.string().max(256).optional(),
+  start: z.number().int().nonnegative(),
+  end: z.number().int().nonnegative().optional(),
+});
+
 export interface KnowledgeParseInput {
+  workbookWindow?: z.infer<typeof workbookWindowSchema>;
   bytes: Uint8Array;
   filename: string;
   mediaType: string;

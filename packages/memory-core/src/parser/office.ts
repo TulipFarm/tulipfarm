@@ -1,6 +1,8 @@
 import { posix } from 'node:path';
 import { KnowledgeParseError } from './contracts.js';
-import { readXml, xmlName } from './xml.js';
+import { needsIncrementalXml, readXml, readXmlSource, xmlName } from './xml.js';
+import type { KnowledgeParseInput } from './contracts.js';
+import { simpleRow, WorkbookPreview } from './workbook-preview.js';
 import type { XmlElement } from './xml.js';
 import { wordGrammar } from './word.js';
 import { spreadsheetGrammar } from './spreadsheet.js';
@@ -14,6 +16,7 @@ const packageNs = 'http://schemas.openxmlformats.org/package/2006/relationships'
 const contentNs = 'http://schemas.openxmlformats.org/package/2006/content-types';
 export type Relationship = { type: string; target: string; external: boolean };
 export interface OfficePackage {
+  preview?: WorkbookPreview;
   main?: { path: string; root: string };
   trees: Map<string, XmlElement>;
   relationships: Map<string, Map<string, Relationship>>;
@@ -138,11 +141,11 @@ const packageGrammar: OfficeGrammar = {
   },
 };
 
-export function checkOffice(parts: Map<string, Buffer>): OfficePackage {
+export function checkOffice(parts: Map<string, Buffer>, window?: KnowledgeParseInput['workbookWindow']): OfficePackage {
   const trees = new Map<string, XmlElement>();
   const relationships = new Map<string, Map<string, Relationship>>();
   for (const [path, bytes] of parts) {
-    if (path.endsWith('.xml') || path.endsWith('.rels')) trees.set(path, readXml(bytes));
+    if (path.endsWith('.rels')) trees.set(path, readXml(bytes));
   }
   for (const [path, tree] of trees) {
     if (!path.endsWith('.rels')) continue;
@@ -162,6 +165,71 @@ export function checkOffice(parts: Map<string, Buffer>): OfficePackage {
       if (!external && !parts.has(target)) malformed();
       rels.set(id, { type, target, external });
     }
+  }
+  const targets = new Set<string>();
+  if (window)
+    for (const rels of relationships.values())
+      for (const rel of rels.values()) if (!rel.external && rel.type === `${office}/worksheet`) targets.add(rel.target);
+  const preview =
+    window &&
+    [...targets].some(path => {
+      const bytes = parts.get(path);
+      return bytes && needsIncrementalXml(bytes);
+    })
+      ? new WorkbookPreview(window)
+      : undefined;
+  for (const [path, bytes] of parts)
+    if (path.endsWith('.xml') && !(preview && targets.has(path))) trees.set(path, readXml(bytes));
+  if (preview) {
+    for (const [path, workbook] of trees) {
+      if (workbook.name !== xmlName(sheet, 'workbook')) continue;
+      const rels = relationships.get(path) ?? new Map<string, Relationship>();
+      const strings = sharedStrings([...rels.values()], trees);
+      strings?.forEach(checkCellString);
+      const entries = workbook.children.find(node => node.name === xmlName(sheet, 'sheets'))?.children ?? [];
+      for (const [index, entry] of entries.entries()) {
+        const rel = rels.get(attr(entry, 'id', office));
+        if (!rel || !targets.delete(rel.target)) malformed();
+        const bytes = parts.get(rel.target);
+        if (!bytes || !rel.target.endsWith('.xml')) malformed();
+        const render = preview.sheet(entry, index, strings);
+        const isRow = (root: XmlElement, parent: XmlElement, row: XmlElement) =>
+          root.name === xmlName(sheet, 'worksheet') &&
+          parent.name === xmlName(sheet, 'sheetData') &&
+          row.name === xmlName(sheet, 'row');
+        const validate = (row: XmlElement) => {
+          checkGrammar(row, spreadsheetGrammar);
+          for (const node of walk(row)) {
+            if (
+              !node.name.startsWith(`${sheet}|`) ||
+              [node.text, ...node.attributes.values()].some(value => /_x[0-9a-f]{4}_/i.test(value))
+            )
+              reject();
+          }
+        };
+        const { root } = readXmlSource(
+          bytes,
+          (root, parent, row) => {
+            if (!isRow(root, parent, row)) return false;
+            validate(row);
+            checkCells(row, strings);
+            render(root, row);
+            return true;
+          },
+          (root, parent, row, source, start) => {
+            if (row.raw !== 'row' || !isRow(root, parent, row)) return start;
+            const result = simpleRow(source, start, strings);
+            if (!result) return start;
+            validate(row);
+            render(root, row, result.cells);
+            return result.end;
+          },
+        );
+        preview.finish(root);
+        trees.set(rel.target, root);
+      }
+    }
+    if (targets.size) malformed();
   }
   for (const [path, tree] of trees) {
     if (path.endsWith('.rels')) continue;
@@ -209,7 +277,7 @@ export function checkOffice(parts: Map<string, Buffer>): OfficePackage {
         )
           malformed();
         if (!isSlide && !target.children.some(child => child.name === xmlName(sheet, 'sheetData'))) malformed();
-        if (!isSlide) checkWorksheet(target, [...rels.values()], trees);
+        if (!isSlide) checkCells(target, sharedStrings([...rels.values()], trees));
       }
       for (const kind of ['header', 'footer']) {
         if (node.name === xmlName(word, `${kind}Reference`)) {
@@ -238,22 +306,26 @@ export function checkOffice(parts: Map<string, Buffer>): OfficePackage {
       }
     }
   }
-  const main = checkQualifiedOffice(parts, trees, relationships);
+  const main = checkQualifiedOffice(parts, trees, relationships, preview);
+  if (preview && main?.root !== 's:workbook') reject();
   const worksheets = [...trees.values()]
     .filter(tree => tree.name === xmlName(sheet, 'workbook'))
     .flatMap(tree => tree.children.filter(node => node.name === xmlName(sheet, 'sheets')))
     .flatMap(node => node.children.map(entry => attr(entry, 'name')));
-  return { ...(main ? { main } : {}), trees, relationships, worksheets };
+  return { ...(main ? { main } : {}), ...(preview ? { preview } : {}), trees, relationships, worksheets };
 }
 
-function checkWorksheet(worksheet: XmlElement, relationships: Relationship[], trees: Map<string, XmlElement>): void {
+function sharedStrings(relationships: Relationship[], trees: Map<string, XmlElement>) {
   const sharedRelationships = relationships.filter(rel => rel.type === `${office}/sharedStrings`);
   if (sharedRelationships.length > 1) malformed();
   const sharedRelationship = sharedRelationships[0];
   const shared = sharedRelationship && !sharedRelationship.external ? trees.get(sharedRelationship.target) : undefined;
   if (sharedRelationship && (!shared || shared.name !== xmlName(sheet, 'sst'))) malformed();
   if (shared?.children.some(node => node.name !== xmlName(sheet, 'si'))) throw new KnowledgeParseError('unsupported');
-  const strings = shared?.children.filter(node => node.name === xmlName(sheet, 'si'));
+  return shared?.children;
+}
+
+function checkCells(worksheet: XmlElement, strings: XmlElement[] | undefined): void {
   for (const cell of walk(worksheet)) {
     if (cell.name !== xmlName(sheet, 'c')) continue;
     if (cell.text.trim()) malformed();
@@ -406,6 +478,7 @@ function checkQualifiedOffice(
   parts: Map<string, Buffer>,
   trees: Map<string, XmlElement>,
   relationships: Map<string, Map<string, Relationship>>,
+  preview?: WorkbookPreview,
 ): { path: string; root: string } | undefined {
   const candidates = [...trees].filter(([, tree]) =>
     ['w:document', 's:workbook', 'p:presentation'].includes(shortName(tree.name)),
@@ -554,14 +627,21 @@ function checkQualifiedOffice(
     if (roles.get(path) === 'opaque' || roles.get(path) === 'ignored') continue;
     const tree = trees.get(path);
     if (!tree) reject();
-    checkGrammar(tree, path.endsWith('.rels') || path === '[Content_Types].xml' ? packageGrammar : grammar);
+    checkGrammar(
+      tree,
+      path.endsWith('.rels') || path === '[Content_Types].xml'
+        ? packageGrammar
+        : preview && roles.get(path) === 'styles'
+          ? previewStyleGrammar
+          : grammar,
+    );
   }
   const unread = new Set(
     [...roles].filter(([, role]) => role === 'opaque' || role === 'ignored').map(([path]) => path),
   );
   checkContentTypes(trees, unread, parts);
   if (root === 'w:document') checkWordReferences(mainPath, trees, relationships, unread);
-  if (root === 's:workbook') checkStyles(mainPath, trees, relationships);
+  if (root === 's:workbook') checkStyles(mainPath, trees, relationships, preview?.styles);
   return { path: mainPath, root };
 }
 
@@ -684,10 +764,21 @@ function checkWordReferences(
   if (bodies.size !== references.size || [...bodies].some(key => !references.has(key))) reject();
 }
 
+const xf = spreadsheetGrammar['s:xf'];
+const previewStyleGrammar: OfficeGrammar = {
+  ...spreadsheetGrammar,
+  's:xf': {
+    children: '',
+    ...xf,
+    attributes: { ...xf?.attributes, numFmtId: new RegExp(`^(?:21|${xf?.attributes?.numFmtId?.source})$`) },
+  },
+};
+
 function checkStyles(
   main: string,
   trees: Map<string, XmlElement>,
   relationships: Map<string, Map<string, Relationship>>,
+  streamed?: Set<number>,
 ): void {
   const rel = [...(relationships.get(main)?.values() ?? [])].find(value => value.type === `${office}/styles`);
   const styles = rel ? trees.get(rel.target) : undefined;
@@ -709,6 +800,10 @@ function checkStyles(
     }
   }
   const used = new Set(['0']);
+  for (const index of streamed ?? []) {
+    if (index >= group('cellXfs').length) malformed();
+    used.add(String(index));
+  }
   for (const tree of trees.values())
     if (shortName(tree.name) === 's:worksheet') {
       const coordinates = new Set<string>();

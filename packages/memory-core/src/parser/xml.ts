@@ -24,12 +24,35 @@ export function decodeXml(bytes: Buffer): string {
   return new TextDecoder(encoding, { fatal: true }).decode(bytes);
 }
 
-export function readXmlSource(bytes: Buffer): { text: string; root: XmlElement } {
+const elementLimit = 250_000;
+
+export function needsIncrementalXml(bytes: Buffer): boolean {
+  if (bytes.length < elementLimit * 4) return false;
+  let count = 0;
+  const opening = /<[A-Za-z_]/g;
+  const text = decodeXml(bytes);
+  while (opening.test(text)) if (++count > elementLimit) return true;
+  return false;
+}
+
+export function readXmlSource(
+  bytes: Buffer,
+  consume?: (root: XmlElement, parent: XmlElement, node: XmlElement) => boolean,
+  consumeBody?: (root: XmlElement, parent: XmlElement, node: XmlElement, source: string, start: number) => number,
+): { text: string; root: XmlElement } {
   const text = decodeXml(bytes);
   const stack: { raw: string; element: XmlElement; namespaces: Map<string, string> }[] = [];
   let root: XmlElement | undefined;
   let position = 0;
   let count = 0;
+  let beforeChild = 0;
+  function close(element: XmlElement) {
+    const parent = stack[1]?.element;
+    if (consume && root && stack.length === 2 && parent && consume(root, parent, element)) {
+      parent.children.pop();
+      count = beforeChild;
+    }
+  }
   const token =
     /<!--[^]*?-->|<\?[^]*?\?>|<!\[CDATA\[[^]*?\]\]>|<\/[A-Za-z_][\w.:-]*\s*>|<[A-Za-z_][\w.:-]*(?:\s+[A-Za-z_][\w.:-]*\s*=\s*(?:"[^"<]*"|'[^'<]*'))*\s*\/?>|[^<]+/y;
   while (position < text.length) {
@@ -56,9 +79,11 @@ export function readXmlSource(bytes: Buffer): { text: string; root: XmlElement }
       const open = stack.pop();
       if (open?.raw !== value.slice(2, -1).trim()) malformed();
       open.element.end = position;
+      if (consume) close(open.element);
       continue;
     }
-    if (++count > 250_000 || stack.length > 256) throw new KnowledgeParseError('resource-limited');
+    if (stack.length === 2) beforeChild = count;
+    if (++count > elementLimit || stack.length > 256) throw new KnowledgeParseError('resource-limited');
     const raw = /^<([^\s/>]+)/.exec(value)?.[1];
     if (!raw) malformed();
     const parent = stack.at(-1);
@@ -108,7 +133,18 @@ export function readXmlSource(bytes: Buffer): { text: string; root: XmlElement }
       if (root) malformed();
       root = element;
     }
-    if (!value.endsWith('/>')) stack.push({ raw, element, namespaces });
+    if (!value.endsWith('/>')) {
+      if (consumeBody && root && parent && stack.length === 2 && namespaces.get('') === element.name.split('|')[0]) {
+        const end = consumeBody(root, parent.element, element, text, position);
+        if (end > position) {
+          parent.element.children.pop();
+          count = beforeChild;
+          position = end;
+          continue;
+        }
+      }
+      stack.push({ raw, element, namespaces });
+    } else if (consume) close(element);
   }
   if (!root || stack.length) malformed();
   return { text, root };

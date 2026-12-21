@@ -1,11 +1,11 @@
 import { z } from 'zod';
-import { KnowledgeParseError, metadataSchema, parseFailure, parserLimits } from './contracts.js';
+import { KnowledgeParseError, metadataSchema, parseFailure, parserLimits, workbookWindowSchema } from './contracts.js';
 import { extractDocument } from './convert.js';
 import { readMedia } from './media.js';
 import { mediaIdSchema, mediaLimits, mediaRefSchema } from './media-contracts.js';
 
 export const workerRequestSchema = z.discriminatedUnion('mode', [
-  metadataSchema.extend({ mode: z.literal('extract') }),
+  metadataSchema.extend({ mode: z.literal('extract'), workbookWindow: workbookWindowSchema.optional() }),
   metadataSchema.extend({
     mode: z.literal('media'),
     items: z
@@ -32,6 +32,7 @@ async function main(): Promise<void> {
       filename: request.filename,
       mediaType: request.mediaType,
       rawTextFallback: request.rawTextFallback === true,
+      ...(request.mode === 'extract' && request.workbookWindow ? { workbookWindow: request.workbookWindow } : {}),
     };
     if (request.mode === 'media') {
       const { header, bytes } = await readMedia(input, request.items);

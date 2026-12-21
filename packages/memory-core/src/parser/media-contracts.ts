@@ -78,6 +78,7 @@ export const segmentSchema = z.strictObject({
 export type ExtractionSegment = z.infer<typeof segmentSchema>;
 
 export const extractionSchema = z.strictObject({
+  workbookPreview: z.literal(true).optional(),
   engine: z.enum(['text', 'anydoc', 'image']),
   version: z.string(),
   normalization: z.string(),
