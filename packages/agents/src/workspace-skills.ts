@@ -42,6 +42,7 @@ import { personalDefinitionSources, requirePersonalDefinitionSources } from './p
 import { visiblePage } from './visible-page.ts';
 import { canManageSkill, definitionGrantPredicate, requireSkillGrant, requireTeamAssignment } from '@tulipfarm/access';
 import { skillSharingSchema } from './workspace-skill-contracts.ts';
+import { hasLearning, pinnedLearning } from './learning-rollout.ts';
 import { requireAgentPermission } from './saved-policy.ts';
 import { requireStoredSkillPackage, skillPackageCompatibility } from './skill-objects.ts';
 import { skillDefinitionRevision } from './skill-packages.ts';
@@ -87,7 +88,7 @@ export async function resolveRunProcedures(tx: AgentTransaction, runId: string) 
   await requireCurrentActor(tx, { kind: 'agent', runId });
   const row = (
     await tx.client.query(
-      `SELECT d.definition,d.agent_id,d.revision,m.id AS membership_id,m.user_id FROM ${relation(tx, 'tf_agent_runs')} r JOIN ${relation(tx, 'tf_agent_definitions')} d ON d.agent_id=r.agent_id AND d.revision=r.definition_revision JOIN ${relation(tx, 'tf_memberships')} m ON m.id=COALESCE(r.membership_id,r.sponsor_membership_id) AND m.removed_at IS NULL WHERE r.id=$1`,
+      `SELECT r.task_id,d.definition,d.agent_id,d.revision,m.id AS membership_id,m.user_id FROM ${relation(tx, 'tf_agent_runs')} r JOIN ${relation(tx, 'tf_agent_definitions')} d ON d.agent_id=r.agent_id AND d.revision=r.definition_revision JOIN ${relation(tx, 'tf_memberships')} m ON m.id=COALESCE(r.membership_id,r.sponsor_membership_id) AND m.removed_at IS NULL WHERE r.id=$1`,
       [runId],
     )
   ).rows[0];
@@ -95,11 +96,24 @@ export async function resolveRunProcedures(tx: AgentTransaction, runId: string) 
   await requirePersonalDefinitionSources(tx, [
     { kind: 'agent-definition', agentId: uuidSchema.parse(row.agent_id), revision: z.string().parse(row.revision) },
   ]);
-  return resolveProcedures(tx, agentDefinitionSchema.parse(row.definition).skills, {
+  const actor: HumanActor = {
     kind: 'human',
     membershipId: uuidSchema.parse(row.membership_id),
     userId: z.string().parse(row.user_id),
-  });
+  };
+  const selections = agentDefinitionSchema.parse(row.definition).skills ?? [];
+  const procedures = await resolveProcedures(tx, selections, actor);
+  if (!row.task_id) return procedures;
+  const pin = await pinnedLearning(tx, actor, row.task_id, runId);
+  if (!pin) return procedures;
+  if (pin.agentId !== row.agent_id || pin.agentRevision !== row.revision) throw new AccessDenied();
+  return resolvedProceduresSchema.parse(
+    procedures.map(item =>
+      item.id === pin.id
+        ? { ...storedDefinitionSchema.parse(pin.definition), id: pin.id, revision: pin.revision }
+        : item,
+    ),
+  );
 }
 
 export async function resolveRunProcedure(tx: AgentTransaction, runId: string, id: string, revision: string) {
@@ -334,6 +348,16 @@ export function createWorkspaceSkills(storage: AgentStorage) {
     const input = reviewWorkspaceSkillSchema.parse(value);
     return mutate(workspaceId, user, id, input, 'review', async (tx, actor, current) => {
       if (!current || current.savedRevision !== input.revision) throw new WorkspaceSkillError('version-conflict');
+      if (
+        hasLearning(tx) &&
+        (
+          await tx.client.query(
+            `SELECT 1 FROM ${relation(tx, 'tf_learning_rollouts')} WHERE skill_id=$1 AND candidate=$2`,
+            [id, input.revision],
+          )
+        ).rowCount
+      )
+        throw new AccessDenied();
       await tx.client.query(
         `INSERT INTO ${relation(tx, 'tf_workspace_skill_reviews')} (skill_id,revision,reviewer_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`,
         [id, input.revision, actor.membershipId],

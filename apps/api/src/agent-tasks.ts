@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AccessDenied, uuidSchema } from '@tulipfarm/access';
 import { createAgentTasks } from '@tulipfarm/agents/tasks';
+import { createLearningRollout, correction, proposal } from '@tulipfarm/agents/learning-rollout';
 import { createTaskApprovals, type createTaskApprovalDecision } from '@tulipfarm/agents/task-approvals';
 import { createAgentExecutor } from '@tulipfarm/agents';
 import {
@@ -91,6 +92,40 @@ export function registerAgentTasks(
       return reply.code(503).send({ error: 'task-operation-unavailable' });
     });
     const base = '/workspaces/:workspaceId/agent-tasks';
+    const learning = createLearningRollout(dependencies.runtime);
+    const command = z.discriminatedUnion('action', [
+      correction.extend({ action: z.literal('correct') }),
+      proposal.extend({ action: z.literal('propose') }),
+      z.strictObject({ action: z.enum(['approve', 'advance', 'rollback', 'status']), id: uuidSchema }),
+      z.strictObject({ action: z.literal('notices') }),
+    ]);
+    routes.post(
+      `${base}/learning`,
+      {
+        logLevel: 'silent',
+        schema: {
+          operationId: 'assignmentLearningV1',
+          summary: 'Manage scoped procedure revisions',
+          tags: ['Agent tasks'],
+          params: json(workspace),
+          body: json(command),
+          response: { 200: { type: 'object', additionalProperties: true }, ...errors },
+        },
+      },
+      async request => {
+        const { workspaceId } = workspace.parse(request.params);
+        const actor = user(request);
+        const input = command.parse(request.body);
+        if (input.action === 'notices') return { notices: await learning.notices(workspaceId, actor) };
+        if (input.action === 'correct' || input.action === 'propose') {
+          const { action, ...body } = input;
+          return { id: await learning[action](workspaceId, actor, body) };
+        }
+        if (input.action !== 'status') await learning[input.action](workspaceId, actor, input.id);
+        if (input.action === 'rollback') return { id: input.id, stage: 'stopped' };
+        return learning.status(workspaceId, actor, input.id);
+      },
+    );
     routes.get(
       `${base}/recent`,
       {

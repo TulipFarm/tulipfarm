@@ -381,6 +381,16 @@ export const settings: readonly Setting[] = [
       'Allows startup without static provider API keys when users connect subscription plans or BYOK models dynamically.',
   },
   {
+    name: 'TULIPFARM_LOCAL_LEARNING',
+    group: 'Runtime',
+    services: ['api', 'worker'],
+    usedBy: 'api, worker',
+    requirement: 'optional',
+    secret: false,
+    description:
+      'Development-only JSON with workspaceId and port for isolated loopback Qwen procedure replay. No hosted inference fallback.',
+  },
+  {
     name: 'TULIPFARM_LOCAL_EXECUTOR',
     group: 'Runtime',
     services: ['worker'],

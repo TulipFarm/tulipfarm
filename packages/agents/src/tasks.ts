@@ -32,6 +32,8 @@ import {
 } from '@tulipfarm/access';
 import { currentActivation, resolveActivationId, relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { resolveProcedures } from './workspace-skills.ts';
+import { selectLearning } from './learning-rollout.ts';
+import type { Journey } from './learning-contracts.ts';
 import { requireTaskDefinitionSources } from './draft-sources.ts';
 import { bindFileSources } from '@tulipfarm/conversations/file-references';
 import {
@@ -402,11 +404,23 @@ export function createAgentTasks(
       parentTask?: Task;
       delegationTools?: string[];
       flowId?: string;
+      journey?: Journey | { tableId: string } | undefined;
       delegationDepth?: number;
       typed?: boolean;
     },
   ) {
     const id = randomUUID();
+    const learning =
+      input.journey && !input.parentTask
+        ? await selectLearning(
+            tx,
+            actor,
+            input.agentId,
+            activation.revision,
+            input.journey,
+            activation.definition.skills ?? [],
+          )
+        : undefined;
     const inserted = await tx.client.query(
       `INSERT INTO ${relation(tx, 'tf_agent_tasks')} (id,owner_user_id,owner_membership_id,agent_id,activation_id,definition_revision,parent_task_id,delegation_depth,delegation_tools,skills,scope,limits,flow_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
       [
@@ -419,13 +433,19 @@ export function createAgentTasks(
         input.parentTask?.id ?? null,
         input.parentTask ? input.parentTask.delegationDepth + 1 : (input.delegationDepth ?? 0),
         input.delegationTools ? JSON.stringify(input.delegationTools) : null,
-        JSON.stringify(activation.definition.skills ?? []),
+        JSON.stringify(learning?.skills ?? activation.definition.skills ?? []),
         JSON.stringify(input.scope),
         input.limits,
         input.flowId ?? id,
       ],
     );
     taskTransition(tx, 'started', inserted.rowCount);
+    if (learning)
+      await tx.client.query(`INSERT INTO ${relation(tx, 'tf_learning_pins')}(task_id,rollout,stage) VALUES($1,$2,$3)`, [
+        id,
+        learning.id,
+        learning.stage,
+      ]);
     const task = await owned(tx, actor, id);
     await append(tx, task, input.text, input.sources, 'owner', input.typed);
     return task;
@@ -439,8 +459,10 @@ export function createAgentTasks(
     guard?: (tx: AgentTransaction) => Promise<void>,
     knowledgeOrigin?: KnowledgeRootOrigin,
     chatTools?: readonly string[],
+    assignmentTable?: string,
   ) {
     const input = startTaskSchema.parse(value);
+    if (input.journey && knowledgeOrigin) throw new AccessDenied();
     const carried = taskSourcesSchema.parse(inherited);
     const subagent = knowledgeOrigin?.kind === 'chat-call' && knowledgeOrigin.tool === 'agents.delegate';
     if (
@@ -483,6 +505,7 @@ export function createAgentTasks(
         const unavailable = await unavailableTableMessage(tx, actor, requested, scope);
         const task = await insert(tx, actor, activation, {
           ...input,
+          journey: assignmentTable ? { tableId: assignmentTable } : input.journey,
           typed: options.ownerTyped === true && !knowledgeOrigin,
           scope,
           limits: await clampLimits(tx, input.agentId, input.limits),
@@ -1148,6 +1171,8 @@ export function createAgentTasks(
     delegate,
     readResult,
     requireSources,
+    startForAssignment: (workspaceId: string, user: string, value: unknown, tableId: string) =>
+      start(workspaceId, user, value, true, [], undefined, undefined, undefined, z.uuid().parse(tableId)),
     startForWorkflow: (
       workspaceId: string,
       user: string,

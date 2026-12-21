@@ -1,6 +1,8 @@
 import { Runtime } from '@temporalio/worker';
 import { createRowAssignments, wakeRow } from '@tulipfarm/agents/row-assignments';
 import { createTaskUpkeep } from '@tulipfarm/agents/task-reminders';
+import { createLearningRollout, localReplay, localLearningProfile } from '@tulipfarm/agents/learning-rollout';
+import { z } from 'zod';
 import {
   createWaitConditionEvaluator,
   type EmailWaitCheckInput,
@@ -20,9 +22,12 @@ export function createRowAssignmentComposition(options: {
   checkEmailWait?: (input: EmailWaitCheckInput) => Promise<EmailWaitCheckResult>;
 }) {
   const { agentTasks } = options;
+  const profile = localLearningProfile();
+  const learning = createLearningRollout(options.runtime, profile ? localReplay(profile.port) : undefined);
+  let replay: Promise<void> | undefined;
   const engine = createRowAssignments({
     runtime: options.runtime,
-    start: (workspaceId, user, value) => agentTasks.startForWorkflow(workspaceId, user, value),
+    start: (workspaceId, user, value, tableId) => agentTasks.startForAssignment(workspaceId, user, value, tableId),
     pause: async (workspaceId, user, id) => {
       const task = await agentTasks.read(workspaceId, user, id);
       return agentTasks.pause(workspaceId, user, id, { expectedGeneration: task.generation });
@@ -49,6 +54,35 @@ export function createRowAssignmentComposition(options: {
     const failures: unknown[] = [];
     const workspaces = await options.discover(after);
     for (const workspaceId of workspaces) {
+      try {
+        await learning.sweep(workspaceId);
+        if (profile?.workspaceId === workspaceId && !replay) {
+          const id = await learning.nextDraft(workspaceId);
+          if (id)
+            replay = learning
+              .replay(workspaceId, id)
+              .then(() => {})
+              .catch((error: unknown) => {
+                const diagnostic = z
+                  .object({
+                    code: z.string().regex(/^[A-Z0-9]{5}$/),
+                    table: z.string().optional(),
+                    column: z.string().optional(),
+                    constraint: z.string().optional(),
+                  })
+                  .safeParse(error);
+                Runtime.instance().logger.error(
+                  'Local procedure replay unavailable',
+                  diagnostic.success ? { sqlstate: diagnostic.data.code, ...diagnostic.data } : { category: 'replay' },
+                );
+              })
+              .finally(() => {
+                replay = undefined;
+              });
+        }
+      } catch (error) {
+        if (!workspaceSchemaPending(error)) failures.push(error);
+      }
       try {
         await waitConditions.step(workspaceId);
         await engine.step(workspaceId);

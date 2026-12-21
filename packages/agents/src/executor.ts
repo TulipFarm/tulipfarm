@@ -733,9 +733,12 @@ export function createAgentExecutor(options: Options) {
                     throw new AccessDenied();
                   if (automaticSkillRead && delegationTools !== null && !delegationTools.includes('skills.read'))
                     throw new AccessDenied();
+                  const actor: Actor = { kind: 'agent', runId: ids.runId };
+                  await requireExternalRun(transaction, ids.workspaceId, ids.runId, options.externalGuard);
+                  const procedures = await resolveRunProcedures(transaction, ids.runId);
                   if (row.call.tool === 'skills.read') {
                     const { skillId } = row.call;
-                    const selected = definition.skills?.find(selection => selection.id === skillId);
+                    const selected = procedures.find(selection => selection.id === skillId);
                     if (automaticSkillRead && (!selected || selected.revision !== row.call.revision))
                       throw new AccessDenied();
                     if (
@@ -748,9 +751,6 @@ export function createAgentExecutor(options: Options) {
                     if (z.uuid().safeParse(row.call.skillId).success && !/^[a-f0-9]{64}$/.test(row.call.revision ?? ''))
                       throw new AccessDenied();
                   }
-                  const actor: Actor = { kind: 'agent', runId: ids.runId };
-                  await requireExternalRun(transaction, ids.workspaceId, ids.runId, options.externalGuard);
-                  const procedures = await resolveRunProcedures(transaction, ids.runId);
                   const taskAssociated = await executeTaskCall(
                     transaction,
                     ids.workspaceId,
