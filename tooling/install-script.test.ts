@@ -19,10 +19,12 @@ const installer = fileURLToPath(new URL('../scripts/install.sh', import.meta.url
 const hostTools = ['sh', 'cat', 'mkdir', 'mktemp', 'rm', 'tar', 'gzip', 'install'];
 const skip = process.platform === 'win32' && 'scripts/install.sh needs a POSIX shell';
 
+type Download = 'complete' | 'fail' | 'truncated';
+
 interface Sandbox {
   home: string;
   curlLog: string;
-  run(os: string, arch: string): SpawnSyncReturns<string>;
+  run(os: string, arch: string, download?: Download): SpawnSyncReturns<string>;
 }
 
 function locate(tool: string): string {
@@ -41,6 +43,7 @@ function sandbox(t: TestContext, omit: readonly string[] = []): Sandbox {
   const home = join(root, 'home');
   const curlLog = join(root, 'curl.log');
   const archive = join(root, 'tulipfarm.tar.gz');
+  const truncatedArchive = join(root, 'truncated.tar.gz');
   mkdirSync(bin);
   mkdirSync(home);
 
@@ -48,6 +51,8 @@ function sandbox(t: TestContext, omit: readonly string[] = []): Sandbox {
   mkdirSync(payload);
   writeExecutable(join(payload, 'tulipfarm'), '#!/bin/sh\necho fixture-cli\n');
   execFileSync('tar', ['-czf', archive, '-C', payload, 'tulipfarm']);
+  const archiveBytes = readFileSync(archive);
+  writeFileSync(truncatedArchive, archiveBytes.subarray(0, Math.floor(archiveBytes.length / 2)));
 
   for (const tool of hostTools) if (!omit.includes(tool)) symlinkSync(locate(tool), join(bin, tool));
   writeExecutable(join(bin, 'uname'), '#!/bin/sh\ncase "$1" in -s) echo "$FAKE_OS" ;; -m) echo "$FAKE_ARCH" ;; esac\n');
@@ -66,17 +71,21 @@ while [ $# -gt 0 ]; do
   shift
 done
 echo "$url" >> "${curlLog}"
-cat "${archive}" > "$out"
+case "$FAKE_DOWNLOAD" in
+  fail) exit 22 ;;
+  truncated) cat "${truncatedArchive}" > "$out" ;;
+  *) cat "${archive}" > "$out" ;;
+esac
 `,
     );
 
   return {
     home,
     curlLog,
-    run: (os, arch) =>
+    run: (os, arch, download = 'complete') =>
       spawnSync(join(bin, 'sh'), [installer], {
         encoding: 'utf8',
-        env: { HOME: home, PATH: bin, FAKE_OS: os, FAKE_ARCH: arch },
+        env: { HOME: home, PATH: bin, FAKE_OS: os, FAKE_ARCH: arch, FAKE_DOWNLOAD: download },
       }),
   };
 }
@@ -102,13 +111,37 @@ for (const { os, arch, target } of platforms) {
   });
 }
 
-test('rejects an unsupported architecture before downloading', { skip }, t => {
-  const box = sandbox(t);
-  const result = box.run('Linux', 'riscv64');
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /Unsupported platform Linux\/riscv64/);
-  assert.equal(existsSync(box.curlLog), false);
-});
+for (const { os, arch } of [
+  { os: 'Linux', arch: 'riscv64' },
+  { os: 'FreeBSD', arch: 'x86_64' },
+]) {
+  test(`rejects the unsupported platform ${os}/${arch} before downloading`, { skip }, t => {
+    const box = sandbox(t);
+    const result = box.run(os, arch);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, new RegExp(`^Error: Unsupported platform ${os}/${arch}\\.$`, 'm'));
+    assert.equal(existsSync(box.curlLog), false);
+    assert.equal(existsSync(join(box.home, '.local')), false);
+  });
+}
+
+for (const [download, problem] of [
+  ['fail', 'fails'],
+  ['truncated', 'is truncated'],
+] as const) {
+  test(`keeps the existing executable when the download ${problem}`, { skip }, t => {
+    const box = sandbox(t);
+    const installed = join(box.home, '.local/bin/tulipfarm');
+    mkdirSync(join(box.home, '.local/bin'), { recursive: true });
+    writeExecutable(installed, '#!/bin/sh\necho previous-cli\n');
+
+    const result = box.run('Linux', 'x86_64', download);
+    assert.notEqual(result.status, 0);
+    assert.equal(existsSync(box.curlLog), true);
+    assert.doesNotMatch(result.stdout, /Installed tulipfarm/);
+    assert.equal(execFileSync(installed, { encoding: 'utf8' }), 'previous-cli\n');
+  });
+}
 
 test('names every missing prerequisite before downloading', { skip }, t => {
   const box = sandbox(t, ['tar', 'install']);
