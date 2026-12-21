@@ -73,7 +73,7 @@ fn entry_error(error: EntryError, route: EntryRoute) -> Response {
 }
 
 impl Collection {
-    pub(super) fn new(address: SocketAddr) -> Result<Self> {
+    pub(super) fn new(address: SocketAddr, policy: &super::Policy) -> Result<Self> {
         let mut key = HeaderValue::from_str(&store::adapter_key()?)?;
         key.set_sensitive(true);
         let store = store::Store::configured()?;
@@ -84,7 +84,7 @@ impl Collection {
         )?
         .scheme()
             == "https";
-        let origin = super::Policy::configured()?.web_origin;
+        let origin = policy.web_origin.clone();
         let admission = tulipfarm_admission::Admission::new(
             store.platform_pool(),
             env.get("BETTER_AUTH_SECRET")
@@ -92,9 +92,7 @@ impl Collection {
                 .as_bytes()
                 .to_vec(),
             origin.clone(),
-            env.get("API_RATE_LIMIT_PER_MINUTE")
-                .map_or("300", String::as_str)
-                .parse()?,
+            policy.requests_per_minute(),
         )
         .secure_cookies(secure);
         Ok(Self {

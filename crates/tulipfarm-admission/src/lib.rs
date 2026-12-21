@@ -172,11 +172,8 @@ impl Admission {
         headers: &HeaderMap,
         workspace: &str,
     ) -> Result<Uuid, Denial> {
-        let lane = if matches!(*method, Method::GET | Method::HEAD) {
-            "read"
-        } else {
-            "write"
-        };
+        let is_write = !matches!(*method, Method::GET | Method::HEAD);
+        let lane = if is_write { "write" } else { "read" };
         let ip = network(peer);
         self.charge("workspace-address", format!("{lane}:{ip}"), 10)
             .await?;
@@ -204,7 +201,7 @@ impl Admission {
                 return Err(Denial::Anonymous);
             }
         }
-        if lane == "write"
+        if is_write
             && method != Method::OPTIONS
             && (headers.get_all("origin").iter().count() != 1
                 || headers.get("origin") != Some(&self.origin))

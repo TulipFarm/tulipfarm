@@ -36,6 +36,10 @@ fn origin(value: &str) -> Result<Url> {
 }
 
 impl Policy {
+    pub(super) fn requests_per_minute(&self) -> usize {
+        self.general.max as usize
+    }
+
     pub(super) fn configured() -> Result<Self> {
         let mode = env::var("API_PROXY_MODE").unwrap_or_else(|_| "direct".into());
         let web = env::var("WEB_ORIGIN").unwrap_or_else(|_| "http://localhost:5173".into());

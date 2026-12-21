@@ -133,7 +133,7 @@ export function registerSecurity(app: FastifyInstance, webOrigin: string) {
     const general = app.createRateLimit();
     const diagnostics = app.createRateLimit({ max: 6, timeWindow: 60_000 });
     const lane = (request: FastifyRequest) => (['GET', 'HEAD'].includes(request.method) ? 'read' : 'write');
-    async function local(request: FastifyRequest, limiter: typeof general) {
+    async function localRetrySeconds(request: FastifyRequest, limiter: typeof general) {
       const result = await limiter(request);
       return result.isAllowed || !result.isExceeded ? null : Math.max(1, result.ttlInSeconds);
     }
@@ -159,18 +159,21 @@ export function registerSecurity(app: FastifyInstance, webOrigin: string) {
       reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
       const operation = request.routeOptions.schema?.operationId;
       if (operation && unlimited.has(operation)) return;
-      const current = admission;
+      const authority = admission;
       const peer = request.raw.socket.remoteAddress;
       const forwarded = request.headers['x-forwarded-for'];
       const ip = normalizeIP(
-        current?.isolated && peer === '127.0.0.1' && typeof forwarded === 'string' && isIP(forwarded)
+        authority?.isolated && peer === '127.0.0.1' && typeof forwarded === 'string' && isIP(forwarded)
           ? forwarded
           : request.ip,
       );
       async function spend(budget: string, limit: number, identity: string) {
-        if (!current) throw new Error('Missing admission authority');
+        if (!authority) throw new Error('Missing admission authority');
         try {
-          const retry = await current.consume({ name: `admission-${budget}`, max: limit, windowMs: 60_000 }, identity);
+          const retry = await authority.consume(
+            { name: `admission-${budget}`, max: limit, windowMs: 60_000 },
+            identity,
+          );
           return exceeded(request, reply, budget, retry);
         } catch (error) {
           const sqlstate =
@@ -189,7 +192,7 @@ export function registerSecurity(app: FastifyInstance, webOrigin: string) {
         }
       }
       if (
-        current &&
+        authority &&
         operation &&
         !sessionIndependentOperations.has(operation) &&
         request.method !== 'OPTIONS' &&
@@ -197,7 +200,7 @@ export function registerSecurity(app: FastifyInstance, webOrigin: string) {
       ) {
         const channel = lane(request);
         if (await spend('workspace-address', max * 10, `${channel}:${ip}`)) return reply;
-        const session = await requestSession(request, current.reader);
+        const session = await requestSession(request, authority.reader);
         if (session?.user.id) {
           if (rejectChangedSession(request, reply, session)) return reply;
           const principal = `${channel}:${session.user.id}`;
@@ -212,12 +215,15 @@ export function registerSecurity(app: FastifyInstance, webOrigin: string) {
       }
       if (request.routeOptions.url === '/v1/internal/workspace-action' && workspaceAdapter(request)) return;
       if (
-        current?.isolated
+        authority?.isolated
           ? await spend('address', max, ip)
-          : exceeded(request, reply, 'address', await local(request, general))
+          : exceeded(request, reply, 'address', await localRetrySeconds(request, general))
       )
         return reply;
-      if (operation === 'getHealthV1' && exceeded(request, reply, 'diagnostics', await local(request, diagnostics)))
+      if (
+        operation === 'getHealthV1' &&
+        exceeded(request, reply, 'diagnostics', await localRetrySeconds(request, diagnostics))
+      )
         return reply;
       if (request.method === 'OPTIONS' && request.headers.origin && request.headers['access-control-request-method'])
         return reply.code(204).send();

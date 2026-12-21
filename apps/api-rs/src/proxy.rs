@@ -66,17 +66,13 @@ pub async fn configure(app: Router, local: SocketAddr) -> Result<Router> {
         app = snapshot::register(app, snapshot::AUTH, auth);
         app = snapshot::register(app, snapshot::GUIDE, guide);
     }
-    let router = router(app, fallback, policy);
     if let Some(address) = fallback
         && tulipfarm_config::isolated_storage_enabled(&env::vars().collect())?
     {
-        return Ok(
-            router.layer(axum::Extension(Arc::new(workspaces::Collection::new(
-                address,
-            )?))),
-        );
+        let collection = workspaces::Collection::new(address, &policy)?;
+        return Ok(router(app, fallback, policy).layer(axum::Extension(Arc::new(collection))));
     }
-    Ok(router)
+    Ok(router(app, fallback, policy))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -109,29 +105,32 @@ fn entry_route(method: &Method, path: &str) -> Option<EntryRoute> {
     }
 }
 
-fn conversation_label(method: &Method, path: &str) -> &'static str {
+#[derive(Clone, Copy)]
+enum ConversationRoute {
+    Native(tulipfarm_workspaces::ConversationRead),
+    Messages,
+}
+
+fn conversation_route(method: &Method, path: &str) -> Option<ConversationRoute> {
+    use tulipfarm_workspaces::ConversationRead;
     if !matches!(*method, Method::GET | Method::HEAD) {
-        return "fallback";
+        return None;
     }
-    let Some(rest) = path.strip_prefix("/v1/workspaces/") else {
-        return "fallback";
-    };
+    let rest = path.strip_prefix("/v1/workspaces/")?;
     let mut parts = rest.split('/');
     let (Some(workspace), Some("conversations"), Some(chat)) =
         (parts.next(), parts.next(), parts.next())
     else {
-        return "fallback";
+        return None;
     };
     if workspace.is_empty() || chat.is_empty() {
-        return "fallback";
+        return None;
     }
     match (parts.next(), parts.next()) {
-        (None, None) => conversations::DETAIL,
-        (Some("plans"), None) => conversations::PLANS,
-        (Some("messages"), None) if method == Method::GET => {
-            "/v1/workspaces/:workspaceId/conversations/:chatId/messages"
-        }
-        _ => "fallback",
+        (None, None) => Some(ConversationRoute::Native(ConversationRead::Detail)),
+        (Some("plans"), None) => Some(ConversationRoute::Native(ConversationRead::Plans)),
+        (Some("messages"), None) if method == Method::GET => Some(ConversationRoute::Messages),
+        _ => None,
     }
 }
 
@@ -190,7 +189,7 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         && request.uri().path() == snapshot::GUIDE
         && matches!(method, Method::GET | Method::HEAD)
         && policy.matches_host(&request, true);
-    let conversation = conversation_label(&method, request.uri().path());
+    let conversation = conversation_route(&method, request.uri().path());
     let route = match (native, request.uri().path()) {
         _ if workspace_request => workspaces::PATH,
         (true, "/") => "/",
@@ -198,7 +197,7 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         (true, "/v1/health/live") => "/v1/health/live",
         (true, snapshot::AUTH) => snapshot::AUTH,
         (_, snapshot::GUIDE) if native || guide_policy => snapshot::GUIDE,
-        _ => entry.map_or(conversation, EntryRoute::label),
+        _ => entry.map_or_else(|| conversations::label(conversation), EntryRoute::label),
     };
     let label = method.as_str();
     let context = metrics
@@ -208,7 +207,7 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         if native {
             (policy.respond(request, ip, next).await, "rust")
         } else if let Some((address, client)) = &front.fallback {
-            if let Some(read) = conversations::projection(conversation) {
+            if let Some(ConversationRoute::Native(read)) = conversation {
                 let mut response =
                     conversations::respond(collection.as_deref(), request, ip, read).await;
                 policy.decorate(&mut response);
@@ -425,6 +424,9 @@ async fn forward(
 
 #[cfg(test)]
 mod tests {
+    fn conversation_label(method: &axum::http::Method, path: &str) -> &'static str {
+        super::conversations::label(super::conversation_route(method, path))
+    }
     use super::*;
     use axum::routing::get;
     use std::time::Duration;

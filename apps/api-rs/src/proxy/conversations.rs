@@ -14,15 +14,17 @@ use uuid::Uuid;
 pub(super) const DETAIL: &str = "/v1/workspaces/:workspaceId/conversations/:chatId";
 pub(super) const PLANS: &str = "/v1/workspaces/:workspaceId/conversations/:chatId/plans";
 
-pub(super) fn projection(label: &str) -> Option<ConversationRead> {
-    match label {
-        DETAIL => Some(ConversationRead::Detail),
-        PLANS => Some(ConversationRead::Plans),
-        _ => None,
+pub(super) fn label(route: Option<super::ConversationRoute>) -> &'static str {
+    use super::ConversationRoute::{Messages, Native};
+    match route {
+        Some(Native(ConversationRead::Detail)) => DETAIL,
+        Some(Native(ConversationRead::Plans)) => PLANS,
+        Some(Messages) => "/v1/workspaces/:workspaceId/conversations/:chatId/messages",
+        None => "fallback",
     }
 }
 
-fn failure(read: ConversationRead, error: EntryError) -> Response {
+fn error_response(read: ConversationRead, error: EntryError) -> Response {
     let (status, message) = match error {
         EntryError::Disabled | EntryError::MembershipDenied => (StatusCode::NOT_FOUND, "not-found"),
         EntryError::NotFound if read == ConversationRead::Plans => {
@@ -66,7 +68,7 @@ pub(super) async fn respond(
     ip: IpAddr,
     read: ConversationRead,
 ) -> Response {
-    let failure = |error| failure(read, error);
+    let failure = |error| error_response(read, error);
     let Some(collection) = collection else {
         return failure(EntryError::Unavailable);
     };
