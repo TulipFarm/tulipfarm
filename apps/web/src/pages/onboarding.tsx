@@ -120,7 +120,7 @@ function OnboardingResume({ token, chat, task }: { token: string; chat: boolean;
           await navigate({
             to: '/$workspaceSlug',
             params: { workspaceSlug: created.slug },
-            state: task ? { firstTaskPrompt: task.prompt } : {},
+            search: task ? { prompt: task.prompt } : {},
             replace: true,
           });
         } else {

@@ -6,12 +6,6 @@ import {
 
 export type FirstTask = { id: string; title: string; prompt: string };
 
-declare module '@tanstack/react-router' {
-  interface HistoryState {
-    firstTaskPrompt?: string;
-  }
-}
-
 type Example = FirstTask & { areas: OnboardingWorkAreaId[]; tools: OnboardingToolId[]; toolTitle?: string };
 
 const examples: Example[] = [
