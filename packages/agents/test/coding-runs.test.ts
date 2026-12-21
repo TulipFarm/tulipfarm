@@ -398,7 +398,14 @@ test('An approved chat coding run with pullRequest true pushes a branch and open
       preparePush: async () => ({ ok: true, fork: { fullName: 'octocat/app', owner: 'octocat' } }),
       openPullRequest: async input => {
         opened.push(input);
-        return { ok: true, number: 42, url: 'https://github.com/octo/app/pull/42' };
+        return {
+          ok: true,
+          number: 42,
+          url: 'https://github.com/octo/app/pull/42',
+          headSha: 'a'.repeat(40),
+          repositoryId: 1,
+          pullRequestId: 7,
+        };
       },
     },
   });
@@ -407,7 +414,13 @@ test('An approved chat coding run with pullRequest true pushes a branch and open
   const expectedBranch = `tulipfarm/claude-code-${at.callId.slice(0, 8)}`;
   assert.equal(result.status, 'completed');
   assert.equal(result.branch, expectedBranch);
-  assert.deepEqual(result.pullRequest, { number: 42, url: 'https://github.com/octo/app/pull/42' });
+  assert.deepEqual(result.pullRequest, {
+    number: 42,
+    url: 'https://github.com/octo/app/pull/42',
+    headSha: 'a'.repeat(40),
+    repositoryId: 1,
+    pullRequestId: 7,
+  });
   assert.equal(fake.proposals[0].pullRequest, true);
   assert.equal(fake.proposals[0].title, 'Fix test suite');
   const [, started] = calls.find(([name]) => name === 'startJob');

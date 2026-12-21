@@ -50,6 +50,7 @@ export function truncateCodingMessage(text: string, maxChars: number): string {
 }
 
 export type CodingRunPlan = { connectionId: string; ownerMembershipId: string; token: string };
+type PullReceipt = { number: number; url: string; headSha: string; repositoryId: number; pullRequestId: number };
 export type CodingRunPullRequestService = {
   preparePush(
     token: string,
@@ -64,7 +65,7 @@ export type CodingRunPullRequestService = {
     base: string;
     body: string;
     forkOwner?: string;
-  }): Promise<{ ok: true; number: number; url: string } | { ok: false; message: string }>;
+  }): Promise<({ ok: true } & PullReceipt) | { ok: false; message: string }>;
 };
 export type CodingRunServices = {
   plan(
@@ -119,7 +120,7 @@ export type CodingRunResult =
       diffTruncated: boolean;
       fullDiff: string;
       branch?: string | null;
-      pullRequest?: { number: number; url: string } | null;
+      pullRequest?: PullReceipt | null;
       log?: string;
     };
 
@@ -552,7 +553,13 @@ export function createCodingRuns(
           ...(pullRequestResult.ok
             ? {
                 status: 'completed' as const,
-                pullRequest: { number: pullRequestResult.number, url: pullRequestResult.url },
+                pullRequest: {
+                  number: pullRequestResult.number,
+                  url: pullRequestResult.url,
+                  headSha: pullRequestResult.headSha,
+                  repositoryId: pullRequestResult.repositoryId,
+                  pullRequestId: pullRequestResult.pullRequestId,
+                },
               }
             : {
                 status: 'pull-request-failed' as const,

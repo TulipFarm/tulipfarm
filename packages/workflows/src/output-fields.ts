@@ -173,7 +173,13 @@ export function stepOutputShapes(steps: readonly Step[], tables: readonly Output
           files: array(scalar),
           diffTruncated: scalar,
           branch: scalar,
-          pullRequest: object({ number: scalar, url: scalar }),
+          pullRequest: object({
+            number: scalar,
+            url: scalar,
+            headSha: scalar,
+            repositoryId: scalar,
+            pullRequestId: scalar,
+          }),
         });
         break;
       case 'slack-message':

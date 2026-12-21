@@ -107,13 +107,56 @@ test('a step uses only logins on for coding, and a named login only when it is o
   assert.equal(await repositoryAccount(accounts([['off', 'active', 'ada', false]]), 'w', member, job), null);
 });
 
+function openedPull(number, owner = 'octo') {
+  return {
+    id: 123,
+    number,
+    html_url: `https://github.com/octo/app/pull/${number}`,
+    state: 'open',
+    base: { ref: 'main', repo: { id: 42, full_name: 'octo/app' } },
+    head: { ref: 'tulipfarm/claude-code-1', sha: 'a'.repeat(40), repo: { owner: { login: owner } } },
+  };
+}
+
+test('new and recovered PRs carry a single verified target for subsequent wakes', async t => {
+  const pull = openedPull(7);
+  let candidates = [pull];
+  let created = true;
+  stubFetch(t, (_url, init) =>
+    init.method === 'POST' ? (created ? [201, candidates[0]] : [422, { message: 'exists' }]) : [200, candidates],
+  );
+  const open = () => openPullRequestResult('t', job, pull.head.ref, 'main', 'body');
+  const receipt = {
+    ok: true,
+    number: 7,
+    url: pull.html_url,
+    headSha: pull.head.sha,
+    repositoryId: 42,
+    pullRequestId: 123,
+  };
+  assert.deepEqual(await open(), receipt);
+  created = false;
+  assert.deepEqual(await open(), receipt);
+  for (const result of [
+    [pull, pull],
+    [openedPull(7, 'other')],
+    [{ ...pull, base: { ...pull.base, ref: 'release' } }],
+    [{ ...pull, head: { ...pull.head, sha: 'missing' } }],
+    [{ ...pull, state: 'closed' }],
+    [{ ...pull, html_url: 'https://github.com/octo/other/pull/7' }],
+  ]) {
+    candidates = result;
+    assert.equal((await open()).ok, false);
+  }
+});
+
 test('a pull request is titled from the first non-empty prompt line, and a retry finds the one already open', async t => {
   let opened = false;
   const calls = stubFetch(t, (url, init) => {
     if (init.method === 'POST') return opened ? [422, { message: 'exists' }] : ((opened = true), [201, pull]);
     return [200, [pull]];
   });
-  const pull = { number: 7, html_url: 'https://github.com/octo/app/pull/7' };
+  const pull = openedPull(7);
   const expected = { number: 7, url: pull.html_url };
   assert.deepEqual(await openPullRequest('t', job, 'tulipfarm/claude-code-1', 'main', 'body'), expected);
   assert.deepEqual(JSON.parse(calls[0].body), {
@@ -131,7 +174,7 @@ test('a pull request is titled from the first non-empty prompt line, and a retry
 
 test('cross-repo fork pull requests send forkOwner:branch as head and look up duplicates under forkOwner', async t => {
   let opened = false;
-  const pull = { number: 12, html_url: 'https://github.com/octo/app/pull/12' };
+  const pull = openedPull(12, 'ada');
   const calls = stubFetch(t, (_url, init) => {
     if (init.method === 'POST') return opened ? [422, { message: 'exists' }] : ((opened = true), [201, pull]);
     return [200, [pull]];

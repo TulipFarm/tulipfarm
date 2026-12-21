@@ -100,7 +100,16 @@ export const taskCodingRunResultSchema = z.discriminatedUnion('status', [
     diffTruncated: z.boolean(),
     branch: z.string().max(255).nullable().optional(),
     pullRequest: z
-      .strictObject({ number: z.number().int().positive(), url: z.string().max(2048) })
+      .strictObject({
+        number: z.number().int().positive(),
+        url: z.string().max(2048),
+        headSha: z
+          .string()
+          .regex(/^[a-f0-9]{40}$/)
+          .optional(),
+        repositoryId: z.number().int().positive().optional(),
+        pullRequestId: z.number().int().positive().optional(),
+      })
       .nullable()
       .optional(),
     log: z.string().optional(),

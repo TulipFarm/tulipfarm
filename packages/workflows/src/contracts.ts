@@ -386,7 +386,18 @@ export const codingStepOutputSchema = z.strictObject({
   files: z.array(z.string().max(1024)).max(100),
   diffTruncated: z.boolean(),
   branch: z.string().max(255).nullable(),
-  pullRequest: z.strictObject({ number: z.number().int().positive(), url: z.string().max(2048) }).nullable(),
+  pullRequest: z
+    .strictObject({
+      number: z.number().int().positive(),
+      url: z.string().max(2048),
+      headSha: z
+        .string()
+        .regex(/^[a-f0-9]{40}$/)
+        .optional(),
+      repositoryId: z.number().int().positive().optional(),
+      pullRequestId: z.number().int().positive().optional(),
+    })
+    .nullable(),
 });
 export type CodingStepOutput = z.infer<typeof codingStepOutputSchema>;
 export const codingStepErrors = [

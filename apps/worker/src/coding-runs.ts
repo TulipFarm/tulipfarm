@@ -122,7 +122,7 @@ export function codingRunServices(
         ).catch(() => ({ ok: false as const, status: 0, message: 'network error' }));
         if (!pullRequestResult.ok)
           return { ok: false, message: formatGitHubPullRequestFailure(input.repository, pullRequestResult) };
-        return { ok: true, number: pullRequestResult.number, url: pullRequestResult.url };
+        return pullRequestResult;
       },
     },
     propose: async (workspaceId, run, preApproved) => {
@@ -334,7 +334,13 @@ export function createCodingRunActivities(
             ...(pullRequestResult.ok
               ? {
                   status: 'completed' as const,
-                  pullRequest: { number: pullRequestResult.number, url: pullRequestResult.url },
+                  pullRequest: {
+                    number: pullRequestResult.number,
+                    url: pullRequestResult.url,
+                    headSha: pullRequestResult.headSha,
+                    repositoryId: pullRequestResult.repositoryId,
+                    pullRequestId: pullRequestResult.pullRequestId,
+                  },
                 }
               : {
                   status: 'pull-request-failed' as const,

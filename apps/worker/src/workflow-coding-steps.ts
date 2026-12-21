@@ -34,7 +34,18 @@ const headers = (token: string) => ({
 });
 const repositorySchema = z.object({ permissions: z.object({ push: z.boolean() }).partial().optional() });
 const forkSchema = z.object({ full_name: z.string(), owner: z.object({ login: z.string() }) });
-const pullSchema = z.object({ number: z.number().int().positive(), html_url: z.string() });
+const pullSchema = z.object({
+  id: z.number().int().positive(),
+  number: z.number().int().positive(),
+  html_url: z.string(),
+  state: z.literal('open'),
+  base: z.object({ ref: z.string(), repo: z.object({ id: z.number().int().positive(), full_name: z.string() }) }),
+  head: z.object({
+    ref: z.string(),
+    sha: z.string().regex(/^[a-f0-9]{40}$/),
+    repo: z.object({ owner: z.object({ login: z.string() }) }),
+  }),
+});
 const githubUserSchema = z.object({
   id: z.union([z.number().int().positive(), z.string().min(1)]),
   login: z.string().min(1),
@@ -44,7 +55,9 @@ const githubErrorSchema = z.object({ message: z.string() });
 type Account = { token: string; login: string; id: string; canPush: boolean };
 export type GitHubFailure = { status: number; message: string };
 export type ForkResult = { ok: true; fullName: string; owner: string } | ({ ok: false } & GitHubFailure);
-export type PullRequestResult = { ok: true; number: number; url: string } | ({ ok: false } & GitHubFailure);
+export type PullRequestResult =
+  | { ok: true; number: number; url: string; headSha: string; repositoryId: number; pullRequestId: number }
+  | ({ ok: false } & GitHubFailure);
 
 async function readGitHubError(response: Response): Promise<GitHubFailure> {
   const parsed = githubErrorSchema.safeParse(await response.json().catch(() => null));
@@ -257,14 +270,37 @@ export async function openPullRequestResult(
   const upstreamOwner = job.repository.split('/')[0]!;
   const headOwner = forkOwner && forkOwner.toLowerCase() !== upstreamOwner.toLowerCase() ? forkOwner : null;
   const head = headOwner ? `${headOwner}:${branch}` : branch;
+  const receipt = (candidate: unknown): PullRequestResult => {
+    const pull = pullSchema.safeParse(candidate).data;
+    if (
+      !pull ||
+      pull.head.ref !== branch ||
+      pull.base.ref !== base ||
+      pull.head.repo.owner.login.toLowerCase() !== (headOwner ?? upstreamOwner).toLowerCase() ||
+      pull.base.repo.full_name.toLowerCase() !== job.repository.toLowerCase() ||
+      pull.html_url.toLowerCase() !== `https://github.com/${job.repository.toLowerCase()}/pull/${pull.number}`
+    )
+      return {
+        ok: false,
+        status: response.status,
+        message: 'GitHub did not confirm the requested pull request and branches.',
+      };
+    return {
+      ok: true,
+      number: pull.number,
+      url: pull.html_url,
+      headSha: pull.head.sha,
+      repositoryId: pull.base.repo.id,
+      pullRequestId: pull.id,
+    };
+  };
   const response = await fetch(`${github}/repos/${job.repository}/pulls`, {
     method: 'POST',
     headers: { ...headers(token), 'content-type': 'application/json' },
     body: JSON.stringify({ title: job.title ?? firstLine(job.prompt), head, base, body }),
   });
   if (response.ok) {
-    const pull = pullSchema.parse(await response.json());
-    return { ok: true, number: pull.number, url: pull.html_url };
+    return receipt(await response.json());
   }
   const failure = await readGitHubError(response);
   const existing = await fetch(
@@ -272,8 +308,8 @@ export async function openPullRequestResult(
     { headers: headers(token) },
   );
   if (!existing.ok) return { ok: false, ...failure };
-  const [pull] = z.array(pullSchema).parse(await existing.json());
-  return pull ? { ok: true, number: pull.number, url: pull.html_url } : { ok: false, ...failure };
+  const pulls = await existing.json();
+  return Array.isArray(pulls) && pulls.length === 1 ? receipt(pulls[0]) : { ok: false, ...failure };
 }
 
 export async function openPullRequest(
@@ -438,7 +474,8 @@ export function createWorkflowCodingActivities(
             usingSecret: Boolean(job.githubSecret),
           }),
         } satisfies CodingStepResult;
-      pullRequest = { number: pullRequestResult.number, url: pullRequestResult.url };
+      const { ok: _ok, ...receipt } = pullRequestResult;
+      pullRequest = receipt;
     }
     return completedCodingStepResult(job, outcome, branch, pullRequest);
   }

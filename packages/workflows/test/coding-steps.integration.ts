@@ -20,7 +20,14 @@ const definition = {
       repository: { kind: 'input', path: ['repository'] },
       prompt: { kind: 'input', path: ['task'] },
     },
-    { id: 'report', kind: 'transform', fields: { link: { kind: 'step', step: 'fix', path: ['pullRequest', 'url'] } } },
+    {
+      id: 'report',
+      kind: 'transform',
+      fields: {
+        link: { kind: 'step', step: 'fix', path: ['pullRequest', 'url'] },
+        head: { kind: 'step', step: 'fix', path: ['pullRequest', 'headSha'] },
+      },
+    },
   ],
 };
 const output = {
@@ -32,7 +39,13 @@ const output = {
   files: ['a.txt'],
   diffTruncated: false,
   branch: 'tulipfarm/fix',
-  pullRequest: { number: 7, url: 'https://github.com/octo/app/pull/7' },
+  pullRequest: {
+    number: 7,
+    url: 'https://github.com/octo/app/pull/7',
+    headSha: 'a'.repeat(40),
+    repositoryId: 42,
+    pullRequestId: 123,
+  },
 };
 
 test(
@@ -104,6 +117,10 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       assert.equal(job.userId, w.userId, 'a run started by hand uses the plan of the person who started it');
       assert.deepEqual(job.job, {
         agent: 'claude-code',
+        model: null,
+        githubAccount: null,
+        githubSecret: null,
+        planConnectionId: null,
         repository: 'octo/app',
         branch: null,
         prompt: 'Fix the login bug',
@@ -127,7 +144,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       assert.equal(completed.status, 'completed');
       assert.deepEqual(
         completed.steps.map(step => step.output),
-        [output, { link: 'https://github.com/octo/app/pull/7' }],
+        [output, { link: 'https://github.com/octo/app/pull/7', head: output.pullRequest.headSha }],
       );
 
       const failing = await run({ repository: 'octo/app', task: 'Fix it' });
