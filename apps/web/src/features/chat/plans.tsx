@@ -741,8 +741,12 @@ export function PlanCanvas({
         heading="h3"
         icon={TasksIcon}
         title="Plan unavailable"
-        description="This plan was removed or your access to its chat changed. Nothing from it is shown here."
-      />
+        description="We couldn’t load this plan. Check that you still have access to the chat and its sources."
+      >
+        <Button variant="outline" onClick={() => void read.refresh()}>
+          Load plan again
+        </Button>
+      </StatePanel>
     );
   if (state.kind === 'error')
     return (
@@ -1003,8 +1007,10 @@ function PlanReference({
   const dockNeedsAttention = useApprovalDockNeedsAttention();
   const read = usePlan(api, chatId, plan.id);
   const view = read.state.kind === 'ready' ? read.state.data : null;
-  const retryable = read.state.kind === 'error' || (read.state.kind === 'ready' && read.state.error !== null);
-  const failed = retryable || read.state.kind === 'unavailable';
+  const failed =
+    read.state.kind === 'error' ||
+    read.state.kind === 'unavailable' ||
+    (read.state.kind === 'ready' && read.state.error !== null);
   const latest = view && view.version >= plan.version ? view : null;
   const current = latest ?? plan;
   const controlled = latest ?? (view || failed ? plan : null);
@@ -1083,16 +1089,16 @@ function PlanReference({
         <div className="flex flex-wrap items-center gap-2">
           <p role="status" className="text-xs text-muted-foreground">
             {read.state.kind === 'unavailable'
-              ? 'This plan’s details can’t be shown right now.'
+              ? current.lifecycle === 'paused' && current.canControl
+                ? 'We couldn’t load your paused plan’s details, so Resume isn’t available.'
+                : 'This plan’s details can’t be shown right now.'
               : view
                 ? 'Couldn’t refresh this plan’s details.'
                 : 'Couldn’t load this plan’s details.'}
           </p>
-          {retryable && (
-            <Button size="sm" variant="ghost" onClick={() => void read.refresh()}>
-              Load details again
-            </Button>
-          )}
+          <Button size="sm" variant="ghost" onClick={() => void read.refresh()}>
+            Load details again
+          </Button>
         </div>
       )}
       {controlled?.canControl && open(controlled) && (
@@ -1231,7 +1237,7 @@ function PlanControls({
                 : 'Resume plan'}
           </Button>
         ) : paused ? (
-          blockedByPrerequisite ? null : (
+          view.pause === undefined || blockedByPrerequisite ? null : (
             <Button
               size="sm"
               variant={demotePrimary ? 'outline' : 'default'}
