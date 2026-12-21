@@ -381,6 +381,16 @@ export const settings: readonly Setting[] = [
       'Allows startup without static provider API keys when users connect subscription plans or BYOK models dynamically.',
   },
   {
+    name: 'TULIPFARM_LOCAL_EXECUTOR',
+    group: 'Runtime',
+    services: ['worker'],
+    usedBy: 'worker',
+    requirement: 'optional',
+    secret: false,
+    description:
+      'JSON executor configuration for local workflow simulators in development. Requires plan-only mode. Leave unset to use the default native executor.',
+  },
+  {
     name: 'CHATGPT_OAUTH_CALLBACK_HOST',
     group: 'Self-hosted stack',
     services: ['api'],
