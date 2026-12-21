@@ -4,10 +4,19 @@ For one-command setup (recommended), install the `tulipfarm` CLI and run `tulipf
 
 ```sh
 curl -fsSL https://tulipfarm.ai/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
 tulipfarm web
 ```
 
 See [other installation options](../README.md#other-installation-options) in the root README to run from `npx` or from source.
+
+## Before you start
+
+Start Docker with the Compose plugin on macOS or Linux. Chat also needs a model. Use a provider you configure at startup or [set up Ollama](#use-a-local-ollama-model-for-chat).
+
+- **Downloads and disk:** The CLI archive is about 2 MB. The first launch also downloads several GB of Docker images. On Apple silicon the images for the stack with Temporal totaled about 12 GB in Docker's listing, before accounting for shared layers. That's not the network transfer size. Budget at least 20 GB free **inside Docker** for images and working space, plus room for your data. The optional Qwen model downloads another 2.5 GB on the host.
+- **Memory:** We ran Docker and local Qwen together on a 16 GB Mac. Memory was tight. This is a tested configuration, not a minimum. If memory is limited, choose a remote model only if you can share the relevant data with that provider.
+- **Time:** Allow several minutes for the initial pull. Once Compose finished, API readiness took from seconds to just over two minutes in local runs. CLI 0.1.5 waits up to five minutes for health. If it times out, [check status and logs](#follow-logs-when-startup-stalls) before restarting.
 
 ### Install a specific CLI release
 
@@ -115,7 +124,35 @@ Connect Ollama when prompted. In chat, select `tulipfarm-qwen3:4b-instruct (Olla
 
 The new model uses more memory and reserves 28,672 tokens: 24,576 for input and 4,096 for output. You can substitute another installed local model that supports tools and at least that context length. Setup leaves the original model and global settings unchanged. If the alias already exists, setup stops rather than overwriting it.
 
-### Start with Docker Compose
+## Try Sales Assistant
+
+Use a sample workspace you own. The [Sales Assistant package](https://packages.tulipfarm.ai/packages/sales-assistant/) starts read-only. It includes one agent, three fictional leads and no email tool.
+
+1. Finish onboarding. The catalog's install button opens Cloud. For a local install, append this path to your running workspace's **origin** (the scheme, host and port, without the workspace name):
+
+   ```text
+   /_chat?intent=install-package&packageName=sales-assistant&packageVersion=1.0.0
+   ```
+
+2. Choose **Review installation**, then **Install package** once. Wait for **Sales Assistant installed**. Open **Tables → Leads** and check that all three Drafts are blank.
+3. For a read-only check, open Sales Assistant's chat and ask “As of December 20, 2026, who is overdue in Leads?” Kavya at Northstar was due on December 17.
+4. To try a write, go to **Agents → Sales Assistant → Edit agent → Advanced settings**. Under **Access & data**, select **Leads** as the business table, add **Update rows** only, then choose **Add table access → Save data access**. This grants updates across Leads, not just Draft.
+5. Under **Model & tools**, search **Find actions** for `Update rows`. Select **Update rows**, not the batch action. Choose **Save**, review the actions and choose **Save and activate**.
+6. Choose **Open chat** rather than the editor's test chat. Select your model and send:
+
+   > As of December 20, 2026, who is overdue for follow-up in Leads? Use the table. Propose saving a short follow-up in the overdue lead’s empty Draft field. Show the row update for my approval in chat before making any change. Do not send email.
+
+7. Look for **Update a row in Leads → Needs approval**. Check that only Kavya's **Draft** changes from **Not set** and that the text mentions pricing for 25 seats. Dismiss an incorrect proposal. If correct, choose **Approve change** once. Check for **Applied**, reload Leads and compare the saved text with the proposal. The other rows and Notes should be unchanged.
+
+Remove the update action and table update permission after the demo. This prompt explicitly asks for review. Other requests can write directly when updates are enabled.
+
+### If the demo stalls
+
+- **No space left on device or `53100`:** Check Docker Desktop's disk limit and `docker system df`. Host free space alone doesn't tell you how much space Docker has. Make room or expand Docker's allocation, then check `tulipfarm status`. Don't reset the workspace or delete volumes.
+- **Installation stuck or connection lost:** Reopen the original installation chat. If it says **Installation complete**, check Leads. If it says **Blocked**, fix the reported problem and choose **Retry installation** on that card. Don't start a second install.
+- **Slow response or no card:** A local Qwen response took about five and a half minutes on the 16 GB Mac. Check `ollama ps` and `tulipfarm logs worker`. A text suggestion isn't a review card. Check Leads and the existing chat before retrying, then verify both permissions and the selected model.
+
+## Start with Docker Compose
 
 [`compose.yaml`](compose.yaml) runs TulipFarm on one machine with Docker Compose 2.20
 or later. Full guides live at [tulipfarm.ai/docs](https://tulipfarm.ai/docs/).

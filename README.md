@@ -1,6 +1,6 @@
 # TulipFarm
 
-**Build and run your business operations with AI.** Start with one process, then reuse the same records, knowledge and workflows across teams. Connect your tools and choose which actions need approval.
+**Run AI agents on your team's tables, files and workflows.** Give each agent access to the records it needs and choose which changes to review before they take effect.
 
 **Run locally on macOS or Linux** · Requires Docker · Open source
 
@@ -10,13 +10,24 @@ export PATH="$HOME/.local/bin:$PATH"
 tulipfarm web
 ```
 
-See [other installation options](#other-installation-options) · [Self-hosting guide](https://tulipfarm.ai/docs/self-hosting/) · [Try Cloud](https://tulipfarm.ai) · [Docs](https://tulipfarm.ai/docs/)
+[First-run requirements](self-host/README.md#before-you-start) · [Other installation options](#other-installation-options) · [Self-hosting guide](https://tulipfarm.ai/docs/self-hosting/) · [Try Cloud](https://tulipfarm.ai) · [Docs](https://tulipfarm.ai/docs/)
 
 ## Inside a workspace
 
 Sales Assistant finds an overdue lead and drafts a follow-up about pricing for 25 seats. Approve the draft to save it to Leads. No email is sent.
 
+[Try Sales Assistant locally](self-host/README.md#try-sales-assistant) · [Download the 54-second demo (MP4)](https://github.com/TulipFarm/tulipfarm/releases/download/cli-v0.1.5/tulipfarm-sales-assistant.mp4)
+
 ![Sales Assistant finds an overdue lead, drafts a follow-up about pricing for 25 seats and saves it to Leads after approval, without sending an email.](.github/readme/tour.gif)
+
+<details>
+<summary>Read the demo without images</summary>
+
+Ask Sales Assistant: “As of December 20, 2026, who is overdue for follow-up in Leads? Use the table. Propose saving a short follow-up in the overdue lead’s empty Draft field. Show the row update for my approval in chat before making any change. Do not send email.”
+
+Kavya at Northstar was due a follow-up on December 17. The other two leads are due after December 20. The review card proposes changing only Kavya's empty **Draft** to a reminder about pricing for 25 seats. Choose **Approve change**. The card shows **Applied**, and the draft is now in Leads. Nothing was emailed.
+
+</details>
 
 [Browse TulipFarm Packages](https://packages.tulipfarm.ai/) to preview sample records and install starter systems like Sales CRM and Support Desk.
 
@@ -130,6 +141,8 @@ A TypeScript monorepo using pnpm workspaces, Turborepo, and PostgreSQL with pgve
 | `self-host/`  | Self-hosting files ([README](self-host/README.md)) |
 
 ## Community
+
+[Find an issue that needs help](https://github.com/TulipFarm/tulipfarm/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) or read the [contribution guide](CONTRIBUTING.md).
 
 Tell us what you're building and where you need help: [open an issue](https://github.com/TulipFarm/tulipfarm/issues), post in [r/TulipFarmAI](https://www.reddit.com/r/TulipFarmAI/) or email [hello@tulipfarm.ai](mailto:hello@tulipfarm.ai).
 
