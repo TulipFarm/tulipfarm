@@ -7,7 +7,7 @@ import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
 import { workspaceTableMigrations } from '../../workspaces/src/table-migrations.ts';
 import { createWorkspaceRuntime, qualified } from '@tulipfarm/workspace-storage/runtime';
 import { createWorkflows } from '../src/service.ts';
-import { createGitHubSubscriptions, createGitHubWorkflowFanOut } from '../src/github-triggers.ts';
+import { createGitHubSubscriptions, createGitHubWorkflowFanOut, createPullWaits } from '../src/github-triggers.ts';
 import { activate, switchTrigger } from './commands.fixture.ts';
 
 const migration = name => readFile(new URL(`../../../apps/database/migrations/${name}`, import.meta.url), 'utf8');
@@ -37,6 +37,46 @@ ${await migration('0009_github_workflow_trigger_subscriptions.sql')}`);
       };
       const service = createWorkflows(runtime, { githubSubscriptions: createGitHubSubscriptions(pool) });
       const fanOut = createGitHubWorkflowFanOut(db.platform, runtime);
+      await db.platform.query(await migration('0028_event_waits.sql'));
+      {
+        const waits = createPullWaits(pool);
+        const runs = [randomUUID(), randomUUID()];
+        const signals = [];
+        const notify = createGitHubWorkflowFanOut(db.platform, runtime, async id => signals.push(id));
+        const target = { repositoryId: 42, pullRequestId: 99, number: 7, headSha: 'a'.repeat(40) };
+        await waits.watch(w.id, 'chat', runs[0], target);
+        await waits.watch(w.id, 'task', runs[1], target);
+        const pull = { id: 99, number: 7, head: { sha: target.headSha }, base: { repo: { id: 42 } } };
+        const event = {
+          event: 'pull_request',
+          deliveryId: randomUUID(),
+          body: { repository: { id: 42 }, action: 'closed', pull_request: pull },
+        };
+        await notify({ ...event, body: { ...event.body, repository: { id: 7 } } });
+        await notify({ ...event, body: { ...event.body, pull_request: { ...pull, id: 91 } } });
+        assert.deepEqual(signals, []);
+        await Promise.all([notify(event), notify(event)]);
+        assert.deepEqual(signals.sort(), [`coding-run-v1-${w.id}-${runs[0]}`, `task-coding-run-v1-${w.id}-${runs[1]}`]);
+        await waits.remove(w.id, 'task', runs[1]);
+        const check = {
+          event: 'check_run',
+          deliveryId: randomUUID(),
+          body: {
+            action: 'completed',
+            repository: { id: 42 },
+            check_run: { id: 35, conclusion: 'failure', head_sha: target.headSha, pull_requests: [pull] },
+          },
+        };
+        await notify({
+          ...check,
+          body: { ...check.body, check_run: { ...check.body.check_run, head_sha: 'b'.repeat(40) } },
+        });
+        assert.equal(signals.length, 2);
+        await notify(check);
+        assert.equal(signals.length, 3);
+        assert.equal(signals[2], signals[0]);
+        await waits.remove(w.id, 'chat', runs[0]);
+      }
       const id = randomUUID(),
         revision = randomUUID();
       const reviewEvents = [

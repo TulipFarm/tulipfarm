@@ -197,6 +197,7 @@ export function createCodingRunActivities(
   configuration: Exclude<ExecutionConfiguration, { mode: 'off' }>,
   files: FileOutputStore | undefined,
   wakeTask?: (workspaceId: string, taskId: string) => Promise<void>,
+  waits?: ReturnType<typeof createPullWaits>,
 ) {
   const services = codingRunServices(runtime);
   const secretService = secretsServices(runtime).secrets;
@@ -246,13 +247,18 @@ export function createCodingRunActivities(
         clearInterval(heartbeat);
       }
     },
-    interruptCodingRun: (workspaceId: string, runId: string) => interruptCodingRun(runtime, workspaceId, runId),
+    async interruptCodingRun(workspaceId: string, runId: string) {
+      await interruptCodingRun(runtime, workspaceId, runId);
+      await waits?.remove(workspaceId, 'chat', runId);
+    },
     async reconcileCodingRun(workspaceId: string, runId: string) {
       const checkpoint = await readCodingObjective(runtime, workspaceId, runId);
       if (!checkpoint) {
         await interruptCodingRun(runtime, workspaceId, runId);
+        await waits?.remove(workspaceId, 'chat', runId);
         return { waiting: false };
       }
+      await waits?.watch(workspaceId, 'chat', runId, checkpoint.pullRequest);
       const {
         run,
         pullRequest: { headSha },
@@ -266,10 +272,12 @@ export function createCodingRunActivities(
       const decision = shippingDecision(pull, branch, run.completion);
       if (!decision) return { waiting: true };
       await settleCodingObjective(runtime, workspaceId, runId, { ...decision, headSha });
+      await waits?.remove(workspaceId, 'chat', runId);
       return { waiting: false };
     },
     async reconcileTaskCodingRun(input: TaskCodingRunWorkflowInput, checkpoint: TaskPullCheckpoint) {
       const { pullRequest, branch, login, deadline } = checkpoint;
+      if (Date.now() < deadline) await waits?.watch(input.workspaceId, 'task', input.callId, pullRequest);
       const decision =
         Date.now() >= deadline
           ? { status: 'blocked' as const, message: 'The pull request wait expired. Check the PR before retrying.' }
@@ -301,6 +309,7 @@ export function createCodingRunActivities(
         diff: '',
         diffTruncated: false,
       });
+      await waits?.remove(input.workspaceId, 'task', input.callId);
       return { waiting: false };
     },
     async runTaskCodingRun(input: TaskCodingRunWorkflowInput) {
@@ -479,14 +488,16 @@ export function createCodingRunActivities(
         clearInterval(heartbeat);
       }
     },
-    interruptTaskCodingRun: (input: TaskCodingRunWorkflowInput) =>
-      settleTask(input, {
+    async interruptTaskCodingRun(input: TaskCodingRunWorkflowInput) {
+      await settleTask(input, {
         status: 'failed',
         message: 'The coding run was interrupted before it finished.',
         files: [],
         diff: '',
         diffTruncated: false,
-      }),
+      });
+      await waits?.remove(input.workspaceId, 'task', input.callId);
+    },
   };
 }
 
@@ -527,3 +538,4 @@ export function createCodingRunDispatcher() {
   };
   return { start, startTask, close: () => connection.close() };
 }
+import type { createPullWaits } from '@tulipfarm/workflows/github-triggers';

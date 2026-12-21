@@ -131,7 +131,87 @@ const triggerMatches = (trigger: string, repository: string, owner: string, even
   AND EXISTS (SELECT 1 FROM jsonb_array_elements(${trigger}->'events') e
     WHERE e->>'event'=${event} AND (NOT e ? 'actions' OR e->'actions' ? ${action}))`;
 
-export function createGitHubWorkflowFanOut(pool: Pool, runtime: Runtime) {
+type WaitKind = 'chat' | 'task';
+type Wake = (workflowId: string) => Promise<void>;
+
+export function createPullWaits(pool: Client) {
+  return {
+    async watch(
+      workspaceId: string,
+      kind: WaitKind,
+      id: string,
+      pull: { repositoryId: number; pullRequestId: number; number: number; headSha: string },
+    ) {
+      await pool.query(
+        `WITH expired AS (DELETE FROM app.event_waits WHERE expires_at<=clock_timestamp())
+        INSERT INTO app.event_waits(workspace_id,kind,objective_id,provider,resource,revision,expires_at)
+        VALUES($1,$2,$3,'github',$4,$5,clock_timestamp()+interval '7 days')
+        ON CONFLICT(workspace_id,kind,objective_id) DO NOTHING`,
+        [workspaceId, kind, id, `${pull.repositoryId}:${pull.number}:${pull.pullRequestId}`, pull.headSha],
+      );
+    },
+    async remove(workspaceId: string, kind: WaitKind, id: string) {
+      await pool.query('DELETE FROM app.event_waits WHERE workspace_id=$1 AND kind=$2 AND objective_id=$3', [
+        workspaceId,
+        kind,
+        id,
+      ]);
+    },
+  };
+}
+
+async function wakePulls(
+  pool: Client,
+  wake: Wake,
+  event: string,
+  deliveryId: string,
+  body: z.infer<typeof deliverySchema>,
+) {
+  const isCheck = event === 'check_run' || event === 'check_suite';
+  if (!isCheck && !['pull_request', 'pull_request_review', 'pull_request_review_comment'].includes(event)) return;
+  const entry = object(body[event]);
+  const raw = isCheck ? z.tuple([z.unknown()]).safeParse(entry.pull_requests).data?.[0] : body.pull_request;
+  const pull = target.extend({ id: positiveId }).safeParse(raw).data;
+  if (!pull || pull.base.repo.id !== body.repository.id || (isCheck && entry.head_sha !== pull.head.sha)) return;
+  const claims = await pool.query(
+    `INSERT INTO app.event_wait_deliveries(workspace_id,kind,objective_id,delivery_id)
+    SELECT workspace_id,kind,objective_id,$1 FROM app.event_waits WHERE provider='github' AND resource=$2
+    AND ($3::text IS NULL OR revision=$3) AND expires_at>clock_timestamp()
+    ON CONFLICT DO NOTHING RETURNING workspace_id,kind,objective_id`,
+    [deliveryId, `${body.repository.id}:${pull.number}:${pull.id}`, isCheck ? pull.head.sha : null],
+  );
+  const rows = z
+    .array(z.object({ workspace_id: z.uuid(), kind: z.enum(['task', 'chat']), objective_id: z.uuid() }))
+    .parse(claims.rows);
+  const results = await Promise.allSettled(
+    rows.map(async row => {
+      try {
+        await wake(`${row.kind === 'task' ? 'task-' : ''}coding-run-v1-${row.workspace_id}-${row.objective_id}`);
+      } catch (error) {
+        await pool.query(
+          'DELETE FROM app.event_wait_deliveries WHERE workspace_id=$1 AND kind=$2 AND objective_id=$3 AND delivery_id=$4',
+          [row.workspace_id, row.kind, row.objective_id, deliveryId],
+        );
+        throw error;
+      }
+    }),
+  );
+  const failed = results.find(result => result.status === 'rejected');
+  if (failed) throw failed.reason;
+}
+
+export function createGitHubWorkflowFanOut(pool: Pool, runtime: Runtime, wake?: Wake) {
+  const fanOut = createWorkflowDelivery(pool, runtime);
+  return async (delivery: { event: string; deliveryId: string; body: unknown }) => {
+    const body = deliverySchema.safeParse(delivery.body);
+    if (!wake || !body.success) return fanOut(delivery);
+    if ((delivery.event === 'check_run' || delivery.event === 'check_suite') && body.data.action !== 'completed')
+      return;
+    await Promise.all([fanOut(delivery), wakePulls(pool, wake, delivery.event, delivery.deliveryId, body.data)]);
+  };
+}
+
+function createWorkflowDelivery(pool: Pool, runtime: Runtime) {
   return async (delivery: { event: string; deliveryId: string; body: unknown }) => {
     if (!Object.hasOwn(githubTriggerEvents, delivery.event)) return;
     const event = delivery.event as GitHubTriggerEvent;
