@@ -102,14 +102,20 @@ test(
 
       await page.getByRole('heading', { name: 'What will you be working on most?' }).waitFor();
       await page.getByText('Engineering', { exact: true }).click();
+      await page.reload();
+      await page.getByText('Step 2', { exact: true }).waitFor();
       await page.getByRole('button', { name: 'Next (1 selected)' }).click();
 
       await page.getByRole('heading', { name: 'What do you use every day?' }).waitFor();
       await page.getByText('GitHub', { exact: true }).click();
       await page.getByText('Slack', { exact: true }).click();
+      await page.reload();
       await page.getByRole('button', { name: 'Next (2 selected)' }).click();
       await page.getByRole('button', { name: 'Draft a GitHub issue' }).click();
       await page.getByRole('heading', { name: 'Create your account' }).waitFor();
+      await page.reload();
+      await page.getByText(workspace.name, { exact: true }).waitFor();
+      await page.getByText('Draft a GitHub issue', { exact: true }).waitFor();
       await page.getByRole('button', { name: 'Edit', exact: true }).click();
       await page.getByRole('button', { name: 'Back', exact: true }).click();
       await page.getByText('GitHub', { exact: true }).click();

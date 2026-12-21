@@ -12,7 +12,7 @@ test(
     await server.listen();
     const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
     const browser = await chromium.launch({ headless: true });
-    const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 660 }, reducedMotion: 'reduce' });
     const page = await context.newPage();
     try {
       await installTurnstileFixture(context);
@@ -37,15 +37,49 @@ test(
         `Next ends at ${nextBox ? nextBox.y + nextBox.height : 'an unknown position'}px`,
       );
       await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.evaluate(() => {
+        document.documentElement.style.setProperty('--consent-inset', '90px');
+        const panel = document.createElement('aside');
+        panel.id = 'consent-fixture';
+        panel.style.cssText = 'position:fixed;inset:auto 0 0;height:90px;z-index:50';
+        document.body.append(panel);
+      });
+      for (const name of ['Back', 'Next']) {
+        const action = page.getByRole('button', { name, exact: true });
+        await action.waitFor();
+        assert.ok(
+          await action.evaluate(button => {
+            const rect = button.getBoundingClientRect();
+            return (
+              rect.bottom <= innerHeight - 90 &&
+              button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+            );
+          }),
+          `${name} must be above the consent banner`,
+        );
+      }
       await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.evaluate(() => {
+        document.documentElement.style.removeProperty('--consent-inset');
+        document.getElementById('consent-fixture').remove();
+      });
       await page.getByRole('button', { name: 'Next', exact: true }).click();
       await page.getByRole('button', { name: 'Set up an agent instead' }).click();
+      await page.getByText('Step 5', { exact: true }).waitFor();
       await page.getByRole('button', { name: 'Get started' }).click();
       await page.getByRole('heading', { name: 'Create your account' }).waitFor();
       assert.equal(checkedSlugs.length, 0, 'Guided onboarding does not prompt for a workspace URL');
+      const widget = page.getByText('Test verification widget');
+      await widget.waitFor();
+      await widget.evaluate(element => {
+        element.style.height = '65px';
+        window.challenge.interact();
+      });
+      await page.getByText('Complete verification to continue.').waitFor();
+      assert.equal(await page.getByText(/Complete (the )?verification (above )?to continue/).count(), 1);
       const submit = await page.getByRole('button', { name: 'Create workspace with email' }).boundingBox();
       assert.ok(
-        submit && submit.y + submit.height <= 720,
+        submit && submit.y + submit.height <= 660,
         `Primary action ends at ${submit ? submit.y + submit.height : 'an unknown position'}px`,
       );
       assert.equal(
