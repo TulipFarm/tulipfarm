@@ -5,6 +5,27 @@ import { taskCodingRunResultSchema } from '@tulipfarm/agents/coding-run-contract
 import { TokenPlanError } from '@tulipfarm/integrations/token-plans';
 import { codingRunServices, taskCodingRunResult } from '../src/coding-runs.ts';
 
+test('task settlement distinguishes missing PR evidence from ordinary no-change runs and actual failures', () => {
+  const outcome = {
+    status: 'completed',
+    message: 'Done',
+    files: [],
+    diff: '',
+    diffTruncated: false,
+    fullDiff: '',
+    pushed: false,
+    base: 'main',
+  };
+  assert.equal(taskCodingRunResult(outcome).status, 'completed');
+  const missing = taskCodingRunResultSchema.parse(taskCodingRunResult(outcome, { missingPullRequest: true }));
+  assert.equal(missing.status, 'pull-request-failed');
+  assert.match(missing.message, /No pull request was opened/);
+  assert.equal(
+    taskCodingRunResult({ ...outcome, status: 'timed-out' }, { missingPullRequest: true }).status,
+    'timed-out',
+  );
+});
+
 function services(candidates, tokens) {
   const used = [];
   const asked = [];

@@ -423,6 +423,25 @@ test('An approved chat coding run with pullRequest true pushes a branch and open
   assert.equal(opened[0].title, 'Fix test suite');
 });
 
+test('a successful sandbox exit without a push or base cannot fulfill a requested pull request', async () => {
+  for (const missing of [
+    { base: 'main', pushed: false },
+    { base: '', pushed: true },
+  ]) {
+    const { backend } = fakeBackend({ stdout: summary({ ...missing, files: [], diff: '', message: 'Done' }) });
+    const fake = fakeServices({
+      pullRequest: {
+        preparePush: async () => ({ ok: true }),
+        openPullRequest: async () => assert.fail('cannot open without a push and base'),
+      },
+    });
+    const result = await approvedRun(backend, fake, { ...call, pullRequest: true });
+    assert.equal(result.status, 'pull-request-failed');
+    assert.equal(result.pullRequest, null);
+    assert.match(result.message, /No pull request was opened/);
+  }
+});
+
 test('An approved chat coding run surfaces fork and pull request failures clearly', async () => {
   const { backend: b1 } = fakeBackend({ stdout: summary({ base: 'main', pushed: true }) });
   const forkFail = await approvedRun(

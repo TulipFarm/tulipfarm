@@ -10,6 +10,7 @@ import { errorAttributes, log } from '@tulipfarm/observability';
 import {
   codingRunLimitMs,
   createCodingRuns,
+  missingPullRequest,
   planRequiredMessage,
   resolveCodingPlan,
   runCodingJob,
@@ -346,7 +347,7 @@ export function createCodingRunActivities(
         }
         if (branch) {
           await settleTask(input, {
-            ...taskCodingRunResult(outcome, { preservePushFailed: true }),
+            ...taskCodingRunResult(outcome, { preservePushFailed: true, missingPullRequest: true }),
             branch: outcome.pushed ? branch : null,
             pullRequest: null,
           });
@@ -380,9 +381,10 @@ export function createCodingRunActivities(
 
 export function taskCodingRunResult(
   outcome: CodingJobOutcome,
-  options: { preservePushFailed?: boolean } = {},
+  options: { preservePushFailed?: boolean; missingPullRequest?: boolean } = {},
 ): Extract<TaskCodingRunResult, { files: string[] }> {
   const { fullDiff: _fullDiff, base: _base, pushed: _pushed, status, ...rest } = outcome;
+  if (options.missingPullRequest && status === 'completed') return { ...rest, ...missingPullRequest(outcome.pushed) };
   return { ...rest, status: status === 'push-failed' && !options.preservePushFailed ? 'failed' : status };
 }
 

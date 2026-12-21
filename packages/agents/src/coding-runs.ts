@@ -562,9 +562,24 @@ export function createCodingRuns(
           branch,
         };
       }
-      if (branch) return { ...result, branch: pushed ? branch : null, pullRequest: null };
+      if (branch)
+        return {
+          ...result,
+          ...(result.status === 'completed' ? missingPullRequest(pushed) : {}),
+          branch: pushed ? branch : null,
+          pullRequest: null,
+        };
       return { ...result, status: result.status === 'push-failed' ? 'failed' : result.status };
     },
+  };
+}
+
+export function missingPullRequest(pushed: boolean) {
+  return {
+    status: 'pull-request-failed' as const,
+    message: pushed
+      ? 'No pull request was opened. The branch was pushed, but the pull request could not be created. Check the branch and base before retrying.'
+      : 'No pull request was opened because no branch was pushed. Check whether the requested changes were made before retrying.',
   };
 }
 
