@@ -123,7 +123,6 @@ test(
 
       assert.equal((await call('owner', 'DELETE', '', { commandId: randomUUID() })).statusCode, 200);
       for (const cookie of ['owner', 'member']) {
-        assert.equal((await call(cookie, 'GET', '')).statusCode, 404, `${cookie} metadata after deletion`);
         for (const [name, path] of reads) {
           const response = await call(cookie, 'GET', path);
           assert.equal(response.statusCode, 404, `${cookie} ${name} after deletion`);

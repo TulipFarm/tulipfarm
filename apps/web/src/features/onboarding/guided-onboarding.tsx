@@ -6,18 +6,16 @@ import { Button } from '@tulipfarm/sprout/button';
 import { Field } from '@tulipfarm/sprout/field';
 import { Input } from '@tulipfarm/sprout/input';
 import type { SaveOnboardingDetails } from '@tulipfarm/workspaces/onboarding-contracts';
-import { operationDefinitionSchema, type OperationDefinition } from '@tulipfarm/workspaces/operation-contracts';
 import { accountExistsMessage, AuthForm, SignInAvailable } from '@/features/auth/form';
 import { PublicAuthQueryProvider } from '@/features/auth/public-query';
 import { AuthVerification } from '@/features/auth/verification';
-import { OperationPrompt } from '@/features/operations/operation-prompt';
 import {
   completeOnboarding,
+  firstChatState,
   newOnboardingToken,
   protectionUnavailable,
   retryProtection,
   saveOnboarding,
-  saveOnboardingOperation,
 } from '@/lib/onboarding';
 import { WorkspaceRequestError } from '@/lib/workspaces';
 
@@ -25,10 +23,8 @@ const signupKey = 'tulipfarm:signup';
 const signupProgress = z.object({
   entry: z.string(),
   expiresAt: z.number(),
-  step: z.enum(['name', 'operation', 'account']),
+  step: z.enum(['name', 'account']),
   name: z.string().max(80),
-  choice: operationDefinitionSchema.optional(),
-  prompt: z.object({ title: z.string().max(300), threshold: z.string() }).optional(),
 });
 
 function restoreSignup() {
@@ -54,15 +50,12 @@ export function GuidedOnboarding({
   const navigate = useNavigate();
   const destination = useRouterState({ select: state => state.location.href });
   const fresh = mode === 'fresh-user';
-  const remember = fresh && !initialPrompt;
-  const [saved] = useState(() => (remember ? restoreSignup() : undefined));
+  const [saved] = useState(() => (fresh ? restoreSignup() : undefined));
   const [step, setStep] = useState<z.infer<typeof signupProgress>['step']>(saved?.step ?? 'name');
   const [name, setName] = useState(saved?.name ?? '');
   const [submitted, setSubmitted] = useState(false);
-  const [choice, setChoice] = useState<OperationDefinition | undefined>(saved?.choice);
-  const [prompt, setPrompt] = useState(saved?.prompt);
   useEffect(() => {
-    if (!remember) return;
+    if (!fresh) return;
     const save = () => {
       try {
         sessionStorage.setItem(
@@ -72,8 +65,6 @@ export function GuidedOnboarding({
             expiresAt: Date.now() + 30 * 60_000,
             step,
             name,
-            choice,
-            prompt,
           }),
         );
       } catch {
@@ -82,7 +73,7 @@ export function GuidedOnboarding({
     };
     window.addEventListener('pagehide', save);
     return () => window.removeEventListener('pagehide', save);
-  }, [remember, step, name, choice, prompt]);
+  }, [fresh, step, name]);
   const [busy, setBusy] = useState(false);
   const [challenge, setChallenge] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -99,12 +90,12 @@ export function GuidedOnboarding({
   const draft = useRef<{ payload: string; token: string; saved?: { id: string; expiresAt: string } } | null>(null);
   const returnError = fresh ? new URLSearchParams(window.location.search).get('error') : null;
 
-  async function prepare(operation?: OperationDefinition) {
+  async function prepare() {
     const details: SaveOnboardingDetails = {
       name: name.trim(),
       accountType: 'business',
       messages: [],
-      ...(operation ? { operation } : {}),
+      ...(initialPrompt ? { firstChatPrompt: initialPrompt } : {}),
     };
     const payload = JSON.stringify(details);
     if (
@@ -131,8 +122,12 @@ export function GuidedOnboarding({
 
   function start() {
     setSubmitted(true);
-    if (!name.trim() || creation.current) return;
-    if (!fresh) {
+    if (!name.trim() || submitting.current) return;
+    if (fresh) {
+      setStep('account');
+      return;
+    }
+    if (!creation.current) {
       if (challenge === null) return;
       setError('');
       const pending = createWorkspace(challenge);
@@ -144,7 +139,6 @@ export function GuidedOnboarding({
           creation.current = null;
           submitting.current = false;
           setBusy(false);
-          setStep('name');
           setChallenge(null);
           setAttempt(value => value + 1);
           if (cause instanceof WorkspaceRequestError && cause.status === 401) {
@@ -169,38 +163,31 @@ export function GuidedOnboarding({
         },
       );
     }
-    setStep('operation');
+    void openWorkspace();
   }
 
-  async function proceed(operation?: OperationDefinition) {
-    if (submitting.current || !name.trim()) return;
-    setChoice(operation);
-    if (fresh) {
-      setStep('account');
-      return;
-    }
+  async function openWorkspace() {
     const pending = creation.current;
     if (!pending) return;
     submitting.current = true;
     setBusy(true);
     setError('');
     try {
-      const { id, token, workspace } = await pending;
+      const { workspace } = await pending;
       if (creation.current !== pending) return;
-      if (operation) await saveOnboardingOperation(token, workspace.id, operation);
-      if (creation.current !== pending) return;
-      const redirect = operation ? `/${workspace.slug}/operations/${id}` : redirectAfter;
+      const state = firstChatState(initialPrompt);
       if (workspace.status !== 'ready') {
         await navigate({
           to: '/workspace-setups/$setupId',
           params: { setupId: workspace.id },
-          search: redirect ? { redirect } : {},
+          search: redirectAfter ? { redirect: redirectAfter } : {},
+          state,
           replace: true,
         });
-      } else if (redirect) {
-        await navigate({ href: redirect, replace: true });
+      } else if (redirectAfter) {
+        await navigate({ href: redirectAfter, replace: true });
       } else {
-        await navigate({ to: '/$workspaceSlug', params: { workspaceSlug: workspace.slug }, replace: true });
+        await navigate({ to: '/$workspaceSlug', params: { workspaceSlug: workspace.slug }, state, replace: true });
       }
     } catch (cause) {
       if (creation.current !== pending) return;
@@ -225,7 +212,7 @@ export function GuidedOnboarding({
           <div className="flex items-center gap-3">
             <img src="/logo-ink.svg" alt="TulipFarm" className="h-7 dark:hidden" />
             <img src="/logo-white.svg" alt="TulipFarm" className="hidden h-7 dark:block" />
-            <Badge variant="outline">Step {step === 'name' ? 1 : step === 'operation' ? 2 : 3}</Badge>
+            {fresh && <Badge variant="outline">Step {step === 'name' ? 1 : 2}</Badge>}
           </div>
           <nav aria-label="Onboarding navigation">
             {fresh ? (
@@ -258,10 +245,12 @@ export function GuidedOnboarding({
           {step === 'name' && (
             <>
               <h1 className="text-3xl font-semibold tracking-tight">
-                {fresh ? 'Meet TulipFarm' : 'Set up your new workspace'}
+                {fresh ? 'Name your workspace' : 'Set up your new workspace'}
               </h1>
               <p className="text-muted-foreground">
-                Name your workspace, then try a business operation with sample data.
+                {initialPrompt
+                  ? 'Your message will be ready to edit before you send it.'
+                  : 'You can use your name or your team’s name.'}
               </p>
               {returnError !== null && (
                 <p role="alert">
@@ -291,7 +280,7 @@ export function GuidedOnboarding({
                     autoComplete="organization"
                     maxLength={80}
                     required
-                    readOnly={locked}
+                    readOnly={locked || busy || !!creation.current}
                     value={name}
                     aria-invalid={submitted && !name.trim()}
                     onChange={event => setName(event.target.value)}
@@ -299,40 +288,16 @@ export function GuidedOnboarding({
                 </Field>
                 {!fresh && <AuthVerification key={attempt} action="create_workspace" onToken={setChallenge} />}
                 {error && <p role="alert">{error}</p>}
-                <Button type="submit" size="lg" disabled={!fresh && challenge === null}>
-                  {fresh ? 'Next' : 'Create workspace'}
+                <Button type="submit" size="lg" disabled={busy || (!fresh && challenge === null && !creation.current)}>
+                  {fresh
+                    ? 'Next'
+                    : busy
+                      ? 'Opening workspace…'
+                      : creation.current
+                        ? 'Open workspace'
+                        : 'Create workspace'}
                 </Button>
               </form>
-            </>
-          )}
-          {step === 'operation' && (
-            <>
-              {fresh && (
-                <div>
-                  <Button
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={() => {
-                      setStep('name');
-                      setChallenge(null);
-                      setError('');
-                    }}
-                  >
-                    Back
-                  </Button>
-                </div>
-              )}
-              <OperationPrompt
-                initial={choice ?? initialPrompt}
-                draft={prompt}
-                onDraftChange={setPrompt}
-                busy={busy}
-                disabled={!fresh && !creation.current}
-                onPreview={proceed}
-                onSkip={() => void proceed()}
-              >
-                {error && <p role="alert">{error}</p>}
-              </OperationPrompt>
             </>
           )}
           {step === 'account' && (
@@ -341,9 +306,9 @@ export function GuidedOnboarding({
               <div className="flex items-center justify-between gap-3 rounded-xl border p-3">
                 <div className="min-w-0">
                   <p className="truncate font-medium">{name.trim()}</p>
-                  {choice && <p className="truncate text-sm text-muted-foreground">{choice.title}</p>}
+                  {initialPrompt && <p className="truncate text-sm text-muted-foreground">{initialPrompt}</p>}
                 </div>
-                <Button variant="ghost" disabled={busy} onClick={() => setStep('operation')}>
+                <Button variant="ghost" disabled={busy} onClick={() => setStep('name')}>
                   Edit
                 </Button>
               </div>
@@ -351,7 +316,7 @@ export function GuidedOnboarding({
                 <AuthForm
                   workspace={{
                     validate: () => Boolean(name.trim()),
-                    prepare: async () => `/onboarding#token=${(await prepare(choice)).token}`,
+                    prepare: async () => `/onboarding#token=${(await prepare()).token}`,
                   }}
                   withName
                   providersFirst

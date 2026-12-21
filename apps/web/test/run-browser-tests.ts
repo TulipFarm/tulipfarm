@@ -37,6 +37,15 @@ if (shard) {
   });
 }
 
+if (
+  !process.env.TULIPFARM_API_BINARY &&
+  files.some(file => readFileSync(`${root}/${file}`, 'utf8').includes('github-chat-api.fixture.ts'))
+) {
+  const build = spawnSync('cargo', ['build', '--locked', '-p', 'tulipfarm-api'], { cwd: root, stdio: 'inherit' });
+  if (build.error) throw build.error;
+  if (build.status !== 0) process.exit(build.status ?? 1);
+}
+
 const isolate = jobs > 1;
 const namespaceSetup =
   'ip link set lo up && ip link add tf0 type dummy && ip link set tf0 up && ip addr add 10.255.0.1/24 dev tf0 && ip route add default dev tf0';

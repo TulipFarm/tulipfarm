@@ -161,7 +161,7 @@ export async function proposeCodingRun(
     const hasModel = version >= modelVersion;
     const hasPullRequest = version >= pullRequestVersion;
     const shipping = run.completion && run.completion !== 'open';
-    if (shipping && (version < 170 || !run.pullRequest)) throw new AccessDenied();
+    if (shipping && (version < 171 || !run.pullRequest)) throw new AccessDenied();
     const columns = [
       'id',
       'membership_id',

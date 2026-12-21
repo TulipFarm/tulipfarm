@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearch } from '@tanstack/react-router';
+import { useNavigate, useRouterState, useSearch } from '@tanstack/react-router';
 import { newChatSearch, workspaceChatRoute, workspaceRoute } from '@/router';
 import { lazyCard } from '@/components/lazy-card';
 import { takeEarlyComposer } from '@/lib/early-composer';
@@ -224,6 +224,7 @@ function ConversationWorkspace({ api }: { api: ConversationApi }) {
   );
   const workflowHandoff = useWorkflowHandoff(workspace.id, intent === 'edit-workflow', searchIntent.workflowId ?? null);
   const [early, setEarly] = useState(takeEarlyComposer);
+  const firstChat = useRouterState({ select: state => state.location.state.firstChat });
   const prefill: NewChatPrefill | null =
     intent === 'install-package' && searchIntent.packageName && searchIntent.packageVersion
       ? {
@@ -281,9 +282,9 @@ function ConversationWorkspace({ api }: { api: ConversationApi }) {
                             ? { prompt: tableHandoff.prompt }
                             : early
                               ? { prompt: early.text, autoSend: early.send, typed: true }
-                              : searchIntent.prompt || searchIntent.mode === 'app'
+                              : firstChat?.prompt || searchIntent.prompt || searchIntent.mode === 'app'
                                 ? {
-                                    prompt: searchIntent.prompt ?? '',
+                                    prompt: firstChat?.prompt ?? searchIntent.prompt ?? '',
                                     typed: true,
                                     ...(searchIntent.mode ? { mode: searchIntent.mode } : {}),
                                   }
@@ -371,6 +372,7 @@ function ConversationWorkspace({ api }: { api: ConversationApi }) {
                 draftProjectId={project}
                 scope={draft ? scope : undefined}
                 prefill={draft ? prefill : null}
+                firstChat={draft && !!firstChat && !firstChat.prompt}
                 onPrefillApplied={early ? () => setEarly(null) : consumePrefill}
                 notice={
                   draft && tableHandoff ? (

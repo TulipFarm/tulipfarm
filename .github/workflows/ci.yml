@@ -196,6 +196,8 @@ jobs:
       # Ubuntu's AppArmor blocks the unprivileged user namespaces the runner isolates each test in.
       - name: Allow unprivileged network namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install protoc for native API browser fixtures
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
       - name: Run browser tests
         env:
           SHARD: ${{ matrix.shard }}/10

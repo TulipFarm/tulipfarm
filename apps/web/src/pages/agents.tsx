@@ -20,6 +20,7 @@ import { Alert, AlertDescription, AlertTitle } from '@tulipfarm/sprout/alert';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuTrigger,
@@ -780,20 +781,22 @@ function AgentRecentChatsDropdown({
         }
       />
       <DropdownMenuContent align="end" size="menu">
-        <DropdownMenuLabel>Recent chats</DropdownMenuLabel>
-        {chats.map(chat => (
-          <DropdownMenuItem
-            key={chat.id}
-            render={
-              <Link
-                to="/$workspaceSlug/agents/$agentId/chats/$chatId"
-                params={{ workspaceSlug: slug, agentId, chatId: chat.id }}
-              />
-            }
-          >
-            <span className={chat.id === activeChatId ? 'truncate font-medium' : 'truncate'}>{chat.title}</span>
-          </DropdownMenuItem>
-        ))}
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Recent chats</DropdownMenuLabel>
+          {chats.map(chat => (
+            <DropdownMenuItem
+              key={chat.id}
+              render={
+                <Link
+                  to="/$workspaceSlug/agents/$agentId/chats/$chatId"
+                  params={{ workspaceSlug: slug, agentId, chatId: chat.id }}
+                />
+              }
+            >
+              <span className={chat.id === activeChatId ? 'truncate font-medium' : 'truncate'}>{chat.title}</span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   );

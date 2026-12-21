@@ -61,7 +61,7 @@ export function repositoryGrants(runtime: AgentStorage) {
     const target = parsed.data;
     try {
       return await withHuman(runtime, workspaceId, user, 'read', async (tx, actor) => {
-        if (tx.commonVersion < 169) return false;
+        if (tx.commonVersion < 170) return false;
         const result = await tx.client.query(
           `SELECT t.agent_id FROM ${relation(tx, 'tf_agent_tasks')} t
            JOIN ${relation(tx, 'tf_agent_task_runs')} b ON b.task_id=t.id AND b.generation=t.generation
@@ -116,7 +116,7 @@ export function repositoryGrants(runtime: AgentStorage) {
     ) {
       const { taskId, generation, runId, callId } = binding;
       return withHuman(runtime, workspaceId, user, 'read', async (tx, actor) => {
-        if (tx.commonVersion < 169) return null;
+        if (tx.commonVersion < 170) return null;
         const result = await tx.client.query(
           `SELECT e.payload,c.call FROM ${relation(tx, 'tf_agent_tasks')} t
            JOIN ${relation(tx, 'tf_agent_task_runs')} b ON b.task_id=t.id AND b.generation=t.generation
@@ -188,7 +188,7 @@ export function repositoryGrants(runtime: AgentStorage) {
     async read(workspaceId: string, user: string | HumanActor, input: Scope) {
       const target = scope.parse(input);
       return withHuman(runtime, workspaceId, user, 'read', async (tx, actor) => {
-        if (tx.commonVersion < 169 || !(await current(tx, actor, target))) return { actions: [] };
+        if (tx.commonVersion < 170 || !(await current(tx, actor, target))) return { actions: [] };
         const result = await tx.client.query(
           `SELECT action FROM ${relation(tx, 'tf_agent_repository_grants')} WHERE membership_id=$1 AND agent_id=$2 AND repository_id=$3 AND identity_id=$4 AND revision=$5 ORDER BY action`,
           [actor.membershipId, target.agentId, target.repositoryId, target.identityId, target.revision],
@@ -204,7 +204,7 @@ export function repositoryGrants(runtime: AgentStorage) {
         .refine(items => new Set(items).size === items.length)
         .parse(actions);
       return withHuman(runtime, workspaceId, user, 'write', async (tx, actor) => {
-        if (tx.commonVersion < 169 || (selected.length && !(await current(tx, actor, target))))
+        if (tx.commonVersion < 170 || (selected.length && !(await current(tx, actor, target))))
           throw new AccessDenied();
         const table = relation(tx, 'tf_agent_repository_grants');
         const key = [actor.membershipId, target.agentId, target.repositoryId, target.identityId];
@@ -222,7 +222,7 @@ export function repositoryGrants(runtime: AgentStorage) {
     async allowed(workspaceId: string, user: string | HumanActor, input: Scope, requested: Action) {
       const target = scope.parse(input);
       return withHuman(runtime, workspaceId, user, 'read', async (tx, actor) => {
-        if (tx.commonVersion < 169 || !(await current(tx, actor, target))) return false;
+        if (tx.commonVersion < 170 || !(await current(tx, actor, target))) return false;
         const result = await tx.client.query(
           `SELECT 1 FROM ${relation(tx, 'tf_agent_repository_grants')} WHERE membership_id=$1 AND agent_id=$2 AND repository_id=$3 AND identity_id=$4 AND revision=$5 AND action=$6`,
           [

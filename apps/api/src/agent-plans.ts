@@ -6,13 +6,7 @@ import { AccessDenied, SourceAuthorizationUnavailable, uuidSchema } from '@tulip
 import { createPlanDocumentStore, type PlanDocumentMode } from '@tulipfarm/agents/plan-document-store';
 import { createAgentPlans } from '@tulipfarm/agents/plans';
 import { planDocumentContentSecurityPolicy, planDocumentObjectPath } from '@tulipfarm/plan-documents';
-import {
-  AgentPlanError,
-  planControlSchema,
-  planListItemSchema,
-  planReceiptSchema,
-  planViewSchema,
-} from '@tulipfarm/agents/plan-contracts';
+import { AgentPlanError, planControlSchema, planReceiptSchema, planViewSchema } from '@tulipfarm/agents/plan-contracts';
 import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import type { WorkspaceRuntime } from '@tulipfarm/workspaces/storage';
 import { authConfig } from './auth.ts';
@@ -53,7 +47,6 @@ export function registerAgentPlans(
     planId: uuidSchema,
     revision: z.coerce.number().int().positive().max(2147483647),
   });
-  const chat = z.strictObject({ workspaceId: uuidSchema, chatId: uuidSchema });
   const plan = z.strictObject({ workspaceId: uuidSchema, planId: uuidSchema });
   const errors = Object.fromEntries(
     [400, 401, 403, 404, 409, 500, 503].map(status => [
@@ -108,21 +101,6 @@ export function registerAgentPlans(
         return reply.code(400).send({ error: 'invalid-request' });
       return reply.code(503).send({ error: 'plan-operation-unavailable' });
     });
-    routes.get(
-      '/workspaces/:workspaceId/conversations/:chatId/plans',
-      {
-        schema: schema(
-          'listChatPlansV1',
-          'List the plans of a chat, newest first',
-          chat,
-          z.object({ plans: z.array(planListItemSchema) }),
-        ),
-      },
-      async request => {
-        const p = chat.parse(request.params);
-        return { plans: await service.list(p.workspaceId, user(request), p.chatId) };
-      },
-    );
     routes.get(
       '/workspaces/:workspaceId/agent-plans/:planId',
       { schema: schema('readAgentPlanV1', 'Read the read-only outline of a plan', plan, planViewSchema) },

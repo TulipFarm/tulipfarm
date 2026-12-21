@@ -5,6 +5,7 @@ import { setTimeout } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import Fastify from '../../api/node_modules/fastify/fastify.js';
 import { githubFileFixture } from '../../worker/test/github-file-fixture.ts';
+import { githubChatApi } from './github-chat-api.fixture.ts';
 import { fileTarget, headSha, blob } from '../../../packages/github/test/file-provider-fixture.ts';
 import { registerGitHubAccounts } from '../../api/src/github-accounts.ts';
 import { registerGitHubBatches } from '../../api/src/github-batches.ts';
@@ -15,8 +16,8 @@ import { chatCatalog } from './chat-catalog.fixture.ts';
 const port = 5235,
   origin = `http://127.0.0.1:${port}`;
 process.env.WEB_ORIGIN = origin;
-const f = await githubFileFixture(),
-  app = Fastify();
+const { f, start } = await githubChatApi(githubFileFixture);
+const app = Fastify();
 const auth = { api: { getSession: async () => ({ user: { id: f.member.userId }, session: { id: 'browser' } }) } };
 await app.register(
   async routes => {
@@ -33,7 +34,7 @@ await app.register(
   },
   { prefix: '/v1' },
 );
-await app.ready();
+const inject = await start(app);
 const server = spawn(
   process.execPath,
   ['test/serve-built-app.ts', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
@@ -70,12 +71,7 @@ try {
       url = new URL(req.url()),
       path = url.pathname;
     if (path.includes('/github/') || path.includes('/conversations')) {
-      const result = await app.inject({
-        method: req.method(),
-        url: path + url.search,
-        headers: { origin, ...(req.postData() ? { 'content-type': 'application/json' } : {}) },
-        ...(req.postData() ? { payload: req.postData() } : {}),
-      });
+      const result = await inject(req, path + url.search);
       return route.fulfill({ status: result.statusCode, contentType: 'application/json', body: result.body });
     }
     const json =

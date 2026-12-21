@@ -8,6 +8,7 @@ import {
 } from '@tulipfarm/access/source-dependencies';
 import { defaultTaskLimits, definitionRevisionSchema, scopeSchema, taskLimitsSchema } from './contracts.ts';
 import { procedureSelectionsSchema } from './workspace-skill-contracts.ts';
+import { journeySchema } from './learning-contracts.ts';
 
 export { taskLimitsSchema };
 const attachmentSource = z.strictObject({
@@ -65,6 +66,7 @@ const messageInput = {
   sources: z.array(ownerTaskSourceSchema).default([]),
 };
 export const startTaskSchema = z.strictObject({
+  journey: journeySchema.optional(),
   requestId: uuidSchema,
   agentId: uuidSchema,
   activationId: uuidSchema.optional(),

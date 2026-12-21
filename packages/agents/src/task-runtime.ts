@@ -455,6 +455,8 @@ export function createTaskRuntime(
         )
       ).rows[0]?.definition,
     );
+    if (savedDefinition.skills?.length)
+      savedDefinition.skills = procedures.map(({ id, revision }) => ({ id, revision }));
     const definition =
       row.delegation_tools === null
         ? savedDefinition

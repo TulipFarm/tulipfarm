@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { chromium } from 'playwright';
 import Fastify from '../../api/node_modules/fastify/fastify.js';
 import { githubChatFixture } from '../../worker/test/github-read-fixture.ts';
+import { githubChatApi } from './github-chat-api.fixture.ts';
 import { registerGitHubAccounts } from '../../api/src/github-accounts.ts';
 import { registerConversations } from '../../api/src/conversations.ts';
 import { chatCatalog } from './chat-catalog.fixture.ts';
@@ -14,8 +15,8 @@ import { clearEditor, openChatList } from './browser-controls.ts';
 const port = 5229,
   origin = `http://127.0.0.1:${port}`;
 process.env.WEB_ORIGIN = origin;
-const f = await githubChatFixture(),
-  app = Fastify();
+const { f, start } = await githubChatApi(githubChatFixture);
+const app = Fastify();
 const auth = { api: { getSession: async () => ({ user: { id: f.member.userId }, session: { id: 'browser' } }) } };
 await app.register(
   async routes => {
@@ -24,7 +25,7 @@ await app.register(
   },
   { prefix: '/v1' },
 );
-await app.ready();
+const inject = await start(app);
 const server = spawn(
   process.execPath,
   ['test/serve-built-app.ts', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
@@ -75,12 +76,7 @@ try {
         await setTimeout(delay);
         if (failSelection) return route.fulfill({ status: 503, json: { error: 'unavailable' } });
       }
-      const response = await app.inject({
-        method: req.method(),
-        url: path + url.search,
-        headers: { origin, ...(req.postData() ? { 'content-type': 'application/json' } : {}) },
-        ...(req.postData() ? { payload: req.postData() } : {}),
-      });
+      const response = await inject(req, path + url.search);
       if (holdSelection && path.endsWith('/selection') && req.method() !== 'GET') {
         heldSelection = true;
         await releaseSelection.promise;

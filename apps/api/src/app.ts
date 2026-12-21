@@ -6,6 +6,10 @@ import { healthSchema, rootSchema } from './health-schema.ts';
 import { authConfig, registerAuth } from './auth.ts';
 import { createTemporalClient } from './temporal.ts';
 import { registerWorkspaces, workspaceOperations } from './workspaces.ts';
+import { z } from 'zod';
+import { chatSchema } from '@tulipfarm/conversations/contracts';
+import { planListItemSchema } from '@tulipfarm/agents/plan-contracts';
+import { conversationErrorResponses } from './conversations.ts';
 import { protectBusinessRequests, protectWorkspaceRequests } from './business.ts';
 import { registerStorageComposition } from './storage-composition.ts';
 import { registerObservability } from './observability.ts';
@@ -73,10 +77,13 @@ import { registerOfficialSkillsSync } from './official-skills-sync.ts';
 function nativeOperation({
   response,
   body,
+  responseDescription = 'Response',
   ...metadata
 }: {
   response: Record<number, object>;
   body?: object;
+  parameters?: { name: string; in: 'path'; required: boolean; schema: object }[];
+  responseDescription?: string;
   operationId: string;
   summary: string;
   tags: string[];
@@ -94,7 +101,7 @@ function nativeOperation({
   }).map(([status, schema]) => [
     status,
     {
-      description: 'description' in schema ? schema.description : 'Response',
+      description: 'description' in schema ? schema.description : responseDescription,
       content: content(schema),
     },
   ]);
@@ -102,6 +109,45 @@ function nativeOperation({
     ...metadata,
     ...(body ? { requestBody: { required: true, content: content(body) } } : {}),
     responses: Object.fromEntries(responses),
+  };
+}
+
+function conversationOperations() {
+  const json = (schema: z.ZodType) => z.toJSONSchema(schema, { target: 'openapi-3.0', io: 'input' });
+  const parameters = ['workspaceId', 'chatId'].map(name => ({
+    name,
+    in: 'path' as const,
+    required: true,
+    schema: json(z.uuid()),
+  }));
+  const list = z.toJSONSchema(z.object({ plans: z.array(planListItemSchema) }), { target: 'draft-7', io: 'input' });
+  delete list.$schema;
+  const error = { type: 'object', properties: { error: { type: 'string' } }, required: ['error'] };
+  return {
+    detail: nativeOperation({
+      operationId: 'getConversationV1',
+      summary: 'Read private chat metadata',
+      tags: ['Conversations'],
+      parameters,
+      responseDescription: 'Default Response',
+      response: {
+        200: json(chatSchema),
+        ...conversationErrorResponses,
+      },
+    }),
+    plans: nativeOperation({
+      operationId: 'listChatPlansV1',
+      summary: 'List the plans of a chat, newest first',
+      tags: ['Agent plans'],
+      parameters,
+      responseDescription: 'Default Response',
+      response: {
+        200: list,
+        401: error,
+        403: error,
+        404: error,
+      },
+    }),
   };
 }
 
@@ -146,6 +192,16 @@ export function buildApp(
           post: nativeOperation(workspaceOperations.post),
         },
       });
+      const chat = '/v1/workspaces/{workspaceId}/conversations/{chatId}';
+      if (appPlatform) {
+        const { detail, plans } = conversationOperations();
+        const planRead = openapi.paths['/v1/workspaces/{workspaceId}/agent-plans/{planId}']?.get;
+        const conflict = planRead?.responses?.[409];
+        if (!conflict) throw new Error('Missing agent plan conflict response');
+        plans.responses[409] = conflict;
+        (openapi.paths[chat] ??= {}).get = detail;
+        (openapi.paths[`${chat}/plans`] ??= {}).get = plans;
+      }
       return openapi;
     },
     openapi: {

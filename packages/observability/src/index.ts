@@ -311,6 +311,8 @@ const logOnlyAttributes = new Set([
   'workspace.version',
   'source.kinds',
   'decision.groups',
+  'decision.selected_skills',
+  'decision.loaded_skills',
   'decision.tools',
   'decision.source',
   'decision.kind',
@@ -389,6 +391,12 @@ function safeAttribute(key: string, value: unknown, logLine = false): boolean {
     if (key.startsWith('table.')) return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
     if (key === 'source.kinds')
       return typeof value === 'string' && /^[a-z][a-z-]{0,40}(,[a-z][a-z-]{0,40}){0,63}$/.test(value);
+    if (key === 'decision.selected_skills' || key === 'decision.loaded_skills')
+      return (
+        typeof value === 'string' &&
+        /^[a-z0-9][a-z0-9-]{0,63}(,[a-z0-9][a-z0-9-]{0,63}){0,2}$/.test(value) &&
+        !value.split(',').some(id => rowIdPattern.test(id))
+      );
     if (key === 'decision.groups')
       return typeof value === 'string' && /^[a-z][a-z-]{0,40}(,[a-z][a-z-]{0,40}){0,31}$/.test(value);
     if (key === 'decision.kind') return typeof value === 'string' && /^[a-z][a-z-]{0,40}$/.test(value);

@@ -169,44 +169,40 @@ test('workspace entry through the public listener checks live membership and rem
   await seedChat(item, 'Current');
   async function read(url: string, status: number, cookie: string, method: 'GET' | 'HEAD' = 'GET', extra = {}) {
     const headers = { origin, cookie, ...extra };
-    const expected = await app.inject({ url, method, headers });
-    assert.equal(expected.statusCode, status);
     const before = hits;
     const actual = await front.inject({ url, method, headers });
     assert.equal(hits, before, 'conversation read contacted Fastify');
     assert.equal(actual.statusCode, status);
     assert.ok(actual.headers['x-request-id']);
-    for (const name of [
-      'content-type',
-      'cache-control',
-      'access-control-allow-origin',
-      'access-control-allow-credentials',
-      'set-cookie',
-      'retry-after',
-    ])
-      assert.equal(actual.headers[name], expected.headers[name], name);
+    assert.equal(actual.headers['content-type'], 'application/json; charset=utf-8');
+    assert.equal(actual.headers['cache-control'], 'no-store');
+    assert.equal(actual.headers['access-control-allow-origin'], origin);
+    assert.equal(actual.headers['access-control-allow-credentials'], 'true');
+    assert.equal(actual.headers['set-cookie'], undefined);
+    assert.equal(actual.headers['retry-after'], undefined);
     if (method === 'HEAD') assert.equal(actual.body, '');
-    else {
-      assert.deepEqual(actual.json(), expected.json());
-      return actual.json();
-    }
+    else return actual.json();
   }
-  await read(detail, 200, member.cookie);
-  await read(detail, 200, member.cookie, 'HEAD', { origin: 'null' });
-  await read(detail, 401, '');
-  await read(detail, 401, member.cookie, 'GET', { 'x-tulipfarm-expected-session': randomUUID() });
-  await read(detail, 404, other.cookie);
-  await read(detail.replace(chat, 'invalid'), 400, member.cookie);
+  const metadata = await read(detail, 200, member.cookie);
+  assert.equal(metadata.id, chat);
+  assert.equal(metadata.model, null);
+  assert.equal(metadata.projectId, null);
+  for (const url of [detail, plans]) {
+    await read(url, 200, member.cookie, 'HEAD', { origin: url === detail ? 'null' : 'https://other.example' });
+    assert.deepEqual(await read(url, 401, ''), { error: 'sign-in-required' });
+    assert.deepEqual(await read(url, 401, member.cookie, 'GET', { 'x-tulipfarm-expected-session': randomUUID() }), {
+      error: 'session-changed',
+    });
+    assert.deepEqual(await read(url, 404, other.cookie), { error: 'not-found' });
+    assert.deepEqual(await read(url.replace(chat, 'invalid'), 400, member.cookie), { error: 'invalid-request' });
+    assert.deepEqual(await read(url.replace(chat, randomUUID()), 404, member.cookie), {
+      error: url === detail ? 'conversation-not-found' : 'plan-not-found',
+    });
+  }
   const [current] = (await read(plans, 200, member.cookie)).plans;
   assert.equal(current.title, 'Current');
   assert.equal(current.counts.completed, 1);
   assert.equal(current.canControl, true);
-  await read(plans, 200, member.cookie, 'HEAD', { origin: 'https://other.example' });
-  await read(plans, 401, '');
-  await read(plans, 401, member.cookie, 'GET', { 'x-tulipfarm-expected-session': randomUUID() });
-  await read(plans, 404, other.cookie);
-  await read(plans.replace(chat, 'invalid'), 400, member.cookie);
-  await read(plans.replace(chat, randomUUID()), 404, member.cookie);
   await seedChat(historical, 'Historical');
   const [previous] = (await read(plans.replace(item.id, historical.id), 200, member.cookie)).plans;
   assert.equal(previous.title, 'Historical');
@@ -228,10 +224,10 @@ test('workspace entry through the public listener checks live membership and rem
   const directoryUrl = `/v1/workspaces/${item.id}/governance/directory`;
   const controlHeaders = { origin, cookie: control.cookie };
   for (let i = 0; i < 32; i++) {
-    const response = await app.inject({ url: detail, method: i % 2 ? 'HEAD' : 'GET', headers: controlHeaders });
+    const response = await front.inject({ url: plans, method: i % 2 ? 'HEAD' : 'GET', headers: controlHeaders });
     assert.equal(response.statusCode, 404);
   }
-  assert.equal((await app.inject({ url: directoryUrl, headers: controlHeaders })).statusCode, 429);
+  assert.equal((await front.inject({ url: directoryUrl, headers: controlHeaders })).statusCode, 429);
   const limitedHeaders = { origin, cookie: limited.cookie };
   const reverseHeaders = { origin, cookie: reverse.cookie, 'x-workspace-adapter': '0'.repeat(64) };
   const start = hits;
@@ -350,8 +346,7 @@ test('workspace entry through the public listener checks live membership and rem
   revokeAfterAdmission = true;
   await request(member.cookie, me, 404, { error: 'not-found' });
   assert.equal(revokeAfterAdmission, false);
-  await read(detail, 404, member.cookie);
-  await read(plans, 404, member.cookie);
+  for (const url of [detail, plans]) assert.deepEqual(await read(url, 404, member.cookie), { error: 'not-found' });
   await missing(member.cookie);
   assert.equal(await last(member.id), null);
   await db.platform.query(`UPDATE app.api_rate_limits SET expires_at=now()-interval '1 second'`);
@@ -392,6 +387,5 @@ test('workspace entry through the public listener checks live membership and rem
   );
   await missing(member.cookie);
   assert.equal(await last(member.id), null);
-  await read(detail, 404, member.cookie);
-  await read(plans, 404, member.cookie);
+  for (const url of [detail, plans]) assert.deepEqual(await read(url, 404, member.cookie), { error: 'not-found' });
 });

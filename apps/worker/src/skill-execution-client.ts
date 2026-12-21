@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { errorAttributes, log } from '@tulipfarm/observability';
 import {
   prepareExecutionAllocation,
   resolveExecutionProfileForMemory,
@@ -205,12 +206,15 @@ export function createExecutionSkillClient(
         generation: 1,
       };
 
+      let phase = 'profile';
+      const started = performance.now();
       try {
         const [memoryMiB, cpuMillis] = await Promise.all([
           options?.resolveMemoryMiB?.(validJob.workspaceId),
           options?.resolveCpuMillis?.(validJob.workspaceId),
         ]);
         const profile = resolveExecutionProfileForMemory(configuration, { memoryMiB, cpuMillis });
+        phase = 'allocate';
         const state = await prepareExecutionAllocation(
           backend,
           configuration,
@@ -224,6 +228,7 @@ export function createExecutionSkillClient(
         );
         if (state !== 'ready') throw new Error(`execution-allocation-${state}`);
 
+        phase = 'stage';
         for (const file of stagedFiles) {
           await backend.writeFile(
             {
@@ -255,6 +260,7 @@ export function createExecutionSkillClient(
           { signal },
         );
 
+        phase = 'run';
         const run = await runJob(
           backend,
           { ...allocation, jobId: randomUUID() },
@@ -284,6 +290,7 @@ export function createExecutionSkillClient(
           });
         }
 
+        phase = 'inspect';
         const inspected = await runJob(
           backend,
           { ...allocation, jobId: randomUUID() },
@@ -316,6 +323,7 @@ export function createExecutionSkillClient(
           if (totalOutputBytes > maxOutputBytes) return { kind: 'failed', error: 'output-limit' };
         }
 
+        phase = 'collect';
         const outputFiles: { path: string; content: string }[] = [];
         let collectedBytes = 0;
         for (const entry of manifest.data.files) {
@@ -334,8 +342,24 @@ export function createExecutionSkillClient(
           files: outputFiles,
         });
         return result.success ? result.data : { kind: 'failed', error: 'output-limit' };
+      } catch (error) {
+        log('warn', 'activity', 'call_failed', {
+          operation: `skills.execute.${phase}`,
+          outcome: signal.aborted ? 'deadline-elapsed' : 'error',
+          duration_ms: Math.round(performance.now() - started),
+          ...errorAttributes(error),
+        });
+        throw error;
       } finally {
-        await backend.destroy(allocation, { signal: AbortSignal.timeout(60_000) }).catch(() => undefined);
+        try {
+          await backend.destroy(allocation, { signal: AbortSignal.timeout(60_000) });
+        } catch (error) {
+          log('warn', 'activity', 'call_failed', {
+            operation: 'skills.execute.cleanup',
+            outcome: 'error',
+            ...errorAttributes(error),
+          });
+        }
       }
     },
   };

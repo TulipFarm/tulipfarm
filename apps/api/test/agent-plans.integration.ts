@@ -103,7 +103,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
     );
     await app.ready();
     for (const path of [
-      '/v1/workspaces/{workspaceId}/conversations/{chatId}/plans',
       '/v1/workspaces/{workspaceId}/agent-plans/{planId}',
       '/v1/workspaces/{workspaceId}/agent-plans/{planId}/control',
     ])
@@ -120,15 +119,6 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         payload,
       });
 
-    const list = await app.inject({
-      url: `/v1/workspaces/${workspace.id}/conversations/${chatId}/plans`,
-      headers: as(viewer),
-    });
-    assert.equal(list.statusCode, 200);
-    assert.deepEqual(
-      list.json().plans.map(plan => [plan.id, plan.title, plan.counts.total]),
-      [[created.id, 'Build a waitlist', 2]],
-    );
     const viewed = await read(viewer);
     assert.equal(viewed.statusCode, 200);
     assert.equal(viewed.json().canControl, false);

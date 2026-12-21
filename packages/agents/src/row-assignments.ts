@@ -75,6 +75,7 @@ type Starter = (
     limits: typeof runLimits;
     sources: RowFileSource[];
   },
+  tableId: string,
 ) => Promise<{ id: string }>;
 type Pauser = (workspaceId: string, userId: string, taskId: string) => Promise<unknown>;
 
@@ -1095,13 +1096,18 @@ export function createRowAssignments(options: {
     for (const claimed of await claim(workspaceId)) {
       let task: { id: string };
       try {
-        task = await options.start(workspaceId, claimed.userId, {
-          requestId: claimed.requestId,
-          agentId: claimed.agentId,
-          text: claimed.text,
-          sources: claimed.sources,
-          limits: { ...runLimits, credits: claimed.credits },
-        });
+        task = await options.start(
+          workspaceId,
+          claimed.userId,
+          {
+            requestId: claimed.requestId,
+            agentId: claimed.agentId,
+            text: claimed.text,
+            sources: claimed.sources,
+            limits: { ...runLimits, credits: claimed.credits },
+          },
+          claimed.tableId,
+        );
       } catch (error) {
         const code = error instanceof Error ? ('code' in error ? String(error.code) : error.name) : '';
         await record(

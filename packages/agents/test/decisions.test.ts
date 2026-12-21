@@ -27,6 +27,7 @@ import {
   isGatedSideEffectTool,
   judgeEvalPassWithJev,
   judgeEvalStatusWithJev,
+  noteSkillPreload,
   preloadSkills,
   preloadTools,
   recordDecisionDrift,
@@ -258,6 +259,28 @@ test('drift helpers classify agreement, bucket confidence, and sample asynchrono
     ),
     true,
   );
+});
+
+test('skill decisions distinguish selection from loading without logging workspace IDs', t => {
+  const lines = [];
+  const write = process.stdout.write.bind(process.stdout);
+  t.mock.method(process.stdout, 'write', (line, ...args) => {
+    if (typeof line !== 'string' || !line.startsWith('{"level":')) return write(line, ...args);
+    lines.push(line);
+    return true;
+  });
+  noteSkillPreload('chat', [{ id: 'lint' }], ['lint', workspaceId], [{ id: 'lint' }]);
+  noteSkillPreload('agent', [{ id: 'lint' }], ['lint'], []);
+  noteSkillPreload('agent', [], [], []);
+  const records = lines.map(line => JSON.parse(line));
+  assert.equal(records[0].operation, 'chat.skill-preload');
+  assert.equal(records[0]['decision.selected_skills'], 'lint,workspace');
+  assert.equal(records[0]['decision.loaded_skills'], 'lint');
+  assert.equal(records[0].outcome, 'partial');
+  assert.equal(records[1].operation, 'agent.skill-preload');
+  assert.equal(records[1].outcome, 'not-loaded');
+  assert.equal(records[2].outcome, 'none');
+  assert.ok(!lines.join('').includes(workspaceId));
 });
 
 test('preloadSkills ranks matching skills above 0.6 and caps at 3', async t => {

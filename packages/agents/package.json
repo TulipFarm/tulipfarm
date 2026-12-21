@@ -263,6 +263,10 @@
       "types": "./dist/subagent-contracts.d.ts",
       "default": "./dist/subagent-contracts.js"
     },
+    "./learning-rollout": {
+      "types": "./dist/learning-rollout.d.ts",
+      "default": "./dist/learning-rollout.js"
+    },
     "./task-contracts": {
       "types": "./dist/task-contracts.d.ts",
       "default": "./dist/task-contracts.js"

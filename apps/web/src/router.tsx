@@ -451,7 +451,7 @@ export const slackLinkRoute = createRoute({
 const createWorkspaceRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/create-workspace',
-  validateSearch: authSearch,
+  validateSearch: (search: Record<string, unknown>) => ({ ...authSearch(search), ...helloSearch(search) }),
   beforeLoad: async ({ location }) => {
     preloadRouteCode(location.pathname);
     const session = await loadSignedInSession();
@@ -588,12 +588,12 @@ const helloRoute = createRoute({
     if (!session.user.name.trim())
       throw redirect({
         to: '/complete-profile',
-        search: { redirect: invitation ?? '/' },
+        search: { redirect: invitation ?? (search.prompt ? location.href : '/') },
         replace: true,
       });
     if (invitation) throw redirect({ href: invitation, replace: true });
     const destination = await (await loadSessionLayer()).defaultWorkspaceDestination('/', session);
-    if (destination === '/create-workspace') throw redirect({ to: '/create-workspace', replace: true });
+    if (destination === '/create-workspace') throw redirect({ to: '/create-workspace', search, replace: true });
     throw redirect({
       to: '/$workspaceSlug',
       params: { workspaceSlug: destination.slice(1) },

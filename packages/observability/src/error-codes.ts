@@ -1,6 +1,11 @@
 import { modelErrorClass, modelErrorClasses } from './model-errors.ts';
 
 const codes = new Set<string>([
+  'execution-outcome-unknown',
+  'deadline',
+  'interrupted',
+  'output-limit',
+  'invalid-output',
   'closed',
   'queue_full',
   'wait_timeout',

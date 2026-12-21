@@ -5,11 +5,28 @@ import { useWorkspaceChanges } from '@/features/workspaces/changes';
 
 export function CreateWorkspacePage() {
   const { data: session } = authClient.useSession();
-  const { redirect } = useSearch({ from: '/create-workspace' });
-  return session ? <SignedInCreateWorkspace redirectAfter={redirect} /> : <GuidedOnboarding mode="fresh-user" />;
+  const { redirect, prompt } = useSearch({ from: '/create-workspace' });
+  return session ? (
+    <SignedInCreateWorkspace redirectAfter={redirect} prompt={prompt ?? null} />
+  ) : (
+    <GuidedOnboarding mode="fresh-user" initialPrompt={prompt ?? null} />
+  );
 }
 
-function SignedInCreateWorkspace({ redirectAfter }: { redirectAfter: string | undefined }) {
+function SignedInCreateWorkspace({
+  redirectAfter,
+  prompt,
+}: {
+  redirectAfter: string | undefined;
+  prompt: string | null;
+}) {
   const changes = useWorkspaceChanges();
-  return <GuidedOnboarding mode="new-workspace" redirectAfter={redirectAfter} onWorkspaceCreated={changes.changed} />;
+  return (
+    <GuidedOnboarding
+      mode="new-workspace"
+      initialPrompt={prompt}
+      redirectAfter={redirectAfter}
+      onWorkspaceCreated={changes.changed}
+    />
+  );
 }

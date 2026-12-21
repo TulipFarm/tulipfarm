@@ -740,7 +740,7 @@ export function createAgentStore(storage: AgentStorage, externalGuard?: External
       await requireAgentRunHistory(transaction, actor, run.id);
       if (run.task_id) await requireTaskInvocation(transaction, actor, run.agent_id);
       await liveActivation(transaction, run.activation_id, actor);
-      await resolveRunProcedures(transaction, run.id);
+      const procedures = await resolveRunProcedures(transaction, run.id);
       const definition = agentDefinitionSchema.parse(
         (
           await transaction.client.query(
@@ -764,7 +764,7 @@ export function createAgentStore(storage: AgentStorage, externalGuard?: External
         throw new AccessDenied();
       if (value.call.tool === 'skills.read') {
         const call = value.call;
-        const selected = definition.skills?.find(selection => selection.id === call.skillId);
+        const selected = procedures.find(selection => selection.id === call.skillId);
         if (
           (automaticSkillRead || uuidSchema.safeParse(call.skillId).success) &&
           (!selected || selected.revision !== call.revision)

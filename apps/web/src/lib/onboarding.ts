@@ -70,12 +70,14 @@ export async function completeOnboarding(token: string, challengeToken: string) 
   return workspaceSchema.parse(await request('complete', { token, ...(challengeToken ? { challengeToken } : {}) }));
 }
 
-export async function saveOnboardingOperation(
-  token: string,
-  workspaceId: string,
-  operation: NonNullable<SaveOnboardingDetails['operation']>,
-) {
-  await request('preferences', { token, workspaceId, operation });
+export function firstChatState(prompt?: string | null) {
+  return { firstChat: prompt ? { prompt } : {} };
+}
+
+declare module '@tanstack/react-router' {
+  interface HistoryState {
+    firstChat?: { prompt?: string };
+  }
 }
 
 const continueKey = 'tulipfarm:continue-onboarding';
