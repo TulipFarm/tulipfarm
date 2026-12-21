@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { AccessDenied, SourceAuthorizationUnavailable, uuidSchema } from '@tulipfarm/access';
 import { createAgentAuthoring } from '@tulipfarm/agents/authoring';
 import { createSavedAgentService } from '@tulipfarm/agents/saved-service';
+import { repositoryGrants, repositoryGrantScope, repositoryGrantSelection } from '@tulipfarm/agents/repository-grants';
 import { retryModelSchema, retryModelReceiptSchema } from '@tulipfarm/agents/chat';
 import { chatInputSchema, chatReceiptSchema, chatStatusSchema } from '@tulipfarm/agents/chat-contracts';
 import { executionPolicySchema, maximumTaskLimits, scopeSchema, taskLimitsSchema } from '@tulipfarm/agents/contracts';
@@ -150,6 +151,27 @@ export function registerAgents(
       return reply.code(503).send({ error: 'agent-operation-unavailable' });
     });
     const base = '/workspaces/:workspaceId/agents';
+    const grants = repositoryGrants(dependencies.runtime);
+    const grantParams = workspace.extend(repositoryGrantScope.shape);
+    const grantPath = `${base}/:agentId/repository-grants/:repositoryId/:identityId/:revision`;
+    routes.get(
+      grantPath,
+      { schema: schema('getAgentRepositoryGrantsV1', grantParams, repositoryGrantSelection) },
+      request => {
+        const { workspaceId, ...target } = grantParams.parse(request.params);
+        return grants.read(workspaceId, user(request), target);
+      },
+    );
+    routes.put(
+      grantPath,
+      { schema: schema('replaceAgentRepositoryGrantsV1', grantParams, success, repositoryGrantSelection) },
+      async request => {
+        const { workspaceId, ...target } = grantParams.parse(request.params);
+        const { actions } = repositoryGrantSelection.parse(request.body);
+        await grants.replace(workspaceId, user(request), target, actions);
+        return { saved: true };
+      },
+    );
     const setupCommand = workspace.extend({ commandId: uuidSchema });
     routes.get(
       `${base}/setup-commands/:commandId`,

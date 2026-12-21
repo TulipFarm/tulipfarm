@@ -11,6 +11,8 @@ const scope = z.strictObject({
   identityId: providerId,
 });
 const action = z.enum(['repair', 'review', 'resolve', 'approve', 'merge']);
+export const repositoryGrantScope = scope;
+export const repositoryGrantSelection = z.strictObject({ actions: z.array(action).max(action.options.length) });
 type Scope = z.infer<typeof scope>;
 type Action = z.infer<typeof action>;
 
@@ -28,6 +30,17 @@ async function current(tx: AgentTransaction, actor: HumanActor, target: Scope) {
 
 export function repositoryGrants(runtime: AgentStorage) {
   return {
+    async read(workspaceId: string, user: string | HumanActor, input: Scope) {
+      const target = scope.parse(input);
+      return withHuman(runtime, workspaceId, user, 'read', async (tx, actor) => {
+        if (tx.commonVersion < 169 || !(await current(tx, actor, target))) return { actions: [] };
+        const result = await tx.client.query(
+          `SELECT action FROM ${relation(tx, 'tf_agent_repository_grants')} WHERE membership_id=$1 AND agent_id=$2 AND repository_id=$3 AND identity_id=$4 AND revision=$5 ORDER BY action`,
+          [actor.membershipId, target.agentId, target.repositoryId, target.identityId, target.revision],
+        );
+        return repositoryGrantSelection.parse({ actions: result.rows.map(row => row.action) });
+      });
+    },
     async replace(workspaceId: string, user: string | HumanActor, input: Scope, actions: readonly Action[]) {
       const target = scope.parse(input);
       const selected = z

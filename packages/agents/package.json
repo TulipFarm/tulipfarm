@@ -367,6 +367,10 @@
       "types": "./dist/authoring.d.ts",
       "default": "./dist/authoring.js"
     },
+    "./repository-grants": {
+      "types": "./dist/repository-grants.d.ts",
+      "default": "./dist/repository-grants.js"
+    },
     "./saved-service": {
       "types": "./dist/saved-service.d.ts",
       "default": "./dist/saved-service.js"
