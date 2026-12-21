@@ -22,6 +22,7 @@ export type ExecutionJobOutput = {
 
 const defaultPollMs = 200;
 const defaultLongestPollMs = 2_000;
+const maxConsecutivePollErrors = 5;
 
 export function resolveExecutionProfile(configuration: RunnableExecutionConfiguration, id?: string): ExecutionProfile {
   const { policy } = configuration;
@@ -112,10 +113,16 @@ export async function runExecutionJob(
     { signal },
   );
   let wait = defaultPollMs;
+  let pollErrors = 0;
   while (state.state === 'running') {
     await delay(wait, undefined, { signal });
     wait = Math.min(wait * 2, defaultLongestPollMs);
-    state = await backend.inspectJob(job, { signal });
+    try {
+      state = await backend.inspectJob(job, { signal });
+      pollErrors = 0;
+    } catch (error) {
+      if (signal.aborted || ++pollErrors >= maxConsecutivePollErrors) throw error;
+    }
   }
   const streams = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
   let after = 0;
