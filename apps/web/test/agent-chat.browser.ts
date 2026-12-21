@@ -250,6 +250,9 @@ test('starting a new chat from an agent page creates and stays on the chat', { t
       .waitFor();
     assert.equal(createdBodies.length, 1);
     assert.equal(createdBodies[0]?.id, firstChatId);
+    await page.getByRole('button', { name: 'Recent chats', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Draft a weekly star growth update', exact: true }).click();
+    await page.waitForURL(`${origin}/${workspace.slug}/agents/${agentId}/chats/${firstChatId}`);
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();
