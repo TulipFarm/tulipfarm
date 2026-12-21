@@ -444,6 +444,7 @@ test('isolated buildApp documents success responses for all route groups while d
   });
   const app = buildApp({
     agentModel: null,
+    consumeAdmission: async () => null,
     modelCatalog: {
       modelCatalogSnapshot: async () => assert.fail('Unauthenticated requests must not acquire a catalog snapshot'),
     },

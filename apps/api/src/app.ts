@@ -108,6 +108,7 @@ function nativeOperation({
 export function buildApp(
   options: {
     agentModel?: ModelContinuity | null;
+    consumeAdmission?: ReturnType<typeof registerAbuseProtection>;
     modelFamilyEligibility?: ModelFamilyEligibility;
     modelCatalog?: Pick<
       ModelCatalogDependencies,
@@ -197,7 +198,8 @@ export function buildApp(
       const models = createModelConfiguration({ pool: auth.pool, workspaces: () => workspaceStorage });
       if (options.agentModel === undefined) v1.addHook('onReady', models.registerModelBundle);
       registerOfficialSkillsSync(v1, auth.pool);
-      configureAdmission(auth.auth, registerAbuseProtection(v1, auth.auth));
+      const consume = registerAbuseProtection(v1, auth.auth);
+      configureAdmission(auth.auth, options.consumeAdmission ?? consume);
       registerPublicGuide(v1, auth);
       v1.register(async business => {
         protectBusinessRequests(business);
