@@ -46,7 +46,14 @@ export function pullRequest(operation: PullWrite) {
         method: 'POST',
         body: { body: operation.body },
       };
-    case 'pull.review':
+    case 'pull.review': {
+      const marker = operation.body.match(/\n\n<!-- tulipfarm:([a-f0-9-]+:\d+) -->$/)?.[1];
+      const comments = marker
+        ? operation.comments?.map((comment, index) => ({
+            ...comment,
+            body: `${comment.body}\n\n<!-- tulipfarm:${marker}:${index} -->`,
+          }))
+        : operation.comments;
       return {
         path: `${path}/reviews`,
         method: 'POST',
@@ -54,9 +61,10 @@ export function pullRequest(operation: PullWrite) {
           body: operation.body,
           commit_id: operation.headSha,
           event: operation.event,
-          ...(operation.comments ? { comments: operation.comments } : {}),
+          ...(comments ? { comments } : {}),
         },
       };
+    }
     case 'pull.request-reviewers':
       return {
         path: `${path}/requested_reviewers`,

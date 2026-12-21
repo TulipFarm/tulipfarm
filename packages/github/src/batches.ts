@@ -451,7 +451,10 @@ export function createGitHubBatches(options: BatchOptions) {
       for (const action of value.actions) if (action.kind === 'release.asset-upload') releaseUploadBytes(action);
       if (
         value.actions.some(
-          action => 'body' in action && rejectsBodyMarker(action) && action.body.includes('<!-- tulipfarm:'),
+          action =>
+            ('body' in action && rejectsBodyMarker(action) && action.body.includes('<!-- tulipfarm:')) ||
+            (action.kind === 'pull.review' &&
+              action.comments?.some(comment => comment.body.includes('<!-- tulipfarm:'))),
         )
       )
         throw new GitHubBatchError(
