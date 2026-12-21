@@ -153,6 +153,74 @@ export function createGitHubReads(options: {
     };
   }
   return {
+    async taskCodingShipping(
+      workspaceId: string,
+      actor: HumanActor,
+      origin: {
+        taskId: string;
+        generation: number;
+        runId: string;
+        callId: string;
+        login: string;
+        number: number;
+        headSha: string;
+      },
+    ) {
+      denyMcpEgress();
+      const context = { taskId: origin.taskId };
+      const check = async (tx: AuthorizationTransaction, owner: HumanActor) => {
+        const runId = await requireGitHubTaskExecution(tx, owner, origin.taskId, origin.generation, 'coding.run');
+        if (runId !== origin.runId) throw new AccessDenied();
+        const call = (
+          await tx.client.query(
+            `SELECT call->>'repository' AS repository FROM ${table(tx, 'tf_agent_tool_calls')}
+          WHERE id=$1 AND run_id=$2 AND status='waiting' AND call->>'tool'='coding.run'
+          AND call->>'completion' IN ('ready','merge') AND call->>'pullRequest'='true'`,
+            [origin.callId, runId],
+          )
+        ).rows[0];
+        if (!call) throw new AccessDenied();
+        return z.string().parse(call.repository);
+      };
+      const target = await authorized(workspaceId, actor, context, async (tx, owner) => {
+        const repository = await check(tx, owner);
+        const source = await sourceFor(tx, owner, origin, 'github.personal.read');
+        return { repository, source };
+      });
+      const recheck = async (tx: AuthorizationTransaction, owner: HumanActor) => {
+        if ((await check(tx, owner)) !== target.repository) throw new AccessDenied();
+        await requireExecution(tx, owner, origin, target.source, 'github.personal.read');
+        await requireGitHubSources(tx, [{ kind: 'private-task', taskId: origin.taskId }]);
+      };
+      const [owner, repo] = target.repository.split('/');
+      const operation = githubReadSchema.parse({
+        kind: 'pull.shipping',
+        owner,
+        repo,
+        number: origin.number,
+        headSha: origin.headSha,
+      });
+      const result = await options.accounts.withReadCredential(
+        workspaceId,
+        actor,
+        target.source.accountId,
+        async credential => {
+          if (credential.identity.login.toLowerCase() !== origin.login.toLowerCase()) throw new AccessDenied();
+          return dispatchGitHubRead({
+            operation,
+            credential,
+            fetcher: async (url, init) => {
+              await authorized(workspaceId, actor, context, recheck);
+              return (options.fetcher ?? fetch)(url, init);
+            },
+          });
+        },
+        target.source.generation,
+        recheck,
+      );
+      await authorized(workspaceId, actor, context, recheck);
+      return shippingPull.parse(result.data);
+    },
     async codingShipping(
       workspaceId: string,
       actor: HumanActor,

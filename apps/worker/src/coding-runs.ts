@@ -55,11 +55,40 @@ export type CodingRunStart = (workspaceId: string, runId: string) => Promise<voi
 export type TaskCodingRunWorkflowInput = {
   workspaceId: string;
   taskId: string;
+  generation: number;
   runId: string;
   callId: string;
   actor: { kind: 'human'; userId: string; membershipId: string };
   call: CodingRunCall;
 };
+
+type TaskPullCheckpoint = {
+  branch: string;
+  login: string;
+  deadline: number;
+  pullRequest: { number: number; url: string; headSha: string; repositoryId: number; pullRequestId: number };
+};
+
+function shippingDecision(
+  pull: Awaited<ReturnType<ReturnType<typeof githubChatReads>['codingShipping']>>,
+  branch: string,
+  completion: CodingRunCall['completion'],
+) {
+  if (pull.headRefName !== branch) return { status: 'blocked' as const, message: 'The pull request branch changed.' };
+  if (pull.merged && pull.mergeCommit) return { status: 'merged' as const, mergeSha: pull.mergeCommit.oid };
+  if (pull.state === 'CLOSED')
+    return { status: 'blocked' as const, message: 'The pull request was closed without merging.' };
+  if (
+    completion === 'ready' &&
+    !pull.isDraft &&
+    pull.mergeable === 'MERGEABLE' &&
+    pull.mergeStateStatus === 'CLEAN' &&
+    pull.reviewDecision === 'APPROVED' &&
+    pull.commits.nodes[0].commit.statusCheckRollup?.state === 'SUCCESS'
+  )
+    return { status: 'ready' as const };
+  return null;
+}
 
 export function codingRunServices(
   runtime: ConversationRuntime,
@@ -234,35 +263,58 @@ export function createCodingRunActivities(
         turnId: run.turnId,
         runId,
       });
-      if (pull.headRefName !== branch) throw new Error('coding-branch-changed');
-      if (pull.merged && pull.mergeCommit) {
-        await settleCodingObjective(runtime, workspaceId, runId, {
-          status: 'merged',
-          headSha,
-          mergeSha: pull.mergeCommit.oid,
-        });
-      } else if (pull.state === 'CLOSED') {
-        await settleCodingObjective(runtime, workspaceId, runId, {
-          status: 'blocked',
-          headSha,
-          message: 'The pull request was closed without merging.',
-        });
-      } else if (
-        run.completion === 'ready' &&
-        !pull.isDraft &&
-        pull.mergeable === 'MERGEABLE' &&
-        pull.mergeStateStatus === 'CLEAN' &&
-        pull.reviewDecision === 'APPROVED' &&
-        pull.commits.nodes[0].commit.statusCheckRollup?.state === 'SUCCESS'
-      ) {
-        await settleCodingObjective(runtime, workspaceId, runId, { status: 'ready', headSha });
-      } else return { waiting: true };
+      const decision = shippingDecision(pull, branch, run.completion);
+      if (!decision) return { waiting: true };
+      await settleCodingObjective(runtime, workspaceId, runId, { ...decision, headSha });
+      return { waiting: false };
+    },
+    async reconcileTaskCodingRun(input: TaskCodingRunWorkflowInput, checkpoint: TaskPullCheckpoint) {
+      const { pullRequest, branch, login, deadline } = checkpoint;
+      const decision =
+        Date.now() >= deadline
+          ? { status: 'blocked' as const, message: 'The pull request wait expired. Check the PR before retrying.' }
+          : shippingDecision(
+              await githubChatReads(runtime).taskCodingShipping(input.workspaceId, input.actor, {
+                taskId: input.taskId,
+                generation: input.generation,
+                callId: input.callId,
+                runId: input.runId,
+                number: pullRequest.number,
+                headSha: pullRequest.headSha,
+                login,
+              }),
+              branch,
+              input.call.completion,
+            );
+      if (!decision) return { waiting: true };
+      await settleTask(input, {
+        status: decision.status === 'blocked' ? 'failed' : 'completed',
+        branch,
+        pullRequest,
+        message:
+          decision.status === 'blocked'
+            ? decision.message
+            : decision.status === 'merged'
+              ? `Merged ${pullRequest.url} at ${decision.mergeSha}.`
+              : `${pullRequest.url} is ready for merge.`,
+        files: [],
+        diff: '',
+        diffTruncated: false,
+      });
       return { waiting: false };
     },
     async runTaskCodingRun(input: TaskCodingRunWorkflowInput) {
       const context = Context.current();
       const heartbeat = setInterval(() => context.heartbeat(), 20_000);
       try {
+        const shipping = input.call.completion && input.call.completion !== 'open';
+        if (shipping && (input.call.githubSecret || input.generation === undefined)) {
+          await settleTask(input, {
+            status: 'github-account-required',
+            instruction: 'Use a connected personal GitHub account to monitor a pull request.',
+          });
+          return;
+        }
         const plan = await resolveCodingPlan(services, input.workspaceId, input.actor.membershipId, input.call.agent);
         if (!plan) {
           await settleTask(input, {
@@ -373,6 +425,15 @@ export function createCodingRunActivities(
             fork?.owner,
           ).catch(() => ({ ok: false as const, status: 0, message: 'network error' }));
           const baseResult = taskCodingRunResult(outcome, { preservePushFailed: true });
+          if (shipping && pullRequestResult.ok) {
+            const { ok: _ok, ...pullRequest } = pullRequestResult;
+            return {
+              branch,
+              pullRequest,
+              login: account.login,
+              deadline: Date.now() + 7 * 24 * 60 * 60 * 1000,
+            } satisfies TaskPullCheckpoint;
+          }
           await settleTask(input, {
             ...baseResult,
             ...(pullRequestResult.ok

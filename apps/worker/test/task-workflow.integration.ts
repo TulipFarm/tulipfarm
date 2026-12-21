@@ -9,6 +9,67 @@ import { createTaskComposition } from '../dist/task-composition.js';
 
 const workflowsPath = fileURLToPath(new URL('../dist/workflows.js', import.meta.url));
 test(
+  'a saved task retains the PR target across a wake without repeating the coding phase',
+  { timeout: 30000 },
+  async t => {
+    const address = process.env.TASK_TEST_TEMPORAL_ADDRESS;
+    assert.ok(address);
+    const connection = await NativeConnection.connect({ address });
+    const clientConnection = await Connection.connect({ address });
+    t.after(async () => {
+      await clientConnection.close();
+      await connection.close();
+    });
+    const client = new Client({ connection: clientConnection });
+    const taskQueue = randomUUID(),
+      input = {
+        workspaceId: randomUUID(),
+        taskId: randomUUID(),
+        callId: randomUUID(),
+        runId: randomUUID(),
+        call: { completion: 'merge' },
+      };
+    const checkpoint = { branch: 'feature', pullRequest: { number: 7, headSha: 'a'.repeat(40) } };
+    const calls = [];
+    const worker = await Worker.create({
+      connection,
+      taskQueue,
+      workflowsPath,
+      activities: {
+        runTaskCodingRun: async () => {
+          calls.push('sandbox');
+          return checkpoint;
+        },
+        reconcileTaskCodingRun: async (ids, saved) => {
+          assert.deepEqual(ids, input);
+          assert.deepEqual(saved, checkpoint);
+          calls.push('read');
+          return { waiting: calls.length === 2 };
+        },
+        interruptTaskCodingRun: async () => calls.push('interrupted'),
+      },
+    });
+    await worker.runUntil(async () => {
+      const handle = await client.workflow.start('taskCodingRun', {
+        workflowId: randomUUID(),
+        taskQueue,
+        args: [input],
+        workflowExecutionTimeout: '15 seconds',
+      });
+      for (let i = 0; i < 100; i++) {
+        const { events } = await handle.fetchHistory();
+        if (events.some(event => event.timerStartedEventAttributes)) break;
+        if (events.some(event => event.workflowExecutionCompletedEventAttributes))
+          assert.fail('saved task lost the PR wait');
+        await delay(50);
+      }
+      await handle.signal('wakeCodingRun');
+      await handle.result();
+      assert.deepEqual(calls, ['sandbox', 'read', 'read']);
+    });
+  },
+);
+test(
   'a coding objective resumes on duplicate signals after worker replacement without reopening the sandbox',
   { timeout: 45000 },
   async t => {
