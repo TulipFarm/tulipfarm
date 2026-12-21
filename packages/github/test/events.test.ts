@@ -43,6 +43,38 @@ const filter = () => ({
 });
 const failure = code => error => error instanceof GitHubEventError && error.code === code;
 
+test('completed checks require an unambiguous repository and current PR revision', () => {
+  const sha = 'a'.repeat(40);
+  const target = { number: 42, base: { repo: { id: 10 } }, head: { sha } };
+  for (const event of ['check_run', 'check_suite']) {
+    const normalize = pulls =>
+      normalizeGitHubEvent(event, {
+        ...payload(),
+        action: 'completed',
+        [event]: {
+          id: 91,
+          head_sha: sha,
+          conclusion: 'failure',
+          pull_requests: pulls,
+          output: { text: 'never retained' },
+        },
+      });
+    for (const pulls of [[], [target, { ...target, number: 43 }]]) assert.equal(normalize(pulls).kind, 'ignored');
+    assert.throws(() => normalize([{ ...target, base: { repo: { id: 11 } } }]), failure('event-context-mismatch'));
+    const pending = normalize([target]);
+    assert.equal(pending.kind, 'pull-request-required');
+    assert.doesNotMatch(JSON.stringify(pending), /never retained/);
+    const current = value =>
+      completeGitHubPullRequestEvent(pending, { ...pull(), head: { ref: 'feature', sha: value } });
+    assert.throws(() => current('b'.repeat(40)), failure('event-context-mismatch'));
+    const completed = current(sha);
+    assert.equal(completed.fields['check.id'], '91');
+    assert.equal(completed.fields['check.conclusion'], 'failure');
+    assert.ok(matchesGitHubEvent(completed, { ...filter(), events: [{ event, actions: ['completed'] }] }));
+    assert.equal(matchesGitHubEvent(completed, filter()), false);
+  }
+});
+
 test('review replies retain their parent and current revision without confusing the reviewed commit with the head', () => {
   const body = payload();
   const reply = {
