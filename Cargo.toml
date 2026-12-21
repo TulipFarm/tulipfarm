@@ -55,7 +55,6 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "ring", "tls12", "native-tokio"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
-lru = "0.19.2"
 opentelemetry = "=0.33.1"
 opentelemetry-http = { version = "=0.33.1", default-features = false }
 opentelemetry-appender-tracing = "=0.33.1"

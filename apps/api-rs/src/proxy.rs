@@ -1,3 +1,4 @@
+mod conversations;
 mod policy;
 mod snapshot;
 mod workspaces;
@@ -109,7 +110,7 @@ fn entry_route(method: &Method, path: &str) -> Option<EntryRoute> {
 }
 
 fn conversation_label(method: &Method, path: &str) -> &'static str {
-    if method != Method::GET {
+    if !matches!(*method, Method::GET | Method::HEAD) {
         return "fallback";
     }
     let Some(rest) = path.strip_prefix("/v1/workspaces/") else {
@@ -125,7 +126,8 @@ fn conversation_label(method: &Method, path: &str) -> &'static str {
         return "fallback";
     }
     match (parts.next(), parts.next()) {
-        (None, None) => "/v1/workspaces/:workspaceId/conversations/:chatId",
+        (None, None) => conversations::DETAIL,
+        _ if method == Method::HEAD => "fallback",
         (Some("messages"), None) => "/v1/workspaces/:workspaceId/conversations/:chatId/messages",
         (Some("plans"), None) => "/v1/workspaces/:workspaceId/conversations/:chatId/plans",
         _ => "fallback",
@@ -205,6 +207,18 @@ async fn record(State(front): State<Arc<Front>>, mut request: Request, next: Nex
         if native {
             (policy.respond(request, ip, next).await, "rust")
         } else if let Some((address, client)) = &front.fallback {
+            if conversation == conversations::DETAIL {
+                let mut response = conversations::respond(collection.as_deref(), request, ip).await;
+                policy.decorate(&mut response);
+                response.headers_mut().insert(
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static("application/json; charset=utf-8"),
+                );
+                if method == Method::HEAD {
+                    *response.body_mut() = Body::empty();
+                }
+                return (response, "rust");
+            }
             if workspace_request || (entry.is_some() && policy.matches_host(&request, true)) {
                 let mut response = if let Some(collection) = collection {
                     *request.method_mut() = if method == Method::HEAD {

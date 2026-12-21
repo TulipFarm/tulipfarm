@@ -47,12 +47,15 @@ test('workspace entry through the public listener checks live membership and rem
  GRANT CONNECT ON DATABASE ${escapeIdentifier(url.pathname.slice(1))} TO ${role};
  GRANT USAGE ON SCHEMA app TO ${role};
  GRANT SELECT,INSERT,UPDATE ON app.users,app.sessions TO ${role};
+ GRANT DELETE ON app.sessions TO ${role};
  GRANT SELECT,INSERT,UPDATE,DELETE ON app.verifications,app.accounts TO ${role};
+ GRANT SELECT,INSERT,UPDATE,DELETE ON app.api_rate_limits TO ${role};
  GRANT SELECT ON app.workspaces,app.workspace_storage TO ${role}`);
   const key = randomBytes(32);
   const origin = 'http://localhost:5173';
   Object.assign(process.env, {
     NODE_ENV: 'test',
+    API_RATE_LIMIT_PER_MINUTE: '32',
     DATABASE_URL: url.href,
     BETTER_AUTH_SECRET: randomUUID(),
     WORKSPACE_STORAGE_CAPABILITY: 'isolated-v1',
@@ -87,6 +90,8 @@ test('workspace entry through the public listener checks live membership and rem
   });
   const { buildApp } = await import('../src/app.ts');
   app = buildApp({ agentModel: null });
+  let hits = 0;
+  app.server.on('request', () => hits++);
   let revokeAfterAdmission = false;
   let forwarded = false;
   app.addHook('onSend', async (request, reply, payload) => {
@@ -140,6 +145,98 @@ test('workspace entry through the public listener checks live membership and rem
     `UPDATE app.workspaces SET slug='entry',soul_commit=$2,soul_bucket='b',soul_key='k',ready_at=now() WHERE id=$1`,
     [item.id, 'a'.repeat(40)],
   );
+  const chat = randomUUID();
+  const detail = `/v1/workspaces/${item.id}/conversations/${chat}`;
+  await db.platform.query(
+    `INSERT INTO ${qualified(item.names.schema, 'tf_conversations')}(id,owner_user_id,owner_membership_id,next_message_sequence) VALUES($1,$2,$3,1)`,
+    [chat, member.id, membershipId],
+  );
+  async function read(url: string, status: number, cookie: string, method: 'GET' | 'HEAD' = 'GET', extra = {}) {
+    const headers = { origin, cookie, ...extra };
+    const expected = await app.inject({ url, method, headers });
+    assert.equal(expected.statusCode, status);
+    const before = hits;
+    const actual = await front.inject({ url, method, headers });
+    assert.equal(hits, before, 'conversation read contacted Fastify');
+    assert.equal(actual.statusCode, status);
+    assert.ok(actual.headers['x-request-id']);
+    for (const name of [
+      'content-type',
+      'cache-control',
+      'access-control-allow-origin',
+      'access-control-allow-credentials',
+      'set-cookie',
+      'retry-after',
+    ])
+      assert.equal(actual.headers[name], expected.headers[name], name);
+    if (method === 'HEAD') assert.equal(actual.body, '');
+    else assert.deepEqual(actual.json(), expected.json());
+  }
+  await read(detail, 200, member.cookie);
+  await read(detail, 200, member.cookie, 'HEAD', { origin: 'null' });
+  await read(detail, 401, '');
+  await read(detail, 401, member.cookie, 'GET', { 'x-tulipfarm-expected-session': randomUUID() });
+  await read(detail, 404, other.cookie);
+  await read(detail.replace(chat, 'invalid'), 400, member.cookie);
+  for (const suffix of ['/plans', '/messages', '/plans/']) {
+    const before = hits;
+    await front.inject({ url: detail + suffix, headers: { origin, cookie: member.cookie } });
+    assert.equal(hits, before + 1);
+  }
+  const limited = await login('budget@example.test');
+  const reverse = await login('reverse@example.test');
+  const control = await login('control@example.test');
+  const directoryUrl = `/v1/workspaces/${item.id}/governance/directory`;
+  const controlHeaders = { origin, cookie: control.cookie };
+  for (let i = 0; i < 32; i++) {
+    const response = await app.inject({ url: detail, method: i % 2 ? 'HEAD' : 'GET', headers: controlHeaders });
+    assert.equal(response.statusCode, 404);
+  }
+  assert.equal((await app.inject({ url: directoryUrl, headers: controlHeaders })).statusCode, 429);
+  const limitedHeaders = { origin, cookie: limited.cookie };
+  const reverseHeaders = { origin, cookie: reverse.cookie, 'x-workspace-adapter': '0'.repeat(64) };
+  const start = hits;
+  for (let i = 0; i < 32; i++) {
+    const response = await front.inject({ url: directoryUrl, method: i % 2 ? 'HEAD' : 'GET', headers: reverseHeaders });
+    assert.equal(response.statusCode, 404);
+  }
+  assert.equal(hits, start + 32);
+  const deniedDetail = await front.inject({ url: detail, headers: reverseHeaders });
+  assert.equal(hits, start + 32);
+  assert.equal(deniedDetail.statusCode, 429);
+  assert.deepEqual(deniedDetail.json(), { error: 'rate-limit-exceeded' });
+  assert.ok(Number(deniedDetail.headers['retry-after']) > 0);
+  for (let i = 0; i < 32; i++) {
+    const response = await front.inject({ url: detail, method: i % 2 ? 'HEAD' : 'GET', headers: limitedHeaders });
+    assert.equal(response.statusCode, 404);
+  }
+  const nextRead = await front.inject({
+    url: `/v1/workspaces/${item.id}/governance/directory`,
+    headers: limitedHeaders,
+  });
+  assert.equal(nextRead.statusCode, 429, 'workspace reads must share one allowance across owners');
+  assert.ok(Number(nextRead.headers['retry-after']) > 0);
+  assert.equal(hits, start + 33);
+  for (let i = 0; i < 31; i++) {
+    const url = (i % 2 ? directoryUrl : detail).replace(item.id, randomUUID());
+    assert.equal((await front.inject({ url, headers: limitedHeaders })).statusCode, 404);
+  }
+  const exhausted = await front.inject({ url: detail.replace(item.id, randomUUID()), headers: limitedHeaders });
+  assert.equal(exhausted.statusCode, 429);
+  const racing = await login('racing@example.test');
+  const beforeRace = hits;
+  const results = await Promise.all(
+    Array.from({ length: 40 }, (_, i) =>
+      front.inject({
+        url: i % 2 ? directoryUrl.replace(item.id, item.id.toUpperCase()) : detail,
+        method: i % 4 < 2 ? 'HEAD' : 'GET',
+        headers: { origin, cookie: racing.cookie },
+      }),
+    ),
+  );
+  assert.equal(hits, beforeRace + 20);
+  assert.equal(results.filter(response => response.statusCode === 404).length, 32);
+  assert.equal(results.filter(response => response.statusCode === 429).length, 8);
   const request = async (cookie: string, path: string, status: number, body?: unknown) => {
     const method = path.endsWith('/last-used') ? 'PUT' : 'GET';
     const res = await front.inject({ url: `/v1/workspaces/${path}`, method, headers: { origin, cookie } });
@@ -214,8 +311,37 @@ test('workspace entry through the public listener checks live membership and rem
   revokeAfterAdmission = true;
   await request(member.cookie, me, 404, { error: 'not-found' });
   assert.equal(revokeAfterAdmission, false);
+  await read(detail, 404, member.cookie);
   await missing(member.cookie);
   assert.equal(await last(member.id), null);
+  await db.platform.query(`UPDATE app.api_rate_limits SET expires_at=now()-interval '1 second'`);
+  const anonymous = { origin };
+  for (let i = 0; i < 32; i++) {
+    const response = await front.inject({ url: i % 2 ? directoryUrl : detail, headers: anonymous });
+    assert.equal(response.statusCode, 401);
+  }
+  assert.equal((await front.inject({ url: detail, headers: anonymous })).statusCode, 429);
+  assert.equal((await front.inject({ url: directoryUrl, headers: anonymous })).statusCode, 429);
+  const changed = { ...limitedHeaders, 'x-tulipfarm-expected-session': randomUUID() };
+  for (let i = 34; i < 320; i++) {
+    const response = await front.inject({
+      url: i % 2 ? directoryUrl : detail,
+      headers: { ...changed, 'x-forwarded-for': `192.0.2.${i % 250}` },
+    });
+    assert.equal(response.statusCode, 401);
+  }
+  for (const url of [detail, directoryUrl])
+    assert.equal((await front.inject({ url, headers: changed })).statusCode, 429);
+  await db.databaseAdmin.query(`REVOKE UPDATE ON app.api_rate_limits FROM ${role}`);
+  for (const url of [detail, directoryUrl]) {
+    const before = hits;
+    const response = await front.inject({ url, headers: limitedHeaders });
+    assert.equal(hits, before + Number(url === directoryUrl));
+    assert.equal(response.statusCode, 500);
+    assert.deepEqual(response.json(), { error: 'internal-server-error' });
+  }
+  await db.databaseAdmin.query(`GRANT UPDATE ON app.api_rate_limits TO ${role}`);
+  await db.platform.query(`UPDATE app.api_rate_limits SET expires_at=now()-interval '1 second'`);
   await db.platform.query(`UPDATE ${memberships} SET removed_at=NULL WHERE id=$1`, [membershipId]);
   await db.platform.query(
     "UPDATE app.workspace_storage SET stage='unavailable',disabled_at=now(),disabled_operation_id=gen_random_uuid() WHERE workspace_id=$1",
@@ -223,4 +349,5 @@ test('workspace entry through the public listener checks live membership and rem
   );
   await missing(member.cookie);
   assert.equal(await last(member.id), null);
+  await read(detail, 404, member.cookie);
 });

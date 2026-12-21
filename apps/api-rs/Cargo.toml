@@ -33,7 +33,8 @@ tulipfarm-workspaces.workspace = true
 url.workspace = true
 uuid.workspace = true
 
-[dev-dependencies]
 percent-encoding.workspace = true
 tulipfarm-admission.workspace = true
+
+[dev-dependencies]
 tempfile.workspace = true

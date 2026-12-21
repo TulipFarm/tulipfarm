@@ -216,11 +216,14 @@ for (const isolated of [false, true]) {
     ])
       delete process.env[key];
     let storageReads = 0;
+    let admissionCharges = 0;
     for (const method of ['query', 'connect'])
       t.mock.method(Pool.prototype, method, async sql => {
-        storageReads++;
-        if (typeof sql === 'string' && sql.includes('INSERT INTO app.api_rate_limits'))
+        if (typeof sql === 'string' && sql.includes('INSERT INTO app.api_rate_limits')) {
+          admissionCharges++;
           return { rows: [{ current: 1, ttl: 60_000 }] };
+        }
+        storageReads++;
         throw new Error('Database access blocked in composition test');
       });
     const app = buildApp({ agentModel: null });
@@ -285,6 +288,7 @@ for (const isolated of [false, true]) {
     for (const { path, method, operation } of signedIn) {
       const before = sessionReads;
       const beforeStorage = storageReads;
+      const beforeCharges = admissionCharges;
       const response = await app.inject({
         method: method.toUpperCase(),
         url: path === '/v1/workspaces' ? '/v1/internal/workspace-policy' : path.replace(/\{[^}]+\}/g, () => id),
@@ -296,6 +300,7 @@ for (const isolated of [false, true]) {
       assert.deepEqual(response.json(), { error: 'session-changed' }, operation.operationId);
       assert.equal(sessionReads, before + 1, operation.operationId);
       assert.equal(storageReads, beforeStorage, operation.operationId);
+      assert.ok(admissionCharges - beforeCharges <= 1, operation.operationId);
     }
     const before = sessionReads;
     const live = await app.inject({

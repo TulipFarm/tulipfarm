@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import helmet from '@fastify/helmet';
 import cors from '@fastify/cors';
 import { workspaceAdapter } from './workspace-adapter.ts';
@@ -9,6 +10,8 @@ import { z } from 'zod';
 import { SourceAuthorizationUnavailable } from '@tulipfarm/access';
 import { StorageUnavailableError, transientStorageError } from '@tulipfarm/workspace-storage/runtime';
 import { publicGuideOrigins } from './public-guide-config.ts';
+import type { createAbuseLimiter } from './abuse.ts';
+import { isolatedStorageEnabled } from '@tulipfarm/workspaces/storage';
 
 declare module 'fastify' {
   interface FastifyContextConfig {
@@ -84,7 +87,8 @@ export function requestBoundaryError(error: unknown, reply: FastifyReply): boole
 
 export function registerSecurity(app: FastifyInstance, webOrigin: string) {
   type Reader = Parameters<typeof requestSession<{ user: { id: string }; session: { id: string } } | null>>[1];
-  let reader: Reader | undefined;
+  type Consume = ReturnType<typeof createAbuseLimiter>;
+  let admission: { reader: Reader; consume: Consume; isolated: boolean } | undefined;
   app.addHook('onRequest', (request, _reply, done) => {
     if (request.routeOptions.config?.appServerHeaders !== true)
       for (const name of appServerHeaders) delete request.raw.headers[name];
@@ -129,28 +133,12 @@ export function registerSecurity(app: FastifyInstance, webOrigin: string) {
     const general = app.createRateLimit();
     const diagnostics = app.createRateLimit({ max: 6, timeWindow: 60_000 });
     const lane = (request: FastifyRequest) => (['GET', 'HEAD'].includes(request.method) ? 'read' : 'write');
-    const principals = new WeakMap<FastifyRequest, string>();
-    const address = app.createRateLimit({
-      max: max * 10,
-      keyGenerator: request => `${lane(request)}:${normalizeIP(request.ip)}`,
-    });
-    const account = app.createRateLimit({
-      max: max * 2,
-      keyGenerator: request => JSON.stringify([lane(request), principals.get(request)]),
-    });
-    const workspace = app.createRateLimit({
-      max,
-      keyGenerator: request =>
-        JSON.stringify([
-          lane(request),
-          principals.get(request),
-          (request.params as { workspaceId: string }).workspaceId,
-        ]),
-    });
-    async function exceeded(request: FastifyRequest, reply: FastifyReply, limiter: typeof general, budget: string) {
+    async function local(request: FastifyRequest, limiter: typeof general) {
       const result = await limiter(request);
-      if (result.isAllowed || !result.isExceeded) return false;
-      const retry = Math.max(1, result.ttlInSeconds);
+      return result.isAllowed || !result.isExceeded ? null : Math.max(1, result.ttlInSeconds);
+    }
+    function exceeded(request: FastifyRequest, reply: FastifyReply, budget: string, retry: number | null) {
+      if (retry === null) return false;
       request.log.warn(
         {
           event: 'api_rate_limited',
@@ -171,29 +159,66 @@ export function registerSecurity(app: FastifyInstance, webOrigin: string) {
       reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
       const operation = request.routeOptions.schema?.operationId;
       if (operation && unlimited.has(operation)) return;
+      const current = admission;
+      const peer = request.raw.socket.remoteAddress;
+      const forwarded = request.headers['x-forwarded-for'];
+      const ip = normalizeIP(
+        current?.isolated && peer === '127.0.0.1' && typeof forwarded === 'string' && isIP(forwarded)
+          ? forwarded
+          : request.ip,
+      );
+      async function spend(budget: string, limit: number, identity: string) {
+        if (!current) throw new Error('Missing admission authority');
+        try {
+          const retry = await current.consume({ name: `admission-${budget}`, max: limit, windowMs: 60_000 }, identity);
+          return exceeded(request, reply, budget, retry);
+        } catch (error) {
+          const sqlstate =
+            error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : undefined;
+          request.log.error(
+            {
+              event: 'admission_failed',
+              budget,
+              sqlstate,
+              diagnostic: sqlstate?.startsWith('42') && error instanceof Error ? error.message : undefined,
+            },
+            'Admission unavailable',
+          );
+          reply.code(500).send({ error: 'internal-server-error' });
+          return true;
+        }
+      }
       if (
-        reader &&
+        current &&
         operation &&
         !sessionIndependentOperations.has(operation) &&
         request.method !== 'OPTIONS' &&
         request.routeOptions.url?.startsWith('/v1/workspaces/:workspaceId')
       ) {
-        if (await exceeded(request, reply, address, 'workspace-address')) return reply;
-        const session = await requestSession(request, reader);
+        const channel = lane(request);
+        if (await spend('workspace-address', max * 10, `${channel}:${ip}`)) return reply;
+        const session = await requestSession(request, current.reader);
         if (session?.user.id) {
           if (rejectChangedSession(request, reply, session)) return reply;
-          principals.set(request, session.user.id);
+          const principal = `${channel}:${session.user.id}`;
+          const { workspaceId } = request.params as { workspaceId: string };
           if (
-            (await exceeded(request, reply, account, 'account')) ||
-            (await exceeded(request, reply, workspace, 'account-workspace'))
+            (await spend('account', max * 2, principal)) ||
+            (await spend('account-workspace', max, `${principal}:${workspaceId.toLowerCase()}`))
           )
             return reply;
           return;
         }
       }
       if (request.routeOptions.url === '/v1/internal/workspace-action' && workspaceAdapter(request)) return;
-      if (await exceeded(request, reply, general, 'address')) return reply;
-      if (operation === 'getHealthV1' && (await exceeded(request, reply, diagnostics, 'diagnostics'))) return reply;
+      if (
+        current?.isolated
+          ? await spend('address', max, ip)
+          : exceeded(request, reply, 'address', await local(request, general))
+      )
+        return reply;
+      if (operation === 'getHealthV1' && exceeded(request, reply, 'diagnostics', await local(request, diagnostics)))
+        return reply;
       if (request.method === 'OPTIONS' && request.headers.origin && request.headers['access-control-request-method'])
         return reply.code(204).send();
     });
@@ -212,7 +237,7 @@ export function registerSecurity(app: FastifyInstance, webOrigin: string) {
     return reply.code(500).send({ error: 'internal-server-error' });
   });
   app.setNotFoundHandler((_request, reply) => reply.code(404).send({ error: 'not-found' }));
-  return (auth: Reader) => {
-    reader = auth;
+  return (reader: Reader, consume: Consume) => {
+    admission = { reader, consume, isolated: isolatedStorageEnabled() };
   };
 }

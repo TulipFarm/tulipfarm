@@ -56,6 +56,7 @@ test('native conversation reads match Fastify without contacting it', async t =>
  GRANT SELECT,INSERT,UPDATE ON app.users,app.sessions TO ${role};
  GRANT DELETE ON app.sessions TO ${role};
  GRANT SELECT,INSERT,UPDATE,DELETE ON app.verifications,app.accounts TO ${role};
+ GRANT SELECT,INSERT,UPDATE,DELETE ON app.api_rate_limits TO ${role};
  GRANT SELECT ON app.workspaces,app.workspace_storage TO ${role}`);
   const previous = [];
   for (const version of [1, 27, 122]) {
@@ -78,7 +79,7 @@ test('native conversation reads match Fastify without contacting it', async t =>
     WEB_ORIGIN: origin,
     BETTER_AUTH_URL: 'http://localhost:3001',
     TULIPFARM_EXTENSIONS: '',
-    API_RATE_LIMIT_PER_MINUTE: '180',
+    API_RATE_LIMIT_PER_MINUTE: '360',
   };
   Object.assign(process.env, env, {
     ANTHROPIC_API_KEY: 'test-placeholder',
@@ -1138,7 +1139,8 @@ test('native conversation reads match Fastify without contacting it', async t =>
   );
   for (const path of paths) await compare(path, 404);
   const rate = await login('limit@example.test');
-  for (let i = 0; i < Number(env.API_RATE_LIMIT_PER_MINUTE); i++) await compare(base, 404, rate.cookie);
+  const pairsPerWindow = Number(env.API_RATE_LIMIT_PER_MINUTE) / 2;
+  for (let i = 0; i < pairsPerWindow; i++) await compare(base, 404, rate.cookie);
   const mixedCase = await fetch(native + base.replace(item.id, item.id.toUpperCase()), {
     method: 'HEAD',
     headers: { origin, cookie: rate.cookie },
@@ -1153,7 +1155,7 @@ test('native conversation reads match Fastify without contacting it', async t =>
   await compare(messages, 429, rate.cookie);
   await compare(base, 401, rate.cookie, 'GET', expected);
   const second = base.replace(item.id, randomUUID());
-  for (let i = 3; i < Number(env.API_RATE_LIMIT_PER_MINUTE); i++) await compare(second, 404, rate.cookie);
+  for (let i = 3; i < pairsPerWindow; i++) await compare(second, 404, rate.cookie);
   await compare(second, 429, rate.cookie);
   t.diagnostic(`${comparisons} direct HTTP comparisons; zero candidate Fastify calls`);
 });

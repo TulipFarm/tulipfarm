@@ -184,7 +184,6 @@ export function buildApp(
     async v1 => {
       registerLiveness(v1);
       const auth = registerAuth(v1);
-      configureAdmission(auth.auth);
       protectExpectedSession(v1, auth.auth);
       registerFlagSubjectResolver(apiFlagSubjects(auth.pool));
       let workspaceStorage: ReturnType<typeof registerWorkspaces>;
@@ -198,7 +197,7 @@ export function buildApp(
       const models = createModelConfiguration({ pool: auth.pool, workspaces: () => workspaceStorage });
       if (options.agentModel === undefined) v1.addHook('onReady', models.registerModelBundle);
       registerOfficialSkillsSync(v1, auth.pool);
-      registerAbuseProtection(v1, auth.auth);
+      configureAdmission(auth.auth, registerAbuseProtection(v1, auth.auth));
       registerPublicGuide(v1, auth);
       v1.register(async business => {
         protectBusinessRequests(business);
