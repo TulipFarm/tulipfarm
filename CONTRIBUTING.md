@@ -3,6 +3,16 @@
 Thanks for helping improve TulipFarm. Bug fixes, tests, and documentation fixes
 are welcome.
 
+## Find something to work on
+
+Browse open, unassigned
+[good first issues](https://github.com/TulipFarm/tulipfarm/issues?q=is%3Aissue%20is%3Aopen%20no%3Aassignee%20label%3A%22good%20first%20issue%22)
+and
+[help wanted issues](https://github.com/TulipFarm/tulipfarm/issues?q=is%3Aissue%20is%3Aopen%20no%3Aassignee%20label%3A%22help%20wanted%22).
+Good first issues are small and suited to newcomers, while help wanted issues
+may need more familiarity with the codebase. Read an issue's comments before you
+start, in case someone is already working on it.
+
 ## Before you start
 
 - For small fixes, open a pull request directly.
