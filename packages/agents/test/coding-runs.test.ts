@@ -8,6 +8,7 @@ import { createChatExecution } from '../src/chat-execution.ts';
 import {
   codingPlanSecret,
   codingRunCallSchema,
+  codingRunDigest,
   codingRunScript,
   copilotTokenPrefix,
   createCodingRuns,
@@ -47,6 +48,39 @@ const context = () => ({
   callId: randomUUID(),
 });
 const call = { tool: 'coding.run', repository: 'octo/app', task: 'Fix the failing test', agent: 'claude-code' };
+
+test('completion policy cannot widen an approved coding job or report shipping at PR creation', async () => {
+  const open = { ...call, pullRequest: true };
+  const owner = randomUUID();
+  assert.equal(codingRunDigest(open, owner), codingRunDigest({ ...open, completion: 'open' }, owner));
+  assert.equal(codingRunCallSchema.safeParse({ ...call, completion: 'merge' }).success, false);
+  for (const completion of ['ready', 'merge']) {
+    const request = codingRunCallSchema.parse({ ...open, completion });
+    assert.notEqual(codingRunDigest(request, owner), codingRunDigest(open, owner));
+    const { backend } = fakeBackend({ stdout: summary({ base: 'main', pushed: true }) });
+    const fake = fakeServices({
+      pullRequest: {
+        preparePush: async () => ({ ok: true }),
+        openPullRequest: async () => ({
+          ok: true,
+          number: 42,
+          url: 'https://github.com/octo/app/pull/42',
+          headSha: 'a'.repeat(40),
+          repositoryId: 1,
+          pullRequestId: 7,
+        }),
+      },
+    });
+    const result = await approvedRun(backend, fake, request);
+    assert.equal(fake.proposals[0].completion, completion);
+    assert.equal(result.status, 'waiting-for-pull-request');
+    const changed = await createCodingRuns(backend, configuration, fake.services).execute(randomUUID(), {
+      ...fake.proposals[0],
+      completion: 'open',
+    });
+    assert.equal(changed.status, 'plan-changed');
+  }
+});
 
 function fakeBackend({ stdout = '', finish = { state: 'completed', exitCode: 0 }, templates } = {}) {
   const calls = [];

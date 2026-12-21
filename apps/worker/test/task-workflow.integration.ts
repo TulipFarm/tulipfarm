@@ -8,6 +8,64 @@ import { Client, Connection } from '@temporalio/client';
 import { createTaskComposition } from '../dist/task-composition.js';
 
 const workflowsPath = fileURLToPath(new URL('../dist/workflows.js', import.meta.url));
+test(
+  'a coding objective resumes on duplicate signals after worker replacement without reopening the sandbox',
+  { timeout: 45000 },
+  async t => {
+    const address = process.env.TASK_TEST_TEMPORAL_ADDRESS;
+    assert.ok(address);
+    const connection = await NativeConnection.connect({ address });
+    const clientConnection = await Connection.connect({ address });
+    t.after(async () => {
+      await clientConnection.close();
+      await connection.close();
+    });
+    const client = new Client({ connection: clientConnection });
+    const taskQueue = randomUUID(),
+      args = [randomUUID(), randomUUID()];
+    const calls = [];
+    const worker = () =>
+      Worker.create({
+        connection,
+        taskQueue,
+        workflowsPath,
+        activities: {
+          runCodingRun: async () => {
+            calls.push('sandbox');
+            return { waiting: true };
+          },
+          reconcileCodingRun: async (...ids) => {
+            assert.deepEqual(ids, args);
+            calls.push('read');
+            return calls.length === 2 ? { waiting: true } : { waiting: false };
+          },
+          interruptCodingRun: async () => calls.push('interrupted'),
+        },
+      });
+    const first = await worker();
+    const handle = await first.runUntil(async () => {
+      const execution = await client.workflow.start('codingRun', {
+        workflowId: randomUUID(),
+        taskQueue,
+        args,
+        workflowExecutionTimeout: '30 seconds',
+      });
+      for (let i = 0; i < 100; i++) {
+        const { events } = await execution.fetchHistory();
+        if (events.some(event => event.timerStartedEventAttributes)) return execution;
+        if (events.some(event => event.workflowExecutionCompletedEventAttributes)) break;
+        await delay(50);
+      }
+      assert.fail('no durable wait after opening the pull request');
+    });
+    assert.deepEqual(calls, ['sandbox', 'read']);
+    await handle.signal('wakeCodingRun');
+    await handle.signal('wakeCodingRun');
+    const replacement = await worker();
+    await replacement.runUntil(() => handle.result());
+    assert.deepEqual(calls, ['sandbox', 'read', 'read']);
+  },
+);
 test('a bounded wait rechecks once at its deadline without an external signal', { timeout: 30000 }, async t => {
   const address = process.env.TASK_TEST_TEMPORAL_ADDRESS;
   assert.ok(address);

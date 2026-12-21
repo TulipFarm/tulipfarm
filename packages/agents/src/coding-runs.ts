@@ -107,6 +107,7 @@ export type CodingRunResult =
   | {
       status:
         | 'completed'
+        | 'waiting-for-pull-request'
         | 'failed'
         | 'timed-out'
         | 'cancelled'
@@ -344,6 +345,7 @@ export function codingRunDigest(call: CodingRunCall, planOwnerMembershipId: stri
         planOwnerMembershipId,
         ...(call.model ? [call.model] : []),
         ...(call.pullRequest ? ['pull-request', call.title ?? ''] : []),
+        ...(call.completion && call.completion !== 'open' ? ['completion', call.completion] : []),
       ]),
     )
     .digest('hex');
@@ -440,6 +442,7 @@ export function createCodingRuns(
           planOwnerMembershipId: plan.ownerMembershipId,
           githubLogin: github.login,
           pullRequest: Boolean(call.pullRequest),
+          ...(call.completion ? { completion: call.completion } : {}),
           title: call.title ?? null,
           digest: codingRunDigest(call, plan.ownerMembershipId),
         },
@@ -456,6 +459,7 @@ export function createCodingRuns(
         ...(run.model ? { model: run.model } : {}),
         ...(run.branch === null ? {} : { branch: run.branch }),
         ...(run.pullRequest ? { pullRequest: true } : {}),
+        ...(run.pullRequest && run.completion ? { completion: run.completion } : {}),
         ...(run.title ? { title: run.title } : {}),
       });
       if (!agents.includes(call.agent)) throw new Error('coding-run-unavailable');
@@ -552,7 +556,10 @@ export function createCodingRuns(
           ...result,
           ...(pullRequestResult.ok
             ? {
-                status: 'completed' as const,
+                status:
+                  call.completion && call.completion !== 'open'
+                    ? ('waiting-for-pull-request' as const)
+                    : ('completed' as const),
                 pullRequest: {
                   number: pullRequestResult.number,
                   url: pullRequestResult.url,

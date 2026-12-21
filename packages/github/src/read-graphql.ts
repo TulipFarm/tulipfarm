@@ -116,7 +116,7 @@ function checkProjectOwner(operation: Extract<GitHubRead, { ownerType: unknown }
     throw new GitHubReadError('read-forbidden');
 }
 const revision = z.string().regex(/^[a-f0-9]{40}$/);
-const shippingPull = z
+export const shippingPull = z
   .object({
     number: z.number().int().positive(),
     headRefOid: revision,

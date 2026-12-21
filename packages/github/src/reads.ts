@@ -25,6 +25,7 @@ import {
 } from './read-contracts.ts';
 import { fetchGitHubDownload } from './download-provider.ts';
 import { dispatchGitHubRead, type GitHubReadBinding } from './read-provider.ts';
+import { shippingPull } from './read-graphql.ts';
 import { selectOnlyAccount } from './batch-store.ts';
 import { requireGitHubTaskExecution } from '@tulipfarm/access';
 import {
@@ -152,6 +153,76 @@ export function createGitHubReads(options: {
     };
   }
   return {
+    async codingShipping(
+      workspaceId: string,
+      actor: HumanActor,
+      origin: { conversationId: string; turnId: string; runId: string },
+    ) {
+      denyMcpEgress();
+      const check = async (tx: AuthorizationTransaction, owner: HumanActor) => {
+        if ((await githubSelection(tx, origin.conversationId)).investigation) throw new AccessDenied();
+        await requireGitHubOrigin(tx, owner, origin.conversationId);
+        await requireNoMcpDerived(tx, [{ kind: 'private-conversation', conversationId: origin.conversationId }]);
+        const row = (
+          await tx.client.query(
+            `SELECT r.repository,to_jsonb(r)->>'github_login' AS github_login,to_jsonb(r)->'pull_checkpoint' AS pull_checkpoint FROM ${table(tx, 'tf_coding_runs')} r
+           JOIN ${table(tx, 'tf_conversation_turns')} t ON t.id=r.turn_id AND t.conversation_id=r.conversation_id
+           WHERE r.id=$1 AND r.conversation_id=$2 AND r.turn_id=$3 AND r.membership_id=$4 AND r.user_id=$5
+           AND r.decision='approved' AND r.status='running' AND r.deadline_at>clock_timestamp() AND to_jsonb(r)->>'pull_checkpoint' IS NOT NULL
+           AND t.status='waiting'`,
+            [origin.runId, origin.conversationId, origin.turnId, owner.membershipId, owner.userId],
+          )
+        ).rows[0];
+        if (!row) throw new AccessDenied();
+        const selected = await selection(tx, origin.conversationId);
+        if (!selected.accountId || !selected.generation) throw new GitHubReadError('selection-required');
+        const source = {
+          kind: 'github-personal' as const,
+          accountId: selected.accountId,
+          generation: selected.generation,
+          membershipId: owner.membershipId,
+          selectionVersion: selected.version,
+          conversationId: origin.conversationId,
+        };
+        await requirePersonalGitHubSelection(tx, owner, source);
+        const [repoOwner, repo] = z.string().parse(row.repository).split('/');
+        const { number, headSha } = z
+          .object({ number: z.number(), headSha: z.string() })
+          .parse(row.pull_checkpoint.pullRequest);
+        return {
+          source,
+          login: z.string().parse(row.github_login),
+          operation: githubReadSchema.parse({ kind: 'pull.shipping', owner: repoOwner, repo, number, headSha }),
+        };
+      };
+      const target = await authorized(workspaceId, actor, origin.conversationId, async (tx, owner) => {
+        await selectOnlyAccount(tx, owner, origin.conversationId);
+        return check(tx, owner);
+      });
+      const recheck = async (tx: AuthorizationTransaction, owner: HumanActor) => {
+        if (JSON.stringify(await check(tx, owner)) !== JSON.stringify(target)) throw new AccessDenied();
+      };
+      const output = await options.accounts.withReadCredential(
+        workspaceId,
+        actor,
+        target.source.accountId,
+        async credential => {
+          if (credential.identity.login.toLowerCase() !== target.login.toLowerCase()) throw new AccessDenied();
+          return dispatchGitHubRead({
+            operation: target.operation,
+            credential,
+            fetcher: async (url, init) => {
+              await authorized(workspaceId, actor, origin.conversationId, recheck);
+              return (options.fetcher ?? fetch)(url, init);
+            },
+          });
+        },
+        target.source.generation,
+        recheck,
+      );
+      await authorized(workspaceId, actor, origin.conversationId, recheck);
+      return shippingPull.parse(output.data);
+    },
     async cloneToken(
       workspaceId: string,
       actor: HumanActor,

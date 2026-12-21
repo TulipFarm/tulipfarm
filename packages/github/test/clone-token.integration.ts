@@ -17,12 +17,38 @@ test('an approved coding run gets its clone token while its turn waits on it', a
     const store = createConversations(f.runtime);
     const conversationId = randomUUID();
     await store.create(f.one.id, actor.userId, { chatId: conversationId, commandId: randomUUID() });
-    await f.connect();
+    const accountId = await f.connect();
+    let requests = 0;
     const reads = createGitHubReads({
       runtime: f.runtime,
       accounts: f.service,
-      fetcher: async () => Response.json({}),
+      fetcher: async () => {
+        requests++;
+        return Response.json({
+          data: {
+            target: {
+              nameWithOwner: 'octocat/hello',
+              pullRequest: {
+                number: 7,
+                headRefOid: 'a'.repeat(40),
+                headRefName: 'feature',
+                baseRefName: 'main',
+                state: 'MERGED',
+                merged: true,
+                mergedAt: '2026-01-02T00:00:00Z',
+                mergeCommit: { oid: 'b'.repeat(40) },
+                isDraft: false,
+                mergeable: 'UNKNOWN',
+                mergeStateStatus: 'UNKNOWN',
+                reviewDecision: null,
+                commits: { nodes: [{ commit: { oid: 'a'.repeat(40), statusCheckRollup: null } }] },
+              },
+            },
+          },
+        });
+      },
     });
+    await reads.select(f.one.id, actor.userId, conversationId, { accountId, expectedVersion: 0 });
     const { turnId } = await store.send(f.one.id, actor.userId, conversationId, {
       commandId: randomUUID(),
       messageId: randomUUID(),
@@ -37,6 +63,7 @@ test('an approved coding run gets its clone token while its turn waits on it', a
       [runId, actor.membershipId, actor.userId, conversationId, turnId, 'a'.repeat(64)],
     );
     const origin = { conversationId, turnId, runId };
+    const shipping = () => reads.codingShipping(f.one.id, actor, origin);
     const setRun = (sets, where = '') =>
       f.db.platform.query(`UPDATE ${f.table('tf_coding_runs')} SET ${sets} WHERE id=$1 ${where}`, [runId]);
 
@@ -56,9 +83,24 @@ test('an approved coding run gets its clone token while its turn waits on it', a
     await t.test('a run of another turn is refused', async () => {
       await assert.rejects(reads.cloneToken(f.one.id, actor, { ...origin, turnId: randomUUID() }), AccessDenied);
     });
+    await t.test('only an approved checkpoint can read the exact PR while the turn waits', async () => {
+      await assert.rejects(shipping());
+      assert.equal(requests, 0);
+      await setRun(
+        `pull_request=true,completion='merge',github_login='person-123',pull_checkpoint='{"pullRequest":{"number":7,"headSha":"${'a'.repeat(40)}"}}'`,
+      );
+      const pull = await shipping();
+      assert.equal(pull.mergeCommit.oid, 'b'.repeat(40));
+      assert.equal(requests, 1);
+      await setRun(`github_login='different'`);
+      await assert.rejects(shipping());
+      assert.equal(requests, 1);
+    });
     await t.test('a finished run is refused', async () => {
       await setRun(`status='interrupted',finished_at=clock_timestamp()`);
       await assert.rejects(reads.cloneToken(f.one.id, actor, origin), AccessDenied);
+      await assert.rejects(shipping());
+      assert.equal(requests, 1);
     });
   } finally {
     await f.close();

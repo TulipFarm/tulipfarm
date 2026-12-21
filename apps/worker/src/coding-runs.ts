@@ -27,6 +27,8 @@ import {
   proposeCodingRun,
   resumeCodingRun,
   runApprovedCodingRun,
+  readCodingObjective,
+  settleCodingObjective,
 } from '@tulipfarm/agents/coding-run-store';
 import type { Subscriptions } from '@tulipfarm/integrations/subscriptions';
 import { githubChatReads } from './github-composition.ts';
@@ -202,6 +204,7 @@ export function createCodingRunActivities(
           );
           return { ...shown, diffFile: 'file' in saved ? saved.file : saved };
         });
+        return { waiting: Boolean(await readCodingObjective(runtime, workspaceId, runId)) };
       } catch (error) {
         log('error', 'activity', 'call_failed', {
           operation: 'coding.run',
@@ -215,6 +218,47 @@ export function createCodingRunActivities(
       }
     },
     interruptCodingRun: (workspaceId: string, runId: string) => interruptCodingRun(runtime, workspaceId, runId),
+    async reconcileCodingRun(workspaceId: string, runId: string) {
+      const checkpoint = await readCodingObjective(runtime, workspaceId, runId);
+      if (!checkpoint) {
+        await interruptCodingRun(runtime, workspaceId, runId);
+        return { waiting: false };
+      }
+      const {
+        run,
+        pullRequest: { headSha },
+        branch,
+      } = checkpoint;
+      const pull = await githubChatReads(runtime).codingShipping(workspaceId, run.actor, {
+        conversationId: run.conversationId,
+        turnId: run.turnId,
+        runId,
+      });
+      if (pull.headRefName !== branch) throw new Error('coding-branch-changed');
+      if (pull.merged && pull.mergeCommit) {
+        await settleCodingObjective(runtime, workspaceId, runId, {
+          status: 'merged',
+          headSha,
+          mergeSha: pull.mergeCommit.oid,
+        });
+      } else if (pull.state === 'CLOSED') {
+        await settleCodingObjective(runtime, workspaceId, runId, {
+          status: 'blocked',
+          headSha,
+          message: 'The pull request was closed without merging.',
+        });
+      } else if (
+        run.completion === 'ready' &&
+        !pull.isDraft &&
+        pull.mergeable === 'MERGEABLE' &&
+        pull.mergeStateStatus === 'CLEAN' &&
+        pull.reviewDecision === 'APPROVED' &&
+        pull.commits.nodes[0].commit.statusCheckRollup?.state === 'SUCCESS'
+      ) {
+        await settleCodingObjective(runtime, workspaceId, runId, { status: 'ready', headSha });
+      } else return { waiting: true };
+      return { waiting: false };
+    },
     async runTaskCodingRun(input: TaskCodingRunWorkflowInput) {
       const context = Context.current();
       const heartbeat = setInterval(() => context.heartbeat(), 20_000);

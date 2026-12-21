@@ -4,6 +4,7 @@ import { commonCompatibility, qualified, type SqlClient } from '@tulipfarm/works
 import {
   CODING_RUN_APPROVAL_MS,
   codingAgents,
+  codingCompletionSchema,
   codingRunDecisionSchema,
   type CodingAgent,
   type CodingRunStatus,
@@ -33,6 +34,7 @@ export type CodingRunRecord = {
   planOwnerMembershipId: string;
   githubLogin: string | null;
   pullRequest?: boolean;
+  completion?: z.infer<typeof codingCompletionSchema>;
   title?: string | null;
   digest: string;
 };
@@ -60,6 +62,8 @@ const rowSchema = z.object({
   plan_owner_membership_id: uuidSchema,
   github_login: z.string().nullable(),
   pull_request: z.boolean(),
+  completion: codingCompletionSchema,
+  pull_checkpoint: z.unknown().nullable(),
   pr_title: z.string().nullable(),
   digest: z.string(),
   decision: z.enum(['pending', 'approved', 'denied']),
@@ -81,6 +85,7 @@ async function loadRow(tx: CodingRunTransaction, id: string): Promise<Row | unde
            plan_owner_membership_id, to_jsonb(r)->>'github_login' AS github_login,
            COALESCE((to_jsonb(r)->>'pull_request')::boolean, false) AS pull_request,
            to_jsonb(r)->>'pr_title' AS pr_title,
+           COALESCE(to_jsonb(r)->>'completion','open') AS completion,to_jsonb(r)->'pull_checkpoint' AS pull_checkpoint,
            digest, decision, decision_command_id, status, expires_at, result,
            expires_at <= clock_timestamp() AS expired,
            COALESCE(deadline_at <= clock_timestamp(), false) AS overdue
@@ -105,6 +110,7 @@ const recordOf = (row: Row): CodingRunRecord => ({
   planOwnerMembershipId: row.plan_owner_membership_id,
   githubLogin: row.github_login,
   pullRequest: row.pull_request,
+  completion: row.completion,
   title: row.pr_title,
   digest: row.digest,
 });
@@ -135,6 +141,7 @@ function viewOf(row: Row): CodingRunView {
     ownPlan: row.plan_owner_membership_id === row.membership_id,
     githubLogin: row.github_login,
     pullRequest: row.pull_request,
+    ...(row.pull_request ? { completion: row.completion } : {}),
     title: row.pr_title,
     status: statusOf(row),
     expiresAt: row.expires_at.toISOString(),
@@ -153,6 +160,8 @@ export async function proposeCodingRun(
     const login = version >= githubLoginVersion;
     const hasModel = version >= modelVersion;
     const hasPullRequest = version >= pullRequestVersion;
+    const shipping = run.completion && run.completion !== 'open';
+    if (shipping && (version < 170 || !run.pullRequest)) throw new AccessDenied();
     const columns = [
       'id',
       'membership_id',
@@ -170,6 +179,7 @@ export async function proposeCodingRun(
       ...(login ? ['github_login'] : []),
       ...(hasModel ? ['model'] : []),
       ...(hasPullRequest ? ['pull_request', 'pr_title'] : []),
+      ...(shipping ? ['completion'] : []),
       ...(preApproved ? ['decision', 'decision_command_id', 'decided_at'] : []),
     ];
     const values: unknown[] = [
@@ -189,6 +199,7 @@ export async function proposeCodingRun(
       ...(login ? [run.githubLogin] : []),
       ...(hasModel ? [run.model ?? null] : []),
       ...(hasPullRequest ? [Boolean(run.pullRequest), run.title ?? null] : []),
+      ...(shipping ? [run.completion] : []),
       ...(preApproved ? ['approved', run.id] : []),
     ];
     const placeholders = values.map((_, index) =>
@@ -321,6 +332,15 @@ export async function runApprovedCodingRun(
     result = await execute(recordOf(claimed));
   } finally {
     await storage.transaction(workspaceId, commonCompatibility, async tx => {
+      if (claimed.completion !== 'open' && result?.status === 'waiting-for-pull-request') {
+        checkpointSchema.parse(result);
+        await tx.client.query(
+          `UPDATE ${runTable(tx)} SET pull_checkpoint=$2,deadline_at=clock_timestamp()+interval '7 days' WHERE id=$1 AND status='running' AND pull_checkpoint IS NULL`,
+          [runId, JSON.stringify(result)],
+        );
+        return;
+      }
+      if (claimed.completion !== 'open' && result?.status === 'completed') throw new AccessDenied();
       await tx.client.query(
         result
           ? `UPDATE ${runTable(tx)} SET status='finished', finished_at=clock_timestamp(), result=$2 WHERE id=$1 AND status='running'`
@@ -331,6 +351,70 @@ export async function runApprovedCodingRun(
     });
   }
   return true;
+}
+
+const sha = z.string().regex(/^[a-f0-9]{40}$/);
+const checkpointSchema = z.object({
+  status: z.literal('waiting-for-pull-request'),
+  branch: z.string().min(1),
+  pullRequest: z.object({
+    number: z.number().int().positive(),
+    url: z.url(),
+    headSha: sha,
+    repositoryId: z.number().int().positive(),
+    pullRequestId: z.number().int().positive(),
+  }),
+});
+const shippingEvidence = z.discriminatedUnion('status', [
+  z.strictObject({ status: z.literal('ready'), headSha: sha }),
+  z.strictObject({ status: z.literal('merged'), headSha: sha, mergeSha: sha }),
+  z.strictObject({ status: z.literal('blocked'), headSha: sha, message: z.string().min(1).max(1024) }),
+]);
+
+export async function readCodingObjective(storage: CodingRunStorage, workspaceId: string, runId: string) {
+  return storage.transaction(workspaceId, commonCompatibility, async tx => {
+    const row = await loadRow(tx, runId);
+    if (!row || row.status !== 'running' || !row.pull_checkpoint || row.overdue) return null;
+    return { run: recordOf(row), ...checkpointSchema.parse(row.pull_checkpoint) };
+  });
+}
+
+export async function settleCodingObjective(
+  storage: CodingRunStorage,
+  workspaceId: string,
+  runId: string,
+  input: z.infer<typeof shippingEvidence>,
+) {
+  const evidence = shippingEvidence.parse(input);
+  return storage.transaction(workspaceId, commonCompatibility, async tx => {
+    const row = await loadRow(tx, runId);
+    if (
+      !row ||
+      row.status !== 'running' ||
+      !row.pull_checkpoint ||
+      row.overdue ||
+      (evidence.status === 'ready' && row.completion !== 'ready')
+    )
+      return false;
+    const checkpoint = checkpointSchema.parse(row.pull_checkpoint);
+    if (checkpoint.pullRequest.headSha !== evidence.headSha) return false;
+    const result = {
+      ...row.pull_checkpoint,
+      status: evidence.status === 'blocked' ? 'failed' : 'completed',
+      shipping: evidence,
+      message:
+        evidence.status === 'blocked'
+          ? evidence.message
+          : `Pull request #${checkpoint.pullRequest.number} ${evidence.status === 'merged' ? 'merged' : 'is ready for merge'}.`,
+    };
+    const updated = await tx.client.query(
+      `UPDATE ${runTable(tx)} SET status='finished',finished_at=clock_timestamp(),result=$2,pull_checkpoint=NULL WHERE id=$1 AND status='running' AND pull_checkpoint=$3::jsonb AND deadline_at>clock_timestamp()`,
+      [runId, JSON.stringify(result), JSON.stringify(row.pull_checkpoint)],
+    );
+    if (!updated.rowCount) return false;
+    await wakeCodingRunChat(tx, originOf(row));
+    return true;
+  });
 }
 
 export async function interruptCodingRun(storage: CodingRunStorage, workspaceId: string, runId: string) {
