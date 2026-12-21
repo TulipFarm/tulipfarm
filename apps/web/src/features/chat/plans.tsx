@@ -721,6 +721,7 @@ export function PlanCanvas({
   const { workspaceSlug } = workspaceRoute.useParams();
   const api = useMemo(() => planApi(workspaceId), [workspaceId]);
   const read = usePlan(api, chatId, planId);
+  const dockNeedsAttention = useApprovalDockNeedsAttention();
   const state = read.state;
   if (state.kind === 'loading')
     return (
@@ -763,7 +764,6 @@ export function PlanCanvas({
     );
   const view = state.data;
   const { status, tone } = planStatus(view);
-  const dockNeedsAttention = useApprovalDockNeedsAttention();
   const verification = view.tasks.find(task => task.key === view.planning?.verificationTask)?.report;
   const prerequisites = view.planning?.prerequisites ?? [];
   const requirements = view.planning?.requirements ?? [];
