@@ -176,6 +176,22 @@ export const githubWriteSchema = z.discriminatedUnion('kind', [
     headSha: sha,
     event: z.enum(['APPROVE', 'REQUEST_CHANGES', 'COMMENT']),
     body: body.min(1),
+    comments: z
+      .array(
+        z.strictObject({
+          path: filePathSchema,
+          line: z.number().int().positive(),
+          side: z.enum(['LEFT', 'RIGHT']),
+          body: z.string().trim().min(1).max(4000),
+        }),
+      )
+      .min(1)
+      .max(30)
+      .refine(
+        items => new Set(items.map(item => JSON.stringify(item))).size === items.length,
+        'Duplicate inline finding',
+      )
+      .optional(),
   }),
   z
     .strictObject({

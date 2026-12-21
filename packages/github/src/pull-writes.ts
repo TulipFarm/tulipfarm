@@ -50,7 +50,12 @@ export function pullRequest(operation: PullWrite) {
       return {
         path: `${path}/reviews`,
         method: 'POST',
-        body: { body: operation.body, commit_id: operation.headSha, event: operation.event },
+        body: {
+          body: operation.body,
+          commit_id: operation.headSha,
+          event: operation.event,
+          ...(operation.comments ? { comments: operation.comments } : {}),
+        },
       };
     case 'pull.request-reviewers':
       return {
@@ -89,6 +94,7 @@ export function pullMcpArguments(operation: PullWrite) {
     case 'pull.comment':
       return { ...repository, issue_number: operation.pullNumber, body: operation.body };
     case 'pull.review':
+      if (operation.comments) throw new GitHubBatchError('batch-unavailable');
       return { ...target, method: 'create', body: operation.body, commitID: operation.headSha, event: operation.event };
     case 'pull.request-reviewers':
       return {

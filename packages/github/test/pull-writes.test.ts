@@ -41,6 +41,49 @@ const pull = {
 };
 const repository = { id: 42, full_name: 'octocat/private', archived: false, permissions: { push: true } };
 
+test('inline findings travel in one revision-bound review or fail before dispatch', async () => {
+  const finding = { path: 'src/main.ts', line: 7, side: 'RIGHT', body: 'Handle the empty input.' };
+  const review = {
+    kind: 'pull.review',
+    ...target,
+    headSha: sha,
+    body: 'One finding',
+    event: 'REQUEST_CHANGES',
+    comments: [finding],
+  };
+  const [operation] = githubBatchInputSchema.parse({ actions: [review] }).actions;
+  for (const comments of [
+    [],
+    [finding, finding],
+    [{ ...finding, line: 0 }],
+    [{ ...finding, path: '../main.ts' }],
+    [{ ...finding, body: ' ' }],
+  ]) {
+    assert.equal(githubBatchInputSchema.safeParse({ actions: [{ ...review, comments }] }).success, false);
+  }
+  const requests = [];
+  const input = {
+    operation,
+    credential,
+    authorize: async () => true,
+    fetcher: async (url, init) => {
+      requests.push([new URL(url).pathname, JSON.parse(init.body)]);
+      return Response.json({ id: 77, number: 7 });
+    },
+  };
+  await assert.rejects(
+    dispatchGitHubWrite({ ...input, bindings: [{ operation: 'pull.review' }] }),
+    /batch-unavailable/,
+  );
+  await dispatchGitHubWrite({ ...input, bindings: [] });
+  assert.deepEqual(requests, [
+    [
+      '/repos/octocat/private/pulls/7/reviews',
+      { body: review.body, commit_id: sha, event: review.event, comments: [finding] },
+    ],
+  ]);
+});
+
 test('all eight pull writes dispatch exact bounded HTTP operations and retain only receipts', async t => {
   const effects = [];
   const server = createServer(async (request, response) => {

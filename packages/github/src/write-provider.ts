@@ -434,7 +434,8 @@ export async function dispatchGitHubWrite(input: {
   if (isFileWrite(operation)) return dispatchFileWrite({ ...input, operation });
   const binding = credential.app ? undefined : input.bindings.find(item => item.operation === operation.kind);
   if (binding) {
-    if (isProjectWrite(operation)) throw new GitHubBatchError('batch-unavailable');
+    if (isProjectWrite(operation) || (operation.kind === 'pull.review' && operation.comments))
+      throw new GitHubBatchError('batch-unavailable');
     const { kind: _kind, ...args } = operation;
     const request = issueRequest(operation);
     const session = createMcpSession({
