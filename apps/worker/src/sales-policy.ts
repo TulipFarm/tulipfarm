@@ -44,10 +44,16 @@ export type SaleEvent = {
   orderId?: string;
 };
 export type Command = { kind: Action; actor: string; attempt: number };
+export type ProviderRecord = { event: SaleEvent; at: number };
 export type Simulator = {
   enabled: boolean;
-  losesAcknowledgment: boolean;
-  respond(command: Command, operation: string): SaleEvent[];
+  read(operation: string): ProviderRecord[];
+  dispatch(
+    command: Command,
+    operation: string,
+    expected: ProviderRecord[],
+    now: number,
+  ): 'sent' | 'lost' | 'empty' | 'changed';
   accepts(recipient: string): boolean;
 };
 
@@ -135,8 +141,7 @@ export function evaluateSale(offer: Offer, operation: string, events: SaleEvent[
 const windowMs = 300_000;
 export function commandDeadline(command: Command, events: SaleEvent[], times: number[]) {
   const index = events.findIndex(event => {
-    if (command.kind === 'handoff') return event.kind === 'order';
-    if (command.kind === 'acknowledgment') return event.kind === 'handoff' && event.actor === command.actor;
+    if (command.kind === 'handoff' || command.kind === 'acknowledgment') return event.kind === 'order';
     if (command.attempt === 2) return event.kind === 'attempt';
     return false;
   });

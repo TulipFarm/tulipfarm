@@ -88,7 +88,8 @@ export function installedSales(runtime: ReturnType<typeof createWorkspaceRuntime
     const operation = `sales:${offer['lead-ref']}`;
     const { revision } = await tables.describe(workspaceId, userId, { tableId });
     const compatibility = { minimum: 165, maximum: commonCompatibility.maximum };
-    for (let pass = 0; pass < 16; pass++) {
+    let empty = false;
+    for (let pass = 0; pass < 32; pass++) {
       const row = await tables.read(workspaceId, userId, { tableId, recordId, revision });
       if (
         !row ||
@@ -97,6 +98,7 @@ export function installedSales(runtime: ReturnType<typeof createWorkspaceRuntime
         !isDeepStrictEqual((await lookup()).rows, rows)
       )
         return failed;
+      const provider = simulator.read(operation);
       const result = await runtime.transaction(workspaceId, compatibility, async tx => {
         const ledger = qualified(tx.schema, 'tf_sales_events');
         const outcomes = qualified(tx.schema, 'tf_sales_outcomes');
@@ -132,9 +134,27 @@ export function installedSales(runtime: ReturnType<typeof createWorkspaceRuntime
             );
         };
         const history: SaleEvent[] = prior?.events ?? [];
-        const decision = !isDeepStrictEqual(history, events.slice(0, history.length))
-          ? ({ kind: 'stop', trigger: 'changed provider records', exhausted: false } as const)
-          : evaluateSale(offer, operation, events);
+        const recorded = events.flatMap((event, i) => (event.kind === 'attempt' ? [] : [{ event, at: times[i] }]));
+        const changed =
+          !isDeepStrictEqual(history, events) || !isDeepStrictEqual(recorded, provider.slice(0, recorded.length));
+        const append = async (event: SaleEvent, at: number) => {
+          await tx.client.query(
+            `INSERT INTO ${ledger}(installation_id,run_id,record_id,operation,event,occurred_at_ms) VALUES($1,$2,$3,$4,$5,$6)`,
+            [installationId, runId, recordId, operation, event, at],
+          );
+          events.push(event);
+          times.push(at);
+        };
+        const additions = provider.slice(recorded.length);
+        if (!changed && prior?.command && additions.length) {
+          for (const { event, at } of additions) await append(event, at);
+          await checkpoint({ status: 'pending', events });
+          return 'continue' as const;
+        }
+        const decision =
+          changed || additions.length
+            ? ({ kind: 'stop', trigger: 'changed provider records', exhausted: false } as const)
+            : evaluateSale(offer, operation, events);
         if (decision.kind === 'verified') {
           const outcome = { ...decision, status: 'verified', input: values, events };
           await checkpoint(outcome);
@@ -143,7 +163,7 @@ export function installedSales(runtime: ReturnType<typeof createWorkspaceRuntime
         if (decision.kind === 'request') {
           const { command } = decision;
           const deadline = commandDeadline(command, events, times);
-          if (deadline !== undefined && now >= deadline) {
+          if (deadline !== undefined && now > deadline) {
             const handoff = reconcile(
               `${command.kind} by ${command.actor}`,
               command.actor,
@@ -157,18 +177,16 @@ export function installedSales(runtime: ReturnType<typeof createWorkspaceRuntime
             if (handoff.status === 'blocked') return { status: 'blocked', text: JSON.stringify(handoff) } as const;
             return 'wait' as const;
           }
-          const additions: SaleEvent[] =
-            command.kind === 'attempt' ? [{ ...command, source: 'worker', operation, offer }] : [];
-          additions.push(...simulator.respond(command, operation));
-          if (additions.length) {
-            for (const event of additions)
-              await tx.client.query(
-                `INSERT INTO ${ledger}(installation_id,run_id,record_id,operation,event,occurred_at_ms) VALUES($1,$2,$3,$4,$5,$6)`,
-                [installationId, runId, recordId, operation, event, now],
-              );
-            await checkpoint({ status: 'pending', events: [...events, ...additions] });
-            if (command.kind === 'attempt' && simulator.losesAcknowledgment) return 'wait' as const;
-            return 'continue' as const;
+          if (!empty) {
+            if (command.kind === 'attempt') await append({ ...command, source: 'worker', operation, offer }, now);
+            await checkpoint({
+              ...prior,
+              status: 'pending',
+              events,
+              command,
+              dispatchDeadline: deadline ?? now + 300_000,
+            });
+            return { status: 'dispatch', command, deadline } as const;
           }
         }
         const handoff =
@@ -177,7 +195,12 @@ export function installedSales(runtime: ReturnType<typeof createWorkspaceRuntime
                 `${decision.command.kind} by ${decision.command.actor}`,
                 decision.command.actor,
                 now,
-                prior,
+                prior?.trigger
+                  ? prior
+                  : {
+                      trigger: `${decision.command.kind} by ${decision.command.actor}`,
+                      deadline: commandDeadline(decision.command, events, times) ?? now + 300_000,
+                    },
                 simulator,
                 false,
                 false,
@@ -185,6 +208,7 @@ export function installedSales(runtime: ReturnType<typeof createWorkspaceRuntime
             : reconcile(decision.trigger, 'sales-01', now, prior, simulator, true, decision.exhausted);
         await checkpoint({
           ...handoff,
+          command: prior?.command,
           events: decision.kind === 'stop' && decision.trigger === 'changed provider records' ? history : events,
         });
         if (handoff.status === 'blocked') return { status: 'blocked', text: JSON.stringify(handoff) } as const;
@@ -192,6 +216,14 @@ export function installedSales(runtime: ReturnType<typeof createWorkspaceRuntime
       });
       if (result === 'continue') continue;
       if (result === 'wait') throw new Error('Sales reconciliation pending');
+      if (result.status === 'dispatch') {
+        const now = binding.now?.() ?? Date.now();
+        if (result.deadline !== undefined && now > result.deadline) continue;
+        const response = simulator.dispatch(result.command, operation, provider, now);
+        if (response === 'lost') throw new Error('Sales reconciliation pending');
+        empty = response === 'empty';
+        continue;
+      }
       return result;
     }
     return failed;

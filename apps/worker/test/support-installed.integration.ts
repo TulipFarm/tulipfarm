@@ -5,6 +5,7 @@ import { installedResultReadable } from '@tulipfarm/agents/row-work';
 import { serializeAgentDocument } from '@tulipfarm/workspaces/agent-document';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { createSystemPackages } from '@tulipfarm/agents/system-packages';
 import { requireTableSources, requireTableImportReference } from '@tulipfarm/agents/table-sources';
 import { createTableExecution, createTablePublication } from '@tulipfarm/tables/execution';
@@ -157,6 +158,8 @@ for (const [scenario, expected, attempts] of [
   ['wrong-order', 'escalated', 1],
   ['unsigned', 'waiting', 0],
   ['missing-order', 'escalated', 1],
+  ['missing-signature', 'escalated', 1],
+  ['late-recovery', 'escalated', 1],
 ] as const)
   test(`installed sales: ${scenario}`, async t => {
     const { compiler, view, runtime, db, schema, w } = await install(t, 'sales-execution-1.0.0');
@@ -164,7 +167,10 @@ for (const [scenario, expected, attempts] of [
     assert.ok(workflow?.resourceId && workflow.revision);
     const workflowId = workflow.resourceId;
     let now = Date.now();
-    const local = salesSandbox(scenario === 'missing-order' ? 'lost' : scenario);
+    const provider = new DatabaseSync(':memory:');
+    t.after(() => provider.close());
+    const recovering = scenario === 'missing-order' || scenario === 'missing-signature' || scenario === 'late-recovery';
+    const local = salesSandbox(recovering ? 'lost' : scenario, provider);
     const binding = {
       workspaceId: w.id,
       installationId: view.id,
@@ -232,11 +238,15 @@ for (const [scenario, expected, attempts] of [
       ).rows[0]?.outcome;
     for (let i = 0; i < 20; i++) {
       await service.advance(work);
-      if (scenario === 'missing-order' && (await latest())?.status === 'pending') {
-        await db.databaseAdmin.query(
-          `DELETE FROM ${schema}.tf_sales_events WHERE run_id=$1 AND event->>'kind'='order'`,
-          [work.runId],
-        );
+      if ((recovering || scenario === 'lost') && (await latest())?.status === 'pending') {
+        assert.equal((await latest()).events.at(-1).kind, 'attempt');
+        binding.simulator = salesSandbox('lost', provider).simulator;
+        assert.equal(binding.simulator.read('sales:lead-1').filter(r => r.event.kind === 'order').length, 1);
+        if (scenario === 'missing-order' || scenario === 'missing-signature')
+          provider
+            .prepare("DELETE FROM records WHERE json_extract(payload,'$.kind')=?")
+            .run(scenario === 'missing-order' ? 'order' : 'acceptance');
+        if (scenario === 'late-recovery') now += 300_001;
       }
       if (expected === 'verified' ? (await run()).status === 'completed' : (await latest())?.status === expected) break;
     }
@@ -275,7 +285,7 @@ for (const [scenario, expected, attempts] of [
       }
       if (scenario === 'unknown') await service.advance(work);
       if (scenario === 'pending-legal') {
-        binding.simulator = salesSandbox('combined').simulator;
+        binding.simulator = salesSandbox('combined', provider).simulator;
         for (let i = 0; i < 6 && (await run()).status !== 'completed'; i++) await service.advance(work);
         assert.equal((await run()).status, 'completed');
       }
