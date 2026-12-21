@@ -224,7 +224,6 @@ test(
       const plans = fixtures();
       let listed = [plans.waitlist, plans.budget];
       let failRead = null;
-      let failedReads = 0;
       const controls = [];
       browser = await chromium.launch({ headless: true });
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
@@ -266,7 +265,6 @@ test(
           json = { id: plan.id, version: plan.version, added: [], yielded: false };
         } else if (plan) {
           if (failRead?.id === plan.id) {
-            failedReads++;
             return route.fulfill({
               status: failRead.status,
               json: {
@@ -405,22 +403,24 @@ test(
       failRead = { id: plans.later.id, status: 503 };
       await later.getByRole('button', { name: 'Pause plan' }).click();
       await later.getByText('Couldn’t refresh this plan’s details.').waitFor();
-      await later.getByRole('button', { name: 'Resume plan' }).waitFor();
+      if (shots) await later.screenshot({ path: `${shots}/paused-refresh.png` });
+      await later.getByRole('button', { name: 'Stop plan' }).waitFor();
+      assert.equal(await later.getByRole('button', { name: 'Resume plan' }).count(), 0);
       assert.equal(
         await later.getByRole('button', { name: 'Pause plan' }).count(),
         0,
         'controls follow the newer listed plan, not details that failed to refresh',
       );
-      const refreshes = failedReads;
+      failRead = { id: plans.later.id, status: 404 };
+      await later.getByRole('button', { name: 'Load details again' }).click();
+      await later.getByText(/Resume isn’t available/).waitFor();
+      if (shots) await later.screenshot({ path: `${shots}/paused-unavailable.png` });
+      await later.getByRole('button', { name: 'Stop plan' }).waitFor();
+      assert.equal(await later.getByRole('button', { name: 'Resume plan' }).count(), 0);
+      failRead = null;
+      await later.getByRole('button', { name: 'Load details again' }).click();
       await later.getByRole('button', { name: 'Resume plan' }).click();
       await later.getByRole('button', { name: 'Pause plan' }).waitFor();
-      while (failedReads === refreshes) await delay(100);
-      await later.getByRole('button', { name: 'Load details again' }).waitFor();
-      failRead = null;
-      await later
-        .getByRole('button', { name: 'Load details again' })
-        .click({ timeout: 5000 })
-        .catch(() => {});
       await later.getByText('Couldn’t refresh this plan’s details.').waitFor({ state: 'detached' });
       assert.deepEqual(
         controls.slice(-2).map(({ plan, action, expectedVersion }) => [plan, action, expectedVersion]),
@@ -442,6 +442,10 @@ test(
         0,
         'nothing from an unavailable plan is shown',
       );
+
+      failRead = null;
+      await canvas.getByRole('button', { name: 'Load plan again' }).click();
+      await canvas.getByRole('heading', { name: 'Research competitor pricing' }).waitFor();
 
       failRead = { id: plans.budget.id, status: 503 };
       await page.reload();
