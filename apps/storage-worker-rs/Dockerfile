@@ -6,6 +6,7 @@ WORKDIR /repo
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates/ crates/
 COPY apps/api-rs/ apps/api-rs/
+COPY apps/cli/ apps/cli/
 COPY apps/database-rs/ apps/database-rs/
 COPY apps/gateway-rs/ apps/gateway-rs/
 COPY apps/storage-worker-rs/ apps/storage-worker-rs/

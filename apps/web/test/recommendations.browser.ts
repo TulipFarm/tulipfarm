@@ -138,6 +138,8 @@ try {
         };
       else if (path === '/v1/workspaces') json = [workspace];
       else if (path === '/v1/workspaces/acme') json = workspace;
+      else if (path === `/v1/workspace-setups/${workspace.id}`)
+        json = { id: workspace.id, stage: 'ready', slug: workspace.slug, error: null };
       else if (path.endsWith('/recommendations')) {
         assert.equal(route.request().method(), 'GET', 'list recovery never posts generation work');
         reads++;
@@ -337,6 +339,24 @@ try {
     await region.getByRole('button', { name: /Triage my unread email/ }).click();
     assert.match((await sent).postDataJSON().parts[0].text, /unread Gmail/, 'A prompt item sends its prompt');
     await shot('sent');
+
+    const submissions = [];
+    page.on('request', request => {
+      if (/\/messages\/[\w-]+$/.test(new URL(request.url()).pathname) && request.method() === 'PUT')
+        submissions.push(request.postDataJSON().parts[0].text);
+    });
+    await page.goto(`${origin}/workspace-setups/${workspace.id}#task=bug.github`);
+    const composer = page.getByRole('textbox', { name: 'Message' });
+    await composer.getByText(/Prepare a draft for GitHub/).waitFor();
+    assert.equal(await composer.isEditable(), true);
+    assert.equal(submissions.length, 0);
+    await shot('first-task');
+    const firstTask = page.waitForRequest(request => /\/messages\/[\w-]+$/.test(new URL(request.url()).pathname));
+    await composer.press('Enter');
+    assert.match((await firstTask).postDataJSON().parts[0].text, /Prepare a draft for GitHub/);
+    await page.goto(`${origin}/acme?prompt=Editable`);
+    await page.getByRole('textbox', { name: 'Message' }).getByText('Editable').waitFor();
+    assert.equal(submissions.length, 1);
 
     await page.goto(`${origin}/acme`);
     await region.getByRole('button', { name: /Connect Slack, Google, or GitHub/ }).click();

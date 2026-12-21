@@ -3,6 +3,7 @@ import { withMaintenanceTransaction } from '@tulipfarm/workspace-storage/provisi
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { batchDecisionSchema, GitHubBatchError, type BatchView } from './batch-contracts.ts';
 import { batchAccess, batchTable, batchView, loadBatch } from './batch-store.ts';
+import { githubBot } from './bot.ts';
 import { createGitHubBatches, type BatchOptions } from './batches.ts';
 import { chatUseFilter } from './selection.ts';
 import { requireGitHubOrigin, contextColumn, contextId, selectionTable, type GitHubContext } from './origin.ts';
@@ -12,6 +13,7 @@ export function createGitHubBatchDecision(
 ) {
   const service = createGitHubBatches(options);
   const access = batchAccess(options.runtime);
+  const botEnabled = Boolean(options.bot === undefined ? githubBot() : options.bot);
   return async (
     workspaceId: string,
     userId: string,
@@ -54,8 +56,11 @@ export function createGitHubBatchDecision(
                 [origin.taskId, origin.generation],
               );
         if (!selected.rowCount || !current.rowCount) throw new GitHubBatchError('batch-conflict');
-        const previous = await batchView(tx, row);
-        const author = decision.decision === 'approve' ? decision.author : 'member';
+        const previous = await batchView(tx, row, botEnabled);
+        const author =
+          decision.decision === 'approve'
+            ? (decision.author ?? (previous.postAs === 'bot' && previous.bot ? 'bot' : 'member'))
+            : 'member';
         if (previous.decision && (previous.decision !== decision.decision || previous.author !== author))
           throw new GitHubBatchError('batch-conflict');
         if (author === 'bot' && !previous.bot) throw new GitHubBatchError('batch-conflict');
@@ -64,7 +69,7 @@ export function createGitHubBatchDecision(
             `INSERT INTO ${batchTable(tx, 'batch_decisions')} (batch_id,membership_id,digest,decision,author) VALUES ($1,$2,$3,$4,$5)`,
             [id, actor.membershipId, row.digest, decision.decision, author],
           );
-        return batchView(tx, row);
+        return batchView(tx, row, botEnabled);
       },
     });
   };

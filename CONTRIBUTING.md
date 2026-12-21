@@ -33,6 +33,27 @@ until the CLA is signed.
 5. Open a pull request that explains what changed and why. Add screenshots for
    visual changes.
 
+## Focused checks while you work
+
+These narrower checks are faster than the full suite, and apart from database
+tests none of them need `pnpm dev` or Docker. They do not replace the checks in
+step 4, which CI runs on every pull request. Setup for each prerequisite is in
+[DEVELOPMENT.md](DEVELOPMENT.md#prerequisites).
+
+| Change               | Command                                                      | Needs                   |
+| -------------------- | ------------------------------------------------------------ | ----------------------- |
+| README or other docs | `node tooling/check-doc-links.ts [file.md]`                  | Node.js                 |
+| README or other docs | `pnpm exec oxfmt --check README.md`                          | Node.js, `pnpm install` |
+| CLI in `apps/cli`    | `cargo fmt -p tulipfarm-cli --check`                         | Rust                    |
+| CLI in `apps/cli`    | `cargo clippy -p tulipfarm-cli --all-targets -- -D warnings` | Rust                    |
+| CLI in `apps/cli`    | `cargo test -p tulipfarm-cli`                                | Rust; no Docker needed  |
+| One TypeScript test  | `pnpm test:files path/to/file.test.ts`                       | Node.js, `pnpm install` |
+
+Without a file, the link check covers the main guides. Tests that use the
+database also need `pnpm infra:up`. For Rust changes, CI also runs
+`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`
+and `cargo test --workspace`.
+
 ## Commit messages
 
 Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), for

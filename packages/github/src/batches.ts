@@ -62,6 +62,7 @@ import { isActionsWrite } from './actions-writes.ts';
 import { isDiscussionWrite } from './discussion-writes.ts';
 import { checkDeletedProjectOwner, checkProjectContent, isProjectWrite } from './project-writes.ts';
 import { projectReader } from './write-provider.ts';
+import { GitHubAppError } from './app-provider.ts';
 import { botRepository, githubBot, type GitHubBot } from './bot.ts';
 import { type GitHubWrite } from './batch-contracts.ts';
 
@@ -88,13 +89,16 @@ export function createGitHubBatches(options: BatchOptions) {
   const bindings = writeBindingsSchema.parse(options.bindings ?? []);
   const fetcher = observeFetch('github', 'request', options.fetcher ?? fetch);
   const bot = options.bot === undefined ? githubBot() : options.bot;
+  const viewBatch = (tx: AuthorizationTransaction, row: Parameters<typeof batchView>[1]) =>
+    batchView(tx, row, Boolean(bot));
   async function author(credential: GitHubCredential, who: 'member' | 'bot' | null, operation: GitHubWrite) {
     if (who !== 'bot') return credential;
     if (!bot || !botRepository(operation) || !('owner' in operation) || !('repo' in operation))
       throw new GitHubBatchError('batch-unavailable');
     try {
       return await bot.credential(credential, operation.owner, operation.repo);
-    } catch {
+    } catch (error) {
+      if (error instanceof GitHubAppError && error.code === 'access-denied') return credential;
       throw new GitHubBatchError('batch-unavailable');
     }
   }
@@ -109,7 +113,7 @@ export function createGitHubBatches(options: BatchOptions) {
   async function check(tx: AuthorizationTransaction, actor: HumanActor, snapshot: BatchSnapshot) {
     await requireGitHubSources(tx, snapshot.sources);
     await requirePersonalGitHubSelection(tx, actor, selectionSource(snapshot));
-    const view = await batchView(tx, await loadBatch(tx, actor, snapshotContext(snapshot), snapshot.id));
+    const view = await viewBatch(tx, await loadBatch(tx, actor, snapshotContext(snapshot), snapshot.id));
     for (const source of snapshot.sources) {
       if (source.kind !== 'github-personal') continue;
       await requirePersonalGitHubSelection(tx, actor, source);
@@ -148,7 +152,7 @@ export function createGitHubBatches(options: BatchOptions) {
       prepared.row.snapshot.accountId,
       async (credential, tx) => {
         await check(tx, prepared.actor, prepared.row.snapshot);
-        const view = await batchView(tx, await loadBatch(tx, prepared.actor, conversationId, id));
+        const view = await viewBatch(tx, await loadBatch(tx, prepared.actor, conversationId, id));
         await checkTargets(view, credential);
         return view;
       },
@@ -199,7 +203,7 @@ export function createGitHubBatches(options: BatchOptions) {
       const claimed = await access(workspaceId, principal, conversationId, async (tx, actor) => {
         await batchLock(tx, actor.membershipId);
         const row = await loadBatch(tx, actor, conversationId, id);
-        const view = await batchView(tx, row);
+        const view = await viewBatch(tx, row);
         const current = view.actions[ordinal];
         if (current?.status === 'succeeded') return { kind: 'completed' as const };
         if (!current || current.status !== 'unattempted') return { kind: 'stop' as const };
@@ -305,7 +309,7 @@ export function createGitHubBatches(options: BatchOptions) {
             await check(tx, claimed.actor, claimed.row.snapshot);
             flushDeferredRemoteSourceChecks();
             try {
-              await requireWriteTarget(operation, credential, fetcher, true);
+              await requireWriteTarget(operation, credential, fetcher, true, claimed.author === 'bot');
             } catch (error) {
               if (error instanceof GitHubBatchError && error.code === 'batch-conflict')
                 return { status: 'rejected', result: null };
@@ -376,7 +380,7 @@ export function createGitHubBatches(options: BatchOptions) {
       const view = await access(workspaceId, actor, conversationId, async (tx, current) => {
         const row = await loadBatch(tx, current, conversationId, id);
         await check(tx, current, row.snapshot);
-        return batchView(tx, row);
+        return viewBatch(tx, row);
       });
       const reader = deadlineFetcher(remoteSourceCheckDeadline());
       await options.accounts.withReadCredential(
@@ -393,7 +397,7 @@ export function createGitHubBatches(options: BatchOptions) {
       return access(workspaceId, userId, conversationId, async (tx, actor) => {
         const row = await loadBatch(tx, actor, conversationId, id);
         await requirePersonalGitHubSelection(tx, actor, selectionSource(row.snapshot));
-        const view = await batchView(tx, row);
+        const view = await viewBatch(tx, row);
         return {
           id,
           decision: view.decision,
@@ -492,7 +496,7 @@ export function createGitHubBatches(options: BatchOptions) {
           )
             throw new GitHubBatchError('batch-conflict');
           await check(tx, actor, row.snapshot);
-          return batchView(tx, row);
+          return viewBatch(tx, row);
         }
         let batchOrigin;
         if ('taskId' in origin) {
@@ -603,7 +607,7 @@ export function createGitHubBatches(options: BatchOptions) {
           ],
         );
         await check(tx, actor, snapshot);
-        return batchView(tx, await loadBatch(tx, actor, context, id));
+        return viewBatch(tx, await loadBatch(tx, actor, context, id));
       });
     },
     async batchCreatedAt(
@@ -684,7 +688,7 @@ export function createGitHubBatches(options: BatchOptions) {
             `UPDATE ${batchTable(tx, 'action_receipts')} SET status=$3,result=$4,reconciliation=$5 WHERE batch_id=$1 AND ordinal=$2 AND status='unknown'`,
             [id, action.ordinal, evidence.result ? 'succeeded' : 'unknown', evidence.result, evidence.evidence],
           );
-          return batchView(tx, await loadBatch(tx, actor, conversationId, id));
+          return viewBatch(tx, await loadBatch(tx, actor, conversationId, id));
         },
         view.snapshot.generation,
         (tx, actor) => requireGitHubOrigin(tx, actor, conversationId),
@@ -694,7 +698,7 @@ export function createGitHubBatches(options: BatchOptions) {
       const prepared = await access(workspaceId, userId, conversationId, async (tx, actor) => {
         const row = await loadBatch(tx, actor, conversationId, id);
         await requirePersonalGitHubSelection(tx, actor, selectionSource(row.snapshot));
-        return { actor, view: await batchView(tx, row) };
+        return { actor, view: await viewBatch(tx, row) };
       });
       const action = prepared.view.actions.find(action => action.status === 'unknown');
       const operation = action && prepared.view.snapshot.actions[action.ordinal];

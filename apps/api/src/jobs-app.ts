@@ -15,6 +15,7 @@ import { createModelConfiguration } from './model-configuration.ts';
 import { defaultKnowledgeStarter } from './knowledge-defaults-dispatch.ts';
 import { slackDependencies } from './slack-composition.ts';
 import { createStorageServices, registerStorageSweeps } from './storage-services.ts';
+import { registerOfficialSkillsSync } from './official-skills-sync.ts';
 
 export function buildJobsApp(options: { agentModel?: ModelContinuity | null } = {}) {
   const app = Fastify(apiServerOptions());
@@ -31,6 +32,7 @@ export function buildJobsApp(options: { agentModel?: ModelContinuity | null } = 
       registerHealth(v1, temporal);
       const pool = createIdentityPool(v1);
       registerFlagSubjectResolver(apiFlagSubjects(pool));
+      registerOfficialSkillsSync(v1, pool);
       let workspaces: ConversationRuntime | undefined;
       const models = createModelConfiguration({ pool, workspaces: () => workspaces });
       if (options.agentModel === undefined) v1.addHook('onReady', models.registerModelBundle);

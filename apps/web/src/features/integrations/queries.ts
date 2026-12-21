@@ -80,7 +80,7 @@ export const integrationKeys = {
     ['integrations', 'github', 'investigation-authority', task ? 'task' : 'chat', id] as const,
   selectionAuthority: (chatId: string, task = false) =>
     ['integrations', 'github-personal', 'selection-authority', ...(task ? ['task'] : []), chatId] as const,
-  botGrants: () => ['integrations', 'github-personal', 'content', 'bot-grants'] as const,
+  postAs: () => ['integrations', 'github-personal', 'content', 'post-as'] as const,
   slackSender: (chatId: string) => ['integrations', 'slack', 'content', 'sender', chatId] as const,
   batches: (chatId: string, task = false) =>
     ['integrations', 'github-personal', 'content', 'batches', ...(task ? ['task'] : []), chatId] as const,
@@ -333,11 +333,11 @@ export function useGitHubAccounts(workspaceId: string, enabled = true) {
     load: signal => githubApi.list(workspaceId, signal),
   });
 }
-export function useGitHubBotGrants(workspaceId: string) {
+export function useGitHubPostAs(workspaceId: string) {
   useIntegrationAuthority('github-personal');
   return useFeatureRead({
-    key: integrationKeys.botGrants(),
-    load: signal => githubApi.botGrants(workspaceId, signal),
+    key: integrationKeys.postAs(),
+    load: signal => githubApi.postAs(workspaceId, signal),
   });
 }
 export function useGitHubInvestigation(workspaceId: string, id: string, task = false) {

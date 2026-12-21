@@ -60,7 +60,7 @@ export function installedSales(runtime: ReturnType<typeof createWorkspaceRuntime
     if (!installation) return undefined;
     if (
       rows.length !== 1 ||
-      version < 164 ||
+      version < 165 ||
       !binding ||
       binding.workspaceId !== workspaceId ||
       binding.userId !== userId ||
@@ -87,7 +87,7 @@ export function installedSales(runtime: ReturnType<typeof createWorkspaceRuntime
     const offer = parsed.data;
     const operation = `sales:${offer['lead-ref']}`;
     const { revision } = await tables.describe(workspaceId, userId, { tableId });
-    const compatibility = { minimum: 164, maximum: commonCompatibility.maximum };
+    const compatibility = { minimum: 165, maximum: commonCompatibility.maximum };
     for (let pass = 0; pass < 16; pass++) {
       const row = await tables.read(workspaceId, userId, { tableId, recordId, revision });
       if (

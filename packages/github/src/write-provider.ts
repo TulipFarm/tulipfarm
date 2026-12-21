@@ -267,6 +267,7 @@ export async function requireWriteTarget(
   credential: GitHubCredential,
   fetcher: typeof fetch,
   dispatch = false,
+  asBot = false,
 ) {
   if (isProjectWrite(operation))
     return checkProjectTarget(operation, credential, projectReader(credential, fetcher), dispatch);
@@ -342,7 +343,10 @@ export async function requireWriteTarget(
       repository.full_name.toLowerCase() !== `${operation.owner}/${operation.repo}`.toLowerCase()
     )
       throw new GitHubBatchError('batch-conflict');
-    if (dispatch && (repository.archived || (operation.kind === 'pull.merge' && !repository.permissions.push)))
+    if (
+      dispatch &&
+      (repository.archived || ((operation.kind === 'pull.merge' || asBot) && !repository.permissions.push))
+    )
       throw new GitHubBatchError('batch-conflict');
     if (operation.kind === 'pull.create-fork') {
       const headTarget = { owner: operation.headOwner, repo: operation.headRepo, branch: operation.head };
@@ -389,9 +393,33 @@ export async function requireWriteTarget(
     throw new GitHubBatchError('batch-unavailable');
   }
   const result = z
-    .object({ id: z.number().int().positive(), pull_request: z.unknown().optional() })
+    .object({
+      id: z.number().int().positive(),
+      pull_request: z.unknown().optional(),
+      permissions: z.object({ push: z.boolean() }).optional(),
+    })
     .parse(await providerJson(response, credential.accessToken));
   if (result.pull_request !== undefined) throw new GitHubBatchError('batch-conflict');
+  if (dispatch && asBot) {
+    let permissions = result.permissions;
+    if (!permissions) {
+      const repoResponse = await fetcher(`https://api.github.com${base}`, {
+        method: 'GET',
+        headers: githubHeaders(credential),
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000),
+      });
+      if (repoResponse.status === 401) throw new GitHubCredentialRejected();
+      if (!repoResponse.ok) {
+        await repoResponse.body?.cancel();
+        throw new GitHubBatchError('batch-unavailable');
+      }
+      permissions = z
+        .object({ permissions: z.object({ push: z.boolean() }) })
+        .parse(await providerJson(repoResponse, credential.accessToken)).permissions;
+    }
+    if (!permissions.push) throw new GitHubBatchError('batch-conflict');
+  }
 }
 export async function dispatchGitHubWrite(input: {
   operation: GitHubWrite;

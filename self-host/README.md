@@ -7,7 +7,92 @@ curl -fsSL https://tulipfarm.ai/install.sh | sh
 tulipfarm web
 ```
 
-See the [root README](../README.md#run) for Homebrew, Ubuntu/Debian `apt-get`, and `npx` install options.
+See [other installation options](../README.md#other-installation-options) in the root README to run from `npx` or from source.
+
+### Install a specific CLI release
+
+The installer follows the latest release. For a reproducible installation, set
+`TULIPFARM_VERSION` to a release's version number:
+
+```sh
+curl -fsSL https://tulipfarm.ai/install.sh | TULIPFARM_VERSION=0.1.4 sh
+tulipfarm --version   # 0.1.4
+```
+
+Use the version number, not the release tag: the installer turns `0.1.4` into
+the tag `cli-v0.1.4`, so `TULIPFARM_VERSION=cli-v0.1.4` or `v0.1.4` fails to
+download. Leave the variable unset to install the latest release. Versions are
+listed on the [releases page](https://github.com/TulipFarm/tulipfarm/releases).
+
+### If `tulipfarm` is not found
+
+The installer writes `~/.local/bin/tulipfarm` (or into `TULIPFARM_BIN_DIR`) and
+does not edit your shell profile, so an `export PATH=...` typed in one terminal
+does not reach new ones. To check:
+
+```sh
+command -v tulipfarm                 # prints nothing when the directory is not on PATH
+ls -l "$HOME/.local/bin/tulipfarm"   # the installed file
+"$HOME/.local/bin/tulipfarm" --version
+```
+
+If the file is missing, run the installer again. If it exists, add the directory
+to your shell's startup file and open a new terminal:
+
+```sh
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc    # zsh, the macOS default
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc   # bash
+```
+
+On macOS, bash login shells read `~/.bash_profile` rather than `~/.bashrc`.
+
+### Find the local URL when port 3080 is busy
+
+`tulipfarm web` serves `http://127.0.0.1:3080` by default. If another service
+already uses that port, the launcher leaves it running, picks the next free port
+and says so before it starts:
+
+```text
+Port 3080 is in use; using 3081.
+...
+TulipFarm is ready at http://127.0.0.1:3081
+```
+
+The port is saved, and later runs try it first. To find the URL again, run
+`tulipfarm status` and read the `URL:` line. Pass `--port <n>` to choose a port
+yourself; the launcher then uses exactly that port and does not move to another
+one if it is taken. Pass `--no-open` to start without opening a browser, for
+example over SSH, and open the reported URL yourself.
+
+### Stop, restart and reset
+
+`tulipfarm stop` and `tulipfarm web` keep your records. `tulipfarm reset` deletes
+them and cannot be undone, so it asks you to type `reset` first; without a
+terminal it refuses unless you pass `--confirm`.
+
+| Command           | Containers          | Data                                                                    |
+| ----------------- | ------------------- | ----------------------------------------------------------------------- |
+| `tulipfarm stop`  | Stopped and removed | Kept: Docker volumes and the `~/.tulipfarm` settings and secrets        |
+| `tulipfarm web`   | Started again       | Kept: reuses the same volumes, settings and providers                   |
+| `tulipfarm reset` | Stopped and removed | **Deleted**: every TulipFarm volume and the whole `~/.tulipfarm` folder |
+
+`TULIPFARM_HOME` replaces `~/.tulipfarm` when set.
+
+### Use a local Ollama model for chat
+
+Regular chat sends tool definitions with your message. A 4,096-token window can be too small even for a short question. With Ollama running locally, use CLI 0.1.4 or later to create a separate model with a larger window:
+
+```sh
+ollama pull qwen3:4b-instruct
+tulipfarm ollama-setup qwen3:4b-instruct
+tulipfarm web --reconfigure
+```
+
+Connect Ollama when prompted. In chat, select `tulipfarm-qwen3:4b-instruct (Ollama)` rather than the original model. Run `ollama ps` during a reply to check the active context.
+
+The new model uses more memory and reserves 28,672 tokens: 24,576 for input and 4,096 for output. You can substitute another installed local model that supports tools and at least that context length. Setup leaves the original model and global settings unchanged. If the alias already exists, setup stops rather than overwriting it.
+
+### Start with Docker Compose
 
 [`compose.yaml`](compose.yaml) runs TulipFarm on one machine with Docker Compose 2.20
 or later. Full guides live at [tulipfarm.ai/docs](https://tulipfarm.ai/docs/).

@@ -40,6 +40,7 @@ export function createTableAuthoringComposition() {
   const recordTableProposalCompleted = createTableProposalCompletionTelemetry({ runtime });
   return {
     runtime,
+    platformPool: tables.pool,
     githubSubscriptions,
     readyTaskWorkspaces: tables.readyTaskWorkspaces,
     convertTableName: tables.convertTableName,

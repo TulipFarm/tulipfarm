@@ -39,6 +39,7 @@ test(
       await page.getByRole('button', { name: 'Next', exact: true }).click();
       await page.getByRole('button', { name: 'Next', exact: true }).click();
       await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByRole('button', { name: 'Set up an agent instead' }).click();
       await page.getByRole('button', { name: 'Get started' }).click();
       await page.getByRole('heading', { name: 'Create your account' }).waitFor();
       assert.equal(checkedSlugs.length, 0, 'Guided onboarding does not prompt for a workspace URL');

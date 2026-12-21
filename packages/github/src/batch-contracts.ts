@@ -262,10 +262,18 @@ export const batchSnapshotSchema = z.strictObject({
   expiresAt: z.iso.datetime(),
 });
 export type BatchSnapshot = z.infer<typeof batchSnapshotSchema>;
+export const githubPostAsSchema = z.enum(['bot', 'member', 'ask']);
+export type GitHubPostAs = z.infer<typeof githubPostAsSchema>;
+export const githubPostAsInputSchema = z.strictObject({ postAs: githubPostAsSchema });
+export const githubPostAsViewSchema = z.strictObject({
+  configured: z.boolean(),
+  postAs: githubPostAsSchema,
+});
+export type GitHubPostAsView = z.infer<typeof githubPostAsViewSchema>;
 export const batchDecisionSchema = z.strictObject({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   decision: z.enum(['approve', 'reject']),
-  author: z.enum(['member', 'bot']).default('member'),
+  author: z.enum(['member', 'bot']).optional(),
 });
 export const actionOutcomeSchema = z.strictObject({
   ordinal: z.number().int().nonnegative(),
@@ -302,6 +310,7 @@ export const batchViewSchema = z.strictObject({
   decision: z.enum(['approve', 'reject']).nullable(),
   author: z.enum(['member', 'bot']).nullable(),
   bot: z.boolean(),
+  postAs: githubPostAsSchema.default('bot'),
   expired: z.boolean(),
   actions: z.array(actionOutcomeSchema),
 });
@@ -328,16 +337,3 @@ export class GitHubBatchError extends Error {
     this.reason = reason;
   }
 }
-
-export const botRepositorySchema = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .regex(/^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9._-]{1,100}$/);
-export const botGrantInputSchema = z.strictObject({ memberId: z.uuid(), repository: botRepositorySchema });
-export const botGrantListSchema = z.strictObject({
-  configured: z.boolean(),
-  manage: z.boolean(),
-  grants: z.array(z.strictObject({ memberId: z.uuid(), repository: z.string() })).max(10000),
-});
-export type BotGrantList = z.infer<typeof botGrantListSchema>;

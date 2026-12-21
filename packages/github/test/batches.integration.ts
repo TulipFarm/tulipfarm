@@ -4,6 +4,8 @@ import test from 'node:test';
 import { githubFixture } from './fixture.ts';
 import { createConversations } from '../../conversations/dist/index.js';
 import { createGitHubReads } from '@tulipfarm/github/reads';
+import { GitHubAppError } from '@tulipfarm/github/app-provider';
+import { createGitHubPostAsSettings } from '@tulipfarm/github/bot';
 import { createGitHubBatches } from '@tulipfarm/github/batches';
 import { createGitHubBatchDecision } from '@tulipfarm/github/batch-approval';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
@@ -447,12 +449,12 @@ for (const change of ['cancel', 'disconnect'])
     }
   });
 
-test('a member posts as the bot only in a granted repository, and a broken bot fails only bot writes', async () => {
-  process.env.GITHUB_APP_PRIVATE_KEY = 'configured';
-  let broken = false;
+test('a member posts as the bot by default, falls back when uninstalled, and respects post-as setting', async () => {
+  let mode = 'ok';
   const bot = {
     credential: async (member, owner, repo) => {
-      if (broken) throw new Error('bad bot setting');
+      if (mode === 'broken') throw new Error('bad bot setting');
+      if (mode === 'uninstalled') throw new GitHubAppError('access-denied', 'not installed');
       assert.equal(`${owner}/${repo}`, 'octocat/private');
       return {
         ...member,
@@ -464,41 +466,38 @@ test('a member posts as the bot only in a granted repository, and a broken bot f
     },
   };
   const f = await fixture({ bot });
+  const settings = createGitHubPostAsSettings(f.runtime, { GITHUB_APP_PRIVATE_KEY: 'configured' });
   const decideAs = (view, author) =>
     f.decide(f.one.id, f.member.userId, f.conversationId, view.snapshot.id, {
       digest: view.digest,
       decision: 'approve',
-      author,
+      ...(author ? { author } : {}),
     });
-  const grant = sql =>
-    f.runtime.transaction(f.one.id, commonCompatibility, tx =>
-      tx.client.query(sql.replace('$table', f.table('tf_github_bot_grants')), [f.member.membershipId]),
-    );
   try {
-    const ungranted = await f.propose([create]);
-    assert.equal(ungranted.bot, false);
-    await assert.rejects(decideAs(ungranted, 'bot'), /batch-conflict/);
-
-    await grant(`INSERT INTO $table (membership_id,repository,granted_by) VALUES ($1,'octocat/private',$1)`);
-    const granted = await f.propose([create]);
-    assert.equal(granted.bot, true);
-    const approved = await decideAs(granted, 'bot');
+    assert.deepEqual(await settings.get(f.one.id, f.member.userId), { configured: true, postAs: 'bot' });
+    const proposed = await f.propose([create]);
+    assert.equal(proposed.bot, true);
+    assert.equal(proposed.postAs, 'bot');
+    const approved = await decideAs(proposed);
     assert.equal(approved.author, 'bot');
-    await assert.rejects(decideAs(granted, 'member'), /batch-conflict/);
-    const outcome = await f.execute(granted);
+    await assert.rejects(decideAs(proposed, 'member'), /batch-conflict/);
+    const outcome = await f.execute(proposed);
     assert.deepEqual(
       outcome.actions.map(action => action.status),
       ['succeeded'],
     );
     assert.match(f.tokens.at(-1), /bot-token/);
 
-    const revoked = await f.propose([create]);
-    await decideAs(revoked, 'bot');
-    await grant(`DELETE FROM $table WHERE membership_id=$1`);
-    await assert.rejects(f.execute(revoked), /batch-conflict/);
+    mode = 'uninstalled';
+    const fallback = await f.propose([create]);
+    await decideAs(fallback, 'bot');
+    assert.deepEqual(
+      (await f.execute(fallback)).actions.map(action => action.status),
+      ['succeeded'],
+    );
+    assert.doesNotMatch(f.tokens.at(-1), /bot-token/);
 
-    await grant(`INSERT INTO $table (membership_id,repository,granted_by) VALUES ($1,'octocat/private',$1)`);
-    broken = true;
+    mode = 'broken';
     const failing = await f.propose([create]);
     await decideAs(failing, 'bot');
     const before = f.effects.length;
@@ -507,15 +506,29 @@ test('a member posts as the bot only in a granted repository, and a broken bot f
       ['rejected'],
     );
     assert.equal(f.effects.length, before);
+
+    assert.deepEqual(await settings.set(f.one.id, f.member.userId, { postAs: 'member' }), {
+      configured: true,
+      postAs: 'member',
+    });
+    assert.deepEqual(await settings.get(f.one.id, f.member.userId), { configured: true, postAs: 'member' });
     const member = await f.propose([create]);
-    await f.approve(member);
+    assert.equal(member.postAs, 'member');
+    const memberApproved = await decideAs(member);
+    assert.equal(memberApproved.author, 'member');
     assert.deepEqual(
       (await f.execute(member)).actions.map(action => action.status),
       ['succeeded'],
     );
     assert.doesNotMatch(f.tokens.at(-1), /bot-token/);
+
+    assert.deepEqual(await settings.set(f.one.id, f.member.userId, { postAs: 'ask' }), {
+      configured: true,
+      postAs: 'ask',
+    });
+    const askBatch = await f.propose([create]);
+    assert.equal(askBatch.postAs, 'ask');
   } finally {
-    delete process.env.GITHUB_APP_PRIVATE_KEY;
     await f.close();
   }
 });

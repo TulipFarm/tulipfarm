@@ -19,8 +19,12 @@ case "$OS/$ARCH" in
     ;;
 esac
 
-if ! command -v curl >/dev/null 2>&1; then
-  echo "Error: curl is required to install tulipfarm." >&2
+MISSING=""
+for cmd in curl mktemp tar install; do
+  command -v "$cmd" >/dev/null 2>&1 || MISSING="$MISSING $cmd"
+done
+if [ -n "$MISSING" ]; then
+  echo "Error: Required commands not found:$MISSING" >&2
   exit 1
 fi
 

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { agentDefinitionSchema, scopeSchema, taskMutationSchema } from './contracts.ts';
 import { googleAgentToolCallSchema } from './google-tool-contracts.ts';
 import { resolvedProceduresSchema } from './workspace-skill-contracts.ts';
-import { resolveSelectedSkills, skillSelectionsSchema } from './skills.ts';
+import { resolveSelectedSkill, resolveSelectedSkills, skillSelectionsSchema } from './skills.ts';
 import { mcpModelCatalogSchema, isMcpCall } from './mcp-contracts.ts';
 import { validateMcpCall } from './mcp-catalog.ts';
 import { agentRuntimeToolNames, taskDirectToolNames, withBrowserGrant } from './tool-capabilities.ts';
@@ -87,8 +87,13 @@ export const agentModelInputSchema = z
       ctx.addIssue({ code: 'custom', message: 'MCP catalogs require a named task with explicit permission slots' });
     const selections = input.definition.skills ?? [];
     if (input.procedures === undefined) {
-      if (!skillSelectionsSchema.safeParse(selections).success)
+      const parsedSelections = skillSelectionsSchema.safeParse(selections);
+      if (!parsedSelections.success)
         ctx.addIssue({ code: 'custom', message: 'Workspace procedures must be resolved from the run' });
+      else {
+        const missing = parsedSelections.data.find(selection => !resolveSelectedSkill(selection));
+        if (missing) ctx.addIssue({ code: 'custom', message: `Skill "${missing.id}" is unavailable` });
+      }
     } else if (
       input.procedures.length !== selections.length ||
       selections.some(
@@ -99,9 +104,10 @@ export const agentModelInputSchema = z
       ctx.addIssue({ code: 'custom', message: 'Resolved procedures must match the exact selections' });
     } else {
       for (const procedure of input.procedures) {
-        const builtin = skillSelectionsSchema.safeParse([{ id: procedure.id, revision: procedure.revision }]);
-        const valid = builtin.success
-          ? canonicalJson(resolveSelectedSkills(builtin.data)[0]) === canonicalJson(procedure)
+        const slugSelection = skillSelectionsSchema.safeParse([{ id: procedure.id, revision: procedure.revision }]);
+        const resolvedSlug = slugSelection.success ? resolveSelectedSkill(slugSelection.data[0]!) : undefined;
+        const valid = slugSelection.success
+          ? resolvedSlug !== undefined && canonicalJson(resolvedSlug) === canonicalJson(procedure)
           : skillDefinitionRevision({
               name: procedure.name,
               ...(procedure.description ? { description: procedure.description } : {}),

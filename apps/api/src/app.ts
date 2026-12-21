@@ -37,7 +37,7 @@ import { createPlanUsage } from './plan-usage.ts';
 import { registerUsage } from './usage.ts';
 import { registerGitHubInvestigation } from './github-investigation.ts';
 import { createGitHubInvestigation } from '@tulipfarm/github/investigation';
-import { createGitHubBotGrants } from '@tulipfarm/github/bot';
+import { createGitHubPostAsSettings } from '@tulipfarm/github/bot';
 import { createGitHubReads } from '@tulipfarm/github/reads';
 import { withGitHubSourceAuthorization } from '@tulipfarm/github/source-runtime';
 import { withKnowledgeSourceAuthorization } from '@tulipfarm/knowledge';
@@ -68,6 +68,7 @@ import { registerAccessTokenSettings } from './access-token-routes.ts';
 import { createExternalApi } from './external-api.ts';
 import { createTokenLimiter, registerPublicApi } from './public-api.ts';
 import { registerPublicMcp } from './public-mcp.ts';
+import { registerOfficialSkillsSync } from './official-skills-sync.ts';
 
 function nativeOperation({
   response,
@@ -196,6 +197,7 @@ export function buildApp(
       registerUserVisits(v1, auth, authConfig().webOrigin);
       const models = createModelConfiguration({ pool: auth.pool, workspaces: () => workspaceStorage });
       if (options.agentModel === undefined) v1.addHook('onReady', models.registerModelBundle);
+      registerOfficialSkillsSync(v1, auth.pool);
       registerAbuseProtection(v1, auth.auth);
       registerPublicGuide(v1, auth);
       v1.register(async business => {
@@ -257,10 +259,10 @@ export function buildApp(
           auth.auth,
           github,
           runtime && github ? createGitHubReads({ runtime, accounts: github }) : undefined,
-          runtime && github ? createGitHubBotGrants(runtime) : undefined,
           copilot
             ? (workspaceId, userId, accountId) => copilot.useGitHubAccount(workspaceId, userId, accountId, true)
             : undefined,
+          runtime && github ? createGitHubPostAsSettings(runtime) : undefined,
         );
         const chatGpt = chatGptPlan(runtime, auth.pool);
         registerChatGptPlan(business, auth.auth, chatGpt, auth.pool);

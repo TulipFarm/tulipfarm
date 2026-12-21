@@ -1,0 +1,88 @@
+name: Self-hosting support
+description: Get help installing or running TulipFarm on your own computer or server.
+title: '[Self-hosting]: '
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for questions about installing or running TulipFarm yourself.
+
+        **Do not post credentials or private data.** Remove API keys, tokens, passwords and customer data before you submit. Do not attach `.env` or `keep.env` files or full logs; paste only the few lines around the error.
+
+        Report security issues privately as described in [SECURITY.md](https://github.com/TulipFarm/tulipfarm/blob/main/SECURITY.md), not in a public issue.
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS
+        - Linux
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: Operating system version
+      placeholder: macOS 15.5, Ubuntu 24.04
+    validations:
+      required: true
+  - type: dropdown
+    id: architecture
+    attributes:
+      label: Architecture
+      description: Output of `uname -m`.
+      options:
+        - arm64 / aarch64
+        - x86_64 / amd64
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: install-method
+    attributes:
+      label: Install method
+      options:
+        - Install script (curl … install.sh | sh)
+        - npx @tulipfarm/cli
+        - Docker Compose in self-host/
+        - From source (pnpm dev)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: cli-version
+    attributes:
+      label: TulipFarm CLI version
+      description: Output of `tulipfarm --version`. Leave empty if you do not use the CLI.
+      placeholder: 0.1.4
+  - type: textarea
+    id: docker-version
+    attributes:
+      label: Docker and Compose versions
+      description: Output of `docker --version` and `docker compose version`.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: failing-step
+    attributes:
+      label: Failing step
+      description: The command or action that failed and the error lines it printed, with secrets removed.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected outcome
+      description: What you expected to happen instead.
+    validations:
+      required: true
+  - type: checkboxes
+    id: redaction
+    attributes:
+      label: Before you submit
+      options:
+        - label: I removed credentials, environment files, full logs and customer data from this issue.
+          required: true

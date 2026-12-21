@@ -773,12 +773,12 @@ Inspected 13 October 2026 in
 
 ### Workspace signup
 
-Signed-out workspace creation is two steps, each with a "Step k of 2" label.
-Step 1 asks only for the workspace: name and URL (host prefix inside the
-input, with the permanence helper), then one **Continue** button. Every new
-workspace is a business workspace; do not ask for a type. Auth fields are all
-required, so the auth panel hides Sprout's "Required" tag. While the name is
-empty, the URL shows its helper rather than a second error. Step 2 is
+Ask for a workspace name, then work areas and tools. Suggest three editable
+chat drafts or offer first-agent setup. Never connect tools or send a draft
+automatically. Signed-in users confirm the name with **Create workspace**;
+setup runs in the background while they personalize. Back lets them change
+preferences, not the confirmed name. Every workspace is a business workspace.
+Signed-out users create the workspace only after authentication. Finish with
 the account: a summary card with an **Edit** button that goes back, Google
 first, then the email form with one primary submit; the email link is the
 secondary action. The workspace details stay in memory until the draft is

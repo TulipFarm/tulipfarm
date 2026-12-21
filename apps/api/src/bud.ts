@@ -149,6 +149,9 @@ export function registerBud(
         const continued =
           dependencies.pool &&
           (await takeOnboardingProfile(dependencies.pool, workspaceId, userId, async saved => {
+            if (saved.profile.sampleTask && !saved.profile.firstAgent) {
+              return dependencies.service.command(workspaceId, userId, { kind: 'skip' });
+            }
             taken = saved;
             return dependencies.service.continueOnboarding(workspaceId, userId, onboardingSeed(saved));
           }));

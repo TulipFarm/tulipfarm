@@ -408,6 +408,10 @@ test('An approved chat coding run with pullRequest true pushes a branch and open
   assert.equal(fake.proposals[0].title, 'Fix test suite');
   const [, started] = calls.find(([name]) => name === 'startJob');
   assert.equal(started.command.args[9], expectedBranch);
+  assert.equal(
+    started.command.args[12],
+    'Fix test suite\n\nCo-authored-by: TulipFarm <346931170+tulipfarm-app[bot]@users.noreply.github.com>',
+  );
   assert.equal(started.command.args[13], 'octocat/app');
   assert.equal(opened.length, 1);
   assert.equal(opened[0].base, 'main');

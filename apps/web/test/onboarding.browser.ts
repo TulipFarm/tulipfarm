@@ -108,6 +108,20 @@ test(
       await page.getByText('GitHub', { exact: true }).click();
       await page.getByText('Slack', { exact: true }).click();
       await page.getByRole('button', { name: 'Next (2 selected)' }).click();
+      await page.getByRole('button', { name: 'Draft a GitHub issue' }).click();
+      await page.getByRole('heading', { name: 'Create your account' }).waitFor();
+      await page.getByRole('button', { name: 'Edit', exact: true }).click();
+      await page.getByRole('button', { name: 'Back', exact: true }).click();
+      await page.getByText('GitHub', { exact: true }).click();
+      await page.getByRole('button', { name: 'Next (1 selected)' }).click();
+      await page.getByRole('button', { name: 'Draft a bug report' }).waitFor();
+      assert.equal(await page.getByText('Draft a GitHub issue').count(), 0);
+      await page.getByRole('button', { name: 'Back', exact: true }).click();
+      await page.getByText('Slack', { exact: true }).click();
+      await page.getByText('GitHub', { exact: true }).click();
+      await page.getByText('Slack', { exact: true }).click();
+      await page.getByRole('button', { name: 'Next (2 selected)' }).click();
+      await page.getByRole('button', { name: 'Set up an agent instead' }).click();
 
       await page.getByRole('heading', { name: 'Create your first agent' }).waitFor();
       await page.getByRole('button', { name: 'Get started' }).click();
@@ -176,18 +190,20 @@ test(
       await resumed.getByText('Test verification widget').waitFor();
       await resumed.evaluate(() => (window as unknown as { challenge: { solve: () => void } }).challenge.solve());
       await resumed.getByRole('button', { name: 'Try again', exact: true }).dblclick();
-      await resumed.waitForURL(`**/workspace-setups/${id}`);
+      await resumed.getByRole('heading', { name: /^Starting / }).waitFor();
+      assert.equal(new URL(resumed.url()).pathname, '/onboarding');
       assert.equal(completions.length, 2);
       assert.ok(completions.every(body => body.token === saves[0]?.token));
 
-      await resumed.goto(callback);
+      await resumed.reload();
       await resumed.getByText('Test verification widget').waitFor();
       await resumed.evaluate(() => (window as unknown as { challenge: { solve: () => void } }).challenge.solve());
-      await resumed.waitForURL(`**/workspace-setups/${id}`);
+      await resumed.getByRole('heading', { name: /^Starting / }).waitFor();
+      assert.equal(new URL(resumed.url()).pathname, '/onboarding');
       assert.equal(completions.length, 3, 'Reload uses the same server-side creation identity');
 
       expired = true;
-      await resumed.goto(callback);
+      await resumed.reload();
       await resumed.getByRole('heading', { name: 'Start onboarding again' }).waitFor();
       assert.equal(await resumed.getByRole('link', { name: 'Create a workspace', exact: true }).count(), 1);
       assert.deepEqual(errors, []);
@@ -327,10 +343,34 @@ test(
       page.setDefaultTimeout(15000);
       page.on('pageerror', error => errors.push(error.message));
 
+      await page.setViewportSize({ width: 1280, height: 660 });
       await page.goto(`${origin}/create-workspace`);
       assert.equal(await page.getByLabel('Workspace URL', { exact: true }).count(), 0);
       await page.getByLabel('Workspace name', { exact: true }).fill('Launch Lab');
-      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      const attempts: number[] = [];
+      await page.route('**/v1/onboarding/drafts', route => {
+        attempts.push(Date.now());
+        return route.fulfill({ status: 503, json: { error: 'abuse-protection-unavailable' } });
+      });
+      const create = page.getByRole('button', { name: 'Create workspace', exact: true });
+      await page.getByText('Test verification widget').waitFor();
+      await page.evaluate(() => (window as unknown as { challenge: { solve: () => void } }).challenge.solve());
+      await create.click();
+      await page.getByText('Retrying in 5 seconds.').waitFor();
+      await page.getByText(/We couldn’t create your workspace right now/).waitFor();
+      assert.equal(attempts.length, 2);
+      assert.ok(attempts[1]! - attempts[0]! >= 4900);
+      await page.unroute('**/v1/onboarding/drafts');
+      let preferences: Record<string, unknown> | undefined;
+      await page.route('**/v1/onboarding/preferences', route => {
+        preferences = route.request().postDataJSON();
+        return route.fulfill({ json: { saved: true } });
+      });
+      await page.getByText('Test verification widget').waitFor();
+      await page.evaluate(() => (window as unknown as { challenge: { solve: () => void } }).challenge.solve());
+      const started = page.waitForRequest('**/v1/onboarding/complete');
+      await create.click();
+      await started;
 
       await page.getByText('Engineering', { exact: true }).click();
       await page.getByRole('button', { name: 'Next (1 selected)' }).click();
@@ -338,17 +378,21 @@ test(
       await page.getByText('GitHub', { exact: true }).click();
       await page.getByText('Slack', { exact: true }).click();
       await page.getByRole('button', { name: 'Next (2 selected)' }).click();
+      const issue = page.getByRole('button', { name: 'Draft a GitHub issue' });
+      assert.equal(await issue.isEnabled(), true);
+      assert.ok((await issue.locator('..').boundingBox())!.height >= 48);
+      assert.equal(await page.getByRole('button', { name: 'Draft a launch post for Slack' }).isEnabled(), true);
+      await page.getByRole('button', { name: 'Set up an agent instead' }).click();
 
       await page.getByRole('heading', { name: 'Create your first agent' }).waitFor();
-      await page.getByText('Test verification widget').waitFor();
-      await page.evaluate(() => (window as unknown as { challenge: { solve: () => void } }).challenge.solve());
-      await page.getByRole('button', { name: 'Create workspace & launch agent' }).click();
+      await page.getByRole('button', { name: 'Launch agent' }).click();
 
       await page.waitForURL(url => url.pathname.startsWith(`/${createdWorkspace.slug}/agents/`));
       assert.equal(creations.length, 1);
       assert.equal(creations[0]?.name, 'Launch Lab');
       assert.equal('slug' in (creations[0] ?? {}), false, 'Slug is auto-generated on the server');
-      const profile = creations[0]?.profile as {
+      assert.equal(preferences?.workspaceId, workspaceId);
+      const profile = preferences?.profile as {
         workAreas?: string[];
         tools?: string[];
         firstAgent?: { name?: string };

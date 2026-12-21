@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AccessDenied, SourceAuthorizationUnavailable, uuidSchema } from '@tulipfarm/access';
+import { listSkills } from '@tulipfarm/agents/skills';
 import { createWorkspaceSkills } from '@tulipfarm/agents/workspace-skills';
 import {
   workspaceSkillSummarySchema,
@@ -44,6 +45,14 @@ export function registerSkills(
   const workspace = z.object({ workspaceId: uuidSchema });
   const skill = workspace.extend({ skillId: uuidSchema });
   const item = workspaceSkillSummarySchema;
+  const officialItem = z.object({
+    id: z.string(),
+    revision: z.literal('latest'),
+    name: z.string(),
+    description: z.string(),
+    category: z.string(),
+    source: z.literal('official'),
+  });
   const page = workspaceSkillQuerySchema.extend({ limit: z.coerce.number().int().min(1).max(100).optional() });
   const detail = z.object({
     id: uuidSchema,
@@ -103,12 +112,26 @@ export function registerSkills(
             'listWorkspaceSkillsV1',
             'List visible workspace procedures',
             workspace,
-            z.object({ workspace: z.array(item), nextCursor: uuidSchema.nullable() }),
+            z.object({
+              workspace: z.array(item),
+              official: z.array(officialItem).optional(),
+              nextCursor: uuidSchema.nullable(),
+            }),
           ),
           querystring: json(page),
         },
       },
-      request => service.list(workspace.parse(request.params).workspaceId, user(request), page.parse(request.query)),
+      async request => {
+        const query = page.parse(request.query);
+        const result = await service.list(workspace.parse(request.params).workspaceId, user(request), query);
+        const term = query.search.trim().toLowerCase();
+        const official = listSkills('agent').skills.filter(
+          (skill): skill is Extract<typeof skill, { source: 'official' }> =>
+            skill.source === 'official' &&
+            (!term || `${skill.id} ${skill.name} ${skill.description} ${skill.category}`.toLowerCase().includes(term)),
+        );
+        return { ...result, official };
+      },
     );
     routes.get(
       `${base}/:skillId`,

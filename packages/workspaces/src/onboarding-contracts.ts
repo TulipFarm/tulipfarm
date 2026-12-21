@@ -33,6 +33,7 @@ export const onboardingProfileSchema = z
     workAreas: z.array(z.enum(onboardingWorkAreaIds)).max(onboardingWorkAreaIds.length).default([]),
     tools: z.array(z.string().trim().min(1).max(40)).max(30).default([]),
     firstAgent: onboardingFirstAgentSchema.nullable().default(null),
+    sampleTask: z.literal(true).optional(),
     answers: z
       .array(z.object({ question: answerText, answer: answerText }).strict())
       .max(4)

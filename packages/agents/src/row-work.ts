@@ -338,7 +338,7 @@ export async function installedResultReadable(
   const sourceType =
     stepId === 'execute'
       ? {
-          minimum: 164,
+          minimum: 165,
           workflow: 'sales-execution-order',
           outcomes: relation(tx, 'tf_sales_outcomes'),
           table: 'opportunities',

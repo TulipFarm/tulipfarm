@@ -131,6 +131,14 @@
       "types": "./dist/skills.d.ts",
       "default": "./dist/skills.js"
     },
+    "./official-skills": {
+      "types": "./dist/official-skills.d.ts",
+      "default": "./dist/official-skills.js"
+    },
+    "./official-skills-store": {
+      "types": "./dist/official-skills-store.d.ts",
+      "default": "./dist/official-skills-store.js"
+    },
     "./chat-skills": {
       "types": "./dist/chat-skills.d.ts",
       "default": "./dist/chat-skills.js"

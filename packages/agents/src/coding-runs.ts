@@ -4,6 +4,7 @@ import type { HumanActor } from '@tulipfarm/access';
 import { planModelOfFamily } from '@tulipfarm/config';
 import type { ExecutionBackend, ExecutionConfiguration, ExecutionSecret } from '@tulipfarm/execution-contract';
 import { runIsolated } from './chat-execution.ts';
+import { CODE_SESSION_COMMIT_TRAILER } from './code-session-contracts.ts';
 import {
   codingAgentLabels,
   codingAgents,
@@ -600,6 +601,57 @@ export function resolveCodingModel(agent: CodingAgent, model?: string | null): s
   return parsed && parsed.provider === codingAgentProviders[agent] ? parsed.model : model;
 }
 
+const defaultGitHubAppSlug = 'tulipfarm-app';
+const botCoAuthorCache = new Map<string, string>();
+const githubBotUserSchema = z.object({
+  id: z.number().int().positive(),
+  login: z.string().min(1),
+});
+
+export function appendCommitCoAuthor(message: string, trailer: string = CODE_SESSION_COMMIT_TRAILER): string {
+  const trimmed = message.trimEnd();
+  const normalizedTrailer = trailer.trim();
+  if (!normalizedTrailer) return trimmed;
+  const emailMatch = normalizedTrailer.match(/<([^>]+)>/);
+  const needle = (emailMatch?.[1] ?? normalizedTrailer).toLowerCase();
+  if (trimmed.toLowerCase().includes(needle)) return trimmed;
+  return trimmed ? `${trimmed}\n\n${normalizedTrailer}` : normalizedTrailer;
+}
+
+export async function resolveCommitCoAuthorTrailer(
+  options: {
+    env?: NodeJS.ProcessEnv;
+    githubToken?: string;
+    fetcher?: typeof fetch;
+  } = {},
+): Promise<string> {
+  const slug = (options.env ?? process.env).GITHUB_APP_SLUG?.trim();
+  if (!slug || slug === defaultGitHubAppSlug) return CODE_SESSION_COMMIT_TRAILER;
+  const cached = botCoAuthorCache.get(slug);
+  if (cached) return cached;
+  try {
+    const response = await (options.fetcher ?? fetch)(
+      `https://api.github.com/users/${encodeURIComponent(`${slug}[bot]`)}`,
+      {
+        signal: AbortSignal.timeout(5000),
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'TulipFarm',
+          ...(options.githubToken ? { Authorization: `Bearer ${options.githubToken}` } : {}),
+        },
+      },
+    );
+    if (!response.ok) return CODE_SESSION_COMMIT_TRAILER;
+    const parsed = githubBotUserSchema.safeParse(await response.json());
+    if (!parsed.success) return CODE_SESSION_COMMIT_TRAILER;
+    const trailer = `Co-authored-by: ${slug} <${parsed.data.id}+${parsed.data.login}@users.noreply.github.com>`;
+    botCoAuthorCache.set(slug, trailer);
+    return trailer;
+  } catch {
+    return CODE_SESSION_COMMIT_TRAILER;
+  }
+}
+
 export async function runCodingJob(
   backend: ExecutionBackend,
   configuration: RunnableConfiguration,
@@ -607,8 +659,15 @@ export async function runCodingJob(
   signal?: AbortSignal,
 ): Promise<CodingJobOutcome> {
   const agentSeconds = Math.floor(codingRunLimitMs / 1000) - Math.min(300, Math.floor(codingRunLimitMs / 4000));
+  const coAuthorTrailer = job.push ? await resolveCommitCoAuthorTrailer({ githubToken: job.githubToken }) : null;
   const push = job.push
-    ? [job.push.branch, job.push.name, job.push.email, job.push.message, job.push.repository ?? '']
+    ? [
+        job.push.branch,
+        job.push.name,
+        job.push.email,
+        appendCommitCoAuthor(job.push.message, coAuthorTrailer ?? CODE_SESSION_COMMIT_TRAILER),
+        job.push.repository ?? '',
+      ]
     : [];
   const tokenPrefix = job.agent === 'copilot' ? copilotTokenPrefix(job.planToken) : '';
   const result = await runIsolated(

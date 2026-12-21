@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import type { z } from 'zod';
-import { builtinSkillRevision, skillIdSchema, type skillSelectionsSchema } from './skill-ids.ts';
+import { builtinSkillIdSchema, builtinSkillRevision, type skillSelectionsSchema } from './skill-ids.ts';
+import { listOfficialSkills, readOfficialSkillEntry } from './official-skills.ts';
 
-export { skillIdSchema, skillSelectionSchema, skillSelectionsSchema } from './skill-ids.ts';
+export { builtinSkillIdSchema, skillIdSchema, skillSelectionSchema, skillSelectionsSchema } from './skill-ids.ts';
 
 const root = new URL('../skills/', import.meta.url);
 
-function loadSkill(id: z.infer<typeof skillIdSchema>) {
+function loadSkill(id: z.infer<typeof builtinSkillIdSchema>) {
   const match = /^---\n([\s\S]*?)\n---\n\n([\s\S]*)$/.exec(readFileSync(new URL(`${id}/SKILL.md`, root), 'utf8'));
   if (!match) throw new Error(`Invalid built-in skill ${id}`);
   const meta = new Map(
@@ -34,34 +35,76 @@ function loadSkill(id: z.infer<typeof skillIdSchema>) {
   };
 }
 
-const loaded = skillIdSchema.options.map(loadSkill);
+const loaded = builtinSkillIdSchema.options.map(loadSkill);
 export const skills = loaded.map(({ skill }) => skill);
-const resourcesById = new Map(loaded.map(({ skill, resources }) => [skill.id, resources]));
+const builtinById = new Map<string, (typeof skills)[number]>(skills.map(skill => [skill.id, skill]));
+const resourcesById = new Map<string, Record<string, string>>(
+  loaded.map(({ skill, resources }) => [skill.id, resources]),
+);
 const toolsById = new Map<string, readonly string[]>(loaded.map(({ skill, tools }) => [skill.id, tools]));
 
 export function builtinSkillTools(id: string): readonly string[] {
   return toolsById.get(id) ?? [];
 }
 
+function officialEntryToSkill(
+  official: NonNullable<ReturnType<typeof readOfficialSkillEntry>>,
+  revision: string = official.revision,
+) {
+  return {
+    id: official.id,
+    revision,
+    name: official.name,
+    description: official.description,
+    instructions: official.instructions,
+  };
+}
+
+export function resolveSelectedSkill(selection: z.infer<typeof skillSelectionsSchema>[number]) {
+  const builtin = builtinById.get(selection.id);
+  if (builtin) return { ...builtin, revision: selection.revision };
+  const official = readOfficialSkillEntry(selection.id);
+  if (!official) return undefined;
+  return officialEntryToSkill(official, selection.revision);
+}
+
 export function resolveSelectedSkills(selections: z.infer<typeof skillSelectionsSchema> = []) {
-  return selections.map(selection => ({
-    ...skills.find(skill => skill.id === selection.id)!,
-    revision: selection.revision,
-  }));
+  return selections.map(selection => {
+    const resolved = resolveSelectedSkill(selection);
+    if (!resolved) throw new Error(`Unavailable skill ${selection.id}`);
+    return resolved;
+  });
 }
 
 export function listSkills(context: 'chat' | 'agent' = 'agent') {
+  const builtins = skills
+    .filter(skill => context === 'chat' || skill.id !== 'planning')
+    .map(({ id, revision, name, description }) => ({
+      id,
+      revision,
+      name,
+      description,
+      source: 'built-in' as const,
+    }));
+  const official = listOfficialSkills().map(({ id, revision, name, description, category }) => ({
+    id,
+    revision,
+    name,
+    description,
+    source: 'official' as const,
+    category,
+  }));
   return {
-    skills: skills
-      .filter(skill => context === 'chat' || skill.id !== 'planning')
-      .map(({ id, revision, name, description }) => ({ id, revision, name, description })),
+    skills: [...builtins, ...official],
     source: 'bundled' as const,
   };
 }
 export function readSkill(id: string, _revision?: string, resource?: string, context: 'chat' | 'agent' = 'agent') {
   if (id === 'planning' && context !== 'chat') return undefined;
-  const skill = skills.find(skill => skill.id === id);
-  const resources = resourcesById.get(skill?.id as z.infer<typeof skillIdSchema>) ?? {};
+  const builtin = builtinById.get(id);
+  const official = builtin ? undefined : readOfficialSkillEntry(id);
+  const skill = builtin ? builtin : official ? officialEntryToSkill(official) : undefined;
+  const resources = builtin ? (resourcesById.get(builtin.id) ?? {}) : (official?.resources ?? {});
   if (resource !== undefined && !(resource in resources))
     return {
       error: 'skill-resource-unavailable' as const,
