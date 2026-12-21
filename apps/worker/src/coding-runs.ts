@@ -287,6 +287,8 @@ export function createCodingRunActivities(
                 generation: input.generation,
                 callId: input.callId,
                 runId: input.runId,
+                repositoryId: pullRequest.repositoryId,
+                pullRequestId: pullRequest.pullRequestId,
                 number: pullRequest.number,
                 headSha: pullRequest.headSha,
                 login,

@@ -30,6 +30,8 @@ test('an approved coding run gets its clone token while its turn waits on it', a
               nameWithOwner: 'octocat/hello',
               pullRequest: {
                 number: 7,
+                fullDatabaseId: '5000000001',
+                repository: { databaseId: 42 },
                 headRefOid: 'a'.repeat(40),
                 headRefName: 'feature',
                 baseRefName: 'main',
@@ -87,20 +89,23 @@ test('an approved coding run gets its clone token while its turn waits on it', a
       await assert.rejects(shipping());
       assert.equal(requests, 0);
       await setRun(
-        `pull_request=true,completion='merge',github_login='person-123',pull_checkpoint='{"pullRequest":{"number":7,"headSha":"${'a'.repeat(40)}"}}'`,
+        `pull_request=true,completion='merge',github_login='person-123',pull_checkpoint='{"pullRequest":{"number":7,"repositoryId":42,"pullRequestId":5000000001,"headSha":"${'a'.repeat(40)}"}}'`,
       );
       const pull = await shipping();
       assert.equal(pull.mergeCommit.oid, 'b'.repeat(40));
       assert.equal(requests, 1);
+      await setRun(`pull_checkpoint=jsonb_set(pull_checkpoint,'{pullRequest,repositoryId}','43')`);
+      await assert.rejects(shipping(), AccessDenied);
+      assert.equal(requests, 2);
       await setRun(`github_login='different'`);
       await assert.rejects(shipping());
-      assert.equal(requests, 1);
+      assert.equal(requests, 2);
     });
     await t.test('a finished run is refused', async () => {
       await setRun(`status='interrupted',finished_at=clock_timestamp()`);
       await assert.rejects(reads.cloneToken(f.one.id, actor, origin), AccessDenied);
       await assert.rejects(shipping());
-      assert.equal(requests, 1);
+      assert.equal(requests, 2);
     });
   } finally {
     await f.close();
@@ -159,6 +164,8 @@ test('a waiting task coding.run gets its clone token and refuses non-waiting or 
               nameWithOwner: 'octocat/hello',
               pullRequest: {
                 number: 7,
+                fullDatabaseId: '5000000001',
+                repository: { databaseId: 42 },
                 headRefOid: 'a'.repeat(40),
                 headRefName: 'feature',
                 baseRefName: 'main',
@@ -222,6 +229,8 @@ test('a waiting task coding.run gets its clone token and refuses non-waiting or 
         generation: 0,
         login: 'person-123',
         number: 7,
+        repositoryId: 42,
+        pullRequestId: 5000000001,
         headSha: 'a'.repeat(40),
         ...change,
       });
@@ -231,6 +240,8 @@ test('a waiting task coding.run gets its clone token and refuses non-waiting or 
       await assert.rejects(shipping({ callId: randomUUID() }));
       await assert.rejects(shipping({ login: 'other' }));
       assert.equal(requests, 1);
+      await assert.rejects(shipping({ pullRequestId: 5000000002 }), AccessDenied);
+      assert.equal(requests, 2);
     });
     await t.test('a waiting task coding.run gets the clone token', async () => {
       const result = await reads.cloneToken(f.one.id, actor, origin);
@@ -263,7 +274,7 @@ test('a waiting task coding.run gets its clone token and refuses non-waiting or 
       assert.equal((await createAgentTasks(f.runtime).read(f.one.id, actor.userId, task.id)).status, 'pending');
       await assert.rejects(reads.cloneToken(f.one.id, actor, origin), AccessDenied);
       await assert.rejects(shipping());
-      assert.equal(requests, 1);
+      assert.equal(requests, 2);
     });
   } finally {
     await f.close();

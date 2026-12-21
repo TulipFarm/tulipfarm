@@ -43,6 +43,13 @@ type ReadOrigin = { conversationId: string; turnId: string } | { taskId: string;
 const readContext = (origin: ReadOrigin): GitHubContext =>
   'taskId' in origin ? { taskId: origin.taskId } : origin.conversationId;
 const table = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, name);
+function verifiedShipping(data: unknown, expected: { repositoryId: number; pullRequestId: number }) {
+  const pull = shippingPull.parse(data);
+  if (pull.fullDatabaseId !== String(expected.pullRequestId) || pull.repository.databaseId !== expected.repositoryId)
+    throw new AccessDenied();
+  return pull;
+}
+
 export function createGitHubReads(options: {
   runtime: AccountRuntime;
   accounts: ReturnType<typeof createGitHubAccounts>;
@@ -162,6 +169,8 @@ export function createGitHubReads(options: {
         runId: string;
         callId: string;
         login: string;
+        repositoryId: number;
+        pullRequestId: number;
         number: number;
         headSha: string;
       },
@@ -219,7 +228,7 @@ export function createGitHubReads(options: {
         recheck,
       );
       await authorized(workspaceId, actor, context, recheck);
-      return shippingPull.parse(result.data);
+      return verifiedShipping(result.data, origin);
     },
     async codingShipping(
       workspaceId: string,
@@ -254,11 +263,18 @@ export function createGitHubReads(options: {
         };
         await requirePersonalGitHubSelection(tx, owner, source);
         const [repoOwner, repo] = z.string().parse(row.repository).split('/');
-        const { number, headSha } = z
-          .object({ number: z.number(), headSha: z.string() })
+        const { number, headSha, repositoryId, pullRequestId } = z
+          .object({
+            number: z.number(),
+            headSha: z.string(),
+            repositoryId: z.number().int().positive(),
+            pullRequestId: z.number().int().positive(),
+          })
           .parse(row.pull_checkpoint.pullRequest);
         return {
           source,
+          repositoryId,
+          pullRequestId,
           login: z.string().parse(row.github_login),
           operation: githubReadSchema.parse({ kind: 'pull.shipping', owner: repoOwner, repo, number, headSha }),
         };
@@ -289,7 +305,7 @@ export function createGitHubReads(options: {
         recheck,
       );
       await authorized(workspaceId, actor, origin.conversationId, recheck);
-      return shippingPull.parse(output.data);
+      return verifiedShipping(output.data, target);
     },
     async cloneToken(
       workspaceId: string,

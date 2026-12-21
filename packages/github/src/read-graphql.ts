@@ -47,6 +47,7 @@ export const githubGraphqlQueries = {
   'pull.shipping': repositoryQuery(
     ', $number: Int!',
     `nameWithOwner pullRequest(number: $number) {
+    fullDatabaseId repository { databaseId }
     number headRefOid headRefName baseRefName state merged mergedAt mergeCommit { oid }
     isDraft mergeable mergeStateStatus reviewDecision
     commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
@@ -118,6 +119,8 @@ function checkProjectOwner(operation: Extract<GitHubRead, { ownerType: unknown }
 const revision = z.string().regex(/^[a-f0-9]{40}$/);
 export const shippingPull = z
   .object({
+    fullDatabaseId: z.string().regex(/^[1-9]\d{0,19}$/),
+    repository: z.object({ databaseId: z.number().int().positive() }),
     number: z.number().int().positive(),
     headRefOid: revision,
     headRefName: z.string().min(1),

@@ -21,6 +21,8 @@ const pageInfo = { hasNextPage: false, endCursor: null };
 const page = nodes => ({ nodes, pageInfo });
 
 const shippingPull = {
+  fullDatabaseId: '5000000001',
+  repository: { databaseId: 42 },
   number: 7,
   headRefOid: 'a'.repeat(40),
   headRefName: 'feature',
