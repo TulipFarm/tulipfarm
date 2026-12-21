@@ -58,8 +58,7 @@ export function BudProvider({ children }: { children: ReactNode }) {
   const read = useFeatureRead({
     key,
     load: async signal => {
-      const initialized = runtime.client.getQueryData(featureKey(scope, key)) !== undefined;
-      const state = await request(workspace.id, signal, initialized ? undefined : { kind: 'bootstrap' });
+      const state = await request(workspace.id, signal);
       return state.onboarding === 'active' && state.conversationId
         ? request(workspace.id, signal, { kind: 'sync' })
         : state;

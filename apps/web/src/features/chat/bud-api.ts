@@ -14,13 +14,14 @@ export class BudRequestError extends Error {
 }
 
 export async function request(workspaceId: string, signal: AbortSignal, command?: BudCommand): Promise<BudState> {
-  return budStateSchema.parse(
-    await requestJson(`${apiOrigin}/v1/workspaces/${workspaceId}/bud`, {
-      signal: requestSignal(signal),
-      cache: 'no-store',
-      tolerateInvalid: false,
-      ...(command ? { method: 'POST', body: command } : {}),
-      onError: (response, body) => new BudRequestError(response.status, responseError(body, 'bud-unavailable')),
-    }),
-  );
+  const result = await requestJson(`${apiOrigin}/v1/workspaces/${workspaceId}/bud`, {
+    signal: requestSignal(signal),
+    cache: 'no-store',
+    tolerateInvalid: false,
+    ...(command ? { method: 'POST', body: command } : {}),
+    onError: (response, body) => new BudRequestError(response.status, responseError(body, 'bud-unavailable')),
+  });
+  if (!command && result && typeof result === 'object' && 'initialized' in result && result.initialized === false)
+    return request(workspaceId, signal, { kind: 'bootstrap' });
+  return budStateSchema.parse(result);
 }
