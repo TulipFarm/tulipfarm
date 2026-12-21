@@ -395,6 +395,17 @@ pub async fn run_up_command(runtime: &CliRuntime, flags: &CommandFlags) -> i32 {
         );
     }
 
+    let pending = tulipfarm_home.join(".initial-pull-pending");
+    if first_run
+        && !build_from_source
+        && let Err(err) = fs::create_dir_all(&tulipfarm_home).and_then(|()| fs::write(&pending, []))
+    {
+        runtime
+            .output
+            .err(&format!("Failed to record initial setup: {err}"));
+        return 1;
+    }
+    let initial_pull = !build_from_source && pending.exists();
     if let Err(err) = materialize_home(&tulipfarm_home, &config, &env_entries) {
         runtime.output.err(&format!(
             "Failed to write TulipFarm home at {}: {err}",
@@ -405,6 +416,8 @@ pub async fn run_up_command(runtime: &CliRuntime, flags: &CommandFlags) -> i32 {
 
     let up_subcommand: &[&str] = if build_from_source {
         &["up", "-d", "--build"]
+    } else if initial_pull {
+        &["up", "-d", "--pull", "always"]
     } else {
         &["up", "-d", "--pull", "missing"]
     };
@@ -443,6 +456,12 @@ pub async fn run_up_command(runtime: &CliRuntime, flags: &CommandFlags) -> i32 {
         return 1;
     }
 
+    if initial_pull && let Err(err) = fs::remove_file(pending) {
+        runtime
+            .output
+            .err(&format!("Failed to complete initial setup: {err}"));
+        return 1;
+    }
     runtime.output.out("");
     runtime.output.out(&format!("TulipFarm is ready at {url}"));
     if mode == CliMode::Local {

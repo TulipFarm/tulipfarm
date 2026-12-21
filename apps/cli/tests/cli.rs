@@ -18,6 +18,72 @@ use tulipfarm_cli::types::{
 struct SilentPrompter;
 
 #[test]
+fn readiness_allows_slow_initial_startup() {
+    assert_eq!(tulipfarm_cli::default_runtime().health_timeout_ms, 300_000);
+}
+
+#[tokio::test]
+async fn first_pull_retries_until_healthy_then_reuses_cache() -> Result<(), std::io::Error> {
+    let home = TempDir::new()?;
+    let starts = Arc::new(Mutex::new(Vec::new()));
+    let calls = starts.clone();
+    let mut runtime = CliRuntime {
+        home_dir: home.path().into(),
+        env: BTreeMap::new(),
+        cwd: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+        is_tty: false,
+        exec: Arc::new(FnExecutor {
+            f: move |_, args, _| {
+                let mut code = 0;
+                if let Some(index) = args.iter().position(|a| a == "up")
+                    && let Ok(mut log) = calls.lock()
+                {
+                    log.push(args[index..].join(" "));
+                    code = i32::from(log.len() == 1);
+                }
+                ExecResult {
+                    code,
+                    stdout: "27.0.0".into(),
+                    stderr: String::new(),
+                }
+            },
+        }),
+        http: Arc::new(FnHttp { f: |_| None }),
+        ports: Arc::new(FnPortProber { f: |p| p }),
+        output: Arc::new(RecordingOutput::new()),
+        health_timeout_ms: 10,
+        health_poll_interval_ms: 1,
+        ..tulipfarm_cli::default_runtime()
+    };
+    let mut args = s(&["web", "--no-open", "--yes"]);
+    assert_eq!(run_cli(&args, &runtime).await, 1);
+    assert_eq!(run_cli(&args, &runtime).await, 1);
+    runtime.http = Arc::new(FnHttp {
+        f: |_| {
+            Some(HttpResponse {
+                status: 200,
+                body: "ok".into(),
+            })
+        },
+    });
+    assert_eq!(run_cli(&args, &runtime).await, 0);
+    assert_eq!(run_cli(&args, &runtime).await, 0);
+    args.push("--build-from-source".into());
+    assert_eq!(run_cli(&args, &runtime).await, 0);
+    assert_eq!(
+        starts.lock().unwrap_or_else(|e| e.into_inner()).as_slice(),
+        [
+            "up -d --pull always",
+            "up -d --pull always",
+            "up -d --pull always",
+            "up -d --pull missing",
+            "up -d --build",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn ollama_setup_requires_one_explicit_model() -> Result<(), std::io::Error> {
     for args in [vec!["ollama-setup"], vec!["ollama-setup", "one", "two"]] {
         let result = std::process::Command::new(env!("CARGO_BIN_EXE_tulipfarm"))

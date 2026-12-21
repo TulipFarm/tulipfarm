@@ -1,6 +1,17 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +22,7 @@ const DEFAULT_RELEASE_BASE = 'https://github.com/TulipFarm/tulipfarm/releases/do
 export function packageVersion(): string {
   const pkgPath = join(PACKAGE_ROOT, 'package.json');
   const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: string };
-  return parsed.version ?? '0.1.4';
+  return parsed.version ?? '0.1.5';
 }
 
 export function rustTargetTriple(platform: NodeJS.Platform, arch: string): string | null {
@@ -76,22 +87,30 @@ async function downloadReleaseBinary(options: {
   const baseUrl = (options.env.TULIPFARM_CLI_RELEASE_BASE_URL?.trim() || DEFAULT_RELEASE_BASE).replace(/\/$/, '');
   const archiveExt = options.platform === 'win32' ? 'zip' : 'tar.gz';
   const assetName = `tulipfarm-${target}.${archiveExt}`;
-  const url = `${baseUrl}/cli-v${options.version}/${assetName}`;
+  const release = `${baseUrl}/cli-v${options.version}`;
+  const url = `${release}/${assetName}`;
 
   const response = await fetch(url);
   if (!response.ok) {
     throw new Error(`Failed to download ${url} (HTTP ${response.status}).`);
   }
 
-  const destPath = cachedBinaryPath(options.env, options.homeDir, options.version, options.platform);
-  const destDir = dirname(destPath);
-  mkdirSync(destDir, { recursive: true, mode: 0o700 });
-
-  const archivePath = join(destDir, assetName);
   const bytes = Buffer.from(await response.arrayBuffer());
-  writeFileSync(archivePath, bytes);
+  const sums = await fetch(`${release}/SHA256SUMS.txt`);
+  if (!sums.ok) throw new Error(`Failed to download SHA256SUMS.txt (HTTP ${sums.status}).`);
+  const matches = (await sums.text()).split(/\r?\n/).filter(line => line.trim().split(/\s+/).includes(assetName));
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  if (matches.length !== 1 || matches[0]?.toLowerCase() !== `${digest}  ${assetName}`) {
+    throw new Error(`SHA256 verification failed for ${assetName}.`);
+  }
 
+  const destPath = cachedBinaryPath(options.env, options.homeDir, options.version, options.platform);
+  mkdirSync(dirname(destPath), { recursive: true, mode: 0o700 });
+  const destDir = mkdtempSync(join(dirname(destPath), '.download-'));
+  const archivePath = join(destDir, assetName);
+  const binary = join(destDir, binaryFileName(options.platform));
   try {
+    writeFileSync(archivePath, bytes);
     if (options.platform === 'win32') {
       const extract = spawnSync(
         'powershell',
@@ -106,14 +125,14 @@ async function downloadReleaseBinary(options: {
       if (extract.status !== 0) {
         throw new Error(`Failed to extract ${assetName}: ${extract.stderr?.toString() ?? ''}`);
       }
-      chmodSync(destPath, 0o755);
     }
+    if (!existsSync(binary)) {
+      throw new Error(`Downloaded archive did not contain ${binaryFileName(options.platform)}.`);
+    }
+    if (options.platform !== 'win32') chmodSync(binary, 0o755);
+    renameSync(binary, destPath);
   } finally {
-    rmSync(archivePath, { force: true });
-  }
-
-  if (!existsSync(destPath)) {
-    throw new Error(`Downloaded archive did not contain ${binaryFileName(options.platform)}.`);
+    rmSync(destDir, { recursive: true, force: true });
   }
   return destPath;
 }
