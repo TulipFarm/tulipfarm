@@ -735,5 +735,37 @@ test(
     ).rows;
     assert.equal(outbox.length, 1);
     assert.equal(outbox[0].dispatched_at, null);
+
+    await t.test('pausing an in-flight reply leaves the next resume dispatchable', async () => {
+      const reply = turns[1].id;
+      await db.platform.query(
+        `UPDATE ${table('tf_conversation_turns')} SET status='processing',attempt_epoch=1,lease_until=clock_timestamp()+interval '60 seconds' WHERE id=$1`,
+        [reply],
+      );
+      const pause = await plans.control(w.id, w.userId, created.id, {
+        requestId: randomUUID(),
+        expectedVersion: (await plans.read(w.id, w.userId, created.id)).version,
+        action: 'pause',
+      });
+      const interrupted = await db.platform.query(
+        `SELECT status,error_code,lease_until FROM ${table('tf_conversation_turns')} WHERE id=$1`,
+        [reply],
+      );
+      assert.deepEqual(interrupted.rows, [{ status: 'cancelled', error_code: null, lease_until: null }]);
+      await plans.control(w.id, w.userId, created.id, {
+        requestId: randomUUID(),
+        expectedVersion: pause.version,
+        action: 'resume',
+      });
+      const pending = await db.platform.query(
+        `SELECT id,status,plan_id FROM ${table('tf_conversation_turns')}
+         WHERE conversation_id=$1 AND status NOT IN ('completed','cancelled','blocked')`,
+        [chatId],
+      );
+      assert.equal(pending.rowCount, 1);
+      assert.notEqual(pending.rows[0].id, reply);
+      assert.equal(pending.rows[0].status, 'queued');
+      assert.equal(pending.rows[0].plan_id, created.id);
+    });
   },
 );

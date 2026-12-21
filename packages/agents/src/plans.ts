@@ -1165,6 +1165,27 @@ export function createAgentPlans(
           [plan.id, lifecycle, version],
         );
         if (command.action === 'pause' || command.action === 'stop') await wakePlanWait(tx, plan);
+        if (command.action === 'pause' && plan.planning) {
+          const replies = z.array(z.object({ id: uuidSchema, generation: z.number().int() })).parse(
+            (
+              await tx.client.query(
+                `SELECT id,generation FROM ${relation(tx, 'tf_conversation_turns')}
+                 WHERE conversation_id=$1 AND status IN ('queued','processing')
+                   AND (plan_id=$2 OR (plan_id IS NULL AND NOT planning_mode AND id=(
+                     SELECT source_turn_id FROM ${relation(tx, 'tf_agent_plans')} WHERE id=$2 AND execution='execute'
+                   )))
+                 ORDER BY accepted_sequence FOR UPDATE`,
+                [plan.chatId, plan.id],
+              )
+            ).rows,
+          );
+          const conversations = createConversations(boundRuntime(tx, workspaceId));
+          for (const reply of replies)
+            await conversations.cancel(workspaceId, user, plan.chatId, reply.id, {
+              commandId: randomUUID(),
+              expectedGeneration: reply.generation,
+            });
+        }
         await tx.client.query(
           `INSERT INTO ${relation(tx, 'tf_agent_plan_events')} (plan_id,version,actor,kind,changes) VALUES ($1,$2,'starter','controlled',$3)`,
           [plan.id, version, JSON.stringify(changes)],
