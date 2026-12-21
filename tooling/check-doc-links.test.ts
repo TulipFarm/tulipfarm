@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { checkDocumentLinks, headingAnchors } from './check-doc-links.ts';
+
+const script = fileURLToPath(new URL('check-doc-links.ts', import.meta.url));
 
 function docs(t: TestContext, files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), 'doc-links-'));
@@ -76,4 +80,49 @@ test('reports missing files and headings with line numbers, and accepts valid fr
     'guide.md:14: absent.md',
   ]);
   assert.equal(report.checked, 10);
+});
+
+test('skips example links inside backtick and tilde fences but keeps source line numbers', async t => {
+  const dir = docs(t, {
+    'tutorial.md': [
+      '# Tutorial',
+      '```md',
+      '[example](missing.md)',
+      '```',
+      '~~~markdown',
+      '[another example](also-missing.md#nowhere)',
+      '```',
+      '[still inside the tilde fence](absent.md)',
+      '~~~',
+      '[real](broken.md) [valid](#tutorial)',
+    ].join('\n'),
+  });
+  const report = await checkDocumentLinks(dir, ['tutorial.md']);
+  assert.deepEqual(report.failures, ['tutorial.md:10: broken.md']);
+  assert.equal(report.checked, 2);
+});
+
+test('reports malformed percent escapes alongside other failures instead of aborting', async t => {
+  const dir = docs(t, {
+    'guide.md': [
+      '# Guide',
+      '[malformed](guide%ZZ.md)',
+      '[missing](absent.md)',
+      '[encoded space](my%20notes.md#usage)',
+      '[malformed fragment](#bad%ZZ) [other fragment](my%20notes.md#%E0%A4%A)',
+    ].join('\n'),
+    'my notes.md': '## Usage\n',
+  });
+  const report = await checkDocumentLinks(dir, ['guide.md']);
+  assert.deepEqual(report.failures, [
+    'guide.md:2: guide%ZZ.md (malformed percent escape)',
+    'guide.md:3: absent.md',
+    'guide.md:5: #bad%ZZ (malformed percent escape)',
+    'guide.md:5: my%20notes.md#%E0%A4%A (malformed percent escape)',
+  ]);
+
+  const cli = spawnSync(process.execPath, [script, join(dir, 'guide.md')], { encoding: 'utf8' });
+  assert.equal(cli.status, 1);
+  assert.match(cli.stderr, /guide%ZZ\.md \(malformed percent escape\)/);
+  assert.doesNotMatch(cli.stderr, /URIError/);
 });
