@@ -238,6 +238,7 @@ export function GuidedOnboarding({
   const [creating, setCreating] = useState<'idle' | 'workspace' | 'saving' | 'agent'>('idle');
   const [retrying, setRetrying] = useState(false);
   const creation = useRef<ReturnType<typeof completeOnboarding> | null>(null);
+  const [retryToken, setRetryToken] = useState<string>();
   const selection = useRef(0);
   useEffect(
     () => () => {
@@ -360,7 +361,7 @@ export function GuidedOnboarding({
     setCreateError('');
     const details: SaveOnboardingDetails = { name: workspaceName.trim(), accountType: 'business', messages: [] };
     creation.current = retryProtection(
-      async () => completeOnboarding(await prepareDraft(details), challengeToken),
+      async () => completeOnboarding(retryToken ?? (await prepareDraft(details)), challengeToken),
       () => creation.current !== null,
       setRetrying,
     );
@@ -369,6 +370,13 @@ export function GuidedOnboarding({
       error => {
         if (!creation.current) return;
         creation.current = null;
+        if (
+          savedDraft.current?.expiresAt &&
+          !protectionUnavailable(error) &&
+          (!(error instanceof WorkspaceRequestError) || error.status >= 500 || error.status === 408)
+        ) {
+          setRetryToken(savedDraft.current.token);
+        }
         setTask(undefined);
         setStep('welcome');
         setChallengeToken(null);
@@ -393,6 +401,7 @@ export function GuidedOnboarding({
 
   const cancelSelection = () => {
     selection.current++;
+    setCreateError('');
     submitting.current = false;
     setCreating('idle');
     setTask(undefined);
@@ -575,6 +584,7 @@ export function GuidedOnboarding({
                     maxLength={80}
                     required
                     value={workspaceName}
+                    readOnly={!!retryToken}
                     aria-invalid={workspaceNameInvalid}
                     onChange={event => setWorkspaceName(event.target.value)}
                   />
@@ -628,7 +638,6 @@ export function GuidedOnboarding({
                       aria-label={sample.title}
                       onClick={() => {
                         cancelSelection();
-                        setCreateError('');
                         setTask(sample);
                         if (mode === 'fresh-user') setStep('account');
                         else void handleSignedInCreate(sample);
@@ -668,7 +677,6 @@ export function GuidedOnboarding({
                   disabled={locked}
                   onClick={() => {
                     cancelSelection();
-                    setCreateError('');
                     setStep('agent');
                   }}
                 >
@@ -680,7 +688,6 @@ export function GuidedOnboarding({
                   disabled={locked}
                   onClick={() => {
                     cancelSelection();
-                    setCreateError('');
                     setStep('tools');
                   }}
                 >
@@ -1036,7 +1043,6 @@ export function GuidedOnboarding({
                       disabled={locked}
                       onClick={() => {
                         cancelSelection();
-                        setCreateError('');
                         setStep(offerTasks ? 'task' : 'tools');
                       }}
                     >

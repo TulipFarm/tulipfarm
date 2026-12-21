@@ -108,6 +108,8 @@ test(
       await page.evaluate(() => window.challenge.solve());
       await submit.click();
       await page.getByText('Verification failed. Please complete a new challenge.').waitFor();
+      const name = page.getByLabel('Workspace name', { exact: true });
+      assert.equal(await name.isEditable(), true);
       assert.equal(await submit.isDisabled(), true);
       for (const colorScheme of ['light', 'dark']) {
         await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
@@ -124,6 +126,7 @@ test(
         .getByText('We could not finish creating your workspace. Your answers are still here. Try again.')
         .waitFor();
       assert.equal(await submit.isDisabled(), true);
+      assert.equal(await name.isEditable(), false, 'A lost response must not allow a different workspace draft');
       outcome = 'success';
       await page.evaluate(() => window.challenge.solve());
       await submit.dblclick();
