@@ -146,6 +146,19 @@ const errorSchema = {
   required: ['error'],
   additionalProperties: false,
 };
+export const conversationErrorResponses = {
+  400: errorSchema,
+  401: errorSchema,
+  403: errorSchema,
+  404: errorSchema,
+  409: errorSchema,
+  413: errorSchema,
+  415: errorSchema,
+  429: errorSchema,
+  500: errorSchema,
+  503: errorSchema,
+  504: errorSchema,
+};
 const validation = routeValidation({
   missing: 'Missing conversation request validator',
   invalid: () => new Error('invalid-request'),
@@ -168,17 +181,7 @@ function schema(
     ...(query ? { querystring: json(query) } : {}),
     response: {
       200: json(response),
-      400: errorSchema,
-      401: errorSchema,
-      403: errorSchema,
-      404: errorSchema,
-      409: errorSchema,
-      413: errorSchema,
-      415: errorSchema,
-      429: errorSchema,
-      500: errorSchema,
-      503: errorSchema,
-      504: errorSchema,
+      ...conversationErrorResponses,
     },
   };
 }
@@ -707,14 +710,6 @@ export function registerConversations(
                 },
           ),
         };
-      },
-    );
-    routes.get(
-      `${base}/:chatId`,
-      { logLevel: 'silent', schema: schema('getConversationV1', 'Read private chat metadata', chatParams, chatSchema) },
-      request => {
-        const { workspaceId, chatId } = chatParams.parse(request.params);
-        return service.read(workspaceId, user(request), chatId);
       },
     );
     routes.get(

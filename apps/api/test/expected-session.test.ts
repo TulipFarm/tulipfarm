@@ -172,7 +172,7 @@ test('session-independent operations and routes bypass the expected-session boun
 });
 
 for (const isolated of [false, true]) {
-  test(`all documented signed-in operations reject stale sessions with isolated storage ${isolated}`, async t => {
+  test(`documented Fastify operations reject stale sessions with isolated storage ${isolated}`, async t => {
     const previous = { ...process.env };
     t.after(() => {
       process.env = previous;
@@ -286,6 +286,10 @@ for (const isolated of [false, true]) {
     }
     let index = 0;
     for (const { path, method, operation } of signedIn) {
+      if (operation.operationId === 'getConversationV1' || operation.operationId === 'listChatPlansV1') {
+        assert.equal(registered.has(operation.operationId), false);
+        continue;
+      }
       const before = sessionReads;
       const beforeStorage = storageReads;
       const beforeCharges = admissionCharges;

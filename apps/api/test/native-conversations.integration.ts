@@ -22,19 +22,23 @@ import { credentialCipher as personalCipher } from '../../../packages/github/src
 import { credentialCipher as teamCipher } from '../../../packages/integrations/src/credentials.ts';
 import { readMigrations } from '../../database/src/migrations.ts';
 import { mintAccessToken } from '../src/access-token-secret.ts';
+import { rustFront } from './rust-front.ts';
+import { chatSchema } from '@tulipfarm/conversations/contracts';
+import { planListItemSchema } from '@tulipfarm/agents/plan-contracts';
 
-test('native conversation reads match Fastify without contacting it', async t => {
+test('the public listener owns conversation reads and the history candidate matches Fastify', async t => {
   const old = { ...process.env };
   const db = await fixture();
   const url = new URL(db.connectionString);
   url.username = `entry_${randomUUID().replaceAll('-', '')}`;
   url.password = randomBytes(32).toString('hex');
   const role = escapeIdentifier(url.username);
-  let app, child, closed;
+  let app, child, closed, front;
   t.after(async () => {
     try {
       child?.kill();
       await closed;
+      await front?.close();
       await app?.close();
     } finally {
       process.env = old;
@@ -108,7 +112,8 @@ test('native conversation reads match Fastify without contacting it', async t =>
   app.server.on('request', () => {
     hits++;
   });
-  const baseline = await app.listen({ host: '127.0.0.1', port: 0 });
+  front = await rustFront(app);
+  const baseline = app.listeningOrigin;
   const accountId = randomUUID();
   const dir = await mkdtemp('/tmp/history-');
   const socket = `${dir}/verify.sock`;
@@ -278,21 +283,48 @@ test('native conversation reads match Fastify without contacting it', async t =>
   const messages = `${base}/messages`;
   const paths = [base, plans, messages];
   let comparisons = 0;
-  async function compare(
-    path: string,
-    status = 200,
-    cookie = member.cookie,
-    method = 'GET',
-    extra = {},
-    nativeCookie = cookie,
-  ) {
+  async function read(path: string, status = 200, cookie = member.cookie, method = 'GET', extra = {}) {
+    if (path.endsWith('/messages')) return compare(path, status, cookie, method, extra);
+    const start = hits;
+    const response = await front.inject({ url: path, method, headers: { origin, cookie, ...extra } });
+    assert.equal(hits, start, `${method} ${path} contacted Fastify`);
+    assert.equal(response.statusCode, status, `${method} ${path}: ${response.statusCode}`);
+    assert.ok(response.headers['x-request-id']);
+    assert.equal(response.headers['content-type'], 'application/json; charset=utf-8');
+    assert.equal(response.headers['cache-control'], 'no-store');
+    assert.equal(response.headers.vary, 'Origin');
+    assert.equal(response.headers['access-control-allow-origin'], origin);
+    assert.equal(response.headers['access-control-allow-credentials'], 'true');
+    assert.equal(response.headers['access-control-expose-headers'], 'Retry-After');
+    assert.equal(response.headers['permissions-policy'], 'camera=(), microphone=(), geolocation=()');
+    assert.equal(response.headers['set-cookie'], undefined);
+    if (status === 429) assert.ok(Number(response.headers['retry-after']) > 0);
+    else assert.equal(response.headers['retry-after'], undefined);
+    if (method === 'HEAD') {
+      assert.equal(response.body, '');
+      return;
+    }
+    const data = response.json();
+    if (status === 200) {
+      if (path.endsWith('/plans')) assert.deepEqual(data, { plans: planListItemSchema.array().parse(data.plans) });
+      else {
+        assert.deepEqual(data, chatSchema.parse(data));
+        assert.equal(data.id, chat);
+      }
+    }
+    if (status === 400) assert.deepEqual(data, { error: 'invalid-request' });
+    if (status === 429) assert.deepEqual(data, { error: 'rate-limit-exceeded' });
+    return data;
+  }
+  async function compare(path: string, status = 200, cookie = member.cookie, method = 'GET', extra = {}) {
+    assert.equal(path.split('?')[0].endsWith('/messages'), true);
     const options = { headers: { origin, cookie, ...extra }, method };
     const start = hits;
     const expected = await fetch(baseline + path, options);
     const body = await expected.text();
     assert.equal(hits, start + 1);
     assert.equal(expected.status, status, `baseline ${method} ${path}`);
-    const actual = await fetch(native + path, { method, headers: { ...options.headers, cookie: nativeCookie } });
+    const actual = await fetch(native + path, options);
     const value = await actual.text();
     assert.equal(hits, start + 1, 'candidate contacted Fastify');
     assert.equal(actual.status, status, `${method} ${path}: ${actual.status}`);
@@ -363,39 +395,37 @@ test('native conversation reads match Fastify without contacting it', async t =>
   const authorization = `Bearer ${access.token}`;
   const expected = { 'x-tulipfarm-expected-session': member.session };
   for (const path of paths) {
-    await compare(path, 401, '', 'GET', { authorization });
-    await compare(path, 401, '', 'GET', { authorization, ...expected });
-    await compare(path, 200, member.cookie, 'HEAD', { authorization, ...expected, origin: 'null' });
+    await read(path, 401, '', 'GET', { authorization });
+    await read(path, 401, '', 'GET', { authorization, ...expected });
+    await read(path, 200, member.cookie, 'HEAD', { authorization, ...expected, origin: 'null' });
   }
   assert.equal(
     (await db.platform.query('SELECT last_used_at FROM app.access_tokens WHERE id=$1', [access.id])).rows[0]
       .last_used_at,
     null,
   );
-  await compare(base, 200, `${member.cookie}; ${other.cookie}`);
-  await compare(base, 401, `better-auth.session_token=invalid; ${member.cookie}`);
-  await compare(base, 401, member.cookie, 'GET', { 'x-tulipfarm-expected-session': '' });
+  await read(base, 200, `${member.cookie}; ${other.cookie}`);
+  await read(base, 401, `better-auth.session_token=invalid; ${member.cookie}`);
+  await read(base, 401, member.cookie, 'GET', { 'x-tulipfarm-expected-session': '' });
   await db.platform.query('UPDATE app.users SET blocked_at=now() WHERE id=$1', [member.id]);
-  await compare(base);
+  await read(base);
   await db.platform.query('UPDATE app.users SET blocked_at=NULL WHERE id=$1', [member.id]);
-  const left = await login('left@example.test');
-  const right = await login('right@example.test');
-  const sessions = [left.session, right.session];
+  const visitor = await login('visitor@example.test');
   const signature = createHmac('sha256', env.BETTER_AUTH_SECRET).update('true').digest('base64');
   const forget = `; better-auth.dont_remember=true.${encodeURIComponent(signature)}`;
   async function lifecycle(hours: number, marker: string, status: number, renewed: boolean, extra = {}) {
     await db.platform.query(
-      `UPDATE app.sessions SET expires_at=now()+$2*interval '1 hour',updated_at=now()-interval '2 days' WHERE id=ANY($1)`,
-      [sessions, hours],
+      `UPDATE app.sessions SET expires_at=now()+$2*interval '1 hour',updated_at=now()-interval '2 days' WHERE id=$1`,
+      [visitor.session, hours],
     );
-    await compare(base, status, left.cookie + marker, 'GET', extra, right.cookie + marker);
+    await read(base, status, visitor.cookie + marker, 'GET', extra);
     const rows = await db.platform.query(
       `SELECT updated_at>now()-interval '1 minute' AS touched,
       expires_at BETWEEN now()+interval '167 hours' AND now()+interval '168 hours' AS refreshed
-      FROM app.sessions WHERE id=ANY($1)`,
-      [sessions],
+      FROM app.sessions WHERE id=$1`,
+      [visitor.session],
     );
-    assert.deepEqual(rows.rows, hours < 0 ? [] : Array(2).fill({ touched: renewed, refreshed: renewed }));
+    assert.deepEqual(rows.rows, hours < 0 ? [] : [{ touched: renewed, refreshed: renewed }]);
   }
   await lifecycle(150, '', 404, false);
   await lifecycle(1, forget, 404, false);
@@ -403,21 +433,26 @@ test('native conversation reads match Fastify without contacting it', async t =>
   await lifecycle(1, '', 401, true, expected);
   await lifecycle(-1, forget, 401, false);
   for (const path of paths) {
-    await compare(path);
-    await compare(path, 200, member.cookie, 'HEAD');
-    await compare(path, 401, '');
-    await compare(path, 401, '', 'HEAD');
-    await compare(path.replace(item.id, 'invalid'), 404);
-    await compare(path, 401, member.cookie.replace('session_token=', 'session_token=x'));
-    await compare(path, 404, other.cookie);
-    await compare(path, 401, member.cookie, 'GET', { 'x-tulipfarm-expected-session': 'changed' });
-    await compare(path, 200, member.cookie, 'GET', {
+    await read(path);
+    await read(path, 200, member.cookie, 'HEAD');
+    await read(path, 401, '');
+    await read(path, 401, '', 'HEAD');
+    await read(path.replace(item.id, 'invalid'), 404);
+    await read(path, 401, member.cookie.replace('session_token=', 'session_token=x'));
+    assert.deepEqual(await read(path, 404, other.cookie), {
+      error: path === plans ? 'plan-not-found' : 'conversation-not-found',
+    });
+    await read(path, 401, member.cookie, 'GET', { 'x-tulipfarm-expected-session': 'changed' });
+    await read(path, 200, member.cookie, 'GET', {
       'x-tulipfarm-expected-session': member.session,
       origin: 'https://other.example',
     });
-    await compare(path.replace(chat, 'bad'), 400);
-    await compare(path.replace(chat, randomUUID()), 404);
+    await read(path.replace(chat, 'bad'), 400);
+    await read(path.replace(chat, randomUUID()), 404);
   }
+  assert.deepEqual(await read(plans), { plans: [] });
+  assert.equal((await read(base)).pinned, false);
+  assert.deepEqual(await read(base.replace(item.id, randomUUID()), 404), { error: 'not-found' });
   await db.platform.query(`INSERT INTO ${table('tf_conversation_pins')}(membership_id,conversation_id) VALUES($1,$2)`, [
     member.mid,
     chat,
@@ -430,7 +465,25 @@ test('native conversation reads match Fastify without contacting it', async t =>
  SELECT gen_random_uuid(),id,'review',0,'work','serial','Review',title,0 FROM p`,
     [chat, member.id, member.mid],
   );
-  await compare(plans);
+  const states = (await read(plans)).plans;
+  assert.equal(states.length, 10);
+  for (const plan of states) {
+    assert.equal(plan.counts[plan.title], 1);
+    assert.equal(plan.counts.total, plan.title === 'cancelled' ? 0 : 1);
+    assert.equal(plan.canControl, true);
+  }
+  assert.deepEqual(Object.fromEntries(states.map(plan => [plan.title, plan.outcome])), {
+    pending: 'active',
+    ready: 'active',
+    running: 'active',
+    verifying: 'waiting',
+    'waiting-input': 'waiting',
+    'waiting-approval': 'waiting',
+    blocked: 'failed',
+    completed: 'completed',
+    failed: 'failed',
+    cancelled: 'empty',
+  });
   await db.platform.query(
     `UPDATE ${table('tf_agent_plans')} SET planning=$2 WHERE conversation_id=$1 AND title='pending'`,
     [
@@ -444,13 +497,20 @@ test('native conversation reads match Fastify without contacting it', async t =>
       },
     ],
   );
-  await compare(plans);
+  const blockedPlan = (await read(plans)).plans.find(plan => plan.title === 'pending');
+  assert.equal(blockedPlan.counts.blocked, 1);
+  assert.equal(blockedPlan.counts.pending, 0);
+  assert.equal(blockedPlan.outcome, 'waiting');
   await db.platform.query(
     `INSERT INTO ${table('tf_agent_plans')}(id,conversation_id,starter_user_id,starter_membership_id,title,lifecycle,budget,created_at)
     SELECT gen_random_uuid(),$1,$2,$3,'Page '||i,'completed','{}',now() FROM generate_series(1,51) i`,
     [chat, member.id, member.mid],
   );
-  assert.equal((await compare(plans)).plans.length, 50);
+  const page = (await read(plans)).plans;
+  assert.equal(page.length, 50);
+  assert.ok(page.every(plan => plan.title.startsWith('Page ')));
+  const pageIds = page.map(plan => plan.id);
+  assert.deepEqual(pageIds, pageIds.toSorted().reverse());
   await db.platform.query(
     `WITH m AS (
  INSERT INTO ${table('tf_conversation_messages')}(id,conversation_id,sequence,author_kind,membership_id)
@@ -470,7 +530,9 @@ test('native conversation reads match Fastify without contacting it', async t =>
  INSERT INTO ${results}(conversation_id,turn_id,message_id,sources) SELECT conversation_id,id,response_message_id,'[]' FROM t WHERE response_message_id IS NOT NULL`,
     [chat],
   );
-  await compare(base);
+  const metadata = await read(base);
+  assert.equal(metadata.model, 'gpt-5');
+  assert.equal(metadata.pinned, true);
   assert.equal((await compare(messages)).nextBefore, 4);
   for (const before of ['52', '1', '2147483647']) await compare(`${messages}?before=${before}`);
   for (const before of ['bad', '0', '01', '2147483648', '2&before=3'])
@@ -1115,13 +1177,40 @@ test('native conversation reads match Fastify without contacting it', async t =>
   assert.match(await answer(), /Answer/);
   assert.match((await compare(messages, 200, other.cookie)).messages.at(-2).parts[0].text, /hidden/);
   await setSources([]);
-  for (const path of paths) await compare(path, 200, other.cookie);
+  assert.equal((await read(base, 200, other.cookie)).projectId, project);
+  const shared = (await read(plans, 200, other.cookie)).plans;
+  assert.deepEqual(
+    shared,
+    page.map(plan => ({ ...plan, canControl: false })),
+  );
+  const sharedId = randomUUID();
+  await db.platform.query(
+    `WITH p AS (
+       INSERT INTO ${table('tf_agent_plans')}(id,conversation_id,starter_user_id,starter_membership_id,title,lifecycle,budget)
+       VALUES($1,$2,$3,$4,'Build a waitlist','completed','{}') RETURNING id)
+     INSERT INTO ${table('tf_agent_plan_tasks')}(id,plan_id,key,position,kind,order_mode,title,state,created_version)
+     SELECT gen_random_uuid(),id,step,n,'work','serial',step,'completed',0 FROM p,
+       (VALUES ('build',0),('review',1)) AS tasks(step,n)`,
+    [sharedId, chat, member.id, member.mid],
+  );
+  const [latest] = (await read(plans, 200, other.cookie)).plans;
+  assert.deepEqual(
+    [latest.id, latest.title, latest.counts.total, latest.canControl],
+    [sharedId, 'Build a waitlist', 2, false],
+  );
+  await compare(messages, 200, other.cookie);
+  await db.platform.query(`UPDATE ${chats} SET deleted_at=now() WHERE id=$1`, [chat]);
+  for (const viewer of [member, other]) {
+    assert.deepEqual(await read(base, 404, viewer.cookie), { error: 'conversation-not-found' });
+    assert.deepEqual(await read(plans, 404, viewer.cookie), { error: 'plan-not-found' });
+  }
+  await db.platform.query(`UPDATE ${chats} SET deleted_at=NULL WHERE id=$1`, [chat]);
   await db.platform.query(`UPDATE ${table('tf_project_members')} SET removed_at=now() WHERE project_id=$1`, [project]);
-  for (const path of paths) await compare(path, 404, other.cookie);
+  for (const path of paths) await read(path, 404, other.cookie);
   await db.platform.query(`UPDATE ${chats} SET project_id=NULL WHERE id=$1`, [chat]);
   await db.platform.query(`UPDATE ${memberships} SET removed_at=now() WHERE id=$1`, [member.mid]);
-  for (const path of paths) await compare(path, 404);
-  await compare(base.replace(chat, 'bad'), 404);
+  for (const path of paths) await read(path, 404);
+  await read(base.replace(chat, 'bad'), 404);
   await db.platform.query(`UPDATE ${memberships} SET removed_at=NULL WHERE id=$1`, [member.mid]);
   const start = hits;
   for (const path of [`${base}/events`, `${base}/plans/extra`, `${base}/messages/extra`]) {
@@ -1132,30 +1221,21 @@ test('native conversation reads match Fastify without contacting it', async t =>
     assert.equal((await fetch(native + path, { method: 'POST', headers: { cookie: member.cookie } })).status, 404);
   assert.equal(hits, start);
   await db.platform.query('DELETE FROM app.sessions WHERE id=$1', [other.session]);
-  for (const path of paths) await compare(path, 401, other.cookie);
+  for (const path of paths) await read(path, 401, other.cookie);
   await db.platform.query(
     "UPDATE app.workspace_storage SET stage='unavailable',disabled_at=now(),disabled_operation_id=gen_random_uuid() WHERE workspace_id=$1",
     [item.id],
   );
-  for (const path of paths) await compare(path, 404);
+  for (const path of paths) await read(path, 404);
   const rate = await login('limit@example.test');
-  const pairsPerWindow = Number(env.API_RATE_LIMIT_PER_MINUTE) / 2;
-  for (let i = 0; i < pairsPerWindow; i++) await compare(base, 404, rate.cookie);
-  const mixedCase = await fetch(native + base.replace(item.id, item.id.toUpperCase()), {
-    method: 'HEAD',
-    headers: { origin, cookie: rate.cookie },
-  });
-  assert.equal(mixedCase.status, 429);
-  assert.equal(mixedCase.headers.get('vary'), 'Origin');
-  assert.equal(
-    (await fetch(baseline + base, { method: 'HEAD', headers: { origin, cookie: rate.cookie } })).status,
-    429,
-  );
-  await compare(plans, 429, rate.cookie, 'HEAD');
+  const limit = Number(env.API_RATE_LIMIT_PER_MINUTE);
+  for (let i = 0; i < limit; i++) await read(i % 2 ? base : plans, 404, rate.cookie);
+  await read(base.replace(item.id, item.id.toUpperCase()), 429, rate.cookie, 'HEAD');
+  await read(plans, 429, rate.cookie, 'HEAD');
   await compare(messages, 429, rate.cookie);
-  await compare(base, 401, rate.cookie, 'GET', expected);
+  await read(base, 401, rate.cookie, 'GET', expected);
   const second = base.replace(item.id, randomUUID());
-  for (let i = 3; i < pairsPerWindow; i++) await compare(second, 404, rate.cookie);
-  await compare(second, 429, rate.cookie);
-  t.diagnostic(`${comparisons} direct HTTP comparisons; zero candidate Fastify calls`);
+  for (let i = 4; i < limit; i++) await read(second, 404, rate.cookie);
+  await read(second, 429, rate.cookie);
+  t.diagnostic(`${comparisons} history comparisons; zero native read calls to Fastify`);
 });
