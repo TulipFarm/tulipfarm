@@ -192,6 +192,49 @@ test('image markers become image parts of the user message they sit in, and file
   ]);
 });
 
+function largeWorkbook(tail = '') {
+  const rows = Array.from({ length: 84_000 }, (_, index) => {
+    const r = index + 1;
+    return `<row r="${r}"><c r="A${r}"><v>${100000 + r}</v></c></row>`;
+  }).join('');
+  const bytes = zip(
+    officeParts(xlsx()).map(([path, xml]) => [
+      path,
+      path.endsWith('sheet1.xml')
+        ? xml.replace(/<sheetData>.*<\/sheetData>/, `<sheetData>${rows}${tail}</sheetData>`)
+        : xml,
+    ]),
+  );
+  return { name: 'large.xlsx', mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', bytes };
+}
+
+test('large worksheets return bounded partial content and exact late character ranges', async () => {
+  const file = largeWorkbook();
+  const preview = await readFile(file, textFamily);
+  assert.equal(preview.kind, 'read');
+  assert.equal(preview.complete, false);
+  const first = preview.segments[0];
+  assert.equal(first?.kind, 'text');
+  assert.equal(first.label, 'sheet 1 "Inventory"');
+  assert.match(first.text, /100001/);
+  assert.ok(first.text.length <= 100_000);
+  const start = first.text.indexOf('100003') + 80_000 * (first.text.indexOf('100003') - first.text.indexOf('100002'));
+  const late = await readFile(file, {
+    ...textFamily,
+    selection: { sheet: 'Inventory', range: { start, end: start + 6 } },
+  });
+  assert.equal(late.kind, 'read');
+  assert.equal(late.complete, false);
+  assert.deepEqual(late.segments, [{ kind: 'text', label: first.label, text: '180003' }]);
+});
+
+test('malformed worksheet XML beyond the returned text fails the whole read', async () => {
+  assert.deepEqual(await readFile(largeWorkbook('<row></wrong>'), textFamily), {
+    kind: 'unreadable',
+    reason: 'failed',
+  });
+});
+
 test('a sheet name cannot close the untrusted file block', async () => {
   const workbook = zip(
     officeParts(xlsx()).map(([name, content]) => [

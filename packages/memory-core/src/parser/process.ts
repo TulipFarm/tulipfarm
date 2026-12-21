@@ -178,6 +178,7 @@ async function runSandbox(
         filename: input.filename,
         mediaType: input.mediaType,
         ...(request.mode === 'extract' && input.rawTextFallback === true ? { rawTextFallback: true } : {}),
+        ...(request.mode === 'extract' && input.workbookWindow ? { workbookWindow: input.workbookWindow } : {}),
         ...request,
       }),
       outputLimit,

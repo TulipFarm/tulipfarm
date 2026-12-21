@@ -55,6 +55,14 @@ export async function readKnowledgeSegments(
     recognition.images && standaloneImage(input)
       ? imageExtraction(input)
       : await sandbox.extract(input, signal ? { signal } : {});
+  if (extraction.workbookPreview)
+    return {
+      segments: extraction.segments.filter(segment => segment.markdown.length),
+      gaps: extraction.gaps,
+      failedRecognitions: 0,
+      pages: 0,
+      extraction,
+    };
   const outcome = await recognizeMedia(input, extraction, recognition, sandbox);
   const byId = new Map(extraction.media.map(item => [item.id, item]));
   const segments = extraction.segments.map(segment => ({

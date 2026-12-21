@@ -307,7 +307,13 @@ async function readDocument(
   options: ReadOptions,
 ): Promise<FileReading> {
   const recognizer = options.recognition?.recognizer;
-  const input = { bytes: file.bytes, filename: file.name, mediaType: file.mediaType };
+  const range = options.selection?.range;
+  const input = {
+    bytes: file.bytes,
+    filename: file.name,
+    mediaType: file.mediaType,
+    workbookWindow: { sheet: options.selection?.sheet, start: range?.start ?? 0, end: range?.end },
+  };
   let parsed;
   try {
     parsed = await readKnowledgeSegments(input, {
@@ -339,8 +345,8 @@ async function readDocument(
   }));
   return {
     kind: 'read',
-    segments: options.selection?.range ? sliceRange(segments, options.selection.range) : segments,
-    complete: kept.length === parsed.segments.length && !options.selection?.range,
+    segments: range && !parsed.extraction.workbookPreview ? sliceRange(segments, range) : segments,
+    complete: !parsed.extraction.workbookPreview && kept.length === parsed.segments.length && !range,
     notes: unreadNotes(parsed.gaps, parsed.failedRecognitions),
   };
 }

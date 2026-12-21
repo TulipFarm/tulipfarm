@@ -194,8 +194,21 @@ async function extractNative(input: KnowledgeParseInput): Promise<KnowledgeExtra
   let parts: Map<string, Buffer> | undefined;
   if (zip) {
     parts = checkArchive(bytes);
-    pkg = checkOffice(parts);
+    pkg = checkOffice(parts, input.workbookWindow);
     checkOpenDocument(parts);
+    if (pkg.preview) {
+      const { segments, collector: previewCollector } = pkg.preview;
+      return {
+        engine: 'anydoc',
+        version: anydocVersion,
+        normalization,
+        pages: 0,
+        workbookPreview: true,
+        segments: segments.length ? segments : [{ location: { kind: 'passage' }, markdown: '' }],
+        media: [],
+        gaps: previewCollector.gaps,
+      };
+    }
   }
   const detected = anydoc.formatFromBytes(bytes);
   const native =
