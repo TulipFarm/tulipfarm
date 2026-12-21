@@ -18,8 +18,31 @@ import type { ReadState } from '@/features/tables/request-state';
 export type SkillSelections = z.infer<typeof procedureSelectionsSchema>;
 const skillLimit = 16;
 type Api = ReturnType<typeof skillApi>;
-export type SkillOption = { id: string; name: string; description: string; revision: string };
+export type SkillOption = {
+  id: string;
+  name: string;
+  description: string;
+  revision: string;
+  source?: 'built-in' | 'official' | 'workspace' | undefined;
+  category?: string | undefined;
+};
 type Skill = SkillOption;
+
+function formatCategoryLabel(category: string) {
+  return category
+    .split('-')
+    .filter(Boolean)
+    .map((part, index) => (index === 0 ? part[0]!.toUpperCase() + part.slice(1) : part))
+    .join(' ');
+}
+
+function sourceBadgeLabel(source: SkillOption['source'], isWorkspaceUuid: boolean) {
+  if (source === 'official') return 'Official';
+  if (source === 'built-in') return 'Built-in';
+  if (source === 'workspace' || isWorkspaceUuid) return 'Workspace';
+  return 'Built-in';
+}
+
 export function AgentSkillPicker({
   workspaceId,
   value,
@@ -40,11 +63,39 @@ export function AgentSkillPicker({
   const [search, setSearch] = useState('');
   const [adding, setAdding] = useState(false);
   const read = useReviewedSkills(api, after, search);
-  const workspace = read.state.kind === 'ready' ? read.state.data.workspace : [];
-  const available = [...builtins, ...workspace];
-  const matchedBuiltins = builtins.filter(item =>
-    `${item.name} ${item.description}`.toLowerCase().includes(search.trim().toLowerCase()),
+  const workspace: SkillOption[] =
+    read.state.kind === 'ready'
+      ? read.state.data.workspace.map(item => ({ ...item, source: 'workspace' as const }))
+      : [];
+  const builtinOnly = builtins
+    .filter(item => item.source !== 'official')
+    .map(item => ({ ...item, source: 'built-in' as const }));
+  const officialFromProp = builtins
+    .filter(item => item.source === 'official')
+    .map(item => ({ ...item, source: 'official' as const }));
+  const officialFromApi: SkillOption[] =
+    read.state.kind === 'ready' ? read.state.data.official.map(item => ({ ...item, source: 'official' as const })) : [];
+  const officialById = new Map<string, SkillOption>();
+  for (const item of [...officialFromProp, ...officialFromApi]) officialById.set(item.id, item);
+  const official = [...officialById.values()];
+  const available = [...builtinOnly, ...official, ...workspace];
+  const term = search.trim().toLowerCase();
+  const matchedBuiltins = builtinOnly.filter(item =>
+    `${item.id} ${item.name} ${item.description}`.toLowerCase().includes(term),
   );
+  const matchedOfficial = official.filter(item =>
+    `${item.id} ${item.name} ${item.description} ${item.category ?? ''}`.toLowerCase().includes(term),
+  );
+  const officialGroups = useMemo(() => {
+    const groups = new Map<string, SkillOption[]>();
+    for (const item of matchedOfficial) {
+      const category = item.category ?? 'general';
+      const list = groups.get(category) ?? [];
+      list.push(item);
+      groups.set(category, list);
+    }
+    return [...groups.entries()].sort(([left], [right]) => left.localeCompare(right));
+  }, [matchedOfficial]);
   const selected = value.map(item => item.id);
   const full = value.length >= skillLimit;
   const catalogBlocked = disabled || read.state.kind !== 'ready' || read.state.refreshing || !!read.state.error;
@@ -130,6 +181,25 @@ export function AgentSkillPicker({
                 onValueChange={choose}
               />
             )}
+            {officialGroups.map(([category, items]) => (
+              <ChoiceGroup
+                key={category}
+                type="checkbox"
+                layout="columns"
+                optional
+                legend={`Official skills · ${formatCategoryLabel(category)}`}
+                disabled={disabled}
+                helper="Maintained in TulipFarm/skills and synced automatically. Skills guide the work; they do not grant access."
+                options={items.map(item => ({
+                  value: item.id,
+                  label: item.name,
+                  description: item.description,
+                  disabled: full && !selected.includes(item.id),
+                }))}
+                value={selected}
+                onValueChange={choose}
+              />
+            ))}
             {read.state.kind === 'loading' ? (
               <div role="status" aria-label="Loading reviewed skills" className="space-y-2">
                 <Skeleton />
@@ -238,24 +308,35 @@ function SelectedSkill({
   onUpgrade: (newer: Skill) => void;
   onRemove: () => void;
 }) {
-  const lookup = catalog === undefined && uuid.safeParse(selection.id).success;
+  const isWorkspaceUuid = uuid.safeParse(selection.id).success;
+  const lookup = catalog === undefined && isWorkspaceUuid;
   const pinned = useSkillDetail(api, selection.id, lookup);
   const label =
     catalog?.name ?? (lookup && pinned.state.kind === 'ready' ? pinnedName(pinned.state.data) : selection.id);
+  const badgeText = sourceBadgeLabel(catalog?.source, isWorkspaceUuid);
   return (
     <li className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2">
       <div className="min-w-0 flex-1 basis-40 space-y-0.5">
         {catalog === undefined ? (
           <PinnedSkillName id={selection.id} state={lookup ? pinned.state : null} retry={() => void pinned.refresh()} />
         ) : (
-          <p className="break-words text-sm text-foreground">{catalog.name}</p>
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-foreground">
+            <span className="min-w-0 break-words">{catalog.name}</span>
+            <Badge variant={catalog.source === 'official' ? 'secondary' : 'outline'}>{badgeText}</Badge>
+          </p>
         )}
-        {uuid.safeParse(selection.id).success ? (
+        {isWorkspaceUuid ? (
           <Disclosure title="Version details">
             <p className="break-all font-mono text-xs text-muted-foreground">Selected revision {selection.revision}</p>
           </Disclosure>
         ) : (
-          <p className="text-xs text-muted-foreground">Built-in procedure</p>
+          <p className="text-xs text-muted-foreground">
+            {catalog?.source === 'official'
+              ? catalog.category
+                ? `Official skill · ${formatCategoryLabel(catalog.category)}`
+                : 'Official skill'
+              : 'Built-in procedure'}
+          </p>
         )}
       </div>
       <div className="flex flex-wrap items-center gap-1">

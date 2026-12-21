@@ -68,6 +68,7 @@ import { registerAccessTokenSettings } from './access-token-routes.ts';
 import { createExternalApi } from './external-api.ts';
 import { createTokenLimiter, registerPublicApi } from './public-api.ts';
 import { registerPublicMcp } from './public-mcp.ts';
+import { registerOfficialSkillsSync } from './official-skills-sync.ts';
 
 function nativeOperation({
   response,
@@ -196,6 +197,7 @@ export function buildApp(
       registerUserVisits(v1, auth, authConfig().webOrigin);
       const models = createModelConfiguration({ pool: auth.pool, workspaces: () => workspaceStorage });
       if (options.agentModel === undefined) v1.addHook('onReady', models.registerModelBundle);
+      registerOfficialSkillsSync(v1, auth.pool);
       registerAbuseProtection(v1, auth.auth);
       registerPublicGuide(v1, auth);
       v1.register(async business => {

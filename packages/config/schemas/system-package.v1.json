@@ -1643,24 +1643,9 @@
                       "properties": {
                         "id": {
                           "type": "string",
-                          "enum": [
-                            "table-authoring",
-                            "package-install",
-                            "agent-authoring",
-                            "workspace-skill-authoring",
-                            "workflow-authoring",
-                            "app-authoring",
-                            "diagnose",
-                            "browser-setup",
-                            "word-document",
-                            "excel-workbook",
-                            "powerpoint-deck",
-                            "google-docs",
-                            "google-sheets",
-                            "google-slides",
-                            "github-investigation",
-                            "planning"
-                          ]
+                          "minLength": 1,
+                          "maxLength": 64,
+                          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
                         },
                         "revision": {
                           "anyOf": [

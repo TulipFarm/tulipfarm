@@ -19,7 +19,19 @@ import {
 } from '@tulipfarm/agents/skill-import-contracts';
 
 const item = workspaceSkillSummarySchema;
-const page = z.object({ workspace: z.array(item), nextCursor: z.string().nullable() });
+const officialItem = z.object({
+  id: z.string(),
+  revision: z.literal('latest'),
+  name: z.string(),
+  description: z.string(),
+  category: z.string(),
+  source: z.literal('official'),
+});
+const page = z.object({
+  workspace: z.array(item),
+  official: z.array(officialItem).default([]),
+  nextCursor: z.string().nullable(),
+});
 export const skillListSchema = page;
 export const skillDetailSchema = z.object({
   id: z.uuid(),

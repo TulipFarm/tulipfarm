@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const skillIdSchema = z.enum([
+export const builtinSkillIdSchema = z.enum([
   'table-authoring',
   'package-install',
   'agent-authoring',
@@ -18,6 +18,13 @@ export const skillIdSchema = z.enum([
   'github-investigation',
   'planning',
 ]);
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const skillIdSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+  .refine(value => !uuidPattern.test(value), 'Skill slug must not be a UUID');
 export const skillResourceSchema = z.string().regex(/^references\/[a-z0-9][a-z0-9-]*\.md$/);
 export const builtinSkillRevision = 'latest';
 export const skillSelectionSchema = z.strictObject({

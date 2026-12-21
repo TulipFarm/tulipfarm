@@ -59,7 +59,16 @@ export const agentContextSchema = z.object({
     }),
   ),
   builtinSkills: z
-    .array(z.object({ id: z.string(), name: z.string(), description: z.string(), revision: z.literal('latest') }))
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        description: z.string(),
+        revision: z.literal('latest'),
+        source: z.enum(['built-in', 'official']).optional(),
+        category: z.string().optional(),
+      }),
+    )
     .default([]),
 });
 const agentActivationSchema = z.object({

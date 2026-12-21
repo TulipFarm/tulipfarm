@@ -16,7 +16,7 @@ import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { trackEvent } from '@tulipfarm/observability';
 import { afterCommit } from '@tulipfarm/workspace-storage/runtime';
 import { agentCompatibility, relation, type AgentStorage, type AgentTransaction } from './store.ts';
-import { resolveSelectedSkills, skillIdSchema } from './skills.ts';
+import { resolveSelectedSkill, skillIdSchema } from './skills.ts';
 import {
   resolvedProceduresSchema,
   workspaceSkillSummarySchema,
@@ -60,9 +60,11 @@ export async function resolveProcedures(
 ) {
   const procedures: z.infer<typeof resolvedProceduresSchema> = [];
   for (const selection of selections) {
-    const builtin = skillIdSchema.safeParse(selection.id);
-    if (builtin.success) {
-      procedures.push(...resolveSelectedSkills([{ id: builtin.data, revision: selection.revision }]));
+    const slug = skillIdSchema.safeParse(selection.id);
+    if (slug.success) {
+      const resolved = resolveSelectedSkill({ id: slug.data, revision: selection.revision });
+      if (!resolved) throw new AccessDenied();
+      procedures.push(resolved);
       continue;
     }
     if (actor) await requireSkillGrant(tx, actor, selection.id, 'use');

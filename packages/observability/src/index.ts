@@ -1494,6 +1494,7 @@ export const backgroundJobs = [
   'onboarding-expiry',
   'abuse-expiry',
   'mcp-catalog-refresh',
+  'official-skills-sync',
   'mcp-hosted-sweep',
   'conversation-stream-expiry',
   'object-cleanup',

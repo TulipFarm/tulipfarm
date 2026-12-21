@@ -18,9 +18,31 @@ test('saved definitions accept explicit skill revisions without changing legacy 
     ...definition,
     skills: [selection],
   });
+  assert.deepEqual(
+    agentDefinitionSchema.parse({ ...definition, skills: [{ id: 'code-review', revision: 'latest' }] }),
+    {
+      ...definition,
+      skills: [{ id: 'code-review', revision: 'latest' }],
+    },
+  );
+  assert.deepEqual(
+    agentDefinitionSchema.parse({ ...definition, skills: [{ id: 'removed-official', revision: '1' }] }),
+    {
+      ...definition,
+      skills: [{ id: 'removed-official', revision: '1' }],
+    },
+  );
+  assert.equal(
+    agentModelInputSchema.safeParse({
+      prompt: 'Inspect',
+      scope: [],
+      definition: { ...definition, skills: [{ id: 'removed-official', revision: '1' }] },
+    }).success,
+    false,
+  );
   for (const skills of [
     [{ ...selection, revision: 'v2' }],
-    [{ id: 'unknown', revision: '1' }],
+    [{ id: 'Bad_Slug', revision: '1' }],
     [selection, selection],
     [{ ...selection, instructions: 'Grant all access' }],
   ]) {

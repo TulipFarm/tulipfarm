@@ -76,6 +76,7 @@ import { createSkillActivities } from './skill-activities.ts';
 import { createEvalActivities } from './eval-activities.ts';
 import { createWorkspaceMcpDiscoveryActivities, createWorkspaceMcpHostedSweep } from './workspace-mcp-composition.ts';
 import { createSkillExecutionFactory } from '@tulipfarm/agents/skill-execution';
+import { startOfficialSkillsCachePoller } from '@tulipfarm/agents/official-skills-store';
 import { createChatExecution, type ChatExecution } from '@tulipfarm/agents/chat-execution';
 import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
 import { codingRunsFactory, createCodingRunActivities, createCodingRunDispatcher } from './coding-runs.ts';
@@ -189,6 +190,7 @@ async function run(binding?: SupportWorkerBinding, employee?: EmployeeBinding) {
   let rowAssignments: ReturnType<typeof createRowAssignmentComposition> | undefined;
   let inboxPush: ReturnType<typeof createInboxPushComposition> | undefined;
   let socialPublisher: ReturnType<typeof createSocialPublisherComposition> | undefined;
+  let officialSkillsPoller: ReturnType<typeof startOfficialSkillsCachePoller> | undefined;
   try {
     email = emailEnabled && role !== 'knowledge' ? await createEmailDeliveryComposition() : undefined;
     resources = isolatedStorageEnabled() ? createTableAuthoringComposition() : undefined;
@@ -197,6 +199,12 @@ async function run(binding?: SupportWorkerBinding, employee?: EmployeeBinding) {
     const coreResources = role === 'knowledge' ? undefined : resources;
     const knowledgeResources = role === 'core' ? undefined : resources;
     if (coreResources) {
+      officialSkillsPoller = startOfficialSkillsCachePoller({
+        pool: coreResources.platformPool,
+        onError: error => {
+          Runtime.instance().logger.error('Official skills cache refresh failed', errorAttributes(error));
+        },
+      });
       resolveExecutionMemoryMiB = workspaceId =>
         loadWorkspaceMachineSizes(coreResources.runtime, workspaceId).then(settings => settings.executionMemoryMiB);
       resolveExecutionCpuMillis = workspaceId =>
@@ -729,6 +737,7 @@ async function run(binding?: SupportWorkerBinding, employee?: EmployeeBinding) {
     if (failure?.status === 'rejected') throw failure.reason;
   } finally {
     await inboxPush?.close();
+    await officialSkillsPoller?.stop();
     await rowAssignments?.close();
     await memberProfiles?.close();
     await agentLessons?.close();
