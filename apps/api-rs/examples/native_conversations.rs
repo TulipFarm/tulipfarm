@@ -16,7 +16,7 @@ use tokio::{
 };
 use tulipfarm_admission::Admission;
 use tulipfarm_workspaces::history_sources::{Authority, Decision, GitHubCheck, HistoryError};
-use tulipfarm_workspaces::{ConversationRead, EntryError, Store};
+use tulipfarm_workspaces::{EntryError, Store};
 use uuid::Uuid;
 
 struct App {
@@ -55,19 +55,12 @@ fn api_error(code: StatusCode, message: &str) -> Response {
     (code, Json(json!({"error":message}))).into_response()
 }
 
-fn failure(e: EntryError, plans: bool) -> Response {
+fn failure(e: EntryError) -> Response {
     match e {
         EntryError::Disabled | EntryError::MembershipDenied => {
             api_error(StatusCode::NOT_FOUND, "not-found")
         }
-        EntryError::NotFound => api_error(
-            StatusCode::NOT_FOUND,
-            if plans {
-                "plan-not-found"
-            } else {
-                "conversation-not-found"
-            },
-        ),
+        EntryError::NotFound => api_error(StatusCode::NOT_FOUND, "conversation-not-found"),
         EntryError::Invalid => api_error(StatusCode::BAD_REQUEST, "invalid-request"),
         EntryError::Temporary => (
             [("retry-after", "1")],
@@ -79,10 +72,6 @@ fn failure(e: EntryError, plans: bool) -> Response {
             api_error(StatusCode::SERVICE_UNAVAILABLE, "workspace-updating"),
         )
             .into_response(),
-        _ if plans => api_error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "plan-operation-unavailable",
-        ),
         EntryError::Unavailable => {
             api_error(StatusCode::SERVICE_UNAVAILABLE, "conversations-unavailable")
         }
@@ -116,13 +105,12 @@ async fn read_conversation(
         workspace,
         "conversations",
         chat,
-        tail @ ..,
+        "messages",
     ] = path.as_slice()
     else {
         return Err(api_error(StatusCode::NOT_FOUND, "not-found"));
     };
     if !matches!(*req.method(), Method::GET | Method::HEAD)
-        || !matches!(tail, [] | ["plans"] | ["messages"])
         || workspace.is_empty()
         || chat.is_empty()
     {
@@ -140,45 +128,27 @@ async fn read_conversation(
         route_uuid(&workspace).ok_or_else(|| api_error(StatusCode::NOT_FOUND, "not-found"))?;
     let user = user.to_string();
     let chat = route_uuid(chat);
-    let before = if tail == ["messages"] {
-        cursor(req.uri().query())
-    } else {
-        Some(None)
-    };
+    let before = cursor(req.uri().query());
     let (Some(chat), Some(before)) = (chat, before) else {
         let denial = app
             .store
             .invalid_conversation_request(user, workspace)
             .await;
-        return Err(failure(denial, false));
+        return Err(failure(denial));
     };
-    if tail == ["messages"] {
-        let body = app
-            .store
-            .history_page(&user, workspace, chat, before, &app.authority)
-            .await
-            .map_err(|e| match e {
-                HistoryError::Entry(e) => failure(e, false),
-                HistoryError::Unavailable => (
-                    [("retry-after", "5")],
-                    api_error(StatusCode::SERVICE_UNAVAILABLE, "conversations-unavailable"),
-                )
-                    .into_response(),
-            })?;
-        return Ok(body.into_response());
-    }
-    let plans = tail == ["plans"];
-    let projection = if plans {
-        ConversationRead::Plans
-    } else {
-        ConversationRead::Detail
-    };
-    let value = app
+    let body = app
         .store
-        .read_conversation(&user, workspace, chat, projection)
+        .history_page(&user, workspace, chat, before, &app.authority)
         .await
-        .map_err(|e| failure(e, plans))?;
-    Ok(Json(value).into_response())
+        .map_err(|e| match e {
+            HistoryError::Entry(e) => failure(e),
+            HistoryError::Unavailable => (
+                [("retry-after", "5")],
+                api_error(StatusCode::SERVICE_UNAVAILABLE, "conversations-unavailable"),
+            )
+                .into_response(),
+        })?;
+    Ok(body.into_response())
 }
 
 fn cursor(query: Option<&str>) -> Option<Option<i32>> {

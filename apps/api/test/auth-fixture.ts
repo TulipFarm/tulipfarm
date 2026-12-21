@@ -4,7 +4,7 @@ import { Pool } from 'pg';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { createAuth } from '../src/auth.ts';
 
-export async function authenticatedFixture(db) {
+export async function authenticatedFixture(db, origin = 'http://localhost:5173') {
   if (!(await db.platform.query(`SELECT to_regclass('app.users') AS users`)).rows[0].users)
     await db.platform.query(`SET search_path TO app; DROP TABLE IF EXISTS app.accounts;
 ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.meta.url), 'utf8')}`);
@@ -20,7 +20,7 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
     );
     async function signIn() {
       await auth.api.signInMagicLink({
-        headers: new Headers({ origin: 'http://localhost:5173' }),
+        headers: new Headers({ origin }),
         body: { email: `${randomUUID()}@example.com` },
       });
       const response = await auth.handler(new Request(links.pop()));

@@ -567,6 +567,30 @@ test('isolated buildApp documents success responses for all route groups while d
       [],
       'Every documented operation must declare a success response',
     );
+    const chat = '/v1/workspaces/{workspaceId}/conversations/{chatId}';
+    assert.deepEqual(Object.keys(spec.paths[chat]).sort(), ['delete', 'get', 'patch', 'put']);
+    for (const [suffix, operationId] of [
+      ['', 'getConversationV1'],
+      ['/plans', 'listChatPlansV1'],
+    ]) {
+      const operation = spec.paths[chat + suffix].get;
+      assert.equal(operation.operationId, operationId);
+      assert.deepEqual(
+        operation.parameters.map(p => [p.name, p.in, p.required, p.schema.format]),
+        [
+          ['workspaceId', 'path', true, 'uuid'],
+          ['chatId', 'path', true, 'uuid'],
+        ],
+      );
+      const output = operation.responses[200].content['application/json'].schema;
+      assert.equal((suffix ? output.properties.plans.items : output).properties.id.format, 'uuid');
+      for (const method of ['GET', 'HEAD'])
+        assert.equal(
+          app.hasRoute({ method, url: `/v1/workspaces/:workspaceId/conversations/:chatId${suffix}` }),
+          false,
+        );
+    }
+    assert.ok(spec.paths[`${chat}/plans`].get.responses[409].content['application/json'].schema.properties.plan);
     const events = spec.paths['/v1/workspaces/{workspaceId}/conversations/{chatId}/events'].get;
     assert.equal(events.operationId, 'streamConversationEventsV1');
     assert.deepEqual(events.responses['200'].content, { 'text/event-stream': { schema: { type: 'string' } } });
