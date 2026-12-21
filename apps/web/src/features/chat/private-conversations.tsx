@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useRouterState, useSearch } from '@tanstack/react-router';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import { newChatSearch, workspaceChatRoute, workspaceRoute } from '@/router';
 import { lazyCard } from '@/components/lazy-card';
 import { takeEarlyComposer } from '@/lib/early-composer';
@@ -224,7 +224,6 @@ function ConversationWorkspace({ api }: { api: ConversationApi }) {
   );
   const workflowHandoff = useWorkflowHandoff(workspace.id, intent === 'edit-workflow', searchIntent.workflowId ?? null);
   const [early, setEarly] = useState(takeEarlyComposer);
-  const firstTaskPrompt = useRouterState({ select: state => state.location.state.firstTaskPrompt });
   const prefill: NewChatPrefill | null =
     intent === 'install-package' && searchIntent.packageName && searchIntent.packageVersion
       ? {
@@ -282,15 +281,13 @@ function ConversationWorkspace({ api }: { api: ConversationApi }) {
                             ? { prompt: tableHandoff.prompt }
                             : early
                               ? { prompt: early.text, autoSend: early.send, typed: true }
-                              : firstTaskPrompt
-                                ? { prompt: firstTaskPrompt, autoSend: true }
-                                : searchIntent.prompt || searchIntent.mode === 'app'
-                                  ? {
-                                      prompt: searchIntent.prompt ?? '',
-                                      typed: true,
-                                      ...(searchIntent.mode ? { mode: searchIntent.mode } : {}),
-                                    }
-                                  : null;
+                              : searchIntent.prompt || searchIntent.mode === 'app'
+                                ? {
+                                    prompt: searchIntent.prompt ?? '',
+                                    typed: true,
+                                    ...(searchIntent.mode ? { mode: searchIntent.mode } : {}),
+                                  }
+                                : null;
   const consumePrefill = () => {
     void navigate({
       to: '/$workspaceSlug',

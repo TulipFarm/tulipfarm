@@ -123,7 +123,7 @@ export function WorkspaceSetupStatusPage() {
       await navigate({
         to: '/$workspaceSlug',
         params: { workspaceSlug: targetSlug },
-        state: task ? { firstTaskPrompt: task.prompt } : {},
+        search: task ? { prompt: task.prompt } : {},
         replace: true,
       });
     } catch {

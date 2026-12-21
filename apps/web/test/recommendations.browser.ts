@@ -345,10 +345,15 @@ try {
       if (/\/messages\/[\w-]+$/.test(new URL(request.url()).pathname) && request.method() === 'PUT')
         submissions.push(request.postDataJSON().parts[0].text);
     });
-    const firstTask = page.waitForRequest(request => /\/messages\/[\w-]+$/.test(new URL(request.url()).pathname));
     await page.goto(`${origin}/workspace-setups/${workspace.id}#task=bug.github`);
-    assert.match((await firstTask).postDataJSON().parts[0].text, /Prepare a draft for GitHub/);
+    const composer = page.getByRole('textbox', { name: 'Message' });
+    await composer.getByText(/Prepare a draft for GitHub/).waitFor();
+    assert.equal(await composer.isEditable(), true);
+    assert.equal(submissions.length, 0);
     await shot('first-task');
+    const firstTask = page.waitForRequest(request => /\/messages\/[\w-]+$/.test(new URL(request.url()).pathname));
+    await composer.press('Enter');
+    assert.match((await firstTask).postDataJSON().parts[0].text, /Prepare a draft for GitHub/);
     await page.goto(`${origin}/acme?prompt=Editable`);
     await page.getByRole('textbox', { name: 'Message' }).getByText('Editable').waitFor();
     assert.equal(submissions.length, 1);

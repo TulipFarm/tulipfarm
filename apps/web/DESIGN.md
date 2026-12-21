@@ -773,9 +773,9 @@ Inspected 13 October 2026 in
 
 ### Workspace signup
 
-Ask for a workspace name, then work areas and tools. Suggest three sample
-tasks or offer first-agent setup. Submit the selected task once when chat
-is ready. Never connect tools automatically. Signed-in users confirm the name with **Create workspace**;
+Ask for a workspace name, then work areas and tools. Suggest three editable
+chat drafts or offer first-agent setup. Never connect tools or send a draft
+automatically. Signed-in users confirm the name with **Create workspace**;
 setup runs in the background while they personalize. Back lets them change
 preferences, not the confirmed name. Every workspace is a business workspace.
 Signed-out users create the workspace only after authentication. Finish with
