@@ -88,8 +88,12 @@ export const agentModelInputSchema = z
     const selections = input.definition.skills ?? [];
     if (input.procedures === undefined) {
       const parsedSelections = skillSelectionsSchema.safeParse(selections);
-      if (!parsedSelections.success || parsedSelections.data.some(selection => !resolveSelectedSkill(selection)))
+      if (!parsedSelections.success)
         ctx.addIssue({ code: 'custom', message: 'Workspace procedures must be resolved from the run' });
+      else {
+        const missing = parsedSelections.data.find(selection => !resolveSelectedSkill(selection));
+        if (missing) ctx.addIssue({ code: 'custom', message: `Skill "${missing.id}" is unavailable` });
+      }
     } else if (
       input.procedures.length !== selections.length ||
       selections.some(

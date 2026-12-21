@@ -16,6 +16,7 @@ import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { trackEvent } from '@tulipfarm/observability';
 import { afterCommit } from '@tulipfarm/workspace-storage/runtime';
 import { agentCompatibility, relation, type AgentStorage, type AgentTransaction } from './store.ts';
+import { AgentError } from './saved-contracts.ts';
 import { resolveSelectedSkill, skillIdSchema } from './skills.ts';
 import {
   resolvedProceduresSchema,
@@ -63,7 +64,7 @@ export async function resolveProcedures(
     const slug = skillIdSchema.safeParse(selection.id);
     if (slug.success) {
       const resolved = resolveSelectedSkill({ id: slug.data, revision: selection.revision });
-      if (!resolved) throw new AccessDenied();
+      if (!resolved) throw new AgentError('skill-unavailable', 422);
       procedures.push(resolved);
       continue;
     }

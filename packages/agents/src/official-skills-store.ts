@@ -40,6 +40,16 @@ function toDate(value: Date | string): Date {
   return value instanceof Date ? value : new Date(value);
 }
 
+function mapMetaRow(row: MetaRow): StoredOfficialSkillsMeta {
+  return {
+    bundleSha256: row.bundle_sha256,
+    commitSha: row.commit_sha,
+    manifestUrl: row.manifest_url,
+    etag: row.etag,
+    syncedAt: toDate(row.synced_at),
+  };
+}
+
 export async function readStoredOfficialSkillsMeta(
   pool: OfficialSkillsQueryablePool,
 ): Promise<StoredOfficialSkillsMeta | null> {
@@ -49,14 +59,7 @@ export async function readStoredOfficialSkillsMeta(
      WHERE slot = 'active'`,
   );
   const row = rows[0];
-  if (!row) return null;
-  return {
-    bundleSha256: row.bundle_sha256,
-    commitSha: row.commit_sha,
-    manifestUrl: row.manifest_url,
-    etag: row.etag,
-    syncedAt: toDate(row.synced_at),
-  };
+  return row ? mapMetaRow(row) : null;
 }
 
 export async function readStoredOfficialSkillsBundle(
@@ -68,15 +71,7 @@ export async function readStoredOfficialSkillsBundle(
      WHERE slot = 'active'`,
   );
   const row = rows[0];
-  if (!row) return null;
-  return {
-    bundleSha256: row.bundle_sha256,
-    commitSha: row.commit_sha,
-    manifestUrl: row.manifest_url,
-    etag: row.etag,
-    syncedAt: toDate(row.synced_at),
-    bundleJson: row.bundle_json,
-  };
+  return row ? { ...mapMetaRow(row), bundleJson: row.bundle_json } : null;
 }
 
 export async function writeStoredOfficialSkillsBundle(
@@ -112,15 +107,28 @@ export async function writeStoredOfficialSkillsBundle(
 }
 
 export type RefreshOfficialSkillsResult =
+  | { status: 'disabled'; bundleSha256: string }
   | { status: 'empty'; bundleSha256: string }
   | { status: 'unchanged'; bundleSha256: string }
   | { status: 'reloaded'; bundleSha256: string; skillCount: number };
 
+function activateVendoredSnapshot() {
+  const vendored = loadVendoredOfficialSkillsBundle();
+  setActiveOfficialSkillsBundle(vendored);
+  return vendored;
+}
+
 export async function refreshOfficialSkillsFromStore({
   pool,
+  env = process.env,
 }: {
   pool: OfficialSkillsQueryablePool;
+  env?: NodeJS.ProcessEnv;
 }): Promise<RefreshOfficialSkillsResult> {
+  if (!officialSkillsConfig(env).syncEnabled) {
+    const vendored = activateVendoredSnapshot();
+    return { status: 'disabled', bundleSha256: vendored.bundleSha256 };
+  }
   const { rows } = await pool.query<{ bundle_sha256: string }>(
     `SELECT bundle_sha256 FROM app.official_skills_bundles WHERE slot = 'active'`,
   );
@@ -164,13 +172,8 @@ export async function syncOfficialSkillsToStore({
 }): Promise<SyncOfficialSkillsResult> {
   const config = officialSkillsConfig(env);
   if (!config.syncEnabled) {
-    const refreshed = await refreshOfficialSkillsFromStore({ pool });
-    if (refreshed.status === 'empty') {
-      const vendored = loadVendoredOfficialSkillsBundle();
-      setActiveOfficialSkillsBundle(vendored);
-      return { status: 'disabled', bundleSha256: vendored.bundleSha256 };
-    }
-    return { status: 'disabled', bundleSha256: refreshed.bundleSha256 };
+    const vendored = activateVendoredSnapshot();
+    return { status: 'disabled', bundleSha256: vendored.bundleSha256 };
   }
 
   const current = await readStoredOfficialSkillsMeta(pool);
@@ -184,7 +187,7 @@ export async function syncOfficialSkillsToStore({
   });
 
   if (fetched.status === 'not-modified' || fetched.status === 'unchanged') {
-    await refreshOfficialSkillsFromStore({ pool });
+    await refreshOfficialSkillsFromStore({ pool, env });
     return {
       status: 'not-modified',
       bundleSha256: current?.bundleSha256 ?? getActiveOfficialSkillsBundle().bundleSha256,
@@ -211,10 +214,12 @@ export const defaultOfficialSkillsCachePollIntervalMs = 45_000;
 
 export function startOfficialSkillsCachePoller({
   pool,
+  env = process.env,
   intervalMs = defaultOfficialSkillsCachePollIntervalMs,
   onError,
 }: {
   pool: OfficialSkillsQueryablePool;
+  env?: NodeJS.ProcessEnv;
   intervalMs?: number;
   onError?: (error: unknown) => void;
 }) {
@@ -223,7 +228,7 @@ export function startOfficialSkillsCachePoller({
 
   const tick = () => {
     if (stopping || pending) return;
-    pending = refreshOfficialSkillsFromStore({ pool })
+    pending = refreshOfficialSkillsFromStore({ pool, env })
       .then(
         () => undefined,
         error => {
@@ -240,7 +245,7 @@ export function startOfficialSkillsCachePoller({
   timer.unref();
 
   return {
-    refresh: () => refreshOfficialSkillsFromStore({ pool }),
+    refresh: () => refreshOfficialSkillsFromStore({ pool, env }),
     stop: async () => {
       stopping = true;
       clearInterval(timer);

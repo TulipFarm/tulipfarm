@@ -19,7 +19,11 @@ import {
   syncOfficialSkillsToStore,
   type OfficialSkillsQueryablePool,
 } from '../dist/official-skills-store.js';
-import { builtinSkillTools, readSkill, resolveSelectedSkill } from '../dist/skills.js';
+import { agentDefinitionSchema } from '../dist/contracts.js';
+import { agentModelInputSchema } from '../dist/model.js';
+import { AgentError } from '../dist/saved-contracts.js';
+import { builtinSkillTools, listSkills, readSkill, resolveSelectedSkill } from '../dist/skills.js';
+import { resolveProcedures } from '../dist/workspace-skills.js';
 import { discoverTools } from '../dist/tools.js';
 
 function makeValidBundle(
@@ -322,6 +326,69 @@ test('syncOfficialSkillsToStore writes active bundle and refreshOfficialSkillsFr
 
     const unchanged = await refreshOfficialSkillsFromStore({ pool });
     assert.equal(unchanged.status, 'unchanged');
+
+    const disabledSync = await syncOfficialSkillsToStore({
+      pool,
+      env: { TULIPFARM_OFFICIAL_SKILLS_SYNC_ENABLED: 'false' },
+    });
+    assert.equal(disabledSync.status, 'disabled');
+    assert.equal(disabledSync.bundleSha256, loadVendoredOfficialSkillsBundle().bundleSha256);
+    assert.equal(readOfficialSkillEntry('incident-triage', {}), undefined);
+
+    const disabledRefresh = await refreshOfficialSkillsFromStore({
+      pool,
+      env: { TULIPFARM_OFFICIAL_SKILLS_SYNC_ENABLED: 'false' },
+    });
+    assert.equal(disabledRefresh.status, 'disabled');
+    assert.equal(disabledRefresh.bundleSha256, loadVendoredOfficialSkillsBundle().bundleSha256);
+  } finally {
+    resetActiveOfficialSkillsBundle();
+  }
+});
+
+test('resolveSelectedSkill enforces Built-in precedence, coexists with Workspace UUIDs, and fails cleanly on removed slugs', async () => {
+  resetActiveOfficialSkillsBundle();
+  try {
+    const builtin = resolveSelectedSkill({ id: 'table-authoring', revision: '1' });
+    assert.ok(builtin);
+    assert.equal(builtin.id, 'table-authoring');
+
+    const official = resolveSelectedSkill({ id: 'code-review', revision: '1' });
+    assert.ok(official);
+    assert.equal(official.id, 'code-review');
+
+    const listed = listSkills('agent').skills;
+    assert.ok(listed.some(item => item.id === 'table-authoring' && item.source === 'built-in'));
+    assert.ok(listed.some(item => item.id === 'code-review' && item.source === 'official'));
+
+    const saved = agentDefinitionSchema.parse({
+      name: 'Reviewer',
+      instructions: 'Review changes carefully.',
+      tools: [],
+      skills: [
+        { id: 'removed-official-skill', revision: '1' },
+        { id: '11111111-1111-4111-8111-111111111111', revision: 'a'.repeat(64) },
+      ],
+    });
+    assert.equal(saved.skills?.length, 2);
+
+    const modelResult = agentModelInputSchema.safeParse({
+      prompt: 'Review this diff.',
+      definition: {
+        name: 'Reviewer',
+        instructions: 'Review changes carefully.',
+        tools: [],
+        skills: [{ id: 'removed-official-skill', revision: '1' }],
+      },
+      scope: [],
+    });
+    assert.equal(modelResult.success, false);
+    assert.ok(modelResult.error.issues.some(issue => issue.message.includes('removed-official-skill')));
+
+    await assert.rejects(
+      () => resolveProcedures({} as never, [{ id: 'removed-official-skill', revision: '1' }]),
+      error => error instanceof AgentError && error.code === 'skill-unavailable' && error.status === 422,
+    );
   } finally {
     resetActiveOfficialSkillsBundle();
   }

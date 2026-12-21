@@ -47,18 +47,25 @@ export function builtinSkillTools(id: string): readonly string[] {
   return toolsById.get(id) ?? [];
 }
 
+function officialEntryToSkill(
+  official: NonNullable<ReturnType<typeof readOfficialSkillEntry>>,
+  revision: string = official.revision,
+) {
+  return {
+    id: official.id,
+    revision,
+    name: official.name,
+    description: official.description,
+    instructions: official.instructions,
+  };
+}
+
 export function resolveSelectedSkill(selection: z.infer<typeof skillSelectionsSchema>[number]) {
   const builtin = builtinById.get(selection.id);
   if (builtin) return { ...builtin, revision: selection.revision };
   const official = readOfficialSkillEntry(selection.id);
   if (!official) return undefined;
-  return {
-    id: official.id,
-    revision: selection.revision,
-    name: official.name,
-    description: official.description,
-    instructions: official.instructions,
-  };
+  return officialEntryToSkill(official, selection.revision);
 }
 
 export function resolveSelectedSkills(selections: z.infer<typeof skillSelectionsSchema> = []) {
@@ -96,17 +103,7 @@ export function readSkill(id: string, _revision?: string, resource?: string, con
   if (id === 'planning' && context !== 'chat') return undefined;
   const builtin = builtinById.get(id);
   const official = builtin ? undefined : readOfficialSkillEntry(id);
-  const skill = builtin
-    ? builtin
-    : official
-      ? {
-          id: official.id,
-          revision: official.revision,
-          name: official.name,
-          description: official.description,
-          instructions: official.instructions,
-        }
-      : undefined;
+  const skill = builtin ? builtin : official ? officialEntryToSkill(official) : undefined;
   const resources = builtin ? (resourcesById.get(builtin.id) ?? {}) : (official?.resources ?? {});
   if (resource !== undefined && !(resource in resources))
     return {

@@ -36,11 +36,37 @@ function formatCategoryLabel(category: string) {
     .join(' ');
 }
 
-function sourceBadgeLabel(source: SkillOption['source'], isWorkspaceUuid: boolean) {
-  if (source === 'official') return 'Official';
-  if (source === 'built-in') return 'Built-in';
-  if (source === 'workspace' || isWorkspaceUuid) return 'Workspace';
-  return 'Built-in';
+type ResolvedSkillSource = 'built-in' | 'official' | 'workspace' | 'unavailable';
+
+const sourcePresentation: Record<
+  ResolvedSkillSource,
+  { badge: string; badgeVariant: 'secondary' | 'outline'; caption: (category?: string) => string }
+> = {
+  'built-in': {
+    badge: 'Built-in',
+    badgeVariant: 'outline',
+    caption: () => 'Built-in procedure',
+  },
+  official: {
+    badge: 'Official',
+    badgeVariant: 'secondary',
+    caption: category => (category ? `Official skill · ${formatCategoryLabel(category)}` : 'Official skill'),
+  },
+  workspace: {
+    badge: 'Workspace',
+    badgeVariant: 'outline',
+    caption: () => 'Workspace skill',
+  },
+  unavailable: {
+    badge: 'Unavailable',
+    badgeVariant: 'outline',
+    caption: () => 'Skill unavailable',
+  },
+};
+
+function resolveSkillSource(catalog: SkillOption | undefined, isWorkspaceUuid: boolean): ResolvedSkillSource {
+  if (catalog?.source) return catalog.source;
+  return isWorkspaceUuid ? 'workspace' : 'unavailable';
 }
 
 export function AgentSkillPicker({
@@ -313,16 +339,23 @@ function SelectedSkill({
   const pinned = useSkillDetail(api, selection.id, lookup);
   const label =
     catalog?.name ?? (lookup && pinned.state.kind === 'ready' ? pinnedName(pinned.state.data) : selection.id);
-  const badgeText = sourceBadgeLabel(catalog?.source, isWorkspaceUuid);
+  const presentation = sourcePresentation[resolveSkillSource(catalog, isWorkspaceUuid)];
   return (
     <li className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2">
       <div className="min-w-0 flex-1 basis-40 space-y-0.5">
         {catalog === undefined ? (
-          <PinnedSkillName id={selection.id} state={lookup ? pinned.state : null} retry={() => void pinned.refresh()} />
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <PinnedSkillName
+              id={selection.id}
+              state={lookup ? pinned.state : null}
+              retry={() => void pinned.refresh()}
+            />
+            <Badge variant={presentation.badgeVariant}>{presentation.badge}</Badge>
+          </div>
         ) : (
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-foreground">
             <span className="min-w-0 break-words">{catalog.name}</span>
-            <Badge variant={catalog.source === 'official' ? 'secondary' : 'outline'}>{badgeText}</Badge>
+            <Badge variant={presentation.badgeVariant}>{presentation.badge}</Badge>
           </p>
         )}
         {isWorkspaceUuid ? (
@@ -330,13 +363,7 @@ function SelectedSkill({
             <p className="break-all font-mono text-xs text-muted-foreground">Selected revision {selection.revision}</p>
           </Disclosure>
         ) : (
-          <p className="text-xs text-muted-foreground">
-            {catalog?.source === 'official'
-              ? catalog.category
-                ? `Official skill · ${formatCategoryLabel(catalog.category)}`
-                : 'Official skill'
-              : 'Built-in procedure'}
-          </p>
+          <p className="text-xs text-muted-foreground">{presentation.caption(catalog?.category)}</p>
         )}
       </div>
       <div className="flex flex-wrap items-center gap-1">
