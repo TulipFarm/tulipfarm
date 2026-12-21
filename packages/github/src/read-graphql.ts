@@ -44,6 +44,14 @@ const singleFieldValue = fieldValue(args);
 const reviewComments = `nodes { id body viewerDidAuthor commit { oid } author { login } } ${pageInfo}`;
 
 export const githubGraphqlQueries = {
+  'pull.shipping': repositoryQuery(
+    ', $number: Int!',
+    `nameWithOwner pullRequest(number: $number) {
+    number headRefOid headRefName baseRefName state merged mergedAt mergeCommit { oid }
+    isDraft mergeable mergeStateStatus reviewDecision
+    commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
+  }`,
+  ),
   'pull.thread-comments': `query($threadId: ID!${paging}) {
     target: node(id: $threadId) { ... on PullRequestReviewThread {
       id repository { nameWithOwner } pullRequest { number headRefOid }
@@ -108,6 +116,40 @@ function checkProjectOwner(operation: Extract<GitHubRead, { ownerType: unknown }
     throw new GitHubReadError('read-forbidden');
 }
 const revision = z.string().regex(/^[a-f0-9]{40}$/);
+const shippingPull = z
+  .object({
+    number: z.number().int().positive(),
+    headRefOid: revision,
+    headRefName: z.string().min(1),
+    baseRefName: z.string().min(1),
+    state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
+    merged: z.boolean(),
+    mergedAt: z.iso.datetime().nullable(),
+    mergeCommit: z.object({ oid: revision }).nullable(),
+    isDraft: z.boolean(),
+    mergeable: z.enum(['MERGEABLE', 'CONFLICTING', 'UNKNOWN']),
+    mergeStateStatus: z.enum(['DIRTY', 'UNKNOWN', 'BLOCKED', 'BEHIND', 'UNSTABLE', 'HAS_HOOKS', 'CLEAN', 'DRAFT']),
+    reviewDecision: z.enum(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED']).nullable(),
+    commits: z.object({
+      nodes: z.tuple([
+        z.object({
+          commit: z.object({
+            oid: revision,
+            statusCheckRollup: z
+              .object({ state: z.enum(['ERROR', 'EXPECTED', 'FAILURE', 'PENDING', 'SUCCESS']) })
+              .nullable(),
+          }),
+        }),
+      ]),
+    }),
+  })
+  .refine(
+    pull =>
+      pull.headRefOid === pull.commits.nodes[0].commit.oid &&
+      (pull.merged
+        ? pull.state === 'MERGED' && pull.mergedAt !== null && pull.mergeCommit !== null
+        : pull.state !== 'MERGED' && pull.mergedAt === null && pull.mergeCommit === null),
+  );
 const reviewPage = z
   .object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() })
   .refine(page => !page.hasNextPage || Boolean(page.endCursor));
@@ -141,6 +183,18 @@ export function parseGraphqlRead(value: unknown, operation: GitHubRead) {
   if (envelope.errors?.some(error => z.object({ type: z.literal('RATE_LIMITED') }).safeParse(error).success))
     throw new GitHubReadError('read-rate-limited');
   if (envelope.errors?.length || !envelope.data) throw new GitHubReadError('read-forbidden');
+  if (operation.kind === 'pull.shipping') {
+    const { nameWithOwner, pullRequest } = z
+      .object({ nameWithOwner: z.string(), pullRequest: shippingPull })
+      .parse(envelope.data.target);
+    if (
+      nameWithOwner.toLowerCase() !== `${operation.owner}/${operation.repo}`.toLowerCase() ||
+      pullRequest.number !== operation.number ||
+      pullRequest.headRefOid !== operation.headSha
+    )
+      throw new GitHubReadError('read-forbidden');
+    return pullRequest;
+  }
   if (operation.kind === 'pull.thread-comments') {
     const target = z
       .object({

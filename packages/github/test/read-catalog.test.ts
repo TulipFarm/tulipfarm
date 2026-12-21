@@ -20,6 +20,55 @@ const repo = { owner: 'octocat', repo: 'private' };
 const pageInfo = { hasNextPage: false, endCursor: null };
 const page = nodes => ({ nodes, pageInfo });
 
+const shippingPull = {
+  number: 7,
+  headRefOid: 'a'.repeat(40),
+  headRefName: 'feature',
+  baseRefName: 'main',
+  state: 'OPEN',
+  merged: false,
+  mergedAt: null,
+  mergeCommit: null,
+  isDraft: false,
+  mergeable: 'MERGEABLE',
+  mergeStateStatus: 'UNSTABLE',
+  reviewDecision: null,
+  commits: { nodes: [{ commit: { oid: 'a'.repeat(40), statusCheckRollup: { state: 'FAILURE' } } }] },
+};
+
+test('shipping evidence requires the pinned head, repository, pull and complete merge readback', async () => {
+  const operation = { kind: 'pull.shipping', ...repo, number: 7, headSha: shippingPull.headRefOid };
+  const read = async (pullRequest, nameWithOwner = 'octocat/private') =>
+    (
+      await dispatchGitHubRead({
+        operation,
+        credential,
+        fetcher: async () => Response.json({ data: { target: { nameWithOwner, pullRequest } } }),
+      })
+    ).data;
+  assert.deepEqual(await read(shippingPull), shippingPull);
+  const merged = {
+    ...shippingPull,
+    merged: true,
+    state: 'MERGED',
+    mergedAt: '2026-01-02T00:00:00Z',
+    mergeCommit: { oid: 'b'.repeat(40) },
+  };
+  assert.deepEqual(await read(merged), merged);
+  await assert.rejects(read(merged, 'octocat/other'));
+  for (const change of [
+    { number: 8 },
+    { headRefOid: 'b'.repeat(40) },
+    { merged: false },
+    { mergedAt: null },
+    { mergeCommit: null },
+    { state: 'CLOSED' },
+    { commits: { nodes: [{ commit: { oid: 'c'.repeat(40), statusCheckRollup: null } }] } },
+  ]) {
+    await assert.rejects(read({ ...merged, ...change }));
+  }
+});
+
 test('review threads preserve original authorship, replies and revision without mixing PRs', async () => {
   const operation = { kind: 'pull.threads', ...repo, number: 7, perPage: 2 };
   const comment = {
@@ -204,7 +253,7 @@ test('all fixed GraphQL reads execute against the published GitHub schema over H
         organization: owner,
         repository: {
           nameWithOwner: 'octocat/private',
-          pullRequest: { number: 7, headRefOid: 'a'.repeat(40), reviewThreads: page([]) },
+          pullRequest: { ...shippingPull, reviewThreads: page([]) },
           discussions: page([discussion]),
           discussion: { ...discussion, comments: page([{ ...comment, replyTo: null, replies: { totalCount: 1 } }]) },
           discussionCategories: page([category]),
@@ -283,7 +332,8 @@ test('all fixed GraphQL reads execute against the published GitHub schema over H
         ].includes(kind)
       )
         operation.number = 7;
-      if (!['project.read', 'discussion.read'].includes(kind))
+      if (kind === 'pull.shipping') Object.assign(operation, { number: 7, headSha: shippingPull.headRefOid });
+      if (!['project.read', 'discussion.read', 'pull.shipping'].includes(kind))
         Object.assign(operation, { perPage: 2, after: 'cursor-one' });
       if (kind === 'project.list') operation.query = 'Roadmap';
       if (kind === 'project.item' || kind === 'project.item-field') operation.itemId = 'PVTI_1';
@@ -299,6 +349,7 @@ test('all fixed GraphQL reads execute against the published GitHub schema over H
           owner: { ...project.owner, __typename: ownerType === 'organization' ? 'Organization' : 'User' },
         });
       else if (kind === 'pull.threads') assert.deepEqual(result.data.reviewThreads, page([]));
+      else if (kind === 'pull.shipping') assert.deepEqual(result.data, shippingPull);
       else if (kind === 'pull.thread-comments') assert.deepEqual(result.data.comments, page([]));
       else if (kind === 'discussion.read') assert.equal(result.data.answer.body, 'Private answer');
       else if (kind === 'project.item') assert.equal(result.data.fieldValues.nodes[0].text, 'Review');
@@ -323,7 +374,7 @@ test('all fixed GraphQL reads execute against the published GitHub schema over H
       }
     }
   }
-  assert.equal(observed.length, 20);
+  assert.equal(observed.length, 21);
 });
 
 test('GraphQL errors, null roots, foreign nodes, oversized pages and arbitrary documents fail closed', async () => {
