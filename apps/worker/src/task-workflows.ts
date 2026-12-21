@@ -1,15 +1,6 @@
-import {
-  condition,
-  continueAsNew,
-  defineSignal,
-  log,
-  patched,
-  proxyActivities,
-  setHandler,
-  sleep,
-  workflowInfo,
-} from '@temporalio/workflow';
+import { continueAsNew, log, patched, proxyActivities, sleep, workflowInfo } from '@temporalio/workflow';
 import type { TaskProgress } from '@tulipfarm/agents/task-progress';
+import { createWorkWake } from './work-wake.ts';
 
 const legacy = proxyActivities<{ processAgentTask(workspaceId: string, taskId: string): Promise<void> }>({
   startToCloseTimeout: '1 minute',
@@ -69,22 +60,17 @@ export async function agentTaskStep(workspaceId: string, taskId: string): Promis
     await legacy.processAgentTask(workspaceId, taskId);
     return;
   }
-  const signalWake = patched('agent-task-signal-wake-v1');
-  let wakes = 0;
-  if (signalWake)
-    setHandler(defineSignal('wakeAgentTask'), () => {
-      wakes++;
-    });
+  const wake = patched('agent-task-signal-wake-v1') ? createWorkWake('wakeAgentTask') : null;
   for (let step = 0; step < 100; step++) {
-    const observed = wakes;
+    const observed = wake?.observe();
     const result = await activities.processAgentTaskStep(workspaceId, taskId);
-    if (signalWake && wakes !== observed) continue;
+    if (observed?.changed()) continue;
     switch (result.kind) {
       case 'terminal':
         return;
       case 'waiting':
-        if (!signalWake) return;
-        await condition(() => wakes !== observed);
+        if (!observed) return;
+        await observed.wait();
         break;
       case 'accounting':
       case 'runnable':

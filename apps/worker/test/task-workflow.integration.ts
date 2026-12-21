@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -8,6 +8,54 @@ import { Client, Connection } from '@temporalio/client';
 import { createTaskComposition } from '../dist/task-composition.js';
 
 const workflowsPath = fileURLToPath(new URL('../dist/workflows.js', import.meta.url));
+test('a waiting task resumes once after duplicate signals arrive between workers', { timeout: 60000 }, async t => {
+  const address = process.env.TASK_TEST_TEMPORAL_ADDRESS;
+  assert.ok(address, 'Owned Temporal is required');
+  const connection = await NativeConnection.connect({ address });
+  const clientConnection = await Connection.connect({ address });
+  t.after(async () => {
+    await clientConnection.close();
+    await connection.close();
+  });
+  const client = new Client({ connection: clientConnection });
+  const taskQueue = randomUUID();
+  const args = [randomUUID(), randomUUID()];
+  const calls = [];
+  const worker = () =>
+    Worker.create({
+      connection,
+      taskQueue,
+      workflowsPath,
+      activities: {
+        processAgentTaskStep: async (...ids) => {
+          calls.push(ids);
+          return { kind: calls.length === 1 ? 'waiting' : 'terminal' };
+        },
+      },
+    });
+  const first = await worker();
+  const handle = await first.runUntil(async () => {
+    const execution = await client.workflow.start('agentTaskStep', { workflowId: randomUUID(), taskQueue, args });
+    for (;;) {
+      const { events } = await execution.fetchHistory();
+      if (events.filter(event => event.workflowTaskCompletedEventAttributes).length >= 2) {
+        assert.equal(
+          events.some(event => event.timerStartedEventAttributes),
+          false,
+        );
+        return execution;
+      }
+      await delay(50);
+    }
+  });
+  assert.deepEqual(calls, [args]);
+  await handle.signal('wakeAgentTask');
+  await handle.signal('wakeAgentTask');
+  const replacement = await worker();
+  await replacement.runUntil(() => handle.result());
+  assert.deepEqual(calls, [args, args]);
+});
+
 test(
   'task workflows replay legacy histories, redact errors, back off and continue as new',
   { timeout: 300000 },
@@ -140,13 +188,22 @@ test(
     });
     await t.test('composition strips private exception details before Temporal failure storage', async () => {
       const before = process.env;
-      process.env = { PATH: before.PATH };
-      const composition = createTaskComposition({
-        transaction: async () => {
-          throw new Error('PRIVATE_DATABASE_ERROR_CANARY');
-        },
-      });
-      process.env = before;
+      let composition;
+      try {
+        process.env = {
+          PATH: before.PATH,
+          ANTHROPIC_API_KEY: 'test-placeholder',
+          INTEGRATION_CREDENTIAL_KEY_ID: 'test-integration',
+          INTEGRATION_CREDENTIAL_KEY: randomBytes(32).toString('hex'),
+        };
+        composition = createTaskComposition({
+          transaction: async () => {
+            throw new Error('PRIVATE_DATABASE_ERROR_CANARY');
+          },
+        });
+      } finally {
+        process.env = before;
+      }
       const queue = randomUUID();
       const worker = await Worker.create({
         connection,
