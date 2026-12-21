@@ -231,7 +231,7 @@ pub fn default_runtime() -> CliRuntime {
         prompt: Arc::new(TerminalPrompter),
         ports: Arc::new(SystemPortProber),
         output: Arc::new(StdOutput),
-        health_timeout_ms: 120_000,
+        health_timeout_ms: 300_000,
         health_poll_interval_ms: 1_500,
     }
 }

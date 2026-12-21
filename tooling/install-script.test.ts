@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync, type SpawnSyncReturns } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -16,7 +17,9 @@ import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const installer = fileURLToPath(new URL('../scripts/install.sh', import.meta.url));
-const hostTools = ['sh', 'cat', 'mkdir', 'mktemp', 'rm', 'tar', 'gzip', 'install'];
+const hostTools = ['sh', 'cat', 'mkdir', 'rm', 'tar', 'gzip', 'install', 'awk', 'shasum'];
+const releases = 'https://github.com/TulipFarm/tulipfarm/releases';
+const release = `${releases}/download/cli-v0.1.5`;
 const skip = process.platform === 'win32' && 'scripts/install.sh needs a POSIX shell';
 
 type Download = 'complete' | 'fail' | 'truncated';
@@ -52,9 +55,14 @@ function sandbox(t: TestContext, omit: readonly string[] = []): Sandbox {
   writeExecutable(join(payload, 'tulipfarm'), '#!/bin/sh\necho fixture-cli\n');
   execFileSync('tar', ['-czf', archive, '-C', payload, 'tulipfarm']);
   const archiveBytes = readFileSync(archive);
+  const digest = createHash('sha256').update(archiveBytes).digest('hex');
+  const sums = platforms.map(({ target }) => `${digest}  tulipfarm-${target}.tar.gz`).join('\n');
   writeFileSync(truncatedArchive, archiveBytes.subarray(0, Math.floor(archiveBytes.length / 2)));
 
   for (const tool of hostTools) if (!omit.includes(tool)) symlinkSync(locate(tool), join(bin, tool));
+  writeExecutable(join(bin, 'mktemp'), '#!/bin/sh\nmkdir "$HOME/stage" && echo "$HOME/stage"\n');
+  if (process.platform === 'darwin') writeExecutable(join(bin, 'sha256sum'), '#!/bin/sh\nexec shasum -a 256 "$@"\n');
+  else symlinkSync(locate('sha256sum'), join(bin, 'sha256sum'));
   writeExecutable(join(bin, 'uname'), '#!/bin/sh\ncase "$1" in -s) echo "$FAKE_OS" ;; -m) echo "$FAKE_ARCH" ;; esac\n');
   if (!omit.includes('curl'))
     writeExecutable(
@@ -71,6 +79,10 @@ while [ $# -gt 0 ]; do
   shift
 done
 echo "$url" >> "${curlLog}"
+case "$url" in
+  ${releases}/latest) echo "${releases}/tag/cli-v0.1.5"; exit 0 ;;
+  ${release}/SHA256SUMS.txt) echo "${sums}" > "$out"; exit 0 ;;
+esac
 case "$FAKE_DOWNLOAD" in
   fail) exit 22 ;;
   truncated) cat "${truncatedArchive}" > "$out" ;;
@@ -85,7 +97,7 @@ esac
     run: (os, arch, download = 'complete') =>
       spawnSync(join(bin, 'sh'), [installer], {
         encoding: 'utf8',
-        env: { HOME: home, PATH: bin, FAKE_OS: os, FAKE_ARCH: arch, FAKE_DOWNLOAD: download },
+        env: { HOME: home, TMPDIR: root, PATH: bin, FAKE_OS: os, FAKE_ARCH: arch, FAKE_DOWNLOAD: download },
       }),
   };
 }
@@ -104,7 +116,7 @@ for (const { os, arch, target } of platforms) {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
       readFileSync(box.curlLog, 'utf8'),
-      `https://github.com/TulipFarm/tulipfarm/releases/latest/download/tulipfarm-${target}.tar.gz\n`,
+      `${releases}/latest\n${release}/tulipfarm-${target}.tar.gz\n${release}/SHA256SUMS.txt\n`,
     );
     const installed = join(box.home, '.local/bin/tulipfarm');
     assert.equal(execFileSync(installed, { encoding: 'utf8' }), 'fixture-cli\n');
