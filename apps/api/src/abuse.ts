@@ -160,6 +160,7 @@ export function registerAbuseHooks(
     .parse(process.env.API_USER_RATE_LIMIT_MULTIPLIER ?? 1);
   async function enforce(reply: FastifyReply, policy: Policy, identity: string, mode?: LimitMode, failOpen = false) {
     refused.set(reply.request, policy.name);
+    const started = performance.now();
     try {
       const retry = await consume(policy, identity, mode);
       if (retry !== null) {
@@ -168,8 +169,28 @@ export function registerAbuseHooks(
       }
       refused.delete(reply.request);
       return true;
-    } catch {
-      app.log.error({ policy: policy.name, failOpen }, 'Abuse protection unavailable');
+    } catch (error) {
+      const code = error instanceof Error && 'code' in error ? error.code : undefined;
+      const reason =
+        typeof code === 'string' && /^[A-Z0-9]{5,16}$/.test(code)
+          ? code
+          : error instanceof Error && /timeout|timed out/i.test(error.message)
+            ? 'timeout'
+            : error instanceof z.ZodError
+              ? 'invalid-counter'
+              : 'unknown';
+      app.log.error(
+        {
+          event: 'abuse_protection_unavailable',
+          requestId: reply.request.id,
+          entryPoint: reply.request.routeOptions.schema?.operationId,
+          policy: policy.name,
+          failOpen,
+          reason,
+          durationMs: Math.round(performance.now() - started),
+        },
+        'Abuse protection unavailable',
+      );
       if (failOpen) {
         refused.delete(reply.request);
         return true;

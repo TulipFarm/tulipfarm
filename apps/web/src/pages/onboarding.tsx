@@ -9,8 +9,16 @@ import { PublicAuthQueryProvider } from '@/features/auth/public-query';
 import { OnboardingChatHistory, OnboardingChatSetup } from '@/features/auth/onboarding-chat';
 import { clearHelloChat } from '@/features/hello/hello-storage';
 import { provisionFirstAgent, rememberPendingFirstAgent } from '@/features/onboarding/first-agent';
+import { firstTaskFromHash, type FirstTask } from '@/features/onboarding/first-task';
 import { useWorkspaceChanges } from '@/features/workspaces/changes';
-import { completeOnboarding, markOnboardingToContinue, resumeOnboarding } from '@/lib/onboarding';
+import {
+  completeOnboarding,
+  markOnboardingToContinue,
+  resumeOnboarding,
+  waitForWorkspace,
+  retryProtection,
+  protectionUnavailable,
+} from '@/lib/onboarding';
 import { WorkspaceRequestError } from '@/lib/workspaces';
 
 export function OnboardingChatPage() {
@@ -20,11 +28,12 @@ export function OnboardingChatPage() {
 export function OnboardingPage({ chat = false }: { chat?: boolean }) {
   const hash = useRouterState({ select: state => state.location.hash });
   const token = new URLSearchParams(hash.replace(/^#/, '')).get('token') ?? '';
-  return <OnboardingResume key={`${chat}:${token}`} token={token} chat={chat} />;
+  const task = chat ? undefined : firstTaskFromHash(hash);
+  return <OnboardingResume key={`${chat}:${token}:${task?.id}`} token={token} chat={chat} task={task} />;
 }
 
-function OnboardingResume({ token, chat }: { token: string; chat: boolean }) {
-  const destination = `${chat ? '/onboarding/chat' : '/onboarding'}#token=${token}`;
+function OnboardingResume({ token, chat, task }: { token: string; chat: boolean; task: FirstTask | undefined }) {
+  const destination = `${chat ? '/onboarding/chat' : '/onboarding'}#token=${token}${task ? `&task=${task.id}` : ''}`;
   const navigate = useNavigate();
   const changes = useWorkspaceChanges();
   const [draft, setDraft] = useState<Awaited<ReturnType<typeof resumeOnboarding>> | null>(null);
@@ -84,12 +93,18 @@ function OnboardingResume({ token, chat }: { token: string; chat: boolean }) {
       if (!mounted.current || activeToken.current !== token) return;
       setPhase('opening');
       const firstAgent = draft?.details.profile?.firstAgent ?? null;
-      if (!firstAgent && (draft?.details.profile || (draft?.details.messages.length ?? 0) > 0))
+      if (!task && !firstAgent && (draft?.details.profile || (draft?.details.messages.length ?? 0) > 0))
         markOnboardingToContinue(created.id);
       try {
         await changes.changed();
         if (!mounted.current || activeToken.current !== token) return;
-        if (chat || created.status === 'ready') {
+        const ready =
+          chat ||
+          created.status === 'ready' ||
+          ((task || firstAgent) &&
+            (await waitForWorkspace(created.id, () => mounted.current && activeToken.current === token)));
+        if (!mounted.current || activeToken.current !== token) return;
+        if (ready) {
           if (firstAgent) {
             const provisioned = await provisionFirstAgent(created.id, firstAgent);
             if (!mounted.current || activeToken.current !== token) return;
@@ -102,10 +117,20 @@ function OnboardingResume({ token, chat }: { token: string; chat: boolean }) {
               return;
             }
           }
-          await navigate({ to: '/$workspaceSlug', params: { workspaceSlug: created.slug }, replace: true });
+          await navigate({
+            to: '/$workspaceSlug',
+            params: { workspaceSlug: created.slug },
+            search: task ? { prompt: task.prompt } : {},
+            replace: true,
+          });
         } else {
           if (firstAgent) rememberPendingFirstAgent(created.id, firstAgent);
-          await navigate({ to: '/workspace-setups/$setupId', params: { setupId: created.id }, replace: true });
+          await navigate({
+            to: '/workspace-setups/$setupId',
+            params: { setupId: created.id },
+            hash: task ? `task=${task.id}` : '',
+            replace: true,
+          });
         }
       } catch {
         if (!mounted.current || activeToken.current !== token) return;
@@ -113,7 +138,7 @@ function OnboardingResume({ token, chat }: { token: string; chat: boolean }) {
         setPhase('error');
       }
     },
-    [changes.changed, navigate, token, chat, draft],
+    [changes.changed, navigate, token, chat, draft, task],
   );
 
   const signIn = useCallback(() => {
@@ -124,7 +149,10 @@ function OnboardingResume({ token, chat }: { token: string; chat: boolean }) {
     if (phase !== 'ready' || !draft || workspace || challenge === null || inFlight.current === token) return;
     inFlight.current = token;
     setPhase('creating');
-    void completeOnboarding(token, challenge)
+    void retryProtection(
+      () => completeOnboarding(token, challenge),
+      () => mounted.current && activeToken.current === token,
+    )
       .then(async created => {
         if (!mounted.current || activeToken.current !== token) return;
         clearHelloChat();
@@ -139,11 +167,13 @@ function OnboardingResume({ token, chat }: { token: string; chat: boolean }) {
           return;
         }
         setError(
-          error instanceof WorkspaceRequestError && error.status === 429
-            ? 'Too many workspace creation attempts. Please wait before trying again.'
-            : error instanceof WorkspaceRequestError
-              ? error.message
-              : 'We could not confirm creation. Your saved details are safe. Try again.',
+          protectionUnavailable(error)
+            ? 'We couldn’t create your workspace right now. Your answers are still here. Try again.'
+            : error instanceof WorkspaceRequestError && error.status === 429
+              ? 'Too many workspace creation attempts. Please wait before trying again.'
+              : error instanceof WorkspaceRequestError
+                ? error.message
+                : 'We could not confirm creation. Your saved details are safe. Try again.',
         );
         setConflict(error instanceof WorkspaceRequestError && error.status === 409);
         setPhase(error instanceof WorkspaceRequestError && error.status === 404 ? 'unavailable' : 'error');

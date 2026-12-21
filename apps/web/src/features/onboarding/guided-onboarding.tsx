@@ -10,6 +10,7 @@ import {
   EditIcon,
   HeadsetIcon,
   LayersIcon,
+  ListIcon,
   MegaphoneIcon,
   SparklesIcon,
   UsersIcon,
@@ -51,10 +52,20 @@ import { accountExistsMessage, AuthForm, SignInAvailable } from '@/features/auth
 import { PublicAuthQueryProvider } from '@/features/auth/public-query';
 import { AuthVerification } from '@/features/auth/verification';
 import { provisionFirstAgent, rememberPendingFirstAgent } from '@/features/onboarding/first-agent';
-import { completeOnboarding, newOnboardingToken, saveOnboarding } from '@/lib/onboarding';
+import {
+  completeOnboarding,
+  newOnboardingToken,
+  saveOnboarding,
+  saveOnboardingPreferences,
+  waitForWorkspace,
+  retryProtection,
+  protectionUnavailable,
+} from '@/lib/onboarding';
 import { WorkspaceRequestError } from '@/lib/workspaces';
 
-type Step = 'welcome' | 'work' | 'tools' | 'agent' | 'account';
+import { suggestTasks, type FirstTask } from './first-task';
+
+type Step = 'welcome' | 'task' | 'work' | 'tools' | 'agent' | 'account';
 
 const showcaseAgents: readonly { id: string; label: string; color: MonsterColor; body: MonsterBody }[] = [
   { id: 'invoice-chaser', label: 'Invoice Chaser', color: 'orange', body: 'round' },
@@ -107,6 +118,24 @@ const toolCategories: Record<OnboardingToolId, string> = {
   shopify: 'Commerce',
   discord: 'Community',
 };
+
+function TaskIcon({ id }: { id: string }) {
+  const [kind] = id.split('.');
+  const icons: Record<string, typeof CodeIcon> = {
+    bug: CodeIcon,
+    reply: HeadsetIcon,
+    notes: ListIcon,
+    design: EditIcon,
+    launch: MegaphoneIcon,
+    brief: LayersIcon,
+    payments: BuildingIcon,
+    interview: UsersIcon,
+    'follow-up': ChartLineIcon,
+    update: ZapIcon,
+  };
+  const Icon = icons[kind ?? ''] ?? SparklesIcon;
+  return <Icon size="md" aria-hidden="true" />;
+}
 
 function WorkAreaIcon({ id }: { id: OnboardingWorkAreaId }) {
   switch (id) {
@@ -187,7 +216,8 @@ export function GuidedOnboarding({
 }) {
   const navigate = useNavigate();
   const destination = useRouterState({ select: state => state.location.href });
-  const totalSteps = mode === 'fresh-user' ? 5 : 4;
+  const offerTasks = !initialPrompt && !redirectAfter;
+  const [task, setTask] = useState<FirstTask>();
   const [step, setStep] = useState<Step>('welcome');
   const [workspaceName, setWorkspaceName] = useState('');
   const [workspaceSubmitted, setWorkspaceSubmitted] = useState(false);
@@ -205,7 +235,18 @@ export function GuidedOnboarding({
   const [agentTouched, setAgentTouched] = useState(Boolean(initialPrompt));
   const [agentSubmitted, setAgentSubmitted] = useState(false);
   const [authPending, setAuthPending] = useState(false);
-  const [creating, setCreating] = useState<'idle' | 'workspace' | 'agent'>('idle');
+  const [creating, setCreating] = useState<'idle' | 'workspace' | 'saving' | 'agent'>('idle');
+  const [retrying, setRetrying] = useState(false);
+  const creation = useRef<ReturnType<typeof completeOnboarding> | null>(null);
+  const selection = useRef(0);
+  useEffect(
+    () => () => {
+      creation.current = null;
+      savedDraft.current = null;
+      selection.current++;
+    },
+    [],
+  );
   const [createError, setCreateError] = useState('');
   const [challengeToken, setChallengeToken] = useState<string | null>(null);
   const [challengeAttempt, setChallengeAttempt] = useState(0);
@@ -229,7 +270,10 @@ export function GuidedOnboarding({
     return onboardingTools.filter(tool => tool.label.toLowerCase().includes(normalized));
   }, [toolQuery]);
 
-  const stepNumber = step === 'welcome' ? 1 : step === 'work' ? 2 : step === 'tools' ? 3 : step === 'agent' ? 4 : 5;
+  const steps: Step[] = ['welcome', 'work', 'tools'];
+  if (offerTasks) steps.push('task');
+  if (!offerTasks || step === 'agent' || (step === 'account' && !task)) steps.push('agent');
+  if (mode === 'fresh-user') steps.push('account');
 
   const returnError = mode === 'fresh-user' ? new URLSearchParams(window.location.search).get('error') : null;
 
@@ -249,75 +293,132 @@ export function GuidedOnboarding({
     setAvatarConfig(monsterAvatar(template.id));
   }, []);
 
-  const buildDraftDetails = useCallback((): SaveOnboardingDetails => {
-    const trimmedName = workspaceName.trim() || 'My Workspace';
-    const firstAgent: OnboardingFirstAgent = {
-      name: agentName.trim() || 'My Assistant',
-      instructions: agentInstructions.trim() || onboardingAgentTemplates[0].instructions,
-      ...(selectedTemplateId ? { templateId: selectedTemplateId } : {}),
-    };
-    return {
-      name: trimmedName,
-      accountType: 'business',
-      messages: buildOnboardingSummaryMessages(trimmedName, workAreas, tools, firstAgent),
-      profile: {
-        ...emptyOnboardingProfile,
-        about: firstAgent.instructions.slice(0, 300),
-        workAreas,
-        tools,
-        firstAgent,
-      },
-    };
-  }, [workspaceName, agentName, agentInstructions, selectedTemplateId, workAreas, tools]);
+  const buildDraftDetails = useCallback(
+    (sample?: FirstTask): SaveOnboardingDetails => {
+      const trimmedName = workspaceName.trim() || 'My Workspace';
+      if (sample)
+        return {
+          name: trimmedName,
+          accountType: 'business',
+          messages: [],
+          profile: { ...emptyOnboardingProfile, workAreas, tools, sampleTask: true },
+        };
+      const firstAgent: OnboardingFirstAgent = {
+        name: agentName.trim() || 'My Assistant',
+        instructions: agentInstructions.trim() || onboardingAgentTemplates[0].instructions,
+        ...(selectedTemplateId ? { templateId: selectedTemplateId } : {}),
+      };
+      return {
+        name: trimmedName,
+        accountType: 'business',
+        messages: buildOnboardingSummaryMessages(trimmedName, workAreas, tools, firstAgent),
+        profile: {
+          ...emptyOnboardingProfile,
+          about: firstAgent.instructions.slice(0, 300),
+          workAreas,
+          tools,
+          firstAgent,
+        },
+      };
+    },
+    [workspaceName, agentName, agentInstructions, selectedTemplateId, workAreas, tools],
+  );
+
+  const prepareDraft = useCallback(async (details: SaveOnboardingDetails) => {
+    const serialized = JSON.stringify(details);
+    if (
+      savedDraft.current?.payload !== serialized ||
+      (savedDraft.current.expiresAt !== null && savedDraft.current.expiresAt <= Date.now())
+    ) {
+      savedDraft.current = { payload: serialized, token: newOnboardingToken(), expiresAt: null };
+    }
+    const draft = savedDraft.current;
+    if (draft.expiresAt === null) {
+      const saved = await saveOnboarding(draft.token, details);
+      draft.expiresAt = Date.parse(saved.expiresAt);
+    }
+    return draft.token;
+  }, []);
 
   const workspaceDraft = useMemo(
     () => ({
-      validate: () => Boolean(workspaceName.trim() && agentName.trim() && agentInstructions.trim()),
+      validate: () => Boolean(workspaceName.trim() && (task || (agentName.trim() && agentInstructions.trim()))),
       prepare: async () => {
-        const details = buildDraftDetails();
-        const serialized = JSON.stringify(details);
-        if (
-          savedDraft.current?.payload !== serialized ||
-          (savedDraft.current.expiresAt !== null && savedDraft.current.expiresAt <= Date.now())
-        ) {
-          savedDraft.current = { payload: serialized, token: newOnboardingToken(), expiresAt: null };
-        }
-        if (savedDraft.current.expiresAt === null) {
-          const saved = await saveOnboarding(savedDraft.current.token, details);
-          savedDraft.current.expiresAt = Date.parse(saved.expiresAt);
-        }
-        return `/onboarding#token=${savedDraft.current.token}`;
+        const details = buildDraftDetails(task);
+        const token = await retryProtection(
+          () => prepareDraft(details),
+          () => savedDraft.current !== null,
+        );
+        return `/onboarding#token=${token}${task ? `&task=${task.id}` : ''}`;
       },
     }),
-    [workspaceName, agentName, agentInstructions, buildDraftDetails],
+    [workspaceName, agentName, agentInstructions, buildDraftDetails, task, prepareDraft],
   );
 
-  const handleSignedInCreate = useCallback(async () => {
-    setAgentSubmitted(true);
+  const startWorkspace = () => {
+    if (creation.current || challengeToken === null) return;
     setCreateError('');
-    if (!workspaceName.trim() || !agentName.trim() || !agentInstructions.trim()) return;
-    if (submitting.current || challengeToken === null) return;
+    const details: SaveOnboardingDetails = { name: workspaceName.trim(), accountType: 'business', messages: [] };
+    creation.current = retryProtection(
+      async () => completeOnboarding(await prepareDraft(details), challengeToken),
+      () => creation.current !== null,
+      setRetrying,
+    );
+    void creation.current.then(
+      () => onWorkspaceCreated?.().catch(() => {}),
+      error => {
+        if (!creation.current) return;
+        creation.current = null;
+        setTask(undefined);
+        setStep('welcome');
+        setChallengeToken(null);
+        setChallengeAttempt(value => value + 1);
+        if (error instanceof WorkspaceRequestError && error.status === 401) {
+          void navigate({ to: '/login', search: { redirect: destination }, replace: true });
+          return;
+        }
+        setCreateError(
+          protectionUnavailable(error)
+            ? 'We couldn’t create your workspace right now. Your answers are still here. Try again.'
+            : error instanceof WorkspaceRequestError && error.status === 429
+              ? 'Too many workspace creation attempts. Please wait before trying again.'
+              : error instanceof WorkspaceRequestError
+                ? error.message
+                : 'We could not finish creating your workspace. Your answers are still here. Try again.',
+        );
+      },
+    );
+    setStep('work');
+  };
+
+  const cancelSelection = () => {
+    selection.current++;
+    submitting.current = false;
+    setCreating('idle');
+    setTask(undefined);
+  };
+
+  const handleSignedInCreate = async (sample?: FirstTask) => {
+    if (!sample) setAgentSubmitted(true);
+    if (!sample && (!agentName.trim() || !agentInstructions.trim())) return;
+    if (submitting.current || !creation.current || !savedDraft.current) return;
+    const attempt = ++selection.current;
+    const active = () => selection.current === attempt;
     submitting.current = true;
     setCreating('workspace');
+    setCreateError('');
     try {
-      const details = buildDraftDetails();
-      const firstAgent = details.profile!.firstAgent!;
-      const serialized = JSON.stringify(details);
-      if (
-        savedDraft.current?.payload !== serialized ||
-        (savedDraft.current.expiresAt !== null && savedDraft.current.expiresAt <= Date.now())
-      ) {
-        savedDraft.current = { payload: serialized, token: newOnboardingToken(), expiresAt: null };
-      }
-      if (savedDraft.current.expiresAt === null) {
-        const saved = await saveOnboarding(savedDraft.current.token, details);
-        savedDraft.current.expiresAt = Date.parse(saved.expiresAt);
-      }
-      const workspace = await completeOnboarding(savedDraft.current.token, challengeToken);
-      if (onWorkspaceCreated) await onWorkspaceCreated();
-      if (workspace.status === 'ready') {
-        setCreating('agent');
-        const createdAgent = await provisionFirstAgent(workspace.id, firstAgent);
+      const details = buildDraftDetails(sample);
+      const firstAgent = details.profile?.firstAgent;
+      const workspace = await creation.current;
+      if (!active()) return;
+      const ready = workspace.status === 'ready' || (await waitForWorkspace(workspace.id, active));
+      if (!active()) return;
+      setCreating(firstAgent ? 'agent' : 'saving');
+      await saveOnboardingPreferences(savedDraft.current.token, workspace.id, details);
+      if (!active()) return;
+      if (ready) {
+        const createdAgent = firstAgent && (await provisionFirstAgent(workspace.id, firstAgent));
         if (createdAgent) {
           await navigate({
             to: '/$workspaceSlug/agents/$agentId',
@@ -327,47 +428,44 @@ export function GuidedOnboarding({
         } else if (redirectAfter) {
           await navigate({ href: redirectAfter, replace: true });
         } else {
-          await navigate({ to: '/$workspaceSlug', params: { workspaceSlug: workspace.slug }, replace: true });
+          await navigate({
+            to: '/$workspaceSlug',
+            params: { workspaceSlug: workspace.slug },
+            search: sample ? { prompt: sample.prompt } : {},
+            replace: true,
+          });
         }
       } else {
-        rememberPendingFirstAgent(workspace.id, firstAgent);
+        if (firstAgent) rememberPendingFirstAgent(workspace.id, firstAgent);
         await navigate({
           to: '/workspace-setups/$setupId',
           params: { setupId: workspace.id },
+          hash: sample ? `task=${sample.id}` : '',
           search: redirectAfter ? { redirect: redirectAfter } : {},
           replace: true,
         });
       }
     } catch (error) {
+      if (!active()) return;
+      if (!creation.current) {
+        setCreating('idle');
+        submitting.current = false;
+        return;
+      }
       if (error instanceof WorkspaceRequestError && error.status === 401) {
         await navigate({ to: '/login', search: { redirect: destination }, replace: true });
         return;
       }
-      setCreateError(
-        error instanceof WorkspaceRequestError && error.status === 429
-          ? 'Too many workspace creation attempts. Please wait before trying again.'
-          : error instanceof WorkspaceRequestError
-            ? error.message
-            : 'We could not finish creating your workspace. Your answers are still here. Try again.',
-      );
+      setCreateError('Your workspace was created. We couldn’t finish setup. Try again.');
       setCreating('idle');
-      setChallengeToken(null);
-      setChallengeAttempt(value => value + 1);
+      setTask(undefined);
       submitting.current = false;
     }
-  }, [
-    workspaceName,
-    agentName,
-    agentInstructions,
-    challengeToken,
-    buildDraftDetails,
-    onWorkspaceCreated,
-    navigate,
-    redirectAfter,
-    destination,
-  ]);
+  };
 
   const busy = creating !== 'idle' || authPending;
+  const locked = busy && creating !== 'workspace';
+
   const workspaceNameInvalid = workspaceSubmitted && !workspaceName.trim();
   const agentNameInvalid = agentSubmitted && !agentName.trim();
   const agentInstructionsInvalid = agentSubmitted && !agentInstructions.trim();
@@ -375,12 +473,13 @@ export function GuidedOnboarding({
   return (
     <PublicAuthQueryProvider>
       <div className="flex min-h-svh flex-col bg-background text-foreground">
-        <header className="flex items-center justify-between px-6 py-5 sm:px-10">
+        <header className="flex items-center justify-between px-6 py-5 sm:px-10 [@media(max-height:900px)]:py-3">
           <div className="flex items-center gap-3">
             <img src="/logo-ink.svg" alt="TulipFarm" className="h-7 dark:hidden" />
             <img src="/logo-white.svg" alt="TulipFarm" className="hidden h-7 dark:block" />
             <Badge variant="outline">
-              Step {stepNumber} of {totalSteps}
+              Step {steps.indexOf(step) + 1}
+              {` of ${steps.length}`}
             </Badge>
           </div>
           <nav aria-label="Onboarding navigation" className="flex items-center gap-3">
@@ -411,7 +510,12 @@ export function GuidedOnboarding({
           </nav>
         </header>
 
-        <main className="flex flex-1 flex-col items-center justify-center px-4 pb-16 pt-4 sm:px-6">
+        <main className="flex flex-1 flex-col items-center justify-center px-4 pb-16 pt-4 sm:px-6 [@media(max-height:900px)]:py-3">
+          {retrying && (
+            <p role="status" className="text-sm text-muted-foreground">
+              Retrying in 5 seconds.
+            </p>
+          )}
           {step === 'welcome' && (
             <section aria-labelledby="onboarding-welcome-title" className="w-full max-w-xl space-y-8 text-center">
               <div className="flex items-center justify-center gap-6">
@@ -429,8 +533,9 @@ export function GuidedOnboarding({
                   {mode === 'fresh-user' ? 'Meet TulipFarm' : 'Set up your new workspace'}
                 </h1>
                 <p className="mx-auto max-w-md text-base text-muted-foreground">
-                  Give each agent a real job. Tell us what you work on and what tools you use, and we’ll launch your
-                  first agent right away.
+                  {offerTasks
+                    ? 'Tell us what you work on and which tools you use. We’ll suggest a task to try in chat.'
+                    : 'Tell us what you work on and what tools you use, and we’ll launch your first agent.'}
                 </p>
               </header>
               {returnError !== null && (
@@ -451,7 +556,8 @@ export function GuidedOnboarding({
                   event.preventDefault();
                   setWorkspaceSubmitted(true);
                   if (!workspaceName.trim()) return;
-                  setStep('work');
+                  if (mode === 'new-workspace') startWorkspace();
+                  else setStep('work');
                 }}
               >
                 <Field
@@ -473,9 +579,22 @@ export function GuidedOnboarding({
                     onChange={event => setWorkspaceName(event.target.value)}
                   />
                 </Field>
+                {mode === 'new-workspace' && (
+                  <AuthVerification key={challengeAttempt} action="create_workspace" onToken={setChallengeToken} />
+                )}
+                {createError && (
+                  <Alert variant="destructive">
+                    <AlertDescription>{createError}</AlertDescription>
+                  </Alert>
+                )}
                 <div className="grid">
-                  <Button type="submit" size="lg" shape="pill">
-                    Next
+                  <Button
+                    type="submit"
+                    size="lg"
+                    shape="pill"
+                    disabled={mode === 'new-workspace' && challengeToken === null}
+                  >
+                    {mode === 'new-workspace' ? 'Create workspace' : 'Next'}
                     <ArrowRightIcon aria-hidden="true" />
                   </Button>
                 </div>
@@ -483,11 +602,103 @@ export function GuidedOnboarding({
             </section>
           )}
 
+          {step === 'task' && (
+            <section aria-labelledby="onboarding-task-title" className="w-full max-w-xl space-y-5 text-center">
+              <header className="space-y-3">
+                <h1 id="onboarding-task-title" className="text-balance text-3xl font-semibold tracking-tight">
+                  What would you like to try first?
+                </h1>
+                <p className="text-muted-foreground">
+                  {mode === 'fresh-user'
+                    ? 'Choose an example to open in chat after signup.'
+                    : 'Choose an example to open in chat.'}{' '}
+                  You can edit it before sending.
+                </p>
+              </header>
+              <div className="mx-auto grid max-w-lg gap-3">
+                {suggestTasks(workAreas, tools).map(sample => (
+                  <div
+                    key={sample.id}
+                    className="relative grid min-h-16 items-center rounded-2xl border bg-card px-3 py-2 hover:bg-accent focus-within:ring-2"
+                  >
+                    <Button
+                      variant="ghost"
+                      size="lg"
+                      disabled={locked}
+                      aria-pressed={task?.id === sample.id}
+                      aria-label={sample.title}
+                      onClick={() => {
+                        cancelSelection();
+                        setCreateError('');
+                        setTask(sample);
+                        if (mode === 'fresh-user') setStep('account');
+                        else void handleSignedInCreate(sample);
+                      }}
+                    >
+                      <span className="flex w-full items-center gap-3 text-left after:absolute after:inset-0">
+                        <span
+                          className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted"
+                          aria-hidden="true"
+                        >
+                          <TaskIcon id={sample.id} />
+                        </span>
+                        <span className="flex-1 whitespace-normal text-sm font-medium">{sample.title}</span>
+                        {mode === 'new-workspace' && task?.id === sample.id ? (
+                          <Spinner aria-hidden="true" />
+                        ) : (
+                          <ArrowRightIcon aria-hidden="true" />
+                        )}
+                      </span>
+                    </Button>
+                  </div>
+                ))}
+              </div>
+              {(creating === 'workspace' || creating === 'saving') && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  Getting your workspace ready…
+                </p>
+              )}
+              {createError && (
+                <Alert variant="destructive">
+                  <AlertDescription>{createError}</AlertDescription>
+                </Alert>
+              )}
+              <div className="grid gap-2">
+                <Button
+                  variant="ghost"
+                  disabled={locked}
+                  onClick={() => {
+                    cancelSelection();
+                    setCreateError('');
+                    setStep('agent');
+                  }}
+                >
+                  Set up an agent instead
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={locked}
+                  onClick={() => {
+                    cancelSelection();
+                    setCreateError('');
+                    setStep('tools');
+                  }}
+                >
+                  <ArrowLeftIcon aria-hidden="true" />
+                  Back
+                </Button>
+              </div>
+            </section>
+          )}
           {step === 'work' && (
-            <section aria-labelledby="onboarding-work-title" className="w-full max-w-4xl space-y-8">
-              <header className="space-y-3 text-center">
+            <section
+              aria-labelledby="onboarding-work-title"
+              className="w-full max-w-4xl space-y-8 [@media(max-height:900px)]:space-y-4"
+            >
+              <header className="space-y-2 text-center">
                 <div className="flex justify-center">
-                  <Badge variant="outline">Tailors your first agent, Coach &amp; Memory</Badge>
+                  <Badge variant="outline">Personalize your workspace</Badge>
                 </div>
                 <h1 id="onboarding-work-title" className="text-3xl font-semibold tracking-tight sm:text-4xl">
                   What will you be working on most?
@@ -498,7 +709,7 @@ export function GuidedOnboarding({
                     : 'Pick as many areas as fit your role. Each comes with its own starter agents and workflows.'}
                 </p>
               </header>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {onboardingWorkAreas.map(area => {
                   const selected = workAreas.includes(area.id);
                   const visual = workAreaVisuals[area.id];
@@ -510,11 +721,11 @@ export function GuidedOnboarding({
                       <div
                         className={
                           selected
-                            ? 'group relative flex min-h-36 w-full -translate-y-0.5 cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border border-primary bg-primary/5 p-5 text-left shadow-sm ring-2 ring-primary/25 transition-all duration-200'
-                            : 'group relative flex min-h-36 w-full cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border border-border bg-card p-5 text-left shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-foreground/25 hover:shadow-md'
+                            ? 'group relative flex min-h-36 w-full -translate-y-0.5 cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border border-primary bg-primary/5 p-5 text-left shadow-sm ring-2 ring-primary/25 transition-all duration-200 [@media(max-height:900px)]:min-h-24 [@media(max-height:900px)]:p-3'
+                            : 'group relative flex min-h-36 w-full cursor-pointer flex-col justify-between overflow-hidden rounded-2xl border border-border bg-card p-5 text-left shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-foreground/25 hover:shadow-md [@media(max-height:900px)]:min-h-24 [@media(max-height:900px)]:p-3'
                         }
                       >
-                        <div className="relative z-10 flex items-start justify-between gap-2">
+                        <div className="relative z-10 flex items-start justify-between gap-2 [@media(max-height:900px)]:[&>span:first-child]:size-7">
                           <span
                             className={
                               selected
@@ -562,30 +773,35 @@ export function GuidedOnboarding({
                   );
                 })}
               </div>
-              <div className="mx-auto flex w-full max-w-xs flex-col gap-2.5 pt-2">
+              <div className="mx-auto flex w-full max-w-xs flex-col gap-2.5 pt-2 sm:flex-row-reverse sm:[&>button]:flex-1">
                 <Button type="button" size="lg" shape="pill" onClick={() => setStep('tools')}>
                   {workAreas.length > 0 ? `Next (${workAreas.length} selected)` : 'Next'}
                   <ArrowRightIcon aria-hidden="true" />
                 </Button>
-                <Button type="button" variant="secondary" size="lg" shape="pill" onClick={() => setStep('welcome')}>
-                  <ArrowLeftIcon aria-hidden="true" />
-                  Back
-                </Button>
+                {mode === 'fresh-user' && (
+                  <Button type="button" variant="secondary" size="lg" shape="pill" onClick={() => setStep('welcome')}>
+                    <ArrowLeftIcon aria-hidden="true" />
+                    Back
+                  </Button>
+                )}
               </div>
             </section>
           )}
 
           {step === 'tools' && (
-            <section aria-labelledby="onboarding-tools-title" className="w-full max-w-4xl space-y-7">
+            <section
+              aria-labelledby="onboarding-tools-title"
+              className="w-full max-w-4xl space-y-7 [@media(max-height:900px)]:space-y-4"
+            >
               <header className="space-y-3 text-center">
                 <div className="flex justify-center">
-                  <Badge variant="outline">Saved to Memory for starter agents</Badge>
+                  <Badge variant="outline">No connections required</Badge>
                 </div>
                 <h1 id="onboarding-tools-title" className="text-3xl font-semibold tracking-tight sm:text-4xl">
                   What do you use every day?
                 </h1>
                 <p className="mx-auto max-w-lg text-sm text-muted-foreground">
-                  Pick the tools your team lives in so we can recommend the right agents and integrations.
+                  Pick the tools you use to personalize your suggestions. This won’t connect any accounts.
                 </p>
               </header>
               <div className="mx-auto w-full max-w-md">
@@ -601,7 +817,7 @@ export function GuidedOnboarding({
                   No tools match “{toolQuery}”. You can still continue and connect any tool later.
                 </p>
               ) : (
-                <div className="grid max-h-96 grid-cols-2 gap-3 overflow-y-auto p-1 sm:grid-cols-3">
+                <div className="relative grid max-h-96 grid-cols-2 gap-3 overflow-y-auto p-1 sm:grid-cols-3 [@media(max-height:740px)]:max-h-64">
                   {filteredTools.map(tool => {
                     const selected = tools.includes(tool.id);
                     return (
@@ -649,8 +865,8 @@ export function GuidedOnboarding({
                   })}
                 </div>
               )}
-              <div className="mx-auto flex w-full max-w-xs flex-col gap-2.5 pt-2">
-                <Button type="button" size="lg" shape="pill" onClick={() => setStep('agent')}>
+              <div className="mx-auto flex w-full max-w-xs flex-col gap-2.5 pt-2 sm:flex-row-reverse sm:[&>button]:flex-1">
+                <Button type="button" size="lg" shape="pill" onClick={() => setStep(offerTasks ? 'task' : 'agent')}>
                   {tools.length > 0 ? `Next (${tools.length} selected)` : 'Next'}
                   <ArrowRightIcon aria-hidden="true" />
                 </Button>
@@ -795,12 +1011,6 @@ export function GuidedOnboarding({
                     />
                   </Field>
 
-                  {mode === 'new-workspace' && (
-                    <div className="flex justify-center">
-                      <AuthVerification key={challengeAttempt} action="create_workspace" onToken={setChallengeToken} />
-                    </div>
-                  )}
-
                   {createError && (
                     <Alert variant="destructive">
                       <AlertTitle>Workspace setup needs attention</AlertTitle>
@@ -809,29 +1019,27 @@ export function GuidedOnboarding({
                   )}
 
                   <div className="mx-auto flex w-full max-w-xs flex-col gap-2.5 pt-2">
-                    <Button
-                      type="submit"
-                      size="lg"
-                      shape="pill"
-                      disabled={busy || (mode === 'new-workspace' && challengeToken === null)}
-                      aria-busy={busy}
-                    >
+                    <Button type="submit" size="lg" shape="pill" disabled={busy} aria-busy={busy}>
                       {busy ? <Spinner aria-hidden="true" /> : <SparklesIcon aria-hidden="true" />}
                       {creating === 'workspace'
-                        ? 'Creating workspace…'
+                        ? 'Getting your workspace ready…'
                         : creating === 'agent'
                           ? 'Launching your first agent…'
                           : mode === 'fresh-user'
                             ? 'Get started'
-                            : 'Create workspace & launch agent'}
+                            : 'Launch agent'}
                     </Button>
                     <Button
                       type="button"
                       variant="secondary"
                       size="lg"
                       shape="pill"
-                      disabled={busy}
-                      onClick={() => setStep('tools')}
+                      disabled={locked}
+                      onClick={() => {
+                        cancelSelection();
+                        setCreateError('');
+                        setStep(offerTasks ? 'task' : 'tools');
+                      }}
                     >
                       <ArrowLeftIcon aria-hidden="true" />
                       Back
@@ -903,16 +1111,28 @@ export function GuidedOnboarding({
                   Create your account
                 </h1>
                 <p className="text-sm text-muted-foreground">
-                  Sign in to launch {workspaceName.trim()} with {agentName.trim()} ready to go.
+                  {task
+                    ? 'Your example will open in chat. Nothing is sent automatically.'
+                    : `Sign in to launch ${workspaceName.trim()} with ${agentName.trim()} ready to go.`}
                 </p>
               </header>
               <div className="flex items-center gap-3 rounded-xl border bg-card p-3">
-                <MonsterAvatar config={avatarConfig} size={44} animated={false} />
+                {task ? (
+                  <SparklesIcon aria-hidden="true" />
+                ) : (
+                  <MonsterAvatar config={avatarConfig} size={44} animated={false} />
+                )}
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-foreground">{workspaceName.trim()}</p>
-                  <p className="truncate text-xs text-muted-foreground">First agent: {agentName.trim()}</p>
+                  <p className="text-xs text-muted-foreground">{task?.title ?? `First agent: ${agentName.trim()}`}</p>
                 </div>
-                <Button type="button" variant="ghost" size="sm" disabled={authPending} onClick={() => setStep('agent')}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={authPending}
+                  onClick={() => setStep(task ? 'task' : 'agent')}
+                >
                   Edit
                 </Button>
               </div>

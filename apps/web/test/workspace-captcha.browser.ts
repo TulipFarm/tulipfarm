@@ -85,10 +85,6 @@ test(
             `${error.message}\nURL: ${page.url()}\n${await page.locator('body').innerText()}\n${errors.join('\n')}`,
           );
         });
-      await page.getByRole('button', { name: 'Next', exact: true }).click();
-      await page.getByRole('button', { name: 'Next', exact: true }).click();
-      await page.getByRole('button', { name: 'Next', exact: true }).click();
-      await page.getByRole('heading', { name: 'Create your first agent' }).waitFor();
       await page.getByRole('alert').waitFor();
       const submit = page.locator('button[type=submit]');
       assert.equal(await submit.isDisabled(), true);
@@ -131,7 +127,7 @@ test(
       outcome = 'success';
       await page.evaluate(() => window.challenge.solve());
       await submit.dblclick();
-      await page.waitForURL(`**/workspace-setups/${workspace.id}`);
+      await page.getByRole('heading', { name: 'What will you be working on most?' }).waitFor();
       assert.equal(sends.length, 4, 'Double-click creates one request');
       assert.equal(
         new Set(sends.map(input => input.token)).size,
@@ -142,9 +138,6 @@ test(
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.goto(`${origin}create-workspace`);
       await page.getByLabel('Workspace name', { exact: true }).fill('Signed out');
-      await page.getByRole('button', { name: 'Next', exact: true }).click();
-      await page.getByRole('button', { name: 'Next', exact: true }).click();
-      await page.getByRole('button', { name: 'Next', exact: true }).click();
       await page.getByText('Test verification widget').waitFor();
       outcome = 'signed-out';
       await page.evaluate(() => window.challenge.solve());

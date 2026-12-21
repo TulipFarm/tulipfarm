@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useRouterState, useSearch } from '@tansta
 import { Button } from '@tulipfarm/sprout/button';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { provisionFirstAgent, takePendingFirstAgent } from '@/features/onboarding/first-agent';
+import { firstTaskFromHash } from '@/features/onboarding/first-task';
 import { useWorkspaceSetup, useWorkspaceListCommand } from '@/features/workspaces/queries';
 
 type SetupState =
@@ -51,6 +52,7 @@ const content = {
 export function WorkspaceSetupStatusPage() {
   const { setupId } = useParams({ from: '/workspace-setups/$setupId' });
   const { redirect } = useSearch({ from: '/workspace-setups/$setupId' });
+  const task = useRouterState({ select: state => firstTaskFromHash(state.location.hash) });
   const destination = useRouterState({ select: state => state.location.href });
   const navigate = useNavigate();
   const read = useWorkspaceSetup(setupId);
@@ -118,7 +120,12 @@ export function WorkspaceSetupStatusPage() {
         await navigate({ href: redirect, replace: true });
         return;
       }
-      await navigate({ to: '/$workspaceSlug', params: { workspaceSlug: targetSlug }, replace: true });
+      await navigate({
+        to: '/$workspaceSlug',
+        params: { workspaceSlug: targetSlug },
+        search: task ? { prompt: task.prompt } : {},
+        replace: true,
+      });
     } catch {
       setOpening('error');
     }

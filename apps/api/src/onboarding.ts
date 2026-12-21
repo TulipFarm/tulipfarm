@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { createWorkspaceSchema, workspaceSchema, type Workspace } from '@tulipfarm/workspaces/contracts';
 import {
   saveOnboardingSchema,
+  onboardingDetailsSchema,
   resumeOnboardingSchema,
   completeOnboardingSchema,
   onboardingDraftSchema,
@@ -135,6 +136,40 @@ export function registerOnboarding(
         const session = await requestSession(request, auth);
         if (!session) return reply.code(401).send({ error: 'Sign in to resume onboarding.' });
         return resumeOnboarding(pool, resumeOnboardingSchema.parse(request.body).token, session.user.id);
+      },
+    );
+    const preferences = resumeOnboardingSchema.extend({
+      workspaceId: z.uuid(),
+      profile: onboardingDetailsSchema.shape.profile.unwrap(),
+      messages: onboardingDetailsSchema.shape.messages,
+    });
+    routes.post(
+      '/onboarding/preferences',
+      {
+        schema: {
+          operationId: 'saveOnboardingPreferencesV1',
+          tags: ['Onboarding'],
+          summary: 'Finish personalizing a workspace created from a signed-in draft',
+          body: json(preferences),
+          response: { 200: json(z.object({ saved: z.boolean() })), 401: errorSchema, 404: errorSchema },
+        },
+      },
+      async (request, reply) => {
+        const session = await requestSession(request, auth);
+        if (!session) return reply.code(401).send({ error: 'Sign in to save your preferences.' });
+        const input = preferences.parse(request.body);
+        const draft = await resumeOnboarding(pool, input.token, session.user.id);
+        const workspace = await pool.query(
+          'SELECT id FROM app.workspaces WHERE id = $1 AND created_by = $2 AND request_id = $3',
+          [input.workspaceId, session.user.id, draft.id],
+        );
+        if (!workspace.rowCount) return reply.code(404).send({ error: 'Workspace unavailable.' });
+        await keepOnboardingProfile(pool, input.workspaceId, session.user.id, {
+          ...draft.details,
+          profile: input.profile,
+          messages: input.messages,
+        });
+        return { saved: true };
       },
     );
     routes.post(

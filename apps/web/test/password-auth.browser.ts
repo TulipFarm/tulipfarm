@@ -109,6 +109,7 @@ test('without password sign-in the login page offers only email links and Google
     await page.getByRole('button', { name: 'Next', exact: true }).click();
     await page.getByRole('button', { name: 'Next', exact: true }).click();
     await page.getByRole('button', { name: 'Next', exact: true }).click();
+    await page.getByRole('button', { name: 'Set up an agent instead' }).click();
     await page.getByRole('button', { name: 'Get started' }).click();
     await page.getByRole('button', { name: 'Create workspace with email' }).waitFor();
     assert.equal(await page.getByLabel('Password').count(), 0);
@@ -177,6 +178,7 @@ test('sign-in methods without server credentials stay hidden', { timeout: 120000
     await page.getByRole('button', { name: 'Next', exact: true }).click();
     await page.getByRole('button', { name: 'Next', exact: true }).click();
     await page.getByRole('button', { name: 'Next', exact: true }).click();
+    await page.getByRole('button', { name: 'Set up an agent instead' }).click();
     await page.getByRole('button', { name: 'Get started' }).click();
     await page.getByText('No sign-in method is set up on this server.', { exact: false }).waitFor();
     assert.deepEqual(errors, []);

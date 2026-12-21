@@ -6,7 +6,40 @@ import {
 import { workspaceSchema } from '@tulipfarm/workspaces/contracts';
 import { apiOrigin } from './auth';
 import { requestJson, responseError } from './http';
-import { WorkspaceRequestError } from './workspaces';
+import { getWorkspaceSetup, WorkspaceRequestError } from './workspaces';
+
+export function protectionUnavailable(error: unknown) {
+  return (
+    error instanceof WorkspaceRequestError && error.status === 503 && error.message === 'abuse-protection-unavailable'
+  );
+}
+
+export async function retryProtection<T>(
+  run: () => Promise<T>,
+  active: () => boolean,
+  onRetry?: (waiting: boolean) => void,
+) {
+  try {
+    return await run();
+  } catch (error) {
+    if (!protectionUnavailable(error) || !active()) throw error;
+    onRetry?.(true);
+    await new Promise(resolve => window.setTimeout(resolve, 5000));
+    if (!active()) throw error;
+    onRetry?.(false);
+    return run();
+  }
+}
+
+export async function waitForWorkspace(id: string, active: () => boolean) {
+  while (active()) {
+    const setup = await getWorkspaceSetup(id);
+    if (setup.error || setup.stage === 'unavailable') return false;
+    if (setup.stage === 'ready') return true;
+    await new Promise(resolve => window.setTimeout(resolve, 1500));
+  }
+  return false;
+}
 
 export function newOnboardingToken() {
   return Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -35,6 +68,10 @@ export async function resumeOnboarding(token: string) {
 }
 export async function completeOnboarding(token: string, challengeToken: string) {
   return workspaceSchema.parse(await request('complete', { token, ...(challengeToken ? { challengeToken } : {}) }));
+}
+
+export async function saveOnboardingPreferences(token: string, workspaceId: string, details: SaveOnboardingDetails) {
+  await request('preferences', { token, workspaceId, profile: details.profile, messages: details.messages });
 }
 
 const continueKey = 'tulipfarm:continue-onboarding';
