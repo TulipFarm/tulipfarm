@@ -211,6 +211,62 @@ test('resolve rejects unknown names, missing or blank activities, and invalid ar
   assert.match(error('tables_definitions', { activity: 'Listing', unexpected: true }), /^Invalid arguments: /);
 });
 
+const rowTarget = {
+  tableId: '11111111-1111-4111-8111-111111111111',
+  expectedAppliedRevision: 'a'.repeat(40),
+};
+const rowFieldId = '028cad32-0759-4611-a398-9fdc0ae2712a';
+
+test('row reads explain how to repair a missing rule discriminator without losing groups', () => {
+  const catalog = nativeChatTools(undefined, false, new Set(['rows_summarize']));
+  for (const [name, mode] of [
+    ['rows_list', 'rows'],
+    ['rows_summarize', 'summary'],
+  ] as const) {
+    const read = (where?: unknown) => {
+      const input = { ...rowTarget, activity: 'Finding overdue rows', query: { version: 2, mode, where } };
+      return catalog.resolve({ id: 'call', name, input, providerId: true });
+    };
+    const filter = { fieldId: rowFieldId, op: 'lt', values: ['2026-12-20T00:00:00Z'] };
+    const rejected = read(filter);
+    assert.equal(rejected.ok, false);
+    assert.match(rejected.error, /query\.where.*"kind":"rule".*all.*any.*nodes/);
+    const rule = { ...filter, kind: 'rule' };
+    assert.ok(read(rule).ok);
+    assert.ok(read({ kind: 'any', nodes: [rule] }).ok);
+    assert.ok(read().ok);
+  }
+});
+
+test('row update recovery preserves the requested field and requires a typed value', () => {
+  const catalog = nativeChatTools(undefined, false, new Set(['rows_update']));
+  const fieldId = rowFieldId;
+  for (const name of ['rows_update', 'rows_update_batch']) {
+    const update = (value: unknown) => {
+      const row = {
+        recordId: '22222222-2222-4222-8222-222222222222',
+        expectedToken: '33333333-3333-4333-8333-333333333333',
+        values: { [fieldId]: value },
+      };
+      const input = {
+        activity: 'Proposing a draft',
+        ...rowTarget,
+        ...(name === 'rows_update' ? row : { rows: [row] }),
+      };
+      return catalog.resolve({ id: 'call', name, input, providerId: true });
+    };
+    const rejected = update('Follow up');
+    assert.equal(rejected.ok, false);
+    assert.match(rejected.error, /"kind":"text","value":/);
+    const corrected = update({ kind: 'text', value: 'Follow up' });
+    assert.ok(corrected.ok);
+    const call = corrected.call;
+    assert.ok(call.tool === 'rows.update' || call.tool === 'rows.update.batch');
+    const values = call.tool === 'rows.update' ? call.values : call.rows[0]?.values;
+    assert.deepEqual(values, { [fieldId]: { kind: 'text', value: 'Follow up' } });
+  }
+});
+
 test('ordinary row work offers inspection and one bounded batch create without discovery round trips', () => {
   const catalog = nativeChatTools(undefined, false, new Set());
   for (const name of ['schema_inspect', 'rows_create_batch'])
