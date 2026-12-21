@@ -11,6 +11,7 @@ import {
   type SourceDependency,
 } from '@tulipfarm/access';
 import { createFiles, type FileBytes } from '@tulipfarm/files';
+import { errorAttributes, log } from '@tulipfarm/observability';
 import { skillJobSchema, skillResultSchema, type SkillClient } from '@tulipfarm/workflow-snippets/skill-protocol';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { bindFileSources } from '@tulipfarm/conversations/file-references';
@@ -84,6 +85,24 @@ function outputId(invocationId: string, path: string) {
     .update(JSON.stringify(['skill-output-v1', invocationId, path]))
     .digest('hex');
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+}
+
+async function submitSkill(client: SkillClient, job: z.infer<typeof skillJobSchema>) {
+  let phase = 'availability';
+  try {
+    if (client.available && !(await client.available())) return undefined;
+    phase = 'submit';
+    const result = await client.submit(job);
+    phase = 'validate';
+    return skillResultSchema.parse(result);
+  } catch (error) {
+    log('warn', 'tool', 'call_failed', {
+      operation: `skills.execute.${phase}`,
+      outcome: 'unknown',
+      ...errorAttributes(error),
+    });
+    throw error;
+  }
 }
 
 export function createSkillExecutionFactory(bytes: FileBytes, client?: SkillClient): SkillExecutionFactory {
@@ -168,8 +187,9 @@ export function createSkillExecutionFactory(bytes: FileBytes, client?: SkillClie
         });
         let result: z.infer<typeof skillResultSchema>;
         try {
-          if (client.available && !(await client.available())) return pendingOfficial('runtime-unavailable');
-          result = skillResultSchema.parse(await client.submit(job));
+          const submitted = await submitSkill(client, job);
+          if (!submitted) return pendingOfficial('runtime-unavailable');
+          result = submitted;
         } catch {
           return pendingOfficial('execution-outcome-unknown');
         }
@@ -334,8 +354,9 @@ export function createSkillExecutionFactory(bytes: FileBytes, client?: SkillClie
       });
       let result: z.infer<typeof skillResultSchema>;
       try {
-        if (client.available && !(await client.available())) return pending('runtime-unavailable');
-        result = skillResultSchema.parse(await client.submit(job));
+        const submitted = await submitSkill(client, job);
+        if (!submitted) return pending('runtime-unavailable');
+        result = submitted;
       } catch {
         await runtime.transaction(context.workspaceId, skillPackageCompatibility, async tx => {
           await lockAuthorization(tx);

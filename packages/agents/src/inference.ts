@@ -56,6 +56,7 @@ import { apiRefusedReply } from './api-call-guard.ts';
 import { isOwnServiceUrl, ownServiceCorrection, ownServiceDomains, ownServiceRefusal } from './own-service.ts';
 import { discoverToolNames, type FrameworkCall } from './tools.ts';
 import { builtinSkillTools, listSkills, readPreloadedOfficialSkill } from './skills.ts';
+import { noteSkillPreload } from './decisions.ts';
 import { outputStylePrompt, runtimeReminder, type PreloadedSkillContext } from './prompts.ts';
 import {
   nativeChatTools,
@@ -1691,6 +1692,7 @@ export async function inferWithTools(
           skillPreloadAttempted = true;
           const matchedIds: string[] = await observeChatDetail('tool-preload', () =>
             tools.decisions!.preloadSkills!({
+              surface: 'chat',
               request,
               skills: preloadCandidates,
               signal,
@@ -1727,6 +1729,7 @@ export async function inferWithTools(
               .map(id => loadedById.get(id))
               .filter((skill): skill is PreloadedSkillContext => skill !== undefined);
             if (ordered.length) preloadedSkills = ordered;
+            noteSkillPreload('chat', dedupedOfficial, matchedIds, ordered);
           }
         }
         if (!rowReviewCandidate) {

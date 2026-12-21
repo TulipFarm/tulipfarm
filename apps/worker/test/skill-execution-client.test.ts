@@ -331,6 +331,36 @@ test('enforces output file budgets, non-regular file rejection, log limits and n
   assert.deepEqual(nfd, { kind: 'failed', error: 'invalid-output' });
 });
 
+test('a staging exception reports its phase without leaking data or masking the failure during cleanup', async t => {
+  const lines = [];
+  const write = process.stdout.write.bind(process.stdout);
+  t.mock.method(process.stdout, 'write', (line, ...args) => {
+    if (typeof line !== 'string' || !line.startsWith('{"level":')) return write(line, ...args);
+    lines.push(line);
+    return true;
+  });
+  const failure = new Error('PRIVATE input');
+  const client = createExecutionSkillClient(
+    {
+      prepare: async () => ({ state: 'ready' }),
+      inspect: async () => ({ state: 'ready' }),
+      writeFile: async () => {
+        throw failure;
+      },
+      destroy: async () => {
+        throw new Error('PRIVATE cleanup');
+      },
+    },
+    configuration,
+  );
+  await assert.rejects(client.submit(makeJob()), error => error === failure);
+  assert.deepEqual(
+    lines.map(line => JSON.parse(line).operation),
+    ['skills.execute.stage', 'skills.execute.cleanup'],
+  );
+  assert.ok(!lines.join('').includes('PRIVATE'));
+});
+
 test('maps backend job states (timed-out, cancelled, outcome-unknown) to skillResultSchema', async () => {
   for (const [state, expected] of [
     ['timed-out', { kind: 'failed', error: 'deadline' }],

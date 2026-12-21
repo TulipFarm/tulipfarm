@@ -23,7 +23,7 @@ import {
 } from './model.ts';
 import { readOnlyTools, type FrameworkCall } from './tools.ts';
 import { agentInstructionsPrompt, getSystemPrompt, runtimeReminder, type PreloadedSkillContext } from './prompts.ts';
-import { preloadSkills } from './decisions.ts';
+import { noteSkillPreload, preloadSkills } from './decisions.ts';
 import { listSkills, readPreloadedOfficialSkill } from './skills.ts';
 import { nativeChatTools, nativeToolName, type NativeCall, type ResolvedCall } from './native-tools.ts';
 import { modelFallbackReason } from '@tulipfarm/config/model-fallback';
@@ -100,7 +100,7 @@ async function preloadOfficialSkillsForAgent(
     skill => skill.source === 'official' && !selectedIds.has(skill.id),
   );
   if (!candidates.length) return undefined;
-  const matchedIds = await preloadSkills({ request: input.prompt, skills: candidates, signal }).catch(
+  const matchedIds = await preloadSkills({ surface: 'agent', request: input.prompt, skills: candidates, signal }).catch(
     () => [] as string[],
   );
   if (!matchedIds.length) return undefined;
@@ -109,6 +109,7 @@ async function preloadOfficialSkillsForAgent(
     const preloaded = readPreloadedOfficialSkill(id, 'agent');
     if (preloaded) loaded.push(preloaded);
   }
+  noteSkillPreload('agent', candidates, matchedIds, loaded);
   return loaded.length ? loaded : undefined;
 }
 
