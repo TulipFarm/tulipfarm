@@ -1498,6 +1498,12 @@ test('observeTool logs one rich failure record and marks thrown errors as logged
     value => ({ outcome: 'result_error', errorCode: value.error }),
   );
   await observeTool(
+    'skills.execute',
+    'chat',
+    async () => ({ error: 'execution-outcome-unknown' }),
+    value => ({ outcome: 'result_error', errorCode: value.error }),
+  );
+  await observeTool(
     'web.fetch',
     'slack',
     async () => 'failed',
@@ -1517,6 +1523,7 @@ test('observeTool logs one rich failure record and marks thrown errors as logged
       ['rows.delete', 'error', 'blocked', 'AccessDenied', 'unclassified'],
       ['rows.update', 'error', 'error', 'Error', 'unclassified'],
       ['knowledge.read', 'error', 'result_error', 'knowledge-unavailable', 'knowledge-unavailable'],
+      ['skills.execute', 'error', 'result_error', 'execution-outcome-unknown', 'execution-outcome-unknown'],
       ['web.fetch', 'error', 'result_error', 'unclassified', 'unclassified'],
     ],
   );

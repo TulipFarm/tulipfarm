@@ -451,9 +451,31 @@ export async function chatDecisions(workspaceId: string): Promise<ChatDecisions 
 
 export type SkillCandidate = { id: string; name: string; description?: string | null | undefined };
 
+export function noteSkillPreload(
+  surface: 'chat' | 'agent',
+  official: readonly { id: string }[],
+  selected: readonly string[],
+  loaded: readonly { id: string }[],
+) {
+  const label = (id: string) => (official.some(skill => skill.id === id) ? id : 'workspace');
+  log('info', 'inference', 'call_completed', {
+    operation: `${surface}.skill-preload`,
+    outcome: !selected.length
+      ? 'none'
+      : !loaded.length
+        ? 'not-loaded'
+        : loaded.length === selected.length
+          ? 'preloaded'
+          : 'partial',
+    ...(selected.length ? { 'decision.selected_skills': selected.map(label).join(',') } : {}),
+    ...(loaded.length ? { 'decision.loaded_skills': loaded.map(skill => label(skill.id)).join(',') } : {}),
+  });
+}
+
 export async function preloadSkills(input: {
   request: string;
   skills: readonly SkillCandidate[];
+  surface?: 'chat' | 'agent';
   signal?: AbortSignal | undefined;
 }): Promise<string[]> {
   if (!input.request.trim() || !input.skills.length) return [];
@@ -482,13 +504,22 @@ export async function preloadSkills(input: {
     1500,
     input.signal,
   );
-  if (!answers) return [];
-  return candidates
+  if (!answers) {
+    if (input.surface)
+      log('warn', 'inference', 'call_failed', {
+        operation: `${input.surface}.skill-preload`,
+        outcome: input.signal?.aborted ? 'cancelled' : 'unavailable',
+      });
+    return [];
+  }
+  const selected = candidates
     .map((skill, index) => ({ id: skill.id, score: answers[`s${index}`]?.noul ?? 0 }))
     .filter(item => item.score >= 0.6)
     .sort((a, b) => b.score - a.score)
     .slice(0, 3)
     .map(item => item.id);
+  if (input.surface && !selected.length) noteSkillPreload(input.surface, [], [], []);
+  return selected;
 }
 
 export async function rowReviewIntent(request: string, signal?: AbortSignal): Promise<boolean | undefined> {
