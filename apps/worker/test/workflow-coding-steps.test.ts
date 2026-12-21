@@ -196,6 +196,9 @@ test('coding step results preserve full >4000-char messages without truncation',
   const completed = completedCodingStepResult(job, baseOutcome, null, null);
   assert.equal(completed.kind, 'completed');
   assert.equal(completed.output.message, longMessage);
+  const missing = completedCodingStepResult(job, baseOutcome, 'feature', null);
+  assert.equal(missing.kind, 'failed');
+  assert.equal(missing.error, 'pull-request-failed');
 
   const failed = failedCodingStepResult({ ...baseOutcome, status: 'failed', exitCode: 1 });
   assert.ok(failed && failed.kind === 'failed');

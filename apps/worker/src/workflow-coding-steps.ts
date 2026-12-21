@@ -7,6 +7,7 @@ import type { ConversationRuntime } from '@tulipfarm/conversations/runtime';
 import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
 import {
   codingAgents,
+  missingPullRequest,
   resolveCodingPlan,
   runCodingJob,
   truncateCodingMessage,
@@ -313,6 +314,10 @@ export function completedCodingStepResult(
   branch: string | null,
   pullRequest: { number: number; url: string } | null,
 ): CodingStepResult {
+  if (branch && !pullRequest) {
+    const { status, message } = missingPullRequest(outcome.pushed);
+    return { kind: 'failed', error: status, message };
+  }
   return {
     kind: 'completed',
     output: {
