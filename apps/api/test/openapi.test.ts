@@ -221,6 +221,7 @@ test('v1 documentation describes the routes and their response contracts', async
         '/v1/onboarding/complete',
         '/v1/onboarding/availability',
         '/v1/onboarding/drafts',
+        '/v1/onboarding/preferences',
         '/v1/onboarding/resume',
         '/v1/public/guide/options',
         '/v1/public/guide/session',
