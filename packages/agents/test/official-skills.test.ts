@@ -22,7 +22,15 @@ import {
 import { agentDefinitionSchema } from '../dist/contracts.js';
 import { agentModelInputSchema } from '../dist/model.js';
 import { AgentError } from '../dist/saved-contracts.js';
-import { builtinSkillTools, listSkills, readSkill, resolveSelectedSkill } from '../dist/skills.js';
+import {
+  builtinSkillTools,
+  listSkills,
+  readPreloadedOfficialSkill,
+  readSkill,
+  resolveSelectedSkill,
+} from '../dist/skills.js';
+import { skillExecutionCallSchema } from '../dist/skill-execution-contracts.js';
+import { skillScriptSchema } from '../dist/skill-ids.js';
 import { resolveProcedures } from '../dist/workspace-skills.js';
 import { discoverTools } from '../dist/tools.js';
 
@@ -389,6 +397,41 @@ test('resolveSelectedSkill enforces Built-in precedence, coexists with Workspace
       () => resolveProcedures({} as never, [{ id: 'removed-official-skill', revision: '1' }]),
       error => error instanceof AgentError && error.code === 'skill-unavailable' && error.status === 422,
     );
+  } finally {
+    resetActiveOfficialSkillsBundle();
+  }
+});
+
+test('official lint skill exposes references and scripts and passes skills.execute schema validation', () => {
+  resetActiveOfficialSkillsBundle();
+  try {
+    const skill = readSkill('lint', undefined, undefined, 'chat');
+    assert.ok(skill && !('error' in skill) && 'resources' in skill && 'scripts' in skill);
+    assert.ok(skill.resources.some(entry => entry.path === 'references/typescript.md'));
+    assert.ok(skill.resources.some(entry => entry.path === 'references/react.md'));
+    assert.deepEqual(skill.scripts, [{ path: 'scripts/lint-check.mjs', language: 'node' }]);
+
+    const ref = readSkill('lint', undefined, 'references/typescript.md', 'chat');
+    assert.ok(ref && !('error' in ref) && 'resource' in ref && ref.resource);
+    assert.equal(ref.resource.path, 'references/typescript.md');
+    assert.match(ref.resource.text, /TypeScript/i);
+
+    const preloaded = readPreloadedOfficialSkill('lint', 'chat');
+    assert.ok(preloaded);
+    assert.ok(preloaded.resources?.includes('references/python.md'));
+    assert.deepEqual(preloaded.scripts, [{ path: 'scripts/lint-check.mjs', language: 'node' }]);
+
+    const parsed = skillExecutionCallSchema.parse({
+      tool: 'skills.execute',
+      skillId: 'lint',
+      revision: skill.revision,
+      entrypoint: 'scripts/lint-check.mjs',
+      language: 'node',
+      args: ['--lang', 'ts'],
+      input: {},
+    });
+    assert.equal(parsed.skillId, 'lint');
+    assert.equal(skillScriptSchema.parse('scripts/check_v2.test.mjs'), 'scripts/check_v2.test.mjs');
   } finally {
     resetActiveOfficialSkillsBundle();
   }

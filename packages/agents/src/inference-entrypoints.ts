@@ -22,7 +22,9 @@ import {
   type DecisionRejectionInfo,
 } from './model.ts';
 import { readOnlyTools, type FrameworkCall } from './tools.ts';
-import { agentInstructionsPrompt, getSystemPrompt, runtimeReminder } from './prompts.ts';
+import { agentInstructionsPrompt, getSystemPrompt, runtimeReminder, type PreloadedSkillContext } from './prompts.ts';
+import { preloadSkills } from './decisions.ts';
+import { listSkills, readPreloadedOfficialSkill } from './skills.ts';
 import { nativeChatTools, nativeToolName, type NativeCall, type ResolvedCall } from './native-tools.ts';
 import { modelFallbackReason } from '@tulipfarm/config/model-fallback';
 export { serverSentEvents } from './inference-stream.ts';
@@ -68,9 +70,13 @@ import {
 } from './inference-transport.ts';
 import { formatOnly, notRun, checkTaskCompletion } from './inference-claims.ts';
 
-function request(route: z.output<typeof inferenceRouteSchema>, input: Parameters<AgentModel>[0]) {
+function request(
+  route: z.output<typeof inferenceRouteSchema>,
+  input: Parameters<AgentModel>[0],
+  preloadedSkills?: readonly PreloadedSkillContext[],
+) {
   const catalog = observeChatDetailSync('tool-schemas', () => modelNativeTools(input));
-  const context = observeChatDetailSync('render', () => runtimeReminder({ kind: 'agent', input }));
+  const context = observeChatDetailSync('render', () => runtimeReminder({ kind: 'agent', input, preloadedSkills }));
   const wire = nativeRequest(
     route,
     [getSystemPrompt('agent'), agentInstructionsPrompt(input.definition)],
@@ -82,6 +88,28 @@ function request(route: z.output<typeof inferenceRouteSchema>, input: Parameters
     catalog.tools,
   );
   return { wire, catalog };
+}
+
+async function preloadOfficialSkillsForAgent(
+  input: Parameters<AgentModel>[0],
+  signal?: AbortSignal,
+): Promise<PreloadedSkillContext[] | undefined> {
+  if (!input.prompt.trim()) return undefined;
+  const selectedIds = new Set((input.definition.skills ?? []).map(skill => skill.id));
+  const candidates = listSkills('agent').skills.filter(
+    skill => skill.source === 'official' && !selectedIds.has(skill.id),
+  );
+  if (!candidates.length) return undefined;
+  const matchedIds = await preloadSkills({ request: input.prompt, skills: candidates, signal }).catch(
+    () => [] as string[],
+  );
+  if (!matchedIds.length) return undefined;
+  const loaded: PreloadedSkillContext[] = [];
+  for (const id of matchedIds) {
+    const preloaded = readPreloadedOfficialSkill(id, 'agent');
+    if (preloaded) loaded.push(preloaded);
+  }
+  return loaded.length ? loaded : undefined;
 }
 
 export async function inferDecision(
@@ -96,7 +124,13 @@ export async function inferDecision(
   if (!parsedInput.success) return { ...failure('invalid-request', null), dispatch: 'not-started' };
   if (isPlanRoute(config.data)) return inferPlanDecision(config.data, parsedInput.data, callerSignal);
   return withChatModelRequest('reply', async () => {
-    const { wire, catalog } = observeChatDetailSync('round-prepare', () => request(config.data, parsedInput.data));
+    const preloadedSkills = process.env.TYPESAFE_API_KEY
+      ? await observeChatDetail('tool-preload', () => preloadOfficialSkillsForAgent(parsedInput.data, callerSignal))
+      : undefined;
+    if (callerSignal?.aborted) return { ...failure('cancelled', null), dispatch: 'not-started' };
+    const { wire, catalog } = observeChatDetailSync('round-prepare', () =>
+      request(config.data, parsedInput.data, preloadedSkills),
+    );
     return observeInference(
       { provider: config.data.provider, model: config.data.model, operation: 'chat' },
       async report => {

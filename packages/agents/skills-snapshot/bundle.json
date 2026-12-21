@@ -16,7 +16,8 @@
         "sha256": "8d0af0ff6e63ae59d069e6300238c6703d0b2b21d71b89f8d78fda4e66a6f81f",
         "bytes": 3461
       },
-      "references": []
+      "references": [],
+      "scripts": []
     },
     {
       "id": "coding",
@@ -32,7 +33,8 @@
         "sha256": "fa05896e591cd642feebd93f65c39f4d8506e9d1511e629f0dbf065c3ced19b8",
         "bytes": 3289
       },
-      "references": []
+      "references": [],
+      "scripts": []
     },
     {
       "id": "frontend",
@@ -48,7 +50,57 @@
         "sha256": "16560073c9eb56d82445add95d3c04e302d110cbe5494d2f187893b6b9bb93d3",
         "bytes": 3878
       },
-      "references": []
+      "references": [],
+      "scripts": []
+    },
+    {
+      "id": "lint",
+      "category": "engineering",
+      "digest": "aa9d0b504470b5b4ea926a692a7c924f5e96e68e2e4d1097941c0c479704958c",
+      "metadata": {
+        "name": "lint",
+        "description": "Lint and statically analyze JavaScript, TypeScript, React, and Python code using language-specific checklists and the bundled lint-check script.",
+        "license": "MIT"
+      },
+      "skillMd": {
+        "text": "---\nname: lint\ndescription: Lint and statically analyze JavaScript, TypeScript, React, and Python code using language-specific checklists and the bundled lint-check script.\nlicense: MIT\n---\n\n# Lint\n\nAudit source code for correctness, safety, and maintainability lint violations before merging.\n\n## Workflow\n\n1. Identify the language(s) in the code under review (`javascript`, `typescript`, `react`, or `python`).\n2. Read the matching language reference file(s) before reporting findings:\n   - `references/javascript.md`\n   - `references/typescript.md`\n   - `references/react.md`\n   - `references/python.md`\n3. Run the bundled static check script `scripts/lint-check.mjs` with Node, passing JSON on stdin:\n   `{ \"language\": \"<javascript|typescript|react|python>\", \"code\": \"<source code>\" }`.\n4. Combine the script findings with the checklist from the reference file(s). Report every concrete violation with rule ID, severity (`error` or `warning`), line number, explanation, and exact fix.\n\n## Output Format\n\n- **Language:** detected language(s)\n- **Automated check:** summary of `scripts/lint-check.mjs` findings (or note if execution was unavailable)\n- **Violations:** bullet list of `[severity] line N (rule-id): explanation + fix`\n- **Summary:** pass or fix-before-merge verdict\n",
+        "sha256": "a2eede8ed3af097d30bad786c309e5014abae39cf8a3a4ecaf40433616a466e1",
+        "bytes": 1282
+      },
+      "references": [
+        {
+          "path": "references/javascript.md",
+          "text": "# JavaScript Lint Rules\n\n- **no-var:** Never use `var`; prefer `const`, or `let` when reassigned.\n- **eqeqeq:** Always use strict equality (`===`, `!==`) instead of `==` / `!=`.\n- **no-eval:** Never use `eval()`, `new Function()`, or string timers (`setTimeout(\"...\")`).\n- **no-unused-vars:** Flag declared variables, parameters, or imports that are never read.\n- **no-console:** Flag stray `console.log` / `console.debug` left in production library or service code.\n- **no-empty-catch:** Never swallow exceptions with an empty `catch {}` block.\n- **require-await / no-floating-promises:** Every async call must be `await`ed, returned, or explicitly handled with `.catch(...)`.\n",
+          "sha256": "7b9a15c3daf63d70f5a5f4d3a6d3f783ce0bc2f96538292f63f68b24d6f125ba",
+          "bytes": 678
+        },
+        {
+          "path": "references/python.md",
+          "text": "# Python Lint Rules\n\n- **mutable-default-arg:** Never use mutable defaults (`def f(items=[])` or `data={}`); use `None` and initialize inside the function.\n- **bare-except:** Never use bare `except:`; catch a specific exception class (`except ValueError:`).\n- **no-eval-exec:** Flag `eval()`, `exec()`, and `pickle.loads()` on untrusted input.\n- **unused-imports:** Remove unused imports and shadowed builtins (`list`, `dict`, `id`, `type`).\n- **subprocess-shell:** Avoid `subprocess.run(..., shell=True)` with interpolated strings; pass an argument list instead.\n",
+          "sha256": "5aada826ecee75750b85442753cc00cc0788092957e350c922af379225f1d3cc",
+          "bytes": 564
+        },
+        {
+          "path": "references/react.md",
+          "text": "# React Lint Rules\n\n- **rules-of-hooks:** Never call hooks (`useState`, `useEffect`, `useMemo`, etc.) inside conditionals, loops, or nested functions.\n- **exhaustive-deps:** Include every reactive value read inside `useEffect`, `useMemo`, and `useCallback` in the dependency array.\n- **jsx-key:** Every element rendered inside `.map(...)` must have a stable, unique `key` prop (never array index when items reorder or mutate).\n- **no-dangerously-set-inner-html:** Flag `dangerouslySetInnerHTML` unless sanitized and explicitly justified.\n- **a11y-interactive:** Interactive elements must use native `<button>` / `<a>` with accessible names, not clickable `<div>` elements without keyboard handlers.\n",
+          "sha256": "1ae47ba6bd37f3e150d77f9e1eb7de4a3f2ee8b40d2db7ec59e8c44672f0aeb9",
+          "bytes": 699
+        },
+        {
+          "path": "references/typescript.md",
+          "text": "# TypeScript Lint Rules\n\n- **no-explicit-any:** Disallow `any`; use `unknown` and narrow with type guards or schema validation.\n- **no-non-null-assertion:** Avoid postfix `!` assertions (`value!.prop`) unless the invariant is proven on the previous line.\n- **no-floating-promises:** Every Promise-returning call must be awaited, returned, or explicitly handled.\n- **consistent-type-imports:** Prefer `import type { ... }` for type-only imports so runtime bundles stay clean.\n- **no-unsafe-type-assertion:** Do not cast `as unknown as T` to silence type errors; validate runtime data instead.\n- **exhaustiveness:** Switch statements over discriminated unions should cover every variant (or assert `never` in `default`).\n",
+          "sha256": "a51d6d6e3a906eb3f8bf21e26fa53e9cdce00f087dd5fea40be90dfd8e2baa32",
+          "bytes": 719
+        }
+      ],
+      "scripts": [
+        {
+          "path": "scripts/lint-check.mjs",
+          "text": "import { readFileSync } from 'node:fs';\n\nfunction readInput() {\n  try {\n    const raw = readFileSync(0, 'utf8').trim();\n    if (raw) return JSON.parse(raw);\n  } catch {}\n  return {};\n}\n\nconst payload = readInput();\nconst language = String(payload.language ?? 'typescript').toLowerCase();\nconst code = String(payload.code ?? '');\nconst lines = code.split(/\\r?\\n/);\n\nconst rules = [\n  { id: 'no-var', langs: ['javascript', 'typescript', 'react'], severity: 'error', re: /\\bvar\\s+\\w+/ },\n  { id: 'eqeqeq', langs: ['javascript', 'typescript', 'react'], severity: 'error', re: /(^|[^=!])==([^=]|$)/ },\n  { id: 'no-eval', langs: ['javascript', 'typescript', 'react', 'python'], severity: 'error', re: /\\beval\\s*\\(/ },\n  { id: 'no-console', langs: ['javascript', 'typescript', 'react'], severity: 'warning', re: /\\bconsole\\.log\\s*\\(/ },\n  { id: 'no-explicit-any', langs: ['typescript', 'react'], severity: 'error', re: /:\\s*any\\b|\\bas\\s+any\\b/ },\n  {\n    id: 'no-dangerously-set-inner-html',\n    langs: ['react'],\n    severity: 'error',\n    re: /dangerouslySetInnerHTML/,\n  },\n  {\n    id: 'mutable-default-arg',\n    langs: ['python'],\n    severity: 'error',\n    re: /def\\s+\\w+\\([^)]*=\\s*(?:\\[\\]|\\{\\})/,\n  },\n  { id: 'bare-except', langs: ['python'], severity: 'error', re: /^\\s*except\\s*:/ },\n  { id: 'subprocess-shell', langs: ['python'], severity: 'error', re: /shell\\s*=\\s*True/ },\n];\n\nconst findings = [];\nfor (let index = 0; index < lines.length; index += 1) {\n  const line = lines[index];\n  for (const rule of rules) {\n    if (!rule.langs.includes(language)) continue;\n    if (rule.re.test(line)) {\n      findings.push({\n        rule: rule.id,\n        severity: rule.severity,\n        line: index + 1,\n        snippet: line.trim(),\n      });\n    }\n  }\n}\n\nprocess.stdout.write(`${JSON.stringify({ language, findingCount: findings.length, findings }, null, 2)}\\n`);\n",
+          "sha256": "27b2de94db1e7c900f4fd913d4041b7ec7cc0355f1f45a117152e3d8909905c3",
+          "bytes": 1863
+        }
+      ]
     },
     {
       "id": "reliability",
@@ -64,7 +116,8 @@
         "sha256": "54754cda93c283accfcbc5748d9f3e94233128394b6ae0b92fdd4e2fc74df459",
         "bytes": 3660
       },
-      "references": []
+      "references": [],
+      "scripts": []
     },
     {
       "id": "security-review",
@@ -87,7 +140,8 @@
           "sha256": "0aa1c8a04ceac6ae1f391b3f6c265f4cc9d198f2e735a92901f49d323a58379f",
           "bytes": 2887
         }
-      ]
+      ],
+      "scripts": []
     }
   ]
 }

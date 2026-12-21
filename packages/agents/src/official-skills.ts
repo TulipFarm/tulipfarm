@@ -2,7 +2,13 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { parseDocument } from 'yaml';
 import { z } from 'zod';
-import { builtinSkillIdSchema, builtinSkillRevision, skillIdSchema, skillResourceSchema } from './skill-ids.ts';
+import {
+  builtinSkillIdSchema,
+  builtinSkillRevision,
+  skillIdSchema,
+  skillReferenceSchema,
+  skillScriptSchema,
+} from './skill-ids.ts';
 
 export const DEFAULT_OFFICIAL_SKILLS_MANIFEST_URL = 'https://skills.tulipfarm.ai/manifest.json';
 export const DEFAULT_OFFICIAL_SKILLS_SYNC_INTERVAL_SECONDS = 900;
@@ -34,10 +40,21 @@ const frontmatterSchema = z
   .strict();
 
 export const officialSkillReferenceSchema = z.strictObject({
-  path: skillResourceSchema,
+  path: skillReferenceSchema,
   text: z.string(),
   sha256: sha256HexSchema,
   bytes: z.number().int().min(0).max(1_048_576),
+});
+
+export const officialSkillScriptSchema = z.strictObject({
+  path: skillScriptSchema,
+  text: z.string(),
+  sha256: sha256HexSchema,
+  bytes: z
+    .number()
+    .int()
+    .min(0)
+    .max(256 * 1024),
 });
 
 export const officialSkillMetadataSchema = z.strictObject({
@@ -60,6 +77,7 @@ export const officialSkillEntrySchema = z.strictObject({
     bytes: z.number().int().positive().max(MAX_FILE_BYTES),
   }),
   references: z.array(officialSkillReferenceSchema),
+  scripts: z.array(officialSkillScriptSchema).optional(),
 });
 
 export const officialSkillsBundleSchema = z.strictObject({
@@ -97,10 +115,12 @@ export interface LoadedOfficialSkill {
   name: string;
   description: string;
   instructions: string;
+  skillMdText: string;
   category: string;
   source: 'official';
   digest: string;
   resources: Record<string, string>;
+  scripts: Record<string, string>;
 }
 
 export interface VerifiedOfficialSkillsBundle {
@@ -273,7 +293,8 @@ export function verifyOfficialSkillsBundle(
       throw new OfficialSkillsError('invalid-bundle', `${entry.id}: metadata mismatch`);
     }
     const resources: Record<string, string> = {};
-    const referenceFiles: Array<{ path: string; sha256: string; bytes: number }> = [];
+    const scripts: Record<string, string> = {};
+    const digestFiles: Array<{ path: string; sha256: string; bytes: number }> = [];
     for (const ref of entry.references) {
       if (ref.path in resources) {
         throw new OfficialSkillsError('invalid-bundle', `${entry.id}: duplicate reference ${ref.path}`);
@@ -289,14 +310,29 @@ export function verifyOfficialSkillsBundle(
         throw new OfficialSkillsError('invalid-bundle', `${entry.id}: reference ${ref.path} contains NUL byte`);
       }
       resources[ref.path] = ref.text;
-      referenceFiles.push({ path: ref.path, sha256: ref.sha256, bytes: ref.bytes });
+      digestFiles.push({ path: ref.path, sha256: ref.sha256, bytes: ref.bytes });
     }
-    referenceFiles.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    for (const script of entry.scripts ?? []) {
+      if (script.path in scripts || script.path in resources) {
+        throw new OfficialSkillsError('invalid-bundle', `${entry.id}: duplicate script ${script.path}`);
+      }
+      const scriptBytes = Buffer.from(script.text, 'utf8');
+      if (scriptBytes.byteLength !== script.bytes) {
+        throw new OfficialSkillsError('digest-mismatch', `${entry.id}: script ${script.path} size mismatch`);
+      }
+      if (sha256Hex(scriptBytes) !== script.sha256) {
+        throw new OfficialSkillsError('digest-mismatch', `${entry.id}: script ${script.path} SHA-256 mismatch`);
+      }
+      if (script.text.includes('\0')) {
+        throw new OfficialSkillsError('invalid-bundle', `${entry.id}: script ${script.path} contains NUL byte`);
+      }
+      scripts[script.path] = script.text;
+      resources[script.path] = script.text;
+      digestFiles.push({ path: script.path, sha256: script.sha256, bytes: script.bytes });
+    }
+    digestFiles.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
     const expectedDigest = sha256Hex(
-      JSON.stringify([
-        { path: 'SKILL.md', sha256: entry.skillMd.sha256, bytes: entry.skillMd.bytes },
-        ...referenceFiles,
-      ]),
+      JSON.stringify([{ path: 'SKILL.md', sha256: entry.skillMd.sha256, bytes: entry.skillMd.bytes }, ...digestFiles]),
     );
     if (entry.digest !== expectedDigest) {
       throw new OfficialSkillsError('digest-mismatch', `${entry.id}: skill digest mismatch`);
@@ -307,10 +343,12 @@ export function verifyOfficialSkillsBundle(
       name: formatOfficialSkillDisplayName(entry.id),
       description: frontmatter.description,
       instructions,
+      skillMdText: entry.skillMd.text,
       category: entry.category,
       source: 'official',
       digest: entry.digest,
       resources,
+      scripts,
     };
     skills.push(loaded);
     byId.set(loaded.id, loaded);

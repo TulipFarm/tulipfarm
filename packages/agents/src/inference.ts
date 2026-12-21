@@ -55,8 +55,8 @@ import { createFileJobGuard, fileListingEmpty, fileListingFailed, fileListingQue
 import { apiRefusedReply } from './api-call-guard.ts';
 import { isOwnServiceUrl, ownServiceCorrection, ownServiceDomains, ownServiceRefusal } from './own-service.ts';
 import { discoverToolNames, type FrameworkCall } from './tools.ts';
-import { builtinSkillTools } from './skills.ts';
-import { outputStylePrompt, runtimeReminder } from './prompts.ts';
+import { builtinSkillTools, listSkills, readPreloadedOfficialSkill } from './skills.ts';
+import { outputStylePrompt, runtimeReminder, type PreloadedSkillContext } from './prompts.ts';
 import {
   nativeChatTools,
   chatToolSizes,
@@ -1679,30 +1679,54 @@ export async function inferWithTools(
           tools?.projectInstructions === undefined
             ? await observeChatDetail('inventory', async () => tools?.readWorkspaceInventory?.())
             : undefined;
-        if (!skillPreloadAttempted && tools?.decisions?.preloadSkills && inventory?.skills.length && request) {
+        const officialSkillCandidates = listSkills('chat').skills.filter(skill => skill.source === 'official');
+        const workspaceSkills = inventory?.skills ?? [];
+        const workspaceSkillIds = new Set(workspaceSkills.map(skill => skill.id));
+        const dedupedOfficial = officialSkillCandidates.filter(skill => !workspaceSkillIds.has(skill.id));
+        const preloadCandidates = [
+          ...dedupedOfficial,
+          ...workspaceSkills.slice(0, Math.max(0, 60 - dedupedOfficial.length)),
+        ];
+        if (!skillPreloadAttempted && tools?.decisions?.preloadSkills && preloadCandidates.length && request) {
           skillPreloadAttempted = true;
           const matchedIds: string[] = await observeChatDetail('tool-preload', () =>
             tools.decisions!.preloadSkills!({
               request,
-              skills: inventory!.skills,
+              skills: preloadCandidates,
               signal,
             }).catch(() => [] as string[]),
           );
           if (matchedIds.length) {
-            for (const toolName of [
-              'skills_list',
-              'skills_workspace',
-              'skills_load',
-              'skills_files_read',
-              'skills_execute',
-            ])
-              loaded.add(toolName);
-            const matched = inventory.skills.filter(skill => matchedIds.includes(skill.id));
-            if (matched.length && tools.loadPreloadedSkills) {
-              preloadedSkills = await tools
-                .loadPreloadedSkills(matched.map(skill => ({ id: skill.id, revision: skill.revision })))
-                .catch(() => undefined);
+            const matchedWorkspace = workspaceSkills.filter(skill => matchedIds.includes(skill.id));
+            const matchedOfficialIds = matchedIds.filter(id => !workspaceSkillIds.has(id));
+            if (matchedWorkspace.length) {
+              for (const toolName of [
+                'skills_list',
+                'skills_workspace',
+                'skills_load',
+                'skills_files_read',
+                'skills_execute',
+              ])
+                loaded.add(toolName);
             }
+            const loadedWorkspace =
+              matchedWorkspace.length && tools.loadPreloadedSkills
+                ? await tools
+                    .loadPreloadedSkills(matchedWorkspace.map(skill => ({ id: skill.id, revision: skill.revision })))
+                    .catch(() => [] as PreloadedSkillContext[])
+                : [];
+            const loadedById = new Map<string, PreloadedSkillContext>(loadedWorkspace.map(skill => [skill.id, skill]));
+            for (const id of matchedOfficialIds) {
+              const preloaded = readPreloadedOfficialSkill(id, 'chat');
+              if (preloaded) {
+                if (preloaded.scripts?.length) loaded.add('skills_execute');
+                loadedById.set(preloaded.id, preloaded);
+              }
+            }
+            const ordered = matchedIds
+              .map(id => loadedById.get(id))
+              .filter((skill): skill is PreloadedSkillContext => skill !== undefined);
+            if (ordered.length) preloadedSkills = ordered;
           }
         }
         if (!rowReviewCandidate) {

@@ -27,6 +27,8 @@ import {
 import { SkillPackageError } from './skill-package-contracts.ts';
 import { createSkillTools } from './skill-tools.ts';
 import { skillFileResultSchema, type skillFileCallSchema } from './skill-execution-contracts.ts';
+import { readOfficialSkillEntry } from './official-skills.ts';
+import { isWorkspaceSkillId } from './skill-ids.ts';
 
 export type SkillExecutionContext = {
   workspaceId: string;
@@ -93,6 +95,137 @@ export function createSkillExecutionFactory(bytes: FileBytes, client?: SkillClie
       const call = skillExecutionCallSchema.parse(value);
       const { invocationId: suppliedId, ...request } = call;
       const id = uuidSchema.parse(suppliedId ?? context.callId);
+      const isWorkspaceSkill = isWorkspaceSkillId(call.skillId);
+      const extensions = { bash: /\.(?:sh|bash)$/i, python: /\.py$/i, node: /\.(?:js|mjs|cjs)$/i };
+      if (!isWorkspaceSkill) {
+        const official = readOfficialSkillEntry(call.skillId);
+        if (!official || (call.revision !== official.digest && call.revision !== official.revision))
+          throw new SkillPackageError('package-unavailable');
+        if (!extensions[call.language].test(call.entrypoint) || !(call.entrypoint in official.scripts))
+          throw new SkillPackageError('runtime-unavailable');
+        const sources = sourceDependenciesSchema.parse([
+          ...new Map(context.sources.map(source => [canonicalJson(source), source])).values(),
+        ]);
+        const verifyOfficial = async (tx: AgentTransaction) => {
+          await currentMember(tx, context.actor);
+          const binding = context.scope.kind === 'run' ? await taskRun(tx, context.scope.id) : null;
+          await requireNoMcpDerived(
+            tx,
+            binding
+              ? sources.filter(source => !(source.kind === 'private-task' && source.taskId === binding.task_id))
+              : sources,
+            context.scope.kind === 'run' ? { kind: 'agent', runId: context.scope.id } : undefined,
+          );
+          await requireDraftSources(
+            bindFileSources(tx),
+            context.actor,
+            sources,
+            new Set(),
+            context.scope.kind === 'run' ? context.scope.id : undefined,
+            false,
+            context.scope.kind === 'conversation',
+          );
+        };
+        const pendingOfficial = (error: string) =>
+          skillExecutionResultSchema.parse({
+            invocationId: id,
+            status: 'pending',
+            exitCode: null,
+            stdout: '',
+            stderr: '',
+            files: [],
+            error,
+            sources,
+            instruction:
+              'The execution outcome is not confirmed. Check with this invocationId and the same arguments. Never create a fresh invocation to retry.',
+          });
+        await runtime.transaction(context.workspaceId, skillPackageCompatibility, async tx => {
+          await lockAuthorization(tx);
+          await verifyOfficial(tx);
+        });
+        if (!client) return pendingOfficial('runtime-unavailable');
+        const officialFiles = [
+          { path: 'SKILL.md', bytes: Buffer.from(official.skillMdText, 'utf8') },
+          ...Object.entries(official.resources)
+            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+            .map(([path, text]) => ({ path, bytes: Buffer.from(text, 'utf8') })),
+        ];
+        const job = skillJobSchema.parse({
+          kind: 'skill',
+          version: 1,
+          workspaceId: context.workspaceId,
+          invocationId: id,
+          packageDigest: official.digest,
+          language: call.language,
+          entrypoint: call.entrypoint,
+          args: call.args,
+          input: call.input,
+          files: officialFiles.map(file => ({
+            path: file.path,
+            content: file.bytes.toString('base64'),
+            digest: createHash('sha256').update(file.bytes).digest('hex'),
+          })),
+        });
+        let result: z.infer<typeof skillResultSchema>;
+        try {
+          if (client.available && !(await client.available())) return pendingOfficial('runtime-unavailable');
+          result = skillResultSchema.parse(await client.submit(job));
+        } catch {
+          return pendingOfficial('execution-outcome-unknown');
+        }
+        const output = skillExecutionResultSchema.parse({
+          invocationId: id,
+          status:
+            result.kind === 'pending'
+              ? 'pending'
+              : result.kind === 'failed' || result.exitCode !== 0
+                ? 'failed'
+                : 'completed',
+          exitCode: result.kind === 'completed' ? result.exitCode : null,
+          stdout: result.kind === 'completed' ? result.stdout : '',
+          stderr: result.kind === 'completed' ? result.stderr : '',
+          files: [],
+          error:
+            result.kind === 'failed'
+              ? result.error
+              : result.kind === 'completed' && result.exitCode !== 0
+                ? 'script-exit-failed'
+                : null,
+          sources,
+          instruction:
+            result.kind === 'pending'
+              ? 'Execution is pending. Call skills.execute with this invocationId and the same arguments to check it. Never start a new invocation to retry an unknown outcome.'
+              : 'Report the exit status and any Files outputs. A successful script is not approval to perform business actions.',
+        });
+        if (result.kind === 'completed' && result.exitCode === 0) {
+          let outputs: (ReturnType<typeof skillOutput> & { path: string })[] = [];
+          try {
+            outputs = result.files.map(file => ({ path: file.path, ...skillOutput(file.path, file.content) }));
+          } catch (error) {
+            if (!(error instanceof SkillPackageError || error instanceof SyntaxError || error instanceof TypeError))
+              throw error;
+            output.status = 'failed';
+            output.error = 'output-rejected';
+            output.instruction =
+              'The script finished, but its output format is unsupported or invalid. No output files were published. Report this failure; do not repeat the execution automatically.';
+          }
+          for (const file of outputs) {
+            const fileId = outputId(id, file.path);
+            const published = await files.createDerived(
+              context.workspaceId,
+              context.actor.userId,
+              fileId,
+              { name: file.name, parentId: call.folderId ?? null, mediaType: file.mediaType },
+              file.bytes,
+              async tx => {
+                await verifyOfficial(tx);
+              },
+            );
+            output.files.push({ id: published.id, name: published.name });
+          }
+        }
+        return output;
+      }
       const reference = { kind: 'workspace-skill' as const, skillId: call.skillId, revision: call.revision };
       let sources = sourceDependenciesSchema.parse([
         ...new Map([...context.sources, reference].map(source => [canonicalJson(source), source])).values(),
@@ -137,7 +270,6 @@ export function createSkillExecutionFactory(bytes: FileBytes, client?: SkillClie
         { id: call.skillId, revision: call.revision },
       ]);
       if (!skill?.package) throw new SkillPackageError('package-unavailable');
-      const extensions = { bash: /\.(?:sh|bash)$/i, python: /\.py$/i, node: /\.(?:js|mjs|cjs)$/i };
       if (
         !extensions[call.language].test(call.entrypoint) ||
         !skill.package.manifest.files.some(file => file.path === call.entrypoint)

@@ -6,7 +6,7 @@ import {
   secretsListCallSchema,
   secretsRequestCallSchema,
 } from '@tulipfarm/secrets/tool-contracts';
-import { skillIdSchema, skillResourceSchema } from './skill-ids.ts';
+import { skillIdSchema, skillResourceSchema, skillScriptLanguageSchema, skillScriptSchema } from './skill-ids.ts';
 import { publicWebResultSchema } from '@tulipfarm/conversations/public-web';
 import { generateImagesCallSchema, imageOutputResultSchema } from '@tulipfarm/conversations/image-contracts';
 import { assetPermissionSchema, uuidSchema } from '@tulipfarm/access/contracts';
@@ -411,6 +411,7 @@ export const toolResultSchema = z.union([
     package: skillPackageSchema.optional(),
     resources: z.array(z.strictObject({ path: skillResourceSchema, digest: z.string() })).optional(),
     resource: z.strictObject({ path: skillResourceSchema, text: z.string() }).optional(),
+    scripts: z.array(z.strictObject({ path: skillScriptSchema, language: skillScriptLanguageSchema })).optional(),
   }),
   z.strictObject({ url: z.string(), text: z.string(), untrusted: z.literal(true) }),
   issueResultSchema,

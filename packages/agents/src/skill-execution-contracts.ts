@@ -1,12 +1,13 @@
 import { z } from 'zod';
 import { skillJobSchema } from '@tulipfarm/workflow-snippets/skill-protocol';
 import { sourceDependenciesSchema } from '@tulipfarm/access/source-dependencies';
+import { builtinSkillRevision, skillIdSchema } from './skill-ids.ts';
 import { skillDigestSchema, skillPathSchema } from './skill-package-contracts.ts';
 
 export const skillExecutionCallSchema = z.strictObject({
   tool: z.literal('skills.execute'),
-  skillId: z.uuid(),
-  revision: skillDigestSchema,
+  skillId: z.union([z.uuid(), skillIdSchema]),
+  revision: z.union([skillDigestSchema, z.literal(builtinSkillRevision)]),
   invocationId: z.uuid().optional(),
   language: skillJobSchema.shape.language,
   entrypoint: skillPathSchema,

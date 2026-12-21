@@ -448,8 +448,11 @@ export async function resultSources(
       ];
     case 'skills.load':
     case 'skills.files.read':
-    case 'skills.execute':
       return [{ kind: 'workspace-skill', skillId: call.skillId, revision: call.revision }];
+    case 'skills.execute':
+      return z.uuid().safeParse(call.skillId).success
+        ? [{ kind: 'workspace-skill', skillId: call.skillId, revision: call.revision }]
+        : [];
     case 'skills.read':
       return z.uuid().safeParse(call.skillId).success
         ? [

@@ -4,6 +4,8 @@ import { errorType, log, observeTool, transientFailure, type ToolRuntime } from 
 import { denyMcpEgress, requireAgentRunHistory } from '@tulipfarm/access';
 import { createApiCallGuard, apiRefusedReply } from './api-call-guard.ts';
 import { isOwnServiceUrl, ownServiceDomains, ownServiceRefusal } from './own-service.ts';
+import { readOfficialSkillEntry } from './official-skills.ts';
+import { isWorkspaceSkillId } from './skill-ids.ts';
 import {
   apiCallLedger,
   apiCallWaitingSchema,
@@ -860,9 +862,17 @@ export function createAgentExecutor(options: Options) {
                   }
                   if (row.call.tool === 'skills.execute' || row.call.tool === 'skills.files.read') {
                     const call = row.call;
+                    const official =
+                      call.tool === 'skills.execute' && !isWorkspaceSkillId(call.skillId)
+                        ? readOfficialSkillEntry(call.skillId)
+                        : undefined;
+                    const officialAllowed = Boolean(
+                      official && (call.revision === official.digest || call.revision === official.revision),
+                    );
                     if (
                       !options.skills ||
-                      !procedures.some(skill => skill.id === call.skillId && skill.revision === call.revision)
+                      (!officialAllowed &&
+                        !procedures.some(skill => skill.id === call.skillId && skill.revision === call.revision))
                     )
                       throw new AccessDenied();
                     if (row.status === 'completed' || row.status === 'failed' || row.status === 'blocked')
@@ -1965,7 +1975,17 @@ export function createAgentExecutor(options: Options) {
                       await lockAuthorization(tx);
                       await requireExternalRun(tx, workspaceId, ids.runId, options.externalGuard);
                       const pinned = await resolveRunProcedures(tx, ids.runId);
-                      if (!pinned.some(skill => skill.id === call.skillId && skill.revision === call.revision))
+                      const official =
+                        call.tool === 'skills.execute' && !isWorkspaceSkillId(call.skillId)
+                          ? readOfficialSkillEntry(call.skillId)
+                          : undefined;
+                      const officialAllowed = Boolean(
+                        official && (call.revision === official.digest || call.revision === official.revision),
+                      );
+                      if (
+                        !officialAllowed &&
+                        !pinned.some(skill => skill.id === call.skillId && skill.revision === call.revision)
+                      )
                         throw new AccessDenied();
                       const binding = await taskRun(tx, ids.runId);
                       if (binding) await taskOutputAllowed(tx, workspaceId, ids.runId, true);

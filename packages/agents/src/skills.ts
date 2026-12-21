@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import type { z } from 'zod';
-import { builtinSkillIdSchema, builtinSkillRevision, type skillSelectionsSchema } from './skill-ids.ts';
+import {
+  builtinSkillIdSchema,
+  builtinSkillRevision,
+  inferSkillScriptLanguage,
+  type skillSelectionsSchema,
+} from './skill-ids.ts';
 import { listOfficialSkills, readOfficialSkillEntry } from './official-skills.ts';
 
 export { builtinSkillIdSchema, skillIdSchema, skillSelectionSchema, skillSelectionsSchema } from './skill-ids.ts';
@@ -112,12 +117,32 @@ export function readSkill(id: string, _revision?: string, resource?: string, con
       resources: Object.keys(resources),
     };
   if (!skill || Object.keys(resources).length === 0) return skill;
+  const scriptPaths = official ? Object.keys(official.scripts).sort() : [];
   return {
     ...skill,
     resources: Object.entries(resources).map(([path, text]) => ({
       path,
       digest: createHash('sha256').update(text).digest('hex'),
     })),
+    ...(scriptPaths.length
+      ? { scripts: scriptPaths.map(path => ({ path, language: inferSkillScriptLanguage(path) })) }
+      : {}),
     ...(resource ? { resource: { path: resource, text: resources[resource]! } } : {}),
+  };
+}
+
+export function readPreloadedOfficialSkill(id: string, context: 'chat' | 'agent') {
+  const resolved = readSkill(id, undefined, undefined, context);
+  if (!resolved || 'error' in resolved) return undefined;
+  const resources = 'resources' in resolved ? resolved.resources.map(entry => entry.path) : undefined;
+  const scripts = 'scripts' in resolved ? resolved.scripts : undefined;
+  return {
+    id: resolved.id,
+    revision: resolved.revision,
+    name: resolved.name,
+    description: resolved.description,
+    instructions: resolved.instructions,
+    ...(resources?.length ? { resources } : {}),
+    ...(scripts?.length ? { scripts } : {}),
   };
 }
