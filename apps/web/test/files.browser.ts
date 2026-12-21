@@ -232,17 +232,21 @@ test(
       await text('No files yet').waitFor();
 
       await main.getByRole('button', { name: 'New folder' }).last().click();
-      await page.getByLabel('Folder name').fill('Operations');
+      await page.getByLabel('Folder name').fill('Operations archive');
       await page.getByRole('button', { name: 'Create folder' }).click();
-      await text('Folder “Operations” created.').waitFor();
+      await text('Folder “Operations archive” created.').waitFor();
       await page
-        .waitForFunction(() => document.activeElement?.textContent?.includes('Folder “Operations” created.'), null, {
-          timeout: 2000,
-        })
+        .waitForFunction(
+          () => document.activeElement?.textContent?.includes('Folder “Operations archive” created.'),
+          null,
+          {
+            timeout: 2000,
+          },
+        )
         .catch(() => {});
       assert.match(
         await focused(),
-        /Folder “Operations” created\./,
+        /Folder “Operations archive” created\./,
         'focus moves to the outcome after the empty state that held New folder unmounts',
       );
 
@@ -261,7 +265,7 @@ test(
       await page.getByRole('link', { name: 'Trash', exact: true }).click();
       await text('Trash is empty').waitFor();
       await text('Uploading 1 of 1…').waitFor();
-      await page.getByRole('link', { name: 'Operations', exact: true }).waitFor({ state: 'detached' });
+      await page.getByRole('link', { name: 'Operations archive', exact: true }).waitFor({ state: 'detached' });
       finish();
       await text('1 file uploaded').waitFor();
       assert.equal(await unloadBlocked(), false, 'the warning ends with the transfer');
@@ -269,9 +273,12 @@ test(
       await page.getByRole('link', { name: 'queued-notes.txt', exact: true }).waitFor();
       await text('1 file uploaded').waitFor();
       await page.getByRole('button', { name: 'Dismiss finished' }).click();
-      await page.getByRole('link', { name: 'Operations', exact: true }).click();
+      await page.getByRole('link', { name: 'Operations archive', exact: true }).click();
       await text('This folder is empty').waitFor();
-      await page.getByRole('navigation', { name: 'Folder path' }).getByText('Operations', { exact: true }).waitFor();
+      await page
+        .getByRole('navigation', { name: 'Folder path' })
+        .getByText('Operations archive', { exact: true })
+        .waitFor();
 
       const name = '供应商手册-Long supplier handbook and returns policy for every regional warehouse.md';
       const body = Buffer.from('# Supplier policy\n\nReturn unopened supplies within thirty days.');
@@ -326,7 +333,7 @@ test(
       await page.screenshot({ path: `${shots}/viewer-1280.png` });
       await page.getByRole('button', { name: 'More file actions' }).click();
       await page.getByRole('menuitem', { name: 'Details' }).click();
-      await page.getByRole('dialog').getByText('My files / Operations').waitFor();
+      await page.getByRole('dialog').getByText('My files / Operations archive').waitFor();
       await page.getByRole('dialog').getByText('Markdown', { exact: true }).waitFor();
       await page.keyboard.press('Escape');
       await page.getByRole('dialog').waitFor({ state: 'detached' });
@@ -374,7 +381,7 @@ test(
       for (const cursor of ['not-a-cursor', randomUUID()]) {
         await page.goto(`${origin}/${workspace.slug}/files?after=${cursor}`);
         await text('This page link no longer works. Showing the first page.').waitFor();
-        await page.getByRole('link', { name: 'Operations', exact: true }).waitFor();
+        await page.getByRole('link', { name: 'Operations archive', exact: true }).waitFor();
         assert.equal(
           new URL(page.url()).searchParams.has('after'),
           false,
@@ -392,7 +399,7 @@ test(
       faults.reads = true;
       await page.getByRole('link', { name: 'My files' }).click();
       await text('Couldn’t refresh files. The last loaded list is still shown.').waitFor();
-      await page.getByRole('link', { name: 'Operations', exact: true }).waitFor();
+      await page.getByRole('link', { name: 'Operations archive', exact: true }).waitFor();
       faults.reads = false;
       await page.getByRole('button', { name: 'Retry loading files' }).click();
       await text('Couldn’t refresh files. The last loaded list is still shown.').waitFor({ state: 'detached' });
@@ -408,13 +415,16 @@ test(
         'the query stays editable',
       );
       await page.getByRole('button', { name: 'Clear search', exact: true }).last().click();
-      await page.getByRole('link', { name: 'Operations', exact: true }).waitFor();
-      await page.getByRole('link', { name: 'Operations', exact: true }).click();
+      await page.getByRole('link', { name: 'Operations archive', exact: true }).waitFor();
+      await page.getByRole('link', { name: 'Operations archive', exact: true }).click();
       await page.getByRole('link', { name: renamed, exact: true }).waitFor();
       await page.getByRole('searchbox', { name: 'Search My files' }).fill('no-such-file');
       await text('No files match “no-such-file”').waitFor();
       await page.getByRole('button', { name: 'Clear search', exact: true }).last().click();
-      await page.getByRole('navigation', { name: 'Folder path' }).getByText('Operations', { exact: true }).waitFor();
+      await page
+        .getByRole('navigation', { name: 'Folder path' })
+        .getByText('Operations archive', { exact: true })
+        .waitFor();
       await page.getByRole('link', { name: renamed, exact: true }).waitFor();
       await page.getByRole('navigation', { name: 'Folder path' }).getByRole('link', { name: 'My files' }).click();
       await page.getByRole('link', { name: 'Region 00' }).waitFor();
@@ -494,7 +504,7 @@ test(
       assert.equal(await page.getByRole('checkbox').count(), 0, 'a viewer folder offers nothing to select');
 
       await page.getByRole('link', { name: 'My files' }).click();
-      await page.getByRole('link', { name: 'Operations', exact: true }).waitFor();
+      await page.getByRole('link', { name: 'Operations archive', exact: true }).waitFor();
       for (const width of [1280, 1024, 768, 414, 375, 320]) {
         await page.setViewportSize({ width, height: 850 });
         await page.emulateMedia({ colorScheme: width === 375 ? 'dark' : 'light', reducedMotion: 'reduce' });
@@ -503,14 +513,14 @@ test(
           true,
           `no horizontal page scroll at ${width}`,
         );
-        const named = await page.getByRole('link', { name: 'Operations', exact: true }).boundingBox();
+        const named = await page.getByRole('link', { name: 'Operations archive', exact: true }).boundingBox();
         assert.ok(named && named.width >= 60, `item names keep their width at ${width} (${named?.width})`);
         await page.screenshot({ path: `${shots}/library-${width}.png` });
       }
       await chooseOption(page, page.getByLabel('Section', { exact: true }), 'Trash');
       await text('Trash is empty').waitFor();
       await chooseOption(page, page.getByLabel('Section', { exact: true }), 'My files');
-      await page.getByRole('link', { name: 'Operations', exact: true }).click();
+      await page.getByRole('link', { name: 'Operations archive', exact: true }).click();
       await page.getByRole('link', { name: renamed, exact: true }).click();
       await text('Return unopened supplies within thirty days.').waitFor();
       assert.equal(
@@ -601,7 +611,7 @@ test(
       await dialog.waitFor({ state: 'detached' });
       await focusSettles('More actions for Region 02', 'focus returns to the item menu after sharing');
 
-      const operations = await named('Operations');
+      const operations = await named('Operations archive');
       assert.equal(
         (
           await f.call(`${base}/${operations.id}/sharing`, {
@@ -620,10 +630,10 @@ test(
         ).status,
         200,
       );
-      await page.getByRole('link', { name: 'Operations', exact: true }).click();
+      await page.getByRole('link', { name: 'Operations archive', exact: true }).click();
       await page.getByRole('button', { name: 'More actions for Contracts' }).click();
       await page.getByRole('menuitem', { name: 'Share' }).click();
-      await dialog.getByText('From “Operations”').waitFor();
+      await dialog.getByText('From “Operations archive”').waitFor();
       await dialog.getByText('Purchasing team (team)').waitFor();
       assert.equal(
         await dialog.getByRole('button', { name: /Remove access for Purchasing team/ }).count(),
@@ -650,7 +660,7 @@ test(
       await dialog.waitFor({ state: 'detached' });
       await page.getByRole('button', { name: 'More actions for Contracts' }).click();
       await page.getByRole('menuitem', { name: 'Details' }).click();
-      await dialog.getByText('My files / Operations').waitFor();
+      await dialog.getByText('My files / Operations archive').waitFor();
       await dialog.getByText('2 people, counting teams and folders').waitFor();
       await page.screenshot({ path: `${shots}/details-1280.png` });
       await dialog.getByRole('button', { name: 'Done' }).click();
@@ -658,8 +668,8 @@ test(
       await page.getByRole('navigation', { name: 'Folder path' }).getByRole('link', { name: 'My files' }).click();
       await page.getByRole('button', { name: 'More actions for Region 03' }).click();
       await page.getByRole('menuitem', { name: 'Move', exact: true }).click();
-      await dialog.getByRole('button', { name: 'Operations', exact: true }).click();
-      await dialog.getByRole('button', { name: 'Review move to “Operations”' }).click();
+      await dialog.getByRole('button', { name: 'Operations archive', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Review move to “Operations archive”' }).click();
       await dialog.getByText('Gains access: Milo Member.').waitFor();
       await page.screenshot({ path: `${shots}/move-review-1280.png` });
       assert.equal(
@@ -678,7 +688,7 @@ test(
       await dialog.getByText('Gains access: Ada Admin, Milo Member.').waitFor();
       assert.equal((await named('Region 03')).parentId, null, 'a stale review moves nothing');
       await dialog.getByRole('button', { name: 'Move 1 item with updated access' }).click();
-      await text('Moved “Region 03” to “Operations”.').waitFor();
+      await text('Moved “Region 03” to “Operations archive”.').waitFor();
       assert.equal((await named('Region 03')).parentId, operations.id);
       assert.equal(
         await page.evaluate(() => document.activeElement?.textContent?.includes('Moved “Region 03”')),
@@ -769,8 +779,8 @@ test(
       await page.getByRole('checkbox', { name: 'Select Region 07' }).check();
       faults.writes.add(`PUT /${r07.id}/parent`);
       await (await selectedAction('Move')).click();
-      await dialog.getByRole('button', { name: 'Operations', exact: true }).click();
-      await dialog.getByRole('button', { name: 'Review move to “Operations”' }).click();
+      await dialog.getByRole('button', { name: 'Operations archive', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Review move to “Operations archive”' }).click();
       await dialog.getByRole('button', { name: 'Move 2 items', exact: true }).click();
       await dialog
         .getByText('We couldn’t confirm this move. Check where the item is before moving it again.')
@@ -780,7 +790,7 @@ test(
       await page.screenshot({ path: `${shots}/move-partial-375.png` });
       await page.setViewportSize({ width: 1280, height: 850 });
       await dialog.getByRole('button', { name: 'Close', exact: true }).first().click();
-      await text('1 item moved to “Operations”. 1 item needs attention.').waitFor();
+      await text('1 item moved to “Operations archive”. 1 item needs attention.').waitFor();
       assert.equal(await page.getByRole('checkbox', { name: 'Select Region 07' }).isChecked(), true);
       assert.deepEqual(
         [
