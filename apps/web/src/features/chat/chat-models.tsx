@@ -21,6 +21,7 @@ function composerModel(family: ModelCatalogFamily, defaultChatFamilyId?: string 
     brand: modelBrand(family.vendor),
     cost: familyCost(family),
     speed: family.speed,
+    quality: family.quality,
     isDefault: Boolean(defaultChatFamilyId && family.id === defaultChatFamilyId),
     ...(familyPlan(family) ? { plan: familyPlan(family)!, planUsage: family.planUsage ?? undefined } : {}),
     disabled: !family.available,

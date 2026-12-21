@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { ChevronDownIcon, CoinsIcon, KeyIcon } from '@tulipfarm/icons';
 import { BrandIcon, type Brand } from '@tulipfarm/sprout/brand-icon';
 import {
@@ -53,6 +53,50 @@ const usageOf = (model: ComposerModel) =>
   model.plan && model.planUsage ? planUsageStatus(model.plan, model.planUsage) : null;
 
 export type ModelGroup = { key: string; model: ComposerModel; offers: ComposerModel[] };
+
+const vendorOrder: readonly (Brand | null)[] = ['claude', 'openai', 'gemini', 'grok'];
+
+const vendorRank = (brand: Brand | null) => {
+  const index = vendorOrder.indexOf(brand);
+  return index === -1 ? vendorOrder.length : index;
+};
+
+const groupCost = (group: ModelGroup) => {
+  let max = -1;
+  for (const offer of group.offers) {
+    if (typeof offer.cost === 'number' && offer.cost > max) max = offer.cost;
+  }
+  return max;
+};
+
+const groupQuality = (group: ModelGroup) => {
+  let max = -1;
+  for (const offer of group.offers) {
+    if (typeof offer.quality === 'number' && offer.quality > max) max = offer.quality;
+  }
+  return max;
+};
+
+function groupByVendor(groups: readonly ModelGroup[]): ModelGroup[][] {
+  const sorted = [...groups].sort(
+    (a, b) =>
+      vendorRank(a.model.brand) - vendorRank(b.model.brand) ||
+      Number(Boolean(a.model.disabled)) - Number(Boolean(b.model.disabled)) ||
+      groupCost(b) - groupCost(a) ||
+      groupQuality(b) - groupQuality(a) ||
+      a.model.label.localeCompare(b.model.label),
+  );
+  const buckets: ModelGroup[][] = [];
+  for (const group of sorted) {
+    const prev = buckets[buckets.length - 1];
+    if (prev && vendorRank(prev[0]!.model.brand) === vendorRank(group.model.brand)) {
+      prev.push(group);
+    } else {
+      buckets.push([group]);
+    }
+  }
+  return buckets;
+}
 
 const modelKey = (label: string) => label.toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -273,20 +317,29 @@ export function ModelPicker({ model, models, disabled, onModelChange, account }:
     );
   };
 
-  const section = (label: string, description: string | null, list: ModelGroup[]) =>
-    list.length > 0 && (
-      <DropdownMenuGroup>
-        <DropdownMenuLabel>
-          <span className="flex flex-col gap-0.5">
-            <span>{label}</span>
-            {description && <span className="text-xs font-normal text-muted-foreground">{description}</span>}
-          </span>
-        </DropdownMenuLabel>
-        <DropdownMenuRadioGroup value={model?.id ?? ''} onValueChange={choose}>
-          {list.map(item)}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuGroup>
+  const section = (label: string, description: string | null, list: ModelGroup[]) => {
+    const buckets = groupByVendor(list);
+    return (
+      buckets.length > 0 && (
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>
+            <span className="flex flex-col gap-0.5">
+              <span>{label}</span>
+              {description && <span className="text-xs font-normal text-muted-foreground">{description}</span>}
+            </span>
+          </DropdownMenuLabel>
+          <DropdownMenuRadioGroup value={model?.id ?? ''} onValueChange={choose}>
+            {buckets.map((bucket, index) => (
+              <Fragment key={bucket[0]!.model.brand ?? 'other'}>
+                {index > 0 && <DropdownMenuSeparator />}
+                {bucket.map(item)}
+              </Fragment>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+      )
     );
+  };
 
   return (
     <DropdownMenu>

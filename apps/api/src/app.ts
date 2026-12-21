@@ -30,7 +30,7 @@ import { registerTokenPlan, tokenPlan } from './token-plans.ts';
 import { byokPlansFromEnvironment, registerByokPlans } from './byok-plans.ts';
 import { createDevPlans } from './dev-plans.ts';
 import type { TokenPlan, TokenPlanProvider } from '@tulipfarm/integrations/token-plans';
-import { isByokProvider, planModelFamilyId, type PlanProvider } from '@tulipfarm/config';
+import { isByokProvider, planCatalogModel, readModelCatalog, type PlanProvider } from '@tulipfarm/config';
 import { registerSubscriptions } from './subscriptions.ts';
 import { createSubscriptions } from '@tulipfarm/integrations/subscriptions';
 import { createPlanUsage } from './plan-usage.ts';
@@ -277,7 +277,7 @@ export function buildApp(
           business,
           auth.auth,
           subscriptions,
-          (provider, slug) => planModelFamilyId(provider, slug) !== null,
+          (provider, slug) => planCatalogModel(readModelCatalog().catalog, provider, slug) !== null,
         );
         if (runtime && github)
           registerGitHubInvestigation(business, auth.auth, createGitHubInvestigation({ runtime, accounts: github }));

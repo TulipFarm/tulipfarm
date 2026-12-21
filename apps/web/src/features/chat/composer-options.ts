@@ -32,6 +32,7 @@ export type Model = {
   brand: ModelBrand | null;
   cost?: number | undefined;
   speed?: number | null | undefined;
+  quality?: number | null | undefined;
   isDefault?: boolean | undefined;
 };
 

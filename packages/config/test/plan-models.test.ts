@@ -82,3 +82,21 @@ test('planCatalogModel propagates provider-reported token limits and vision meta
   assert.equal(built.limits.maxOutputTokens, 4096);
   assert.equal(built.capabilities?.imageInput, true);
 });
+
+test('planDiscovery "catalog" filters subscription plans to catalog models while keeping BYOK open', () => {
+  const { catalog } = readModelCatalog();
+  const restricted = { ...catalog, planDiscovery: 'catalog' as const };
+
+  const matched = planCatalogModel(restricted, 'copilot', 'claude-opus-5.5', 'Claude-Opus-5.5');
+  assert.ok(matched);
+  assert.equal(matched.name, 'Claude Opus 5.5');
+  assert.equal(matched.vendor, 'anthropic');
+
+  assert.equal(planCatalogModel(restricted, 'copilot', 'mai-code-2', 'MAI Code 2'), null);
+  assert.equal(planCatalogModel(restricted, 'chatgpt', 'gpt-6.2-astra', 'GPT-6.2-Astra'), null);
+
+  const byok = planCatalogModel(restricted, 'byok-openai-compatible', 'openai/gpt-custom', 'GPT Custom', {
+    connectionId: '12345678-1111-4222-8333-444444444444',
+  });
+  assert.ok(byok);
+});

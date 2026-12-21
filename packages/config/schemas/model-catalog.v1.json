@@ -20,6 +20,15 @@
         "skip"
       ]
     },
+    "planDiscovery": {
+      "default": "all",
+      "description": "Which subscription plan models (ChatGPT, Claude, Copilot) are dynamically offered: \"all\" offers every model listed by the plan; \"catalog\" restricts subscription plans to models listed or matched in this catalog. BYOK API keys always discover all models.",
+      "type": "string",
+      "enum": [
+        "all",
+        "catalog"
+      ]
+    },
     "providers": {
       "default": {},
       "description": "Provider accounts. Only needed to use other variables than a built-in provider's defaults.",

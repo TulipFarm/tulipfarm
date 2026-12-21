@@ -324,6 +324,12 @@ const catalogShape = z
       .describe(
         'When no route of a model has its API key set: "fail" stops startup; "skip" leaves the model out. With "skip", a skipped default passes to the first remaining selectable, unpaused model, and a skipped role falls back as if no model had it. Startup fails when no model remains.',
       ),
+    planDiscovery: z
+      .enum(['all', 'catalog'])
+      .default('all')
+      .describe(
+        'Which subscription plan models (ChatGPT, Claude, Copilot) are dynamically offered: "all" offers every model listed by the plan; "catalog" restricts subscription plans to models listed or matched in this catalog. BYOK API keys always discover all models.',
+      ),
     providers: z
       .record(z.string().regex(/^[a-z][a-z0-9-]{0,49}$/), providerSchema)
       .default({})
