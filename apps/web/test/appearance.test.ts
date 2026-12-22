@@ -101,3 +101,22 @@ test('corrupted or unknown stored appearance values fall back to defaults', () =
   assert.equal(prefs.reduceMotion, defaultAppearance.reduceMotion);
   assert.equal(prefs.codeLineWrap, defaultAppearance.codeLineWrap);
 });
+
+test('saved fonts that are no longer offered move to the defaults and keep the other settings', () => {
+  env.store.set(
+    'tulipfarm.appearance',
+    JSON.stringify({
+      accent: 'blue',
+      interfaceFont: 'plus-jakarta',
+      chatFont: 'source-serif',
+      codeFont: 'system',
+      codeFontSize: '15',
+    }),
+  );
+  const moved = readAppearance();
+  assert.equal(moved.interfaceFont, defaultAppearance.interfaceFont);
+  assert.equal(moved.chatFont, defaultAppearance.chatFont);
+  assert.equal(moved.codeFont, defaultAppearance.codeFont);
+  assert.equal(moved.accent, 'blue');
+  assert.equal(moved.codeFontSize, '15');
+});

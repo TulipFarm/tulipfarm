@@ -8,19 +8,19 @@ export type AccentColor = (typeof accentColors)[number];
 export const reduceMotionModes = ['system', 'on', 'off'] as const;
 export type ReduceMotionMode = (typeof reduceMotionModes)[number];
 
-export const interfaceFonts = ['inter', 'system', 'geist', 'plus-jakarta'] as const;
+export const interfaceFonts = ['inter', 'system', 'geist'] as const;
 export type InterfaceFont = (typeof interfaceFonts)[number];
 
 export const interfaceScales = ['compact', 'default', 'comfortable'] as const;
 export type InterfaceScale = (typeof interfaceScales)[number];
 
-export const chatFonts = ['source-serif', 'match', 'newsreader', 'system'] as const;
+export const chatFonts = ['geist', 'match', 'system'] as const;
 export type ChatFont = (typeof chatFonts)[number];
 
 export const chatFontSizes = ['14', '15', '16', '18'] as const;
 export type ChatFontSize = (typeof chatFontSizes)[number];
 
-export const codeFonts = ['system', 'jetbrains', 'fira', 'ibm-plex'] as const;
+export const codeFonts = ['geist-mono', 'jetbrains', 'fira', 'ibm-plex'] as const;
 export type CodeFont = (typeof codeFonts)[number];
 
 export const codeFontSizes = ['12', '13', '14', '15', '16'] as const;
@@ -59,9 +59,9 @@ export const defaultAppearance: AppearancePreferences = {
   reduceMotion: 'system',
   interfaceFont: 'inter',
   interfaceScale: 'default',
-  chatFont: 'source-serif',
+  chatFont: 'geist',
   chatFontSize: '16',
-  codeFont: 'system',
+  codeFont: 'geist-mono',
   codeFontSize: '13',
   codeThemeLight: 'tulipfarm-light',
   codeThemeDark: 'tulipfarm-dark',
@@ -88,7 +88,6 @@ export const interfaceFontOptions: OptionMeta<InterfaceFont>[] = [
   { value: 'inter', label: 'Inter', description: 'Default clean geometric sans' },
   { value: 'system', label: 'System', description: 'Native OS interface font' },
   { value: 'geist', label: 'Geist', description: 'Sharp modernist sans' },
-  { value: 'plus-jakarta', label: 'Plus Jakarta Sans', description: 'Warm rounded humanist sans' },
 ];
 
 export const interfaceScaleOptions: OptionMeta<InterfaceScale>[] = [
@@ -98,9 +97,8 @@ export const interfaceScaleOptions: OptionMeta<InterfaceScale>[] = [
 ];
 
 export const chatFontOptions: OptionMeta<ChatFont>[] = [
-  { value: 'source-serif', label: 'Source Serif 4', description: 'Default editorial reading serif' },
+  { value: 'geist', label: 'Geist', description: 'Default clean reading sans' },
   { value: 'match', label: 'Match interface', description: 'Use your interface font in chat' },
-  { value: 'newsreader', label: 'Newsreader', description: 'Refined long-form serif' },
   { value: 'system', label: 'System', description: 'Native OS sans-serif' },
 ];
 
@@ -112,7 +110,7 @@ export const chatFontSizeOptions: OptionMeta<ChatFontSize>[] = [
 ];
 
 export const codeFontOptions: OptionMeta<CodeFont>[] = [
-  { value: 'system', label: 'System Mono', description: 'SF Mono / Menlo / Consolas' },
+  { value: 'geist-mono', label: 'Geist Mono', description: 'Default mono, pairs with Geist' },
   { value: 'jetbrains', label: 'JetBrains Mono', description: 'Tall x-height coding mono' },
   { value: 'fira', label: 'Fira Code', description: 'Crisp technical monospace' },
   { value: 'ibm-plex', label: 'IBM Plex Mono', description: 'Structured editorial mono' },
