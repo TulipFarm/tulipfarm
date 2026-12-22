@@ -288,7 +288,7 @@ export function createAuth(
           returned: false,
           fieldName: 'canonical_email',
         },
-        ...(referralProgram() && {
+        ...((referralProgram() && {
           referralCode: {
             type: 'string',
             required: false,
@@ -296,7 +296,7 @@ export function createAuth(
             returned: false,
             fieldName: 'referral_code',
           },
-        }),
+        }) as object),
         lastModelFamilyId: {
           type: 'string',
           required: false,
