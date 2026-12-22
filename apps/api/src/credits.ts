@@ -122,6 +122,17 @@ export function registerCredits(
     app.route({
       method,
       url: '/workspaces/:workspaceId/credits/governance',
+      schema: {
+        operationId: method === 'GET' ? 'getWorkspaceCreditGovernanceV1' : 'updateWorkspaceCreditGovernanceV1',
+        summary: method === 'GET' ? 'Read workspace credit limits and usage' : 'Update workspace credit limits',
+        tags: ['Workspace settings'],
+        params: {
+          type: 'object',
+          properties: { workspaceId: { type: 'string', format: 'uuid' } },
+          required: ['workspaceId'],
+        },
+        response: { 400: error, 401: error, 404: error, 503: error },
+      },
       async handler(request, reply) {
         reply.header('Cache-Control', 'no-store');
         const session = await requestSession(request, dependencies.auth);
