@@ -70,7 +70,17 @@ export const coachActionSchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     kind: z.literal('open'),
-    destination: z.enum(['integrations', 'files', 'knowledge', 'members', 'agents', 'workflows', 'tables', 'account']),
+    destination: z.enum([
+      'integrations',
+      'files',
+      'knowledge',
+      'members',
+      'agents',
+      'workflows',
+      'tables',
+      'account',
+      'usage',
+    ]),
     sourcePicker: z.enum(['github', 'slack', 'google']).optional(),
     entityId: z.uuid().optional(),
     tab: z.string().min(1).max(40).optional(),

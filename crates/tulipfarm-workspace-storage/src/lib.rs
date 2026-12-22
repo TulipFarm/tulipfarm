@@ -7,10 +7,11 @@ pub mod lifecycle;
 pub mod migrations;
 pub mod names;
 pub mod provisioning;
+pub mod referrals;
 pub mod soul;
 
 pub use error::WorkspaceStorageError;
-pub use hooks::{NoopProvisionHooks, ProvisionHooks, WorkspaceCreatedEvent};
+pub use hooks::{NoopProvisionHooks, ProvisionHooks, ReferralProgram, WorkspaceCreatedEvent};
 pub use invitation_expiry::{
     InvitationExpiryConfig, InvitationExpirySweepResult, ResolvedCapabilityCredential,
     expire_invitations_sweep, resolve_migration_credential,
@@ -29,4 +30,5 @@ pub use provisioning::{
     grant_workspace_settings_authority, provision_workspace, record_recommendation_change,
     verify_workspace_isolation, with_maintenance_transaction,
 };
+pub use referrals::{ReferralSweepResult, sweep_referrals};
 pub use soul::{SoulResult, create_starter_bundle, initialize_soul, verify_starter_bundle};

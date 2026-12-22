@@ -406,6 +406,8 @@ jobs:
         run: cargo test --test postgres_parity -p tulipfarm-tables
       - name: Run access PostgreSQL parity tests
         run: cargo test --test postgres -p tulipfarm-access
+      - name: Run referral payout PostgreSQL tests
+        run: cargo test --test referrals -p tulipfarm-workspace-storage
       - name: Verify local database status
         run: cargo test -p tulipfarm-database --test status -- --ignored
 

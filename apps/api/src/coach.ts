@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { AccessDenied, lockAndResolveHuman, WorkspaceMembershipDenied } from '@tulipfarm/access';
@@ -21,6 +21,7 @@ import {
   coachStateSchema,
 } from '@tulipfarm/recommendations/coach-contracts';
 import { StorageUnavailableError, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import { referralOffer } from '@tulipfarm/workspaces/referrals';
 import type { WorkspaceRuntime } from '@tulipfarm/workspaces/storage';
 import { authConfig, type registerAuth } from './auth.ts';
 import { authenticateRoutes } from './authenticated-routes.ts';
@@ -39,11 +40,15 @@ const failure = {
   additionalProperties: false,
 };
 
-async function readIdentitySignals(identity: Pick<Pool, 'query'> | undefined, userId: string) {
+async function readIdentity(
+  identity: Pick<Pool, 'query'> | undefined,
+  userId: string,
+  log: Pick<FastifyBaseLogger, 'error'>,
+) {
   if (!identity) {
     return {
-      signedInWithGoogle: false,
-      emailDomainKind: 'business' as const,
+      signals: { signedInWithGoogle: false, emailDomainKind: 'business' as const },
+      referral: null,
     };
   }
   const row = z
@@ -62,8 +67,14 @@ async function readIdentitySignals(identity: Pick<Pool, 'query'> | undefined, us
       ).rows[0],
     );
   return {
-    signedInWithGoogle: row?.signed_in_with_google ?? false,
-    emailDomainKind: classifyEmailDomain(row?.email),
+    signals: {
+      signedInWithGoogle: row?.signed_in_with_google ?? false,
+      emailDomainKind: classifyEmailDomain(row?.email),
+    },
+    referral: await referralOffer(identity, userId).catch((error: unknown) => {
+      log.error({ err: error }, 'referral offer read failed');
+      return null;
+    }),
   };
 }
 
@@ -118,10 +129,10 @@ export function registerCoach(
       async request => {
         const userId = user(request);
         const { workspaceId } = paramsSchema.parse(request.params);
-        const signals = await readIdentitySignals(dependencies.identity, userId);
+        const { signals, referral } = await readIdentity(dependencies.identity, userId, request.log);
         return dependencies.runtime.transaction(workspaceId, commonCompatibility, async tx => {
           const actor = await lockAndResolveHuman(tx, userId);
-          return readCoachState({ ...tx, workspaceId }, actor, signals);
+          return readCoachState({ ...tx, workspaceId }, actor, signals, referral);
         });
       },
     );
@@ -142,12 +153,12 @@ export function registerCoach(
         const userId = user(request);
         const { workspaceId } = paramsSchema.parse(request.params);
         const body = coachDismissSchema.parse(request.body);
-        const signals = await readIdentitySignals(dependencies.identity, userId);
+        const { signals, referral } = await readIdentity(dependencies.identity, userId, request.log);
         return dependencies.runtime.transaction(workspaceId, commonCompatibility, async tx => {
           const actor = await lockAndResolveHuman(tx, userId);
           const ctx = { ...tx, workspaceId };
           await dismissCoachCard(ctx, actor, body);
-          return readCoachState(ctx, actor, signals);
+          return readCoachState(ctx, actor, signals, referral);
         });
       },
     );
@@ -168,12 +179,12 @@ export function registerCoach(
         const userId = user(request);
         const { workspaceId } = paramsSchema.parse(request.params);
         const body = coachRestoreSchema.parse(request.body);
-        const signals = await readIdentitySignals(dependencies.identity, userId);
+        const { signals, referral } = await readIdentity(dependencies.identity, userId, request.log);
         return dependencies.runtime.transaction(workspaceId, commonCompatibility, async tx => {
           const actor = await lockAndResolveHuman(tx, userId);
           const ctx = { ...tx, workspaceId };
           await restoreCoachCard(ctx, actor, body);
-          return readCoachState(ctx, actor, signals);
+          return readCoachState(ctx, actor, signals, referral);
         });
       },
     );
@@ -192,7 +203,7 @@ export function registerCoach(
       async request => {
         const userId = user(request);
         const { workspaceId } = paramsSchema.parse(request.params);
-        const signals = await readIdentitySignals(dependencies.identity, userId);
+        const { signals, referral } = await readIdentity(dependencies.identity, userId, request.log);
         const { membershipId, state } = await dependencies.runtime.transaction(
           workspaceId,
           commonCompatibility,
@@ -200,7 +211,7 @@ export function registerCoach(
             const actor = await lockAndResolveHuman(tx, userId);
             const ctx = { ...tx, workspaceId };
             await refreshCoachRecommendations(ctx, actor);
-            return { membershipId: actor.membershipId, state: await readCoachState(ctx, actor, signals) };
+            return { membershipId: actor.membershipId, state: await readCoachState(ctx, actor, signals, referral) };
           },
         );
         if (dependencies.dispatch) {
@@ -228,12 +239,12 @@ export function registerCoach(
         const userId = user(request);
         const { workspaceId } = paramsSchema.parse(request.params);
         const body = coachSnoozeSchema.parse(request.body);
-        const signals = await readIdentitySignals(dependencies.identity, userId);
+        const { signals, referral } = await readIdentity(dependencies.identity, userId, request.log);
         return dependencies.runtime.transaction(workspaceId, commonCompatibility, async tx => {
           const actor = await lockAndResolveHuman(tx, userId);
           const ctx = { ...tx, workspaceId };
           await snoozeCoach(ctx, actor, body.hours);
-          return readCoachState(ctx, actor, signals);
+          return readCoachState(ctx, actor, signals, referral);
         });
       },
     );
@@ -254,12 +265,12 @@ export function registerCoach(
         const userId = user(request);
         const { workspaceId } = paramsSchema.parse(request.params);
         const body = coachAnswerSchema.parse(request.body);
-        const signals = await readIdentitySignals(dependencies.identity, userId);
+        const { signals, referral } = await readIdentity(dependencies.identity, userId, request.log);
         return dependencies.runtime.transaction(workspaceId, commonCompatibility, async tx => {
           const actor = await lockAndResolveHuman(tx, userId);
           const ctx = { ...tx, workspaceId };
           await answerCoachQuestion(ctx, actor, body);
-          return readCoachState(ctx, actor, signals);
+          return readCoachState(ctx, actor, signals, referral);
         });
       },
     );
@@ -280,12 +291,12 @@ export function registerCoach(
         const userId = user(request);
         const { workspaceId } = paramsSchema.parse(request.params);
         const body = coachStarterSchema.parse(request.body);
-        const signals = await readIdentitySignals(dependencies.identity, userId);
+        const { signals, referral } = await readIdentity(dependencies.identity, userId, request.log);
         return dependencies.runtime.transaction(workspaceId, commonCompatibility, async tx => {
           const actor = await lockAndResolveHuman(tx, userId);
           const ctx = { ...tx, workspaceId };
           await setCoachStarterCollapsed(ctx, actor, body.collapsed);
-          return readCoachState(ctx, actor, signals);
+          return readCoachState(ctx, actor, signals, referral);
         });
       },
     );

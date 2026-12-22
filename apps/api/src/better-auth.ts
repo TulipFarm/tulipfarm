@@ -14,6 +14,7 @@ import { emitHook } from '@tulipfarm/extensions';
 import { identifyUser, trackEvent } from '@tulipfarm/observability';
 import { createTurnstileVerifier, turnstileConfig } from './turnstile.ts';
 import { publicGuideOrigins } from './public-guide-config.ts';
+import { referralAuthPlugin, rememberedReferral, referralCodeForSignUp } from './referral-sign-up.ts';
 import { invitationSignIn, type InvitationLinks } from './invitation-sign-in.ts';
 
 export const authMethods = ['password', 'magic-link', 'google'] as const;
@@ -221,6 +222,12 @@ export function createAuth(
           await rejectDisposableEmail(email);
           if (await aliasOfAnotherUser(email)) throw accountExists();
         }
+        const code = ctx.path === '/sign-in/magic-link' ? rememberedReferral(ctx) : undefined;
+        const callback: unknown = ctx.body?.newUserCallbackURL;
+        if (!code || typeof callback !== 'string' || !URL.canParse(callback)) return;
+        const newUserCallbackURL = new URL(callback);
+        newUserCallbackURL.searchParams.set('ref', code);
+        return { context: { body: { ...ctx.body, newUserCallbackURL: newUserCallbackURL.href } } };
       }),
     },
     databaseHooks: {
@@ -233,11 +240,19 @@ export function createAuth(
       },
       user: {
         create: {
-          before: async user => {
+          before: async (user, context) => {
             if (await isEmailBlocked(user.email)) throw accountBlocked();
             await rejectDisposableEmail(user.email);
             if (await aliasOfAnotherUser(user.email)) throw accountExists();
-            return { data: { ...user, name: user.name.trim(), canonicalEmail: canonicalEmail(user.email) } };
+            const referralCode = referralCodeForSignUp(context);
+            return {
+              data: {
+                ...user,
+                name: user.name.trim(),
+                canonicalEmail: canonicalEmail(user.email),
+                ...(referralCode && { referralCode }),
+              },
+            };
           },
           after: async user => {
             void emitHook('user.signed-up', { userId: user.id, email: user.email, name: user.name });
@@ -272,6 +287,13 @@ export function createAuth(
           input: false,
           returned: false,
           fieldName: 'canonical_email',
+        },
+        referralCode: {
+          type: 'string',
+          required: false,
+          input: false,
+          returned: false,
+          fieldName: 'referral_code',
         },
         lastModelFamilyId: {
           type: 'string',
@@ -323,6 +345,7 @@ export function createAuth(
     plugins: [
       magicLink({ expiresIn: 15 * 60, storeToken: 'hashed', sendMagicLink }),
       invitationSignIn(invitationLinks, config.magicLink),
+      referralAuthPlugin(pool, config.baseURL.startsWith('https:')),
     ],
   });
 }

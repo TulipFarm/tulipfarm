@@ -15,6 +15,7 @@ import {
 } from '@tulipfarm/conversations/personal-memory';
 import { readableWorkflow } from '@tulipfarm/workflows/authorization';
 import { afterCommit, qualified } from '@tulipfarm/workspace-storage/runtime';
+import { modelUsageVersion } from '@tulipfarm/workspace-storage/model-usage';
 import { publishRealtimeEvent } from '@tulipfarm/workspace-storage/realtime';
 import {
   recommendationCompatibility,
@@ -117,7 +118,15 @@ export type CoachRecurringChatPattern = {
   suggestedKind: 'workflow' | 'table' | 'agent';
 };
 
+export type CoachReferralOffer = {
+  newUserCredits: number;
+  linkReward: number;
+  teammateReward: number;
+  promptAfterReplies: number;
+};
+
 export type CoachSynthesisInput = {
+  referral?: CoachReferralOffer | null;
   signals: CoachSignals;
   bubblesEnabled: boolean;
   snoozed: boolean;
@@ -458,6 +467,36 @@ function makeCard(data: Omit<CoachCard, 'fingerprint'> & { facts: unknown }): Co
   return coachCardSchema.parse({
     ...rest,
     fingerprint: hash([rest.id, facts]),
+  });
+}
+
+function referralCard(offer: CoachReferralOffer): CoachCard {
+  const credits = (amount: number) => `${amount.toLocaleString('en-US')} credits`;
+  return makeCard({
+    id: 'refer-people',
+    kind: 'action',
+    title: 'Invite people and earn credits',
+    description: `Friends who sign up with your link get ${credits(offer.newUserCredits)}. You earn credits for this workspace once they use Bud.`,
+    visual: 'team',
+    brands: [],
+    ctaLabel: 'Invite people',
+    choices: [
+      {
+        id: 'share-referral-link',
+        label: 'Refer a friend',
+        description: `Share your link and earn ${credits(offer.linkReward)}.`,
+        visual: 'team',
+        action: { kind: 'open', destination: 'usage' },
+      },
+      {
+        id: 'invite-new-teammate',
+        label: 'Invite a teammate',
+        description: `Earn ${credits(offer.teammateReward)} when they are new to TulipFarm.`,
+        visual: 'team',
+        action: { kind: 'open', destination: 'members' },
+      },
+    ],
+    facts: { offer: 1 },
   });
 }
 
@@ -956,7 +995,7 @@ function buildStarterSteps(
     }),
   });
 
-  if (input.signals.emailDomainKind === 'business' || input.hasTeammates) {
+  if ((input.signals.emailDomainKind === 'business' && !input.referral) || input.hasTeammates) {
     steps.push({
       id: 'starter-team',
       label: input.hasTeammates ? 'Team invited' : 'Invite a teammate',
@@ -2070,6 +2109,7 @@ function buildOngoingCandidates(
   const graduationCards = buildGraduationCards(input, customAgents);
 
   candidates.push(...livingOps.attention);
+  if (input.referral) candidates.push(referralCard(input.referral));
   candidates.push(...graduationCards);
 
   const unwiredAgents = [
@@ -2605,7 +2645,7 @@ function buildOngoingCandidates(
     );
   }
 
-  if (input.signals.emailDomainKind === 'business' && !input.hasTeammates) {
+  if (!input.referral && input.signals.emailDomainKind === 'business' && !input.hasTeammates) {
     candidates.push(
       makeCard({
         id: 'invite-teammate',
@@ -2751,6 +2791,7 @@ export async function readCoachState(
   tx: CoachTransaction,
   actor: HumanActor,
   signals: CoachSignals,
+  referral: CoachReferralOffer | null = null,
 ): Promise<CoachState> {
   if (tx.commonVersion < recommendationCompatibility.minimum) {
     return coachStateSchema.parse({
@@ -3086,6 +3127,20 @@ export async function readCoachState(
       ).rows,
     );
 
+  const usedEnough =
+    referral !== null &&
+    (tx.commonVersion ?? 0) >= modelUsageVersion &&
+    (
+      await tx.client.query(
+        `SELECT 1 FROM ${table('tf_conversation_messages')} q
+        JOIN ${table('tf_conversation_turns')} t ON t.source_message_id=q.id AND t.status='completed'
+        WHERE q.membership_id=$1 AND EXISTS (SELECT 1 FROM ${table('tf_model_usage')} u
+          WHERE u.flow_id=q.conversation_id::text AND u.membership_id=$1 AND u.activity='chat')
+        LIMIT $2`,
+        [actor.membershipId, referral.promptAfterReplies],
+      )
+    ).rows.length >= referral.promptAfterReplies;
+
   const memory = await readPersonalMemory(tx, actor).catch((error: unknown) => {
     if (error instanceof PersonalMemoryUnavailable) return undefined;
     throw error;
@@ -3111,6 +3166,7 @@ export async function readCoachState(
 
   return synthesizeCoachState({
     signals,
+    referral: usedEnough ? referral : null,
     bubblesEnabled,
     snoozed,
     cooldownUntil,

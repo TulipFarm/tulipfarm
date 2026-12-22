@@ -163,6 +163,10 @@
       "types": "./dist/governance-contracts.d.ts",
       "default": "./dist/governance-contracts.js"
     },
+    "./referrals": {
+      "types": "./dist/referrals.d.ts",
+      "default": "./dist/referrals.js"
+    },
     "./contracts": {
       "types": "./dist/contracts.d.ts",
       "default": "./dist/contracts.js"
