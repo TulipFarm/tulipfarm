@@ -17,7 +17,7 @@ import {
   DropdownMenuTrigger,
 } from '@tulipfarm/sprout/dropdown-menu';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
-import { RecordsSample, StatePanel } from '@tulipfarm/sprout/state-panel';
+import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { Alert, AlertDescription, AlertTitle } from '@tulipfarm/sprout/alert';
 import {
   AlertDialog,
@@ -809,35 +809,35 @@ export function Records({
           description={`${table.definition.label} has no rows.`}
         />
       ) : (
-        <StatePanel
-          kind="empty"
-          heading="h3"
-          icon={DatabaseIcon}
-          title="No rows yet"
-          description={
-            permissions.create
-              ? `${table.definition.label} is ready for its first row. Add one here, or ask the assistant to add rows or import a file.`
-              : `${table.definition.label} is ready for its first row. Ask the assistant to add rows or import a file. You review the exact changes before approval.`
-          }
-          sample={
-            <RecordsSample table={table.definition.label} fields={table.definition.fields.map(field => field.label)} />
-          }
-        >
-          {permissions.create && addRow()}
-          <Button
-            variant={permissions.create ? 'outline' : 'default'}
-            nativeButton={false}
-            render={
-              <Link
-                to="/$workspaceSlug"
-                params={{ workspaceSlug }}
-                search={{ intent: 'add-rows', tableId: table.id }}
-              />
+        <div className="space-y-4">
+          {layout === 'table' && rowTable([])}
+          <StatePanel
+            kind="empty"
+            heading="h3"
+            icon={DatabaseIcon}
+            title="No rows yet"
+            description={
+              permissions.create
+                ? `${table.definition.label} is ready for its first row. Add one here, or ask the assistant to add rows or import a file.`
+                : `${table.definition.label} is ready for its first row. Ask the assistant to add rows or import a file. You review the exact changes before approval.`
             }
           >
-            {!permissions.create && <AddIcon size="md" aria-hidden="true" />}Add rows in chat
-          </Button>
-        </StatePanel>
+            {permissions.create && addRow()}
+            <Button
+              variant={permissions.create ? 'outline' : 'default'}
+              nativeButton={false}
+              render={
+                <Link
+                  to="/$workspaceSlug"
+                  params={{ workspaceSlug }}
+                  search={{ intent: 'add-rows', tableId: table.id }}
+                />
+              }
+            >
+              {!permissions.create && <AddIcon size="md" aria-hidden="true" />}Add rows in chat
+            </Button>
+          </StatePanel>
+        </div>
       )
     ) : layout === 'timeline' ? (
       <TimelineView

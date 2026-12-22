@@ -146,7 +146,7 @@ export const browserSessionStateSchema = z.object({
 });
 export type BrowserSessionState = z.infer<typeof browserSessionStateSchema>;
 
-export const browserFileBytes = 100 * 1024 * 1024;
+export const browserFileBytes = 10 * 1024 * 1024;
 
 export const browserDownloadSchema = z.strictObject({
   id: z.uuid(),

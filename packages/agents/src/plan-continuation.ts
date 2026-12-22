@@ -12,7 +12,7 @@ import {
   pausePlanWork,
   persist,
 } from './plans.ts';
-import { planLifecycleSchema } from './plan-contracts.ts';
+import { planLifecycleSchema, planSpecificationSchema } from './plan-contracts.ts';
 import { boundRuntime } from './task-approval-gate.ts';
 
 type Transaction = AgentTransaction & { commonVersion: number };
@@ -61,17 +61,44 @@ export const coordinatorContext: NonNullable<ConversationPlanning['context']> = 
     plan.lifecycle === 'active' && view.approval && view.approval.revision === view.contentRevision
       ? ' This plan is approved and active: table, workflow, agent, and skill creations apply automatically without asking for per-step approval. Propose one table per tables.propose call so each applies immediately.'
       : '';
-  return `Existing saved plan and main-agent claim. Continue the same plan when this request asks to act on it; a changed user request takes priority. Plan-only mode never permits execution. Claim ready work with plans.claim, use normal tools, and submit plans.report with fresh receipt evidence. Use plans.read to review delegated results, never as proof. Verify each result independently after the claim in this turn. Do not say the request is complete until final verification passes.${autoApplyNote}\n${JSON.stringify({ plan: view, attempt })}`;
+  const attemptNote = attempt
+    ? ' You hold an open claim. Submit plans.report for it before you reply, with the honest outcome.'
+    : '';
+  const answerNote = view.planning?.prerequisites.some(check => check.userInput && check.status !== 'verified')
+    ? ' If this message answers an unresolved userInput check, mark it verified with plans.update, resume with plans.start, and continue the work. Otherwise ask for it.'
+    : '';
+  return `Existing saved plan and main-agent claim. Continue the same plan when this request asks to act on it; a changed user request takes priority. Plan-only mode never permits execution. Claim ready work with plans.claim, use normal tools, and submit plans.report with fresh receipt evidence. Use plans.read to review delegated results, never as proof. Verify each result independently after the claim in this turn. Do not say the request is complete until final verification passes.${autoApplyNote}${attemptNote}${answerNote}\n${JSON.stringify({ plan: view, attempt })}`;
 };
+
+async function unresolvedChecks(tx: Transaction, planId: string) {
+  const planning = planSpecificationSchema
+    .nullable()
+    .parse(
+      (await tx.client.query(`SELECT planning FROM ${relation(tx, 'tf_agent_plans')} WHERE id=$1`, [planId])).rows[0]
+        ?.planning ?? null,
+    );
+  const open = (planning?.prerequisites ?? []).filter(check => check.status !== 'verified' && !check.optional);
+  const list = (checks: typeof open) => checks.map(check => `- ${check.title}: ${check.reason}`).join('\n');
+  const questions = open.filter(check => check.userInput);
+  const others = open.filter(check => !check.userInput);
+  return [
+    ...(questions.length ? [`Reply in this chat with:\n${list(questions)}`] : []),
+    ...(others.length ? [`Still blocked:\n${list(others)}`] : []),
+  ].join('\n\n');
+}
 
 export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = async (tx, fence) => {
   const plan = await activePlan(tx, fence, true);
   if (!plan || plan.lifecycle === 'draft' || plan.lifecycle === 'completed') return { kind: 'complete' };
-  if (plan.lifecycle !== 'active')
+  if (plan.lifecycle !== 'active') {
+    const open = plan.lifecycle === 'paused' ? await unresolvedChecks(tx, plan.id) : '';
     return {
       kind: 'complete',
-      text: `The plan is ${plan.lifecycle}. Its remaining requirements are not complete. Review the plan before continuing.`,
+      text: open
+        ? `The plan is paused. ${open}`
+        : `The plan is ${plan.lifecycle}. Its remaining requirements are not complete. Review the plan before continuing.`,
     };
+  }
   const state = z
     .object({
       calls: z.number().int(),
@@ -139,12 +166,15 @@ export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = 
     [plan.id, version, JSON.stringify([...changes, { op: 'lifecycle', to: 'paused', reason: 'progress' }])],
   );
   await notifyPlanChange(tx, fence.workspaceId, { id: plan.id, chatId: fence.conversationId });
+  const open = await unresolvedChecks(tx, plan.id);
   return {
     kind: 'complete',
     text: state.newer
       ? 'The plan is paused for your newer message. Completed actions were kept; the remaining requirements are not complete.'
       : state.incomplete
         ? 'The plan is paused because an action has no confirmed result. Check its existing receipt before retrying; do not repeat the action.'
-        : 'The plan is paused. Remaining work needs a decision, a prerequisite, or a checked worker result. Review the plan before continuing.',
+        : open
+          ? `The plan is paused. ${open}`
+          : 'The plan is paused. Remaining work needs a decision, a prerequisite, or a checked worker result. Review the plan before continuing.',
   };
 };

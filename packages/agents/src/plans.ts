@@ -46,6 +46,7 @@ import {
   planSpecificationSchema,
   planReportSchema,
   planLifecycleSchema,
+  recordUserAnswers,
   validatePlanning,
   type PlanActor,
   type PlanNode,
@@ -580,6 +581,22 @@ export function createAgentPlans(
       ],
     );
   }
+  async function isStarterTurn(
+    tx: AgentTransaction,
+    plan: { chatId: string; starterMembershipId: string },
+    turnId: string,
+  ) {
+    return Boolean(
+      (
+        await tx.client.query(
+          `SELECT 1 FROM ${relation(tx, 'tf_conversation_turns')} t
+          JOIN ${relation(tx, 'tf_conversation_messages')} m ON m.id=t.source_message_id AND m.conversation_id=t.conversation_id
+          WHERE t.id=$1 AND t.conversation_id=$2 AND m.membership_id=$3 AND m.author_kind='human'`,
+          [uuidSchema.parse(turnId), plan.chatId, plan.starterMembershipId],
+        )
+      ).rowCount,
+    );
+  }
   async function pauseReason(tx: AgentTransaction, plan: PlanRow) {
     if (plan.lifecycle !== 'paused') return null;
     const reason = (
@@ -784,17 +801,13 @@ export function createAgentPlans(
         )
           throw new AgentPlanError('plan-open');
         if (command.document && !revisions) throw new AgentPlanError('document-unavailable');
-        const built = buildInitialPlan(command);
+        const built = buildInitialPlan({
+          ...command,
+          planning: recordUserAnswers(command.planning, undefined, sourceTurnId),
+        });
         if (
           sourceTurnId &&
-          !(
-            await tx.client.query(
-              `SELECT 1 FROM ${relation(tx, 'tf_conversation_turns')} t
-          JOIN ${relation(tx, 'tf_conversation_messages')} m ON m.id=t.source_message_id AND m.conversation_id=t.conversation_id
-          WHERE t.id=$1 AND t.conversation_id=$2 AND m.membership_id=$3 AND m.author_kind='human'`,
-              [uuidSchema.parse(sourceTurnId), chatId, actor.membershipId],
-            )
-          ).rowCount
+          !(await isStarterTurn(tx, { chatId, starterMembershipId: actor.membershipId }, sourceTurnId))
         )
           throw new AccessDenied();
         for (const check of command.planning?.prerequisites ?? [])
@@ -849,6 +862,7 @@ export function createAgentPlans(
       requestId: string,
       input: unknown,
       planActor: PlanActor = { kind: 'coordinator' },
+      sourceTurnId: string | null = null,
     ) {
       const command = updatePlanSchema.parse(input);
       return transaction(workspaceId, user, async (tx, actor) => {
@@ -900,7 +914,11 @@ export function createAgentPlans(
           actor: planActor,
           specialists: new Set([...existing, ...command.specialists].map(item => item.key)),
         });
-        const planning = command.planning ?? plan.planning ?? undefined;
+        const answering =
+          command.planning && sourceTurnId && (await isStarterTurn(tx, plan, sourceTurnId)) ? sourceTurnId : null;
+        const planning = command.planning
+          ? recordUserAnswers(command.planning, plan.planning ?? undefined, answering)
+          : (plan.planning ?? undefined);
         validatePlanning(result.nodes, planning, plan.planning ?? undefined);
         for (const check of planning?.prerequisites ?? [])
           await requirePlanEvidence(tx, actor, plan, check.evidence, check.status === 'verified');
@@ -1006,8 +1024,11 @@ export function createAgentPlans(
         if (plan.version !== command.expectedVersion) throw new AgentPlanError('version-conflict');
         const revisions = tx.commonVersion >= planApprovalVersion;
         const pause = await pauseReason(tx, plan);
-        const action =
-          command.action !== 'approve'
+        const continues =
+          command.action === 'start' && Boolean(sourceTurnId) && plan.lifecycle === 'paused' && pause === 'progress';
+        const action = continues
+          ? 'resume'
+          : command.action !== 'approve'
             ? command.action
             : plan.lifecycle === 'draft'
               ? 'start'
@@ -1019,7 +1040,7 @@ export function createAgentPlans(
           if (command.contentRevision !== plan.contentRevision) throw new AgentPlanError('revision-conflict');
           if (command.budget && plan.lifecycle !== 'paused') throw new PlanGraphError('invalid-transition');
         } else if (
-          (command.action === 'start' && revisions) ||
+          (command.action === 'start' && revisions && !continues) ||
           (command.action === 'resume' && pause === 'awaiting-approval')
         )
           throw new AgentPlanError('approval-required');

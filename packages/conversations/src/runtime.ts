@@ -911,13 +911,14 @@ export function createConversationExecutor(
           titled = false;
           sources = [];
         }
+        let planStatus: string | undefined;
         if (!chat.slack && !chat.context && !source.planningMode && replied) {
           const next = await planning?.finish?.(tx, fence);
           if (next?.kind === 'continue') {
             await changed(tx, fence);
             return 'retry';
           }
-          if (next?.kind === 'complete' && next.text) text = next.text;
+          if (next?.kind === 'complete' && text !== privateReply) planStatus = next.text;
         }
         const messageId = randomUUID();
         const built = replyLayout(answerLayout, text, messageId);
@@ -944,6 +945,12 @@ export function createConversationExecutor(
             `INSERT INTO ${table(tx, 'tf_conversation_parts')} (conversation_id, message_id, ordinal, kind, text, layout) VALUES ($1,$2,$3,'layout',$4,$5)`,
             [fence.conversationId, messageId, ordinal++, layoutText(layout), JSON.stringify(layout)],
           );
+        for (const text of planStatus ? replyParts(planStatus) : []) {
+          await tx.client.query(
+            `INSERT INTO ${table(tx, 'tf_conversation_parts')} (conversation_id, message_id, ordinal, kind, text) VALUES ($1,$2,$3,'text',$4)`,
+            [fence.conversationId, messageId, ordinal++, text],
+          );
+        }
         if (tx.commonVersion >= 113 && !chat.project_id && !chat.slack && !chat.context && !chat.standalone) {
           const links = (
             await tx.client.query<{ action: string; url: string }>(
@@ -1057,7 +1064,7 @@ export function createConversationExecutor(
               ? 'credits-exhausted'
               : (modelFailure ??
                 (denied
-                  ? cause === 'source-changed'
+                  ? cause === 'source-changed' || cause === 'source-limit'
                     ? cause
                     : 'access-denied'
                   : (cause ?? (exhausted ? 'attempts-exhausted' : 'transient-failure'))))),
@@ -1402,11 +1409,11 @@ export function createConversationExecutor(
                           return 'retry';
                         }
                         const id = randomUUID();
-                        const text =
-                          nextPlan?.text ??
-                          (action.status === 'sent'
+                        const confirmed =
+                          action.status === 'sent'
                             ? 'Slack confirmed the requested action.'
-                            : `Slack action ${action.status}. No automatic resend will occur.`);
+                            : `Slack action ${action.status}. No automatic resend will occur.`;
+                        const text = nextPlan?.text ? `${confirmed}\n\n${nextPlan.text}` : confirmed;
                         await tx.client.query(
                           `INSERT INTO ${table(tx, 'tf_conversation_messages')} (id,conversation_id,sequence,author_kind) VALUES ($1,$2,$3,'assistant')`,
                           [id, work.conversationId, chat.next_message_sequence],

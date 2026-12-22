@@ -35,7 +35,7 @@ import {
 import { publicSourceUrl } from './tool-sources.ts';
 import { requireDraftSources } from './draft-sources.ts';
 import type { SlackActionsFactory } from './slack-actions.ts';
-import { chatFileBytes, chatJobMs, chatMachineMs, type ChatExecution } from './chat-execution.ts';
+import { chatFileBytes, chatJobMs, chatMachineMs, chatRunBytes, type ChatExecution } from './chat-execution.ts';
 import { readRecord } from '@tulipfarm/tables/store';
 import { formatTaskKey, taskNumberOf } from '@tulipfarm/tables/task-keys';
 import { taskFields } from '@tulipfarm/tables/tasks-table';
@@ -278,8 +278,16 @@ export function createChatToolSubsystems(deps: {
               };
               return false;
             }
+            if (read.bytes.byteLength > chatFileBytes) {
+              refusal = {
+                error: 'inputs-too-large',
+                source,
+                instruction: `Nothing ran. ${read.name} is over the 10 MB limit for one file.`,
+              };
+              return false;
+            }
             inputBytes += read.bytes.byteLength;
-            if (inputBytes > 2 * chatFileBytes) {
+            if (inputBytes > chatRunBytes) {
               refusal = {
                 error: 'inputs-too-large',
                 instruction: 'Nothing ran. Inputs are limited to 200 MiB per run.',
@@ -524,7 +532,7 @@ export function createChatToolSubsystems(deps: {
       } else {
         const { tool: _tool, planId, ...update } = call;
         await inChat(planId);
-        receipt = await plans.update(workspaceId, actor.userId, planId, callId, update);
+        receipt = await plans.update(workspaceId, actor.userId, planId, callId, update, undefined, origin.turnId);
       }
       await wakePlan?.(workspaceId, receipt.id).catch(() => undefined);
       return { result: { planId: receipt.id, version: receipt.version, added: receipt.added }, sources: chat };

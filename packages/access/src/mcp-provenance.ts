@@ -1,7 +1,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { escapeIdentifier } from 'pg';
 import { z } from 'zod';
-import { AccessDenied, McpEgressDenied, unhandledActor, type Actor, type AuthorizationTransaction } from './index.ts';
+import {
+  AccessDenied,
+  McpEgressDenied,
+  SourceLimitExceeded,
+  unhandledActor,
+  type Actor,
+  type AuthorizationTransaction,
+} from './index.ts';
 import {
   fileReadReceiptSchema,
   sourceDependencySchema,
@@ -21,12 +28,11 @@ const referenceSchema = z.union([
   z.strictObject({ kind: z.literal('file'), fileId: uuidSchema, read: fileReadReceiptSchema.optional() }),
   taskGoogleFileSourceSchema,
 ]);
-const referencesSchema = z.array(referenceSchema).max(1000);
 const allowedSchema = z.object({ allowed: z.boolean() });
 const skillReferencesSchema = z.array(z.object({ id: z.string(), revision: z.string() }));
 const webPagesSchema = z.array(z.object({ url: z.string() }));
 const tableIdsSchema = z.array(z.object({ id: uuidSchema }));
-const unboundedReferencesSchema = z.array(referenceSchema);
+const referencesSchema = z.array(referenceSchema);
 type McpSource = z.infer<typeof mcpSourceDependencySchema>;
 const context = new AsyncLocalStorage<readonly McpSource[]>();
 const table = (tx: AuthorizationTransaction, name: string) =>
@@ -206,26 +212,32 @@ async function sourceClosure(
   drafts = true,
   savedDefinitions = true,
 ): Promise<SourceDependency[]> {
-  const pending = referencesSchema.parse(sources);
+  const pending: z.infer<typeof referenceSchema>[] = [];
   const visited = new Set<string>();
-  const edges = new Map<string, string[]>();
+  let restricted = 0;
+  const edges = new Map<string, Set<string>>();
   let parent: string | undefined;
   const retained = new Map<string, SourceDependency>();
   const installed = prefetch?.installed ?? new Map<string, boolean>();
   const has = (name: string) => tableInstalled(tx, installed, name);
   function append(value: unknown) {
-    const children = referencesSchema.parse(value);
-    if (parent) edges.set(parent, [...(edges.get(parent) ?? []), ...children.map(child => JSON.stringify(child))]);
-    pending.push(...children);
+    const children = parent ? (edges.get(parent) ?? new Set<string>()) : undefined;
+    if (parent && children) edges.set(parent, children);
+    for (const source of referencesSchema.parse(value)) {
+      const key = JSON.stringify(source);
+      children?.add(key);
+      if (visited.has(key)) continue;
+      if (source.kind !== 'public-web' && ++restricted > 1000) throw new SourceLimitExceeded();
+      visited.add(key);
+      pending.push(source);
+    }
   }
+  append(sources);
   for (let index = 0; index < pending.length; index++) {
     const source = pending[index];
     if (!source) throw new AccessDenied();
     const key = JSON.stringify(source);
-    if (visited.has(key)) continue;
-    visited.add(key);
     parent = key;
-    if (visited.size > 1000 || pending.length > 10000) throw new AccessDenied();
     if (
       !full &&
       source.kind !== 'mcp-integration' &&
@@ -531,7 +543,7 @@ export async function hasMcpDerivedSources(tx: AuthorizationTransaction, sources
 
 export async function requireNoMcpDerived(tx: AuthorizationTransaction, sources: unknown = [], actor?: Actor) {
   denyMcpEgress();
-  if (unboundedReferencesSchema.parse(sources).some(source => source.kind === 'private-task')) throw new AccessDenied();
+  if (referencesSchema.parse(sources).some(source => source.kind === 'private-task')) throw new AccessDenied();
   if ((await mcpSourceClosure(tx, sources)).length) throw new McpEgressDenied();
   if (!actor) return;
   switch (actor.kind) {

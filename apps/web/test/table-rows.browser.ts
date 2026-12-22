@@ -436,6 +436,7 @@ try {
   await rows.getByText('No rows yet', { exact: true }).waitFor();
   await rows.getByText(/Add one here, or ask the assistant/).waitFor();
   assert.equal(await addRow.count(), 1, 'Empty table offers one Add row action');
+  await rows.getByRole('columnheader', { name: 'Subject' }).waitFor();
 
   await addRow.click();
   const editor = page.getByRole('form', { name: 'Add row', exact: true });

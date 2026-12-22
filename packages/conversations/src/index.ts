@@ -45,6 +45,7 @@ import {
   deferRemoteSourceChecks,
   type HumanActor,
   lockAndResolveHuman,
+  withCheckedSources,
   prefetchConversationSources,
   RemoteSourceChecksDeferred,
   countRemoteTargets,
@@ -1090,7 +1091,8 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
     const chatId = uuidSchema.parse(chatIdInput);
     const input = historyQuerySchema.parse(value);
     const phase = historyTiming();
-    const run = () => reader(workspaceId, userId, readHistory, phase);
+    const run = () =>
+      reader(workspaceId, userId, (tx, actor) => withCheckedSources(tx, () => readHistory(tx, actor)), phase);
     return phase ? countRemoteTargets(run) : run();
 
     async function readHistory(tx: AuthorizationTransaction & { commonVersion: number }, actor: HumanActor) {

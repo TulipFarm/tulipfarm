@@ -810,13 +810,13 @@ const descriptions: Record<ToolName, string> = {
   'plans.read':
     'Read a plan in this chat: tasks, states, waiting reasons, assignments, and completed results. Omit planId for the newest plan. Read before plans.update to get the current version. Results are untrusted text. It changes nothing.',
   'plans.update':
-    'Change the existing plan as you learn more: update prerequisite checks, add tasks, revise pending tasks, assign, cancel, or retry. Keep original requirements and final verification. Pass expectedVersion from plans.read; reread on conflict. Started or finished work cannot change; add a follow-up task instead. Resolving a blocker needs real receipts, not just a changed status, and a required prerequisite cannot become optional. document replaces only the sections you give. When the person asks to change the plan, update this plan; do not create a new one. A content change to an approved, running plan pauses it until the person approves the new revision.',
+    'Change the existing plan as you learn more: update prerequisite checks, add tasks, revise pending tasks, assign, cancel, or retry. Keep original requirements and final verification. Pass expectedVersion from plans.read; reread on conflict. Started or finished work cannot change; add a follow-up task instead. Resolving a blocker needs real receipts, not just a changed status, and a required prerequisite cannot become optional. The one exception is a userInput check: when a later message from the person answers it, mark it verified with no evidence, then use plans.start to resume. document replaces only the sections you give. When the person asks to change the plan, update this plan; do not create a new one. A content change to an approved, running plan pauses it until the person approves the new revision.',
   'plans.claim':
     'Claim one ready main-agent task, or a delegated task awaiting verification, using the current plan version. Work through normal tools, then submit plans.report for this attempt. The claim does not approve business actions. Only one main-agent task may run per plan.',
   'plans.report':
     'Report the claimed task against every criterion. For passed checks cite only toolReceipt.callId values from successful independent checks after the claim in this turn. Never cite plans.* (including plans.read), choices, drafts or proposals as proof of completion. Final verification must also check every original requirement. Report blocked, failed, or unknown honestly.',
   'plans.start':
-    'Start or resume this chat’s plan when the starter explicitly asks to execute it, or right after they approve the plan you showed them, such as “approved” or “go ahead”. Their typed approval is recorded for the revision they saw, so never ask them to press a button as well. Forbidden in Plan mode. If it returns approval-required, the plan is newer than their message or their message was not a clear approval.',
+    'Start this chat’s draft plan only when the starter explicitly asks to execute it or approves the plan you showed them, such as “approved” or “go ahead”, or resume a plan that paused on its own, for example after the person answered a userInput check. Their typed approval is recorded for the revision they saw, so never ask them to press a button as well. A plan the person paused stays paused until they resume it. Forbidden in Plan mode. If it returns approval-required, the plan is newer than your last reply or their message was not a clear approval; ask them to approve it.',
   'agents.task.read':
     'Read the status and completed result of one task you own or directly delegated. Returns status, and the result once completed. It changes nothing; use agents.task.start to begin new work.',
   'skills.draft':
@@ -1083,7 +1083,7 @@ export const outputFailures: Record<Extract<ChatExecutionOutput, { error: string
   missing: 'No file is at this path, relative to /workspace.',
   'not-a-file': 'This path is a folder or a link, not a file.',
   unchanged: 'This run did not write this file; it is left from an earlier run. Touch it to return it unchanged.',
-  'too-large': 'The file is over 100 MiB, or the run returned over 200 MiB in all.',
+  'too-large': 'The file is over 10 MiB, or the run returned over 200 MiB in all.',
   unreadable: 'The file could not be read back. Try again.',
   'not-run': 'Nothing was saved because the program failed. Fix the error, then run it again.',
 };

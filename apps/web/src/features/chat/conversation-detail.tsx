@@ -1057,11 +1057,11 @@ export function ConversationDetail({
                   ? 'Reply…'
                   : 'Reply — / for commands, @ for files, agents, or people'
           }
-          mode={!sharedChat && !agent && !compact ? { value: mode, onChange: handleModeChange } : undefined}
+          mode={!sharedChat && !compact ? { value: mode, onChange: handleModeChange } : undefined}
           onOpenCommands={!compact ? skills.toggle : undefined}
           commandsOpen={!!skills.suggestion}
           codeHeader={
-            !sharedChat && !agent && !compact && mode === 'code' ? (
+            !sharedChat && !compact && mode === 'code' ? (
               <CodeSessionBar
                 workspaceId={workspace.id}
                 workspaceSlug={workspaceSlug}
@@ -1073,14 +1073,14 @@ export function ConversationDetail({
             ) : undefined
           }
           sendDisabledReason={
-            !sharedChat && !agent && !compact && mode === 'code'
+            !sharedChat && !compact && mode === 'code'
               ? !codeStartInput
                 ? 'Select a repository to start a code session'
                 : (codeAvailability?.unavailableReason ?? undefined)
               : undefined
           }
           codeNotice={
-            !sharedChat && !agent && !compact && mode === 'code' ? (
+            !sharedChat && !compact && mode === 'code' ? (
               <CodeSessionNotice
                 workspaceSlug={workspaceSlug}
                 availability={codeAvailability}
@@ -1090,7 +1090,7 @@ export function ConversationDetail({
             ) : undefined
           }
           codeAgentPicker={
-            !sharedChat && !agent && !compact && mode === 'code' ? (
+            !sharedChat && !compact && mode === 'code' ? (
               <CodeAgentPicker
                 value={codeDraft.codingAgent}
                 availability={codeAvailability}

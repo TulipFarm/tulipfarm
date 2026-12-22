@@ -24,7 +24,9 @@ import { sourceDependencySchema } from './results.ts';
 import { standaloneTurn, turnRequester } from './turn-requester.ts';
 import { chatAccess } from './chat-access.ts';
 
-const sourceDependenciesSchema = z.array(sourceDependencySchema);
+const sourceDependenciesSchema = z
+  .array(sourceDependencySchema)
+  .transform(sources => [...new Map(sources.map(source => [JSON.stringify(source), source])).values()]);
 const slackRootSchema = z.object({ installation_id: z.uuid() }).optional();
 export const followUpSourcesVersion = 54;
 

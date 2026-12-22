@@ -13,6 +13,7 @@ import {
 } from '@tulipfarm/access';
 import { sourceDependencySchema, type SourceDependency } from '@tulipfarm/access/source-dependencies';
 import { authorizeChat } from '@tulipfarm/conversations/chat-access';
+import { createConversations } from '@tulipfarm/conversations';
 import { ConversationConflict } from '@tulipfarm/conversations/contracts';
 import { turnRequester } from '@tulipfarm/conversations/turn-requester';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
@@ -39,6 +40,7 @@ import {
   type PlanTaskState,
   type PlanWorkerReport,
 } from './plan-contracts.ts';
+import { settledPlanApprovals, type SettledApproval } from './plan-approvals.ts';
 import { requirePlanEvidence } from './plan-evidence.ts';
 import {
   loadTasks,
@@ -50,6 +52,7 @@ import {
   toNode,
   wakePlanWait,
 } from './plans.ts';
+import { boundRuntime } from './task-approval-gate.ts';
 import { currentActivation, relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { AgentTaskError } from './task-contracts.ts';
 import type { createAgentTasks } from './tasks.ts';
@@ -323,7 +326,7 @@ export function createPlanRuntime(
   runtime: AgentStorage,
   tasks?: Pick<ReturnType<typeof createAgentTasks>, 'startForWorkflow' | 'readResult'>,
 ) {
-  function system<T>(workspaceId: string, operation: (tx: AgentTransaction) => Promise<T>) {
+  function system<T>(workspaceId: string, operation: (tx: AgentTransaction & { commonVersion: number }) => Promise<T>) {
     return runtime.transaction(uuidSchema.parse(workspaceId), planCompatibility, async tx => {
       await lockAuthorization(tx, 'read');
       return operation(tx);
@@ -683,6 +686,11 @@ export function createPlanRuntime(
         lifecycle = 'paused';
         lifecycleChanges.push({ op: 'lifecycle', to: 'paused', reason: 'starter-access' });
       }
+      const settled =
+        lifecycle === 'active' && actor && plan.planning && !(await liveReply(tx, plan))
+          ? await settledPlanApprovals(tx, actor, plan)
+          : [];
+      for (const item of settled) setState(item.task, 'pending', null);
       for (const change of advancePlan([...nodes.values()])) setState(change.key, change.to, change.reason);
 
       const open = await loadAttempts(tx, plan.id, true);
@@ -790,6 +798,15 @@ export function createPlanRuntime(
           lifecycleChanges.push({ op: 'lifecycle', to: 'paused', reason: 'budget' });
         }
       }
+      if (settled.length && actor && lifecycle === 'active') {
+        if (
+          !settled.some(item => item.applied || item.replaced) ||
+          !(await continueAfterApproval(tx, workspaceId, actor, plan, settled))
+        ) {
+          lifecycle = 'paused';
+          lifecycleChanges.push({ op: 'lifecycle', to: 'paused', reason: 'progress' });
+        }
+      }
       const finalNodes = [...nodes.values()];
       const outcome = summarizePlan(finalNodes, plan.planning ?? undefined).outcome;
       const repairable =
@@ -877,6 +894,61 @@ export function createPlanRuntime(
         ).rows[0],
       );
     return row?.exhausted ?? false;
+  }
+
+  async function liveReply(tx: AgentTransaction, plan: { chatId: string }) {
+    return Boolean(
+      (
+        await tx.client.query(
+          `SELECT 1 FROM ${relation(tx, 'tf_conversation_turns')} WHERE conversation_id=$1 AND status IN ('queued','processing','waiting','reconciling') LIMIT 1`,
+          [plan.chatId],
+        )
+      ).rowCount,
+    );
+  }
+
+  async function continueAfterApproval(
+    tx: AgentTransaction & { commonVersion: number },
+    workspaceId: string,
+    actor: HumanActor,
+    plan: Plan,
+    settled: readonly SettledApproval[],
+  ) {
+    const outcomes = settled.map(item => {
+      const counts = [
+        `${item.applied} applied`,
+        ...(item.replaced ? [`${item.replaced} replaced by a newer proposal`] : []),
+        ...(item.declined ? [`${item.declined} declined or expired`] : []),
+        ...(item.failed ? [`${item.failed} failed`] : []),
+      ].join(', ');
+      return `${item.title}: ${counts}`;
+    });
+    const messageId = randomUUID();
+    await tx.client.query('SAVEPOINT plan_continuation');
+    try {
+      const { turnId } = await createConversations(boundRuntime(tx, workspaceId)).send(
+        workspaceId,
+        actor.userId,
+        plan.chatId,
+        {
+          commandId: messageId,
+          messageId,
+          mode: 'normal',
+          parts: [{ kind: 'text', text: `Continue the plan. Approval results: ${outcomes.join('; ')}.` }],
+        },
+      );
+      await tx.client.query(`UPDATE ${relation(tx, 'tf_conversation_turns')} SET plan_id=$2 WHERE id=$1`, [
+        turnId,
+        plan.id,
+      ]);
+      await tx.client.query('RELEASE SAVEPOINT plan_continuation');
+      return true;
+    } catch (error) {
+      if (!(error instanceof AccessDenied) && !(error instanceof ConversationConflict)) throw error;
+      await tx.client.query('ROLLBACK TO SAVEPOINT plan_continuation');
+      await tx.client.query('RELEASE SAVEPOINT plan_continuation');
+      return false;
+    }
   }
 
   async function ownerEnded(tx: AgentTransaction, plan: { id: string; chatId: string }) {
@@ -1176,14 +1248,15 @@ export function createPlanRuntime(
       });
     },
     async due(workspaceId: string, after?: string) {
-      return runtime.transaction(uuidSchema.parse(workspaceId), planCompatibility, async tx =>
-        z
+      return runtime.transaction(uuidSchema.parse(workspaceId), planCompatibility, async tx => {
+        const plans = z
           .array(
             z.object({
               id: uuidSchema,
               version: z.number().int().nonnegative(),
               quiet: z.boolean(),
               liveOwners: z.number().int().nonnegative(),
+              approvals: z.boolean(),
             }),
           )
           .parse(
@@ -1194,13 +1267,22 @@ export function createPlanRuntime(
                 CASE WHEN p.planning IS NULL THEN 0 ELSE (SELECT count(*)::integer FROM ${relation(tx, 'tf_conversation_turns')} t
                   WHERE t.conversation_id=p.conversation_id AND t.status IN ('queued','processing','waiting','reconciling')
                     AND (t.plan_id=p.id OR t.id=p.source_turn_id
-                      OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_attempts')} a WHERE a.plan_id=p.id AND a.turn_id=t.id))) END AS "liveOwners"
+                      OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_attempts')} a WHERE a.plan_id=p.id AND a.turn_id=t.id))) END AS "liveOwners",
+                EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_tasks')} w WHERE w.plan_id=p.id AND w.coordinator AND w.state='waiting-approval') AS approvals
                 FROM ${relation(tx, 'tf_agent_plans')} p WHERE p.lifecycle='active' AND ($1::uuid IS NULL OR p.id>$1) ORDER BY p.id LIMIT 100`,
                 [after ?? null],
               )
             ).rows,
-          ),
-      );
+          );
+        const due = [];
+        for (const { approvals, ...item } of plans) {
+          const plan = approvals && item.quiet && !item.liveOwners ? await loadPlan(tx, item.id, false) : null;
+          const actor = plan ? await starter(tx, plan) : null;
+          const settled = plan && actor ? await settledPlanApprovals(tx, actor, plan) : [];
+          due.push({ ...item, quiet: item.quiet && !settled.length });
+        }
+        return due;
+      });
     },
     advance,
     async step(
