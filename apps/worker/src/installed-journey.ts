@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { beginExecution, type Config } from './runtime-executor.ts';
+import { campaignSpend } from './shared-spend.ts';
 import { packageIdentity, systemPackageCompatibility } from '@tulipfarm/agents/system-packages';
 import { createTableService } from '@tulipfarm/tables/service';
 import type { createWorkflows } from '@tulipfarm/workflows';
@@ -67,7 +68,7 @@ export function installedJourney(
       !binding ||
       binding.step !== stepId ||
       binding.provider.step !== stepId ||
-      initial.version < 166 ||
+      initial.version < (stepId === 'publish' ? 172 : 166) ||
       initial.rows.length !== 1 ||
       installation.id !== binding.installationId ||
       binding.userId !== userId ||
@@ -98,14 +99,28 @@ export function installedJourney(
       const cell = values[packageIdentity(installationId, `field:${spec.table}:${key}`)];
       return cell?.kind !== 'text' || cell.value !== value;
     });
-    const operation = differences.some(([key]) => !repairs[key]) ? `${stepId}:${recordId}` : spec.operation;
+    const identity = () =>
+      stepId === 'publish' ? (provider.publication?.(recordId) ?? spec.operation) : spec.operation;
+    const publication = identity();
+    const operation = differences.some(([key]) => !repairs[key]) ? `${stepId}:${recordId}` : publication;
+    const spending = {
+      operation,
+      sponsor: installation.membership_id,
+      campaign: installationId,
+      parent: runId,
+      child: packageIdentity(runId, stepId),
+    };
     const compatibility = { minimum: 166, maximum: commonCompatibility.maximum };
     const lease = await beginExecution(runtime, { workspaceId, runId, stepId }, binding.executor);
     const clock = binding.now ?? Date.now;
     const current = async () => {
       const row = await tables.read(workspaceId, userId, { tableId, recordId, revision });
       return (
-        row && isDeepStrictEqual(row.values, values) && isDeepStrictEqual(initial, await lookup()) && provider.current()
+        row &&
+        isDeepStrictEqual(row.values, values) &&
+        isDeepStrictEqual(initial, await lookup()) &&
+        provider.current() &&
+        identity() === publication
       );
     };
     for (let pass = 0; pass < 20; pass++) {
@@ -187,6 +202,7 @@ export function installedJourney(
             mode === 'block' || now >= takeover + windowMs ? 'blocked' : now >= escalation ? 'escalated' : 'waiting',
         };
       };
+      let publicationDisposition: 'unknown' | 'absent' | undefined;
       async function decide() {
         if (invalid || provider.revoked()) return hold('changed input, authority or provider evidence', 'block');
         for (const [key, value] of differences) {
@@ -204,7 +220,11 @@ export function installedJourney(
         if (unresolved) {
           const status = provider.disposition(unresolved);
           if (status === 'done') return hold(`missing receipt for completed ${next}`, 'block');
-          if (status === 'unknown') return hold(`uncertain ${next}`, 'escalate');
+          if (status === 'unknown') {
+            if (next === 'published') publicationDisposition = 'unknown';
+            return hold(`uncertain ${next}`, 'escalate');
+          }
+          if (next === 'published') publicationDisposition = 'absent';
           if (unresolved.attempt >= 2 || now > unresolved.deadline) {
             if (next === 'published' && !(await lease.dispatch(() => provider.release(unresolved))))
               return hold('unsettled reservation', 'escalate');
@@ -231,16 +251,61 @@ export function installedJourney(
           pending: { operation, action: next, attempt, deadline },
         };
       }
-      const outcome = await decide();
+      let outcome = await decide();
+      let spendingBlocked = false;
       if (outcome.status === 'observed') continue;
       const saved = await runtime.transaction(workspaceId, compatibility, async tx => {
         await lease.guard(tx);
         const ledger = qualified(tx.schema, 'tf_journey_outcomes');
         await tx.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`${workspaceId}:${operation}`]);
+        if (stepId === 'publish') {
+          await tx.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,1))', [`${workspaceId}:${recordId}`]);
+          const mismatch = await tx.client.query(
+            `SELECT 1 FROM ${ledger} WHERE installation_id=$1 AND record_id=$2 AND operation<>$3 LIMIT 1`,
+            [installationId, recordId, operation],
+          );
+          if (mismatch.rowCount) return 'conflict';
+        }
         const latest = (
           await tx.client.query(`SELECT id FROM ${ledger} WHERE operation=$1 ORDER BY id DESC LIMIT 1`, [operation])
         ).rows[0];
         if (latest?.id !== previous?.id) return false;
+        if (stepId === 'publish' && !invalid) {
+          const claim = 'pending' in outcome ? outcome.pending : undefined;
+          const settlement = records.find(record => record.data.action === 'spend-settled');
+          if (
+            pending &&
+            publicationDisposition &&
+            !(await campaignSpend(tx, spending, {
+              kind: publicationDisposition,
+              reference: `publisher:${publicationDisposition}:${pending.attempt}`,
+            }))
+          ) {
+            outcome = hold('unmatched reservation', 'block');
+          } else if (settlement) {
+            if (
+              !(await campaignSpend(tx, spending, {
+                kind: 'settled',
+                cents: Number(settlement.data.cents),
+                reference: `ledger:${settlement.data.post}`,
+              }))
+            )
+              outcome = hold('unmatched charge', 'block');
+          } else if (outcome.status === 'pending' && (claim?.action === 'reserved' || claim?.action === 'published')) {
+            if (
+              !(await campaignSpend(tx, spending, {
+                kind: 'reserve',
+                cents: Number(journeys.publish.input.cents),
+                retry: claim.action === 'published' && claim.attempt === 2,
+                onLimit: () => {
+                  spendingBlocked = true;
+                },
+              }))
+            ) {
+              outcome = hold(spendingBlocked ? 'campaign spending limit' : 'reservation authority', 'block');
+            }
+          }
+        }
         if (!isDeepStrictEqual(prior, outcome))
           await tx.client.query(
             `INSERT INTO ${ledger}(installation_id,run_id,record_id,membership_id,operation,outcome) VALUES($1,$2,$3,$4,$5,$6)`,
@@ -248,9 +313,16 @@ export function installedJourney(
           );
         return true;
       });
+      if (saved === 'conflict') return { status: 'blocked', text: `Reconcile existing operation with ${spec.owner}.` };
       if (!saved) continue;
       if (outcome.status === 'recorded') continue;
       if (outcome.status === 'blocked' || outcome.status === 'verified') await lease.check('report');
+      if (spendingBlocked)
+        return {
+          status: 'blocked',
+          reason: 'campaign-spending-limit',
+          text: 'Campaign blocked by the spending limit. Check available funds and outstanding holds before requesting a new publication.',
+        };
       if (outcome.status === 'blocked') return { status: 'blocked', text: JSON.stringify(outcome) };
       if (outcome.status === 'verified')
         return (await current()) ? { status: 'completed', text: JSON.stringify(outcome) } : failed;

@@ -27,6 +27,7 @@ import { salesSandbox } from '../scripts/sales-local.ts';
 import { installedJourney } from '../src/installed-journey.ts';
 import { localJourney } from '../scripts/journey-local.ts';
 import { journeys } from '../src/business-journey.ts';
+import { campaignSpend } from '../src/shared-spend.ts';
 import { beginExecution, runtimeExecutor } from '../src/runtime-executor.ts';
 import { schedule } from '../src/runtime-scheduler.ts';
 
@@ -174,6 +175,40 @@ for (const step of ['triage', 'readiness', 'execute', 'publish', 'deliver']) {
   });
 }
 
+for (const mode of ['verified', 'unknown'] as const)
+  test(`campaign provider carries only unresolved exposure across UTC midnight: ${mode}`, t => {
+    const db = new DatabaseSync(':memory:');
+    t.after(() => db.close());
+    let provider = localJourney(db, 'publish', mode);
+    const midnight = Math.floor(Date.now() / 86400000) * 86400000;
+    const first = journeys.publish.operation;
+    const second = `publish:${randomUUID()}`;
+    const send = (operation: string, action: string, now: number) =>
+      provider.dispatch({ operation, action, attempt: 1, deadline: now + 300000 }, provider.read(operation), now);
+    assert.ok(provider.observe(first, 'approved', [], midnight - 1));
+    assert.equal(send(first, 'reserved', midnight - 1), 'sent');
+    assert.equal(send(first, 'published', midnight - 1), 'sent');
+    if (mode === 'verified') assert.equal(send(first, 'spend-settled', midnight - 1), 'sent');
+    db.prepare('INSERT INTO publications VALUES(?,?)').run(randomUUID(), second);
+    db.prepare(
+      `INSERT INTO decisions SELECT ?,action,actor,payload,expires FROM decisions WHERE operation=? AND action='approved'`,
+    ).run(second, first);
+    provider = localJourney(db, 'publish', 'verified');
+    assert.ok(provider.observe(second, 'approved', [], midnight - 1));
+    assert.equal(send(second, 'reserved', midnight - 1), 'refused');
+    assert.equal(send(second, 'reserved', midnight), mode === 'verified' ? 'sent' : 'refused');
+    if (mode === 'verified') {
+      assert.equal(send(second, 'published', midnight), 'sent');
+      assert.equal(send(second, 'spend-settled', midnight), 'sent');
+    }
+    assert.equal(
+      db
+        .prepare('SELECT count(*) AS n FROM budgets WHERE remaining=1000 AND held=?')
+        .get(mode === 'verified' ? 0 : 4000).n,
+      4,
+    );
+  });
+
 async function install(t, name) {
   const pkg = JSON.parse(await readFile(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
   const db = await fixture();
@@ -289,10 +324,55 @@ async function install(t, name) {
   return { compiler, view, pkg, runtime, db, schema, w, team };
 }
 
+test('sibling campaign workers cannot allocate the same cents or release unknown exposure at midnight', async t => {
+  const { runtime, w, db, schema, view } = await install(t, 'marketing-campaign-1.0.0');
+  const parent = randomUUID();
+  const scopes = ['one', 'two'].map(operation => ({
+    parent,
+    operation,
+    child: randomUUID(),
+    campaign: view.id,
+    sponsor: w.membershipId,
+  }));
+  const spend = (scope, event) => runtime.transaction(w.id, commonCompatibility, tx => campaignSpend(tx, scope, event));
+  const reserve = { kind: 'reserve', cents: 4000 };
+  const results = await Promise.all(scopes.map(scope => spend(scope, reserve)));
+  assert.equal(results.filter(Boolean).length, 1);
+  const winner = scopes[results.indexOf(true)],
+    other = scopes[results.indexOf(false)];
+  assert.equal(await spend(winner, reserve), true);
+  assert.equal(await spend({ ...winner, child: randomUUID() }, reserve), false);
+  assert.equal(await spend(other, { kind: 'reserve', cents: 4001 }), false);
+  assert.equal(await spend(winner, { kind: 'unknown', reference: 'post-1' }), true);
+  await db.platform.query(`UPDATE ${schema}.tf_shared_spend SET occurred_at=occurred_at-interval '1 day'`);
+  assert.equal(await spend(other, reserve), false);
+  const partial = { kind: 'partial', cents: 1200, reference: 'charge-1' };
+  assert.equal(await spend(winner, partial), true);
+  assert.equal(await spend(winner, partial), true);
+  assert.equal(await spend(winner, { kind: 'absent', reference: 'contradiction' }), false);
+  const latest = async () =>
+    (
+      await db.platform.query(
+        `SELECT held,settled FROM ${schema}.tf_shared_spend WHERE operation=$1 ORDER BY id DESC LIMIT 1`,
+        [winner.operation],
+      )
+    ).rows[0];
+  assert.deepEqual(await latest(), { held: 2800, settled: 1200 });
+  assert.equal(await spend(other, reserve), false);
+  const final = { kind: 'settled', cents: 2200, reference: 'charge-2' };
+  assert.equal(await spend(winner, final), true);
+  assert.equal(await spend(winner, final), true);
+  assert.deepEqual(await latest(), { held: 0, settled: 2200 });
+  assert.equal(await spend(other, reserve), false);
+  await db.platform.query(`UPDATE ${schema}.tf_shared_spend SET occurred_at=occurred_at-interval '1 day'`);
+  assert.equal(await spend(other, reserve), true);
+});
+
 for (const [step, scenario, expected] of [
   ['publish', 'lost', 'verified'],
   ['deliver', 'lost', 'verified'],
   ['publish', 'retry', 'verified'],
+  ['publish', 'siblings', 'verified'],
   ['publish', 'exhausted', 'blocked'],
   ['publish', 'unknown', 'escalated'],
   ['publish', 'no-approval', 'waiting'],
@@ -319,7 +399,7 @@ for (const [step, scenario, expected] of [
       ? 'verified'
       : scenario === 'missing-post'
         ? 'lost'
-        : scenario === 'production' || scenario === 'overspend'
+        : scenario === 'production' || scenario === 'overspend' || scenario === 'siblings'
           ? 'verified'
           : scenario;
     let now = Date.now();
@@ -363,15 +443,17 @@ for (const [step, scenario, expected] of [
           ? { cents: '6000' }
           : {}),
     };
-    await tables.mutate(w.id, w.userId, {
-      kind: 'create',
-      tableId,
-      recordId: randomUUID(),
-      values: Object.fromEntries(
-        Object.entries(fields).map(([key, value]) => [compiler.fieldId(spec.table, key), { kind: 'text', value }]),
-      ),
-      revision: (await tables.describe(w.id, w.userId, { tableId })).revision,
-    });
+    const createBrief = async (recordId: string) =>
+      tables.mutate(w.id, w.userId, {
+        kind: 'create',
+        tableId,
+        recordId,
+        values: Object.fromEntries(
+          Object.entries(fields).map(([key, value]) => [compiler.fieldId(spec.table, key), { kind: 'text', value }]),
+        ),
+        revision: (await tables.describe(w.id, w.userId, { tableId })).revision,
+      });
+    await createBrief(randomUUID());
     await db.databaseAdmin.query(
       `UPDATE ${schema}.tf_workflow_triggers SET next_run_at=clock_timestamp() WHERE workflow_id=$1`,
       [workflowId],
@@ -401,6 +483,30 @@ for (const [step, scenario, expected] of [
     }
     const result = await latest();
     assert.equal(result.status, expected);
+    if (step === 'publish' && (expected === 'verified' || scenario === 'unknown' || scenario === 'exhausted')) {
+      const ledger = await db.platform.query(
+        `SELECT held,settled,state FROM ${schema}.tf_shared_spend WHERE operation=$1 ORDER BY id DESC`,
+        [spec.operation],
+      );
+      assert.equal(
+        ledger.rows.filter(row => row.state === 'reserve').length,
+        ['retry', 'exhausted'].includes(mode) ? 2 : 1,
+      );
+      const audit = await db.platform.query(
+        `SELECT balances FROM ${schema}.tf_shared_spend WHERE operation=$1 ORDER BY id LIMIT 1`,
+        [spec.operation],
+      );
+      assert.deepEqual(audit.rows[0].balances.workspace, { before: 5000, after: 1000 });
+      assert.deepEqual(audit.rows[0].balances.action, { before: 4000, after: 0 });
+      assert.deepEqual(
+        ledger.rows[0],
+        scenario === 'unknown'
+          ? { held: 4000, settled: 0, state: 'unknown' }
+          : scenario === 'exhausted'
+            ? { held: 0, settled: 0, state: 'absent' }
+            : { held: 0, settled: 4000, state: 'settled' },
+      );
+    }
     await execution.verify?.(db, schema, work.runId);
     assert.equal(
       store
@@ -430,6 +536,43 @@ for (const [step, scenario, expected] of [
       assert.equal(records.filter(a => a === spec.effect).length, 1);
       assert.equal(records.at(-1), spec.evidence.at(-1).action);
       if (mode === 'retry') assert.equal(result.attempts[spec.effect], 2);
+      if (scenario === 'siblings') {
+        const second = randomUUID();
+        const publication = `publish:${randomUUID()}`;
+        store.prepare('INSERT INTO publications(record,operation) VALUES(?,?)').run(second, publication);
+        store
+          .prepare(
+            "INSERT INTO decisions SELECT ?,action,actor,payload,expires FROM decisions WHERE operation=? AND action='approved'",
+          )
+          .run(publication, spec.operation);
+        binding.provider = localJourney(store, step, mode);
+        for (const record of [second, randomUUID()]) {
+          const before = (await service.history(w.id, w.userId, workflowId)).runs.map(r => r.id);
+          await createBrief(record);
+          await db.databaseAdmin.query(
+            `UPDATE ${schema}.tf_workflow_triggers SET next_run_at=clock_timestamp() WHERE workflow_id=$1`,
+            [workflowId],
+          );
+          await service.due(w.id);
+          const sibling = (await service.history(w.id, w.userId, workflowId)).runs.find(r => !before.includes(r.id));
+          assert.ok(sibling);
+          for (let i = 0; i < 5; i++) await service.advance({ workspaceId: w.id, runId: sibling.id });
+          const checkpoint = await db.platform.query(
+            `SELECT outcome FROM ${schema}.tf_journey_outcomes WHERE run_id=$1 ORDER BY id DESC LIMIT 1`,
+            [sibling.id],
+          );
+          if (record === second) {
+            assert.equal(checkpoint.rows[0].outcome.operation, publication);
+            assert.match(checkpoint.rows[0].outcome.nextAction, /campaign spending limit/);
+            const denied = (await service.history(w.id, w.userId, workflowId)).runs.find(r => r.id === sibling.id);
+            assert.equal(denied?.status, 'blocked');
+            assert.equal(denied.error, 'campaign-spending-limit');
+            assert.doesNotMatch(JSON.stringify(denied.steps), /marketing-approver-01|guided-demo/);
+          } else assert.equal(checkpoint.rowCount, 0);
+        }
+        assert.equal(store.prepare("SELECT count(*) AS n FROM dispatches WHERE action='published'").get().n, 1);
+        assert.equal(store.prepare('SELECT count(*) AS n FROM dispatches WHERE operation=?').get(publication).n, 0);
+      }
     } else {
       assert.notEqual((await run()).status, 'completed');
       assert.ok(result.owner && result.nextAction);
@@ -749,7 +892,16 @@ for (const [scenario, recipient] of [
     t.diagnostic(JSON.stringify({ scenario, effects: local.effects, evidence: rows }));
   });
 
-for (const scenario of ['missing', 'verified', 'permission', 'approval', 'payment'])
+for (const scenario of [
+  'missing',
+  'verified',
+  'permission',
+  'approval',
+  'payment',
+  'campaign-held',
+  'campaign-paid',
+  'refund-unknown',
+])
   installedCases(`installed support: ${scenario}`, scenario === 'verified', async (t, execution) => {
     const missing = scenario === 'missing';
     const { compiler, view, pkg, runtime, db, schema, w, team } = await install(t, 'support-desk-1.2.0');
@@ -757,6 +909,20 @@ for (const scenario of ['missing', 'verified', 'permission', 'approval', 'paymen
     assert.ok(workflow?.resourceId && workflow.revision);
     const workflowId = workflow.resourceId;
     const local = sandbox('refund', w.id);
+    if (scenario.startsWith('campaign-')) {
+      const scope = {
+        parent: randomUUID(),
+        child: randomUUID(),
+        operation: 'publish:brief-1',
+        campaign: view.id,
+        sponsor: w.membershipId,
+      };
+      await runtime.transaction(w.id, commonCompatibility, async tx => {
+        assert.ok(await campaignSpend(tx, scope, { kind: 'reserve', cents: 4000 }));
+        if (scenario === 'campaign-paid')
+          assert.ok(await campaignSpend(tx, scope, { kind: 'settled', cents: 4000, reference: 'ledger:post-1' }));
+      });
+    }
     local.enabled = true;
     if (scenario !== 'approval') local.approve('finance-01');
     if (scenario === 'permission') local.canResolve = false;
@@ -765,7 +931,15 @@ for (const scenario of ['missing', 'verified', 'permission', 'approval', 'paymen
       workspaceId: w.id,
       installationId: view.id,
       userId: w.userId,
-      providers: local.providers,
+      providers:
+        scenario === 'refund-unknown'
+          ? {
+              ...local.providers,
+              async postRefund() {
+                throw new Error('lost payment response');
+              },
+            }
+          : local.providers,
       executor: execution.initial,
     };
     let starts = 0;
@@ -831,7 +1005,24 @@ for (const scenario of ['missing', 'verified', 'permission', 'approval', 'paymen
       await first.advance(work);
       if (['blocked', 'completed'].includes((await runs())[0].status)) break;
     }
+    const spending = await db.platform.query(
+      `SELECT state,held,settled FROM ${schema}.tf_shared_spend WHERE parent=$1 ORDER BY id`,
+      [work.runId],
+    );
+    if (scenario === 'refund-unknown') {
+      assert.equal((await runs())[0].status, 'blocked');
+      assert.deepEqual(local.effects, []);
+      assert.deepEqual(spending.rows.at(-1), { state: 'unknown', held: 2500, settled: 0 });
+      return;
+    }
     if (!missing && scenario !== 'verified') {
+      assert.equal(spending.rowCount, 0);
+      if (scenario.startsWith('campaign-')) assert.equal((await runs())[0].error, 'refund-spending-limit');
+      if (scenario.startsWith('campaign-'))
+        assert.equal(
+          (await db.platform.query(`SELECT 1 FROM ${schema}.tf_support_claims WHERE run_id=$1`, [work.runId])).rowCount,
+          0,
+        );
       assert.equal((await runs())[0].status, 'blocked');
       assert.deepEqual(local.effects, []);
       const { rows } = await db.platform.query(`SELECT outcome FROM ${schema}.tf_support_outcomes WHERE run_id=$1`, [
@@ -841,6 +1032,10 @@ for (const scenario of ['missing', 'verified', 'permission', 'approval', 'paymen
       assert.equal(rows[0].outcome.recipient, scenario === 'permission' ? 'access-01' : 'finance-01');
       return;
     }
+    assert.deepEqual(spending.rows, [
+      { state: 'reserve', held: 2500, settled: 0 },
+      { state: 'settled', held: 0, settled: 2500 },
+    ]);
     assert.deepEqual(local.effects, ['refund', 'resolve', 'send']);
     assert.equal(lost, !execution.baseline);
     const sent = missing ? local.outbox.pop() : local.outbox[0];

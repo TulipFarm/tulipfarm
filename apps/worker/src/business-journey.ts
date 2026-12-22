@@ -105,6 +105,7 @@ export const decisionOwners = new Map([
 ]);
 export type Request = { operation: string; action: string; attempt: number; deadline: number };
 export type Provider = {
+  publication?(record: string): string;
   step: Step;
   current(): boolean;
   revoked(): boolean;
