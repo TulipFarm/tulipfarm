@@ -191,11 +191,11 @@ test('a workspace admin is never told to ask a workspace admin for access', () =
   );
   assert.equal(items.length, steps.length);
   for (const item of items) {
-    assert.match(String(item.detail), /^Access denied\./);
+    assert.match(String(item.detail), /^This step was refused/);
     assert.doesNotMatch(String(item.detail), /ask a workspace admin/i);
-    assert.match(String(item.detail), /Ask again to retry\./);
+    assert.match(String(item.detail), /Start a new chat and ask again\./);
   }
-  assert.match(String(items[0]?.detail), /already have every table permission/);
+  assert.match(String(items[0]?.detail), /already includes full access to tables/);
 });
 
 test('a denied step that a later call of the same tool gets past no longer marks the reply as denied', () => {

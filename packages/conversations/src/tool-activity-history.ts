@@ -221,7 +221,7 @@ const proposalOutcomes = new Map(
 const importPlanOutcomes = new Set(['import-values-invalid', 'import-mapping-invalid']);
 const askTableAccess = 'Ask a workspace admin to grant';
 export const adminTableDenial =
-  'Access denied. As a workspace admin you already have every table permission, so a table or file this step used changed or isn’t available to this chat. Ask again to retry.';
+  'This step was refused, and it didn’t change anything. Your admin role already includes full access to tables, so your role isn’t the cause. We don’t know the exact reason. Start a new chat and ask again.';
 const proposalPlans = z.object({
   plans: z.array(z.object({ kind: z.string(), expectedRevision: z.string().nullable().optional() })).min(1),
 });
@@ -326,6 +326,18 @@ const investigationBoundaryDeniedSchema = z.union([
   z.object({ result: z.object({ error: z.literal('investigation-boundary-denied') }) }),
 ]);
 
+const projectAudienceDenied = z.object({ error: z.literal('project-audience-denied') });
+const projectAudienceDeniedSchema = z.union([projectAudienceDenied, z.object({ result: projectAudienceDenied })]);
+export const privateQuestionActivity = {
+  status: 'blocked' as const,
+  detail:
+    'The assistant had a question for you, but it isn’t shown here. Its reply used information that at least one person in this project can’t see. Ask again in a private chat outside this project.',
+};
+export const storedPrivateQuestion = (row: Pick<StoredToolRow, 'status' | 'output'>) =>
+  row.status === 'blocked' && projectAudienceDeniedSchema.safeParse(row.output).success
+    ? privateQuestionActivity
+    : undefined;
+
 const teamChoice = z.object({
   error: z.literal('agent-table-access-unavailable'),
   repairable: z.literal(true),
@@ -349,6 +361,8 @@ export async function storedToolActivity(
     const choice = teamChoiceActivity(row.output);
     if (choice) return choice;
   }
+  const privateQuestion = storedPrivateQuestion(row);
+  if (privateQuestion) return privateQuestion;
   if (row.status === 'blocked' && mcpEgressDeniedSchema.safeParse(row.output).success)
     return {
       status: 'blocked',

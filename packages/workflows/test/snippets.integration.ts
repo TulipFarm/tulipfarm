@@ -174,7 +174,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       await offline.advance(unavailable.work);
       assert.equal(
         (await service.history(w.id, w.userId, unavailable.id).then(page => page.runs))[0].error,
-        'snippet-runner-deadline',
+        'snippet-runner-unavailable',
       );
       let rejectedCalls = 0;
       const rejected = await admit();

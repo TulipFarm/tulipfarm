@@ -46,7 +46,7 @@ export async function isAutoMode(tx: ReviewTransaction, minimumVersion = 113) {
   return (tx.commonVersion ?? minimumVersion) >= minimumVersion && (await readReviewPolicy(tx)).mode === 'auto';
 }
 
-export const autoExternalCallsVersion = 176;
+export const autoExternalCallsVersion = 177;
 
 export function autoModeSql(tx: Pick<ReviewTransaction, 'schema' | 'commonVersion'>, minimumVersion = 113) {
   return (tx.commonVersion ?? minimumVersion) < minimumVersion

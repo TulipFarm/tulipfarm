@@ -77,6 +77,7 @@ import { WebhookSetup, type IssuedWebhookKey } from '@/features/workflows/webhoo
 import { WebhookDeliveries } from '@/features/workflows/webhook-deliveries';
 import { RowEventQueue } from '@/features/workflows/row-event-queue';
 import { WorkflowSharing, recordSourceDenied } from '@/features/workflows/sharing';
+import { WorkflowRecoveryNotice } from '@/features/workflows/workflow-recovery';
 import { WorkflowRow, disabledReasons, workflowState } from '@/features/workflows/workflow-summary';
 
 type Workflow = z.infer<typeof workflowSchema>;
@@ -209,8 +210,19 @@ function WorkflowPage({
     view === 'runs' ? runTrigger : null,
   );
   const runs = historyRead.state.kind === 'ready' ? historyRead.state.data.runs : null;
-  const attention = runs?.filter(needsAttention);
+  const recovery = selected?.recovery;
+  const attention = runs?.filter(
+    run =>
+      needsAttention(run) &&
+      !(
+        recovery &&
+        run.status === 'failed' &&
+        run.error === recovery.errorCode &&
+        !recovery.check.some(item => item.runId === run.id)
+      ),
+  );
   const latestFailedRun = !runStatus && !runTrigger && runs && runs[0]?.status === 'failed' ? runs[0] : null;
+  const recoveringRuns = !!selected?.recovery && selected.recovery.status !== 'recovered';
   const olderRuns = historyRead.state.kind === 'ready' && historyRead.state.data.nextCursor !== null;
   const blocked = busy || pending !== null;
   const deny = useCallback(() => {
@@ -871,7 +883,9 @@ function WorkflowPage({
                         <AlertDescription>{disabledExplanation(selected)}</AlertDescription>
                       </Alert>
                     ))}
-                  {(selected.disabledReason === 'consecutive-failures' || (latestFailedRun && tab === 'runs')) &&
+                  {selected.recovery && <WorkflowRecoveryNotice recovery={selected.recovery} openRun={openRun} />}
+                  {(selected.disabledReason === 'consecutive-failures' ||
+                    (latestFailedRun && tab === 'runs' && !recoveringRuns)) &&
                     (() => {
                       const failedStep = latestFailedRun?.steps
                         .slice()

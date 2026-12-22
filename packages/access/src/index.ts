@@ -98,6 +98,9 @@ export class McpEgressDenied extends AccessDenied {
 export class SourceLimitExceeded extends AccessDenied {
   readonly code = 'source-limit';
 }
+export class ProjectAudienceDenied extends AccessDenied {
+  readonly code = 'project-audience-denied';
+}
 export class InvestigationBoundaryDenied extends AccessDenied {
   readonly code = 'investigation-boundary-denied';
 }

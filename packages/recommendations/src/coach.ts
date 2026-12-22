@@ -45,6 +45,8 @@ import { recommendationPolicy, type Recommendation } from './contracts.ts';
 import { readSavedRecommendations } from './index.ts';
 import { coachRefreshSourcePrefix } from './work.ts';
 
+const workflowRecoveryCommonVersion = 176;
+
 type CoachTransaction = AuthorizationTransaction & { workspaceId: string; commonVersion: number };
 
 const budSystemAgentId = '00000000-0000-4000-8000-000000000b0d';
@@ -3024,6 +3026,7 @@ export async function readCoachState(
       ).rows,
     );
 
+  const recovers = tx.commonVersion >= workflowRecoveryCommonVersion;
   const workflowRows = z
     .array(
       z.object({
@@ -3041,13 +3044,13 @@ export async function readCoachState(
           `SELECT w.id,
             left(COALESCE(r.definition->>'name', 'Workflow'), 120) AS name,
             left(COALESCE(r.definition::text, ''), 1200) AS definition_text,
-            latest_run.status AS latest_run_status,
-            left(COALESCE(latest_run.error, ''), 160) AS latest_run_error,
+            ${recovers ? 'CASE WHEN latest_run.recovering THEN NULL ELSE latest_run.status END' : 'latest_run.status'} AS latest_run_status,
+            ${recovers ? "CASE WHEN latest_run.recovering THEN '' ELSE left(COALESCE(latest_run.error, ''), 160) END" : "left(COALESCE(latest_run.error, ''), 160)"} AS latest_run_error,
             COALESCE(failed_runs.failed_count, 0)::int AS failed_runs_7d
           FROM ${table('tf_workflows')} w
           JOIN ${table('tf_workflow_revisions')} r ON r.workflow_id=w.id AND r.id=w.active_revision
           LEFT JOIN LATERAL (
-            SELECT wr.status, wr.error
+            SELECT wr.status, wr.error${recovers ? `,(COALESCE(wr.recovery_state IN ('held','failed'),false) OR EXISTS (SELECT 1 FROM ${table('tf_workflow_recoveries')} v WHERE v.workflow_id=w.id AND v.ended_at IS NULL)) AS recovering` : ''}
             FROM ${table('tf_workflow_runs')} wr
             WHERE wr.workflow_id=w.id
               AND ((wr.sponsorship_id IS NULL AND wr.membership_id=$1) OR (wr.sponsorship_id IS NOT NULL AND COALESCE(w.sponsor_membership_id, wr.membership_id)=$1))
@@ -3060,6 +3063,7 @@ export async function readCoachState(
             WHERE wr.workflow_id=w.id
               AND ((wr.sponsorship_id IS NULL AND wr.membership_id=$1) OR (wr.sponsorship_id IS NOT NULL AND COALESCE(w.sponsor_membership_id, wr.membership_id)=$1))
               AND wr.status IN ('failed','blocked')
+              ${recovers ? "AND COALESCE(wr.recovery_state,'unsafe')='unsafe'" : ''}
               AND wr.created_at >= now() - interval '7 days'
           ) failed_runs ON true
           WHERE w.enabled AND w.archived_at IS NULL AND ${readableWorkflow(tx, 'w', '$1')}

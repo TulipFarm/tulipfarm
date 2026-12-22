@@ -1,3 +1,4 @@
+import { notHeld, recoveryInstalled } from './recovery.ts';
 import { z } from 'zod';
 import {
   AccessDenied,
@@ -332,15 +333,17 @@ export function createWorkflowQueries(deps: {
                 rev.definition->>'name' AS "workflowName",
                 r.status,
                 r.error,
-                ${utcInstant('COALESCE(r.finished_at,r.started_at,r.created_at)')} AS at
+                ${utcInstant('COALESCE(r.finished_at,r.started_at,r.created_at)')} AS at,
+                ${recoveryInstalled(tx) ? "CASE WHEN w.enabled AND v.workflow_id IS NOT NULL THEN v.notified_at IS NOT NULL AND v.first_run_id=r.id ELSE COALESCE(r.recovery_state,'unsafe')='unsafe' END" : 'true'} AS reported
               FROM ${table(tx, 'tf_workflows')} w
               JOIN ${table(tx, 'tf_workflow_revisions')} rev ON rev.workflow_id=w.id AND rev.id=w.revision
-              JOIN ${table(tx, 'tf_workflow_runs')} r ON r.workflow_id=w.id AND ${ownedRunsSql}
+              JOIN ${table(tx, 'tf_workflow_runs')} r ON r.workflow_id=w.id AND ${ownedRunsSql} AND ${notHeld(tx, 'r')}
+              ${recoveryInstalled(tx) ? `LEFT JOIN ${table(tx, 'tf_workflow_recoveries')} v ON v.workflow_id=w.id AND v.ended_at IS NULL` : ''}
               WHERE ${unarchived(tx, 'w')} AND ${readableWorkflow(tx, 'w', '$1')}
-              ORDER BY w.id,r.created_at DESC,r.id DESC
+              ORDER BY w.id,${recoveryInstalled(tx) ? 'COALESCE(w.enabled AND v.notified_at IS NOT NULL AND v.first_run_id=r.id,false) DESC,' : ''}r.created_at DESC,r.id DESC
             ) latest
             ${hasFailureNotifications ? `LEFT JOIN ${table(tx, 'tf_workflow_failure_notifications')} fn ON fn.workflow_id=latest."workflowId" AND fn.resolved_at IS NULL` : ''}
-            WHERE latest.status='failed' AND latest.revision=latest."currentRevision"${
+            WHERE latest.reported AND latest.status='failed' AND latest.revision=latest."currentRevision"${
               hasFailureNotifications
                 ? ` AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_workflow_failure_notifications')} fnr WHERE fnr.workflow_id=latest."workflowId" AND fnr.latest_run_id=latest.id AND fnr.resolved_at IS NOT NULL)`
                 : ''

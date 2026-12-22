@@ -1176,6 +1176,9 @@ test('the public listener owns conversation reads and the history candidate matc
   await setSources([leaf]);
   assert.match(await answer(), /Answer/);
   assert.match((await compare(messages, 200, other.cookie)).messages.at(-2).parts[0].text, /hidden/);
+  await setSources([{ kind: 'creation-team', authority: 'agent', teamId: team }]);
+  for (const viewer of [member, other])
+    assert.match((await compare(messages, 200, viewer.cookie)).messages.at(-2).parts[0].text, /Answer/);
   await setSources([]);
   assert.equal((await read(base, 200, other.cookie)).projectId, project);
   const shared = (await read(plans, 200, other.cookie)).plans;

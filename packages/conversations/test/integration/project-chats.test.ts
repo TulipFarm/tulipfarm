@@ -131,7 +131,7 @@ test(
           .map(message => message.parts[0].text),
         [
           'Launch is 12 November.',
-          'This answer uses information that some project members cannot see, so it was not shared here. Ask again in a private chat.',
+          'This answer isn’t shown here because it uses information that at least one person in this project can’t see. Ask again in a private chat outside this project.',
         ],
       );
 

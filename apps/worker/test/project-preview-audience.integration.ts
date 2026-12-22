@@ -154,7 +154,7 @@ test('project chats stream no answer text from sources other members cannot read
 
     const project = await ask(projectId);
     assert.deepEqual(project.texts, []);
-    assert.match(project.answer, /some project members cannot see/);
+    assert.match(project.answer, /at least one person in this project can’t see/);
     assert.ok(
       received.some(item => item.kind === 'progress'),
       'project chats still publish progress',

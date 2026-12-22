@@ -6,8 +6,11 @@ import { z } from 'zod';
 
 import {
   AccessDenied,
+  ProjectAudienceDenied,
+  currentTableRevisions,
   AuthorizationLockUpgradeError,
   SourceAuthorizationUnavailable,
+  SourceLimitExceeded,
   currentMember,
   uuidSchema,
   canAccessTable,
@@ -20,7 +23,7 @@ import { qualified, type createWorkspaceRuntime, StorageUnavailableError } from 
 import { turnStatusSchema } from './contracts.ts';
 import { interruptToolReceipts } from './tool-receipts.ts';
 import { notifyConversationChange } from './event-publisher.ts';
-import { conversationResultSchema, type ConversationResult, type SourceDependency } from './results.ts';
+import { conversationResultSchema, mergeSources, type ConversationResult, type SourceDependency } from './results.ts';
 import { standaloneTurn, turnRequester } from './turn-requester.ts';
 import { requireResultSources, requireSlackTurn, requireChatReviewSources } from './source-access.ts';
 import { type FileSource } from './file-references.ts';
@@ -339,7 +342,7 @@ export function canRetryRolledBackWrite(continued: boolean, step: z.infer<typeof
 }
 export class ExternalActionWaiting extends Error {}
 export const privateReply =
-  'This answer uses information that some project members cannot see, so it was not shared here. Ask again in a private chat.';
+  'This answer isn’t shown here because it uses information that at least one person in this project can’t see. Ask again in a private chat outside this project.';
 export const modelFailureSchema = z.enum([
   'model-configuration',
   'model-authentication',
@@ -709,21 +712,36 @@ export async function loadRootConversation(
   }
 }
 
-export async function projectAudienceCanRead(
+export async function requireProjectAudience(
   tx: RuntimeTransaction,
   projectId: string,
   conversationId: string,
   sources: SourceDependency[],
 ) {
+  const current = await currentTableRevisions(tx, mergeSources(sources));
   for (const reader of await projectReaders(tx, projectId)) {
     try {
-      await requireResultSources(tx, reader, conversationId, sources);
+      await requireResultSources(tx, reader, conversationId, current);
     } catch (error) {
-      if (error instanceof AccessDenied) return false;
-      throw error;
+      if (
+        !(error instanceof AccessDenied) ||
+        error instanceof SourceAuthorizationUnavailable ||
+        error instanceof SourceLimitExceeded
+      )
+        throw error;
+      throw new ProjectAudienceDenied();
     }
   }
-  return true;
+}
+
+export async function projectAudienceCanRead(...args: Parameters<typeof requireProjectAudience>) {
+  try {
+    await requireProjectAudience(...args);
+    return true;
+  } catch (error) {
+    if (error instanceof AccessDenied && !(error instanceof SourceLimitExceeded)) return false;
+    throw error;
+  }
 }
 
 export async function head(tx: AuthorizationTransaction, conversationId: string) {

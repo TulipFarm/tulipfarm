@@ -30,11 +30,18 @@ import {
   type Progress,
   type Trigger,
 } from './contracts.ts';
-import { jobSchema, resultSchema, type SnippetJob, type SnippetResult } from '@tulipfarm/workflow-snippets/protocol';
+import {
+  jobSchema,
+  resultSchema,
+  SnippetRefused,
+  type SnippetJob,
+  type SnippetResult,
+} from '@tulipfarm/workflow-snippets/protocol';
 import { canonical } from '@tulipfarm/workflow-snippets/canonical';
 import { requireTableStepReader, runTableStep } from './table-steps.ts';
 import { requireAgentStepReader } from './agent-steps.ts';
 import { HttpStepError, requestHttp } from './http.ts';
+import { endRecovery, failureCode, recoveryInstalled, type WorkflowFailureCode } from './recovery.ts';
 import {
   agentTextLimit,
   databaseNow,
@@ -52,6 +59,9 @@ import {
   type WorkflowTransactionRunner,
 } from './service-helpers.ts';
 
+const snippetStepSeconds = 300;
+const snippetUnreachableSeconds = 30;
+const acceptedSnippetSchema = z.object({ accepted: z.literal(true) });
 type CodeWork = { kind: 'code'; job: SnippetJob };
 type AgentWork = {
   kind: 'agent';
@@ -176,7 +186,7 @@ export function createWorkflowExecution(deps: {
   };
   async function advanceTransaction(
     value: unknown,
-    completed?: { job: SnippetJob; result: SnippetResult },
+    completed?: { job: SnippetJob; result: SnippetResult | { kind: 'refused' | 'unreachable' } },
     agent?: {
       work: AgentWork;
       handoff?: string;
@@ -185,13 +195,18 @@ export function createWorkflowExecution(deps: {
       result?: Awaited<ReturnType<AgentTaskClient['result']>> | undefined;
       failed?: boolean;
     },
-    http?: { work: HttpWork; result?: Awaited<ReturnType<typeof requestHttp>>; error?: string; unsent?: boolean },
+    http?: {
+      work: HttpWork;
+      result?: Awaited<ReturnType<typeof requestHttp>>;
+      error?: HttpStepError['code'];
+      unsent?: boolean;
+    },
     slack?: { work: SlackWork; result: Awaited<ReturnType<SlackClient['workflow']>> },
     coding?: { work: CodingWork; started: boolean },
     decide?: {
       work: DecideWork;
       result?: Awaited<ReturnType<DecideClient>>;
-      error?: string;
+      error?: 'failed';
     },
   ): Promise<Progress | CodeWork | AgentWork | HttpWork | DecideWork | SlackWork | CodingWork> {
     const work = workSchema.parse(value);
@@ -200,11 +215,12 @@ export function createWorkflowExecution(deps: {
       async tx => {
         const raw = (
           await tx.client.query(
-            `SELECT r.*,m.user_id,d.definition,w.enabled,w.sponsor_membership_id,w.sponsorship_id AS current_sponsorship_id FROM ${table(tx, 'tf_workflow_runs')} r JOIN ${table(tx, 'tf_memberships')} m ON m.id=r.membership_id JOIN ${table(tx, 'tf_workflow_revisions')} d ON d.workflow_id=r.workflow_id AND d.id=r.revision JOIN ${table(tx, 'tf_workflows')} w ON w.id=r.workflow_id WHERE r.id=$1 FOR UPDATE OF r`,
+            `SELECT r.*,m.user_id,d.definition,w.enabled,w.sponsor_membership_id,w.sponsorship_id AS current_sponsorship_id${recoveryInstalled(tx) ? ',v.step_id AS recovery_step,v.probe_run_id=r.id AS recovery_probe,v.probe_run_id=r.id OR r.created_at>=v.started_at AS recovery_proof,v.notified_at IS NOT NULL AS recovery_notified' : ''} FROM ${table(tx, 'tf_workflow_runs')} r JOIN ${table(tx, 'tf_memberships')} m ON m.id=r.membership_id JOIN ${table(tx, 'tf_workflow_revisions')} d ON d.workflow_id=r.workflow_id AND d.id=r.revision JOIN ${table(tx, 'tf_workflows')} w ON w.id=r.workflow_id${recoveryInstalled(tx) ? ` LEFT JOIN ${table(tx, 'tf_workflow_recoveries')} v ON v.workflow_id=r.workflow_id AND v.ended_at IS NULL` : ''} WHERE r.id=$1 FOR UPDATE OF r`,
             [work.runId],
           )
         ).rows[0];
-        if (!raw || !['queued', 'running', 'waiting'].includes(raw.status)) return { kind: 'done' };
+        if (!raw || !['queued', 'running', 'waiting'].includes(raw.status) || raw.recovery_state === 'held')
+          return { kind: 'done' };
         const allowed =
           raw.enabled &&
           raw.membership_id &&
@@ -275,6 +291,14 @@ export function createWorkflowExecution(deps: {
           if (row.status === 'completed') outputs.set(z.string().parse(row.step_id), payloadSchema.parse(row.output));
         outputs.set(runTriggerKey, startedBy ? { id: startedBy.id, kind: startedBy.kind } : manualRunTrigger);
         const next = nextStep(definition.steps, outputs);
+        if (
+          raw.recovery_proof &&
+          ((raw.recovery_step && outputs.has(raw.recovery_step)) || (!next && raw.recovery_probe))
+        ) {
+          const workflowId = idSchema.parse(raw.workflow_id);
+          await endRecovery(tx, workflowId, 'succeeded');
+          if (raw.recovery_notified) await resolveWorkflowFailureNotification(tx, workflowId);
+        }
         if (!next) {
           await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='completed' WHERE id=$1`, [
             work.runId,
@@ -284,7 +308,7 @@ export function createWorkflowExecution(deps: {
         }
         const { step, index: ordinal } = next;
         const failStep = async (
-          error: string,
+          error: WorkflowFailureCode,
           stepMessage?: string | null,
           status?: 'failed' | 'blocked',
         ): Promise<Progress> => {
@@ -307,7 +331,7 @@ export function createWorkflowExecution(deps: {
         };
         const receipt = rows.find(row => row.step_id === step.id);
         if (step.kind === 'slack-message') {
-          const fail = (error: string) => failStep(error);
+          const fail = (error: WorkflowFailureCode) => failStep(error);
           if (tx.commonVersion < 1 || !options.slackActions) return fail('slack-action-unavailable');
           try {
             z.string()
@@ -353,11 +377,11 @@ export function createWorkflowExecution(deps: {
               return { kind: 'continue' };
             }
             if (result.status === 'revoked' && result.reason && result.reason !== 'access-denied')
-              return fail(`slack-${result.reason}`);
+              return fail(failureCode(`slack-${result.reason}`));
             if (
               ['rejected', 'expired', 'stale', 'revoked', 'unknown', 'reauthorization-required'].includes(result.status)
             )
-              return fail(`slack-action-${result.status}`);
+              return fail(failureCode(`slack-action-${result.status}`));
             const due = result.status === 'pending' ? result.expiresAt : result.nextAttemptAt;
             return {
               kind: 'wait',
@@ -387,7 +411,7 @@ export function createWorkflowExecution(deps: {
           return { kind: 'continue' };
         }
         if (step.kind === 'code') {
-          const fail = (error: string) => failStep(error);
+          const fail = (error: WorkflowFailureCode) => failStep(error);
           if (!options.snippets) return fail('snippet-runner-unavailable');
           let input;
           try {
@@ -413,8 +437,17 @@ export function createWorkflowExecution(deps: {
             await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='waiting' WHERE id=$1`, [
               work.runId,
             ]);
-          } else if (z.number().parse(receipt.remaining) <= 0) return fail('snippet-runner-deadline');
+          }
+          const remaining = receipt ? z.number().parse(receipt.remaining) : snippetStepSeconds;
+          const accepted = acceptedSnippetSchema.safeParse(receipt?.output).success;
+          if (remaining <= 0) return fail(accepted ? 'snippet-runner-deadline' : 'snippet-runner-unavailable');
           if (completed && canonical(completed.job) === canonical(job)) {
+            if (completed.result.kind === 'refused') return fail('snippet-runner-unavailable');
+            if (completed.result.kind === 'unreachable') {
+              if (!accepted && snippetStepSeconds - remaining >= snippetUnreachableSeconds)
+                return fail('snippet-runner-unavailable');
+              return { kind: 'wait', seconds: 5 };
+            }
             if (completed.result.kind === 'failed') return fail(`snippet-${completed.result.error}`);
             if (completed.result.kind === 'completed') {
               await tx.client.query(
@@ -426,12 +459,17 @@ export function createWorkflowExecution(deps: {
               ]);
               return { kind: 'continue' };
             }
+            if (!accepted)
+              await tx.client.query(
+                `UPDATE ${table(tx, 'tf_workflow_steps')} SET output='{"accepted":true}'::jsonb WHERE run_id=$1 AND step_id=$2 AND status='waiting'`,
+                [work.runId, step.id],
+              );
             return { kind: 'wait', seconds: 2 };
           }
           return { kind: 'code', job };
         }
         if (step.kind === 'coding') {
-          const fail = (error: string, message?: string | null) => failStep(error, message);
+          const fail = (error: WorkflowFailureCode, message?: string | null) => failStep(error, message);
           if (!codingStepsAvailable) return fail('coding-runner-unavailable');
           const jobId = agentRequestId(work.runId, step.id);
           const pending: CodingWork = {
@@ -516,7 +554,7 @@ export function createWorkflowExecution(deps: {
           return { kind: 'wait', seconds: stored.data.state === 'starting' ? 5 : 30 };
         }
         if (step.kind === 'agent') {
-          const fail = (error: string) => failStep(error);
+          const fail = (error: WorkflowFailureCode) => failStep(error);
           if (!options.agentTasks) return fail('agent-task-runner-unavailable');
           let text: string;
           try {
@@ -620,7 +658,7 @@ export function createWorkflowExecution(deps: {
           return task;
         }
         if (step.kind === 'decide') {
-          const fail = (error: string) => failStep(error);
+          const fail = (error: WorkflowFailureCode) => failStep(error);
           let resolvedInput: unknown;
           try {
             resolvedInput = resolveValue(step.input, payloadSchema.parse(raw.input), outputs);
@@ -662,7 +700,7 @@ export function createWorkflowExecution(deps: {
           return request;
         }
         if (step.kind === 'http') {
-          const fail = (error: string) => failStep(error);
+          const fail = (error: WorkflowFailureCode) => failStep(error);
           let headers: Record<string, string>, body: string | undefined;
           try {
             headers = Object.fromEntries(
@@ -1019,11 +1057,18 @@ export function createWorkflowExecution(deps: {
       }
     }
     if (progress.kind !== 'code') return progress;
-    let result: SnippetResult;
+    let result: SnippetResult | { kind: 'refused' | 'unreachable' };
     try {
       result = resultSchema.parse(await options.snippets?.submit(progress.job));
-    } catch {
-      return { kind: 'wait', seconds: 5 };
+    } catch (error) {
+      const refused = error instanceof SnippetRefused;
+      log('warn', 'activity', 'call_failed', {
+        operation: 'workflow.snippet.submit',
+        outcome: 'error',
+        'error.code': refused ? 'snippet-refused' : 'snippet-unreachable',
+        ...(refused ? { 'error.type': error.message } : {}),
+      });
+      result = { kind: refused ? 'refused' : 'unreachable' };
     }
     const next = await advanceTransaction(value, { job: progress.job, result });
     return isProgress(next) ? next : { kind: 'continue' };

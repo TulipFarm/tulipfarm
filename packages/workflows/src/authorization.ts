@@ -1,3 +1,4 @@
+import { stopRecovery } from './recovery.ts';
 import { randomUUID } from 'node:crypto';
 import {
   AccessDenied,
@@ -134,16 +135,14 @@ export async function auditWorkflow(
 export type AutomaticDisable = `workflow.disable.${DisabledReason}`;
 export const disabledReasonColumn = (tx: AuthorizationTransaction, alias: string) =>
   `CASE WHEN NOT ${alias}.enabled AND ${alias}.active_revision IS NOT NULL THEN (SELECT CASE e.operation ${disabledReasonSchema.options.map(reason => `WHEN 'workflow.disable.${reason}' THEN '${reason}'`).join(' ')} END FROM ${table(tx, 'tf_audit_events')} e WHERE e.subject_id=${alias}.id AND (e.operation IN ('workflow.activate','workflow.sponsor') OR e.operation LIKE 'workflow.disable%') ORDER BY e.created_at DESC LIMIT 1) END AS "disabledReason"`;
-export async function disableAutomatically(
-  tx: AuthorizationTransaction,
-  workflowId: string,
-  operation: AutomaticDisable,
-) {
+export async function disableAutomatically(tx: WorkflowTransaction, workflowId: string, operation: AutomaticDisable) {
   const disabled = await tx.client.query(
     `UPDATE ${table(tx, 'tf_workflows')} SET enabled=false,next_run_at=NULL,generation=generation+1 WHERE id=$1 AND enabled`,
     [workflowId],
   );
-  if (disabled.rowCount === 1) await auditWorkflow(tx, 'system:workflow-sweep', operation, workflowId);
+  if (disabled.rowCount !== 1) return;
+  await stopRecovery(tx, workflowId);
+  await auditWorkflow(tx, 'system:workflow-sweep', operation, workflowId);
 }
 export async function initializeManager(
   tx: AuthorizationTransaction,
