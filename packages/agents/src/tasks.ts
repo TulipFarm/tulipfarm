@@ -34,6 +34,8 @@ import { currentActivation, resolveActivationId, relation, type AgentStorage, ty
 import { resolveProcedures } from './workspace-skills.ts';
 import { selectLearning } from './learning-rollout.ts';
 import type { Journey } from './learning-contracts.ts';
+import { matchingProcedure } from './skill-learning.ts';
+import { boundRuntime } from './task-approval-gate.ts';
 import { requireTaskDefinitionSources } from './draft-sources.ts';
 import { bindFileSources } from '@tulipfarm/conversations/file-references';
 import {
@@ -910,6 +912,10 @@ export function createAgentTasks(
       const task = await owned(tx, actor, id);
       await retainedSources(tx, actor, id);
       const value = await summary(tx, task);
+      if (tx.commonVersion >= typedVersion) {
+        const draft = await matchingProcedure(tx, boundRuntime(tx, workspaceId), workspaceId, actor, id, 'visible');
+        if (draft) value.suggestedSkill = { id: draft.id, name: draft.name };
+      }
       if (
         !(await tx.client.query('SELECT to_regclass($1) AS name', [relation(tx, 'tf_agent_task_runs')])).rows[0]?.name
       )

@@ -261,6 +261,7 @@ export type ToolInferenceContext = {
   apps?: AppKind | undefined;
   workspaceApps?: 'all' | 'private' | undefined;
   preloadedTools?: readonly string[];
+  learnedSkill?: { id: string; revision: string } | undefined;
   previousTarget?: 'table' | 'row';
   loadPreloadedSkills?:
     | ((

@@ -14,6 +14,7 @@ import { workspaceSkillDefinitionSchema } from './workspace-skill-contracts.ts';
 import type { SkillPackageFile } from './skill-packages.ts';
 import { inspectSkillFiles } from './skill-package-review.ts';
 import { derivedId } from './agent-trigger-workflows.ts';
+import { requiresManualSkillReview } from './skill-learning.ts';
 
 export const skillDraftInputSchema = z
   .strictObject({
@@ -178,6 +179,7 @@ export function createSkillTools(runtime: AgentStorage, bytes?: Pick<FileBytes, 
     requestId: string = id,
   ) {
     if (!objects) return null;
+    if (input.expectedVersion > 0 && (await requiresManualSkillReview(runtime, workspaceId, id))) return null;
     if (input.files?.some(file => file.content !== null && (file.encoding !== 'utf8' || !file.path.endsWith('.md'))))
       return null;
     let resolved: Awaited<ReturnType<typeof resolveSkillFiles>>;
@@ -217,6 +219,7 @@ export function createSkillTools(runtime: AgentStorage, bytes?: Pick<FileBytes, 
       });
       return {
         skillId: id,
+        skillName: definition.name,
         receipt,
         url,
         status: 'saved',

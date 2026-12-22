@@ -1688,6 +1688,12 @@ export async function inferWithTools(
           ...dedupedOfficial,
           ...workspaceSkills.slice(0, Math.max(0, 60 - dedupedOfficial.length)),
         ];
+        const learned = tools?.learnedSkill;
+        if (!skillPreloadAttempted && learned && tools?.loadPreloadedSkills) {
+          skillPreloadAttempted = true;
+          preloadedSkills = await tools.loadPreloadedSkills([learned]);
+          noteSkillPreload('chat', dedupedOfficial, [learned.id], preloadedSkills);
+        }
         if (!skillPreloadAttempted && tools?.decisions?.preloadSkills && preloadCandidates.length && request) {
           skillPreloadAttempted = true;
           const matchedIds: string[] = await observeChatDetail('tool-preload', () =>

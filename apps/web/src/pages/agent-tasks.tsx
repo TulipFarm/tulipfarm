@@ -417,6 +417,19 @@ function TaskDetail({ workspace, taskId }: { workspace: { id: string; slug: stri
                 running={pending(task)}
               />
               <TaskSlackActions workspaceId={workspace.id} taskId={taskId} refresh={read.refresh} />
+              {task.suggestedSkill && (
+                <Button
+                  variant="outline"
+                  render={
+                    <Link
+                      to="/$workspaceSlug/skills/$skillId"
+                      params={{ workspaceSlug: workspace.slug, skillId: task.suggestedSkill.id }}
+                    />
+                  }
+                >
+                  Review skill: {task.suggestedSkill.name}
+                </Button>
+              )}
               <GroupedExecutionSteps items={task.activity} />
               {task.agentLifecycle === 'active' && (
                 <div className="space-y-3">

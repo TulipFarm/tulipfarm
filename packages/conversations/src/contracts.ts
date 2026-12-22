@@ -440,6 +440,7 @@ export const toolReceiptSchema = z.object({
   fileId: uuidSchema.optional(),
   fileIds: z.array(uuidSchema).max(64).optional(),
   importId: uuidSchema.optional(),
+  savedSkill: z.object({ id: uuidSchema, name: z.string() }).optional(),
   followUpId: uuidSchema.optional(),
   googleProposalId: uuidSchema.optional(),
   tableProposal: z.literal(true).optional(),

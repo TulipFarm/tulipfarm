@@ -8,6 +8,9 @@ import { fakeKeep } from '../../conversations/test/fake-keep.ts';
 import { conversationFixture } from '../../conversations/test/fixture.ts';
 import { agentLessonsStore, configureAgentLessons } from '../src/agent-lessons.ts';
 import { createAgentLessonLearning } from '../src/agent-lesson-learning.ts';
+import { createWorkspaceSkills } from '../src/workspace-skills.ts';
+import { createSkillTools } from '../src/skill-tools.ts';
+import { memorySkillBytes } from './skill-draft-fixture.ts';
 import { AgentLessonError, createAgentLessons } from '../src/agent-lessons-service.ts';
 import { createAgentTasks } from '../src/tasks.ts';
 import { createTaskRuntime } from '../src/task-runtime.ts';
@@ -16,6 +19,157 @@ import { syntheticContinuity } from './continuity-fixture.ts';
 
 const keep = fakeKeep();
 configureAgentLessons({ client: keep.client });
+
+test('private agent chats count successful turns, not calls or failed reads', async t => {
+  const f = await conversationFixture();
+  t.after(() => f.close());
+  const { workspace: w } = f;
+  const worker = createAgentLessonLearning({ runtime: f.runtime, model: async () => null });
+  const skills = createWorkspaceSkills(f.runtime);
+  async function turn(statuses: number[], beforeRollout = false) {
+    const chat = randomUUID();
+    const message = randomUUID();
+    const turnId = randomUUID();
+    const agent = await savedTaskAgent(f.db, w, f.runtime, w.userId, w.membershipId, [], ['api.request']);
+    await f.db.platform.query(
+      `INSERT INTO ${f.table('tf_conversations')}(id,owner_user_id,owner_membership_id,agent_id) VALUES($1,$2,$3,$4)`,
+      [chat, w.userId, w.membershipId, agent.agentId],
+    );
+    await f.db.platform.query(
+      `INSERT INTO ${f.table('tf_conversation_messages')}(id,conversation_id,sequence,author_kind,membership_id,created_at)
+       VALUES($1,$2,1,'human',$3,CASE WHEN $4 THEN now()-interval '1 day' ELSE now() END)`,
+      [message, chat, w.membershipId, beforeRollout],
+    );
+    const reply = randomUUID();
+    await f.db.platform.query(
+      `INSERT INTO ${f.table('tf_conversation_messages')}(id,conversation_id,sequence,author_kind) VALUES($1,$2,2,'assistant')`,
+      [reply, chat],
+    );
+    await f.db.platform.query(
+      `INSERT INTO ${f.table('tf_conversation_turns')}(id,conversation_id,source_message_id,accepted_sequence,status,response_message_id) VALUES($1,$2,$3,1,'completed',$4)`,
+      [turnId, chat, message, reply],
+    );
+    for (const status of statuses) {
+      const call = randomUUID();
+      await f.db.platform.query(
+        `INSERT INTO ${f.table('tf_api_calls')}(id,membership_id,origin_kind,conversation_id,turn_id,generation,method,redacted_url,host,timeout_ms,status,deadline_at)
+         VALUES($1,$2,'chat',$3,$4,0,'GET','https://jsonplaceholder.typicode.com/users?filter=PRIVATE','jsonplaceholder.typicode.com',10000,'sending',now()+interval '10 seconds')`,
+        [call, w.membershipId, chat, turnId],
+      );
+      await f.db.platform.query(
+        `UPDATE ${f.table('tf_api_calls')} SET status='sent',response_status=$2,completed_at=now() WHERE id=$1`,
+        [call, status],
+      );
+    }
+    await worker.sweep(w.id);
+  }
+  await turn([200], true);
+  await turn([403]);
+  await turn([200, 200]);
+  assert.equal((await skills.list(w.id, w.userId)).workspace.length, 0);
+  await turn([200]);
+  await worker.sweep(w.id);
+  const { workspace } = await skills.list(w.id, w.userId);
+  assert.equal(workspace.length, 1);
+  assert.equal(workspace[0].status, 'needs-review');
+  assert.doesNotMatch(JSON.stringify(await skills.read(w.id, w.userId, workspace[0].id)), /PRIVATE/);
+  const actor = { kind: 'human', userId: w.userId, membershipId: w.membershipId };
+  const id = workspace[0].id;
+  const edit = await createSkillTools(f.runtime, memorySkillBytes()).prepareAndActivate(
+    w.id,
+    actor,
+    id,
+    {
+      expectedVersion: (await skills.read(w.id, actor, id)).management.version,
+      definition: { name: 'Updated lookup', description: 'Look up users.', instructions: 'Read the users list.' },
+    },
+    [],
+    `/skills/${id}`,
+    randomUUID(),
+  );
+  assert.equal(edit, null);
+});
+
+test(
+  'separate successful owner tasks learn one private API draft and reuse only after review',
+  { timeout: 60000 },
+  async t => {
+    const f = await conversationFixture();
+    t.after(() => f.close());
+    const { workspace: w } = f;
+    const tasks = createAgentTasks(f.runtime, undefined, { ownerTyped: true });
+    const skills = createWorkspaceSkills(f.runtime);
+    const worker = createAgentLessonLearning({ runtime: f.runtime, model: async () => null });
+    const prompts = [];
+    const engine = createTaskRuntime(
+      f.runtime,
+      syntheticContinuity(async input => {
+        prompts.push(input.prompt);
+        return { kind: 'answer', text: 'Done.' };
+      }),
+    );
+    async function run(status: number, text = 'List releases using the Example API.', method = 'GET') {
+      const agent = await savedTaskAgent(f.db, w, f.runtime, w.userId, w.membershipId, [], ['api.request']);
+      await seedExecution(f.db, w, agent.agentId, [agent.teamId], []);
+      const task = await tasks.start(w.id, w.userId, {
+        requestId: randomUUID(),
+        agentId: agent.agentId,
+        text,
+      });
+      await engine.process(w.id, task.id);
+      await f.db.platform.query(
+        `INSERT INTO ${f.table('tf_agent_tool_calls')} (id,run_id,sequence,call,status,result)
+      SELECT $1,run_id,90,$2,'completed',$3 FROM ${f.table('tf_agent_task_runs')} WHERE task_id=$4`,
+        [
+          randomUUID(),
+          JSON.stringify({
+            tool: 'api.request',
+            method,
+            url: 'https://api.example.org/v1/releases?token=PRIVATE',
+          }),
+          JSON.stringify({ status: 'sent', response: { status } }),
+          task.id,
+        ],
+      );
+      await f.db.platform.query(
+        `INSERT INTO ${f.table('tf_agent_tool_calls')} (id,run_id,sequence,call,status,result)
+         SELECT $1,run_id,91,jsonb_set(call,'{method}','"GET"'),status,result
+         FROM ${f.table('tf_agent_tool_calls')} WHERE sequence=90 AND run_id IN
+         (SELECT run_id FROM ${f.table('tf_agent_task_runs')} WHERE task_id=$2) AND call->>'method'='POST'`,
+        [randomUUID(), task.id],
+      );
+      await f.db.platform.query(
+        `UPDATE ${f.table('tf_agent_lesson_jobs')} SET due_at=clock_timestamp() WHERE task_id=$1`,
+        [task.id],
+      );
+      await worker.sweep(w.id);
+      return task.id;
+    }
+    await run(403);
+    await run(200, 'Publish and list releases', 'POST');
+    await run(200);
+    assert.equal((await skills.list(w.id, w.userId)).workspace.length, 0);
+    const previous = await run(200);
+    assert.equal((await tasks.read(w.id, w.userId, previous)).suggestedSkill, undefined);
+    const drafts = (await skills.list(w.id, w.userId)).workspace;
+    assert.equal(drafts.length, 1);
+    const [draft] = drafts;
+    assert.equal(draft.status, 'needs-review');
+    const next = await run(200, 'What is the newest Example release?');
+    assert.equal((await tasks.read(w.id, w.userId, next)).suggestedSkill.id, draft.id);
+    assert.doesNotMatch(prompts.at(-1), /api\.example\.org/);
+    const detail = await skills.read(w.id, w.userId, draft.id);
+    assert.doesNotMatch(JSON.stringify(detail), /PRIVATE/);
+    await skills.review(w.id, w.userId, draft.id, {
+      requestId: randomUUID(),
+      expectedVersion: detail.management.version,
+      revision: draft.revision,
+    });
+    await run(200);
+    assert.match(prompts.at(-1), /GET https:\/\/api\.example\.org\/v1\/releases/);
+    assert.equal((await skills.list(w.id, w.userId)).workspace.length, 1);
+  },
+);
 
 test('saved agents learn safe lessons from finished tasks and use them in later runs', { timeout: 120000 }, async t => {
   const f = await conversationFixture();

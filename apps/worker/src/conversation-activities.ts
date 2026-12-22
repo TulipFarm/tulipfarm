@@ -92,7 +92,7 @@ import type { FileOutputStore } from '@tulipfarm/conversations/file-outputs';
 import type { ImageOutputStore } from '@tulipfarm/conversations/image-outputs';
 import { pinnedImageModels } from '@tulipfarm/conversations/turn-image-models';
 import { pinnedImageChoice } from '@tulipfarm/agents/image-generation';
-import { chatSkills } from '@tulipfarm/agents/chat-skills';
+import { chatSkills, chatProcedure } from '@tulipfarm/agents/chat-skills';
 import { getConversationTurnMode } from '@tulipfarm/agents/code-session-store';
 import { createReplyTextPublisher } from '@tulipfarm/conversations/event-publisher';
 import { browserSessionId, createBrowserHostClient } from '@tulipfarm/browser';
@@ -577,6 +577,11 @@ export function meteredReply(
           })
       : undefined;
     try {
+      const learned =
+        agent && requester && !project && !externalContext && latestUser?.text
+          ? await chatProcedure(runtime, requester, fence, latestUser.text).catch(() => undefined)
+          : undefined;
+      const learnedSkill = learned?.status === 'enabled' ? { id: learned.id, revision: learned.revision } : undefined;
       if (externalContext && decisions?.checkInputSecurity && latestUser?.text) {
         const inputVerdict = await decisions.checkInputSecurity(latestUser.text, 'external', session.leaseSignal);
         if (inputVerdict === 'block') {
@@ -751,6 +756,7 @@ export function meteredReply(
               ...turnReplyContext,
               completionCheck: completionCheck?.route,
               decisions,
+              learnedSkill,
               loadPreloadedSkills,
               ...nextPlanCredential,
               ...(fallback
@@ -798,6 +804,7 @@ export function meteredReply(
               ...turnReplyContext,
               completionCheck: completionCheck?.route,
               decisions,
+              learnedSkill,
               loadPreloadedSkills,
               ...nextPlanCredential,
               ...(fallback
@@ -826,6 +833,10 @@ export function meteredReply(
           await plans?.retire('reconnect');
         throw error;
       });
+      if (learned?.status === 'needs-review' && slug && answer.text && !answer.fallback) {
+        const label = learned.name.replace(/[^a-zA-Z0-9 .-]/g, '');
+        answer.text += `\n\n[Review skill: ${label}](/${encodeURIComponent(slug)}/skills/${learned.id})`;
+      }
       if (decisions?.checkOutputSecurity && answer.text) {
         if ((await decisions.checkOutputSecurity(answer.text, session.leaseSignal)) === 'block')
           answer.text = 'I cannot share that response because it may contain a password, key or other credential.';

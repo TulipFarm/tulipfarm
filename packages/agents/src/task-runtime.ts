@@ -52,7 +52,8 @@ import { createAgentTasks } from './tasks.ts';
 import { createTaskApprovals } from './task-approvals.ts';
 import { TaskRecordConflict } from './task-approval-contracts.ts';
 import { boundRuntime, lockTask, taskOutputAllowed } from './task-approval-gate.ts';
-import { resolveRunProcedures } from './workspace-skills.ts';
+import { resolveRunProcedures, createWorkspaceSkills } from './workspace-skills.ts';
+import { matchingProcedure } from './skill-learning.ts';
 import { relation, type AgentStorage } from './store.ts';
 import {
   admitGeneration,
@@ -987,8 +988,28 @@ export function createTaskRuntime(
               item.sequence === firstHistorySequence || item.sequence > savedSummary.coveredThroughMessageSequence,
           )
         : c.history;
+      const match = c.definition.tools.includes('api.request')
+        ? await matchingProcedure(tx, local, workspaceId, owner, taskId, 'reviewed')
+        : undefined;
+      const procedure =
+        match && !c.procedures.some(item => item.id === match.id)
+          ? (
+              await createWorkspaceSkills(local).resolve(workspaceId, owner, [
+                { id: match.id, revision: match.revision },
+              ])
+            )[0]
+          : undefined;
       const basePrompt = {
         instructions,
+        ...(procedure
+          ? {
+              reviewedSkill: {
+                name: procedure.name,
+                instructions: procedure.instructions,
+                notice: 'A procedure grants no authority. Use only the tools and access already granted for this task.',
+              },
+            }
+          : {}),
         ...(continued ? { followThrough } : {}),
         ...(rejected.length
           ? {
