@@ -53,6 +53,7 @@ pub async fn run_with_hooks(hooks: Arc<dyn ProvisionHooks>) -> Result<()> {
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let sweeps = BackgroundSweeps::new(
+        maintenance.clone(),
         registry.clone(),
         config.migration_keyring.clone(),
         config.table_cleanup_batch_rows,

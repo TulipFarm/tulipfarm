@@ -6,6 +6,7 @@ import { Label } from '@tulipfarm/sprout/label';
 import { Spinner } from '@tulipfarm/sprout/spinner';
 import { apiOrigin, authClient, authCallbackURLs, magicLinkDestination, safeAuthRedirect } from '@/lib/auth';
 import { accountExistsMessage, AuthForm, AuthLayout } from '@/features/auth/form';
+import { ReferralWelcome } from '@/features/referrals/welcome';
 import { clearDraftFiles } from '@/features/chat/draft-files';
 import { GuidedOnboarding } from '@/features/onboarding/guided-onboarding';
 import { pauseDevAutoSignIn } from '@/lib/dev-auto-sign-in';
@@ -31,6 +32,7 @@ export function RegisterPage() {
         </>
       }
     >
+      <ReferralWelcome />
       <AuthForm
         withName
         submitLabel="Email me a sign-up link"
@@ -55,6 +57,9 @@ export function VerifyEmailPage() {
   const verifyingToken = useRef<string | null>(null);
 
   const destination = magicLinkDestination(params.get('callbackURL'), window.location.origin);
+  const newUserCallback = params.get('newUserCallbackURL');
+  const referral =
+    newUserCallback && URL.canParse(newUserCallback) ? new URL(newUserCallback).searchParams.get('ref') : null;
 
   useEffect(() => {
     if (!token || invalid || verifyingToken.current === token) return;
@@ -63,12 +68,14 @@ export function VerifyEmailPage() {
     url.searchParams.set('token', token);
     const callbacks = authCallbackURLs(destination, window.location.origin);
     url.searchParams.set('callbackURL', callbacks.callbackURL);
-    url.searchParams.set('newUserCallbackURL', callbacks.newUserCallbackURL);
+    const newUserURL = new URL(callbacks.newUserCallbackURL);
+    if (referral) newUserURL.searchParams.set('ref', referral);
+    url.searchParams.set('newUserCallbackURL', newUserURL.href);
     const errorURL = new URL('/verify-email', window.location.origin);
     errorURL.searchParams.set('callbackURL', callbacks.callbackURL);
     url.searchParams.set('errorCallbackURL', errorURL.href);
     window.location.replace(url.href);
-  }, [token, invalid, destination]);
+  }, [token, invalid, destination, referral]);
 
   return (
     <AuthLayout

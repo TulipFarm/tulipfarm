@@ -23,6 +23,7 @@ use crate::provisioning::{
     ProvisionPasswords, WorkspaceSeed, fence_workspace_access, provision_workspace,
     record_recommendation_change,
 };
+use crate::referrals::{ReferralSweepResult, sweep_referrals};
 use crate::soul::initialize_soul;
 
 #[derive(Clone)]
@@ -452,6 +453,14 @@ impl WorkspaceMaintenance {
             self.hooks.on_workspace_created(event).await;
         }
         Ok(())
+    }
+
+    pub async fn sweep_referrals(
+        &self,
+        after: Option<Uuid>,
+        batch: i64,
+    ) -> Result<ReferralSweepResult, WorkspaceStorageError> {
+        sweep_referrals(&self.pool, self.hooks.as_ref(), after, batch).await
     }
 
     pub fn close(&self) {

@@ -95,3 +95,20 @@ export const workspaceSetupSchema = z.object({
 });
 export type Workspace = z.infer<typeof workspaceSchema>;
 export type CreateWorkspace = z.infer<typeof createWorkspaceSchema>;
+
+export const referralCodeSchema = z.string().regex(/^[A-Za-z0-9_-]{12,32}$/);
+
+const creditCount = z.number().int().nonnegative();
+export const referralSchema = z
+  .strictObject({
+    url: z.url(),
+    rewardsEarned: creditCount,
+    creditsEarned: creditCount,
+    rewardLimit: creditCount,
+    newUserCredits: creditCount,
+    linkReward: creditCount,
+    teammateReward: creditCount,
+  })
+  .nullable();
+export type Referral = z.infer<typeof referralSchema>;
+export const referralResponseSchema = z.strictObject({ referral: referralSchema });

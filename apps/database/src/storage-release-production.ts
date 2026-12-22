@@ -324,6 +324,11 @@ export async function configureStorageReleaseLogin(
     await transaction.query(`GRANT SELECT ON app.workspaces TO ${role}`);
     await transaction.query(`GRANT UPDATE (soul_commit, soul_bucket, soul_key, ready_at) ON app.workspaces TO ${role}`);
     await transaction.query(`GRANT SELECT (id, name, email) ON app.users TO ${role}`);
+    if ((await transaction.query("SELECT to_regclass('app.referrals') AS relation")).rows[0]?.relation) {
+      await transaction.query(`GRANT SELECT (email_verified, blocked_at) ON app.users TO ${role}`);
+      await transaction.query(`GRANT SELECT ON app.discovery_candidates TO ${role}`);
+      await transaction.query(`GRANT SELECT, UPDATE, DELETE ON app.referrals TO ${role}`);
+    }
     await transaction.query(`GRANT SELECT, UPDATE ON app.workspace_storage TO ${role}`);
     await transaction.query(`GRANT SELECT, INSERT ON app.workspace_storage_operations TO ${role}`);
     await transaction.query(`GRANT USAGE, CREATE ON SCHEMA database_management TO ${role}`);

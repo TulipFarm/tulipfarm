@@ -25,6 +25,7 @@ import type {
   HookSubscriber,
   McpHost,
   ProductAnalytics,
+  ReferralProgram,
   ResourceMeter,
   ServerExtension,
   SocialPlatformApps,
@@ -84,6 +85,7 @@ type State = {
   resourceMeter?: Registered<ResourceMeter>;
   flagProvider?: Registered<FlagProvider>;
   socialPlatformApps?: Registered<SocialPlatformApps>;
+  referralProgram?: Registered<ReferralProgram>;
   mcpHost?: Registered<McpHost>;
   browserHost?: Registered<BrowserHost>;
   appBuilder?: Registered<AppBuilder>;
@@ -159,6 +161,7 @@ export async function registerExtension(extension: ServerExtension, context: Ext
       | 'flagProvider'
       | 'socialPlatformApps'
       | 'executionBackend'
+      | 'referralProgram'
       | 'mcpHost'
       | 'browserHost'
       | 'appBuilder'
@@ -242,6 +245,21 @@ export async function registerExtension(extension: ServerExtension, context: Ext
         );
       staged.socialPlatformApps = wrap(resolver);
     }),
+    referralProgram: guard(program => {
+      single('referralProgram', 'referral program');
+      const amounts = [
+        program?.newUserCredits,
+        program?.linkReward,
+        program?.teammateReward,
+        program?.rewardLimit,
+        program?.promptAfterReplies,
+      ];
+      if (!amounts.every(amount => Number.isInteger(amount) && amount > 0))
+        throw new ExtensionRegistrationError(
+          `Extension "${extension.name}" referral program needs positive whole numbers`,
+        );
+      staged.referralProgram = wrap(program);
+    }),
     mcpHost: guard(host => {
       single('mcpHost', 'MCP host');
       if (!hasFunctions(host, ['provision', 'connect', 'remove', 'list']))
@@ -315,6 +333,7 @@ export async function registerExtension(extension: ServerExtension, context: Ext
   if (staged.flagProvider) current.flagProvider = staged.flagProvider;
   if (staged.socialPlatformApps) current.socialPlatformApps = staged.socialPlatformApps;
   if (staged.executionBackend) current.executionBackend = staged.executionBackend;
+  if (staged.referralProgram) current.referralProgram = staged.referralProgram;
   if (staged.mcpHost) current.mcpHost = staged.mcpHost;
   if (staged.browserHost) current.browserHost = staged.browserHost;
   if (staged.appBuilder) current.appBuilder = staged.appBuilder;
@@ -360,6 +379,10 @@ export function flagProvider(): FlagProvider | undefined {
 
 export function socialPlatformApps(): SocialPlatformApps | undefined {
   return state().socialPlatformApps?.value;
+}
+
+export function referralProgram(): ReferralProgram | undefined {
+  return state().referralProgram?.value;
 }
 
 export function mcpHost(): McpHost | undefined {

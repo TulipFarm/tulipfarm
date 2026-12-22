@@ -96,6 +96,7 @@ export async function runCoachAction(input: {
         agents: '/$workspaceSlug/agents',
         workflows: '/$workspaceSlug/workflows',
         tables: '/$workspaceSlug/tables',
+        usage: '/$workspaceSlug/settings/usage',
       } as const;
       await navigate({
         to: routeMap[action.destination],
