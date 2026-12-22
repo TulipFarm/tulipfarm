@@ -175,14 +175,14 @@ test('a GitHub task action proposed under Ask runs only after the mode becomes A
   const ids = await p.queue({ tool: 'github.personal.propose', actions: [operation] });
   assert.equal(await p.executor.execute(ids), 'waiting');
   const waiting = (await p.batches.list(f.one.id, p.actor.userId, { taskId: p.task.id })).batches[0];
-  await assert.rejects(p.batches.executeAuto(f.one.id, p.actor.userId, { taskId: p.task.id }, waiting.id), {
+  await assert.rejects(p.batches.executeAuto(f.one.id, p.actor.userId, { taskId: p.task.id }, waiting.snapshot.id), {
     code: 'batch-approval-required',
   });
   assert.equal(f.effects.length, 0);
   await f.db.platform.query(
     `UPDATE ${f.table('tf_action_review')} SET mode='auto', rule=NULL, interpretation=NULL, actions=ARRAY[]::text[] WHERE id=1`,
   );
-  await p.batches.executeAuto(f.one.id, p.actor.userId, { taskId: p.task.id }, waiting.id);
+  await p.batches.executeAuto(f.one.id, p.actor.userId, { taskId: p.task.id }, waiting.snapshot.id);
   assert.equal(f.effects.length, 1);
 });
 
