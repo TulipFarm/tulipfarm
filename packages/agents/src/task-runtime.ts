@@ -101,6 +101,7 @@ import { taskMcpSources, authorizeMcpSources } from './mcp-authority.ts';
 import { undecidedTaskBatch, type GitHubTaskFactory } from './github-tasks.ts';
 import type { KnowledgeToolsFactory } from './tools.ts';
 import { commonCompatibility, transientStorageError } from '@tulipfarm/workspace-storage/runtime';
+import { creditDispatchAllowed } from '@tulipfarm/workspace-storage/credits';
 import {
   taskAccessCheck,
   taskFailure,
@@ -1152,6 +1153,7 @@ export function createTaskRuntime(
         task.limits.activeMilliseconds - Number(task.activeMilliseconds),
       );
       const claim = await claimAttempt(tx, model, workspaceId, generation, input, {
+        taskId,
         flowId: task.flowId,
         credits: task.limits.credits,
         timeoutMs,
@@ -1511,6 +1513,15 @@ export function createTaskRuntime(
         const input = personalMemory !== undefined ? { ...claim.input, personalMemory } : { ...claim.input };
         if (Buffer.byteLength(JSON.stringify(input)) > Buffer.byteLength(JSON.stringify(claim.input)))
           return { request: Promise.resolve({ ...failed('unavailable'), dispatch: 'not-started' as const }) };
+        if (
+          !(await creditDispatchAllowed(tx, {
+            id: claim.attempt.id,
+            flowId: c.task.flowId,
+            taskId,
+            agentId: c.task.agentId,
+          }))
+        )
+          return null;
         flushDeferredRemoteSourceChecks();
         request = model
           .infer(claim.attempt.resolution, input, timeoutMs, controller.signal, {

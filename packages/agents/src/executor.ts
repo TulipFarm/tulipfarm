@@ -856,6 +856,7 @@ export function createAgentExecutor(options: Options) {
                       actor: { kind: 'human' as const, userId: owner.user_id, membershipId: owner.membership_id },
                       images: {
                         agentId: run.agent_id,
+                        taskId: binding?.task_id,
                         flowId: task?.flow_id ?? ids.runId,
                         allowanceCredits: task ? String(task.limits.credits) : undefined,
                       },
@@ -1945,6 +1946,7 @@ export function createAgentExecutor(options: Options) {
                   generate: chosen.generate,
                   credits: {
                     flowId: billing.flowId,
+                    taskId: billing.taskId,
                     activity: 'agent',
                     agentId: billing.agentId,
                     allowanceCredits: billing.allowanceCredits,

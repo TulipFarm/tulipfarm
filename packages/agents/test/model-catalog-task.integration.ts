@@ -3,13 +3,16 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { AccessDenied } from '@tulipfarm/access';
 
 process.env.MODEL_CATALOG_FILE = fileURLToPath(
   new URL('../../config/test/fixtures/model-catalog-acme.json', import.meta.url),
 );
 delete process.env.MODEL_CATALOG;
 
-const { createWorkspaceRuntime } = await import('@tulipfarm/workspace-storage/runtime');
+const { createWorkspaceRuntime, commonCompatibility } = await import('@tulipfarm/workspace-storage/runtime');
+const { reserveCredits, settleCredits, saveCreditPolicy, governanceSummary } =
+  await import('@tulipfarm/workspace-storage/credits');
 const { workspaceTableMigrations } = await import('@tulipfarm/workspaces/table-migrations');
 const { fixture } = await import('../../workspace-storage/test/integration/fixture.ts');
 const { savedTaskAgent } = await import('./task-fixture.ts');
@@ -101,4 +104,109 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   );
   const history = await tasks.history(w.id, user, task.id);
   assert.equal(history.messages.at(-1).text, 'Answered by Acme.');
+
+  await t.test('queued tasks retain their execution clock and admission order across worker replacement', async () => {
+    const projectId = randomUUID();
+    await db.platform.query(
+      `INSERT INTO ${table('tf_projects')}(id,name,creator_membership_id) VALUES($1,'Operations',$2)`,
+      [projectId, member],
+    );
+    await db.platform.query(
+      `INSERT INTO ${table('tf_project_members')}(project_id,membership_id,role) VALUES($1,$2,'manager') ON CONFLICT DO NOTHING`,
+      [projectId, member],
+    );
+    const transact = operation => runtime.transaction(w.id, commonCompatibility, operation);
+    const start = () =>
+      tasks.start(w.id, user, {
+        requestId: randomUUID(),
+        agentId: agent.agentId,
+        scope: [],
+        text: 'Await credits.',
+        limits: { toolCalls: 10, credits: 1000, activeMilliseconds: 600000 },
+      });
+    const holder = await start(),
+      first = await start(),
+      second = await start();
+    const id = randomUUID();
+    await transact(async tx => {
+      assert.equal(
+        await saveCreditPolicy(tx, w.membershipId, {
+          enabled: true,
+          workspace: 1000,
+          sponsor: 2000,
+          team: 2000,
+          project: 2000,
+          agent: 2000,
+          run: 2000,
+          action: 2000,
+          bindings: [{ agentId: agent.agentId, teamId: agent.teamId, projectId, sponsorId: member }],
+        }),
+        true,
+      );
+      await reserveCredits(tx, {
+        id,
+        taskId: holder.id,
+        flowId: holder.id,
+        agentId: agent.agentId,
+        activity: 'agent',
+        modelId: 'local-hold',
+        providerPicoUsd: '10000000000000',
+        pricingRevision: 'fixture',
+      });
+    });
+    for (const item of [first, second]) await engine.process(w.id, item.id);
+    assert.equal(resolutions.length, 1);
+    const pending = await transact(governanceSummary);
+    assert.deepEqual(
+      pending.queue.map(entry => [entry.task_id, entry.scope]),
+      [
+        [first.id, 'workspace'],
+        [second.id, 'workspace'],
+      ],
+    );
+    assert.equal(pending.usage.length, 1);
+    await db.platform.query(
+      `UPDATE ${table('tf_model_generations')} SET deadline=deadline-interval '4 minutes' WHERE run_id IN (SELECT run_id FROM ${table('tf_credit_waits')})`,
+    );
+    await db.platform.query(`UPDATE ${table('tf_credit_waits')} SET paused_at=paused_at-interval '4 minutes'`);
+    await transact(tx => settleCredits(tx, id, '0'));
+    const replacement = createTaskRuntime(runtime, model);
+    await replacement.process(w.id, second.id);
+    assert.equal(resolutions.length, 1);
+    for (const item of [first, second]) {
+      for (let i = 0; i < 5 && (await tasks.read(w.id, user, item.id)).status !== 'completed'; i++)
+        await replacement.process(w.id, item.id);
+      assert.equal((await tasks.read(w.id, user, item.id)).status, 'completed');
+    }
+    assert.equal(resolutions.length, 3);
+    assert.deepEqual((await transact(governanceSummary)).queue, []);
+    const other = randomUUID();
+    await db.platform.query(
+      `INSERT INTO ${table('tf_projects')}(id,name,creator_membership_id) VALUES($1,'Finance',$2)`,
+      [other, member],
+    );
+    await db.platform.query(
+      `INSERT INTO ${table('tf_project_members')}(project_id,membership_id,role) VALUES($1,$2,'manager') ON CONFLICT DO NOTHING`,
+      [other, member],
+    );
+    const current = (await transact(governanceSummary)).policy;
+    await transact(tx =>
+      saveCreditPolicy(tx, w.membershipId, {
+        ...current,
+        bindings: [...current.bindings, { ...current.bindings[0], projectId: other }],
+      }),
+    );
+    await assert.rejects(start(), AccessDenied);
+    const selected = await tasks.start(w.id, user, {
+      requestId: randomUUID(),
+      agentId: agent.agentId,
+      scope: [],
+      text: 'Use Finance.',
+      creditAssignment: { teamId: agent.teamId, projectId: other },
+    });
+    const pins = await db.platform.query(`SELECT target FROM ${table('tf_credit_assignments')} WHERE root_id=$1`, [
+      selected.id,
+    ]);
+    assert.deepEqual(pins.rows, [{ target: other }]);
+  });
 });

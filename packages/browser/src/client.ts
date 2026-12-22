@@ -178,6 +178,7 @@ export function createBrowserHostClient(
       sessionId: string,
       options: {
         allowedSites?: readonly string[] | undefined;
+        hardDeadline?: number | undefined;
         workspaceId?: string | undefined;
         memoryMiB?: number | undefined;
         cpuMillis?: number | undefined;
@@ -192,9 +193,10 @@ export function createBrowserHostClient(
         await call(
           connection,
           'POST',
-          '/v1/sessions',
+          options.hardDeadline === undefined ? '/v1/sessions' : '/v1/bounded-sessions',
           {
             sessionId,
+            hardDeadline: options.hardDeadline,
             ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}),
             ...(options.allowedSites?.length ? { allowedSites: options.allowedSites } : {}),
           },

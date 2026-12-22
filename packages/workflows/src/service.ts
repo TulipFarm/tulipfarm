@@ -74,6 +74,7 @@ import { rowSource, rowTriggerCommonVersion, type RowTrigger } from './row-trigg
 import { requireTableStepAuthority, requireTableStepFields, requireTableStepReader } from './table-steps.ts';
 import { requireAgentStepAuthority, requireAgentStepReader } from './agent-steps.ts';
 export { ProviderFailure } from './provider-adapters.ts';
+export { readableWorkflow } from './authorization.ts';
 export { WebhookKeyUnavailable, WebhookRejected } from './webhook-keys.ts';
 export { WorkflowConflict } from './commands.ts';
 export {

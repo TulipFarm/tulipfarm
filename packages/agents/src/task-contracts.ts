@@ -66,6 +66,14 @@ const messageInput = {
   sources: z.array(ownerTaskSourceSchema).default([]),
 };
 export const startTaskSchema = z.strictObject({
+  creditAssignment: z
+    .strictObject({
+      teamId: uuidSchema,
+      projectId: uuidSchema.optional(),
+      workflowId: uuidSchema.optional(),
+    })
+    .refine(value => !!value.projectId !== !!value.workflowId)
+    .optional(),
   journey: journeySchema.optional(),
   requestId: uuidSchema,
   agentId: uuidSchema,
