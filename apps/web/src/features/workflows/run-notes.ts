@@ -91,6 +91,10 @@ export function runOrderReference(input: unknown, source: string) {
 }
 
 const runErrors: Record<string, string> = {
+  'recovery-limit':
+    'This run was skipped because too many runs were waiting, or it waited more than 7 days, while a service was not available.',
+  'snippet-runner-unavailable':
+    'TulipFarm could not start the code in this step. This is a TulipFarm problem, not a problem with your workflow.',
   'refund-spending-limit':
     'The spending limit blocked the simulated refund. Check available funds and holds, then get new approval before resubmitting.',
   'campaign-spending-limit':

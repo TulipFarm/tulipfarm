@@ -1016,6 +1016,15 @@ export type WorkflowTrigger = z.infer<typeof workflowTriggerSchema>;
 export const workflowActivitySchema = z.object({
   lastSuccessAt: z.string().nullable(),
 });
+export const workflowRecoverySchema = z.object({
+  status: z.enum(['recovering', 'catching-up', 'recovered']),
+  errorCode: z.string().nullable(),
+  since: z.string().nullable(),
+  nextAttemptAt: z.string().nullable(),
+  waiting: z.number().int().nonnegative(),
+  check: z.array(z.object({ runId: idSchema, error: z.string().nullable() })),
+});
+export type WorkflowRecoveryStatus = z.infer<typeof workflowRecoverySchema>;
 export const workflowSchema = z.object({
   activity: workflowActivitySchema.optional(),
   id: idSchema,
@@ -1041,6 +1050,7 @@ export const workflowSchema = z.object({
     .nullable()
     .default(null),
   archivedAt: z.string().nullable().default(null),
+  recovery: workflowRecoverySchema.nullable().default(null),
   rowQueue: rowQueueSchema.nullable().default(null),
   agentId: idSchema.nullable().default(null),
   recoveredRunId: idSchema.nullable().optional(),

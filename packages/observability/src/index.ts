@@ -1218,6 +1218,68 @@ export function createKnowledgeSyncMetrics() {
   };
 }
 
+export function recordWorkflowFailureCause(cause: 'service' | 'person' | 'definition' | 'unknown', errorCode: string) {
+  metrics
+    .getMeter(scope)
+    .createCounter('cloud_workflow_failures', { description: 'Failed workflow runs, by cause and error code' })
+    .add(1, { ...dimensions, cause, error_code: safeFailureCode(errorCode) ? errorCode : 'unknown' });
+}
+
+export function recordWorkflowRecovery(
+  event: 'opened' | 'attempted' | 'drained' | 'succeeded' | 'released' | 'stopped',
+) {
+  metrics
+    .getMeter(scope)
+    .createCounter('cloud_workflow_recovery_events', { description: 'Workflow service recovery steps, by event' })
+    .add(1, { ...dimensions, event });
+}
+
+type OpenWorkflowRecoveries = readonly { code: string; workflows: number; oldest: number }[];
+const recoverySnapshotLifetimeMs = 5 * 60_000;
+const workflowRecoveries = new Map<string, { at: number; open: OpenWorkflowRecoveries }>();
+const observedRecoveryMeters = new WeakSet<object>();
+
+export function observeWorkflowRecoveries(workspaceId: string, open: OpenWorkflowRecoveries) {
+  if (open.length) workflowRecoveries.set(workspaceId, { at: Date.now(), open });
+  else workflowRecoveries.delete(workspaceId);
+  const provider = metrics.getMeterProvider();
+  if (observedRecoveryMeters.has(provider)) return;
+  observedRecoveryMeters.add(provider);
+  const meter = provider.getMeter(scope);
+  const count = meter.createObservableGauge('cloud_workflow_recoveries_open', {
+    description: 'Workflows waiting for a failed service, by error code',
+  });
+  const oldest = meter.createObservableGauge('cloud_workflow_recovery_oldest', {
+    description: 'Age of the oldest open workflow recovery, by error code',
+    unit: 's',
+  });
+  meter.addBatchObservableCallback(
+    result => {
+      const totals = new Map<string, { workflows: number; oldest: number }>();
+      for (const [id, snapshot] of workflowRecoveries) {
+        const elapsed = Date.now() - snapshot.at;
+        if (elapsed > recoverySnapshotLifetimeMs) {
+          workflowRecoveries.delete(id);
+          continue;
+        }
+        for (const item of snapshot.open) {
+          const code = safeFailureCode(item.code) ? item.code : 'unknown';
+          const total = totals.get(code) ?? { workflows: 0, oldest: 0 };
+          totals.set(code, {
+            workflows: total.workflows + item.workflows,
+            oldest: Math.max(total.oldest, item.oldest + elapsed / 1000),
+          });
+        }
+      }
+      for (const [code, total] of totals) {
+        result.observe(count, total.workflows, { ...dimensions, error_code: code });
+        result.observe(oldest, total.oldest, { ...dimensions, error_code: code });
+      }
+    },
+    [count, oldest],
+  );
+}
+
 type GlobalMeterProvider = ReturnType<typeof metrics.getMeterProvider>;
 type LogRecordCounter = ReturnType<ReturnType<GlobalMeterProvider['getMeter']>['createCounter']>;
 
