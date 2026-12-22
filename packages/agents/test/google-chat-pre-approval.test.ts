@@ -270,8 +270,9 @@ for (const policy of ['auto', 'ask'] as const)
       execute: async () => {
         throw new GoogleLifecycleError('operation-approval-required');
       },
-      executeConfirmed: async () => {
-        calls.push('executeConfirmed');
+      executeAuto: async () => {
+        if (policy !== 'auto') throw new GoogleLifecycleError('operation-approval-required');
+        calls.push('executeAuto');
         return { id: proposalId, operation: sendOperation, decision: null, receipt: { status: 'succeeded' } };
       },
     });
@@ -284,6 +285,6 @@ for (const policy of ['auto', 'ask'] as const)
       );
     await run({ tool: 'google.propose', operation: sendOperation });
     const executed = await run({ tool: 'google.execute', proposalId });
-    assert.deepEqual(calls, policy === 'auto' ? ['executePreApproved', 'executeConfirmed'] : ['propose']);
+    assert.deepEqual(calls, policy === 'auto' ? ['executePreApproved', 'executeAuto'] : ['propose']);
     assert.equal(executed.error, policy === 'auto' ? undefined : 'operation-approval-required');
   });

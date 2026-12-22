@@ -1417,10 +1417,7 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
             )
           ).rowCount,
         );
-        if (
-          decision?.decision !== 'approve' &&
-          (action.requires_consent || (!policy.standing_exception && !policyEvaluated))
-        )
+        if (decision?.decision !== 'approve' && (action.requires_consent || !policyEvaluated))
           throw new McpError('approval-required');
         const { credential, values } = await material(
           tx,

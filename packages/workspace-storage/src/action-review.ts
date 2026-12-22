@@ -58,7 +58,7 @@ export function mcpPolicyAllows(tx: Pick<ReviewTransaction, 'schema' | 'commonVe
   const table = (name: string) => qualified(tx.schema, name);
   return `EXISTS (
     SELECT 1 FROM ${table('tf_mcp_policy_evaluations')} pe WHERE pe.action_id=${action}.id
-      AND (${autoModeSql(tx, autoExternalCallsVersion)} OR EXISTS (
+      AND (${autoModeSql(tx, autoExternalCallsVersion)} OR ${action}.origin->>'kind'<>'named-task' AND EXISTS (
         SELECT 1 FROM ${table('tf_mcp_tool_policies')} tp
         WHERE tp.integration_id=${action}.integration_id AND tp.name=${action}.tool_name AND tp.standing_exception
       )))`;

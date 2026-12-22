@@ -91,7 +91,7 @@ BEGIN
       JOIN {{schema}}.tf_mcp_tool_policies p ON p.integration_id=a.integration_id AND p.name=a.tool_name
       WHERE a.id=NEW.action_id AND NOT a.requires_consent AND e.digest=a.digest AND e.policy_version=a.policy_version
       AND p.policy_version=a.policy_version AND p.enabled_revision=a.tool_revision
-      AND (p.standing_exception OR EXISTS (SELECT 1 FROM {{schema}}.tf_action_review WHERE id=1 AND mode='auto'))) THEN
+      AND ((p.standing_exception AND a.origin->>'kind'<>'named-task') OR EXISTS (SELECT 1 FROM {{schema}}.tf_action_review WHERE id=1 AND mode='auto'))) THEN
     RAISE EXCEPTION 'MCP approval required';
   END IF;
   RETURN NEW;
