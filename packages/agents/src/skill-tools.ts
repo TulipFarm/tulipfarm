@@ -13,6 +13,7 @@ import { skillPackageSchema, skillPathSchema, SkillPackageError } from './skill-
 import { workspaceSkillDefinitionSchema } from './workspace-skill-contracts.ts';
 import type { SkillPackageFile } from './skill-packages.ts';
 import { inspectSkillFiles } from './skill-package-review.ts';
+import { derivedId } from './agent-trigger-workflows.ts';
 
 export const skillDraftInputSchema = z
   .strictObject({
@@ -210,7 +211,7 @@ export function createSkillTools(runtime: AgentStorage, bytes?: Pick<FileBytes, 
         prepared?.id,
       );
       const receipt = await workspaceSkills.review(workspaceId, actor, id, {
-        requestId: `${requestId}:review`,
+        requestId: derivedId('skill-review', requestId, id),
         expectedVersion: saved.version,
         revision: saved.savedRevision,
       });
