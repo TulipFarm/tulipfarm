@@ -658,7 +658,7 @@ export async function buildWarmSnapshot(input: {
       revision: started.revision,
       error: message,
     }).catch(() => {});
-    return { status: 'failed', error: message };
+    throw error;
   } finally {
     await input.backend.destroy(allocation, { signal: AbortSignal.timeout(30_000) }).catch(() => {});
   }
