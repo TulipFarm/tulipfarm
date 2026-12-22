@@ -6,7 +6,7 @@ import { boundRuntime } from './task-approval-gate.ts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 
 type Evidence = { user_id: string; membership_id: string; endpoint: string };
-const skillLearningVersion = 173;
+const skillLearningVersion = 174;
 
 export function requiresManualSkillReview(runtime: AgentStorage, workspaceId: string, id: string) {
   return runtime.transaction(workspaceId, commonCompatibility, async tx => {

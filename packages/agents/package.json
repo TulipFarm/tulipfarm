@@ -411,6 +411,10 @@
       "types": "./dist/coding-runs.d.ts",
       "default": "./dist/coding-runs.js"
     },
+    "./coding-warm-snapshots": {
+      "types": "./dist/coding-warm-snapshots.d.ts",
+      "default": "./dist/coding-warm-snapshots.js"
+    },
     "./coding-run-contracts": {
       "types": "./dist/coding-run-contracts.d.ts",
       "default": "./dist/coding-run-contracts.js"

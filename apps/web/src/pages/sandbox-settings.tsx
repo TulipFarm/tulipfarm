@@ -12,6 +12,7 @@ import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { SettingsGroup, SettingsRow } from '@tulipfarm/sprout/settings-list';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
+import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { workspaceRoute } from '@/router';
@@ -19,6 +20,7 @@ import { ModelRead } from '@/features/models/read';
 import { TableRequestError } from '@/features/tables/request-state';
 import { UnsavedChanges } from '@/features/tables/feedback';
 import { machineSizesApi, useWorkspaceMachineSizes } from '@/features/settings/machine-sizes-api';
+import { codingWarmSnapshotsApi, useWorkspaceCodingWarmSnapshots } from '@/features/settings/coding-warm-snapshots-api';
 
 type MachineSizeDraft = {
   codingMemoryMiB: MachineMemoryMiB;
@@ -307,6 +309,131 @@ function WorkspaceSandboxSettings({ workspaceId }: { workspaceId: string }) {
           );
         }}
       </ModelRead>
+      <div className="mt-8">
+        <WorkspaceCodingWarmSnapshotsSection workspaceId={workspaceId} />
+      </div>
     </PageContent>
+  );
+}
+
+function WorkspaceCodingWarmSnapshotsSection({ workspaceId }: { workspaceId: string }) {
+  const read = useWorkspaceCodingWarmSnapshots(workspaceId);
+  const api = useMemo(() => codingWarmSnapshotsApi(workspaceId), [workspaceId]);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [notice, setNotice] = useState<
+    { kind: 'idle' } | { kind: 'info'; message: string } | { kind: 'error'; message: string }
+  >({
+    kind: 'idle',
+  });
+
+  async function onRebuild(repository: string, branch: string) {
+    const key = `rebuild:${repository}:${branch}`;
+    setBusyKey(key);
+    setNotice({ kind: 'idle' });
+    try {
+      const receipt = await api.rebuild({ repository, branch });
+      setNotice({
+        kind: 'info',
+        message: receipt.accepted
+          ? `Rebuild requested for ${repository} (${branch}).`
+          : `Rebuild recorded for ${repository} (${branch}); it will run on the next coding session.`,
+      });
+      await read.saved();
+    } catch (error) {
+      setNotice({
+        kind: 'error',
+        message: error instanceof Error ? error.message : 'Could not trigger snapshot rebuild.',
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function onDelete(repository: string, branch: string, baseTemplate: string) {
+    const key = `delete:${repository}:${branch}`;
+    setBusyKey(key);
+    setNotice({ kind: 'idle' });
+    try {
+      await api.remove({ repository, branch, baseTemplate });
+      setNotice({ kind: 'info', message: `Deleted warm snapshot for ${repository} (${branch}).` });
+      await read.saved();
+    } catch (error) {
+      setNotice({
+        kind: 'error',
+        message: error instanceof Error ? error.message : 'Could not delete warm snapshot.',
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  return (
+    <ModelRead state={read.state} refresh={read.refresh} label="repository warm snapshots">
+      {data => (
+        <div className="space-y-4">
+          <SettingsGroup title="Repository warm snapshots" titleId="sandbox-warm-snapshots-heading">
+            {data.snapshots.length === 0 ? (
+              <p className="px-4 py-3 text-sm text-muted-foreground">
+                No warm snapshots yet. Snapshots are built automatically after the first coding run on a repository and
+                expire after 14 days of inactivity.
+              </p>
+            ) : (
+              data.snapshots.map(snapshot => {
+                const rowKey = `${snapshot.repository}:${snapshot.branch}:${snapshot.baseTemplate}`;
+                const badgeVariant =
+                  snapshot.status === 'ready' ? 'secondary' : snapshot.status === 'failed' ? 'destructive' : 'outline';
+                const descriptionParts = [
+                  `Branch: ${snapshot.branch}`,
+                  snapshot.commitSha ? `Commit: ${snapshot.commitSha.slice(0, 7)}` : null,
+                  snapshot.builtAt ? `Built: ${new Date(snapshot.builtAt).toLocaleString()}` : null,
+                  snapshot.lastError ? `Error: ${snapshot.lastError}` : null,
+                ].filter(Boolean);
+                return (
+                  <SettingsRow key={rowKey} label={snapshot.repository} description={descriptionParts.join(' · ')}>
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <Badge variant={badgeVariant}>{snapshot.status}</Badge>
+                      {data.canManage && (
+                        <>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={busyKey !== null || snapshot.status === 'building'}
+                            onClick={() => void onRebuild(snapshot.repository, snapshot.branch)}
+                          >
+                            {busyKey === `rebuild:${snapshot.repository}:${snapshot.branch}`
+                              ? 'Rebuilding…'
+                              : 'Rebuild'}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={busyKey !== null}
+                            onClick={() => void onDelete(snapshot.repository, snapshot.branch, snapshot.baseTemplate)}
+                          >
+                            Delete
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </SettingsRow>
+                );
+              })
+            )}
+          </SettingsGroup>
+          {notice.kind === 'info' && (
+            <Alert>
+              <AlertDescription>{notice.message}</AlertDescription>
+            </Alert>
+          )}
+          {notice.kind === 'error' && (
+            <Alert variant="destructive">
+              <AlertDescription>{notice.message}</AlertDescription>
+            </Alert>
+          )}
+        </div>
+      )}
+    </ModelRead>
   );
 }
