@@ -655,13 +655,15 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     other.uniqueKeys = [{ ...definition.uniqueKeys[0], id: randomUUID(), fieldIds: [other.fields[0].id] }];
     const pending = { ...other, id: randomUUID(), label: 'Pending Orders' };
     const punctuated = { ...other, id: randomUUID(), label: 'Current Orders, Priority' };
+    const suffixed = { ...other, id: randomUUID(), label: 'Priority Orders Table' };
+    const unsuffixed = { ...other, id: randomUUID(), label: 'Priority Orders' };
     const physicalTables = new Map();
     const migration = await connect(db.login(ws, 'migration'));
     try {
       await inTransaction(migration, async client => {
         await client.query(`SET LOCAL ROLE "${ws.names.customOwner}"`);
         const tx = { client, schema: ws.names.schema };
-        for (const table of [definition, other, pending, punctuated]) {
+        for (const table of [definition, other, pending, punctuated, suffixed, unsuffixed]) {
           const generation = await createGeneration(tx, { definition: table, revision });
           physicalTables.set(table.id, generation.physical_table);
           if (table === pending) continue;
@@ -801,6 +803,52 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
           await request(definition.label);
         }
       });
+      if (ordinal === 2)
+        await importTest.test('a destination name can be followed by the word table', async () => {
+          const say = text =>
+            db.platform.query(`UPDATE ${s}.tf_conversation_parts SET text=$2 WHERE message_id=$1 AND kind='text'`, [
+              message,
+              text,
+            ]);
+          const expectOnly = async table => {
+            const output = (await propose([importPlan(table)])).result;
+            assert.equal(output.status, 'pending', JSON.stringify(output));
+            assert.deepEqual(output.tables, [{ id: table.id, name: table.label }]);
+            for (const unwanted of [definition, punctuated, suffixed, unsuffixed].filter(item => item !== table))
+              assert.equal((await propose([importPlan(unwanted)])).result.error, 'table-not-found');
+          };
+          try {
+            for (const text of [
+              `Import this file into the ${definition.label} table. Match rows on Order ID.`,
+              `Import this file into the ${definition.label} table`,
+              `Import this file to the existing ${definition.label} TABLE, please`,
+              `Import this file into the "${definition.label}" table. Match rows on Order ID.`,
+              `Import this file into ${definition.label}. Match rows on Order ID.`,
+              `Import this file into the table ${definition.label}. Match rows on Order ID.`,
+              `${definition.label} table`,
+            ]) {
+              await say(text);
+              await expectOnly(definition);
+            }
+            await say(`Import this file into the ${punctuated.label} table. Match rows on Order ID.`);
+            await expectOnly(punctuated);
+            await say(`Import this file into the ${suffixed.label}. Match rows on Order ID.`);
+            await expectOnly(suffixed);
+            const before = await count('tf_table_proposals');
+            for (const name of [
+              `Missing ${definition.label} table`,
+              'Current table',
+              `${definition.label} Extended table`,
+            ]) {
+              await say(`Import this file into the ${name}. Match rows on Order ID.`);
+              for (const table of [definition, other, punctuated, suffixed])
+                assert.equal((await propose([importPlan(table)])).result.error, 'table-not-found', name);
+            }
+            assert.equal(await count('tf_table_proposals'), before);
+          } finally {
+            await request(definition.label);
+          }
+        });
       const before = await count('tf_table_proposals');
       for (let attempt = 0; attempt < 10; attempt++) {
         const wrong = (await propose([importPlan(other)])).result;

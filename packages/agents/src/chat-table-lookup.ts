@@ -61,7 +61,10 @@ function importDestinations(texts: readonly string[], tables: readonly CatalogTa
       const candidate = destination.slice(0, boundary.index).trim();
       if (candidate) candidates.push(candidate);
     }
-    const exact = candidates.sort((a, b) => b.length - a.length).find(candidate => known.has(exactName(candidate)));
+    const exact = candidates
+      .sort((a, b) => b.length - a.length)
+      .flatMap(candidate => [candidate, candidate.replace(/\s+table$/iu, '')])
+      .find(candidate => known.has(exactName(candidate)));
     return exact ? [exact] : declared ? [destination] : [];
   });
 }
