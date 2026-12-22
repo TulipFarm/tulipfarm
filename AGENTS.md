@@ -21,13 +21,18 @@ TulipFarm lets people describe business operations in chat. Agents build and run
 ```
 apps/
   api/               HTTP API composition, auth, workspace/route handlers (apps/api/AGENTS.md)
+  api-rs/            Rust HTTP listener in front of `apps/api`: serves metadata, health and migrated routes, proxies the rest
   worker/            Temporal workers, workflows, activities, schedules (apps/worker/AGENTS.md)
   web/               Vite + React + Sprout SPA (apps/web/AGENTS.md)
+  cli/               `tulipfarm` self-host launcher in Rust: start, stop, status, logs, upgrade, promote, doctor and reset
   database/          Database CLI (`pnpm db`), dev/self-host setup, platform migrations
+  database-rs/       Rust database CLI (`status --env local` only)
   dev-seed/          Local dev seed (`pnpm seed`) and session CLI (`pnpm dev:session`)
   gateway/           App/MCP HTTP gateway service
+  gateway-rs/        Rust gateway for live, preview and public apps
   browser-host/      Browser session host (Playwright/Chromium)
   render-worker/     Document/media render worker (Playwright/Chromium)
+  storage-worker-rs/ Rust Temporal worker for workspace storage: provisioning, migrations and cleanup sweeps
 
 packages/
   # Core platform
@@ -83,6 +88,21 @@ packages/
   secrets/           Secret encryption/cipher contracts (`@tulipfarm/secrets/send` is worker-only)
   typescript-config/ Shared tsconfig presets
 
+crates/
+  tulipfarm-access/            Agent grants, membership, review policy and source checks
+  tulipfarm-admission/         Session, origin and rate-limit checks for HTTP requests
+  tulipfarm-apps/              App hosts, names, request handles and store
+  tulipfarm-config/            Build info, secret files and environment parsing
+  tulipfarm-db/                Postgres pools, workspace schemas, roles and transactions
+  tulipfarm-error/             Shared error classes, SQLSTATE mapping and tool errors
+  tulipfarm-github-verifier/   GitHub source checks for chat history over a local socket
+  tulipfarm-keyring/           Encryption keys and versioned envelopes
+  tulipfarm-object-storage/    Object storage client
+  tulipfarm-tables/            Table definitions, proposals, execution and cleanup
+  tulipfarm-telemetry/         Logs, metrics and trace context
+  tulipfarm-workspace-storage/ Workspace provisioning, migrations and lifecycle
+  tulipfarm-workspaces/        Workspace store and chat history reads
+
 tooling/             Repo check runner (`check.ts`), custom Oxlint plugins, doc-link & migration guards
 infra/               Local Compose Postgres/Keep init scripts
 self-host/           Self-hosted Compose & Caddyfile
@@ -98,7 +118,7 @@ pnpm install --frozen-lockfile
 pnpm dev                        # starts Compose infra (Postgres :5432, Temporal :7233, RustFS :9000, Keep :7357) + all apps
 pnpm infra:up | pnpm infra:down # manage local Compose dependencies
 pnpm check                      # lint + typecheck + tests for files changed since origin/main (`--base=<ref>`)
-pnpm lint                       # oxfmt --check + oxlint (--deny-warnings) + tooling/*.test.ts + no-new-js + doc-links + migration-numbers + sql-relations + tool-error-boundary + table-schemas --check
+pnpm lint                       # oxfmt --check + oxlint (--deny-warnings) + tooling/*.test.ts + no-new-js + doc-links + agent-guides + migration-numbers + sql-relations + tool-error-boundary + table-schemas --check
 pnpm format                     # format with Oxfmt (not Prettier)
 pnpm typecheck                  # Turborepo typecheck across all workspaces
 pnpm test                       # all unit tests (or narrow: `pnpm --filter @tulipfarm/<pkg> test`)
@@ -110,6 +130,12 @@ pnpm build                      # build all workspaces (build deps before DB tes
 - **Local dependencies:** Compose binds fixed loopback ports (`5432`, `7233`, `9000`, `7357`), so only one dev stack runs at a time.
 - **DB integration tests:** require `TEST_ADMIN_DATABASE_URL` (defaults to local Compose Postgres `127.0.0.1:5432/postgres`); agent integration tests also require a placeholder provider key (e.g. `ANTHROPIC_API_KEY=test-placeholder`) so the model catalog initializes.
 - **Conventional Commits:** use `feat:`, `fix:`, `chore:`, `docs:`, `refactor:` prefixes. Keep secrets in configuration, never in source or docs.
+
+## Keeping Docs Current
+
+- **Docs line:** a pull request that changes product code needs a line in its description that says what people will notice: `Docs: files can be up to 10 MB each, down from 100 MB`. If nobody will notice, write `Docs: none, <reason>`. Cover changed labels, limits, defaults, permissions, prices, errors and self-hosting settings. `tooling/docs-line.ts` checks this in CI, and [tulipfarm.ai/docs](https://tulipfarm.ai/docs/) is updated from these lines after each release.
+- **Guides change with the code:** when a change makes a fact in an `AGENTS.md`, `README.md`, `DEVELOPMENT.md`, `GLOSSARY.md` or `self-host/README.md` wrong, fix it in the same pull request. Add a rule only if it will help the next person; delete rules that no longer apply.
+- **Guide check:** `tooling/check-agent-guides.ts` runs in `pnpm lint`. It fails when the layout above misses a workspace, or a guide names a path, link or `pnpm` script that does not exist.
 
 ## Routing Table
 

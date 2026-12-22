@@ -61,6 +61,8 @@ jobs:
           {
             echo 'Weekly refresh of the MCP catalog: server checks, sign-in types and icon keys.'
             echo
+            echo 'Docs: none, refreshes catalog data only'
+            echo
             cat "$RUNNER_TEMP/report.md"
             echo
             echo "Opened by the [MCP catalog refresh workflow]($RUN_URL)."
