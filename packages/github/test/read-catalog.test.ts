@@ -487,6 +487,24 @@ test('REST additions parse diffs, raw text, directory pages, PR head checks and 
   assert.equal((await read({ kind: 'commit.status', ref: 'feature/test' })).data.check_runs[0].conclusion, 'success');
 });
 
+test('job logs distinguish expired, unavailable, forbidden and transient responses', async () => {
+  for (const [status, code] of [
+    [410, 'logs-expired'],
+    [404, 'logs-not-found'],
+    [403, 'read-forbidden'],
+    [503, 'read-unavailable'],
+  ]) {
+    await assert.rejects(
+      dispatchGitHubRead({
+        operation: { kind: 'actions.logs', ...repo, id: 7 },
+        credential,
+        fetcher: async () => new Response(null, { status }),
+      }),
+      error => error.code === code,
+    );
+  }
+});
+
 test('explicit job log tails keep late failures, mark omissions and preserve credential and download limits', async () => {
   const operation = { kind: 'actions.logs', ...repo, id: 7, tail: true };
   const read = body => dispatchGitHubRead({ operation, credential, fetcher: async () => new Response(body) });

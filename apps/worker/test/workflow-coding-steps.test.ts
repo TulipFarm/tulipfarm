@@ -203,7 +203,7 @@ test('ensureFork creates a fork, waits until its branches exist, and returns nul
   let branchChecks = 0;
   const calls = stubFetch(t, (url, init) => {
     if (init.method === 'POST' && url.endsWith('/repos/octo/app/forks'))
-      return [202, { full_name: 'ada/app', owner: { login: 'ada' } }];
+      return [202, { id: 71, full_name: 'ada/app', owner: { login: 'ada' } }];
     if (url.endsWith('/repos/ada/app/branches?per_page=1')) {
       branchChecks += 1;
       return branchChecks === 1 ? [404, { message: 'Not Found' }] : [200, [{ name: 'main' }]];

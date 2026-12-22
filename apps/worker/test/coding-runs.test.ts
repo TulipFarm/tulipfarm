@@ -6,6 +6,18 @@ import { TokenPlanError } from '@tulipfarm/integrations/token-plans';
 import { codingRunServices, taskCodingRunResult, shippingDecision, humanShippingDecision } from '../src/coding-runs.ts';
 import { executeSubscribedReview } from '../src/subscribed-review.ts';
 
+test('repairs only use the original base or the pinned fork, never a replacement', async () => {
+  const { repairRepository } = await import('../src/coding-runs.ts');
+  const pin = { id: 71, fullName: 'ada/app' };
+  const head = { id: 71, full_name: 'Ada/app' };
+  assert.equal(repairRepository('octo/app', 42, head, pin), 'ada/app');
+  assert.equal(repairRepository('octo/app', 42, head), null);
+  assert.equal(repairRepository('octo/app', 42, { ...head, id: 72 }, pin), null);
+  assert.equal(repairRepository('octo/app', 42, { ...head, full_name: 'eve/app' }, pin), null);
+  assert.equal(repairRepository('octo/app', 42, { id: 42, full_name: 'octo/app' }), 'octo/app');
+  assert.equal(repairRepository('octo/app', 42, null, pin), null);
+});
+
 test('subscribed review pins the CLI, forwards procedures and separately authorizes approval', async () => {
   const headSha = 'a'.repeat(40);
   const target = { owner: 'org', repo: 'app', repositoryId: 42, pullRequestId: 123, pullNumber: 7, headSha };

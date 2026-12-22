@@ -223,7 +223,8 @@ else if (agent === 'pi') {
 else message = readText('message.txt', ${outputBytes});
 const exit = read('agent.exit', 16)[0].trim();
 const evidence = tail('verification.log', 2048).trim().split('\\n').join('; ');
-if (evidence && !process.argv[4]) message += '\\n\\nVerification: ' + evidence;
+if (read('verification.blocked', 1)[0]) message = 'Verification blocked: run the original test with the verification helper and resolve any setup or test failures before pushing. ' + evidence;
+else if (evidence && !process.argv[4]) message += '\\n\\nVerification: ' + evidence;
 const [diff, diffTruncated] = read('diff.patch', ${diffBytes});
 process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({
   headSha: read('head.txt', 41)[0].trim() || undefined,
@@ -242,11 +243,13 @@ const verificationScript = `
 if [ "$EUID" = 0 ] || [ "$#" -lt 2 ]; then exit 64; fi
 mode=$1
 shift
+rm -f "$out/verified" || exit 1
 case "$mode" in chromium|locked|test) ;; *) exit 64 ;; esac
 record() { printf '%s exit %s\\n' "$1" "$2" >> "$out/verification.log"; }
 "$@"
 code=$?
 record "\${1##*/}" "$code"
+if [ "$code" = 0 ]; then echo passed >"$out/verified" || exit 1; fi
 if [ "$code" = 0 ] || [ "$mode" = test ] || [ "$code" -ge 128 ]; then exit "$code"; fi
 if [ "$mode" = chromium ]; then
   ./node_modules/.bin/playwright install chromium
@@ -264,6 +267,7 @@ if [ "$code" != 0 ]; then exit "$code"; fi
 "$@"
 code=$?
 record retry "$code"
+if [ "$code" = 0 ]; then echo passed >"$out/verified" || exit 1; fi
 exit "$code"
 `;
 
@@ -315,6 +319,9 @@ export function codingRunScript(agent: CodingAgent, tokenPrefix = '') {
     '  export task out model',
     '  timeout --kill-after=10 "$limit" bash -c "$run"',
     '  code=$?',
+    '  if [ "$code" = 0 ] && { [ -n "$pin" ] || [ -s "$out/verification.log" ]; } && [ ! -s "$out/verified" ]; then',
+    '    echo 1 >"$out/verification.blocked"; code=1',
+    '  fi',
     '  echo "$code" >"$out/agent.exit"',
     '  git add --all --intent-to-add . >/dev/null 2>&1',
     '  git -c core.quotePath=false diff --binary "$start" >"$out/diff.patch" 2>/dev/null',

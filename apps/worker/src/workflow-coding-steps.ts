@@ -35,7 +35,7 @@ const headers = (token: string) => ({
   'user-agent': 'TulipFarm',
 });
 const repositorySchema = z.object({ permissions: z.object({ push: z.boolean() }).partial().optional() });
-const forkSchema = z.object({ full_name: z.string(), owner: z.object({ login: z.string() }) });
+const forkSchema = z.object({ id: z.int().positive(), full_name: z.string(), owner: z.object({ login: z.string() }) });
 const pullSchema = z.object({
   id: z.number().int().positive(),
   number: z.number().int().positive(),
@@ -56,7 +56,7 @@ const githubErrorSchema = z.object({ message: z.string() });
 
 type Account = { token: string; login: string; id: string; canPush: boolean };
 export type GitHubFailure = { status: number; message: string };
-export type ForkResult = { ok: true; fullName: string; owner: string } | ({ ok: false } & GitHubFailure);
+export type ForkResult = { ok: true; id: number; fullName: string; owner: string } | ({ ok: false } & GitHubFailure);
 export type PullRequestResult =
   | { ok: true; number: number; url: string; headSha: string; repositoryId: number; pullRequestId: number }
   | ({ ok: false } & GitHubFailure);
@@ -117,18 +117,18 @@ export async function ensureForkResult(
   });
   if (!response.ok) return { ok: false, ...(await readGitHubError(response)) };
   const fork = forkSchema.parse(await response.json());
+  const result = { ok: true as const, id: fork.id, fullName: fork.full_name, owner: fork.owner.login };
   const maxAttempts = options.maxAttempts ?? 10;
   const pollMs = options.pollMs ?? 1500;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const ready = await fetch(`${github}/repos/${fork.full_name}/branches?per_page=1`, { headers: headers(token) });
     if (ready.ok) {
       const branches = (await ready.json()) as unknown;
-      if (Array.isArray(branches) && branches.length > 0)
-        return { ok: true, fullName: fork.full_name, owner: fork.owner.login };
+      if (Array.isArray(branches) && branches.length > 0) return result;
     }
     if (attempt + 1 < maxAttempts && pollMs > 0) await new Promise(resolve => setTimeout(resolve, pollMs));
   }
-  return { ok: true, fullName: fork.full_name, owner: fork.owner.login };
+  return result;
 }
 
 export async function ensureFork(

@@ -336,8 +336,11 @@ export async function dispatchGitHubRead(input: {
           signal,
           headers: { Accept: 'text/plain' },
         });
-        if (!response.ok) throw new GitHubReadError('read-unavailable');
+        if (!response.ok && response.status !== 410 && response.status !== 404)
+          throw new GitHubReadError('read-unavailable');
       }
+      if (response.status === 410) throw new GitHubReadError('logs-expired');
+      if (response.status === 404) throw new GitHubReadError('logs-not-found');
       await status(response);
       if (input.accessCheck) return accessChecked(response);
       const tail = operation.kind === 'actions.logs' && operation.tail;

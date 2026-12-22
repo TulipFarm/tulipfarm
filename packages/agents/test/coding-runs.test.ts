@@ -613,7 +613,8 @@ function repairFixture(t) {
 }
 
 test('repair advances only the checked-out PR ref and reports its new SHA', t => {
-  const { origin, git, repair, pin, head } = repairFixture(t);
+  const { origin, git, repair, pin, head, tool } = repairFixture(t);
+  tool('claude', 'cat >/dev/null; echo change > a.txt; bash "$out/verify" test grep -q change a.txt');
   const result = repair();
   assert.equal(result.base, repairBranch);
   assert.equal(result.pushed, true, result.log);
@@ -622,6 +623,18 @@ test('repair advances only the checked-out PR ref and reports its new SHA', t =>
   assert.equal(git(origin, 'rev-parse', `${repairBranch}^`).trim(), pin);
   assert.equal(git(origin, 'rev-parse', 'main').trim(), pin);
 });
+
+for (const verify of ['', 'bash "$out/verify" test false', 'bash "$out/verify" locked false']) {
+  test(`repair cannot publish without passing verification: ${verify || 'missing'}`, t => {
+    const { repair, tool, pin, head } = repairFixture(t);
+    tool('claude', `cat >/dev/null; echo change > a.txt; ${verify}\nexit 0`);
+    const result = repair();
+    assert.equal(result.pushed, false);
+    assert.notEqual(result.exitCode, 0);
+    assert.equal(head(), pin);
+    assert.match(result.message, /verification/i);
+  });
+}
 
 test('a stale repair pin prevents agent execution', t => {
   const { repair, head, pin } = repairFixture(t);
@@ -634,7 +647,10 @@ test('a stale repair pin prevents agent execution', t => {
 
 test('repair never recreates a PR branch deleted during the run', t => {
   const { repair, tool, origin, git } = repairFixture(t);
-  tool('claude', `cat >/dev/null; git --git-dir="${origin}" branch -D ${repairBranch}; echo change > a.txt`);
+  tool(
+    'claude',
+    `cat >/dev/null; git --git-dir="${origin}" branch -D ${repairBranch}; echo change > a.txt; bash "$out/verify" test grep -q change a.txt`,
+  );
   const result = repair();
   assert.equal(result.stage, 'push');
   assert.equal(result.pushed, false);
@@ -656,7 +672,8 @@ test('repair rejects a rewritten local history', t => {
     'claude',
     `cat >/dev/null
 echo change > a.txt
-git -c user.name=t -c user.email=t@example.com commit -qam rewrite --amend`,
+git -c user.name=t -c user.email=t@example.com commit -qam rewrite --amend
+bash "$out/verify" test grep -q change a.txt`,
   );
   const result = repair();
   assert.equal(result.stage, 'push');

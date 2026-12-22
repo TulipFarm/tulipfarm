@@ -68,6 +68,7 @@ export type TaskCodingRunWorkflowInput = {
 };
 
 type TaskPullCheckpoint = {
+  fork?: { id: number; fullName: string };
   repairs?: number;
   mergeAttempted?: boolean;
   blocked?: string;
@@ -76,6 +77,18 @@ type TaskPullCheckpoint = {
   deadline: number;
   pullRequest: { number: number; url: string; headSha: string; repositoryId: number; pullRequestId: number };
 };
+
+export function repairRepository(
+  repository: string,
+  repositoryId: number,
+  head: { id: number; full_name: string } | null,
+  fork?: TaskPullCheckpoint['fork'],
+) {
+  const expected = fork ?? { id: repositoryId, fullName: repository };
+  return head?.id === expected.id && head.full_name.toLowerCase() === expected.fullName.toLowerCase()
+    ? expected.fullName
+    : null;
+}
 
 type ShippingRead = Awaited<ReturnType<ReturnType<typeof githubChatReads>['taskCodingShipping']>>;
 function feedback(pull: ShippingRead) {
@@ -510,12 +523,17 @@ export function createCodingRunActivities(
             id: z.int(),
             state: z.string(),
             base: z.object({ ref: z.string() }),
-            head: z.object({ sha: z.string(), ref: z.string(), repo: z.object({ id: z.int() }).nullable() }),
+            head: z.object({
+              sha: z.string(),
+              ref: z.string(),
+              repo: z.object({ id: z.int(), full_name: z.string() }).nullable(),
+            }),
           })
           .parse(await request(path));
+        const repository = repairRepository(call.repository, binding.repositoryId, current.head.repo, checkpoint.fork);
         if (
           current.id !== pullRequestId ||
-          current.head?.repo?.id !== binding.repositoryId ||
+          !repository ||
           current.head?.sha !== headSha ||
           current.head?.ref !== branch ||
           current.base?.ref === branch ||
@@ -539,7 +557,7 @@ export function createCodingRunActivities(
           {
             workspaceId,
             areaId: taskId,
-            repository: call.repository,
+            repository,
             branch,
             agent: call.agent,
             model: call.model ?? null,
@@ -659,7 +677,7 @@ export function createCodingRunActivities(
           return;
         }
         const branch = input.call.pullRequest ? `tulipfarm/${input.call.agent}-${input.callId.slice(0, 8)}` : null;
-        let fork: { fullName: string; owner: string } | null = null;
+        let fork: { id: number; fullName: string; owner: string } | null = null;
         if (branch) {
           const directPush = secretAccount
             ? secretAccount.canPush
@@ -682,7 +700,7 @@ export function createCodingRunActivities(
               });
               return;
             }
-            fork = { fullName: forkResult.fullName, owner: forkResult.owner };
+            fork = { id: forkResult.id, fullName: forkResult.fullName, owner: forkResult.owner };
           }
         }
         const machineSizes = await loadWorkspaceMachineSizes(runtime, input.workspaceId);
@@ -739,6 +757,7 @@ export function createCodingRunActivities(
               branch,
               pullRequest,
               login: account.login,
+              ...(fork ? { fork: { id: fork.id, fullName: fork.fullName } } : {}),
               deadline: Date.now() + 7 * 24 * 60 * 60 * 1000,
             } satisfies TaskPullCheckpoint;
           }
