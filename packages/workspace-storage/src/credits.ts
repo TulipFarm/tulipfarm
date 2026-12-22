@@ -12,8 +12,36 @@ import { qualified, workspaceIdFromSchema } from './names.ts';
 import { afterCommit, type SqlClient } from './transactions.ts';
 import { pipelinedAll } from './transaction-reads.ts';
 import { creditActivitySchema, creditSummarySchema } from './credits-contracts.ts';
+import { admitCredits, CreditLimit, type CreditAssignment } from './credit-governance.ts';
+export {
+  CreditLimit,
+  creditPolicy,
+  governanceSummary,
+  saveCreditPolicy,
+  creditDispatchAllowed,
+  governedModelRun,
+} from './credit-governance.ts';
 
 type Transaction = { client: SqlClient; schema: string; commonVersion?: number };
+export async function pinTaskCredits(
+  tx: Transaction,
+  taskId: string,
+  flowId: string,
+  agentId: string,
+  assignment?: CreditAssignment,
+) {
+  if ((tx.commonVersion ?? 0) < 178) {
+    if (assignment) throw new CreditLimit('assignment');
+    return;
+  }
+  await lockCredits(tx);
+  const admitted = await admitCredits(
+    tx,
+    { id: taskId, taskId, flowId, agentId, ...(assignment ? { assignment } : {}) },
+    0n,
+  );
+  if (assignment && !admitted) throw new CreditLimit('assignment');
+}
 const units = z.string().regex(/^(0|[1-9]\d{0,29})$/);
 const ledgerActivitySchema = creditActivitySchema.exclude(['image-generation', 'image-recognition']);
 const row = z.object({
@@ -79,6 +107,9 @@ export async function reserveCredits(
   input: {
     id: string;
     flowId: string;
+    taskId?: string;
+    assignment?: CreditAssignment;
+    modelRun?: { id: string; generation: number };
     modelId: string;
     agentId: string | null;
     activity: 'chat' | 'agent' | 'other' | 'table-search';
@@ -87,15 +118,77 @@ export async function reserveCredits(
   },
 ) {
   const reserved = creditUnitsForProviderCost(BigInt(units.parse(input.providerPicoUsd))).toString();
+  return reserveUsage(tx, input, reserved);
+}
+
+export async function reserveResourceCredits(
+  tx: Transaction,
+  input: {
+    id: string;
+    flowId: string;
+    taskId: string;
+    agentId: string;
+    modelId: 'compute-runs' | 'compute-browser';
+  },
+  amount: bigint,
+) {
+  return reserveUsage(tx, { ...input, activity: 'compute', pricingRevision: 'units' }, units.parse(amount.toString()));
+}
+
+async function reserveUsage(
+  tx: Transaction,
+  input: {
+    id: string;
+    flowId: string;
+    taskId?: string;
+    assignment?: CreditAssignment;
+    modelRun?: { id: string; generation: number };
+    agentId: string | null;
+    modelId: string;
+    activity: 'chat' | 'agent' | 'other' | 'table-search' | 'compute';
+    pricingRevision: string;
+  },
+  reserved: string,
+) {
   const available = await lockCredits(tx);
   if ((await tx.client.query(`SELECT 1 FROM ${table(tx, 'tf_credit_usage')} WHERE id=$1`, [input.id])).rowCount)
     return false;
-  if (available !== null && (available <= 0n || available < BigInt(reserved))) throw new CreditsExhausted();
+  const admission =
+    input.activity === 'agent' || input.activity === 'compute' ? await admitCredits(tx, input, BigInt(reserved)) : null;
+  if (input.activity === 'compute' && !admission) return false;
+  if (admission && available !== null && BigInt(reserved) > 0n && available < BigInt(reserved))
+    throw new CreditLimit('account', true);
+  if (!(admission && reserved === '0') && available !== null && (available <= 0n || available < BigInt(reserved)))
+    throw new CreditsExhausted();
   await creditGate().debit(tx, BigInt(reserved), { id: input.id, activity: input.activity });
   await tx.client.query(
     `INSERT INTO ${table(tx, 'tf_credit_usage')} (id,flow_id,model_id,agent_id,activity,reserved,pricing_revision) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
     [input.id, input.flowId, input.modelId, input.agentId, input.activity, reserved, input.pricingRevision],
   );
+  if (admission)
+    await tx.client.query(
+      `INSERT INTO ${table(tx, 'tf_credit_admissions')}(id,version,root_id,lineage,scopes) VALUES($1,$2,$3,$4,$5)`,
+      [input.id, admission.version, admission.root, admission.lineage, admission.scopes],
+    );
+  return true;
+}
+
+export async function settleResourceCredits(tx: Transaction, id: string, charged: bigint, rate: bigint) {
+  await lockCredits(tx);
+  const result = await tx.client.query(
+    `UPDATE ${table(tx, 'tf_credit_usage')} SET charged=$2,provider_pico_usd=$3
+     WHERE id=$1 AND charged IS NULL AND activity='compute' AND pricing_revision='units'
+     RETURNING reserved::text`,
+    [id, units.parse(charged.toString()), rate > 0n ? (charged / rate).toString() : null],
+  );
+  if (!result.rowCount) return false;
+  const reserved = BigInt(units.parse(result.rows[0].reserved));
+  const settled = await tx.client.query(
+    `UPDATE ${table(tx, 'tf_credit_admissions')} SET settled_at=clock_timestamp() WHERE id=$1 AND settled_at IS NULL`,
+    [id],
+  );
+  if (!settled.rowCount) throw new Error('resource-admission-missing');
+  await creditGate().debit(tx, charged - reserved, { id, activity: 'compute' });
   return true;
 }
 
@@ -137,7 +230,7 @@ export async function settleCredits(tx: Transaction, id: string, providerPicoUsd
         )
       ).rows[0],
     );
-  if (!previous || previous.charged !== null) return null;
+  if (!previous || previous.charged !== null || previous.activity === 'compute') return null;
   const cost = units.parse(providerPicoUsd);
   const total = await flowTotals(tx, previous.flow_id);
   const charged = flowUnits(total.cost + BigInt(cost), total.fees) - total.charged;
@@ -147,6 +240,10 @@ export async function settleCredits(tx: Transaction, id: string, providerPicoUsd
     charged.toString(),
     cost,
   ]);
+  if (previous.activity === 'agent' && (tx.commonVersion ?? 0) >= 178)
+    await tx.client.query(`UPDATE ${table(tx, 'tf_credit_admissions')} SET settled_at=clock_timestamp() WHERE id=$1`, [
+      id,
+    ]);
   await creditGate().debit(tx, charged - BigInt(previous.reserved), { id, activity: previous.activity });
   afterCommit(
     tx.client,

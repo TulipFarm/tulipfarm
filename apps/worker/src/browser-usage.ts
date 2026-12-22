@@ -1,11 +1,14 @@
 import { Runtime } from '@temporalio/worker';
 import type { BrowserMeter } from '@tulipfarm/agents/task-runtime';
 import type { BrowserSessionState } from '@tulipfarm/browser';
-import { creditGate, resourceMeter } from '@tulipfarm/extensions';
+import { creditGate, creditRates, resourceMeter } from '@tulipfarm/extensions';
+import { CreditLimit } from '@tulipfarm/workspace-storage/credits';
+import { browserPicoUsdPerHour } from './resource-billing.ts';
 import { errorAttributes } from '@tulipfarm/observability';
 import { knowledgeTaskSpend } from '@tulipfarm/workspace-storage/knowledge-credits';
 import {
   browserUsageCompatibility,
+  admitTaskBrowser,
   endBrowserUsage,
   recordBrowserUsage,
 } from '@tulipfarm/workspace-storage/resource-credits';
@@ -36,11 +39,13 @@ function meterFor(
   input: {
     workspaceId: string;
     sessionId: string;
+    taskId?: string;
     flow: (tx: Transaction) => Promise<string | undefined>;
     allowanceUsed?: (tx: Transaction) => Promise<boolean>;
   },
 ): BrowserMeter | undefined {
-  if (!resourceMeter()) return undefined;
+  const meter = resourceMeter();
+  if (!meter) return undefined;
   const transact = <T>(action: (tx: Transaction) => Promise<T>) =>
     runtime.transaction(input.workspaceId, browserUsageCompatibility, action);
   const quietly = async (what: string, action: () => Promise<unknown>) => {
@@ -54,29 +59,43 @@ function meterFor(
     }
   };
   return {
-    async admit() {
+    async admit(existing) {
+      if (existing && existing.sessionId !== input.sessionId) return 'allowance-used';
       try {
         return await transact(async tx => {
+          if (input.taskId) {
+            const hold = await admitTaskBrowser(tx, {
+              taskId: input.taskId,
+              sessionId: input.sessionId,
+              existing,
+              hourly: browserPicoUsdPerHour(meter.pricing),
+              rate: creditRates().compute,
+            });
+            if (hold) return hold;
+          }
           const available = await creditGate().available(tx);
           if (available !== null && available <= 0n) return 'out-of-credits' as const;
           return (await input.allowanceUsed?.(tx)) ? ('allowance-used' as const) : undefined;
         });
       } catch (error) {
+        if (error instanceof CreditLimit) return error.scope === 'account' ? 'out-of-credits' : 'allowance-used';
         logger().error('Browser credits could not be checked', {
           workspaceId: input.workspaceId,
           ...errorAttributes(error),
         });
-        return undefined;
+        return 'out-of-credits';
       }
     },
     record: (state: BrowserSessionState) =>
       quietly('recorded', async () => {
         const { openedAt, activeAt, closesAt } = state;
-        if (!openedAt || !activeAt || !closesAt) return;
+        if (state.sessionId !== input.sessionId || !openedAt || !activeAt || !closesAt) return;
         await transact(async tx => {
           const flowId = await input.flow(tx);
           await recordBrowserUsage(tx, {
             sessionId: input.sessionId,
+            taskId: input.taskId,
+            hardDeadline: state.hardDeadline,
             openedAt: new Date(openedAt),
             closesAt: new Date(closesAt),
             at: new Date(activeAt),
@@ -84,7 +103,7 @@ function meterFor(
           });
         });
       }),
-    end: () => quietly('ended', () => transact(tx => endBrowserUsage(tx, input.sessionId, new Date()))),
+    end: () => quietly('ended', () => transact(tx => endBrowserUsage(tx, input.sessionId, new Date(), input.taskId))),
   };
 }
 
@@ -111,10 +130,11 @@ export function taskBrowserMeter(runtime: WorkspaceRuntime) {
     meterFor(runtime, {
       workspaceId: run.workspaceId,
       sessionId: run.sessionId,
+      taskId: run.taskId,
       flow: async tx => (await task(tx, run.taskId))?.flow_id,
       allowanceUsed: async tx => {
         const found = await task(tx, run.taskId);
-        if (!found) return false;
+        if (!found) return true;
         const { spent } = z
           .object({ spent: z.string() })
           .parse(

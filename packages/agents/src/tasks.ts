@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { knowledgeRootForRequest, type KnowledgeRootOrigin } from './knowledge-retrieval.ts';
 import { z } from 'zod';
 import { knowledgeTaskUsage } from '@tulipfarm/workspace-storage/knowledge-credits';
+import { CreditLimit, pinTaskCredits } from '@tulipfarm/workspace-storage/credits';
 import { activityReceiptSchema } from '@tulipfarm/conversations/tool-activity';
 import { storedToolPresentation, storedToolStatus } from '@tulipfarm/conversations/tool-activity-history';
 import {
@@ -217,7 +218,7 @@ export function createAgentTasks(
     budget = { remaining: 1000 },
     runId?: string,
   ) {
-    if (depth > 8) throw new AgentTaskError('context-limit');
+    if (depth > maximumDelegationDepth + 1) throw new AgentTaskError('context-limit');
     const direct = sources.filter(
       source => source.kind !== 'task' && source.kind !== 'private-task' && source.kind !== 'row-attachment',
     );
@@ -404,6 +405,9 @@ export function createAgentTasks(
       text: string;
       sources: Sources;
       parentTask?: Task;
+      creditAssignment?:
+        | { teamId: string; projectId?: string | undefined; workflowId?: string | undefined }
+        | undefined;
       delegationTools?: string[];
       flowId?: string;
       journey?: Journey | { tableId: string } | undefined;
@@ -442,6 +446,20 @@ export function createAgentTasks(
       ],
     );
     taskTransition(tx, 'started', inserted.rowCount);
+    try {
+      await pinTaskCredits(
+        tx,
+        id,
+        input.flowId ?? id,
+        input.agentId,
+        input.creditAssignment
+          ? { ...input.creditAssignment, agentId: input.agentId, sponsorId: actor.membershipId }
+          : undefined,
+      );
+    } catch (error) {
+      if (error instanceof CreditLimit) throw new AccessDenied();
+      throw error;
+    }
     if (learning)
       await tx.client.query(`INSERT INTO ${relation(tx, 'tf_learning_pins')}(task_id,rollout,stage) VALUES($1,$2,$3)`, [
         id,
@@ -464,7 +482,7 @@ export function createAgentTasks(
     assignmentTable?: string,
   ) {
     const input = startTaskSchema.parse(value);
-    if (input.journey && knowledgeOrigin) throw new AccessDenied();
+    if ((input.journey || input.creditAssignment) && knowledgeOrigin) throw new AccessDenied();
     const carried = taskSourcesSchema.parse(inherited);
     const subagent = knowledgeOrigin?.kind === 'chat-call' && knowledgeOrigin.tool === 'agents.delegate';
     if (

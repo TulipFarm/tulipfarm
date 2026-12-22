@@ -9,7 +9,14 @@ import {
   lockAndResolveHuman,
   WorkspaceMembershipDenied,
 } from '@tulipfarm/access';
-import { creditSummary } from '@tulipfarm/workspace-storage/credits';
+import {
+  creditSummary,
+  governanceSummary,
+  saveCreditPolicy,
+  lockCredits,
+  creditPolicy,
+} from '@tulipfarm/workspace-storage/credits';
+import { readableWorkflow } from '@tulipfarm/workflows';
 import { creditSummarySchema, type CreditSummary } from '@tulipfarm/workspace-storage/credits-contracts';
 import { qualified, StorageUnavailableError, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import type { WorkspaceRuntime } from '@tulipfarm/workspaces/storage';
@@ -91,11 +98,92 @@ async function namedUsage(
   return { ...summary, breakdown: [...breakdown.values()], series: [...series.values()] };
 }
 
+async function creditDirectory(tx: AuthorizationTransaction, actor: HumanActor) {
+  const table = (name: string) => qualified(tx.schema, name);
+  const { rows } = await tx.client.query(
+    `SELECT 'agent' kind,a.id,coalesce(a.display_name,'Unnamed agent') name FROM ${table('tf_agents')} a
+      WHERE a.enabled AND ${definitionGrantPredicate(tx, 'agent', 'a.id', '$1', "'read'")}
+    UNION ALL SELECT 'team',id,name FROM ${table('tf_teams')}
+    UNION ALL SELECT 'project',p.id,p.name FROM ${table('tf_projects')} p JOIN ${table('tf_project_members')} pm ON pm.project_id=p.id
+      WHERE p.archived_at IS NULL AND pm.membership_id=$1 AND pm.removed_at IS NULL
+    UNION ALL SELECT 'workflow',w.id,r.definition->>'name' FROM ${table('tf_workflows')} w JOIN ${table('tf_workflow_revisions')} r ON r.workflow_id=w.id AND r.id=w.active_revision
+      WHERE w.enabled AND w.archived_at IS NULL AND ${readableWorkflow(tx, 'w', '$1')} ORDER BY name,id`,
+    [actor.membershipId],
+  );
+  return z.array(z.object({ kind: z.string(), id: z.uuid(), name: z.string() })).parse(rows);
+}
+
 export function registerCredits(
   app: FastifyInstance,
   dependencies: { runtime: WorkspaceRuntime; auth: ReturnType<typeof registerAuth>['auth'] },
 ) {
   const error = { type: 'object', properties: { error: { type: 'string' } }, required: ['error'] };
+  for (const method of ['GET', 'PUT'] as const)
+    app.route({
+      method,
+      url: '/workspaces/:workspaceId/credits/governance',
+      async handler(request, reply) {
+        reply.header('Cache-Control', 'no-store');
+        const session = await requestSession(request, dependencies.auth);
+        if (!session) return reply.code(401).send({ error: 'sign-in-required' });
+        const params = z.object({ workspaceId: z.uuid() }).safeParse(request.params);
+        if (!params.success) return reply.code(400).send({ error: 'invalid-workspace' });
+        try {
+          const result = await dependencies.runtime.transaction(
+            params.data.workspaceId,
+            commonCompatibility,
+            async tx => {
+              const actor = await lockAndResolveHuman(tx, session.user.id);
+              if ((await currentMember(tx, actor)).role !== 'admin') return 404;
+              if (tx.commonVersion < 178) return 503;
+              const directory = await creditDirectory(tx, actor);
+              if (method === 'PUT') {
+                await lockCredits(tx);
+                const parsed = creditPolicy.safeParse(request.body);
+                if (!parsed.success) return 400;
+                const previous = (await governanceSummary(tx)).policy;
+                const visible = new Set(directory.map(d => `${d.kind}:${d.id}`));
+                const accessible = (b: {
+                  agentId: string;
+                  workflowId?: string | undefined;
+                  projectId?: string | undefined;
+                }) =>
+                  visible.has(`agent:${b.agentId}`) &&
+                  visible.has(b.projectId ? `project:${b.projectId}` : `workflow:${b.workflowId}`);
+                const old = previous.enabled ? previous.bindings : [];
+                const next = parsed.data.enabled ? parsed.data.bindings : [];
+                const unchanged = (b: (typeof old)[number], list: typeof old) =>
+                  list.some(
+                    a =>
+                      a.agentId === b.agentId &&
+                      a.sponsorId === b.sponsorId &&
+                      a.teamId === b.teamId &&
+                      a.projectId === b.projectId &&
+                      a.workflowId === b.workflowId,
+                  );
+                if (
+                  next.some(b => !accessible(b) && !unchanged(b, old)) ||
+                  old.some(b => !accessible(b) && !unchanged(b, next))
+                )
+                  return 400;
+                if (!(await saveCreditPolicy(tx, actor.membershipId, parsed.data))) return 400;
+              }
+              return { ...(await governanceSummary(tx)), directory };
+            },
+          );
+          if (typeof result === 'number')
+            return reply.code(result).send({
+              error: result === 404 ? 'not-found' : result === 400 ? 'invalid-credit-policy' : 'credits-unavailable',
+            });
+          return result;
+        } catch (cause) {
+          if (cause instanceof WorkspaceMembershipDenied || cause instanceof AccessDenied)
+            return reply.code(404).send({ error: 'not-found' });
+          if (cause instanceof StorageUnavailableError) return reply.code(503).send({ error: 'credits-unavailable' });
+          throw cause;
+        }
+      },
+    });
   app.get(
     '/workspaces/:workspaceId/credits',
     {

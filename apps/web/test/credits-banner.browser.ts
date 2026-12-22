@@ -62,8 +62,47 @@ test('Usage limits preserve the latest daily cap while editing task limits', asy
       .getByText(/5,000 credits left of 5,000/)
       .waitFor();
     const limits = page.getByRole('button', { name: 'Limits', exact: true });
+    const restricted = {
+      agentId: membershipId,
+      teamId: membershipId,
+      sponsorId: membershipId,
+      projectId: membershipId,
+    };
+    const policy = {
+      enabled: true,
+      workspace: 10,
+      agent: 2,
+      project: 3,
+      team: 4,
+      sponsor: 5,
+      run: 1,
+      action: 1,
+      bindings: [restricted],
+    };
+    await page.route('**/credits/governance', route =>
+      route.fulfill({
+        json: {
+          policy: route.request().method() === 'PUT' ? route.request().postDataJSON() : policy,
+          directory: [],
+          balances: [{ scope: 'workspace', held: '600000000000', settled: '200000000000' }],
+          queue: [],
+          refusals: [],
+          changes: [],
+          usage: [],
+        },
+      }),
+    );
     assert.equal(await limits.getAttribute('aria-expanded'), 'false');
     await limits.click();
+    await page.getByText('Restricted assignment', { exact: true }).waitFor();
+    await page.getByText('9.2 remaining', { exact: false }).waitFor();
+    await page.getByLabel('Workspace credits', { exact: true }).fill('15');
+    const update = page.waitForRequest(req => req.url().endsWith('/credits/governance') && req.method() === 'PUT');
+    await page.getByRole('button', { name: 'Save credit limits' }).click();
+    const configured = (await update).postDataJSON();
+    assert.deepEqual(configured.bindings, [restricted]);
+    assert.equal(configured.workspace, 15);
+    await page.getByText('Credit limits saved.', { exact: true }).waitFor();
     const spend = page.getByLabel('Spend limit per run ($)', { exact: true });
     assert.equal(await spend.inputValue(), '200');
     const advanced = page.getByRole('button', { name: 'Advanced', exact: true });
@@ -99,10 +138,11 @@ test('Usage limits preserve the latest daily cap while editing task limits', asy
     const payload = (await request).postDataJSON();
     assert.equal(payload.workspace, 7);
     assert.equal(payload.dailyCredits, 2500);
-    await page.getByText('Limits saved.').waitFor();
+    await page.getByText('Limits saved.', { exact: true }).waitFor();
     const member = await open(browser, app.origin, { role: 'member', balance });
     await member.getByText('Daily spend cap', { exact: true }).waitFor();
     assert.equal(await member.getByRole('button', { name: 'Limits', exact: true }).count(), 0);
+    assert.equal(await member.getByText('Agent credit limits').count(), 0);
   } finally {
     await browser.close();
     await app.close();

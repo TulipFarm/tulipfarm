@@ -82,6 +82,7 @@ export function siteAllows(sites: readonly string[], hostname: string): boolean 
 }
 
 export const browserOpenSchema = z.strictObject({
+  hardDeadline: z.int().positive().optional(),
   sessionId: z.uuid(),
   workspaceId: z.uuid().optional(),
   allowedSites: browserAllowedSitesSchema.optional(),
@@ -143,6 +144,7 @@ export const browserSessionStateSchema = z.object({
   openedAt: z.string().optional(),
   activeAt: z.string().optional(),
   closesAt: z.string().optional(),
+  hardDeadline: z.int().positive().optional(),
 });
 export type BrowserSessionState = z.infer<typeof browserSessionStateSchema>;
 
