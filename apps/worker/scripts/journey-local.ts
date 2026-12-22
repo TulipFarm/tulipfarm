@@ -45,6 +45,12 @@ export function localJourney(db: DatabaseSync, step: Step, scenario: (typeof sce
   };
   const change = { item: 'work-1', repository: 'sample', criteria: 'empty-cart-total-zero', environment: 'staging' };
   const spec = journeys[step];
+  db.exec(
+    `CREATE TABLE IF NOT EXISTS publications(record TEXT PRIMARY KEY,operation TEXT UNIQUE NOT NULL CHECK(operation GLOB 'publish:????????-????-????-????-????????????'))`,
+  );
+  const known = (operation: string) =>
+    operation === spec.operation ||
+    (step === 'publish' && !!db.prepare('SELECT 1 FROM publications WHERE operation=?').get(operation));
   db.exec('BEGIN IMMEDIATE');
   try {
     if (!db.prepare('SELECT 1 FROM workers WHERE step=?').get(step)) {
@@ -91,7 +97,7 @@ export function localJourney(db: DatabaseSync, step: Step, scenario: (typeof sce
       .prepare('SELECT 1 FROM repairs WHERE operation=? AND actor=? AND field=? AND value=?')
       .get(operation, actor, field, value);
   const authorized = (operation: string, action: string, now: number) => {
-    if (!current() || operation !== spec.operation || scenario === 'revoked') return false;
+    if (!current() || !known(operation) || scenario === 'revoked') return false;
     if (scenario === 'failed-ci' && action === 'checks-passed' && !repaired(operation, 'ci-01', 'runner', 'rev-2'))
       return false;
     const history = read(operation);
@@ -208,6 +214,10 @@ export function localJourney(db: DatabaseSync, step: Step, scenario: (typeof sce
     }
   }
   const provider: Provider = {
+    publication(record) {
+      const row = db.prepare('SELECT operation FROM publications WHERE record=?').get(record);
+      return row ? String(row.operation) : spec.operation;
+    },
     step,
     current,
     read,
@@ -221,7 +231,7 @@ export function localJourney(db: DatabaseSync, step: Step, scenario: (typeof sce
         if (
           !entry ||
           !current() ||
-          operation !== spec.operation ||
+          !known(operation) ||
           Number(entry.expires) < now ||
           !isDeepStrictEqual(read(operation), history) ||
           spec.evidence[history.length]?.action !== action
@@ -245,7 +255,7 @@ export function localJourney(db: DatabaseSync, step: Step, scenario: (typeof sce
       try {
         if (
           !current() ||
-          request.operation !== spec.operation ||
+          !known(request.operation) ||
           request.action !== 'published' ||
           provider.disposition(request) !== 'not-executed' ||
           read(request.operation).at(-1)?.data.action !== 'reserved'
@@ -296,6 +306,14 @@ export function localJourney(db: DatabaseSync, step: Step, scenario: (typeof sce
         )
           return 'refused';
         if (status === 'done') {
+          if (step === 'publish' && action === 'reserved') {
+            const midnight = Math.floor(now / 86_400_000) * 86_400_000;
+            db.prepare(
+              `UPDATE budgets SET remaining=5000-held
+               WHERE EXISTS(SELECT 1 FROM receipts WHERE action='spend-settled')
+               AND NOT EXISTS(SELECT 1 FROM receipts WHERE action='spend-settled' AND at>=?)`,
+            ).run(midnight);
+          }
           const data = perform(action, history);
           if (!data) return 'refused';
           db.prepare('INSERT INTO receipts(operation,action,at,data,worker) VALUES(?,?,?,?,?)').run(

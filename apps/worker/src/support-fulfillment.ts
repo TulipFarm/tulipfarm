@@ -39,7 +39,9 @@ export type SupportPort = {
   enabled: boolean;
   investigate(ticket: Ticket): Promise<Investigation>;
   read(binding: Binding): Promise<{ current: RecordProof; refunds: Refund[]; sent: Sent[] }>;
-  claim(operation: string): Promise<boolean>;
+  claim(operation: string, charge?: Charge): Promise<boolean | 'limit'>;
+  refundAbsent?(operation: string): Promise<boolean>;
+  reconcileRefund?(operation: string, receipt: Refund | undefined, absent: boolean): Promise<boolean>;
   postRefund(operation: string, approval: Approval): Promise<void>;
   resolve(operation: string, binding: Binding): Promise<void>;
   reply(operation: string, message: Extract<GoogleOperation, { kind: 'gmail.messages.send' }>): Promise<void>;
@@ -167,8 +169,27 @@ export async function fulfillSupport(
         if (!open()) return reconcile();
         if (info.payment !== 'ready')
           return hold(info.finance, 'Confirm no refund posted and restore payment processing');
-        history = await dispatch('refund', id => port.postRefund(id, approval));
+        const claim = await port.claim(posted.operation, info.charge);
+        if (claim === 'limit')
+          return hold(
+            info.finance,
+            'Check the refund spending limit and outstanding holds before requesting a new approval.',
+          );
+        if (claim)
+          await port.postRefund(posted.operation, approval).catch(error => {
+            if (typeof error?.code === 'string' && error.code.startsWith('42')) throw error;
+          });
+        history = await port.read(binding);
       }
+      if (
+        port.reconcileRefund &&
+        !(await port.reconcileRefund(
+          posted.operation,
+          paid() ? history.refunds[0] : undefined,
+          !history.refunds.length && (await port.refundAbsent?.(posted.operation)) === true,
+        ))
+      )
+        return reconcile();
       if (!paid()) return reconcile();
     }
     if (open() && !history.sent.length) history = await dispatch('resolve', id => port.resolve(id, binding));
@@ -194,7 +215,10 @@ export async function fulfillSupport(
       ...(refund ? { refundRecord: history.refunds[0]!.id } : {}),
     };
   };
-  const outcome = await run().catch(reconcile);
+  const outcome = await run().catch(error => {
+    if (typeof error?.code === 'string' && error.code.startsWith('42')) throw error;
+    return reconcile();
+  });
   await port.record(ticket, outcome);
   return outcome;
 }
