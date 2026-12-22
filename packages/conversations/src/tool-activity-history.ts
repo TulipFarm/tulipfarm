@@ -164,6 +164,8 @@ export function tablePolicyState(table: (name: string) => string, version: numbe
     WHEN ${tablePolicyReceipt(table, version)} THEN 'stopped' ELSE 'none' END`;
 }
 
+export const replacedProposalDetail = 'Replaced by a revision.';
+
 async function tableProposalActivity(tx: AuthorizationTransaction, id: string): Promise<StoredToolActivity | null> {
   const table = (name: string) => qualified(tx.schema, name);
   if (!(await tx.client.query('SELECT to_regclass($1) AS name', [table('tf_table_proposals')])).rows[0]?.name)
@@ -203,7 +205,7 @@ async function tableProposalActivity(tx: AuthorizationTransaction, id: string): 
   if (value.decision === 'approve' || value.policy === 'current') return { status: 'running' };
   if (value.policy === 'stopped')
     return { status: 'cancelled', detail: 'Workspace permissions changed. Ask Bud to create the table again.' };
-  return value.superseded ? { status: 'completed', detail: 'Replaced by a revision.' } : { status: 'waiting' };
+  return value.superseded ? { status: 'completed', detail: replacedProposalDetail } : { status: 'waiting' };
 }
 
 type StoredToolRow = { id: string; tool: string; status: string; call?: unknown; output?: unknown };

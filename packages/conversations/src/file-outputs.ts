@@ -17,7 +17,7 @@ import {
   type OfficeImage,
 } from './office-documents.ts';
 
-const maximumBytes = 100 * 1024 * 1024;
+const maximumBytes = 10 * 1024 * 1024;
 
 export const createFileCallSchema = z.strictObject({
   tool: z.literal('files.create'),
@@ -67,7 +67,7 @@ export function fileOutputId(turnId: string, call: CreateFileCall) {
 }
 
 const publishFailures = {
-  size: 'No file was created. Files are limited to 100 MiB.',
+  size: 'No file was created. Files are limited to 10 MiB.',
   quota: 'No file was created. Workspace storage is full.',
   busy: 'No file was created. Files is busy. Try again shortly.',
   conflict: 'No file was created. A different file already uses this request.',

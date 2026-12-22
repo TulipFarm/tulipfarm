@@ -330,7 +330,7 @@ async function upload(
   if ('error' in read)
     return refusal(read.error, (browser.mode === 'task' ? taskUploadRefusals : uploadRefusals)[read.error]);
   if (read.bytes.byteLength > browserFileBytes)
-    return refusal('file-too-large', 'Nothing was uploaded. The browser uploads files of up to 100 MiB.');
+    return refusal('file-too-large', 'Nothing was uploaded. The browser uploads files of up to 10 MiB.');
   const mediaType = /^[\w.+-]+\/[\w.+-]+$/.test(read.mediaType) ? read.mediaType : 'application/octet-stream';
   const result = await browser.client.upload(
     sessionId,

@@ -21,7 +21,7 @@ export type RowAttachment = z.infer<typeof rowAttachmentSchema>;
 
 export const descriptionFileLimit = 10;
 export const commentFileLimit = 5;
-const maxBytes = 100 * 1024 * 1024;
+const maxBytes = 10 * 1024 * 1024;
 
 function tableBase(workspaceId: string, tableId: string) {
   return `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}/tables/${encodeURIComponent(tableId)}`;
@@ -31,9 +31,7 @@ async function failed(response: Response): Promise<never> {
   throw new TableRequestError(
     response.status,
     responseError(await readJson(response, true), 'row-attachment-unavailable'),
-    response.status === 413
-      ? 'This file is too large. The limit is 100 MiB.'
-      : 'The file could not be saved. Try again.',
+    response.status === 413 ? 'This file is too large. The limit is 10 MB.' : 'The file could not be saved. Try again.',
   );
 }
 
@@ -214,7 +212,7 @@ export function useRowUploads(workspaceId: string, tableId: string, limit: numbe
         return Promise.resolve([]);
       }
       if (picked.some(file => file.size === 0 || file.size > maxBytes)) {
-        setError('Choose nonempty files no larger than 100 MiB each.');
+        setError('Choose nonempty files no larger than 10 MB each.');
         return Promise.resolve([]);
       }
       setError('');

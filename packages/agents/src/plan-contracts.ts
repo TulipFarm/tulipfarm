@@ -85,6 +85,14 @@ export const planSpecificationSchema = z.strictObject({
           .describe(
             'True only when the affected tasks can still be done without this check. An unresolved optional check is shown as a warning and does not block them. Omit for checks the tasks need.',
           ),
+        userInput: z
+          .boolean()
+          .optional()
+          .describe(
+            'True only for information the person must type in this chat, such as a missing name or number. Set it when adding the check. Once a later message from them answers it, mark the check verified with no evidence. Never use it for access, permissions, approvals, or anything a tool can check.',
+          ),
+        askedIn: uuidSchema.optional().describe('Set by the server. Ignored when sent.'),
+        answeredIn: uuidSchema.optional().describe('Set by the server. Ignored when sent.'),
       }),
     )
     .max(planLimits.tasks),
@@ -926,6 +934,35 @@ export function buildInitialPlan(input: z.infer<typeof createPlanSchema>) {
   return { ...built, nodes, planning };
 }
 
+export function recordUserAnswers<Specification extends Pick<PlanSpecification, 'prerequisites'>>(
+  specification: Specification | undefined,
+  previous: PlanSpecification | undefined,
+  turnId: string | null,
+): Specification | undefined {
+  if (!specification) return undefined;
+  const prior = new Map(previous?.prerequisites.map(check => [check.key, check]));
+  return {
+    ...specification,
+    prerequisites: specification.prerequisites.map(
+      ({ userInput, askedIn: _askedIn, answeredIn: _answeredIn, ...check }) => {
+        const original = prior.get(check.key);
+        if (!(original ? original.userInput : userInput)) return check;
+        const askedIn = original ? original.askedIn : (turnId ?? undefined);
+        const answeredIn =
+          check.status !== 'verified'
+            ? undefined
+            : (original?.answeredIn ?? (askedIn && turnId && turnId !== askedIn ? turnId : undefined));
+        return {
+          ...check,
+          userInput: true,
+          ...(askedIn ? { askedIn } : {}),
+          ...(answeredIn ? { answeredIn } : {}),
+        };
+      },
+    ),
+  };
+}
+
 export function validatePlanning(
   nodes: readonly PlanNode[],
   specification: PlanSpecification | undefined,
@@ -1018,7 +1055,7 @@ export function validatePlanning(
     if (
       keys.has(check.key) ||
       check.tasks.some(key => !work.has(key)) ||
-      (check.status === 'verified' ? !check.evidence.length : !check.reason)
+      (check.status === 'verified' ? !check.evidence.length && !check.answeredIn : !check.reason)
     )
       throw new PlanGraphError('planning-prerequisite', check.key);
     keys.add(check.key);

@@ -49,6 +49,11 @@ An unresolved check blocks its tasks. Mark a check `optional` only when those
 tasks can still be done without it, such as an agent that can start with an
 empty channel list; it then shows as a warning instead. A check saved as
 required cannot later become optional.
+When a task needs information only the person can type in chat, such as a missing
+name or number, set `userInput: true` on that check and ask for it in your reply.
+When a later message answers it, mark it verified with `plans.update` (no receipt
+is needed), resume with `plans.start`, and continue. Never use `userInput` for
+access, permission, approval, or anything a tool can check.
 If a required permission or capability check is already blocked for the entire
 request (for example, `schema.context` returns `creation.allowed: false` because
 no eligible owning team has table creation enabled), do not create an executable
@@ -79,6 +84,7 @@ Use `plans.create` with:
   review every field before approving the plan.
 - Dependencies only where one task needs another's result. Group work when it
   improves the outline; avoid artificial parallelism.
+- No separate task just for writing the chat answer; reply once the work is verified.
 - A final coordinator-owned verification task that waits for every deliverable.
 
 Default each work task to `{kind:"coordinator"}`. Include exact IDs and predecessor
@@ -158,6 +164,7 @@ Use fresh receipt IDs from this claim's work in the same turn, not old receipts
 from prerequisite research. A paused task resumes by checking existing actions
 before making a new write.
 Do not claim work merely because you wrote instructions for it.
+Report every open claim before you reply, even when the outcome is blocked or unknown.
 
 For an explicit request to start a saved draft, use `plans.start` with its current
 version. The person's Start button does the same through the normal chat path.

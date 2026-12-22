@@ -44,8 +44,8 @@ export const chatProfileId = 'computer';
 export const chatJobMs = 5 * 60 * 1000;
 export const chatMachineMs = 4 * 60 * 60 * 1000;
 export const chatIdleSeconds = 30 * 60;
-export const chatFileBytes = 100 * 1024 * 1024;
-const chatOutputBytes = 2 * chatFileBytes;
+export const chatFileBytes = 10 * 1024 * 1024;
+export const chatRunBytes = 200 * 1024 * 1024;
 const stopMs = 15000;
 
 export async function runIsolated(
@@ -330,7 +330,7 @@ export function createChatExecution(
         }
         const size = Number(line[1]);
         total += size;
-        if (total > chatOutputBytes) {
+        if (total > chatRunBytes) {
           await save({ path, error: 'too-large' });
           continue;
         }

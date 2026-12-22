@@ -174,7 +174,35 @@ export async function chatReviewClosure(
   return closure;
 }
 
+const checkedSources = new WeakMap<object, Map<string, Promise<void>>>();
+
+export async function withCheckedSources<T>(tx: AuthorizationTransaction, operation: () => Promise<T>): Promise<T> {
+  if (checkedSources.has(tx.client)) return operation();
+  checkedSources.set(tx.client, new Map());
+  try {
+    return await operation();
+  } finally {
+    checkedSources.delete(tx.client);
+  }
+}
+
 export async function requireProtectedSource(
+  tx: AuthorizationTransaction,
+  actor: HumanActor,
+  source: SourceDependency,
+  runId?: string,
+  publicOnly = false,
+  readOnly = false,
+) {
+  const checked = checkedSources.get(tx.client);
+  if (!checked) return checkProtectedSource(tx, actor, source, runId, publicOnly, readOnly);
+  const key = JSON.stringify([actor.membershipId, source, runId ?? null, publicOnly, readOnly || !!tx.readOnly]);
+  const result = checked.get(key) ?? checkProtectedSource(tx, actor, source, runId, publicOnly, readOnly);
+  checked.set(key, result);
+  return result;
+}
+
+async function checkProtectedSource(
   tx: AuthorizationTransaction,
   actor: HumanActor,
   source: SourceDependency,

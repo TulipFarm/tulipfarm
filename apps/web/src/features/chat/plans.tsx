@@ -401,7 +401,7 @@ function PlanTaskSpecs({ specs }: { specs: readonly PlanTaskSpec[] }) {
   const totalColumns = tableSpecs.reduce((sum, spec) => sum + spec.columns.length, 0);
   const tableTitle = tableSpecs.map(spec => spec.name).join(', ');
   return (
-    <div className="mt-2.5 space-y-3">
+    <div className="space-y-3">
       {tableDiagram && (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2 text-xs">
@@ -536,7 +536,7 @@ export function planOutline(view: PlanView, slug: string): PlanOutlineTask[] {
       }),
       action:
         task.specs.length || task.waitingTaskId || task.report ? (
-          <>
+          <div className="w-full min-w-0 space-y-3">
             <PlanTaskSpecs specs={task.specs} />
             {task.waitingTaskId && (
               <Button
@@ -592,7 +592,7 @@ export function planOutline(view: PlanView, slug: string): PlanOutlineTask[] {
                 </Collapsible>
               </div>
             )}
-          </>
+          </div>
         ) : undefined,
     };
   };

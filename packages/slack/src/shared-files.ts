@@ -27,7 +27,7 @@ export type SlackFileShare = { staged: StagedSlackFile[]; unread: { file: SlackS
 const reasons = {
   scope:
     "TulipFarm's Slack app does not have permission to read files. A Slack manager can update Slack permissions in TulipFarm's integration settings",
-  'too-large': 'it is larger than 100 MiB',
+  'too-large': 'it is larger than 10 MiB',
   unavailable: 'Slack did not return it',
   'timed-out': 'downloading it from Slack timed out',
   extra: 'only five files are read per message',
