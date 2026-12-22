@@ -5,7 +5,18 @@ import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import { createWorkspaceSettingsService, WorkspaceSettingsError } from '@tulipfarm/workspaces/settings';
 import { ActionReviewError, createActionReviewService } from '@tulipfarm/workspaces/action-review';
 import { createMachineSizesService, MachineSizesError } from '@tulipfarm/workspaces/machine-sizes';
+import {
+  CodingWarmSnapshotsError,
+  createCodingWarmSnapshotsService,
+} from '@tulipfarm/workspaces/coding-warm-snapshots';
 import { createExecutionBudgetsService, ExecutionBudgetsError } from '@tulipfarm/workspaces/execution-budgets';
+import {
+  deleteCodingWarmSnapshotSchema,
+  rebuildCodingWarmSnapshotReceiptSchema,
+  rebuildCodingWarmSnapshotSchema,
+  saveCodingRepoSetupSchema,
+  workspaceCodingWarmSnapshotsSchema,
+} from '@tulipfarm/workspaces/coding-warm-snapshots-contracts';
 import {
   saveWorkspaceExecutionBudgetsSchema,
   workspaceExecutionBudgetsSchema,
@@ -55,6 +66,7 @@ export function registerWorkspaceSettings(
   const service = createWorkspaceSettingsService(dependencies);
   const review = createActionReviewService(dependencies);
   const machineSizes = createMachineSizesService(dependencies);
+  const warmSnapshots = createCodingWarmSnapshotsService(dependencies);
   const executionBudgets = createExecutionBudgetsService(dependencies);
   app.register(async routes => {
     const user = authenticateRoutes(routes, dependencies.auth, {
@@ -66,6 +78,7 @@ export function registerWorkspaceSettings(
       if (error instanceof ActionReviewError)
         return reply.code(error.code === 'action-review-admin-required' ? 403 : 400).send({ error: error.code });
       if (error instanceof MachineSizesError) return reply.code(403).send({ error: error.code });
+      if (error instanceof CodingWarmSnapshotsError) return reply.code(403).send({ error: error.code });
       if (error instanceof ExecutionBudgetsError) return reply.code(403).send({ error: error.code });
       if (error instanceof WorkspaceSettingsError)
         return reply.code(error.code === 'workspace-settings-not-found' ? 404 : 409).send({ error: error.code });
@@ -95,7 +108,45 @@ export function registerWorkspaceSettings(
     const base = '/workspaces/:workspaceId/settings';
     const reviewPath = `${base}/action-review`;
     const machineSizesPath = `${base}/machine-sizes`;
+    const warmSnapshotsPath = `${base}/coding-warm-snapshots`;
     const executionBudgetsPath = `${base}/execution-budgets`;
+    routes.get(
+      warmSnapshotsPath,
+      { schema: schema('getCodingWarmSnapshotsV1', workspaceCodingWarmSnapshotsSchema) },
+      request => warmSnapshots.list(params.parse(request.params).workspaceId, user(request)),
+    );
+    routes.put(
+      `${warmSnapshotsPath}/setup`,
+      {
+        schema: schema('saveCodingRepoSetupV1', workspaceCodingWarmSnapshotsSchema, saveCodingRepoSetupSchema),
+        validatorCompiler: reviewValidator(saveCodingRepoSetupSchema),
+      },
+      request => warmSnapshots.saveSetup(params.parse(request.params).workspaceId, user(request), request.body),
+    );
+    routes.post(
+      `${warmSnapshotsPath}/rebuild`,
+      {
+        schema: schema(
+          'rebuildCodingWarmSnapshotV1',
+          rebuildCodingWarmSnapshotReceiptSchema,
+          rebuildCodingWarmSnapshotSchema,
+        ),
+        validatorCompiler: reviewValidator(rebuildCodingWarmSnapshotSchema),
+      },
+      request => warmSnapshots.rebuild(params.parse(request.params).workspaceId, user(request), request.body),
+    );
+    routes.delete(
+      warmSnapshotsPath,
+      {
+        schema: schema(
+          'deleteCodingWarmSnapshotV1',
+          workspaceCodingWarmSnapshotsSchema,
+          deleteCodingWarmSnapshotSchema,
+        ),
+        validatorCompiler: reviewValidator(deleteCodingWarmSnapshotSchema),
+      },
+      request => warmSnapshots.remove(params.parse(request.params).workspaceId, user(request), request.body),
+    );
     routes.get(
       executionBudgetsPath,
       { schema: schema('getExecutionBudgetsV1', workspaceExecutionBudgetsSchema) },

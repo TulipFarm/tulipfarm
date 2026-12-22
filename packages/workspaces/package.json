@@ -19,6 +19,14 @@
       "types": "./dist/machine-sizes-contracts.d.ts",
       "default": "./dist/machine-sizes-contracts.js"
     },
+    "./coding-warm-snapshots": {
+      "types": "./dist/coding-warm-snapshots.d.ts",
+      "default": "./dist/coding-warm-snapshots.js"
+    },
+    "./coding-warm-snapshots-contracts": {
+      "types": "./dist/coding-warm-snapshots-contracts.d.ts",
+      "default": "./dist/coding-warm-snapshots-contracts.js"
+    },
     "./execution-budgets": {
       "types": "./dist/execution-budgets.d.ts",
       "default": "./dist/execution-budgets.js"
