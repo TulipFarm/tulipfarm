@@ -422,6 +422,7 @@ test(
       assert.equal(new Set(controls.map(control => control.requestId)).size, 3);
 
       failRead = { id: plans.later.id, status: 500 };
+      await page.addInitScript(() => void indexedDB.deleteDatabase('tulipfarm-query-cache'));
       await page.reload();
       await page
         .getByRole('region', { name: 'Plan: Draft the launch email' })
