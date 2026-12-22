@@ -121,6 +121,8 @@ export async function grantApplicationAccess(
     { table: 'github_event_bodies', privileges: 'SELECT, INSERT' },
     { table: 'github_workflow_subscriptions', privileges: 'SELECT, INSERT, UPDATE, DELETE' },
     { table: 'github_workflow_subscription_repositories', privileges: 'SELECT, INSERT, DELETE' },
+    { table: 'event_waits', privileges: 'SELECT, INSERT, DELETE' },
+    { table: 'event_wait_deliveries', privileges: 'SELECT, INSERT, DELETE' },
     { table: 'deployment_identity', privileges: 'SELECT, INSERT' },
     {
       table: 'app_hostnames',

@@ -212,6 +212,10 @@ export const codeSessionRequestPayloadSchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     kind: z.literal('merge-approval'),
+    headSha: z
+      .string()
+      .regex(/^[a-f0-9]{40}$/)
+      .optional(),
     pullRequestNumber: z.number().int().positive(),
     pullRequestUrl: z.string().url(),
     diffSummary: z.string(),

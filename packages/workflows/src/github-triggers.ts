@@ -131,7 +131,97 @@ const triggerMatches = (trigger: string, repository: string, owner: string, even
   AND EXISTS (SELECT 1 FROM jsonb_array_elements(${trigger}->'events') e
     WHERE e->>'event'=${event} AND (NOT e ? 'actions' OR e->'actions' ? ${action}))`;
 
-export function createGitHubWorkflowFanOut(pool: Pool, runtime: Runtime) {
+type WaitKind = 'chat' | 'task';
+type Wake = (workflowId: string) => Promise<void>;
+
+export function createPullWaits(pool: Client) {
+  return {
+    async claim(workspaceId: string, id: string, effect: 'merge' | 'repair', head: string) {
+      const result = await pool.query(
+        `INSERT INTO app.event_wait_deliveries(workspace_id,kind,objective_id,delivery_id)
+        SELECT workspace_id,kind,objective_id,$4 FROM app.event_waits WHERE workspace_id=$1 AND kind='task'
+        AND objective_id=$2 AND revision=$3 AND expires_at>clock_timestamp()
+        ON CONFLICT DO NOTHING RETURNING objective_id`,
+        [workspaceId, id, head, `effect:${effect}:${head}`],
+      );
+      return result.rows.length === 1;
+    },
+    async watch(
+      workspaceId: string,
+      kind: WaitKind,
+      id: string,
+      pull: { repositoryId: number; pullRequestId: number; number: number; headSha: string },
+    ) {
+      await pool.query(
+        `WITH expired AS (DELETE FROM app.event_waits WHERE expires_at<=clock_timestamp())
+        INSERT INTO app.event_waits(workspace_id,kind,objective_id,provider,resource,revision,expires_at)
+        VALUES($1,$2,$3,'github',$4,$5,clock_timestamp()+interval '7 days')
+        ON CONFLICT(workspace_id,kind,objective_id) DO NOTHING`,
+        [workspaceId, kind, id, `${pull.repositoryId}:${pull.number}:${pull.pullRequestId}`, pull.headSha],
+      );
+    },
+    async remove(workspaceId: string, kind: WaitKind, id: string) {
+      await pool.query('DELETE FROM app.event_waits WHERE workspace_id=$1 AND kind=$2 AND objective_id=$3', [
+        workspaceId,
+        kind,
+        id,
+      ]);
+    },
+  };
+}
+
+async function wakePulls(
+  pool: Client,
+  wake: Wake,
+  event: string,
+  deliveryId: string,
+  body: z.infer<typeof deliverySchema>,
+) {
+  const isCheck = event === 'check_run' || event === 'check_suite';
+  if (!isCheck && !['pull_request', 'pull_request_review', 'pull_request_review_comment'].includes(event)) return;
+  const entry = object(body[event]);
+  const raw = isCheck ? z.tuple([z.unknown()]).safeParse(entry.pull_requests).data?.[0] : body.pull_request;
+  const pull = target.extend({ id: positiveId }).safeParse(raw).data;
+  if (!pull || pull.base.repo.id !== body.repository.id || (isCheck && entry.head_sha !== pull.head.sha)) return;
+  const claims = await pool.query(
+    `INSERT INTO app.event_wait_deliveries(workspace_id,kind,objective_id,delivery_id)
+    SELECT workspace_id,kind,objective_id,$1 FROM app.event_waits WHERE provider='github' AND resource=$2
+    AND ($3::text IS NULL OR revision=$3) AND expires_at>clock_timestamp()
+    ON CONFLICT DO NOTHING RETURNING workspace_id,kind,objective_id`,
+    [deliveryId, `${body.repository.id}:${pull.number}:${pull.id}`, isCheck ? pull.head.sha : null],
+  );
+  const rows = z
+    .array(z.object({ workspace_id: z.uuid(), kind: z.enum(['task', 'chat']), objective_id: z.uuid() }))
+    .parse(claims.rows);
+  const results = await Promise.allSettled(
+    rows.map(async row => {
+      try {
+        await wake(`${row.kind === 'task' ? 'task-' : ''}coding-run-v1-${row.workspace_id}-${row.objective_id}`);
+      } catch (error) {
+        await pool.query(
+          'DELETE FROM app.event_wait_deliveries WHERE workspace_id=$1 AND kind=$2 AND objective_id=$3 AND delivery_id=$4',
+          [row.workspace_id, row.kind, row.objective_id, deliveryId],
+        );
+        throw error;
+      }
+    }),
+  );
+  const failed = results.find(result => result.status === 'rejected');
+  if (failed) throw failed.reason;
+}
+
+export function createGitHubWorkflowFanOut(pool: Pool, runtime: Runtime, wake?: Wake) {
+  const fanOut = createWorkflowDelivery(pool, runtime);
+  return async (delivery: { event: string; deliveryId: string; body: unknown }) => {
+    const body = deliverySchema.safeParse(delivery.body);
+    if (!wake || !body.success) return fanOut(delivery);
+    if ((delivery.event === 'check_run' || delivery.event === 'check_suite') && body.data.action !== 'completed')
+      return;
+    await Promise.all([fanOut(delivery), wakePulls(pool, wake, delivery.event, delivery.deliveryId, body.data)]);
+  };
+}
+
+function createWorkflowDelivery(pool: Pool, runtime: Runtime) {
   return async (delivery: { event: string; deliveryId: string; body: unknown }) => {
     if (!Object.hasOwn(githubTriggerEvents, delivery.event)) return;
     const event = delivery.event as GitHubTriggerEvent;
@@ -140,6 +230,15 @@ export function createGitHubWorkflowFanOut(pool: Pool, runtime: Runtime) {
     const repositoryId = String(body.data.repository.id),
       ownerId = body.data.repository.owner ? String(body.data.repository.owner.id) : '',
       action = body.data.action ?? '';
+    if (
+      event === 'check_run' ||
+      event === 'check_suite' ||
+      event === 'pull_request_review' ||
+      event === 'pull_request_review_comment'
+    ) {
+      const actions: readonly string[] = githubTriggerEvents[event];
+      if (!actions.includes(action)) return;
+    }
     const subscriptions = z.array(subscriptionSchema).parse(
       (
         await pool.query(
@@ -158,7 +257,9 @@ export function createGitHubWorkflowFanOut(pool: Pool, runtime: Runtime) {
       ).rows,
     );
     if (!subscriptions.length) return;
-    const payload = JSON.stringify(payloadSchema.parse(githubWorkflowPayload(event, body.data)));
+    const input = githubWorkflowPayload(event, body.data);
+    if (!input) return;
+    const payload = JSON.stringify(payloadSchema.parse(input));
     const observedWorkspaces = new Set<string>();
     const failures: unknown[] = [];
     for (const subscription of subscriptions) {
@@ -245,6 +346,22 @@ function text(value: unknown, max = 512) {
   return Array.from(clean).slice(0, max).join('');
 }
 
+const sha = z.string().regex(/^[a-f0-9]{40}$/);
+const positiveId = z.number().int().positive();
+const target = z.object({
+  id: positiveId.optional(),
+  number: positiveId,
+  base: z.object({ repo: z.object({ id: positiveId }) }),
+  head: z.object({ sha }),
+});
+const completedCheck = z.object({
+  id: positiveId,
+  head_sha: sha,
+  conclusion: z.string().regex(/^[a-z_]{1,40}$/),
+  pull_requests: z.tuple([target]),
+});
+const reviewEntry = z.object({ id: positiveId, commit_id: sha.nullish(), in_reply_to_id: positiveId.nullish() });
+
 export function githubWorkflowPayload(event: GitHubTriggerEvent, body: Json) {
   const base = {
     event,
@@ -255,6 +372,50 @@ export function githubWorkflowPayload(event: GitHubTriggerEvent, body: Json) {
     senderUrl: text(object(body.sender).html_url),
   };
   switch (event) {
+    case 'check_run':
+    case 'check_suite': {
+      const parsed = completedCheck.safeParse(body[event]);
+      if (!parsed.success) return null;
+      const check = parsed.data;
+      const [pull] = check.pull_requests;
+      if (pull.base.repo.id !== object(body.repository).id || pull.head.sha !== check.head_sha) return null;
+      return {
+        ...base,
+        pullRequest: {
+          number: pull.number,
+          headSha: pull.head.sha,
+          repositoryId: pull.base.repo.id,
+          pullRequestId: pull.id ?? null,
+        },
+        check: { id: check.id, conclusion: check.conclusion, name: text(object(body[event]).name) },
+      };
+    }
+    case 'pull_request_review':
+    case 'pull_request_review_comment': {
+      const pull = target.safeParse(body.pull_request);
+      const isReview = event === 'pull_request_review';
+      const raw = object(isReview ? body.review : body.comment);
+      const entry = reviewEntry.safeParse(raw);
+      if (!pull.success || pull.data.base.repo.id !== object(body.repository).id || !entry.success) return null;
+      const detail = {
+        id: entry.data.id,
+        commitSha: entry.data.commit_id ?? null,
+        url: text(raw.html_url),
+        body: text(raw.body, 4000),
+      };
+      return {
+        ...base,
+        pullRequest: {
+          number: pull.data.number,
+          headSha: pull.data.head.sha,
+          repositoryId: pull.data.base.repo.id,
+          pullRequestId: pull.data.id ?? null,
+        },
+        ...(isReview
+          ? { review: { ...detail, state: text(raw.state, 32) } }
+          : { comment: { ...detail, replyToId: entry.data.in_reply_to_id ?? null } }),
+      };
+    }
     case 'star':
       return { ...base, starredAt: text(body.starred_at, 64), stars: number(object(body.repository).stargazers_count) };
     case 'watch':
@@ -292,6 +453,8 @@ export function githubWorkflowPayload(event: GitHubTriggerEvent, body: Json) {
         ...base,
         pullRequest: {
           number: number(pull.number),
+          repositoryId: number(object(body.repository).id),
+          pullRequestId: number(pull.id),
           title: text(pull.title),
           url: text(pull.html_url),
           state: text(pull.state, 32),
@@ -300,6 +463,7 @@ export function githubWorkflowPayload(event: GitHubTriggerEvent, body: Json) {
           body: text(pull.body, 4000),
           base: text(object(pull.base).ref, 256),
           head: text(object(pull.head).ref, 256),
+          headSha: text(object(pull.head).sha, 40),
         },
       };
     }

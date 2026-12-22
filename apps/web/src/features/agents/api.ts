@@ -16,6 +16,7 @@ import { apiOrigin } from '@/lib/auth';
 import { teamLabel } from '@/features/governance/team-labels';
 import { jsonResponse, readJson, responseError } from '@/lib/http';
 import { TableRequestError } from '@/features/tables/request-state';
+import { repositoryGrantClient } from './repository-grants';
 import {
   chatInputSchema,
   chatReceiptSchema,
@@ -89,6 +90,7 @@ export function agentApi(workspaceId: string) {
     return value;
   }
   return {
+    repositoryGrants: repositoryGrantClient(request),
     sharingCandidates: async (signal: AbortSignal) =>
       definitionSharingCandidatesSchema.parse(await request('/sharing-candidates', 'GET', undefined, signal)),
     slackTaskActions: async (taskId: string, signal: AbortSignal) => {

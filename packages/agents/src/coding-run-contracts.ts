@@ -33,50 +33,58 @@ const branchSchema = z
     'Expected a branch name',
   );
 
-export const codingRunCallSchema = z.strictObject({
-  tool: z.literal('coding.run'),
-  repository: z
-    .string()
-    .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/)
-    .refine(value => !['.', '..'].includes(value.split('/')[1]!), 'Expected owner/name')
-    .describe('GitHub repository as owner/name.'),
-  task: z.string().trim().min(1).describe('What the coding agent should do, in full.'),
-  agent: z
-    .enum(codingAgents)
-    .describe(
-      'claude-code runs on Claude, codex on ChatGPT, copilot on GitHub Copilot, and pi uses the built-in harness.',
-    ),
-  model: codingModelSchema
-    .optional()
-    .describe('Model ID passed to the coding agent CLI via --model. Omit to use the CLI default.'),
-  branch: branchSchema.optional().describe('Branch to start from. Defaults to the repository default branch.'),
-  githubAccount: z
-    .string()
-    .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/)
-    .optional()
-    .describe(
-      "Login of one of the person's own GitHub accounts to clone with. Omit to use their first account turned on for coding.",
-    ),
-  githubSecret: z
-    .uuid()
-    .optional()
-    .describe(
-      'Optional saved secret ID (UUID from secrets.list or secrets.request, allowed for github.com and api.github.com) used to clone, fork and open pull requests, especially on third-party public repositories where the GitHub App is not installed.',
-    ),
-  pullRequest: z
-    .boolean()
-    .optional()
-    .describe(
-      'When true, commits changes to a new branch (forking the repository automatically if the account lacks direct push access) and opens a pull request.',
-    ),
-  title: z
-    .string()
-    .trim()
-    .min(1)
-    .max(256)
-    .optional()
-    .describe('Optional pull request title when pullRequest is true. Defaults to the first line of task.'),
-});
+export const codingCompletionSchema = z.enum(['open', 'ready', 'merge']);
+export const codingRunCallSchema = z
+  .strictObject({
+    tool: z.literal('coding.run'),
+    repository: z
+      .string()
+      .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/)
+      .refine(value => !['.', '..'].includes(value.split('/')[1]!), 'Expected owner/name')
+      .describe('GitHub repository as owner/name.'),
+    task: z.string().trim().min(1).describe('What the coding agent should do, in full.'),
+    agent: z
+      .enum(codingAgents)
+      .describe(
+        'claude-code runs on Claude, codex on ChatGPT, copilot on GitHub Copilot, and pi uses the built-in harness.',
+      ),
+    model: codingModelSchema
+      .optional()
+      .describe('Model ID passed to the coding agent CLI via --model. Omit to use the CLI default.'),
+    branch: branchSchema.optional().describe('Branch to start from. Defaults to the repository default branch.'),
+    githubAccount: z
+      .string()
+      .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/)
+      .optional()
+      .describe(
+        "Login of one of the person's own GitHub accounts to clone with. Omit to use their first account turned on for coding.",
+      ),
+    githubSecret: z
+      .uuid()
+      .optional()
+      .describe(
+        'Optional saved secret ID (UUID from secrets.list or secrets.request, allowed for github.com and api.github.com) used to clone, fork and open pull requests, especially on third-party public repositories where the GitHub App is not installed.',
+      ),
+    pullRequest: z
+      .boolean()
+      .optional()
+      .describe(
+        'When true, commits changes to a new branch (forking the repository automatically if the account lacks direct push access) and opens a pull request.',
+      ),
+    completion: codingCompletionSchema
+      .optional()
+      .describe(
+        'Only with pullRequest. Open stops after creation. Ready waits for checks and approval. Merge waits for GitHub to confirm the merge. This does not grant permission to merge.',
+      ),
+    title: z
+      .string()
+      .trim()
+      .min(1)
+      .max(256)
+      .optional()
+      .describe('Optional pull request title when pullRequest is true. Defaults to the first line of task.'),
+  })
+  .refine(call => !call.completion || call.pullRequest === true, 'Completion requires a pull request');
 export type CodingRunCall = z.infer<typeof codingRunCallSchema>;
 
 export const taskCodingRunResultSchema = z.discriminatedUnion('status', [
@@ -100,7 +108,16 @@ export const taskCodingRunResultSchema = z.discriminatedUnion('status', [
     diffTruncated: z.boolean(),
     branch: z.string().max(255).nullable().optional(),
     pullRequest: z
-      .strictObject({ number: z.number().int().positive(), url: z.string().max(2048) })
+      .strictObject({
+        number: z.number().int().positive(),
+        url: z.string().max(2048),
+        headSha: z
+          .string()
+          .regex(/^[a-f0-9]{40}$/)
+          .optional(),
+        repositoryId: z.number().int().positive().optional(),
+        pullRequestId: z.number().int().positive().optional(),
+      })
       .nullable()
       .optional(),
     log: z.string().optional(),
@@ -133,6 +150,7 @@ export const codingRunViewSchema = z.strictObject({
   ownPlan: z.boolean(),
   githubLogin: z.string().nullable(),
   pullRequest: z.boolean().default(false),
+  completion: codingCompletionSchema.optional(),
   title: z.string().nullable().default(null),
   status: z.enum(codingRunStatuses),
   expiresAt: z.string(),

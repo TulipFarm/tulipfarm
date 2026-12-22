@@ -85,6 +85,7 @@ import { startOfficialSkillsCachePoller } from '@tulipfarm/agents/official-skill
 import { createChatExecution, type ChatExecution } from '@tulipfarm/agents/chat-execution';
 import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
 import { codingRunsFactory, createCodingRunActivities, createCodingRunDispatcher } from './coding-runs.ts';
+import { createPullWaits } from '@tulipfarm/workflows/github-triggers';
 import { createCodeSessionActivities } from './code-sessions.ts';
 import { createWorkflowCodingActivities, createWorkflowCodingDispatcher } from './workflow-coding-steps.ts';
 import { slackActionsFromEnvironment } from '@tulipfarm/agents/slack-environment';
@@ -694,6 +695,7 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
                     coding.configuration,
                     chatObjects ? createFiles(coreResources.runtime, chatObjects) : undefined,
                     taskDispatch ? (workspaceId, taskId) => taskDispatch!.wake(workspaceId, taskId) : undefined,
+                    createPullWaits(coreResources.platformPool),
                   )
                 : {}),
               ...(coreResources ? createCodeSessionActivities(coreResources.runtime, coding ?? undefined) : {}),

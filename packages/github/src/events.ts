@@ -12,6 +12,7 @@ import {
   githubEventFieldsSchema,
   githubEventIdSchema,
   githubEventSelectionSchema,
+  githubEventShaSchema,
   githubPullRequestActionSchema,
   githubRepositorySelectionSchema,
   githubReviewActionSchema,
@@ -26,8 +27,17 @@ export class GitHubEventError extends Error {
 }
 export const githubEventInputByteLimit = 32768;
 const providerId = z.number().int().positive().max(Number.MAX_SAFE_INTEGER).transform(String).pipe(githubEventIdSchema);
-const eventName = z.enum(['pull_request', 'pull_request_review', 'pull_request_review_comment', 'issue_comment']);
+const eventName = z.enum([
+  'pull_request',
+  'pull_request_review',
+  'pull_request_review_comment',
+  'issue_comment',
+  'check_run',
+  'check_suite',
+]);
 const actions = {
+  check_run: z.literal('completed'),
+  check_suite: z.literal('completed'),
   pull_request: githubPullRequestActionSchema.exclude(['merged']),
   pull_request_review: githubReviewActionSchema,
   pull_request_review_comment: githubCommentActionSchema,
@@ -56,7 +66,7 @@ const pullRequest = z
     merged: z.boolean().optional(),
     merged_at: z.iso.datetime().nullable(),
     base: z.object({ ref: z.string(), repo: z.object({ id: providerId }) }),
-    head: z.object({ ref: z.string() }),
+    head: z.object({ ref: z.string(), sha: githubEventShaSchema.optional() }),
   })
   .refine(
     pull =>
@@ -72,7 +82,12 @@ const routing = z.strictObject({
   privateRepository: z.boolean(),
   number,
   event: eventName,
-  action: z.union([githubPullRequestActionSchema, githubReviewActionSchema, githubCommentActionSchema]),
+  action: z.union([
+    githubPullRequestActionSchema,
+    githubReviewActionSchema,
+    githubCommentActionSchema,
+    z.literal('completed'),
+  ]),
 });
 const completeFields = githubEventFieldsSchema.required({
   'repository.name': true,
@@ -111,7 +126,7 @@ export const githubNormalizedEventSchema = routing
       ((event.event === 'pull_request' && event.action === 'merged') ||
         actions[event.event].safeParse(event.action).success),
   );
-export const githubPendingPullRequestSchema = routing
+const pendingComment = routing
   .extend({
     kind: z.literal('pull-request-required'),
     event: z.literal('issue_comment'),
@@ -121,6 +136,27 @@ export const githubPendingPullRequestSchema = routing
   .refine(
     event => event.fields['event.action'] === event.action && event.fields['pullRequest.number'] === event.number,
   );
+const pendingCheck = routing
+  .extend({
+    kind: z.literal('pull-request-required'),
+    event: z.enum(['check_run', 'check_suite']),
+    action: z.literal('completed'),
+    fields: githubEventFieldsSchema
+      .pick({
+        'repository.name': true,
+        'repository.url': true,
+        'pullRequest.number': true,
+        'pullRequest.headSha': true,
+        'event.action': true,
+        'check.id': true,
+        'check.conclusion': true,
+      })
+      .required(),
+  })
+  .refine(
+    event => event.fields['event.action'] === event.action && event.fields['pullRequest.number'] === event.number,
+  );
+export const githubPendingPullRequestSchema = z.union([pendingComment, pendingCheck]);
 export type GitHubNormalizedEvent = z.infer<typeof githubNormalizedEventSchema>;
 export type GitHubPendingPullRequest = z.infer<typeof githubPendingPullRequestSchema>;
 type Routing = z.infer<typeof routing>;
@@ -156,6 +192,7 @@ function pullFields(route: Routing, value: unknown) {
     'pullRequest.state': pull.merged_at !== null ? 'merged' : pull.state,
     'pullRequest.baseBranch': pull.base.ref,
     'pullRequest.headBranch': pull.head.ref,
+    ...(pull.head.sha ? { 'pullRequest.headSha': pull.head.sha } : {}),
   } as const;
 }
 function commentFields(route: Routing, value: unknown) {
@@ -170,7 +207,17 @@ function commentFields(route: Routing, value: unknown) {
   ) {
     throw new GitHubEventError('event-context-mismatch');
   }
-  return { 'comment.body': comment.body, 'comment.url': comment.html_url };
+  const fields = { 'comment.body': comment.body, 'comment.url': comment.html_url };
+  if (route.event !== 'pull_request_review_comment') return fields;
+  const review = parse(
+    z.object({ in_reply_to_id: providerId.nullish(), commit_id: githubEventShaSchema.nullish() }),
+    value,
+  );
+  return {
+    ...fields,
+    ...(review.in_reply_to_id ? { 'comment.replyToId': review.in_reply_to_id } : {}),
+    ...(review.commit_id ? { 'comment.commitSha': review.commit_id } : {}),
+  };
 }
 
 export function normalizeGitHubEvent(name: string, value: unknown): GitHubEventNormalization {
@@ -188,6 +235,8 @@ export function normalizeGitHubEvent(name: string, value: unknown): GitHubEventN
       issue: z.unknown().optional(),
       review: z.unknown().optional(),
       comment: z.unknown().optional(),
+      check_run: z.unknown().optional(),
+      check_suite: z.unknown().optional(),
     }),
     value,
   );
@@ -204,6 +253,42 @@ export function normalizeGitHubEvent(name: string, value: unknown): GitHubEventN
     action: accepted.data,
   } as const;
   const fields = { 'repository.name': repo.full_name, 'repository.url': repo.html_url, 'event.action': accepted.data };
+  if (event.data === 'check_run' || event.data === 'check_suite') {
+    const check = parse(
+      z.object({
+        id: providerId,
+        head_sha: githubEventShaSchema,
+        conclusion: z.string(),
+        pull_requests: z.array(z.unknown()),
+      }),
+      payload[event.data],
+    );
+    if (check.pull_requests.length !== 1) return { kind: 'ignored', reason: 'not-a-pull-request' };
+    const target = parse(
+      z.object({
+        number,
+        base: z.object({ repo: z.object({ id: providerId }) }),
+        head: z.object({ sha: githubEventShaSchema }),
+      }),
+      check.pull_requests[0],
+    );
+    if (target.base.repo.id !== repo.id || target.head.sha !== check.head_sha)
+      throw new GitHubEventError('event-context-mismatch');
+    return bounded(
+      parse(pendingCheck, {
+        ...common,
+        number: target.number,
+        kind: 'pull-request-required',
+        fields: {
+          ...fields,
+          'pullRequest.number': target.number,
+          'pullRequest.headSha': check.head_sha,
+          'check.id': check.id,
+          'check.conclusion': check.conclusion,
+        },
+      }),
+    );
+  }
   if (event.data === 'issue_comment') {
     const issue = parse(z.object({ number, pull_request: z.object({ url: z.string() }).optional() }), payload.issue);
     if (!issue.pull_request) return { kind: 'ignored', reason: 'not-a-pull-request' };
@@ -275,11 +360,14 @@ export function completeGitHubPullRequestEvent(
   response: unknown,
 ): GitHubNormalizedEvent {
   const pending = parse(githubPendingPullRequestSchema, input);
+  const current = pullFields(pending, response);
+  if (pending.event !== 'issue_comment' && current['pullRequest.headSha'] !== pending.fields['pullRequest.headSha'])
+    throw new GitHubEventError('event-context-mismatch');
   return bounded(
     parse(githubNormalizedEventSchema, {
       ...pending,
       kind: 'event',
-      fields: { ...pullFields(pending, response), ...pending.fields },
+      fields: { ...current, ...pending.fields },
     }),
   );
 }

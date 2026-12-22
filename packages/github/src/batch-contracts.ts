@@ -26,6 +26,18 @@ const identity = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const pullRepository = { ...repository, repositoryId: identity };
 const pullTarget = { ...pullRepository, pullNumber: target.issueNumber, pullRequestId: identity };
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
+const threadTarget = {
+  ...pullTarget,
+  headSha: sha,
+  reviewerId: z
+    .string()
+    .regex(/^[1-9]\d*$/)
+    .optional(),
+  threadId: z.string().min(1).max(256),
+  batchId: z.uuid(),
+  ordinal: z.number().int().nonnegative(),
+  commentId: identity,
+};
 const ref = z
   .string()
   .min(1)
@@ -171,11 +183,35 @@ export const githubWriteSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('pull.update'), ...pullTarget, title: z.string().min(1), body, base: ref }),
   z.strictObject({ kind: z.literal('pull.comment'), ...pullTarget, body: body.min(1) }),
   z.strictObject({
+    kind: z.literal('pull.thread-reply'),
+    ...threadTarget,
+    replyId: identity.optional(),
+    body: body.trim().min(1).max(4100),
+  }),
+  z.strictObject({ kind: z.enum(['pull.thread-resolve', 'pull.thread-reopen']), ...threadTarget }),
+  z.strictObject({
     kind: z.literal('pull.review'),
     ...pullTarget,
+    reviewerId: threadTarget.reviewerId,
     headSha: sha,
     event: z.enum(['APPROVE', 'REQUEST_CHANGES', 'COMMENT']),
     body: body.min(1),
+    comments: z
+      .array(
+        z.strictObject({
+          path: filePathSchema,
+          line: z.number().int().positive(),
+          side: z.enum(['LEFT', 'RIGHT']),
+          body: z.string().trim().min(1).max(4000),
+        }),
+      )
+      .min(1)
+      .max(30)
+      .refine(
+        items => new Set(items.map(item => JSON.stringify(item))).size === items.length,
+        'Duplicate inline finding',
+      )
+      .optional(),
   }),
   z
     .strictObject({

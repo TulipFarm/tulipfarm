@@ -181,6 +181,7 @@ export type TaskCodingRuns = {
   run(input: {
     workspaceId: string;
     taskId: string;
+    generation: number;
     runId: string;
     callId: string;
     actor: HumanActor;
@@ -1181,7 +1182,7 @@ export function createAgentExecutor(options: Options) {
                     return {
                       call: row.call,
                       actor: { kind: 'human' as const, userId: run.user_id, membershipId: run.membership_id },
-                      codingTask: { taskId: binding.task_id },
+                      codingTask: { taskId: binding.task_id, generation: binding.generation },
                     };
                   }
                   if (
@@ -1883,6 +1884,7 @@ export function createAgentExecutor(options: Options) {
               const result = await options.codingRuns.run({
                 workspaceId: ids.workspaceId,
                 taskId: outcome.codingTask.taskId,
+                generation: outcome.codingTask.generation,
                 runId: ids.runId,
                 callId: ids.callId,
                 actor: outcome.actor,
@@ -2646,8 +2648,15 @@ export async function settleTaskCodingRun(
     await lockAuthorization(tx);
     await lockTask(tx, z.uuid().parse(input.taskId));
     const updated = await tx.client.query(
-      `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status='completed', result=$2 WHERE id=$1 AND run_id=$3 AND status='waiting' RETURNING id`,
-      [z.uuid().parse(input.callId), JSON.stringify(toolResultSchema.parse(result)), z.uuid().parse(input.runId)],
+      `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status='completed', result=$2 WHERE id=$1 AND run_id=$3 AND status='waiting'
+       AND EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_task_runs')} b JOIN ${relation(tx, 'tf_agent_tasks')} t ON t.id=b.task_id AND t.generation=b.generation
+       WHERE b.run_id=$3 AND b.task_id=$4 AND t.status IN ('pending','waiting-approval')) RETURNING id`,
+      [
+        z.uuid().parse(input.callId),
+        JSON.stringify(toolResultSchema.parse(result)),
+        z.uuid().parse(input.runId),
+        input.taskId,
+      ],
     );
     if (!updated.rowCount) return false;
     await tx.client.query(

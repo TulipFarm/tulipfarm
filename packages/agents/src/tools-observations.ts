@@ -157,6 +157,9 @@ export function toolOutcome(value: unknown, tool?: ToolName): ToolOutcome {
 }
 
 export const githubReadRecovery: Record<GitHubReadError['code'], string> = {
+  'logs-expired': 'The job logs expired. Link the job and reproduce the failing step locally. Do not request sign-in.',
+  'logs-not-found':
+    'GitHub could not find the logs. Link the job and reproduce locally. This does not establish that access was denied.',
   'read-rate-limited':
     'GitHub rate-limited this credential. Preserve authorized partial evidence, report the uninspected scope, and retry later with this same source. Do not switch credentials.',
   'selection-required': 'Call github.personal.account to show the account picker.',

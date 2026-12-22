@@ -15,6 +15,8 @@ export class GitHubReadError extends Error {
     | 'selection-required'
     | 'selection-conflict'
     | 'read-unavailable'
+    | 'logs-expired'
+    | 'logs-not-found'
     | 'read-forbidden'
     | 'read-limit'
     | 'read-unqualified'

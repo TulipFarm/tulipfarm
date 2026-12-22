@@ -41,8 +41,45 @@ const repositoryQuery = (declarations: string, selection: string) =>
 const paging = ', $perPage: Int!, $after: String';
 const args = 'first: $perPage, after: $after';
 const singleFieldValue = fieldValue(args);
+const reviewComments = `nodes { id body viewerDidAuthor commit { oid } author { login } } ${pageInfo}`;
 
 export const githubGraphqlQueries = {
+  'pull.shipping': repositoryQuery(
+    ', $number: Int!',
+    `nameWithOwner pullRequest(number: $number) {
+    fullDatabaseId repository { databaseId }
+    number headRefOid headRefName baseRefName state merged mergedAt mergeCommit { oid }
+    isDraft mergeable mergeStateStatus reviewDecision
+    author { ... on Node { id } }
+    reviewThreads(first: 30) {
+      nodes { path line isResolved isOutdated comments(last: 1) {
+        nodes { body viewerDidAuthor commit { oid } }
+      } }
+      pageInfo { hasNextPage }
+    }
+    latestOpinionatedReviews(first: 50) {
+      nodes { author { ... on Node { id } } state commit { oid } body }
+      pageInfo { hasNextPage }
+    }
+    commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first:100) {
+      nodes { ... on CheckRun { conclusion detailsUrl checkSuite { app { slug } commit { oid } } } }
+    } } } } }
+  }`,
+  ),
+  'pull.thread-comments': `query($threadId: ID!${paging}) {
+    target: node(id: $threadId) { ... on PullRequestReviewThread {
+      id repository { nameWithOwner } pullRequest { number headRefOid }
+      comments(${args}) { ${reviewComments} }
+    } }
+  }`,
+  'pull.threads': repositoryQuery(
+    `, $number: Int!${paging}`,
+    `nameWithOwner pullRequest(number: $number) { number headRefOid reviewThreads(${args}) {
+      nodes { id path line isResolved isOutdated viewerCanResolve viewerCanUnresolve
+        comments(first: 10) { ${reviewComments} }
+      } ${pageInfo}
+    } }`,
+  ),
   'project.list': ownerQueries(
     `${paging}, $query: String`,
     `id login __typename viewerCanCreateProjects result: projectsV2(${args}, query: $query) { nodes { ${project} } ${pageInfo} }`,
@@ -92,6 +129,132 @@ function checkProjectOwner(operation: Extract<GitHubRead, { ownerType: unknown }
   )
     throw new GitHubReadError('read-forbidden');
 }
+const revision = z.string().regex(/^[a-f0-9]{40}$/);
+const reviewActor = z.object({ id: z.string().min(1).optional() }).nullable();
+export const shippingPull = z
+  .object({
+    fullDatabaseId: z.string().regex(/^[1-9]\d{0,19}$/),
+    repository: z.object({ databaseId: z.number().int().positive() }),
+    number: z.number().int().positive(),
+    headRefOid: revision,
+    headRefName: z.string().min(1),
+    baseRefName: z.string().min(1),
+    state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
+    merged: z.boolean(),
+    mergedAt: z.iso.datetime().nullable(),
+    mergeCommit: z.object({ oid: revision }).nullable(),
+    isDraft: z.boolean(),
+    mergeable: z.enum(['MERGEABLE', 'CONFLICTING', 'UNKNOWN']),
+    mergeStateStatus: z.enum(['DIRTY', 'UNKNOWN', 'BLOCKED', 'BEHIND', 'UNSTABLE', 'HAS_HOOKS', 'CLEAN', 'DRAFT']),
+    reviewDecision: z.enum(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED']).nullable(),
+    author: reviewActor,
+    reviewThreads: z
+      .object({
+        nodes: z
+          .array(
+            z.object({
+              path: z.string(),
+              line: z.int().nullable(),
+              isResolved: z.boolean(),
+              isOutdated: z.boolean(),
+              comments: z.object({
+                nodes: z
+                  .array(
+                    z.object({
+                      body: z.string(),
+                      viewerDidAuthor: z.boolean(),
+                      commit: z.object({ oid: revision }).nullable(),
+                    }),
+                  )
+                  .max(1),
+              }),
+            }),
+          )
+          .max(30),
+        pageInfo: z.object({ hasNextPage: z.boolean() }),
+      })
+      .optional(),
+    latestOpinionatedReviews: z
+      .object({
+        nodes: z
+          .array(
+            z.object({
+              author: reviewActor,
+              body: z.string().nullish(),
+              state: z.enum(['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED', 'PENDING']),
+              commit: z.object({ oid: revision }).nullable(),
+            }),
+          )
+          .max(50),
+        pageInfo: z.object({ hasNextPage: z.boolean() }),
+      })
+      .nullable(),
+    commits: z.object({
+      nodes: z.tuple([
+        z.object({
+          commit: z.object({
+            oid: revision,
+            statusCheckRollup: z
+              .object({
+                state: z.enum(['ERROR', 'EXPECTED', 'FAILURE', 'PENDING', 'SUCCESS']),
+                contexts: z
+                  .object({
+                    nodes: z
+                      .array(
+                        z.object({
+                          conclusion: z.string().nullish(),
+                          detailsUrl: z.string().nullish(),
+                          checkSuite: z
+                            .object({
+                              app: z.object({ slug: z.string().nullable() }).nullable(),
+                              commit: z.object({ oid: revision }),
+                            })
+                            .nullish(),
+                        }),
+                      )
+                      .max(100),
+                  })
+                  .optional(),
+              })
+              .nullable(),
+          }),
+        }),
+      ]),
+    }),
+  })
+  .refine(
+    pull =>
+      pull.headRefOid === pull.commits.nodes[0].commit.oid &&
+      (pull.merged
+        ? pull.state === 'MERGED' && pull.mergedAt !== null && pull.mergeCommit !== null
+        : pull.state !== 'MERGED' && pull.mergedAt === null && pull.mergeCommit === null),
+  );
+const reviewPage = z
+  .object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() })
+  .refine(page => !page.hasNextPage || Boolean(page.endCursor));
+const reviewThread = z.object({
+  id: z.string().min(1),
+  path: z.string(),
+  line: z.number().int().positive().nullable(),
+  isResolved: z.boolean(),
+  isOutdated: z.boolean(),
+  viewerCanResolve: z.boolean(),
+  viewerCanUnresolve: z.boolean(),
+  comments: z.object({
+    nodes: z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          body: z.string(),
+          viewerDidAuthor: z.boolean(),
+          commit: z.object({ oid: revision }).nullable(),
+          author: z.object({ login: z.string() }).nullable(),
+        }),
+      )
+      .max(10),
+    pageInfo: reviewPage,
+  }),
+});
 export function parseGraphqlRead(value: unknown, operation: GitHubRead) {
   const envelope = z
     .object({ data: object.nullable().optional(), errors: z.array(z.unknown()).optional() })
@@ -99,6 +262,50 @@ export function parseGraphqlRead(value: unknown, operation: GitHubRead) {
   if (envelope.errors?.some(error => z.object({ type: z.literal('RATE_LIMITED') }).safeParse(error).success))
     throw new GitHubReadError('read-rate-limited');
   if (envelope.errors?.length || !envelope.data) throw new GitHubReadError('read-forbidden');
+  if (operation.kind === 'pull.shipping') {
+    const { nameWithOwner, pullRequest } = z
+      .object({ nameWithOwner: z.string(), pullRequest: shippingPull })
+      .parse(envelope.data.target);
+    if (
+      nameWithOwner.toLowerCase() !== `${operation.owner}/${operation.repo}`.toLowerCase() ||
+      pullRequest.number !== operation.number ||
+      pullRequest.headRefOid !== operation.headSha
+    )
+      throw new GitHubReadError('read-forbidden');
+    return pullRequest;
+  }
+  if (operation.kind === 'pull.thread-comments') {
+    const target = z
+      .object({
+        id: z.literal(operation.threadId),
+        repository: z.object({ nameWithOwner: z.string() }),
+        pullRequest: z.object({ number: z.literal(operation.number), headRefOid: z.literal(operation.headSha) }),
+        comments: reviewThread.shape.comments.extend({
+          nodes: z.array(reviewThread.shape.comments.shape.nodes.element),
+        }),
+      })
+      .parse(envelope.data.target);
+    if (target.repository.nameWithOwner.toLowerCase() !== `${operation.owner}/${operation.repo}`.toLowerCase())
+      throw new GitHubReadError('read-forbidden');
+    if (target.comments.nodes.length > operation.perPage) throw new GitHubReadError('read-limit');
+    return target;
+  }
+  if (operation.kind === 'pull.threads') {
+    const target = z
+      .object({
+        nameWithOwner: z.string(),
+        pullRequest: z.object({
+          number: z.literal(operation.number),
+          headRefOid: revision,
+          reviewThreads: z.object({ nodes: z.array(reviewThread), pageInfo: reviewPage }),
+        }),
+      })
+      .parse(envelope.data.target);
+    if (target.nameWithOwner.toLowerCase() !== `${operation.owner}/${operation.repo}`.toLowerCase())
+      throw new GitHubReadError('read-forbidden');
+    if (target.pullRequest.reviewThreads.nodes.length > operation.perPage) throw new GitHubReadError('read-limit');
+    return target.pullRequest;
+  }
   let result: unknown;
   let sourceIdentity: unknown;
   let ownerIdentity: unknown;

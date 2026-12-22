@@ -65,6 +65,9 @@ export const writeSuccessStatus = {
   'pull.close': 200,
   'pull.reopen': 200,
   'pull.review': 200,
+  'pull.thread-reply': 200,
+  'pull.thread-resolve': 200,
+  'pull.thread-reopen': 200,
   'pull.request-reviewers': 201,
   'pull.merge': 200,
 } satisfies Record<GitHubWrite['kind'], number>;

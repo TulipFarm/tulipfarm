@@ -1,4 +1,5 @@
 import { Context } from '@temporalio/activity';
+import { z } from 'zod';
 import { Client, Connection } from '@temporalio/client';
 import type { HumanActor } from '@tulipfarm/access';
 import { temporalConnectionOptions } from '@tulipfarm/config/temporal';
@@ -29,7 +30,7 @@ import { codingAgentLabels, type CodingAgent } from '@tulipfarm/agents/coding-ru
 import { codingRunServices } from './coding-runs.ts';
 import { agentDefinitionSchema } from '@tulipfarm/agents/contracts';
 import { githubChatReads } from './github-composition.ts';
-import { codeSessionSignal, type CodeSessionActivities } from './code-session-workflows.ts';
+import { codeSessionSignal, type CodeSessionActivities, type SessionMergeApproval } from './code-session-workflows.ts';
 
 function buildStagePrompt(
   stage: 'brainstorm' | 'plan' | 'code' | 'verify',
@@ -88,6 +89,7 @@ async function githubApiRequest<T>(
 ): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; message: string }> {
   const response = await fetch(`https://api.github.com${path}`, {
     method,
+    ...(method === 'PUT' || method === 'DELETE' ? { redirect: 'error' as const } : {}),
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: 'application/vnd.github+json',
@@ -115,6 +117,106 @@ async function githubApiRequest<T>(
     return { ok: false, status: response.status, message };
   }
   return { ok: true, status: response.status, data: parsed as T };
+}
+
+type SessionPull = Pick<
+  Awaited<ReturnType<typeof readCodeSessionSystem>>,
+  'repository' | 'pullRequestNumber' | 'sessionBranch' | 'baseBranch' | 'title'
+>;
+
+const gitSha = z.string().regex(/^[a-f0-9]{40}$/);
+const receiptSchema = z.object({ merged: z.literal(true), sha: gitSha });
+
+export function approvedSessionHead(approval: SessionMergeApproval, request: unknown, number: number) {
+  const parsed = z
+    .object({
+      id: z.literal(approval.requestId),
+      decisionDigest: z.literal(approval.decisionDigest),
+      answeredAt: z.string().min(1),
+      payload: z.object({
+        kind: z.literal('merge-approval'),
+        pullRequestNumber: z.literal(number),
+        headSha: gitSha,
+      }),
+      answer: z.object({ kind: z.literal('merge-approval'), decision: z.literal('merge') }),
+    })
+    .safeParse(request);
+  return parsed.success && parsed.data.payload.headSha === approval.headSha ? approval.headSha : null;
+}
+
+async function readSessionPull(token: string, session: SessionPull) {
+  if (!session.pullRequestNumber || session.sessionBranch === session.baseBranch) return null;
+  const result = await githubApiRequest<unknown>(
+    token,
+    'GET',
+    `/repos/${session.repository}/pulls/${session.pullRequestNumber}`,
+  );
+  if (!result.ok || result.status !== 200) return null;
+  const repo = z.object({ full_name: z.string().toLowerCase().pipe(z.literal(session.repository.toLowerCase())) });
+  const parsed = z
+    .object({
+      number: z.literal(session.pullRequestNumber),
+      head: z.object({ sha: gitSha, ref: z.literal(session.sessionBranch), repo }),
+      base: z.object({ ref: z.literal(session.baseBranch), repo }),
+      merged: z.boolean(),
+      state: z.enum(['open', 'closed']),
+      merge_commit_sha: gitSha.nullish(),
+    })
+    .safeParse(result.data);
+  return parsed.success ? parsed.data : null;
+}
+
+export async function readSessionPullHead(token: string, session: SessionPull) {
+  const pull = await readSessionPull(token, session);
+  return pull?.state === 'open' && !pull.merged ? pull.head.sha : null;
+}
+
+export async function mergeSessionPull(
+  token: string,
+  session: SessionPull,
+  sha: string,
+  mergeMethod?: 'merge' | 'squash' | 'rebase',
+): ReturnType<CodeSessionActivities['mergeCodeSessionPullRequest']> {
+  const blocked = {
+    status: 'blocked' as const,
+    message: `Could not verify the merge of PR #${session.pullRequestNumber}. Check GitHub before approving again.`,
+  };
+  if (!session.pullRequestNumber || !gitSha.safeParse(sha).success) return blocked;
+  const result = await githubApiRequest<unknown>(
+    token,
+    'PUT',
+    `/repos/${session.repository}/pulls/${session.pullRequestNumber}/merge`,
+    {
+      sha,
+      ...(mergeMethod ? { merge_method: mergeMethod } : {}),
+      commit_title: `${session.title} (#${session.pullRequestNumber})`,
+      commit_message: CODE_SESSION_COMMIT_TRAILER,
+    },
+  ).catch(() => null);
+  if (!result) return blocked;
+  if (!result.ok) {
+    return result.status === 405 || result.status === 409
+      ? { status: 'conflict', message: result.message }
+      : { status: 'blocked', message: result.message };
+  }
+  const receipt = receiptSchema.safeParse(result.data);
+  if (result.status !== 200 || !receipt.success) return blocked;
+  const pull = await readSessionPull(token, session).catch(() => null);
+  if (!pull?.merged || pull.state !== 'closed' || pull.head.sha !== sha || pull.merge_commit_sha !== receipt.data.sha) {
+    return blocked;
+  }
+  const encodedBranch = session.sessionBranch.split('/').map(encodeURIComponent).join('/');
+  const cleanup = await githubApiRequest(
+    token,
+    'DELETE',
+    `/repos/${session.repository}/git/refs/heads/${encodedBranch}`,
+  ).catch(() => null);
+  const message = `Merged PR #${session.pullRequestNumber} (${session.sessionBranch} into ${session.baseBranch}) at ${receipt.data.sha}.`;
+  return {
+    status: 'merged',
+    message:
+      cleanup?.status === 204 || cleanup?.status === 404 ? message : `${message} Branch cleanup was not confirmed.`,
+  };
 }
 
 function stripStageMarkerLines(output: string): string {
@@ -461,6 +563,20 @@ export function createCodeSessionActivities(
     },
 
     async openCodeSessionInboxRequest(workspaceId, sessionId, payload) {
+      if (payload.kind === 'merge-approval') {
+        const session = await readCodeSessionSystem(runtime, workspaceId, sessionId);
+        if (session.stage !== 'awaiting-merge-approval' || session.pullRequestNumber !== payload.pullRequestNumber) {
+          throw new Error('The session is not awaiting approval for this pull request.');
+        }
+        const github = await resolveGitHubToken(workspaceId, session);
+        const headSha = github && (await readSessionPullHead(github.token, session));
+        if (!headSha) throw new Error('Could not verify the open pull request and its head for merge approval.');
+        return openCodeSessionRequest(runtime, workspaceId, sessionId, {
+          ...payload,
+          headSha,
+          diffSummary: `Head: ${headSha}\n${payload.diffSummary}`,
+        });
+      }
       return openCodeSessionRequest(runtime, workspaceId, sessionId, payload);
     },
 
@@ -671,10 +787,10 @@ export function createCodeSessionActivities(
       return { verdicts, approved: allApproved, activeMs };
     },
 
-    async mergeCodeSessionPullRequest(workspaceId, sessionId) {
+    async mergeCodeSessionPullRequest(workspaceId, sessionId, approval) {
       const session = await readCodeSessionSystem(runtime, workspaceId, sessionId);
-      if (!session.pullRequestNumber) {
-        return { status: 'blocked', message: 'No pull request is linked to this code session.' };
+      if (!approval || session.stage !== 'merging' || !session.pullRequestNumber) {
+        return { status: 'blocked', message: 'A current merge approval is required.' };
       }
       const github = await resolveGitHubToken(workspaceId, session);
       if (!github) {
@@ -688,27 +804,24 @@ export function createCodeSessionActivities(
         allow_squash_merge?: boolean;
         allow_rebase_merge?: boolean;
       }>(github.token, 'GET', `/repos/${session.repository}`);
-      const mergeMethod = repoInfo.ok
-        ? repoInfo.data.allow_merge_commit
-          ? 'merge'
-          : repoInfo.data.allow_squash_merge
-            ? 'squash'
-            : repoInfo.data.allow_rebase_merge
-              ? 'rebase'
-              : undefined
-        : undefined;
-      const merged = await githubApiRequest<{ merged: boolean; message: string }>(
-        github.token,
-        'PUT',
-        `/repos/${session.repository}/pulls/${session.pullRequestNumber}/merge`,
-        {
-          ...(mergeMethod ? { merge_method: mergeMethod } : {}),
-          commit_title: `${session.title} (#${session.pullRequestNumber})`,
-          commit_message: CODE_SESSION_COMMIT_TRAILER,
-        },
-      );
-      if (!merged.ok) {
-        const isConflict = merged.status === 405 || merged.status === 409;
+      const mergeMethod =
+        repoInfo.ok && repoInfo.data
+          ? repoInfo.data.allow_merge_commit
+            ? 'merge'
+            : repoInfo.data.allow_squash_merge
+              ? 'squash'
+              : repoInfo.data.allow_rebase_merge
+                ? 'rebase'
+                : undefined
+          : undefined;
+      const head = await readSessionPullHead(github.token, session);
+      const state = await readCodeSessionRequestForWorker(runtime, workspaceId, sessionId, approval.requestId);
+      const approved = approvedSessionHead(approval, state.request, session.pullRequestNumber);
+      if (state.stage !== 'merging' || !approved || head !== approved) {
+        return { status: 'blocked', message: 'The pull request or approval changed. Review it again before merging.' };
+      }
+      const merged = await mergeSessionPull(github.token, session, approved, mergeMethod);
+      if (merged.status !== 'merged') {
         await recordCodeSessionStep(runtime, workspaceId, {
           sessionId,
           stage: 'merging',
@@ -717,13 +830,10 @@ export function createCodeSessionActivities(
           finalMessage: merged.message,
           activeMs: 0,
         });
-        return { status: isConflict ? 'conflict' : 'blocked', message: merged.message };
+        return merged;
       }
 
-      const encodedBranch = session.sessionBranch.split('/').map(encodeURIComponent).join('/');
-      await githubApiRequest(github.token, 'DELETE', `/repos/${session.repository}/git/refs/heads/${encodedBranch}`);
-
-      const message = `Merged PR #${session.pullRequestNumber} (${session.sessionBranch} into ${session.baseBranch}).`;
+      const { message } = merged;
       await appendCodeSessionTerminalChunk(runtime, workspaceId, {
         sessionId,
         stage: 'merged',

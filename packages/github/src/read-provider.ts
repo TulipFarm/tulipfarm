@@ -6,6 +6,7 @@ import { githubReadSchema, GitHubReadError, type GitHubRead } from './read-contr
 import { githubReadMatrix, readDefinition, readRoute, mcpReadArguments } from './read-matrix.ts';
 import { parseGraphqlRead } from './read-graphql.ts';
 export { readRoute } from './read-matrix.ts';
+export { shippingPull } from './read-graphql.ts';
 
 export const githubReadBindingsSchema = z
   .array(
@@ -118,15 +119,18 @@ function compactRepositoryList(value: unknown, operation: { page: number }, link
   };
 }
 
-function checkedResult(value: unknown, token: string) {
-  const text = JSON.stringify(value);
-  if (!text || Buffer.byteLength(text) > 131072) throw new GitHubReadError('read-limit');
+function checkCredential(text: string, token: string) {
   if (
     [token, Buffer.from(token).toString('base64'), Buffer.from(token).toString('base64url')].some(secret =>
       text.includes(secret),
     )
   )
     throw new GitHubReadError('read-unavailable');
+}
+function checkedResult(value: unknown, token: string) {
+  const text = JSON.stringify(value);
+  if (!text || Buffer.byteLength(text) > 131072) throw new GitHubReadError('read-limit');
+  checkCredential(text, token);
   return z.json().parse(value);
 }
 async function boundedBody(response: Response, limit = 131072) {
@@ -211,6 +215,7 @@ export async function dispatchGitHubRead(input: {
   bindings?: readonly GitHubReadBinding[];
   fetcher?: typeof fetch;
   accessCheck?: boolean;
+  expectedJob?: { runId: number; headSha: string };
 }) {
   const operation = githubReadSchema.parse(input.operation);
   const definition = readDefinition(operation);
@@ -292,6 +297,18 @@ export async function dispatchGitHubRead(input: {
     }
     const route = readRoute(operation);
     if (definition.format === 'logs') {
+      if (input.expectedJob && operation.kind === 'actions.logs') {
+        const metadata = await request(route.replace(/\/logs$/, ''));
+        await status(metadata);
+        const job = z.object({
+          id: z.literal(operation.id),
+          run_id: z.literal(input.expectedJob.runId),
+          head_sha: z.literal(input.expectedJob.headSha),
+          status: z.literal('completed'),
+          conclusion: z.literal('failure'),
+        });
+        if (!job.safeParse(await jsonBody(metadata)).success) throw new GitHubReadError('read-unqualified');
+      }
       let response = await fetcher(`https://api.github.com${route}`, {
         method: 'GET',
         redirect: 'manual',
@@ -319,14 +336,26 @@ export async function dispatchGitHubRead(input: {
           signal,
           headers: { Accept: 'text/plain' },
         });
-        if (!response.ok) throw new GitHubReadError('read-unavailable');
+        if (!response.ok && response.status !== 410 && response.status !== 404)
+          throw new GitHubReadError('read-unavailable');
       }
+      if (response.status === 410) throw new GitHubReadError('logs-expired');
+      if (response.status === 404) throw new GitHubReadError('logs-not-found');
       await status(response);
       if (input.accessCheck) return accessChecked(response);
-      return {
-        transport: 'rest' as const,
-        data: checkedResult({ text: utf8(await boundedBody(response, 65536)), complete: true }, token),
-      };
+      const tail = operation.kind === 'actions.logs' && operation.tail;
+      const bytes = await boundedBody(response, tail ? 8 * 1024 * 1024 : 65536);
+      const text = utf8(bytes);
+      if (tail && bytes.length > 32768) {
+        checkCredential(text, token);
+        let start = bytes.length - 32768;
+        while ((bytes[start]! & 0xc0) === 0x80) start++;
+        return {
+          transport: 'rest' as const,
+          data: checkedResult({ text: utf8(bytes.subarray(start)), complete: false }, token),
+        };
+      }
+      return { transport: 'rest' as const, data: checkedResult({ text, complete: true }, token) };
     }
     if (definition.format === 'content') {
       const metadataResponse = await request(route);

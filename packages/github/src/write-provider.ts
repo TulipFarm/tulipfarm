@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { createMcpSession } from '@tulipfarm/provider-mcp';
 import { GitHubCredentialRejected, type GitHubCredential } from './accounts.ts';
 import { type GitHubWrite, GitHubBatchError } from './batch-contracts.ts';
+import { isThread, threadWrite, type findingProof } from './review-threads.ts';
 import {
   checkPullIdentity,
   isPullWrite,
@@ -11,6 +12,7 @@ import {
   pullRecoveryPath,
   pullRequest,
   pullResult,
+  recoverFindings,
   recoverPull,
 } from './pull-writes.ts';
 import { mcpWriteResult, writeSuccessStatus } from './write-results.ts';
@@ -121,6 +123,9 @@ const writeTools = {
   'pull.close': 'update_pull_request',
   'pull.reopen': 'update_pull_request',
   'pull.review': 'pull_request_review_write',
+  'pull.thread-reply': null,
+  'pull.thread-resolve': null,
+  'pull.thread-reopen': null,
   'pull.request-reviewers': 'request_pull_request_reviewers',
   'pull.merge': 'merge_pull_request',
 } satisfies Record<GitHubWrite['kind'], string | null>;
@@ -380,7 +385,7 @@ export async function requireWriteTarget(
         await read(branchPath({ ...operation, branch: operation.base }));
       }
     } else if (operation.kind !== 'pull.create')
-      checkPullIdentity(operation, await read(pullPath(operation)), dispatch);
+      checkPullIdentity(operation, await read(pullPath(operation)), dispatch, credential.identity.id);
     return;
   }
   const response = await fetcher(
@@ -422,6 +427,7 @@ export async function requireWriteTarget(
   }
 }
 export async function dispatchGitHubWrite(input: {
+  finding?: ReturnType<typeof findingProof>;
   operation: GitHubWrite;
   credential: GitHubCredential;
   bindings: readonly WriteBinding[];
@@ -431,10 +437,21 @@ export async function dispatchGitHubWrite(input: {
   beforeVisibleWrite?: (candidate: z.infer<typeof fileCandidateSchema> | null) => Promise<void>;
 }): Promise<WriteOutcome> {
   const { operation, credential, fetcher } = input;
+  if (isThread(operation))
+    return threadWrite(
+      operation,
+      input.finding,
+      credential.identity.id,
+      projectReader(credential, fetcher),
+      input.authorize,
+    );
+  if (operation.kind === 'pull.review' && operation.reviewerId && operation.reviewerId !== credential.identity.id)
+    return { status: 'rejected', result: null };
   if (isFileWrite(operation)) return dispatchFileWrite({ ...input, operation });
   const binding = credential.app ? undefined : input.bindings.find(item => item.operation === operation.kind);
   if (binding) {
-    if (isProjectWrite(operation)) throw new GitHubBatchError('batch-unavailable');
+    if (isProjectWrite(operation) || (operation.kind === 'pull.review' && operation.comments))
+      throw new GitHubBatchError('batch-unavailable');
     const { kind: _kind, ...args } = operation;
     const request = issueRequest(operation);
     const session = createMcpSession({
@@ -538,6 +555,29 @@ export async function dispatchGitHubWrite(input: {
         );
   if (operation.kind === 'pull.merge' && z.object({ merged: z.literal(false) }).safeParse(value).success)
     return { status: 'rejected', result: null };
+  if (operation.kind === 'pull.review' && operation.comments && operation.body.includes('<!-- tulipfarm:')) {
+    const review = z.object({ id: z.number().int().positive() }).parse(value);
+    const comments = await fetcher(
+      `https://api.github.com${pullPath(operation)}/reviews/${review.id}/comments?per_page=100`,
+      {
+        method: 'GET',
+        headers: githubHeaders(credential),
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+    if (!comments.ok) {
+      await comments.body?.cancel();
+      return { status: 'unknown', result: null };
+    }
+    const receipt = recoverFindings(
+      operation,
+      review.id,
+      credential.identity.id,
+      await providerJson(comments, credential.accessToken),
+    );
+    return receipt ? { status: 'succeeded', result: receipt } : { status: 'unknown', result: null };
+  }
   const result = isProjectWrite(operation)
     ? projectResult(operation, value)
     : isDiscussionWrite(operation)
@@ -557,6 +597,7 @@ export async function dispatchGitHubWrite(input: {
 }
 
 export async function reconcileGitHubWrite(input: {
+  finding?: ReturnType<typeof findingProof>;
   operation: GitHubWrite;
   credential: GitHubCredential;
   fetcher: typeof fetch;
@@ -564,6 +605,22 @@ export async function reconcileGitHubWrite(input: {
   previousEvidence?: unknown;
 }) {
   const { operation, credential } = input;
+  if (isThread(operation)) {
+    const { result } = await threadWrite(
+      operation,
+      input.finding,
+      credential.identity.id,
+      projectReader(credential, input.fetcher),
+    );
+    return {
+      result,
+      evidence: {
+        checkedAt: new Date().toISOString(),
+        provider: 'github',
+        outcome: result ? 'confirmed-original-success' : 'unresolved',
+      },
+    };
+  }
   if (isProjectWrite(operation)) {
     const result = await recoverProject(operation, credential, input.marker, projectReader(credential, input.fetcher));
     return {
@@ -700,18 +757,21 @@ export async function reconcileGitHubWrite(input: {
       : operation.kind === 'issue.comment'
         ? `${request.path}?per_page=100`
         : request.path;
-  const response = await input.fetcher(`https://api.github.com${path}`, {
-    method: 'GET',
-    headers: githubHeaders(credential),
-    redirect: 'error',
-    signal: AbortSignal.timeout(10000),
-  });
-  if (response.status === 401) throw new GitHubCredentialRejected();
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new GitHubBatchError('batch-unavailable');
-  }
-  const result = await providerJson(response, credential.accessToken);
+  const readEvidence = async (route: string) => {
+    const response = await input.fetcher(`https://api.github.com${route}`, {
+      method: 'GET',
+      headers: githubHeaders(credential),
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000),
+    });
+    if (response.status === 401) throw new GitHubCredentialRejected();
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new GitHubBatchError('batch-unavailable');
+    }
+    return providerJson(response, credential.accessToken);
+  };
+  const result = await readEvidence(path);
   const evidence = {
     checkedAt: new Date().toISOString(),
     provider: 'github',
@@ -720,6 +780,18 @@ export async function reconcileGitHubWrite(input: {
   };
   if (isPullWrite(operation)) {
     const recovered = recoverPull(operation, result, input.marker, credential.identity.id);
+    if (operation.kind === 'pull.review' && operation.comments && recovered && 'id' in recovered) {
+      const comments = await readEvidence(`${pullPath(operation)}/comments?sort=created&direction=desc&per_page=100`);
+      const receipt = recoverFindings(operation, recovered.id, credential.identity.id, comments);
+      return {
+        result: receipt,
+        evidence: {
+          ...evidence,
+          responseDigest: batchDigest([result, comments]),
+          outcome: receipt ? 'confirmed-original-success' : 'unresolved',
+        },
+      };
+    }
     return {
       result: recovered,
       evidence: { ...evidence, outcome: recovered ? 'confirmed-original-success' : 'unresolved' },

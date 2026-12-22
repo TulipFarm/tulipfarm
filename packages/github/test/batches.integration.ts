@@ -107,6 +107,43 @@ async function fixture(extra = {}) {
 }
 const create = { kind: 'issue.create', owner: 'octocat', repo: 'private', title: 'Exact title', body: 'Exact body' };
 
+test('inline findings keep distinct identities across approved review replay', async () => {
+  const f = await fixture();
+  try {
+    const review = {
+      kind: 'pull.review',
+      owner: 'octocat',
+      repo: 'private',
+      repositoryId: 1,
+      pullRequestId: 10,
+      pullNumber: 7,
+      headSha: 'a'.repeat(40),
+      event: 'COMMENT',
+      body: 'Review',
+      comments: [3, 7].map(line => ({ path: 'src/index.ts', line, side: 'RIGHT', body: 'Handle empty input' })),
+    };
+    const command = randomUUID();
+    const propose = () => f.batches.propose(f.one.id, f.actor, command, f.origin, { actions: [review] });
+    const proposal = await propose();
+    await f.approve(proposal);
+    await f.execute(proposal);
+    const replay = await propose();
+    assert.equal(replay.digest, proposal.digest);
+    await f.execute(replay);
+    assert.equal(f.effects.length, 1);
+    assert.deepEqual(
+      f.effects[0].comments,
+      review.comments.map((item, index) => ({
+        ...item,
+        body: `${item.body}\n\n<!-- tulipfarm:${proposal.snapshot.id}:0:${index} -->`,
+      })),
+    );
+    await assert.rejects(f.propose([{ ...review, comments: f.effects[0].comments }]), /batch-conflict/);
+  } finally {
+    await f.close();
+  }
+});
+
 test('ordered issue batch requires protected human decision and dispatches each action once', async () => {
   const f = await fixture();
   try {

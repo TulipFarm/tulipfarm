@@ -8,6 +8,7 @@ import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { TableRequestError } from '@/features/tables/request-state';
 import { codingRunErrorMessage, type CodingRunView } from './api';
 import { useCodingRun, useCodingRunsApi } from './queries';
+import { completionPolicy } from './completion-policy';
 
 const outcomes: Record<string, string> = {
   completed: 'Finished',
@@ -150,8 +151,11 @@ export function CodingRunReview({
         <Heading id={`${id}-title`} run={run} />
         <p className="text-xs text-muted-foreground">
           Runs for up to 30 minutes on {run.ownPlan ? 'your' : 'a shared'} plan, with{' '}
-          {run.githubLogin ? `your GitHub account @${run.githubLogin}` : 'your selected GitHub account'}. Nothing is
-          pushed.
+          {run.githubLogin ? `your GitHub account @${run.githubLogin}` : 'your selected GitHub account'}.
+        </p>
+        <p className="text-sm wrap-anywhere">
+          {run.pullRequest && run.title && <strong>Pull request: {run.title}. </strong>}
+          {completionPolicy(run)}
         </p>
       </div>
       <Collapsible>

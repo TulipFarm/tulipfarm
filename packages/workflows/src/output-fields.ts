@@ -58,6 +58,14 @@ export function stepValueEntries(step: Step): { value: Value; path: (string | nu
         ...('right' in step.when ? [{ value: step.when.right, path: ['when', 'right'] }] : []),
       ];
     case 'delay':
+      if (step.resumeOn?.fromStep) {
+        const source = step.resumeOn.fromStep;
+        return step.resumeOn.match.map((path, index) => ({
+          value: { kind: 'step', step: source, path },
+          path: ['resumeOn', 'match', index],
+        }));
+      }
+      return [];
     case 'human':
       return [];
   }
@@ -136,6 +144,8 @@ export function stepOutputShapes(steps: readonly Step[], tables: readonly Output
         shape = unknown;
         break;
       case 'delay':
+        shape = step.resumeOn ? unknown : scalar;
+        break;
       case 'wait-until':
         shape = scalar;
         break;
@@ -170,8 +180,15 @@ export function stepOutputShapes(steps: readonly Step[], tables: readonly Output
           message: scalar,
           files: array(scalar),
           diffTruncated: scalar,
+          shipping: object({ status: scalar, headSha: scalar, mergeSha: scalar }),
           branch: scalar,
-          pullRequest: object({ number: scalar, url: scalar }),
+          pullRequest: object({
+            number: scalar,
+            url: scalar,
+            headSha: scalar,
+            repositoryId: scalar,
+            pullRequestId: scalar,
+          }),
         });
         break;
       case 'slack-message':

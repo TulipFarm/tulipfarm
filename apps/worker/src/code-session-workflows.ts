@@ -74,8 +74,16 @@ export type CodeSessionActivities = {
   mergeCodeSessionPullRequest(
     workspaceId: string,
     sessionId: string,
+    approval?: SessionMergeApproval,
   ): Promise<{ status: 'merged' | 'conflict' | 'blocked'; message: string }>;
 };
+
+export type SessionMergeApproval = { requestId: string; decisionDigest: string; headSha: string };
+
+const mergeActs = proxyActivities<Pick<CodeSessionActivities, 'mergeCodeSessionPullRequest'>>({
+  startToCloseTimeout: '5 minutes',
+  retry: { maximumAttempts: 1 },
+});
 
 const MAX_FIX_ATTEMPTS = 20;
 const MAX_REVIEW_ROUNDS = 20;
@@ -330,6 +338,7 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
     }> = [];
     let lastScreenshots: string[] = [];
     let lastReviews: CodeSessionReviewVerdict[] = [];
+    let approval: SessionMergeApproval | undefined;
 
     while (!stopped) {
       let session = await acts.loadCodeSession(workspaceId, sessionId);
@@ -548,12 +557,23 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
           await acts.advanceCodeSession(workspaceId, sessionId, { stage: 'code' });
           continue;
         }
+        if (req.payload.kind === 'merge-approval' && req.payload.headSha) {
+          approval = { requestId: req.id, decisionDigest: req.decisionDigest, headSha: req.payload.headSha };
+        }
         await acts.advanceCodeSession(workspaceId, sessionId, { stage: 'merging' });
         continue;
       }
 
       if (session.stage === 'merging') {
-        const merged = await acts.mergeCodeSessionPullRequest(workspaceId, sessionId);
+        const guarded = patched('code-session-verified-merge-v1');
+        if (guarded && !approval) {
+          await acts.advanceCodeSession(workspaceId, sessionId, { stage: 'awaiting-merge-approval' });
+          continue;
+        }
+        const merged = guarded
+          ? await mergeActs.mergeCodeSessionPullRequest(workspaceId, sessionId, approval)
+          : await acts.mergeCodeSessionPullRequest(workspaceId, sessionId);
+        approval = undefined;
         if (merged.status === 'blocked') {
           const req = await acts.openCodeSessionInboxRequest(workspaceId, sessionId, {
             kind: 'stuck',
@@ -566,6 +586,9 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
             return;
           }
           guidance = ans.guidance;
+          if (guarded) {
+            await acts.advanceCodeSession(workspaceId, sessionId, { stage: 'awaiting-merge-approval' });
+          }
           continue;
         }
         if (merged.status === 'conflict') {

@@ -7,12 +7,15 @@ import type { ConversationRuntime } from '@tulipfarm/conversations/runtime';
 import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
 import {
   codingAgents,
+  missingPullRequest,
   resolveCodingPlan,
   runCodingJob,
   truncateCodingMessage,
   type CodingJobOutcome,
 } from '@tulipfarm/agents/coding-runs';
 import { createGitHubAccounts, githubConfiguration } from '@tulipfarm/github';
+import { dispatchGitHubRead, shippingPull } from '@tulipfarm/github/read-provider';
+import { githubReadSchema } from '@tulipfarm/github/read-contracts';
 import { integrationCredentialKeyring } from '@tulipfarm/integrations';
 import { log } from '@tulipfarm/observability';
 import type { SecretOrigin, Secrets } from '@tulipfarm/secrets';
@@ -21,7 +24,7 @@ import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
 import { createWorkflows, type CodingStepRunner } from '@tulipfarm/workflows';
 import type { CodingStepJob, CodingStepResult } from '@tulipfarm/workflows/contracts';
-import { codingRunServices } from './coding-runs.ts';
+import { codingRunServices, humanShippingDecision } from './coding-runs.ts';
 import { secretsServices } from './secrets-composition.ts';
 
 const github = 'https://api.github.com';
@@ -32,8 +35,19 @@ const headers = (token: string) => ({
   'user-agent': 'TulipFarm',
 });
 const repositorySchema = z.object({ permissions: z.object({ push: z.boolean() }).partial().optional() });
-const forkSchema = z.object({ full_name: z.string(), owner: z.object({ login: z.string() }) });
-const pullSchema = z.object({ number: z.number().int().positive(), html_url: z.string() });
+const forkSchema = z.object({ id: z.int().positive(), full_name: z.string(), owner: z.object({ login: z.string() }) });
+const pullSchema = z.object({
+  id: z.number().int().positive(),
+  number: z.number().int().positive(),
+  html_url: z.string(),
+  state: z.literal('open'),
+  base: z.object({ ref: z.string(), repo: z.object({ id: z.number().int().positive(), full_name: z.string() }) }),
+  head: z.object({
+    ref: z.string(),
+    sha: z.string().regex(/^[a-f0-9]{40}$/),
+    repo: z.object({ owner: z.object({ login: z.string() }) }),
+  }),
+});
 const githubUserSchema = z.object({
   id: z.union([z.number().int().positive(), z.string().min(1)]),
   login: z.string().min(1),
@@ -42,8 +56,10 @@ const githubErrorSchema = z.object({ message: z.string() });
 
 type Account = { token: string; login: string; id: string; canPush: boolean };
 export type GitHubFailure = { status: number; message: string };
-export type ForkResult = { ok: true; fullName: string; owner: string } | ({ ok: false } & GitHubFailure);
-export type PullRequestResult = { ok: true; number: number; url: string } | ({ ok: false } & GitHubFailure);
+export type ForkResult = { ok: true; id: number; fullName: string; owner: string } | ({ ok: false } & GitHubFailure);
+export type PullRequestResult =
+  | { ok: true; number: number; url: string; headSha: string; repositoryId: number; pullRequestId: number }
+  | ({ ok: false } & GitHubFailure);
 
 async function readGitHubError(response: Response): Promise<GitHubFailure> {
   const parsed = githubErrorSchema.safeParse(await response.json().catch(() => null));
@@ -101,18 +117,18 @@ export async function ensureForkResult(
   });
   if (!response.ok) return { ok: false, ...(await readGitHubError(response)) };
   const fork = forkSchema.parse(await response.json());
+  const result = { ok: true as const, id: fork.id, fullName: fork.full_name, owner: fork.owner.login };
   const maxAttempts = options.maxAttempts ?? 10;
   const pollMs = options.pollMs ?? 1500;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const ready = await fetch(`${github}/repos/${fork.full_name}/branches?per_page=1`, { headers: headers(token) });
     if (ready.ok) {
       const branches = (await ready.json()) as unknown;
-      if (Array.isArray(branches) && branches.length > 0)
-        return { ok: true, fullName: fork.full_name, owner: fork.owner.login };
+      if (Array.isArray(branches) && branches.length > 0) return result;
     }
     if (attempt + 1 < maxAttempts && pollMs > 0) await new Promise(resolve => setTimeout(resolve, pollMs));
   }
-  return { ok: true, fullName: fork.full_name, owner: fork.owner.login };
+  return result;
 }
 
 export async function ensureFork(
@@ -256,14 +272,37 @@ export async function openPullRequestResult(
   const upstreamOwner = job.repository.split('/')[0]!;
   const headOwner = forkOwner && forkOwner.toLowerCase() !== upstreamOwner.toLowerCase() ? forkOwner : null;
   const head = headOwner ? `${headOwner}:${branch}` : branch;
+  const receipt = (candidate: unknown): PullRequestResult => {
+    const pull = pullSchema.safeParse(candidate).data;
+    if (
+      !pull ||
+      pull.head.ref !== branch ||
+      pull.base.ref !== base ||
+      pull.head.repo.owner.login.toLowerCase() !== (headOwner ?? upstreamOwner).toLowerCase() ||
+      pull.base.repo.full_name.toLowerCase() !== job.repository.toLowerCase() ||
+      pull.html_url.toLowerCase() !== `https://github.com/${job.repository.toLowerCase()}/pull/${pull.number}`
+    )
+      return {
+        ok: false,
+        status: response.status,
+        message: 'GitHub did not confirm the requested pull request and branches.',
+      };
+    return {
+      ok: true,
+      number: pull.number,
+      url: pull.html_url,
+      headSha: pull.head.sha,
+      repositoryId: pull.base.repo.id,
+      pullRequestId: pull.id,
+    };
+  };
   const response = await fetch(`${github}/repos/${job.repository}/pulls`, {
     method: 'POST',
     headers: { ...headers(token), 'content-type': 'application/json' },
     body: JSON.stringify({ title: job.title ?? firstLine(job.prompt), head, base, body }),
   });
   if (response.ok) {
-    const pull = pullSchema.parse(await response.json());
-    return { ok: true, number: pull.number, url: pull.html_url };
+    return receipt(await response.json());
   }
   const failure = await readGitHubError(response);
   const existing = await fetch(
@@ -271,8 +310,8 @@ export async function openPullRequestResult(
     { headers: headers(token) },
   );
   if (!existing.ok) return { ok: false, ...failure };
-  const [pull] = z.array(pullSchema).parse(await existing.json());
-  return pull ? { ok: true, number: pull.number, url: pull.html_url } : { ok: false, ...failure };
+  const pulls = await existing.json();
+  return Array.isArray(pulls) && pulls.length === 1 ? receipt(pulls[0]) : { ok: false, ...failure };
 }
 
 export async function openPullRequest(
@@ -313,6 +352,10 @@ export function completedCodingStepResult(
   branch: string | null,
   pullRequest: { number: number; url: string } | null,
 ): CodingStepResult {
+  if (branch && !pullRequest) {
+    const { status, message } = missingPullRequest(outcome.pushed);
+    return { kind: 'failed', error: status, message };
+  }
   return {
     kind: 'completed',
     output: {
@@ -347,23 +390,28 @@ export function createWorkflowCodingActivities(
   const { capabilities, templates = [] } = backend.descriptor;
   const agents = capabilities.secrets ? codingAgents.filter(agent => templates.includes(agent)) : [];
 
-  async function run(workspaceId: string, runId: string, stepId: string, jobId: string, signal: AbortSignal) {
-    const found = await workflows.codingJob(workspaceId, runId, stepId, jobId);
-    if (!found) return null;
+  function resolveAccount(workspaceId: string, found: NonNullable<Awaited<ReturnType<typeof workflows.codingJob>>>) {
     const { job } = found;
-    if (!agents.includes(job.agent))
-      return { kind: 'failed', error: 'unavailable', message: '' } satisfies CodingStepResult;
-    const plan = await resolveCodingPlan(services, workspaceId, found.membershipId, job.agent, job.planConnectionId);
-    if (!plan) return { kind: 'failed', error: 'plan-required', message: '' } satisfies CodingStepResult;
-    const account = job.githubSecret
-      ? await secretGitHubAccount(
+    return job.githubSecret
+      ? secretGitHubAccount(
           secretService,
           workspaceId,
           { kind: 'human', userId: found.userId, membershipId: found.membershipId },
           job.githubSecret,
           job.repository,
         ).catch(() => null)
-      : await repositoryAccount(accounts, workspaceId, found, job);
+      : repositoryAccount(accounts, workspaceId, found, job);
+  }
+
+  async function run(workspaceId: string, runId: string, stepId: string, jobId: string, signal: AbortSignal) {
+    const found = await workflows.codingJob(workspaceId, runId, stepId, jobId);
+    if (!found || found.checkpoint) return null;
+    const { job } = found;
+    if (!agents.includes(job.agent))
+      return { kind: 'failed', error: 'unavailable', message: '' } satisfies CodingStepResult;
+    const plan = await resolveCodingPlan(services, workspaceId, found.membershipId, job.agent, job.planConnectionId);
+    if (!plan) return { kind: 'failed', error: 'plan-required', message: '' } satisfies CodingStepResult;
+    const account = await resolveAccount(workspaceId, found);
     if (!account) return { kind: 'failed', error: 'github-account-required', message: '' } satisfies CodingStepResult;
     const branch = job.pullRequest ? `tulipfarm/${job.agent}-${jobId.slice(0, 8)}` : null;
     let fork: { fullName: string; owner: string } | null = null;
@@ -433,7 +481,8 @@ export function createWorkflowCodingActivities(
             usingSecret: Boolean(job.githubSecret),
           }),
         } satisfies CodingStepResult;
-      pullRequest = { number: pullRequestResult.number, url: pullRequestResult.url };
+      const { ok: _ok, ...receipt } = pullRequestResult;
+      pullRequest = receipt;
     }
     return completedCodingStepResult(job, outcome, branch, pullRequest);
   }
@@ -445,15 +494,56 @@ export function createWorkflowCodingActivities(
       try {
         const result = await run(workspaceId, runId, stepId, jobId, context.cancellationSignal);
         if (result) await workflows.recordCodingResult(workspaceId, runId, stepId, jobId, result);
+        return Boolean((await workflows.codingJob(workspaceId, runId, stepId, jobId))?.checkpoint);
       } finally {
         clearInterval(heartbeat);
       }
     },
+    async reconcileWorkflowCodingStep(workspaceId: string, runId: string, stepId: string, jobId: string) {
+      const args = [workspaceId, runId, stepId, jobId] as const;
+      const found = await workflows.codingJob(...args);
+      if (!found?.checkpoint) return false;
+      const { job, checkpoint } = found;
+      const receipt = checkpoint.pullRequest;
+      const block = async (message: string) => {
+        await workflows.recordCodingResult(...args, {
+          kind: 'failed',
+          error: 'human-intervention-required',
+          message: `${message} ${receipt?.url ?? ''}`,
+        });
+        return false;
+      };
+      if (!receipt?.headSha || !checkpoint.branch) return block('Verify the pull request manually.');
+      const account = await resolveAccount(workspaceId, found);
+      if (!account) return block('Restore GitHub access and check the pull request.');
+      const [owner, repo] = job.repository.split('/');
+      const operation = githubReadSchema.parse({
+        kind: 'pull.shipping',
+        owner,
+        repo,
+        number: receipt.number,
+        headSha: receipt.headSha,
+      });
+      const read = await dispatchGitHubRead({ operation, credential: { accessToken: account.token } });
+      const pull = shippingPull.parse(read.data);
+      if (
+        pull.repository.databaseId !== receipt.repositoryId ||
+        pull.fullDatabaseId !== String(receipt.pullRequestId) ||
+        pull.baseRefName !== checkpoint.base
+      )
+        return block('The pull request target changed. Verify it manually.');
+      const decision = humanShippingDecision(pull, checkpoint.branch, job.completion);
+      if (!decision) return true;
+      if (decision.status === 'blocked') return block(decision.message);
+      await workflows.settleCodingStep(...args, { ...decision, headSha: receipt.headSha });
+      return false;
+    },
     async interruptWorkflowCodingStep(workspaceId: string, runId: string, stepId: string, jobId: string) {
+      const checkpoint = (await workflows.codingJob(workspaceId, runId, stepId, jobId))?.checkpoint;
       await workflows.recordCodingResult(workspaceId, runId, stepId, jobId, {
         kind: 'failed',
-        error: 'interrupted',
-        message: '',
+        error: checkpoint ? 'human-intervention-required' : 'interrupted',
+        message: checkpoint ? `Pull request state could not be verified. Check ${checkpoint.pullRequest?.url}.` : '',
       });
     },
   };

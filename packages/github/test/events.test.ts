@@ -43,6 +43,66 @@ const filter = () => ({
 });
 const failure = code => error => error instanceof GitHubEventError && error.code === code;
 
+test('completed checks require an unambiguous repository and current PR revision', () => {
+  const sha = 'a'.repeat(40);
+  const target = { number: 42, base: { repo: { id: 10 } }, head: { sha } };
+  for (const event of ['check_run', 'check_suite']) {
+    const normalize = pulls =>
+      normalizeGitHubEvent(event, {
+        ...payload(),
+        action: 'completed',
+        [event]: {
+          id: 91,
+          head_sha: sha,
+          conclusion: 'failure',
+          pull_requests: pulls,
+          output: { text: 'never retained' },
+        },
+      });
+    for (const pulls of [[], [target, { ...target, number: 43 }]]) assert.equal(normalize(pulls).kind, 'ignored');
+    assert.throws(() => normalize([{ ...target, base: { repo: { id: 11 } } }]), failure('event-context-mismatch'));
+    const pending = normalize([target]);
+    assert.equal(pending.kind, 'pull-request-required');
+    assert.doesNotMatch(JSON.stringify(pending), /never retained/);
+    const current = value =>
+      completeGitHubPullRequestEvent(pending, { ...pull(), head: { ref: 'feature', sha: value } });
+    assert.throws(() => current('b'.repeat(40)), failure('event-context-mismatch'));
+    const completed = current(sha);
+    assert.equal(completed.fields['check.id'], '91');
+    assert.equal(completed.fields['check.conclusion'], 'failure');
+    assert.ok(matchesGitHubEvent(completed, { ...filter(), events: [{ event, actions: ['completed'] }] }));
+    assert.equal(matchesGitHubEvent(completed, filter()), false);
+  }
+});
+
+test('review replies retain their parent and current revision without confusing the reviewed commit with the head', () => {
+  const body = payload();
+  const reply = {
+    ...body,
+    action: 'created',
+    pull_request: { ...body.pull_request, head: { ref: 'feature', sha: 'a'.repeat(40) } },
+    comment: {
+      body: 'Fixed in the latest revision',
+      html_url: `${body.pull_request.html_url}#discussion_r99`,
+      in_reply_to_id: 81,
+      commit_id: 'b'.repeat(40),
+    },
+  };
+  const result = normalizeGitHubEvent('pull_request_review_comment', reply);
+  assert.equal(result.kind, 'event');
+  assert.equal(result.fields['pullRequest.headSha'], 'a'.repeat(40));
+  assert.equal(result.fields['comment.replyToId'], '81');
+  assert.equal(result.fields['comment.commitSha'], 'b'.repeat(40));
+  assert.throws(
+    () =>
+      normalizeGitHubEvent('pull_request_review_comment', {
+        ...reply,
+        comment: { ...reply.comment, in_reply_to_id: Number.MAX_SAFE_INTEGER + 1 },
+      }),
+    failure('event-invalid'),
+  );
+});
+
 test('normalization retains bounded approved fields and stable IDs, not the raw provider body', () => {
   const event = normalizeGitHubEvent('pull_request', payload());
   assert.equal(event.kind, 'event');

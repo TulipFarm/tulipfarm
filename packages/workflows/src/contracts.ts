@@ -252,7 +252,26 @@ export const stepSchema = z.discriminatedUnion('kind', [
     kind: z.literal('transform'),
     fields: z.record(name, valueSchema),
   }),
-  z.strictObject({ id: name, kind: z.literal('delay'), seconds: z.number().int().min(1).max(maxWaitSeconds) }),
+  z.strictObject({
+    id: name,
+    kind: z.literal('delay'),
+    seconds: z.number().int().min(1).max(maxWaitSeconds),
+    resumeOn: z
+      .strictObject({
+        trigger: name,
+        fromStep: name.optional(),
+        match: z
+          .array(
+            z
+              .array(z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/))
+              .min(1)
+              .max(8),
+          )
+          .min(1)
+          .max(8),
+      })
+      .optional(),
+  }),
   z.strictObject({ id: name, kind: z.literal('wait-until'), at: valueSchema }),
   z.strictObject({
     id: name,
@@ -277,22 +296,28 @@ export const stepSchema = z.discriminatedUnion('kind', [
     activationId: idSchema.optional(),
     limits: agentTaskLimitsSchema.default(defaultTaskLimits),
   }),
-  z.strictObject({
-    id: name,
-    kind: z.literal('coding'),
-    agent: z.enum(workflowCodingAgents),
-    model: codingModelSchema.optional(),
-    repository: valueSchema,
-    prompt: valueSchema,
-    context: valueSchema.optional(),
-    triggerContext: z.boolean().optional(),
-    branch: valueSchema.optional(),
-    pullRequest: z.boolean().default(true),
-    title: valueSchema.optional(),
-    githubAccount: githubLoginSchema.optional(),
-    githubSecret: idSchema.optional(),
-    planConnectionId: idSchema.optional(),
-  }),
+  z
+    .strictObject({
+      id: name,
+      kind: z.literal('coding'),
+      agent: z.enum(workflowCodingAgents),
+      model: codingModelSchema.optional(),
+      repository: valueSchema,
+      prompt: valueSchema,
+      context: valueSchema.optional(),
+      triggerContext: z.boolean().optional(),
+      branch: valueSchema.optional(),
+      pullRequest: z.boolean().default(true),
+      completion: z.enum(['open', 'ready', 'merge']).optional(),
+      title: valueSchema.optional(),
+      githubAccount: githubLoginSchema.optional(),
+      githubSecret: idSchema.optional(),
+      planConnectionId: idSchema.optional(),
+    })
+    .refine(step => step.pullRequest || !step.completion || step.completion === 'open', {
+      path: ['completion'],
+      message: 'Shipping requires a pull request.',
+    }),
   httpStepSchema,
   decideStepSchema,
   z
@@ -353,13 +378,20 @@ export const codingStepJobSchema = z.strictObject({
   branch: codingBranchSchema.nullable(),
   prompt: z.string().min(1),
   pullRequest: z.boolean(),
+  completion: z.enum(['open', 'ready', 'merge']).optional(),
   title: z.string().min(1).max(256).nullable(),
   githubAccount: githubLoginSchema.nullable().default(null),
   githubSecret: idSchema.nullable().default(null),
   planConnectionId: idSchema.nullable().default(null),
 });
 export type CodingStepJob = z.infer<typeof codingStepJobSchema>;
+const shippingSha = z.string().regex(/^[a-f0-9]{40}$/);
+export const codingShippingSchema = z.discriminatedUnion('status', [
+  z.strictObject({ status: z.literal('ready'), headSha: shippingSha }),
+  z.strictObject({ status: z.literal('merged'), headSha: shippingSha, mergeSha: shippingSha }),
+]);
 export const codingStepOutputSchema = z.strictObject({
+  shipping: codingShippingSchema.optional(),
   status: z.enum(['changed', 'unchanged']),
   agent: z.enum(workflowCodingAgents),
   repository: workflowRepositorySchema,
@@ -368,7 +400,18 @@ export const codingStepOutputSchema = z.strictObject({
   files: z.array(z.string().max(1024)).max(100),
   diffTruncated: z.boolean(),
   branch: z.string().max(255).nullable(),
-  pullRequest: z.strictObject({ number: z.number().int().positive(), url: z.string().max(2048) }).nullable(),
+  pullRequest: z
+    .strictObject({
+      number: z.number().int().positive(),
+      url: z.string().max(2048),
+      headSha: z
+        .string()
+        .regex(/^[a-f0-9]{40}$/)
+        .optional(),
+      repositoryId: z.number().int().positive().optional(),
+      pullRequestId: z.number().int().positive().optional(),
+    })
+    .nullable(),
 });
 export type CodingStepOutput = z.infer<typeof codingStepOutputSchema>;
 export const codingStepErrors = [
@@ -380,6 +423,7 @@ export const codingStepErrors = [
   'timed-out',
   'push-failed',
   'pull-request-failed',
+  'human-intervention-required',
   'interrupted',
 ] as const;
 export type CodingStepError = (typeof codingStepErrors)[number];
@@ -397,6 +441,7 @@ export const codingReceiptSchema = z.object({
   jobId: z.string().regex(/^[a-f0-9-]{36}$/),
   state: z.enum(['starting', 'running']),
   job: codingStepJobSchema,
+  checkpoint: codingStepOutputSchema.optional(),
   result: codingStepResultSchema.optional(),
 });
 export function stepValues(step: Step): z.infer<typeof valueSchema>[] {
@@ -597,6 +642,10 @@ export const rowTriggerSchema = z
   });
 export const rowEventBatchSize = 100;
 export const githubTriggerEvents = {
+  check_run: ['completed'],
+  check_suite: ['completed'],
+  pull_request_review: ['submitted', 'edited', 'dismissed'],
+  pull_request_review_comment: ['created', 'edited', 'deleted'],
   star: ['created', 'deleted'],
   watch: ['started'],
   issues: ['opened', 'edited', 'closed', 'reopened', 'assigned', 'unassigned', 'labeled', 'unlabeled', 'deleted'],
@@ -814,6 +863,15 @@ export const definitionSchema = z
     const positions = new Map(definition.steps.map((step, index) => [step.id, index]));
     const gates = stepGates(definition.steps);
     for (const [index, step] of definition.steps.entries()) {
+      if (step.kind === 'delay' && step.resumeOn) {
+        const source = definition.triggers.find(trigger => trigger.id === step.resumeOn?.trigger);
+        if (source?.kind !== 'github' && source?.kind !== 'provider')
+          context.addIssue({
+            code: 'custom',
+            message: 'Name a GitHub or provider trigger',
+            path: ['steps', index, 'resumeOn', 'trigger'],
+          });
+      }
       if (known.has(step.id))
         context.addIssue({ code: 'custom', message: 'Duplicate step ID', path: ['steps', index, 'id'] });
       for (const value of stepValues(step)) {

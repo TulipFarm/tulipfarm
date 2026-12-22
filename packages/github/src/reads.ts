@@ -25,6 +25,7 @@ import {
 } from './read-contracts.ts';
 import { fetchGitHubDownload } from './download-provider.ts';
 import { dispatchGitHubRead, type GitHubReadBinding } from './read-provider.ts';
+import { shippingPull } from './read-graphql.ts';
 import { selectOnlyAccount } from './batch-store.ts';
 import { requireGitHubTaskExecution } from '@tulipfarm/access';
 import {
@@ -42,6 +43,73 @@ type ReadOrigin = { conversationId: string; turnId: string } | { taskId: string;
 const readContext = (origin: ReadOrigin): GitHubContext =>
   'taskId' in origin ? { taskId: origin.taskId } : origin.conversationId;
 const table = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, name);
+async function verifiedShipping(
+  input: Parameters<typeof dispatchGitHubRead>[0],
+  expected: { repositoryId: number; pullRequestId: number },
+  identityId: string,
+) {
+  const { operation } = input;
+  if (operation.kind !== 'pull.shipping') throw new AccessDenied();
+  const pull = shippingPull.parse((await dispatchGitHubRead(input)).data);
+  if (pull.fullDatabaseId !== String(expected.pullRequestId) || pull.repository.databaseId !== expected.repositoryId)
+    throw new AccessDenied();
+  const failures: { id: number; url: string; status: string; summary: string }[] = [];
+  const rollup = pull.commits.nodes[0].commit.statusCheckRollup;
+  if (pull.state === 'OPEN' && (rollup?.state === 'FAILURE' || rollup?.state === 'ERROR')) {
+    const seen = new Set<number>();
+    for (const check of rollup.contexts?.nodes ?? []) {
+      if (
+        check.conclusion !== 'FAILURE' ||
+        check.checkSuite?.app?.slug !== 'github-actions' ||
+        check.checkSuite.commit.oid !== pull.headRefOid
+      )
+        continue;
+      const url = check.detailsUrl ?? '';
+      const match = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/actions\/runs\/([1-9]\d*)\/job\/([1-9]\d*)$/.exec(url);
+      if (
+        !match ||
+        match[1]?.toLowerCase() !== operation.owner.toLowerCase() ||
+        match[2]?.toLowerCase() !== operation.repo.toLowerCase()
+      )
+        continue;
+      const runId = Number(match[3]);
+      const id = Number(match[4]);
+      if (!Number.isSafeInteger(runId) || !Number.isSafeInteger(id) || seen.has(id)) continue;
+      seen.add(id);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const result = await dispatchGitHubRead({
+            ...input,
+            operation: { kind: 'actions.logs', owner: operation.owner, repo: operation.repo, id, tail: true },
+            expectedJob: { runId, headSha: pull.headRefOid },
+          });
+          const log = z.object({ text: z.string(), complete: z.boolean() }).parse(result.data);
+          const summary = log.text
+            .split(/\r?\n/)
+            .filter(
+              line =>
+                /assertionerror|error:|failed|expected:|received:|\.spec\.|\.test\./i.test(line) &&
+                !/token|password|secret|authorization|cookie|https?:|gh[pousr]_|github_pat_|bearer/i.test(line),
+            )
+            .slice(-12)
+            .map(line => line.slice(0, 240))
+            .join('\n');
+          failures.push({ id, url, status: log.complete ? 'complete' : 'tail', summary });
+          break;
+        } catch (error) {
+          if (!(error instanceof GitHubReadError)) throw error;
+          if (error.code === 'read-unqualified') break;
+          if (error.code === 'read-unavailable' && attempt < 2) continue;
+          failures.push({ id, url, status: error.code, summary: '' });
+          break;
+        }
+      }
+      if (seen.size === 3) break;
+    }
+  }
+  return { ...pull, identityId, failures };
+}
+
 export function createGitHubReads(options: {
   runtime: AccountRuntime;
   accounts: ReturnType<typeof createGitHubAccounts>;
@@ -152,6 +220,161 @@ export function createGitHubReads(options: {
     };
   }
   return {
+    async taskCodingShipping(
+      workspaceId: string,
+      actor: HumanActor,
+      origin: {
+        taskId: string;
+        generation: number;
+        runId: string;
+        callId: string;
+        login: string;
+        repositoryId: number;
+        pullRequestId: number;
+        number: number;
+        headSha: string;
+      },
+    ) {
+      denyMcpEgress();
+      const context = { taskId: origin.taskId };
+      const check = async (tx: AuthorizationTransaction, owner: HumanActor) => {
+        const runId = await requireGitHubTaskExecution(tx, owner, origin.taskId, origin.generation, 'coding.run');
+        if (runId !== origin.runId) throw new AccessDenied();
+        const call = (
+          await tx.client.query(
+            `SELECT call->>'repository' AS repository FROM ${table(tx, 'tf_agent_tool_calls')}
+          WHERE id=$1 AND run_id=$2 AND status='waiting' AND call->>'tool'='coding.run'
+          AND call->>'completion' IN ('ready','merge') AND call->>'pullRequest'='true'`,
+            [origin.callId, runId],
+          )
+        ).rows[0];
+        if (!call) throw new AccessDenied();
+        return z.string().parse(call.repository);
+      };
+      const target = await authorized(workspaceId, actor, context, async (tx, owner) => {
+        const repository = await check(tx, owner);
+        const source = await sourceFor(tx, owner, origin, 'github.personal.read');
+        return { repository, source };
+      });
+      const recheck = async (tx: AuthorizationTransaction, owner: HumanActor) => {
+        if ((await check(tx, owner)) !== target.repository) throw new AccessDenied();
+        await requireExecution(tx, owner, origin, target.source, 'github.personal.read');
+        await requireGitHubSources(tx, [{ kind: 'private-task', taskId: origin.taskId }]);
+      };
+      const [owner, repo] = target.repository.split('/');
+      const operation = githubReadSchema.parse({
+        kind: 'pull.shipping',
+        owner,
+        repo,
+        number: origin.number,
+        headSha: origin.headSha,
+      });
+      const result = await options.accounts.withReadCredential(
+        workspaceId,
+        actor,
+        target.source.accountId,
+        async credential => {
+          if (credential.identity.login.toLowerCase() !== origin.login.toLowerCase()) throw new AccessDenied();
+          return verifiedShipping(
+            {
+              operation,
+              credential,
+              fetcher: async (url, init) => {
+                await authorized(workspaceId, actor, context, recheck);
+                return (options.fetcher ?? fetch)(url, init);
+              },
+            },
+            origin,
+            credential.identity.id,
+          );
+        },
+        target.source.generation,
+        recheck,
+      );
+      await authorized(workspaceId, actor, context, recheck);
+      return result;
+    },
+    async codingShipping(
+      workspaceId: string,
+      actor: HumanActor,
+      origin: { conversationId: string; turnId: string; runId: string },
+    ) {
+      denyMcpEgress();
+      const check = async (tx: AuthorizationTransaction, owner: HumanActor) => {
+        if ((await githubSelection(tx, origin.conversationId)).investigation) throw new AccessDenied();
+        await requireGitHubOrigin(tx, owner, origin.conversationId);
+        await requireNoMcpDerived(tx, [{ kind: 'private-conversation', conversationId: origin.conversationId }]);
+        const row = (
+          await tx.client.query(
+            `SELECT r.repository,to_jsonb(r)->>'github_login' AS github_login,to_jsonb(r)->'pull_checkpoint' AS pull_checkpoint FROM ${table(tx, 'tf_coding_runs')} r
+           JOIN ${table(tx, 'tf_conversation_turns')} t ON t.id=r.turn_id AND t.conversation_id=r.conversation_id
+           WHERE r.id=$1 AND r.conversation_id=$2 AND r.turn_id=$3 AND r.membership_id=$4 AND r.user_id=$5
+           AND r.decision='approved' AND r.status='running' AND r.deadline_at>clock_timestamp() AND to_jsonb(r)->>'pull_checkpoint' IS NOT NULL
+           AND t.status='waiting'`,
+            [origin.runId, origin.conversationId, origin.turnId, owner.membershipId, owner.userId],
+          )
+        ).rows[0];
+        if (!row) throw new AccessDenied();
+        const selected = await selection(tx, origin.conversationId);
+        if (!selected.accountId || !selected.generation) throw new GitHubReadError('selection-required');
+        const source = {
+          kind: 'github-personal' as const,
+          accountId: selected.accountId,
+          generation: selected.generation,
+          membershipId: owner.membershipId,
+          selectionVersion: selected.version,
+          conversationId: origin.conversationId,
+        };
+        await requirePersonalGitHubSelection(tx, owner, source);
+        const [repoOwner, repo] = z.string().parse(row.repository).split('/');
+        const { number, headSha, repositoryId, pullRequestId } = z
+          .object({
+            number: z.number(),
+            headSha: z.string(),
+            repositoryId: z.number().int().positive(),
+            pullRequestId: z.number().int().positive(),
+          })
+          .parse(row.pull_checkpoint.pullRequest);
+        return {
+          source,
+          repositoryId,
+          pullRequestId,
+          login: z.string().parse(row.github_login),
+          operation: githubReadSchema.parse({ kind: 'pull.shipping', owner: repoOwner, repo, number, headSha }),
+        };
+      };
+      const target = await authorized(workspaceId, actor, origin.conversationId, async (tx, owner) => {
+        await selectOnlyAccount(tx, owner, origin.conversationId);
+        return check(tx, owner);
+      });
+      const recheck = async (tx: AuthorizationTransaction, owner: HumanActor) => {
+        if (JSON.stringify(await check(tx, owner)) !== JSON.stringify(target)) throw new AccessDenied();
+      };
+      const output = await options.accounts.withReadCredential(
+        workspaceId,
+        actor,
+        target.source.accountId,
+        async credential => {
+          if (credential.identity.login.toLowerCase() !== target.login.toLowerCase()) throw new AccessDenied();
+          return verifiedShipping(
+            {
+              operation: target.operation,
+              credential,
+              fetcher: async (url, init) => {
+                await authorized(workspaceId, actor, origin.conversationId, recheck);
+                return (options.fetcher ?? fetch)(url, init);
+              },
+            },
+            target,
+            credential.identity.id,
+          );
+        },
+        target.source.generation,
+        recheck,
+      );
+      await authorized(workspaceId, actor, origin.conversationId, recheck);
+      return output;
+    },
     async cloneToken(
       workspaceId: string,
       actor: HumanActor,

@@ -1,14 +1,6 @@
-import {
-  condition,
-  continueAsNew,
-  defineSignal,
-  log,
-  proxyActivities,
-  setHandler,
-  sleep,
-  workflowInfo,
-} from '@temporalio/workflow';
+import { condition, continueAsNew, log, proxyActivities, sleep, workflowInfo } from '@temporalio/workflow';
 import type { PlanProgress } from '@tulipfarm/agents/plan-runtime';
+import { createWorkWake } from './work-wake.ts';
 
 const steps = proxyActivities<{ advanceAgentPlan(workspaceId: string, planId: string): Promise<PlanProgress> }>({
   startToCloseTimeout: '2 minutes',
@@ -50,13 +42,10 @@ export async function agentPlanRecovery(after: string | null = null): Promise<vo
 }
 
 export async function agentPlanStep(workspaceId: string, planId: string): Promise<void> {
-  let wakes = 0;
-  setHandler(defineSignal('wakeAgentPlan'), () => {
-    wakes++;
-  });
+  const wake = createWorkWake('wakeAgentPlan');
   const running = new Map<string, Promise<void>>();
   for (let step = 0; step < 200; step++) {
-    const observed = wakes;
+    const observed = wake.observe();
     const progress = await steps.advanceAgentPlan(workspaceId, planId);
     for (const attemptId of progress.specialists) {
       if (running.has(attemptId)) continue;
@@ -69,14 +58,13 @@ export async function agentPlanStep(workspaceId: string, planId: string): Promis
           })
           .finally(() => {
             running.delete(attemptId);
-            wakes++;
+            wake.wake();
           }),
       );
     }
-    if (wakes !== observed) continue;
+    if (observed.changed()) continue;
     if (progress.kind === 'terminal' && !running.size) return;
-    if (progress.kind === 'terminal') await condition(() => wakes !== observed);
-    else await condition(() => wakes !== observed, progress.retryAfterMs ?? '30 seconds');
+    await observed.wait(progress.kind === 'terminal' ? undefined : (progress.retryAfterMs ?? 30_000));
     if (workflowInfo().continueAsNewSuggested && !running.size) break;
   }
   await condition(() => running.size === 0);

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export const githubEventIdSchema = z.string().regex(/^[1-9][0-9]{0,15}$/);
+export const githubEventShaSchema = z.string().regex(/^[a-f0-9]{40}$/);
 const unique = (values: readonly string[]) => new Set(values).size === values.length;
 const branchName = z
   .string()
@@ -65,6 +66,7 @@ export const githubCommentActionSchema = z.enum(['created', 'edited', 'deleted']
 export const githubEventSelectionSchema = z
   .array(
     z.discriminatedUnion('event', [
+      z.strictObject({ event: z.enum(['check_run', 'check_suite']), actions: z.tuple([z.literal('completed')]) }),
       z.strictObject({
         event: z.literal('pull_request'),
         actions: z
@@ -104,7 +106,7 @@ export const githubEventSelectionSchema = z
     ]),
   )
   .min(1)
-  .max(4)
+  .max(6)
   .refine(events => unique(events.map(event => event.event)), 'Select each event once')
   .transform(events =>
     events.sort((left, right) => (left.event < right.event ? -1 : left.event > right.event ? 1 : 0)),
@@ -137,7 +139,17 @@ export const githubEventFieldsSchema = z
     'pullRequest.state': z.enum(['open', 'closed', 'merged']),
     'pullRequest.baseBranch': branchName,
     'pullRequest.headBranch': branchName,
-    'event.action': z.union([githubPullRequestActionSchema, githubReviewActionSchema, githubCommentActionSchema]),
+    'pullRequest.headSha': githubEventShaSchema,
+    'comment.replyToId': githubEventIdSchema,
+    'comment.commitSha': githubEventShaSchema,
+    'event.action': z.union([
+      githubPullRequestActionSchema,
+      githubReviewActionSchema,
+      githubCommentActionSchema,
+      z.literal('completed'),
+    ]),
+    'check.id': githubEventIdSchema,
+    'check.conclusion': z.string().regex(/^[a-z_]{1,40}$/),
     'review.state': z.enum(['approved', 'changes_requested', 'commented', 'dismissed', 'pending']),
     'review.body': text,
     'comment.body': text,

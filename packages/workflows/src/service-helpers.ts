@@ -405,7 +405,7 @@ export type WorkflowAdmit = (
   membershipId: string | null,
   fired?: Fired,
   replayed?: (input: z.infer<typeof payloadSchema>, trigger: Trigger | null) => unknown,
-) => Promise<{ runId: string; replayed: boolean }>;
+) => Promise<{ runId: string; replayed: boolean; resumed?: boolean }>;
 export type WorkflowSkip = (
   tx: WorkflowTransaction,
   workflowId: string,

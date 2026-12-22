@@ -190,7 +190,11 @@ export function registerStorageComposition(
       runtime,
       auth: dependencies.auth,
       pool: dependencies.pool,
-      githubWorkflowFanOut: createGitHubWorkflowFanOut(dependencies.pool, runtime),
+      githubWorkflowFanOut: createGitHubWorkflowFanOut(dependencies.pool, runtime, id =>
+        temporal.connection.withDeadline(Date.now() + 5000, () =>
+          temporal.client.workflow.getHandle(id).signal('wakeCodingRun'),
+        ),
+      ),
       ...(defaultKnowledge ? { defaultKnowledge } : {}),
     },
     services.knowledge,

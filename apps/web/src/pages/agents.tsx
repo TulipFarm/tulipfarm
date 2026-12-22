@@ -31,6 +31,7 @@ import { KeepsEditsContext, samePage, WriteFeedback } from '@/features/tables/fe
 import { ToggleGroup, ToggleGroupItem } from '@tulipfarm/sprout/toggle-group';
 import { AgentEditor } from '@/features/agents/editor';
 import { AgentPolicy } from '@/features/agents/policy';
+import { RepositoryAccess } from '@/features/agents/repository-access';
 import { AgentTriggerWorkflows } from '@/features/agents/agent-workflows';
 import { AgentTriggersBar } from '@/features/agents/agent-triggers-bar';
 import { AgentEvals } from '@/features/agents/evals';
@@ -1033,6 +1034,23 @@ function AgentEditWorkspace({
                                       />
                                     )}
                                     {parts.execution}
+                                    {ready &&
+                                      detail.definition.tools.includes('coding.run') &&
+                                      (status?.kind === 'active' && execution === 'on' ? (
+                                        <RepositoryAccess
+                                          key={`${workspaceId}:${id}:${detail.definitionRevision}`}
+                                          target={{
+                                            workspaceId,
+                                            agentId: id,
+                                            revision: detail.definitionRevision,
+                                            client: api.repositoryGrants,
+                                          }}
+                                        />
+                                      ) : (
+                                        <p className="text-sm">
+                                          Enable execution and activate this revision to manage repository grants.
+                                        </p>
+                                      ))}
                                     <AgentActivations
                                       api={api}
                                       detail={detail}
