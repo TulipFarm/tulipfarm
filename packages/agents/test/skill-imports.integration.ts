@@ -16,10 +16,44 @@ import { createConversationExecutor } from '../../conversations/src/runtime.ts';
 import { configureKeepPersonalMemory, createPersonalMemoryService } from '../../conversations/src/personal-memory.ts';
 import { fakeKeep } from '../../conversations/test/fake-keep.ts';
 import { memorySkillBytes, reviewSkillDraft, skillDraftImports } from './skill-draft-fixture.ts';
+import { conversationFixture } from '../../conversations/test/fixture.ts';
 
 const keep = fakeKeep();
 configureKeepPersonalMemory({ client: keep.client });
 (await import('@tulipfarm/conversations/personal-memory')).configureKeepPersonalMemory({ client: keep.client });
+
+test('Auto saves and enables an explicit text skill once across retries', async t => {
+  const f = await conversationFixture();
+  t.after(() => f.close());
+  const { workspace: w, runtime } = f;
+  const actor = { kind: 'human', membershipId: w.membershipId, userId: w.userId };
+  const id = randomUUID();
+  const activate = await createSkillTools(runtime, memorySkillBytes()).prepareAndActivate(
+    w.id,
+    actor,
+    id,
+    {
+      expectedVersion: 0,
+      definition: {
+        name: 'Weekly summary',
+        description: 'Summarize weekly updates.',
+        instructions: 'Use short bullets.',
+      },
+    },
+    [],
+    `/skills/${id}`,
+    randomUUID(),
+  );
+  assert.ok(activate);
+  const saved = await activate(runtime);
+  assert.equal(saved.enabled, true);
+  assert.deepEqual(await activate(runtime), saved);
+  const { workspace } = await createWorkspaceSkills(runtime).list(w.id, actor, { view: 'reviewed' });
+  assert.deepEqual(
+    workspace.map(skill => skill.id),
+    [id],
+  );
+});
 
 test('a chat can review and install its own memory-derived procedure without sharing its draft', async () => {
   const db = await fixture();
