@@ -110,6 +110,7 @@ const stopReasons: Record<string, string> = {
   'database-conflict': `The reply stopped because another change was saving at the same time. ${kept}`,
   'github-rate-limited': `GitHub is limiting requests. Wait a minute, then retry. ${kept}`,
   'access-denied': `The reply stopped because access to something it needed was denied. ${kept}`,
+  'source-limit': `This chat uses more sources than one reply can check. Start a new chat to continue. ${kept}`,
   'tool-unavailable': `The reply stopped because it asked for a tool that isn't available. ${kept}`,
   'project-context-too-large':
     'The project context is too large for this reply. Shorten the project context, then retry.',

@@ -60,6 +60,7 @@ test('starting a new chat from an agent page creates and stays on the chat', { t
     const activationId = randomUUID();
     const chats: StoredChat[] = [];
     const messages = new Map<string, StoredMessage[]>();
+    const sentModes: (string | undefined)[] = [];
     const createdBodies: Array<{ id: string; agentId?: string | null }> = [];
 
     const agentDetail = {
@@ -202,6 +203,7 @@ test('starting a new chat from an agent page creates and stays on the chat', { t
         if (method === 'PUT' && suffix.includes('/messages/')) {
           if (!chat) return route.fulfill({ status: 404, json: { error: 'conversation-not-found' } });
           const body = request.postDataJSON();
+          sentModes.push(body.mode);
           const history = messages.get(id)!;
           const messageId = suffix.split('/').at(-1)!;
           const message: StoredMessage = {
@@ -229,6 +231,9 @@ test('starting a new chat from an agent page creates and stays on the chat', { t
     await page.goto(`${origin}/${workspace.slug}/agents/${agentId}`);
     const composer = page.getByLabel('Message', { exact: true });
     await composer.waitFor();
+    await composer.pressSequentially('/plan');
+    await page.getByRole('option', { name: /^Plan/ }).click();
+    await page.locator('[data-mode="plan"]').waitFor();
     await composer.fill('Draft a weekly star growth update');
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
 
@@ -241,6 +246,7 @@ test('starting a new chat from an agent page creates and stays on the chat', { t
     assert.equal(await page.getByRole('heading', { name: 'Personal chats unavailable' }).count(), 0);
     assert.equal(createdBodies.length, 1);
     assert.equal(createdBodies[0]?.agentId, agentId);
+    assert.deepEqual(sentModes, ['plan']);
     const firstChatId = createdBodies[0]!.id;
 
     await page.goto(`${origin}/${workspace.slug}/agents/${agentId}`);

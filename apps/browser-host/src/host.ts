@@ -350,7 +350,7 @@ export async function createBrowserHost(options: HostOptions) {
   const downloadTimeoutMs = options.downloadTimeoutMs ?? 5 * 60_000;
   const downloadHoldMs = options.downloadHoldMs ?? 5 * 60_000;
   const maxHeldDownloads = options.maxHeldDownloads ?? 20;
-  const maxHeldDownloadBytes = options.maxHeldDownloadBytes ?? 2 * maxDownloadBytes;
+  const maxHeldDownloadBytes = options.maxHeldDownloadBytes ?? maxHeldDownloads * maxDownloadBytes;
   const tooLarge = `files are limited to ${Math.floor(maxDownloadBytes / 1024 / 1024)} MiB.`;
   const sessions = new Map<string, Session>();
   const opening = new Map<string, { workspaceId: string | undefined; session: Promise<Session> }>();

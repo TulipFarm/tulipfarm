@@ -8,7 +8,12 @@ import { imageGenerationDetails } from '@tulipfarm/conversations/image-outputs';
 const uuid = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}';
 const ownedKey = z.string().regex(new RegExp(`^${uuid}/files/${uuid}$`));
 const objectKey = z.string().regex(new RegExp(`^${uuid}/(?:files/)?${uuid}$`));
-const byteLength = z.number().int().min(1).max(attachmentLimit);
+const uploadLength = z.number().int().min(1).max(attachmentLimit);
+const storedLength = z
+  .number()
+  .int()
+  .min(1)
+  .max(100 * 1024 * 1024);
 
 export function filesObjectAdapter(
   objects: Pick<NonNullable<ReturnType<typeof chatObjectStore>>, 'putIfAbsent' | 'read' | 'remove'>,
@@ -16,12 +21,12 @@ export function filesObjectAdapter(
   return {
     async putIfAbsent(key, bytes, signal) {
       ownedKey.parse(key);
-      byteLength.parse(bytes.byteLength);
+      uploadLength.parse(bytes.byteLength);
       await objects.putIfAbsent(key, bytes, signal);
     },
     async read(key, maximumBytes, signal) {
       objectKey.parse(key);
-      byteLength.parse(maximumBytes);
+      storedLength.parse(maximumBytes);
       return objects.read(key, maximumBytes, signal);
     },
     async remove(key) {
