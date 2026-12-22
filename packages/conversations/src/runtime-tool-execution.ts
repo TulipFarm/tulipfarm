@@ -6,11 +6,12 @@ import { createConversationRequests } from './requests.ts';
 import { presentChoiceSchema } from './request-contracts.ts';
 import { z } from 'zod';
 import { defaultCallTimeoutMs } from '@tulipfarm/config/timeouts';
-import { storedToolPresentation, teamChoiceActivity } from './tool-activity-history.ts';
+import { privateQuestionActivity, storedToolPresentation, teamChoiceActivity } from './tool-activity-history.ts';
 import { toolOutcomeStatus, toolPresentation } from './tool-activity.ts';
 import {
   AccessDenied,
   InvestigationBoundaryDenied,
+  ProjectAudienceDenied,
   McpEgressDenied,
   SourceAuthorizationUnavailable,
   currentMember,
@@ -55,7 +56,7 @@ import {
   head,
   mcpWaitSchema,
   ownerTeamChoices,
-  projectAudienceCanRead,
+  requireProjectAudience,
   protectedOutputSchema,
   canRetryRolledBackWrite,
   rolledBackWriteResult,
@@ -347,7 +348,7 @@ export function createTurnToolExecutor(deps: {
     async function receipt(
       tx: AuthorizationTransaction & { commonVersion: number },
       status: 'running' | 'completed' | 'blocked' | 'failed',
-      choice?: ReturnType<typeof teamChoiceActivity>,
+      note?: { status?: 'completed'; detail: string },
     ) {
       const label = [
         ...(
@@ -391,7 +392,7 @@ export function createTurnToolExecutor(deps: {
         tool: name,
         sequence,
         status,
-        ...(choice ? { activityStatus: choice.status, activityDetail: choice.detail } : {}),
+        ...(note ? { ...(note.status ? { activityStatus: note.status } : {}), activityDetail: note.detail } : {}),
         presentation: toolPresentation(name, name === 'api.request' ? call : undefined),
       });
       await changed(tx, fence);
@@ -474,14 +475,11 @@ export function createTurnToolExecutor(deps: {
         await guarded(async (tx, context) => {
           const choices = choice.from ? await ownerTeamChoices(tx, context.actor) : choice.choices;
           if (!choices || choices.length < 2) throw new AccessDenied();
-          if (
-            source.project &&
-            !(await projectAudienceCanRead(tx, source.project.projectId, fence.conversationId, [
+          if (source.project)
+            await requireProjectAudience(tx, source.project.projectId, fence.conversationId, [
               ...context.origin.sources,
               ...fileSources,
-            ]))
-          )
-            throw new AccessDenied();
+            ]);
           await receipt(tx, 'running');
           const request = await createConversationRequests(context.runtime).createForChat(
             fence,
@@ -875,7 +873,9 @@ export function createTurnToolExecutor(deps: {
                   repairable: authoringFailure.data.details?.reason !== 'requester-access-denied',
                   details: authoringFailure.data.details,
                 })
-              : undefined,
+              : error instanceof ProjectAudienceDenied
+                ? { detail: privateQuestionActivity.detail }
+                : undefined,
           );
           if (interruptedWrite)
             await saveOutput(
@@ -923,6 +923,7 @@ export function createTurnToolExecutor(deps: {
         });
       const egress = error instanceof McpEgressDenied;
       const investigationBoundary = error instanceof InvestigationBoundaryDenied;
+      const projectAudience = error instanceof ProjectAudienceDenied;
       if (!toolFailureLogged(error))
         log('error', 'tool', 'call_failed', {
           tool: name,
@@ -930,7 +931,7 @@ export function createTurnToolExecutor(deps: {
           operation: name,
           outcome: status === 'blocked' ? 'blocked' : 'error',
           'error.type': errorType(error),
-          ...(egress || investigationBoundary ? { 'error.code': error.code } : {}),
+          ...(egress || investigationBoundary || projectAudience ? { 'error.code': error.code } : {}),
           ...(authoringFailure.success ? { 'error.code': authoringFailure.data.code } : {}),
           ...(repairableFailure
             ? { 'error.code': repairableFailure.error, 'error.category': repairableFailure.category }
@@ -940,7 +941,11 @@ export function createTurnToolExecutor(deps: {
             : {}),
         });
       const admin =
-        !planningFailure && !egress && !investigationBoundary && !(error instanceof SourceAuthorizationUnavailable)
+        !planningFailure &&
+        !egress &&
+        !investigationBoundary &&
+        !projectAudience &&
+        !(error instanceof SourceAuthorizationUnavailable)
           ? await transaction(
               fence.workspaceId,
               async tx =>
@@ -997,6 +1002,14 @@ export function createTurnToolExecutor(deps: {
                   error: 'investigation-boundary-denied',
                   instruction:
                     'This step was not run because this chat is in read-only GitHub investigation mode, which blocks non-investigation tools (including tables, workflows, apps, and other integrations). This is not missing access and not a fault. Tell the person plainly that this chat is in read-only GitHub investigation mode and that they can click "End investigation and clear context" or start a new chat to use other tools. Do not mention permissions, roles or admins, and do not repeat this call in this reply.',
+                }
+              : null) ??
+            (projectAudience
+              ? {
+                  ...toolFailure('Denied', 'project-audience-denied'),
+                  error: 'project-audience-denied',
+                  instruction:
+                    'The question was not shown. This reply uses information that at least one person in this project cannot see, so it stays out of the shared chat. This is not missing access for the requester and not a fault. Tell them to ask again in a private chat outside this project. Do not reveal or describe the information, mention permissions, roles or admins, or repeat this call in this reply.',
                 }
               : null) ??
             (error instanceof SourceAuthorizationUnavailable

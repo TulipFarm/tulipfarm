@@ -130,19 +130,27 @@ export async function requireResultSources(
       case 'library-file':
         await requireCitedLibraryFile(tx, actor, source.fileId, source.read !== null);
         break;
+      case 'creation-team':
+        break;
+      case 'agent-definition':
+      case 'workspace-skill':
+      case 'project':
+        await requireProtectedSource(tx, actor, source);
+        break;
       case 'workflow-definition':
       case 'workflow-provider':
+        await requireWorkflowSources(tx, actor, [source]);
+        break;
+      case 'github-source':
+        if (source.investigation) throw new AccessDenied();
+        await requireProtectedSource(tx, actor, source);
+        break;
       case 'google-file':
       case 'private-task':
       case 'mcp-integration':
       case 'github-personal':
-      case 'github-source':
       case 'atlassian-source':
       case 'google-integration':
-      case 'agent-definition':
-      case 'workspace-skill':
-      case 'project':
-      case 'creation-team':
       case 'shared-slack-turn':
       case 'personal-memory':
       case 'unknown':
@@ -245,6 +253,17 @@ export async function requireWorkflowSources(tx: AuthorizationTransaction, actor
   await requireWorkflowDefinitionSources(tx, actor, workflows);
 }
 
+async function ownProjectChat(
+  tx: AuthorizationTransaction,
+  actor: HumanActor,
+  source: SourceDependency,
+  conversationId: string | undefined,
+) {
+  if (source.kind !== 'private-conversation' || source.snapshot || source.conversationId !== conversationId)
+    return false;
+  return !!(await chatAccess(tx, actor, source.conversationId)).projectId;
+}
+
 export async function requireRetainedToolSources(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -256,10 +275,8 @@ export async function requireRetainedToolSources(
     if (source.kind === 'personal-memory') opaque ||= source.membershipId !== actor.membershipId;
     else if (source.kind === 'unknown' || source.kind === 'unavailable' || source.kind === 'shared-slack-turn')
       opaque = true;
-    else if (source.kind === 'private-conversation' && !source.snapshot && source.conversationId === projectChatId) {
-      const chat = await chatAccess(tx, actor, source.conversationId);
-      if (!chat.projectId) await requireProtectedSource(tx, actor, source);
-    } else await requireProtectedSource(tx, actor, source);
+    else if (await ownProjectChat(tx, actor, source, projectChatId)) continue;
+    else await requireProtectedSource(tx, actor, source);
   return opaque;
 }
 
@@ -303,6 +320,21 @@ export async function requireChatReviewSources(
   for (const source of await chatReviewClosure(tx, actor, sources))
     if (source.kind === 'personal-memory') await requirePersonalMemorySource(tx, actor, source);
     else if (rowDraft && source.kind === 'shared-slack-turn') continue;
+    else await requireProtectedSource(tx, actor, source, undefined, false, readOnly);
+}
+
+export async function requireQuestionSources(
+  tx: AuthorizationTransaction,
+  actor: HumanActor,
+  conversationId: string,
+  sources: readonly SourceDependency[],
+  readOnly = false,
+) {
+  await currentMember(tx, actor);
+  const used: SourceDependency[] = [];
+  for (const source of sources) if (!(await ownProjectChat(tx, actor, source, conversationId))) used.push(source);
+  for (const source of await chatReviewClosure(tx, actor, used, { savedDefinitions: false }))
+    if (source.kind === 'personal-memory') await requirePersonalMemorySource(tx, actor, source);
     else await requireProtectedSource(tx, actor, source, undefined, false, readOnly);
 }
 

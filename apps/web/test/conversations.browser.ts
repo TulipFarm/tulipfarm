@@ -407,9 +407,7 @@ try {
   );
   await notifyChange(page, workspace.id, userId, 'detail', chatId);
   await openToolActivity();
-  await page
-    .getByText('Access denied. As a workspace admin you already have every table permission', { exact: false })
-    .waitFor();
+  await page.getByText('Your admin role already includes full access to tables', { exact: false }).waitFor();
   assert.match(await page.getByRole('list', { name: 'Tool activity' }).textContent(), /Completed/);
   await page.getByRole('list', { name: 'Tool activity' }).getByText('Page read failed', { exact: true }).waitFor();
   await page

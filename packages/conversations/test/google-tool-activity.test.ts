@@ -179,7 +179,7 @@ test('a denied table proposal never tells a workspace admin to ask a workspace a
   const admin = await storedToolActivity(undefined, row, { admin: true });
   assert.equal(admin.status, 'blocked');
   assert.doesNotMatch(String(admin.detail), /ask a workspace admin/i);
-  assert.match(String(admin.detail), /already have every table permission/);
+  assert.match(String(admin.detail), /already includes full access to tables/);
 });
 
 test('an archive blocked by an active workflow keeps the workflows it named so the step can link them', async () => {

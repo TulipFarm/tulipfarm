@@ -27,7 +27,7 @@ import {
   secretsAnswerSchema,
 } from './request-contracts.ts';
 import type { ConversationRuntime, ReplyFence } from './runtime.ts';
-import { requireConversationMcpSources, requireChatReviewSources } from './source-access.ts';
+import { requireConversationMcpSources, requireQuestionSources } from './source-access.ts';
 import { sourceDependenciesSchema } from './results.ts';
 import { finishUnavailableReview, recordConversationActivity } from './activity.ts';
 import { bindFileSources } from './file-references.ts';
@@ -107,7 +107,7 @@ export function createConversationRequests(runtime: ConversationRuntime) {
         ).rows[0],
       );
     if (!step.success) throw new AccessDenied();
-    await requireChatReviewSources(tx, actor, step.data.sources, false, readOnly);
+    await requireQuestionSources(tx, actor, row.conversation_id, step.data.sources, readOnly);
   }
   async function readableRequest(
     tx: AuthorizationTransaction,
@@ -250,7 +250,7 @@ export function createConversationRequests(runtime: ConversationRuntime) {
       const actor = await turnRequester(tx, fence.conversationId, fence.turnId);
       await owned(tx, actor, fence.conversationId);
       await requireConversationMcpSources(tx, actor, fence.conversationId);
-      await requireChatReviewSources(tx, actor, sources);
+      await requireQuestionSources(tx, actor, fence.conversationId, sources);
       const active = await tx.client.query(
         `SELECT 1 FROM ${table(tx, 'tf_conversation_turns')} WHERE id=$1 AND conversation_id=$2 AND generation=$3 AND attempt_epoch=$4 AND status='processing' AND lease_until>clock_timestamp() FOR UPDATE`,
         [fence.turnId, fence.conversationId, fence.generation, fence.epoch],
