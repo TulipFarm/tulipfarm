@@ -1029,7 +1029,7 @@ export function createTableImports(options: TableImportOptions) {
     if (!result.rowCount) throw new TableImportError('snapshot-unavailable');
   }
   async function readBytes(key: string) {
-    const lengthBytes = await options.snapshots.read(`${key}.length`, 16);
+    const lengthBytes = await options.snapshots.read(`${key}.length`, 8);
     const encoded = new TextDecoder('utf-8', { fatal: true }).decode(lengthBytes);
     if (!/^[0-9]+$/.test(encoded)) throw new TableImportError('snapshot-unavailable');
     const length = Number(encoded);

@@ -18,7 +18,7 @@ export function importObjectFixture() {
     async read(key, maximumBytes) {
       const value = objects.get(key);
       assert.ok(value, 'Import object exists');
-      assert.ok(value.length <= maximumBytes, 'Import object obeys the read bound');
+      assert.equal(value.length, maximumBytes, 'Object storage rejects a read of any other size');
       return Buffer.from(value);
     },
     async remove(key) {
