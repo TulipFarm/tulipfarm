@@ -814,7 +814,7 @@ const descriptions: Record<ToolName, string> = {
   'plans.claim':
     'Claim one ready main-agent task, or a delegated task awaiting verification, using the current plan version. Work through normal tools, then submit plans.report for this attempt. The claim does not approve business actions. Only one main-agent task may run per plan.',
   'plans.report':
-    'Report the claimed task against every criterion. Cite fresh toolReceipt.callId values from this attempt, not old receipts or your own statements. Final verification must also check every original requirement. Report blocked, failed, or unknown honestly; only evidence-backed passed reports complete work.',
+    'Report the claimed task against every criterion. For passed checks cite only toolReceipt.callId values from successful independent checks after the claim in this turn. Never cite plans.* (including plans.read), choices, drafts or proposals as proof of completion. Final verification must also check every original requirement. Report blocked, failed, or unknown honestly.',
   'plans.start':
     'Start this chat’s draft plan only when the starter explicitly asks to execute it. This changes plan intent, not business approvals. Forbidden in Plan mode. Where plans need approval, it returns approval-required; the person approves and starts the plan instead.',
   'agents.task.read':

@@ -140,7 +140,7 @@ test('tasks get sequential TUL keys, a welcome task once, and lookup by key', { 
 
 test('reminders repeat on their schedule, cap at five and check their target', { timeout: 60000 }, async t => {
   const { workspace: ws, tableId, teammate, member, create, work, reminder } = await harness(t);
-  const task = await create('Send the invoice', { [taskFields.assignee]: member(ws.membershipId) });
+  const task = await create('Send the bill', { [taskFields.assignee]: member(ws.membershipId) });
 
   const once = await reminder(task, { kind: 'once', at: inAnHour() });
   assert.equal(once.reminders[0].schedule.kind, 'once');
@@ -196,7 +196,7 @@ test('due reminders land in the Inbox and stop on comment, done or reassignment'
     reminder,
     stops,
   } = await harness(t);
-  const task = await create('Send the invoice', { [taskFields.assignee]: member(ws.membershipId) });
+  const task = await create('Send the bill', { [taskFields.assignee]: member(ws.membershipId) });
   const once = (await reminder(task, { kind: 'once', at: inAnHour() })).reminders[0];
   await reminder(task, { kind: 'daily', time: '09:00' });
   await query(`UPDATE ${s}.tf_task_reminders SET next_fire_at=now()-interval '1 minute' WHERE row_id=$1`, [task.id]);
@@ -206,7 +206,7 @@ test('due reminders land in the Inbox and stop on comment, done or reassignment'
   assert.equal(items.length, 2, 'Each due reminder adds an Inbox item');
   assert.ok(items.every(item => item.taskKey === 'TUL-001' && item.rowId === task.id));
   assert.ok(items.some(item => item.reminderId === once.id));
-  assert.match(items[0].summary, /^Reminder: TUL-001 Send the invoice$/);
+  assert.match(items[0].summary, /^Reminder: TUL-001 Send the bill$/);
   assert.deepEqual(await stops(task), ['once:stopped:finished', 'daily:active:']);
   const [{ next }] = await query(
     `SELECT next_fire_at>now() AS next FROM ${s}.tf_task_reminders WHERE row_id=$1 AND schedule='daily'`,
@@ -254,7 +254,7 @@ test('chat works with tasks through tasks.* tools and never as table rows', { ti
   const { turnId } = await chats.send(ws.id, ws.userId, chatId, {
     messageId: randomUUID(),
     commandId: randomUUID(),
-    parts: [{ kind: 'text', text: 'Add a task to send the invoice.' }],
+    parts: [{ kind: 'text', text: 'Add a task to send the bill.' }],
   });
   const actor = { kind: 'human', userId: ws.userId, membershipId: ws.membershipId };
   const tools = createChatTools(runtime);
@@ -274,7 +274,7 @@ test('chat works with tasks through tasks.* tools and never as table rows', { ti
 
   const created = await call({
     tool: 'tasks.create',
-    title: 'Send the invoice',
+    title: 'Send the bill',
     description: 'Before Friday.',
     assignee: `member:${ws.membershipId}`,
     reminder: { schedule: { kind: 'daily', time: '09:00' }, timeZone: 'UTC' },
@@ -288,7 +288,7 @@ test('chat works with tasks through tasks.* tools and never as table rows', { ti
     ['TUL-002'],
   );
   const read = await call({ tool: 'tasks.get', key: 'tul-2' });
-  assert.equal(read.title, 'Send the invoice');
+  assert.equal(read.title, 'Send the bill');
   assert.equal(read.description, 'Before Friday.');
   assert.equal(read.reporter, `member:${ws.membershipId}`);
   assert.equal(read.reminders.length, 1);

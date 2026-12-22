@@ -38,7 +38,7 @@ for (const decisionKind of ['tool', 'answer'])
           ? { kind: 'tool', call: { tool: 'rows.page', tableId: resource, revision, limit: 10 } }
           : decisionKind === 'tool'
             ? { kind: 'tool', call: { tool: 'rows.page', tableId: resource, revision, limit: 10 } }
-            : { kind: 'answer', text: 'Revoked confidential invoice' };
+            : { kind: 'answer', text: 'Revoked confidential bill' };
       response.setHeader('content-type', 'application/json');
       response.end(JSON.stringify(anthropicChat(decision, { usage: { input_tokens: 20, output_tokens: 10 } })));
     });
@@ -52,8 +52,8 @@ for (const decisionKind of ['tool', 'answer'])
         db: f.db,
         workspace: f.workspace,
         runtime: f.runtime,
-        definition: tableDefinition({ owningTeamId: team, label: 'Invoices', fields: [field] }),
-        records: [{ values: textValues(field, 'Keep this invoice') }],
+        definition: tableDefinition({ owningTeamId: team, label: 'Bills', fields: [field] }),
+        records: [{ values: textValues(field, 'Keep this bill') }],
       });
       resource = created.tableId;
       revision = created.revision;
@@ -96,7 +96,7 @@ for (const decisionKind of ['tool', 'answer'])
       assert.equal(
         (await f.db.platform.query(`SELECT count(*)::int AS n FROM ${f.table(catalog.physical_table)}`)).rows[0].n,
         1,
-        'revoked source must preserve the invoice',
+        'revoked source must preserve the bill',
       );
       assert.equal(
         (await f.db.platform.query(`SELECT count(*)::int AS n FROM ${f.table('tf_conversation_results')}`)).rows[0].n,

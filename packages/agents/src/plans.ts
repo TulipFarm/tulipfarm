@@ -1164,8 +1164,9 @@ export function createAgentPlans(
           `UPDATE ${relation(tx, 'tf_agent_plans')} SET lifecycle=$2, version=$3, updated_at=clock_timestamp() WHERE id=$1`,
           [plan.id, lifecycle, version],
         );
-        if (command.action === 'pause' || command.action === 'stop') await wakePlanWait(tx, plan);
-        if (command.action === 'pause' && plan.planning) {
+        const interrupt = command.action === 'pause' || command.action === 'stop';
+        if (interrupt) await wakePlanWait(tx, plan);
+        if (interrupt && plan.planning) {
           const replies = z.array(z.object({ id: uuidSchema, generation: z.number().int() })).parse(
             (
               await tx.client.query(

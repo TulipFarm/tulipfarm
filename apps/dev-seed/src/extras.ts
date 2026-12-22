@@ -273,20 +273,20 @@ async function ensureWorkflows(context: SeedContext, target: Target) {
     {
       key: 'approval',
       inputs: [
-        { seeded: true, invoice: 'INV-9012', amount: 1840, overdue: true },
-        { seeded: true, invoice: 'INV-9013', amount: 420, overdue: false },
-        { seeded: true, invoice: 'INV-9014', amount: 310, overdue: false },
+        { seeded: true, bill: 'INV-9012', amount: 1840, overdue: true },
+        { seeded: true, bill: 'INV-9013', amount: 420, overdue: false },
+        { seeded: true, bill: 'INV-9014', amount: 310, overdue: false },
       ],
       definition: {
         version: 1,
-        name: 'Invoice follow-up',
+        name: 'Bill follow-up',
         triggers: [],
         steps: [
           {
             id: 'request',
             kind: 'transform',
             fields: {
-              invoice: { kind: 'input', path: ['invoice'] },
+              bill: { kind: 'input', path: ['bill'] },
               amount: { kind: 'input', path: ['amount'] },
               overdue: { kind: 'input', path: ['overdue'] },
             },
@@ -305,7 +305,7 @@ async function ensureWorkflows(context: SeedContext, target: Target) {
           {
             id: 'approve',
             kind: 'human',
-            prompt: 'Approve overdue invoice escalation for Delta Logistics ($1,840 · 14 days past due)?',
+            prompt: 'Approve overdue bill escalation for Delta Logistics ($1,840 · 14 days past due)?',
             timeoutSeconds: 604800,
           },
           {

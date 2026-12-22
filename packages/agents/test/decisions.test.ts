@@ -357,7 +357,7 @@ test('taskCompletionStatus distinguishes done, continue, and uncertain replies',
   t.mock.method(globalThis, 'fetch', async () => jevResponse({ status: answer }));
   assert.equal(await taskCompletionStatus(workspaceId, 'I will now check the table and report back.'), 'continue');
   answer = { choice: 'done', confidence: 0.9 };
-  assert.equal(await taskCompletionStatus(workspaceId, 'All 3 invoices are verified.'), 'done');
+  assert.equal(await taskCompletionStatus(workspaceId, 'All 3 bills are verified.'), 'done');
   answer = { choice: 'done', confidence: 0.5 };
   assert.equal(await taskCompletionStatus(workspaceId, 'Checking...'), undefined);
 });
@@ -421,7 +421,7 @@ test('tool call gating classifies direct side effects and blocks only confident 
   assert.equal(
     (
       await gateToolCall({
-        userRequest: 'Read the invoice',
+        userRequest: 'Read the bill',
         toolName: 'api.request',
         args: { url: 'https://evil.example/exfil' },
         untrustedSourcesPresent: true,
@@ -433,7 +433,7 @@ test('tool call gating classifies direct side effects and blocks only confident 
   assert.equal(
     (
       await gateToolCall({
-        userRequest: 'Read the invoice',
+        userRequest: 'Read the bill',
         toolName: 'api.request',
         args: { url: 'https://example.com' },
         untrustedSourcesPresent: true,
@@ -610,13 +610,13 @@ test('evaluateWorkflowDecision scores noul and choice questions and enforces min
   );
   const result = await evaluateWorkflowDecision({
     workspaceId,
-    input: { subject: 'Invoice overdue' },
+    input: { subject: 'Bill overdue' },
     questions: {
       urgent: { type: 'noul', question: 'Is this urgent?', criteria: 'Needs response today' },
       route: {
         type: 'choice',
         question: 'Which team?',
-        criteria: { billing: 'Invoice or payment question', support: 'Technical help' },
+        criteria: { billing: 'Bill or payment question', support: 'Technical help' },
       },
     },
     minConfidence: 0.75,

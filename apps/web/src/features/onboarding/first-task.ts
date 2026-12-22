@@ -56,10 +56,10 @@ const examples: Example[] = [
   {
     id: 'payments',
     tools: ['stripe', 'airtable', 'google-sheets'],
-    title: 'Review overdue invoices',
-    toolTitle: 'Summarize {tool} invoices',
+    title: 'Review overdue bills',
+    toolTitle: 'Summarize {tool} bills',
     prompt:
-      'Make a collection plan from these sample invoices: North $850 overdue by 14 days, West $320 due tomorrow, East $600 paid. Sort by urgency and suggest a next step for each.',
+      'Make a collection plan from these sample bills: North $850 overdue by 14 days, West $320 due tomorrow, East $600 paid. Sort by urgency and suggest a next step for each.',
   },
   {
     id: 'interview',

@@ -358,6 +358,9 @@ test(
       );
       if (shots) await page.screenshot({ path: `${shots}/plan-desktop.png` });
 
+      const pricing = page.getByRole('region', { name: 'Plan: Research competitor pricing' });
+      await pricing.getByRole('button', { name: 'Add budget and resume' }).waitFor();
+      failRead = { id: plans.budget.id, status: 503 };
       await canvas.getByRole('button', { name: 'Pause plan' }).click();
       await canvas.getByText('Paused', { exact: true }).first().waitFor({ timeout: 5000 });
       if (shots) await page.screenshot({ path: `${shots}/plan-sync.png` });
@@ -366,6 +369,13 @@ test(
       assert.equal(await canvas.getByText('No tasks have been added yet.').count(), 0);
       freshDetail.resolve();
       await canvas.getByRole('button', { name: 'Resume plan' }).waitFor({ timeout: 5000 });
+      await pricing.getByText('Couldn’t refresh this plan’s details.').waitFor();
+      if (shots) await pricing.screenshot({ path: `${shots}/cached-error.png` });
+      assert.equal(await pricing.getByRole('button', { name: /resume/i }).count(), 0);
+      await pricing.getByRole('button', { name: 'Stop plan' }).waitFor();
+      failRead = null;
+      await pricing.getByRole('button', { name: 'Load details again' }).click();
+      await pricing.getByRole('button', { name: 'Add budget and resume' }).waitFor();
       await page.getByRole('region', { name: 'Plan: Draft the launch email' }).waitFor();
       assert.equal(
         await panel.getByRole('tab', { name: 'Draft the launch email' }).count(),
@@ -388,7 +398,6 @@ test(
         'a stopped plan has no controls',
       );
 
-      const pricing = page.getByRole('region', { name: 'Plan: Research competitor pricing' });
       await pricing.getByRole('button', { name: 'Add budget and resume' }).click();
       await pricing.getByRole('button', { name: 'Pause plan' }).waitFor();
       assert.deepEqual(

@@ -157,7 +157,7 @@ async function open(device, holdTables = false, tableResult = 'ready') {
           {
             id: fileId,
             kind: 'file',
-            name: 'invoice.pdf',
+            name: 'bill.pdf',
             parentId: null,
             creatorMembershipId: mid,
             mediaType: 'application/pdf',
@@ -318,9 +318,9 @@ try {
   assert.equal(await region.getByText('Write what the agent should do.', { exact: true }).count(), 0);
   await region.getByRole('button', { name: 'Add from Files', exact: true }).click();
   const picker = page.getByRole('dialog', { name: 'Add a file from Files', exact: true });
-  await picker.getByRole('button', { name: 'invoice.pdf', exact: true }).click();
+  await picker.getByRole('button', { name: 'bill.pdf', exact: true }).click();
   await picker.waitFor({ state: 'detached' });
-  await region.getByRole('button', { name: 'Remove invoice.pdf', exact: true }).waitFor();
+  await region.getByRole('button', { name: 'Remove bill.pdf', exact: true }).waitFor();
   await region.getByText('4 of 5 files left.', { exact: true }).waitFor();
   const limitsToggle = region.getByRole('button', { name: 'Task limits', exact: true });
   await limitsToggle.click();

@@ -7,6 +7,10 @@
       "types": "./dist/execution.d.ts",
       "default": "./dist/execution.js"
     },
+    "./legacy-terms": {
+      "types": "./dist/legacy-terms.d.ts",
+      "default": "./dist/legacy-terms.js"
+    },
     "./package-links": {
       "types": "./dist/package-links.d.ts",
       "default": "./dist/package-links.js"

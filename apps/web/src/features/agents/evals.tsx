@@ -481,7 +481,7 @@ function buildCheck(draft: DraftCheck): EvalCheck | string {
     case 'judge':
       return draft.rubric.trim()
         ? { kind: 'judge', rubric: draft.rubric }
-        : 'Describe what a good reply does, such as "Names the overdue invoices".';
+        : 'Describe what a good reply does, such as "Names the overdue bills".';
   }
 }
 

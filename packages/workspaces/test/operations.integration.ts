@@ -32,17 +32,17 @@ test(
     t.after(() => runtime.close());
     const team = randomUUID();
     await pool.query(`INSERT INTO "${workspace.names.schema}".tf_teams(id,name) VALUES($1,'Finance')`, [team]);
-    const label = textField('Invoice');
+    const label = textField('Bill');
     const due = { id: randomUUID(), label: 'Due date', kind: 'date', required: false };
     const status = textField('Status');
-    const definition = tableDefinition({ owningTeamId: team, label: 'Invoices', fields: [label, due, status] });
+    const definition = tableDefinition({ owningTeamId: team, label: 'Bills', fields: [label, due, status] });
     const { revision, tableId } = await createTableWithRows({ db, workspace, runtime, definition });
     const id = randomUUID();
     await pool.query('INSERT INTO app.operation_drafts(id,workspace_id,owner_id,definition) VALUES($1,$2,$3,$4)', [
       id,
       ws,
       userId,
-      { kind: 'invoices', ...operationExamples.invoices },
+      { kind: 'bills', ...operationExamples.bills },
     ]);
     const api = request => operationService({ pool, runtime }, ws, userId, request);
     const other = await seedPlatformUser(pool);

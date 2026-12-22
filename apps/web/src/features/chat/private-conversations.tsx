@@ -193,7 +193,7 @@ export function BudConversation({
 const improveAgentPrompt = (agentId: string, suggestion: string) =>
   `Help me improve agent ${agentId}. Its earlier tasks suggest this change: "${suggestion.replace(/\s+/g, ' ').trim()}". Read the agent first, then prepare a draft with this change for my review. Keep everything else the same.`;
 const createTablePrompt =
-  'Help me create a new table. Ask me what kind of rows it holds (for example, customers or invoices) and which fields I need, then propose the table for my review.';
+  'Help me create a new table. Ask me what kind of rows it holds (for example, customers or bills) and which fields I need, then propose the table for my review.';
 
 function ConversationWorkspace({ api }: { api: ConversationApi }) {
   const { workspace, user } = workspaceRoute.useRouteContext();

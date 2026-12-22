@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { currentTerm } from '@tulipfarm/config/legacy-terms';
 import { createWorkspaceSchema } from './contracts.ts';
 import { operationDefinitionSchema, operationInputSchema } from './operation-contracts.ts';
 import { onboardingGoalIds, onboardingPersonas, onboardingWorkAreaIds, starterAgentIds } from './onboarding-catalog.ts';
@@ -40,7 +41,7 @@ export const onboardingProfileSchema = z
       .max(4)
       .default([]),
     selectedAgents: z
-      .array(z.enum(starterAgentIds))
+      .array(z.preprocess(currentTerm, z.enum(starterAgentIds)))
       .max(starterAgentIds.length)
       .refine(ids => new Set(ids).size === ids.length, 'Each agent can be selected once.')
       .default([]),

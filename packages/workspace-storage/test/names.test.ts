@@ -15,7 +15,7 @@ test('generated names use immutable validated UUIDs and reserve platform identif
   for (const input of ['a"; DROP SCHEMA app; --', '../app', 'tf_memberships', 'pg_class', 'x'.repeat(49)])
     assert.throws(() => tableTableName(input));
   assert.throws(() => workspaceNames('x; DROP DATABASE postgres'));
-  assert.equal(tableTableName('invoices_2026'), 'invoices_2026');
+  assert.equal(tableTableName('bills_2026'), 'bills_2026');
 });
 
 test('replica connection budget includes reserved identity and maintenance connections', () => {

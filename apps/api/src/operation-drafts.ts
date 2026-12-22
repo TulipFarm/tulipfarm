@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { lockAndResolveHuman, resolveHuman, WorkspaceMembershipDenied } from '@tulipfarm/access';
+import { currentTerm, legacyBillKind } from '@tulipfarm/config/legacy-terms';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import {
   operationCommandSchema,
@@ -33,6 +34,9 @@ async function readDrafts(pool: Pool, user: string, workspace: string) {
   };
 }
 
+const storedDefinition = `(CASE WHEN definition->>'kind'='${legacyBillKind}'
+  THEN jsonb_set(definition,'{kind}','"${currentTerm(legacyBillKind)}"') ELSE definition END)`;
+
 type Command = z.infer<typeof operationCommandSchema>;
 
 export async function saveOperation(pool: Pool, user: string, workspace: string, input: Command) {
@@ -43,7 +47,7 @@ export async function saveOperation(pool: Pool, user: string, workspace: string,
       `UPDATE app.operation_drafts
        SET sample_job=CASE WHEN $6='confirm' THEN sample_job || '{"status":"queued"}'::jsonb END,
            revision=revision+1, updated_at=now()
-       WHERE id=$1 AND workspace_id=$2 AND owner_id=$3 AND revision=$4 AND definition=$5
+       WHERE id=$1 AND workspace_id=$2 AND owner_id=$3 AND revision=$4 AND ${storedDefinition}=$5
          AND sample_job->>'id'=$7 AND sample_job->>'status'='quoted'
          AND ($6='cancel' OR (sample_job#>>'{quote,expires}')::bigint > extract(epoch FROM now())*1000)`,
       [input.id, workspace, user, input.revision, input.definition, input.decision, input.quoteId],
@@ -77,7 +81,7 @@ export async function saveOperation(pool: Pool, user: string, workspace: string,
       const changed = await db.query(
         `UPDATE app.operation_drafts SET definition=$4, revision=revision+1, updated_at=now(), sample_job=NULL
          WHERE id=$1 AND workspace_id=$2 AND owner_id=$3 AND revision=$5
-           AND (definition-'threshold'=$4::jsonb-'threshold' OR (definition=$6::jsonb AND sample_result IS NULL))
+           AND (${storedDefinition}-'threshold'=$4::jsonb-'threshold' OR (definition=$6::jsonb AND sample_result IS NULL))
            AND (sample_job IS NULL OR sample_job->>'status' IN ('quoted','failed')) RETURNING sample_result`,
         [...scope, input.definition, input.revision, placeholder],
       );

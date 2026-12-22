@@ -96,8 +96,8 @@ try {
             adminTeamId: admin ? adminTeam : null,
             tables: admin
               ? [
-                  { id: tableId, name: 'Invoices', owningTeamId: hiddenTeam },
-                  { id: namesakeId, name: 'invoices', owningTeamId: adminTeam },
+                  { id: tableId, name: 'Bills', owningTeamId: hiddenTeam },
+                  { id: namesakeId, name: 'bills', owningTeamId: adminTeam },
                 ]
               : [],
             grants: admin ? grants : [],

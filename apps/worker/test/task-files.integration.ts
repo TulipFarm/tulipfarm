@@ -37,7 +37,7 @@ const catalog = reader =>
       { ...textOnly(model('claude-haiku')), default: reader === 'claude-haiku' },
     ],
   });
-const recognisedText = 'INVOICE 4417 TOTAL 93.10';
+const recognisedText = 'BILL 4417 TOTAL 93.10';
 const isRecognition = body => JSON.stringify(body.system ?? '').includes('You read one image');
 function memoryBytes() {
   const objects = new Map();

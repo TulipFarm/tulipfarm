@@ -373,11 +373,11 @@ test('secrets', async t => {
           url,
         }),
       );
-    assert.deepEqual((await send(withHosts, 'https://billing:8443/v1/invoices')).value, {
+    assert.deepEqual((await send(withHosts, 'https://billing:8443/v1/bills')).value, {
       value: 'phx-synthetic-secret-value',
     });
-    await assert.rejects(send(withHosts, 'https://billing/v1/invoices'), code('destination-denied'));
-    await assert.rejects(send(f.secrets, 'https://billing:8443/v1/invoices'), code('destination-denied'));
+    await assert.rejects(send(withHosts, 'https://billing/v1/bills'), code('destination-denied'));
+    await assert.rejects(send(f.secrets, 'https://billing:8443/v1/bills'), code('destination-denied'));
     assert.equal((await f.secrets.get(ws, ana, secret.id)).status, 'active');
   });
 

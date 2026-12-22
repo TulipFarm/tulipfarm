@@ -127,11 +127,7 @@ export const integrations: Integration[] = [
     category: 'Email and calendar',
     provider: 'google',
     blurb: 'Read, label & send email',
-    prompts: [
-      'Draft follow-ups to last week’s leads',
-      'Sum up unread mail from customers',
-      'Label every invoice email',
-    ],
+    prompts: ['Draft follow-ups to last week’s leads', 'Sum up unread mail from customers', 'Label every bill email'],
     recommended: true,
     googleApp: 'gmail',
     can: [

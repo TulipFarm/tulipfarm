@@ -13,8 +13,8 @@ const adminTeamId = '8a62a927-0000-4000-8000-000000000000';
 const opsTeamId = '44444444-4444-4444-8444-444444444444';
 const adminTable = '33333333-3333-4333-8333-333333333333';
 const opsTable = '55555555-5555-4555-8555-555555555555';
-const adminLabel = `Invoices · Admin · ${adminTable.slice(0, 8)}`;
-const opsLabel = `Invoices · Operations · ${opsTable.slice(0, 8)}`;
+const adminLabel = `Bills · Admin · ${adminTable.slice(0, 8)}`;
+const opsLabel = `Bills · Operations · ${opsTable.slice(0, 8)}`;
 const workspace = {
   id: workspaceId,
   name: 'Acme',
@@ -25,8 +25,8 @@ const workspace = {
 };
 const ada = { id: memberId, name: 'Ada', email: 'ada@example.com', image: null, role: 'admin' };
 const tables = [
-  { id: adminTable, name: 'Invoices', owningTeamId: adminTeamId },
-  { id: opsTable, name: 'Invoices', owningTeamId: opsTeamId },
+  { id: adminTable, name: 'Bills', owningTeamId: adminTeamId },
+  { id: opsTable, name: 'Bills', owningTeamId: opsTeamId },
 ];
 const allPermissions = [
   'table.schema.manage',
@@ -89,7 +89,7 @@ async function openAccess(t, { failWrite, refreshDelay = 0, path = `/acme/member
     policies: [
       { scope: { kind: 'all' }, permissions: allPermissions, source: { kind: 'admin' } },
       ...[...api.policies].map(([id, permissions]) => ({
-        scope: { kind: 'table', id, name: 'Invoices' },
+        scope: { kind: 'table', id, name: 'Bills' },
         permissions,
         source: { kind: 'direct' },
       })),

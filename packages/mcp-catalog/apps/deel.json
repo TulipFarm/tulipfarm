@@ -9,7 +9,7 @@
   "summary": "Manage global contracts, people, and payroll",
   "capabilities": [
     "Look up contracts and workers",
-    "Review payroll, invoices, and time off",
+    "Review payroll, bills, and time off",
     "Create and update contracts"
   ],
   "official": {

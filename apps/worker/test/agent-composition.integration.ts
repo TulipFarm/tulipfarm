@@ -644,7 +644,7 @@ test(
         db: { login: () => ownerURL },
         workspace: { id: workspace.id, userId: session.user.id, names: workspaceNames(workspace.id) },
         runtime,
-        definition: tableDefinition({ owningTeamId: teamId, id: tableId, label: 'Agent invoices', fields: [field] }),
+        definition: tableDefinition({ owningTeamId: teamId, id: tableId, label: 'Agent bills', fields: [field] }),
         records: [{ values: textValues(field, privateValue) }],
       });
       for (const permission of permissions)

@@ -65,4 +65,4 @@ Design and verify across **mobile (`375px`)**, **tablet (`768px`)**, and **deskt
 ## 7. Theme discipline and print/shareability
 
 - **Commit to one cohesive theme:** choose either a light or dark theme that fits the subject matter and execute it completely rather than shipping a half-styled toggle. Add dual light/dark mode only when the brief asks for it, using full semantic tokens across both modes.
-- **Print-ready views:** for reports, invoices, calculators, itineraries, or reference pages that visitors may print or save as PDF, include clean `@media print` / `print:` utilities (hiding nav chrome, preserving readable contrast, avoiding awkward page breaks inside cards or tables).
+- **Print-ready views:** for reports, bills, calculators, itineraries, or reference pages that visitors may print or save as PDF, include clean `@media print` / `print:` utilities (hiding nav chrome, preserving readable contrast, avoiding awkward page breaks inside cards or tables).
