@@ -908,7 +908,13 @@ export function PlanCanvas({
               <PlanNotice view={view} />
             )}
             {!newer && view.canControl && open(view) && (
-              <PlanControls api={api} chatId={chatId} view={view} demotePrimary={dockNeedsAttention} />
+              <PlanControls
+                api={api}
+                chatId={chatId}
+                view={view}
+                stopOnly={!!state.error}
+                demotePrimary={dockNeedsAttention}
+              />
             )}
             {!newer && scopeAndChecks}
           </div>
@@ -1123,7 +1129,13 @@ function PlanReference({
         </div>
       )}
       {controlled?.canControl && open(controlled) && (
-        <PlanControls api={api} chatId={chatId} view={controlled} demotePrimary={dockNeedsAttention} />
+        <PlanControls
+          api={api}
+          chatId={chatId}
+          view={controlled}
+          stopOnly={failed || !latest}
+          demotePrimary={dockNeedsAttention}
+        />
       )}
     </ResultCard>
   );
@@ -1147,10 +1159,12 @@ function PlanControls({
   api,
   chatId,
   view,
+  stopOnly,
   demotePrimary = false,
 }: {
   api: PlanApi;
   chatId: string;
+  stopOnly: boolean;
   view: Pick<PlanView, 'id' | 'lifecycle' | 'version'> &
     Partial<
       Pick<
@@ -1213,7 +1227,7 @@ function PlanControls({
   const blockedByPrerequisite = blockedPrerequisiteChecks(view).length > 0;
   return (
     <div className="flex flex-col gap-2 border-t pt-3">
-      {paused && budget && (
+      {!stopOnly && paused && budget && (
         <p className="text-xs text-muted-foreground">
           {atMaximum
             ? 'This plan already has the largest budget allowed.'
@@ -1240,7 +1254,7 @@ function PlanControls({
         </div>
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
-        {view.lifecycle === 'draft' || awaiting ? (
+        {stopOnly ? null : view.lifecycle === 'draft' || awaiting ? (
           <Button
             size="sm"
             variant={demotePrimary ? 'outline' : 'default'}
