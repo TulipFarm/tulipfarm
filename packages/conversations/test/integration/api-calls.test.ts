@@ -191,6 +191,48 @@ test('a chat change waits for approval, is sent once and resumes the reply', { t
   assert.equal(api.received.length, 1);
 });
 
+test('in Auto a chat change is sent without waiting for approval', { timeout: 60000 }, async t => {
+  const f = await conversationFixture();
+  t.after(() => f.close());
+  const w = f.workspace,
+    chatId = randomUUID();
+  await f.db.platform.query(
+    `UPDATE ${f.table('tf_action_review')} SET mode='auto', rule=NULL, interpretation=NULL, actions=ARRAY[]::text[] WHERE id=1`,
+  );
+  await f.store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+  const sent = await f.store.send(w.id, w.userId, chatId, {
+    commandId: randomUUID(),
+    messageId: randomUUID(),
+    parts: [{ kind: 'text', text: 'Create the customer' }],
+  });
+  let outcome;
+  const executor = createConversationExecutor(f.runtime, async input => {
+    const call = frameworkCallSchema.parse(change);
+    outcome = await input.executeTool(
+      call.tool,
+      true,
+      context => createChatTools(context.runtime, { apiApprovals: true }).invokeWithSources(context, call),
+      [],
+      call,
+    );
+    return { text: 'Tried to create the customer.', sources: [] };
+  });
+  assert.equal(
+    await executor.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 }),
+    'completed',
+  );
+  assert.notEqual(outcome.result.status, 'awaiting-approval');
+  const rows = (
+    await f.db.platform.query(
+      `SELECT c.status, c.claimed_at IS NOT NULL AS claimed, count(d.call_id)::int AS decisions
+         FROM ${f.table('tf_api_calls')} c LEFT JOIN ${f.table('tf_api_call_decisions')} d ON d.call_id=c.id
+        WHERE c.turn_id=$1 GROUP BY c.id`,
+      [sent.turnId],
+    )
+  ).rows;
+  assert.deepEqual(rows, [{ status: 'failed', claimed: true, decisions: 0 }]);
+});
+
 test('a change in a chat without approvals is refused before it is stored', { timeout: 60000 }, async t => {
   const f = await conversationFixture();
   t.after(() => f.close());

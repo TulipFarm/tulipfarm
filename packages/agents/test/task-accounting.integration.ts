@@ -37,6 +37,9 @@ test('task accounting preserves work, authority and crash reservations', { timeo
 ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', import.meta.url), 'utf8')}`);
   const w = await db.create(await workspaceTableMigrations()),
     table = name => `"${w.names.schema}"."${name}"`;
+  await db.platform.query(
+    `UPDATE "${w.names.schema}".tf_action_review SET mode='ask', rule='Ask first', interpretation='Ask first', actions=ARRAY['create-table'] WHERE id=1`,
+  );
   runtime = createWorkspaceRuntime({
     replicaCount: 1,
     reservedConnections: 2,

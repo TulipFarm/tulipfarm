@@ -2,6 +2,7 @@ import { AccessDenied, type HumanActor, type SourceDependency } from '@tulipfarm
 import { readReviewPolicy, shouldAsk, type ReviewAction } from '@tulipfarm/workspace-storage/action-review';
 import { relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { withHuman } from './saved-policy.ts';
+import { planApprovalVersion } from './plans.ts';
 import { digestJson } from '@tulipfarm/tables/canonical';
 import { log } from '@tulipfarm/observability';
 
@@ -311,6 +312,45 @@ async function activeAuthoringTurn(
       [conversationId, turnId, actor.membershipId, actor.userId, allowProjectChat],
     )
   ).rows[0];
+}
+
+const planApprovalPhrase =
+  /^(?:(?:yes|yep|yeah|yup|sure|ok|okay|alright|great|perfect|lgtm|looks\s+good|sounds\s+good|please|i|i['’]ve|have|already|it['’]s|it\s+is|this\s+is|plan\s+is|the)[\s,.!-]+)*(?:pre[\s-]?approved?|approved?|go\s+ahead|proceed)(?:[\s,.!-]+(?:it|this|that|the|plan|revision|already|now|with|and|you|can|to|start|run|execute|begin|go\s+ahead|proceed|approved?|from\s+my\s+side|by\s+me|please|thanks|thank\s+you))*[\s.!]*$/i;
+
+export const chatPlanApproval = (text: string) => planApprovalPhrase.test(text.trim());
+
+export async function verifyChatPlanApproval(
+  runtime: AgentStorage,
+  workspaceId: string,
+  actor: HumanActor,
+  origin: Pick<NonNullable<Context['origin']>, 'conversationId' | 'turnId'>,
+  planId: string,
+): Promise<{ contentRevision: number; timeZone: string } | null> {
+  return withHuman(runtime, workspaceId, actor, 'read', async tx => {
+    if (tx.commonVersion < planApprovalVersion) return null;
+    const turn = await activeAuthoringTurn(tx, origin.conversationId, origin.turnId, actor, true);
+    if (!turn?.text || !chatPlanApproval(turn.text)) return null;
+    const shown = (
+      await tx.client.query<{ contentRevision: number; timeZone: string }>(
+        `SELECT p.content_revision AS "contentRevision", COALESCE(
+           (SELECT outcome->>'timeZone' FROM ${relation(tx, 'tf_conversation_commands')} WHERE conversation_id=p.conversation_id AND membership_id=$2 AND operation='send' AND outcome->>'turnId'=$3 LIMIT 1),
+           (SELECT time_zone FROM ${relation(tx, 'tf_agent_plan_approvals')} WHERE plan_id=p.id ORDER BY approved_at DESC LIMIT 1),
+           'UTC') AS "timeZone"
+         FROM ${relation(tx, 'tf_agent_plans')} p
+         JOIN ${relation(tx, 'tf_agent_plan_revisions')} r ON r.plan_id=p.id AND r.revision=p.content_revision
+         JOIN LATERAL (
+           SELECT created_at FROM ${relation(tx, 'tf_conversation_messages')}
+           WHERE conversation_id=p.conversation_id AND author_kind='assistant' AND sequence<$4 ORDER BY sequence DESC LIMIT 1
+         ) reply ON r.created_at<reply.created_at
+         WHERE p.id=$1 AND p.conversation_id=$5
+           AND ($6 OR r.created_at>(SELECT created_at FROM ${relation(tx, 'tf_conversation_messages')}
+             WHERE conversation_id=p.conversation_id AND author_kind='human' AND sequence<$4 ORDER BY sequence DESC LIMIT 1))
+           AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_approvals')} a WHERE a.plan_id=p.id AND a.revision=p.content_revision)`,
+        [planId, actor.membershipId, origin.turnId, turn.sequence, origin.conversationId, /approve/i.test(turn.text)],
+      )
+    ).rows[0];
+    return shown ?? null;
+  });
 }
 
 export const planApprovalAutoApplyVersion = 149;

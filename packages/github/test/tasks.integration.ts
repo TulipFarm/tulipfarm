@@ -102,6 +102,8 @@ async function setup(t, mcpSlots, { refreshable = false, read, tools = [] } = {}
       url.endsWith('/access_token') ? Response.json(refreshTokens(0)) : f.defaultBehavior(url, init),
     );
   t.after(() => f.close());
+  await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='ask', rule='Ask before creating tables',
+        interpretation='Ask before creating tables', actions=ARRAY['create-table'] WHERE id=1`);
   const actor = { kind: 'human', ...f.member };
   const agent = await savedTaskAgent(
     f.db,

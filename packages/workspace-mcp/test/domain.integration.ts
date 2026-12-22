@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import { lockAuthorization } from '@tulipfarm/access';
 import { mcpFixture } from './fixture.ts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 
@@ -605,6 +606,41 @@ test('named tasks require approved descriptors, exact tool revisions, private bi
       assert.equal((await f.service.dispatch(f.one.id, action.id)).status, 'succeeded');
       await assert.rejects(f.service.action(f.one.id, f.members[1 - index], action.id), /Resource not found/);
     }
+    const unasked = await f.propose(
+      integrations[0],
+      f.members[0],
+      { ...taskOrigins[0], stepId: randomUUID() },
+      'read',
+      { preApproved: true },
+    );
+    assert.equal(unasked.requiresConsent, false);
+    assert.equal((await f.service.dispatch(f.one.id, unasked.id)).status, 'succeeded');
+    assert.equal((await f.service.dispatch(f.one.id, unasked.id)).status, 'succeeded');
+    const review = `"${f.one.names.schema}".tf_action_review`;
+    const switched = await f.propose(
+      integrations[0],
+      f.members[0],
+      { ...taskOrigins[0], stepId: randomUUID() },
+      'read',
+      { preApproved: true },
+    );
+    assert.equal(switched.requiresConsent, false);
+    await f.db.platform.query(
+      `UPDATE ${review} SET mode='ask', rule='Ask first', interpretation='Ask first', actions=ARRAY['create-table'] WHERE id=1`,
+    );
+    const asked = await f.propose(integrations[0], f.members[0], { ...taskOrigins[0], stepId: randomUUID() }, 'read', {
+      preApproved: true,
+    });
+    assert.equal(asked.requiresConsent, true);
+    await assert.rejects(f.service.dispatch(f.one.id, asked.id), /approval-required|approval required/i);
+    assert.equal(f.calls.length, 3);
+    await assert.rejects(f.service.dispatch(f.one.id, switched.id), /approval-required|approval required/i);
+    const held = await f.service.action(f.one.id, f.members[0], switched.id);
+    assert.equal(held.status, 'awaiting-approval');
+    assert.equal(f.calls.length, 3);
+    await f.approve(held, f.members[0]);
+    assert.equal((await f.service.dispatch(f.one.id, switched.id)).status, 'succeeded');
+    assert.equal(f.calls.length, 4);
     assert.notEqual(f.calls[0].requestId, f.calls[1].requestId);
     const origin = f.origin();
     await f.select(integrations[0], f.members[0], origin);
@@ -612,7 +648,7 @@ test('named tasks require approved descriptors, exact tool revisions, private bi
     await f.approve(action);
     f.origins.get(origin.conversationId).revoked = true;
     await assert.rejects(f.service.dispatch(f.one.id, action.id), /origin denied/);
-    assert.equal(f.calls.length, 2);
+    assert.equal(f.calls.length, 4);
   } finally {
     await f.close();
   }
@@ -1523,7 +1559,7 @@ test('hosted packages provision once, send protected secrets only to the host an
     };
     const launches = [],
       connects = [];
-    const service = f.make({
+    const hosting = {
       hostedEnabled: () => true,
       hostedSecrets: {
         bind: async () => [secret],
@@ -1541,7 +1577,8 @@ test('hosted packages provision once, send protected secrets only to the host an
         async remove() {},
         async *list() {},
       },
-    });
+    };
+    const service = f.make(hosting);
     const pkg = { registry: 'npm', name: '@example/mcp-server', version: '1.2.3' };
     const integration = await service.create(f.one.id, f.members[0], {
       name: 'Hosted MCP',
@@ -1624,6 +1661,25 @@ test('hosted packages provision once, send protected secrets only to the host an
     assert.equal(launches.length, 1);
     assert.equal(f.calls.at(-1).hostTarget.endpoint, 'https://sbx-test.host.example/mcp');
     assert.ok(connects.every(input => input.sandboxId === 'sbx_test'));
+
+    const heldOrigin = await f.select(integration);
+    const held = await service.propose(f.one.id, f.members[0], {
+      id: randomUUID(),
+      origin: heldOrigin,
+      handle: (await service.catalog(f.one.id, f.members[0], heldOrigin)).tools.find(tool => tool.tool.name === 'write')
+        .handle,
+      arguments: { text: 'under a held read lock' },
+    });
+    await f.approve(held);
+    await f.db.platform.query(`UPDATE ${f.table('hosts')} SET sandbox_id=NULL,launched=NULL,ready_at=NULL`);
+    const receipt = await f.runtime.transaction(f.one.id, commonCompatibility, async tx => {
+      await lockAuthorization(tx, 'read');
+      return f
+        .make({ ...hosting, runtime: { ...f.runtime, transaction: async (_id, _range, operation) => operation(tx) } })
+        .dispatch(f.one.id, held.id);
+    });
+    assert.equal(receipt.status, 'succeeded');
+    assert.equal(launches.length, 2);
   } finally {
     await f.close();
   }

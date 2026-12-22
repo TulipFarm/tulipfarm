@@ -100,6 +100,14 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     { kind: 'human', userId: w.userId, membershipId: w.membershipId },
     { agentId: agent.agentId, version: 0, enabled: true, teamIds: [agent.teamId], limits: scope },
   );
+  const reviewMode = mode =>
+    db.platform.query(
+      `UPDATE ${table('tf_action_review')} SET mode=$1::text, rule=CASE WHEN $1='ask' THEN 'Ask first' END,
+         interpretation=CASE WHEN $1='ask' THEN 'Ask first' END,
+         actions=CASE WHEN $1='ask' THEN ARRAY['create-table'] ELSE ARRAY[]::text[] END WHERE id=1`,
+      [mode],
+    );
+  await reviewMode('ask');
   const tasks = createAgentTasks(runtime);
   let selections = 0;
   const infer = async (_resolution, input) => {
@@ -480,6 +488,56 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       }
     },
   );
+  await t.test('Auto runs a proposed row change without asking, and Ask stops an unsent one', async () => {
+    const records = createAgentRecordTools(runtime);
+    const nameOf = async () => (await records.getRecord(w.id, user, tableId, revision, recordId)).values[fieldId].value;
+    const propose = async name => {
+      const token = (await records.getRecord(w.id, user, tableId, revision, recordId)).token;
+      const next = await start();
+      const auto = createTaskRuntime(runtime, {
+        ...model,
+        infer: async (_resolution, input) =>
+          success(
+            JSON.parse(input.prompt).results.some(r => r.call.tool === 'rows.update')
+              ? { kind: 'answer', text: 'Renamed.' }
+              : {
+                  kind: 'propose',
+                  text: 'Rename the contact.',
+                  calls: [
+                    {
+                      tool: 'rows.update',
+                      tableId,
+                      expectedAppliedRevision: revision,
+                      recordId,
+                      expectedToken: token,
+                      values: { [fieldId]: text(name) },
+                    },
+                  ],
+                },
+          ),
+      });
+      await auto.process(w.id, next.id);
+      return { next, auto };
+    };
+    await reviewMode('auto');
+    try {
+      for (const name of ['Alice Auto', 'Alice']) {
+        const sent = await propose(name);
+        assert.equal((await service.read(w.id, user, sent.next.id)).status, 'pending');
+        for (let n = 0; n < 5 && (await service.read(w.id, user, sent.next.id)).status !== 'completed'; n++)
+          await sent.auto.process(w.id, sent.next.id);
+        assert.equal((await service.read(w.id, user, sent.next.id)).status, 'completed');
+        assert.equal(await nameOf(), name);
+      }
+      const held = await propose('Alice Held');
+      await reviewMode('ask');
+      await held.auto.process(w.id, held.next.id);
+      assert.equal((await service.read(w.id, user, held.next.id)).status, 'waiting-approval');
+      assert.equal(await nameOf(), 'Alice');
+    } finally {
+      await reviewMode('ask');
+    }
+  });
   await t.test('direct model mutations cannot bypass proposal admission', async () => {
     const next = await start();
     const prompts = [];

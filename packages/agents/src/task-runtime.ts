@@ -1,3 +1,4 @@
+import { autoModeSql, isAutoMode, mcpPolicyAllows } from '@tulipfarm/workspace-storage/action-review';
 import { randomUUID } from 'node:crypto';
 import { createApiCallGuard } from './api-call-guard.ts';
 import { z } from 'zod';
@@ -97,7 +98,7 @@ import {
 } from '@tulipfarm/conversations/file-references';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { taskMcpSources, authorizeMcpSources } from './mcp-authority.ts';
-import type { GitHubTaskFactory } from './github-tasks.ts';
+import { undecidedTaskBatch, type GitHubTaskFactory } from './github-tasks.ts';
 import type { KnowledgeToolsFactory } from './tools.ts';
 import { commonCompatibility, transientStorageError } from '@tulipfarm/workspace-storage/runtime';
 import {
@@ -714,9 +715,15 @@ export function createTaskRuntime(
           if (n === 99) throw new Error('task-recovery-limit');
         }
         const approval = await createTaskApprovals(local).status(workspaceId, owner.userId, taskId, proposalId);
-        if (!approval.decision) return null;
-        if (approval.decision === 'approve') {
-          if (approval.actions.some(action => action.status === 'failed')) return null;
+        const failed = approval.actions.some(action => action.status === 'failed');
+        if (approval.decision ? approval.decision === 'approve' && failed : failed || !(await isAutoMode(tx))) {
+          await tx.client.query(
+            `UPDATE ${relation(tx, 'tf_agent_tasks')} SET status='waiting-approval' WHERE id=$1 AND status='pending'`,
+            [taskId],
+          );
+          return null;
+        }
+        if (approval.decision !== 'reject') {
           const next = approval.actions.find(action => action.status === 'unattempted');
           if (next) {
             return { kind: 'tool' as const, runId, callId: next.id, step: null };
@@ -728,7 +735,9 @@ export function createTaskRuntime(
           task.generation,
           approval.decision === 'reject'
             ? 'The owner rejected the proposed changes. No actions from that proposal were executed.'
-            : 'The approved batch completed.',
+            : approval.decision
+              ? 'The approved batch completed.'
+              : 'The proposed batch completed. Auto mode ran it without asking.',
         );
         await tx.client.query(
           `UPDATE ${relation(tx, 'tf_agent_task_steps')} SET completed=true WHERE run_id=$1 AND step=$2`,
@@ -1737,10 +1746,10 @@ export function createTaskRuntime(
                 calls: decision.calls,
               });
               proposalId = proposal.id;
-              await tx.client.query(
-                `UPDATE ${relation(tx, 'tf_agent_tasks')} SET status='waiting-approval' WHERE id=$1`,
-                [taskId],
-              );
+              await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_tasks')} SET status=$2 WHERE id=$1`, [
+                taskId,
+                (await isAutoMode(tx)) ? 'pending' : 'waiting-approval',
+              ]);
             } catch (error) {
               if (!(error instanceof TaskRecordConflict)) throw error;
               conflicted = true;
@@ -1939,7 +1948,7 @@ export function createTaskRuntime(
                         SELECT 1 FROM ${relation(tx, 'tf_github_batches')} b
                         LEFT JOIN ${relation(tx, 'tf_github_batch_decisions')} d ON d.batch_id=b.id
                         WHERE b.command_id=s.call_id AND b.task_id IS NOT NULL
-                          AND ((d.decision IS NULL AND b.expires_at>clock_timestamp())
+                          AND ((${undecidedTaskBatch(tx)})
                             OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_github_action_receipts')} r WHERE r.batch_id=b.id AND r.status='unknown'))
                       )
                   )
@@ -1951,7 +1960,7 @@ export function createTaskRuntime(
                     WHERE s.task_id=t.id AND s.generation=t.generation AND NOT s.completed
                       AND (
                         r.status='succeeded'
-                        OR (c.action_id IS NULL AND (a.expires_at<=clock_timestamp() OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_mcp_decisions')} d WHERE d.action_id=a.id)))
+                        OR (c.action_id IS NULL AND (a.expires_at<=clock_timestamp() OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_mcp_decisions')} d WHERE d.action_id=a.id) OR ${mcpPolicyAllows(tx, 'a')}))
                         OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_mcp_cancellations')} x WHERE x.action_id=a.id)
                         OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_mcp_reconciliations')} x WHERE x.action_id=a.id AND x.observation<>'still-unknown')
                         OR (c.deadline<=clock_timestamp() AND r.action_id IS NULL)
@@ -1981,8 +1990,13 @@ export function createTaskRuntime(
                   OR EXISTS (
                     SELECT 1 FROM ${relation(tx, 'tf_agent_task_steps')} s
                     JOIN ${relation(tx, 'tf_agent_task_proposals')} p ON p.task_id=s.task_id AND p.generation=s.generation
-                    JOIN ${relation(tx, 'tf_agent_task_decisions')} d ON d.proposal_id=p.id
+                    LEFT JOIN ${relation(tx, 'tf_agent_task_decisions')} d ON d.proposal_id=p.id
                     WHERE s.task_id=t.id AND s.generation=t.generation AND NOT s.completed AND s.proposal_id IS NOT NULL
+                      AND (d.proposal_id IS NOT NULL OR (${autoModeSql(tx)} AND NOT EXISTS (
+                        SELECT 1 FROM jsonb_array_elements(p.actions) x
+                        JOIN ${relation(tx, 'tf_agent_task_action_receipts')} r ON r.call_id=(x->>'id')::uuid
+                        WHERE r.status IN ('failed','blocked')
+                      )))
                   )
                 )
               )

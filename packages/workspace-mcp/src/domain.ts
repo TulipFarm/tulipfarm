@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AccessDenied, type AuthorizationTransaction, type HumanActor } from '@tulipfarm/access';
+import { autoExternalCallsVersion, isAutoMode, mcpPolicyAllows } from '@tulipfarm/workspace-storage/action-review';
 import {
   integrationManagers,
   managerGrantsSchema,
@@ -224,8 +225,11 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
       (await tx.client.query(`SELECT 1 FROM ${table(tx, 'cancellations')} WHERE action_id=$1`, [action.id])).rowCount,
     );
     const standing = Boolean(
-      (await tx.client.query(`SELECT 1 FROM ${table(tx, 'policy_evaluations')} WHERE action_id=$1`, [action.id]))
-        .rowCount,
+      (
+        await tx.client.query(`SELECT 1 FROM ${table(tx, 'actions')} a WHERE a.id=$1 AND ${mcpPolicyAllows(tx, 'a')}`, [
+          action.id,
+        ])
+      ).rowCount,
     );
     const { expired } = z
       .object({ expired: z.boolean() })
@@ -1163,7 +1167,8 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
         const sources = sourceUnion(authority.sources, [
           { kind: 'mcp-integration', integrationId: row.id, authorizationEpoch: row.authorization_epoch },
         ]);
-        const requiresConsent = value.origin.kind === 'named-task';
+        const preApproved = Boolean(value.preApproved) && (await isAutoMode(tx, autoExternalCallsVersion));
+        const requiresConsent = value.origin.kind === 'named-task' && !preApproved;
         const hash = digest([
           'workspace-mcp-action-v1',
           value.id,
@@ -1210,7 +1215,7 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
             JSON.stringify(secrets),
           ],
         );
-        if (!requiresConsent && (policy.standing_exception || value.preApproved))
+        if (!requiresConsent && (policy.standing_exception || preApproved))
           await tx.client.query(
             `INSERT INTO ${table(tx, 'policy_evaluations')} (action_id,policy_version,digest) VALUES ($1,$2,$3)`,
             [value.id, policy.policy_version, hash],
@@ -1406,15 +1411,13 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
         const policyEvaluated = Boolean(
           (
             await tx.client.query(
-              `SELECT 1 FROM ${table(tx, 'policy_evaluations')} WHERE action_id=$1 AND policy_version=$2 AND digest=$3`,
+              `SELECT 1 FROM ${table(tx, 'policy_evaluations')} e JOIN ${table(tx, 'actions')} a ON a.id=e.action_id
+               WHERE a.id=$1 AND e.policy_version=$2 AND e.digest=$3 AND ${mcpPolicyAllows(tx, 'a')}`,
               [action.id, policy.policy_version, action.digest],
             )
           ).rowCount,
         );
-        if (
-          decision?.decision !== 'approve' &&
-          (action.requires_consent || (!policy.standing_exception && !policyEvaluated))
-        )
+        if (decision?.decision !== 'approve' && (action.requires_consent || !policyEvaluated))
           throw new McpError('approval-required');
         const { credential, values } = await material(
           tx,

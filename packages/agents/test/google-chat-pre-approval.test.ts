@@ -254,3 +254,37 @@ test('google.execute rejects chat confirmation when proposal was created after t
   assert.equal(noOriginResult.error, 'operation-approval-required');
   assert.deepEqual(calls, ['execute', 'execute']);
 });
+
+for (const policy of ['auto', 'ask'] as const)
+  test(`a task Google write in ${policy} mode ${policy === 'auto' ? 'runs without asking' : 'still asks'}`, async () => {
+    const calls: string[] = [];
+    const factory = () => ({
+      propose: async () => {
+        calls.push('propose');
+        return { id: proposalId, operation: sendOperation, decision: null, receipt: null };
+      },
+      executePreApproved: async () => {
+        calls.push('executePreApproved');
+        return { proposalId, receipt: { status: 'succeeded' } };
+      },
+      execute: async () => {
+        throw new GoogleLifecycleError('operation-approval-required');
+      },
+      executeAuto: async () => {
+        if (policy !== 'auto') throw new GoogleLifecycleError('operation-approval-required');
+        calls.push('executeAuto');
+        return { id: proposalId, operation: sendOperation, decision: null, receipt: { status: 'succeeded' } };
+      },
+    });
+    const run = (call: object) =>
+      invokeGoogleTool(
+        runtimeForTurn({ prompt: 'unused', policy }) as never,
+        factory as never,
+        { workspaceId, actor, callId, task: true },
+        call as never,
+      );
+    await run({ tool: 'google.propose', operation: sendOperation });
+    const executed = await run({ tool: 'google.execute', proposalId });
+    assert.deepEqual(calls, policy === 'auto' ? ['executePreApproved', 'executeAuto'] : ['propose']);
+    assert.equal(executed.error, policy === 'auto' ? undefined : 'operation-approval-required');
+  });

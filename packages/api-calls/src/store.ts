@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AccessDenied, currentMember, lockAuthorization, type HumanActor } from '@tulipfarm/access';
+import { autoExternalCallsVersion, isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { commonCompatibility, qualified, type SqlClient } from '@tulipfarm/workspace-storage/runtime';
 import {
   ApiCallError,
@@ -30,7 +31,7 @@ import {
   type UsedSecret,
 } from './send.ts';
 
-export type ApiCallTransaction = { client: SqlClient; schema: string };
+export type ApiCallTransaction = { client: SqlClient; schema: string; commonVersion?: number };
 export type ApiCallStorage = {
   transaction<T>(
     workspaceId: string,
@@ -286,7 +287,12 @@ export async function proposeApiCall(
 export type ResumeOptions = Pick<
   SendApiCallOptions,
   'secrets' | 'signal' | 'files' | 'privateHosts' | 'privateResults' | 'dependencies'
->;
+> & { withoutAsking?: boolean };
+
+async function sendable(tx: ApiCallTransaction, row: Row, withoutAsking: boolean | undefined) {
+  if (row.decision !== null) return row.decision === 'approve' && row.decision_digest === row.digest;
+  return withoutAsking === true && (await isAutoMode(tx, autoExternalCallsVersion));
+}
 
 export async function resumeApiCall(
   storage: ApiCallStorage,
@@ -308,13 +314,16 @@ export async function resumeApiCall(
     });
     return done(storedResult(row!));
   };
-  const row = await storage.transaction(workspaceId, commonCompatibility, tx => loadRow(tx, callId, false));
+  const { row, ready } = await storage.transaction(workspaceId, commonCompatibility, async tx => {
+    const found = await loadRow(tx, callId, false);
+    return { row: found, ready: found !== undefined && (await sendable(tx, found, options.withoutAsking)) };
+  });
   if (!row) throw new AccessDenied();
   if (row.status === 'sending') return row.overdue ? settle('outcome-unknown', row) : { state: 'waiting' };
   if (row.status !== 'awaiting-approval') return done(storedResult(row));
   if (row.decision === 'reject' && row.decision_digest === row.digest) return settle('rejected', row);
   if (row.expired) return settle('expired', row);
-  if (row.decision !== 'approve' || row.decision_digest !== row.digest) return { state: 'waiting' };
+  if (!ready) return { state: 'waiting' };
 
   const call = apiRequestCallSchema.parse(row.request);
   const deadline = Date.now() + row.timeout_ms;
@@ -323,6 +332,7 @@ export async function resumeApiCall(
     claimed = await withSlot(storage, workspaceId, deadline, options.signal, async tx => {
       const current = await loadRow(tx, callId, true);
       if (!current || current.status !== 'awaiting-approval' || current.expired) return false;
+      if (!(await sendable(tx, current, options.withoutAsking))) return false;
       await tx.client.query(
         `UPDATE ${callTable(tx)} SET status='sending', claimed_at=clock_timestamp(), deadline_at=clock_timestamp() + $2 * interval '1 millisecond' WHERE id=$1`,
         [callId, row.timeout_ms],

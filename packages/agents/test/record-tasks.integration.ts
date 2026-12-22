@@ -40,6 +40,9 @@ test('named-agent task records preserve exact protected approval with typed reco
   assert.equal(stream.length, commonCompatibility.maximum);
   const w = await db.create(stream),
     table = name => `"${w.names.schema}".${name}`;
+  await db.platform.query(
+    `UPDATE ${table('tf_action_review')} SET mode='ask', rule='Ask first', interpretation='Ask first', actions=ARRAY['create-table'] WHERE id=1`,
+  );
   runtime = createWorkspaceRuntime({
     replicaCount: 1,
     reservedConnections: 2,

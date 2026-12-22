@@ -478,6 +478,9 @@ test(
     await t.test(
       'real owner HTTP decisions bind exact immutable changes and produce actual record effects',
       async proposalTest => {
+        await db.platform.query(
+          `UPDATE ${table('tf_action_review')} SET mode='ask', rule='Ask first', interpretation='Ask first', actions=ARRAY['create-table'] WHERE id=1`,
+        );
         const name = textField(),
           recordId = randomUUID(),
           revision = 'b'.repeat(40);

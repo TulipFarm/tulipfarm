@@ -101,7 +101,7 @@ export function hostedMethods(options: WorkspaceMcpOptions, store: McpStore) {
         await currentMember(tx, actor);
         return operation(tx, actor.membershipId);
       },
-      'write',
+      'action',
     );
   }
   async function launchFor(
@@ -270,7 +270,7 @@ export function hostedMethods(options: WorkspaceMcpOptions, store: McpStore) {
         );
         return true;
       },
-      'write',
+      'action',
     );
   }
   async function fail(
@@ -281,6 +281,7 @@ export function hostedMethods(options: WorkspaceMcpOptions, store: McpStore) {
     await store.transaction(
       workspaceId,
       async tx => {
+        await tx.client.query(`SELECT 1 FROM ${table(tx, 'integrations')} WHERE id=$1 FOR UPDATE`, [prepared.row.id]);
         if (prepared.buildId)
           await tx.client.query(
             `UPDATE ${table(tx, 'builds')} SET outcome='failed' WHERE id=$1 AND outcome='started'`,
@@ -296,7 +297,7 @@ export function hostedMethods(options: WorkspaceMcpOptions, store: McpStore) {
             reason,
           ]);
       },
-      'write',
+      'action',
     );
   }
   async function forget(workspaceId: string, integrationId: string, sandboxId: string, generation: number) {
@@ -307,7 +308,7 @@ export function hostedMethods(options: WorkspaceMcpOptions, store: McpStore) {
           `UPDATE ${table(tx, 'hosts')} SET sandbox_id=NULL,launched=NULL,ready_at=NULL WHERE integration_id=$1 AND generation=$2 AND sandbox_id=$3`,
           [integrationId, generation, sandboxId],
         ),
-      'write',
+      'action',
     );
   }
   async function ensureHosted(
@@ -325,7 +326,7 @@ export function hostedMethods(options: WorkspaceMcpOptions, store: McpStore) {
       if (prepared.kind === 'ready') sandboxId = prepared.sandboxId;
       else {
         const exhausted = await store
-          .transaction(workspaceId, tx => requireCredits(tx), 'write')
+          .transaction(workspaceId, tx => requireCredits(tx), 'action')
           .then(() => false)
           .catch(error => {
             if (error instanceof CreditsExhausted) return true;

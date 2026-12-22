@@ -816,7 +816,7 @@ const descriptions: Record<ToolName, string> = {
   'plans.report':
     'Report the claimed task against every criterion. For passed checks cite only toolReceipt.callId values from successful independent checks after the claim in this turn. Never cite plans.* (including plans.read), choices, drafts or proposals as proof of completion. Final verification must also check every original requirement. Report blocked, failed, or unknown honestly.',
   'plans.start':
-    'Start this chat’s draft plan only when the starter explicitly asks to execute it, or resume a plan that paused on its own, for example after the person answered a userInput check. A plan the person paused stays paused until they resume it. This changes plan intent, not business approvals. Forbidden in Plan mode. Where plans need approval, it returns approval-required; the person approves and starts the plan instead.',
+    'Start this chat’s draft plan only when the starter explicitly asks to execute it or approves the plan you showed them, such as “approved” or “go ahead”, or resume a plan that paused on its own, for example after the person answered a userInput check. Their typed approval is recorded for the revision they saw, so never ask them to press a button as well. A plan the person paused stays paused until they resume it. Forbidden in Plan mode. If it returns approval-required, the plan is newer than your last reply or their message was not a clear approval; ask them to approve it.',
   'agents.task.read':
     'Read the status and completed result of one task you own or directly delegated. Returns status, and the result once completed. It changes nothing; use agents.task.start to begin new work.',
   'skills.draft':

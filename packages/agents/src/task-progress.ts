@@ -1,3 +1,4 @@
+import { autoModeSql, mcpPolicyAllows } from '@tulipfarm/workspace-storage/action-review';
 import { z } from 'zod';
 import { lockTask } from './task-approval-gate.ts';
 import { relation, type AgentStorage } from './store.ts';
@@ -56,7 +57,7 @@ export function createTaskProgress(runtime: AgentStorage) {
         .parse(
           (
             await tx.client.query(
-              `SELECT COALESCE((r.status='succeeded' OR (c.action_id IS NULL AND (a.expires_at<=clock_timestamp() OR EXISTS(SELECT 1 FROM ${relation(tx, 'tf_mcp_decisions')} d WHERE d.action_id=a.id))) OR EXISTS(SELECT 1 FROM ${relation(tx, 'tf_mcp_cancellations')} x WHERE x.action_id=a.id) OR EXISTS(SELECT 1 FROM ${relation(tx, 'tf_mcp_reconciliations')} x WHERE x.action_id=a.id AND x.observation<>'still-unknown') OR (c.deadline<=clock_timestamp() AND r.action_id IS NULL)),false) AS runnable FROM ${relation(tx, 'tf_agent_task_steps')} s JOIN ${relation(tx, 'tf_mcp_actions')} a ON a.id=s.call_id LEFT JOIN ${relation(tx, 'tf_mcp_claims')} c ON c.action_id=a.id LEFT JOIN ${relation(tx, 'tf_mcp_receipts')} r ON r.action_id=a.id WHERE s.task_id=$1 AND s.generation=$2 AND NOT s.completed`,
+              `SELECT COALESCE((r.status='succeeded' OR (c.action_id IS NULL AND (a.expires_at<=clock_timestamp() OR EXISTS(SELECT 1 FROM ${relation(tx, 'tf_mcp_decisions')} d WHERE d.action_id=a.id) OR ${mcpPolicyAllows(tx, 'a')})) OR EXISTS(SELECT 1 FROM ${relation(tx, 'tf_mcp_cancellations')} x WHERE x.action_id=a.id) OR EXISTS(SELECT 1 FROM ${relation(tx, 'tf_mcp_reconciliations')} x WHERE x.action_id=a.id AND x.observation<>'still-unknown') OR (c.deadline<=clock_timestamp() AND r.action_id IS NULL)),false) AS runnable FROM ${relation(tx, 'tf_agent_task_steps')} s JOIN ${relation(tx, 'tf_mcp_actions')} a ON a.id=s.call_id LEFT JOIN ${relation(tx, 'tf_mcp_claims')} c ON c.action_id=a.id LEFT JOIN ${relation(tx, 'tf_mcp_receipts')} r ON r.action_id=a.id WHERE s.task_id=$1 AND s.generation=$2 AND NOT s.completed`,
               [taskId, task.generation],
             )
           ).rows[0],
@@ -120,23 +121,25 @@ export function createTaskProgress(runtime: AgentStorage) {
           proposalId = successor.successor_id;
           continue;
         }
-        const approval = z.object({ decision: z.enum(['approve', 'reject']).nullable(), failed: z.boolean() }).parse(
-          (
-            await tx.client.query(
-              `SELECT d.decision, EXISTS (
+        const approval = z
+          .object({ decision: z.enum(['approve', 'reject']).nullable(), auto: z.boolean(), failed: z.boolean() })
+          .parse(
+            (
+              await tx.client.query(
+                `SELECT d.decision, ${autoModeSql(tx)} AS auto, EXISTS (
             SELECT 1 FROM jsonb_array_elements(p.actions) a
             JOIN ${relation(tx, 'tf_agent_task_action_receipts')} r ON r.call_id=(a->>'id')::uuid
             WHERE r.status IN ('failed','blocked')
           ) AS failed FROM ${relation(tx, 'tf_agent_task_proposals')} p
           LEFT JOIN ${relation(tx, 'tf_agent_task_decisions')} d ON d.proposal_id=p.id
           WHERE p.id=$1 AND p.task_id=$2 AND p.generation=$3`,
-              [proposalId, taskId, task.generation],
-            )
-          ).rows[0],
-        );
+                [proposalId, taskId, task.generation],
+              )
+            ).rows[0],
+          );
         return {
           kind:
-            approval.decision === 'reject' || (approval.decision === 'approve' && !approval.failed)
+            approval.decision === 'reject' || ((approval.decision === 'approve' || approval.auto) && !approval.failed)
               ? 'runnable'
               : 'waiting',
         };
