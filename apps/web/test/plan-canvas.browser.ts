@@ -224,6 +224,8 @@ test(
       const plans = fixtures();
       let listed = [plans.waitlist, plans.budget];
       let failRead = null;
+      let staleDetail = null;
+      const freshDetail = Promise.withResolvers<void>();
       const controls = [];
       browser = await chromium.launch({ headless: true });
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
@@ -255,6 +257,7 @@ test(
           json = { plans: listed.map(item => planListItemSchema.parse(item)) };
         else if (plan && path.endsWith('/control')) {
           const body = route.request().postDataJSON();
+          if (plan === plans.waitlist && body.action === 'pause') staleDetail = structuredClone(plan);
           controls.push({ plan: plan.title, ...body });
           if (body.action === 'pause') Object.assign(plan, { lifecycle: 'paused', pause: 'starter' });
           if (body.action === 'resume')
@@ -264,6 +267,13 @@ test(
           if (body.action === 'pause') listed = [plans.waitlist, plans.budget, plans.later];
           json = { id: plan.id, version: plan.version, added: [], yielded: false };
         } else if (plan) {
+          if (plan === plans.waitlist && staleDetail) {
+            const json = staleDetail;
+            staleDetail = null;
+            return route.fulfill({ json });
+          }
+          if (plan === plans.waitlist && plan.lifecycle === 'paused')
+            return freshDetail.promise.then(() => route.fulfill({ json: plan }));
           if (failRead?.id === plan.id) {
             return route.fulfill({
               status: failRead.status,
@@ -349,7 +359,13 @@ test(
       if (shots) await page.screenshot({ path: `${shots}/plan-desktop.png` });
 
       await canvas.getByRole('button', { name: 'Pause plan' }).click();
-      await canvas.getByRole('button', { name: 'Resume plan' }).waitFor();
+      await canvas.getByText('Paused', { exact: true }).first().waitFor({ timeout: 5000 });
+      if (shots) await page.screenshot({ path: `${shots}/plan-sync.png` });
+      assert.equal(await canvas.getByRole('button', { name: 'Pause plan' }).count(), 0);
+      assert.equal(await canvas.getByText('Write the waitlist page copy and layout').count(), 0);
+      assert.equal(await canvas.getByText('No tasks have been added yet.').count(), 0);
+      freshDetail.resolve();
+      await canvas.getByRole('button', { name: 'Resume plan' }).waitFor({ timeout: 5000 });
       await page.getByRole('region', { name: 'Plan: Draft the launch email' }).waitFor();
       assert.equal(
         await panel.getByRole('tab', { name: 'Draft the launch email' }).count(),
@@ -419,6 +435,8 @@ test(
       assert.equal(await later.getByRole('button', { name: 'Resume plan' }).count(), 0);
       failRead = null;
       await later.getByRole('button', { name: 'Load details again' }).click();
+      await later.getByRole('button', { name: 'Resume plan' }).waitFor();
+      failRead = { id: plans.budget.id, status: 404 };
       await later.getByRole('button', { name: 'Resume plan' }).click();
       await later.getByRole('button', { name: 'Pause plan' }).waitFor();
       await later.getByText('Couldn’t refresh this plan’s details.').waitFor({ state: 'detached' });
@@ -431,7 +449,6 @@ test(
         'a control after a failed refresh uses the listed version',
       );
 
-      failRead = { id: plans.budget.id, status: 404 };
       await page
         .getByRole('region', { name: 'Plan: Research competitor pricing' })
         .getByRole('button', { name: 'Open plan' })
@@ -461,6 +478,7 @@ test(
       const listedVersion = plans.budget.version;
       await blocked.getByRole('button', { name: 'Stop plan' }).click();
       await page.getByRole('alertdialog').getByRole('button', { name: 'Stop plan' }).click();
+      await blocked.getByText('Stopped', { exact: true }).waitFor();
       await blocked.getByRole('button', { name: 'Stop plan' }).waitFor({ state: 'detached' });
       assert.deepEqual(
         [controls.at(-1).plan, controls.at(-1).action, controls.at(-1).expectedVersion],
