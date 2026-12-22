@@ -179,7 +179,7 @@ function fixtures() {
       uuid(102),
       'Research competitor pricing',
       [task('collect', 'Collect public pricing pages', { state: 'ready' })],
-      { lifecycle: 'paused', pause: 'budget' },
+      { lifecycle: 'paused', pause: 'budget', contentRevision: 2 },
     ),
     later: view(uuid(103), 'Draft the launch email', [task('draft', 'Draft the email', { state: 'running' })]),
   };
@@ -260,7 +260,7 @@ test(
           if (plan === plans.waitlist && body.action === 'pause') staleDetail = structuredClone(plan);
           controls.push({ plan: plan.title, ...body });
           if (body.action === 'pause') Object.assign(plan, { lifecycle: 'paused', pause: 'starter' });
-          if (body.action === 'resume')
+          if (body.action === 'resume' || body.action === 'approve')
             Object.assign(plan, { lifecycle: 'active', pause: null, budget: body.budget ?? plan.budget });
           if (body.action === 'stop') Object.assign(plan, { lifecycle: 'stopped', pause: null });
           plan.version += 1;
@@ -389,14 +389,14 @@ test(
       );
 
       const pricing = page.getByRole('region', { name: 'Plan: Research competitor pricing' });
-      await pricing.getByRole('button', { name: 'Add budget and resume' }).click();
+      await pricing.getByRole('button', { name: 'Approve with added budget' }).click();
       await pricing.getByRole('button', { name: 'Pause plan' }).waitFor();
       assert.deepEqual(
         controls.map(({ plan, action, budget }) => [plan, action, budget]),
         [
           ['Build a waitlist', 'pause', undefined],
           ['Build a waitlist', 'stop', undefined],
-          ['Research competitor pricing', 'resume', { toolCalls: 600, activeMilliseconds: 3600000, credits: 600 }],
+          ['Research competitor pricing', 'approve', { toolCalls: 600, activeMilliseconds: 3600000, credits: 600 }],
         ],
       );
       assert.equal(new Set(controls.map(control => control.requestId)).size, 3);

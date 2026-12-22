@@ -1239,6 +1239,16 @@ async fn select_plan(
     Ok(None)
 }
 
+fn auto_applied_plans_sql(common_version: i32) -> &'static str {
+    if common_version < 175 {
+        "jsonb_array_length(p.manifest->'plans')=1 \
+         AND p.manifest#>>'{plans,0,input,kind}' IN ('schema','import')"
+    } else {
+        "NOT EXISTS (SELECT 1 FROM jsonb_array_elements(p.manifest->'plans') item \
+         WHERE COALESCE(item#>>'{input,kind}','') NOT IN ('schema','import'))"
+    }
+}
+
 fn table_plan_approval_receipt_sql(schema: &str, common_version: i32) -> String {
     if common_version < 149 {
         return "false".to_owned();
@@ -1248,13 +1258,13 @@ fn table_plan_approval_receipt_sql(schema: &str, common_version: i32) -> String 
          WHERE receipt.call_id=p.id AND receipt.conversation_id=p.conversation_id AND receipt.turn_id=p.turn_id \
            AND receipt.action='create-table' AND receipt.result->>'digest'=p.digest \
            AND receipt.result->>'decision'='plan-approval' \
-           AND jsonb_array_length(p.manifest->'plans')=1 \
-           AND p.manifest#>>'{{plans,0,input,kind}}' IN ('schema','import') \
+           AND {} \
            AND EXISTS (SELECT 1 FROM {} ap \
              JOIN {} apa ON apa.plan_id=ap.id AND apa.revision=ap.content_revision \
              WHERE ap.conversation_id=p.conversation_id AND ap.starter_user_id=p.user_id \
                AND ap.starter_membership_id=p.membership_id AND ap.lifecycle='active'))",
         qualified(schema, "tf_action_review_receipts"),
+        auto_applied_plans_sql(common_version),
         qualified(schema, "tf_agent_plans"),
         qualified(schema, "tf_agent_plan_approvals"),
     )
@@ -1270,10 +1280,10 @@ fn table_policy_receipt_sql(schema: &str, common_version: i32) -> String {
            AND (policy.mode='auto' OR (policy.mode='ask' AND NOT ('create-table'=ANY(policy.actions)))) \
          WHERE receipt.call_id=p.id AND receipt.conversation_id=p.conversation_id AND receipt.turn_id=p.turn_id \
            AND receipt.action='create-table' AND receipt.result->>'digest'=p.digest \
-           AND jsonb_array_length(p.manifest->'plans')=1 \
-           AND p.manifest#>>'{{plans,0,input,kind}}' IN ('schema','import'))",
+           AND {})",
         qualified(schema, "tf_action_review_receipts"),
         qualified(schema, "tf_action_review"),
+        auto_applied_plans_sql(common_version),
     );
     if common_version < 149 {
         return workspace_policy;

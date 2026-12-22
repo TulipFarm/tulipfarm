@@ -22,7 +22,7 @@ export type PrivateBudReview = {
 };
 
 const explicitPreviewOptOut =
-  /\b(?:preview(?:\s+(?:it|this|first|only|before))?|dry[\s-]run|(?:don't|don’t|do\s+not|without)\s+(?:sav(?:e|ing)|creat(?:e|ing)|activat(?:e|ing)|publish(?:ing)?|apply(?:ing)?|commit(?:ting)?|persist(?:ing)?)|(?:just|only)\s+(?:a\s+)?(?:preview|review\s+card)|for\s+(?:my|our)\s+(?:review|approval|confirmation)|(?:wait\s+for\s+me\s+to|ask\s+me\s+before)\s+(?:sav|creat|activat|publish|apply|approv)|(?:review|approve|confirm)\s+(?:it|this|that)\s+(?:first|before)|before\s+(?:creating|saving|activating|publishing|applying))\b|\bfor\s+(?:review|approval|confirmation)(?:\s+first\b|\s*[.,!]|$)/i;
+  /\b(?:preview(?:\s+(?:it|this|first|only|before))?|dry[\s-]run|would\s+look\s+like|(?:don't|don’t|do\s+not|without)\s+(?:sav(?:e|ing)|creat(?:e|ing)|activat(?:e|ing)|publish(?:ing)?|apply(?:ing)?|commit(?:ting)?|persist(?:ing)?)|(?:just|only)\s+(?:a\s+)?(?:preview|review\s+card)|for\s+(?:my|our)\s+(?:review|approval|confirmation)|(?:wait\s+for\s+me\s+to|ask\s+me\s+before)\s+(?:sav|creat|activat|publish|apply|approv)|(?:review|approve|confirm)\s+(?:it|this|that)\s+(?:first|before)|before\s+(?:creating|saving|activating|publishing|applying))\b|\bfor\s+(?:review|approval|confirmation)(?:\s+first\b|\s*[.,!]|$)/i;
 
 const previewOnlyPhrase =
   /\b(?:preview|dry[\s-]run|mock[\s-]?up|prototype|hypothetical|imaginary|in[\s-]chat|would\s+look\s+like|(?:don't|don’t|do\s+not|never|without)\s+(?:creat(?:e|ing)|sav(?:e|ing)|mak(?:e|ing)|build(?:ing)?|apply(?:ing)?|commit(?:ting)?|persist(?:ing)?|publish(?:ing)?|writ(?:e|ing))|(?:just|only)\s+(?:a\s+)?(?:draft|preview|proposal|example|plan|sketch|outline|show)|(?:show|explain|describe|outline|sketch|illustrate)\s+(?:me|us)|for\s+(?:my|our|your)\s+(?:review|approval|confirmation)|(?:let\s+me|wait\s+for\s+me\s+to|ask\s+me\s+(?:to|before)|confirm\s+with\s+me|check\s+with\s+me)|(?:review|approve|confirm)\s+(?:it|this|that)\s+(?:first|before)|before\s+(?:creating|saving|building|making|applying))\b|\bfor\s+(?:review|approval|confirmation)(?:\s+first\b|\s*[.,!]|$)/i;
@@ -97,6 +97,11 @@ const explicitActionConfirmPhrase =
 const saveDraftOnlyPhrase =
   /\b(?:save\s+(?:(?:it|this|that)\s+)?(?:as\s+)?(?:a\s+)?draft|draft\s+only|without\s+activat(?:ing|ion)|keep\s+(?:it\s+)?(?:inactive|off|disabled)|do\s+not\s+activate|don't\s+activate|don’t\s+activate)\b/i;
 
+const activationOptOut =
+  /\b(?:(?:don['’]t|do\s+not|never|without|not)\s+(?:be\s+|yet\s+)?(?:activat\w*|enabl\w*|start\w*\s+(?:it|yet|(?:the|this)\s+agent)\b|turn\w*\s+(?:(?:it|(?:the|this)\s+agent)\s+)?on\b)|(?:leave|leaving|keep|keeping|create|save|make)\s+(?:it|this|(?:the|this)\s+agent)\s+(?:inactive|disabled|off|paused|as\s+a\s+draft)|(?:stay|keep|leave|save)\s+(?:inactive|disabled)|(?:create|make|build|add|save|set\s+up)\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:new\s+)?(?:inactive|disabled|paused)\s+(?:\w+\s+)?agent|agent\s+as\s+a\s+draft|draft\s+only|I(?:['’]ll|\s+will)\s+(?:activate|enable|start\s+it|turn\s+(?:it\s+)?on))\b/i;
+const newAgentRequest =
+  /\b(?:create|build|make|set\s+up|add|want|need)\s+(?:me\s+)?(?:an?|another|one\s+more)\s+(?:[\w-]+\s+){0,6}agent\b/i;
+
 const explicitSaveVerb = /\bsave\b/i;
 const explicitActivateVerb = /\b(?:activate|enable|turn\s+(?:it\s+)?on|publish)\b/i;
 const bulkConfirmPhrase =
@@ -110,6 +115,12 @@ const chatPreApprovalDeclinePhrase =
 
 const explicitChatPreApprovalPhrase =
   /\b(?:pre[\s-]?approved|already\s+an?\s+approved\b|(?:it\s+is|it['’]s|this\s+is|that\s+is|request\s+is|action\s+is)\s+(?:already\s+)?approved\b|approved\s+(?:from\s+my\s+side|by\s+me|on\s+my\s+end|already)\b|you\s+have\s+my\s+(?:approval|permission)|i\s+(?:pre[\s-]?)?approve\s+(?:this|it|that)\b|without\s+(?:my\s+|requiring\s+|asking\s+for\s+|needing\s+|waiting\s+for\s+)?(?:approval|confirmation|review)\b|no\s+(?:approval|confirmation|review)\s+(?:needed|required|necessary)\b|(?:don't|don’t|do\s+not)\s+(?:ask|wait)(?:\s+me)?\s+for\s+(?:approval|confirmation|review)\b|skip\s+(?:the\s+)?(?:approval|confirmation|review)(?:\s+step)?\b)/i;
+
+const autoHoldPhrase =
+  /\b(?:(?:don['’]t|do\s+not|never|without)\s+(?:\w+\s+)?(?:send|run|execut|e-?mail|messag|repl[yi]|post|call|proceed|merg|push|open|comment|submit|submis|publish|shar[ei]|forward|book|invit|creat|delet|cancel|clos[ei])\w*|(?:just|only)\s+(?:draft|write|prepare|compose|preview|show)|draft\s+only|sav(?:e|ing)\s+(?:(?:it|this|that|the\s+\w+)\s+)?(?:as|to|in)\s+(?:(?:a|my|the)\s+)?drafts?|draft\s+(?:me\s+)?(?:an?|the)\s+(?:[\w-]+\s+){0,3}(?:e-?mail|reply|message|response)\b(?![\s\S]*\bsend\b)|let\s+me\s+(?:see|review|check|read|look|approve)|show\s+(?:me|it)\b[^.!?]*\b(?:first|before)|before\s+(?:you\s+send|sending)|I(?:['’]ll|\s+will)\s+(?:send|post|merge|submit|publish|share)|for\s+my\s+(?:review|approval)|hold\s+off|not\s+yet|wait\s+for\s+me|(?:check|confirm)\s+with\s+me|ask\s+me\s+(?:first|before))\b/i;
+
+const holdReleasePhrase =
+  /\b(?:send|run|execute|merge|push|submit|publish|share|forward|book|invite|open|close|create|delete|cancel|proceed|go\s+ahead|do\s+it|post\s+(?:it|this|that|the)|(?:e-?mail|message|call)\s+(?:him|her|them|it)|reply\s+to|comment\s+on)\b|^\s*(?:yes|yep|yeah|sure|ok(?:ay)?|approved|lgtm|looks\s+good)[\s.!]*$/i;
 
 const explicitActionExecuteConfirmPhrase =
   /\b(?:send\s+it|run\s+it|execute\s+it|post\s+it|call\s+it|go\s+ahead(?:\s+and\s+(?:send|run|execute|post|call|apply|do))?|approve\s+and\s+(?:send|run|execute|post|call|apply)|(?:send|run|execute|post|approve)\s+(?:this|that|the)\s+(?:email|message|event|action|proposal|request|call|batch|change|changes|one)\b|(?:send|run|execute|post|approve)\s+(?:this|that|both|all|them)\b)\b/i;
@@ -147,7 +158,11 @@ export async function verifyChatPreApproval(
   if (!origin || typeof runtime.transaction !== 'function') return false;
   return withHuman(runtime, workspaceId, actor, 'read', async tx => {
     const turn = await activeAuthoringTurn(tx, origin.conversationId, origin.turnId, actor, true);
-    return Boolean(turn?.text && explicitChatPreApproval(turn.text));
+    if (!turn?.text) return false;
+    if (explicitChatPreApproval(turn.text)) return true;
+    if (!(tx.commonVersion >= 113) || explicitPreviewOptOut.test(turn.text)) return false;
+    if ((await readReviewPolicy(tx)).mode !== 'auto') return false;
+    return !(await stillDeclined(tx, origin.conversationId, actor, turn, autoHoldPhrase, [holdReleasePhrase]));
   });
 }
 
@@ -289,6 +304,7 @@ async function activeAuthoringTurn(
 }
 
 export const planApprovalAutoApplyVersion = 149;
+export const unlimitedAutoAuthoringVersion = 175;
 
 const planAutoApprovalActions = new Set<ReviewAction>([
   'create-table',
@@ -405,6 +421,30 @@ async function agentIntent(
   return { activate, choice: answer ? `${request}\n${answer}` : request };
 }
 
+async function stillDeclined(
+  tx: AgentTransaction,
+  conversationId: string,
+  actor: HumanActor,
+  turn: { text: string; sequence: number },
+  declined: RegExp,
+  released: RegExp[],
+): Promise<boolean> {
+  const name = (s: string) => relation(tx, s);
+  const { rows } = await tx.client.query<{ text: string | null }>(
+    `SELECT (SELECT string_agg(p.text,' ' ORDER BY p.ordinal) FROM ${name('tf_conversation_parts')} p
+       WHERE p.message_id=m.id AND p.kind='text') AS text
+     FROM ${name('tf_conversation_messages')} m
+     WHERE m.conversation_id=$1 AND m.membership_id=$2 AND m.author_kind='human' AND m.sequence<$3
+     ORDER BY m.sequence DESC LIMIT 20`,
+    [conversationId, actor.membershipId, turn.sequence],
+  );
+  for (const text of [turn.text, ...rows.map(row => row.text ?? '')]) {
+    if (declined.test(text)) return true;
+    if (released.some(phrase => phrase.test(text))) return false;
+  }
+  return false;
+}
+
 export async function policyWrite(
   runtime: AgentStorage,
   privateBud: PrivateBudReview | undefined,
@@ -413,12 +453,12 @@ export async function policyWrite(
   input: unknown,
   write?: (
     bound: AgentStorage,
-    tx: AgentTransaction,
+    tx: AgentTransaction & { commonVersion: number },
     revision: number,
     activate: boolean,
     choice: string,
   ) => Promise<Record<string, unknown> | null>,
-  options?: { update?: boolean },
+  options?: { update?: boolean; keepInactive?: boolean },
 ): Promise<{ result: Record<string, unknown> } | { review: true } | { eligible: true } | null> {
   const { actor, origin, workspaceId, callId } = context;
   if (!privateBud || !origin) return null;
@@ -434,12 +474,21 @@ export async function policyWrite(
     if (!turn?.text) return null;
     const chatPreApproved = explicitChatPreApproval(turn.text);
     if (!approvedPlan && !chatPreApproved && policy.mode === 'legacy') return null;
+    const unlimited = tx.commonVersion >= unlimitedAutoAuthoringVersion;
     const receipts = name('tf_action_review_receipts');
     const inputDigest = await digestJson(input);
     const old = (
       await tx.client.query(
-        `SELECT call_id,input_digest,result FROM ${receipts} WHERE turn_id=$1 AND action=$2 AND (call_id=$3 OR NOT $4)`,
-        [origin.turnId, action, callId, row || approvedPlan || chatPreApproved],
+        `SELECT call_id,input_digest,result FROM ${receipts} WHERE turn_id=$1 AND action=$2
+         AND (call_id=$3 OR NOT $4 OR ($5 AND input_digest=$6)) ORDER BY (call_id=$3) DESC LIMIT 1`,
+        [
+          origin.turnId,
+          action,
+          callId,
+          row || approvedPlan || (unlimited && (chatPreApproved || policy.mode === 'auto')),
+          !row,
+          inputDigest,
+        ],
       )
     ).rows[0];
     if (old) {
@@ -464,7 +513,16 @@ export async function policyWrite(
       action === 'create-agent'
         ? await agentIntent(tx, origin.conversationId, actor, turn, options?.update === true)
         : { activate: false, choice: turn.text };
-    const result = await write(bound, tx, policy.revision, intent.activate, intent.choice);
+    const activate =
+      intent.activate ||
+      (action === 'create-agent' &&
+        policy.mode === 'auto' &&
+        !options?.keepInactive &&
+        !(await stillDeclined(tx, origin.conversationId, actor, turn, activationOptOut, [
+          explicitActivateVerb,
+          newAgentRequest,
+        ])));
+    const result = await write(bound, tx, policy.revision, activate, intent.choice);
     if (!result) {
       logPolicyFallback(action, 'write-declined');
       return null;

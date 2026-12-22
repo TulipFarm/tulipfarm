@@ -1017,6 +1017,7 @@ export function createAgentPlans(
         if (command.action === 'approve') {
           if (!revisions) throw new PlanGraphError('invalid-transition');
           if (command.contentRevision !== plan.contentRevision) throw new AgentPlanError('revision-conflict');
+          if (command.budget && plan.lifecycle !== 'paused') throw new PlanGraphError('invalid-transition');
         } else if (
           (command.action === 'start' && revisions) ||
           (command.action === 'resume' && pause === 'awaiting-approval')
@@ -1053,7 +1054,7 @@ export function createAgentPlans(
             await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_plans')} SET execution='execute' WHERE id=$1`, [
               plan.id,
             ]);
-          if (command.action === 'resume' && command.budget) {
+          if ((command.action === 'resume' || command.action === 'approve') && command.budget) {
             const budget = command.budget;
             if (
               budget.toolCalls < plan.budget.toolCalls ||
@@ -1067,7 +1068,15 @@ export function createAgentPlans(
                 budget,
               ]);
               lifecycleChanges.push({ op: 'budget', from: plan.budget, to: budget });
-              if (previous !== null) await recordRevision(tx, plan.id, previous, 'starter', actor.membershipId);
+              const revision =
+                previous === null ? null : await recordRevision(tx, plan.id, previous, 'starter', actor.membershipId);
+              if (revision !== null)
+                await tx.client.query(
+                  `INSERT INTO ${relation(tx, 'tf_agent_plan_approvals')} (plan_id,revision,approved_by_membership_id,time_zone,request_id)
+                  SELECT plan_id,$2,$3,time_zone,$4 FROM ${relation(tx, 'tf_agent_plan_approvals')}
+                  WHERE plan_id=$1 AND revision=$5 ORDER BY approved_at DESC LIMIT 1`,
+                  [plan.id, revision, actor.membershipId, randomUUID(), plan.contentRevision],
+                );
             }
           }
           lifecycleChanges.push({ op: 'lifecycle', to: 'active' });

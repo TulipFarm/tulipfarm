@@ -1254,7 +1254,7 @@ test('Auto mode auto-saves new workflows inactive even with activate: true and a
   t.after(() => f.close());
   const { workspace: w, store, runtime } = f;
   const service = createWorkflows(runtime);
-  const runTurn = async (chatId, text, call) => {
+  const runTurn = async (chatId, text, ...calls) => {
     const sent = await store.send(w.id, w.userId, chatId, {
       commandId: randomUUID(),
       messageId: randomUUID(),
@@ -1262,7 +1262,7 @@ test('Auto mode auto-saves new workflows inactive even with activate: true and a
     });
     let output;
     const executor = createConversationExecutor(runtime, async input => {
-      if (call)
+      for (const call of calls)
         output = (
           await input.executeTool(
             call.tool,
@@ -1275,7 +1275,7 @@ test('Auto mode auto-saves new workflows inactive even with activate: true and a
             call,
           )
         ).result;
-      return { text: call ? 'Done.' : 'What schedule should it use?', sources: [] };
+      return { text: calls.length ? 'Done.' : 'What schedule should it use?', sources: [] };
     });
     assert.equal(
       await executor.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 }),
@@ -1343,6 +1343,14 @@ test('Auto mode auto-saves new workflows inactive even with activate: true and a
   const [afterUpdate] = (await service.list(w.id, w.userId)).filter(item => item.id === direct.workflowId);
   assert.equal(afterUpdate.enabled, true);
   assert.equal(afterUpdate.definition.name, 'Weekday review (updated)');
+
+  const toggleChat = randomUUID();
+  await store.create(w.id, w.userId, { chatId: toggleChat, commandId: randomUUID() });
+  const toggle = activate => ({ tool: 'workflows.draft', workflowId: direct.workflowId, activate });
+  const enabledNow = async () =>
+    (await service.list(w.id, w.userId)).find(item => item.id === direct.workflowId).enabled;
+  const on = await runTurn(toggleChat, 'Turn it off and on again.', toggle(false), toggle(true));
+  assert.deepEqual([on.status, on.enabled, await enabledNow()], ['saved', true, true]);
 
   const followUpChat = randomUUID();
   await store.create(w.id, w.userId, { chatId: followUpChat, commandId: randomUUID() });

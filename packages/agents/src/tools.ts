@@ -22,6 +22,7 @@ import {
   policyWrite,
   verifyChatActionConfirmation,
   verifyChatDraftDecision,
+  unlimitedAutoAuthoringVersion,
   verifyChatPreApproval,
   type PrivateBudReview,
 } from './chat-action-review.ts';
@@ -801,17 +802,22 @@ export function createChatTools(
             }),
           ),
         );
-        const plan = input.plans.length === 1 && input.plans[0];
-        if (plan && (plan.kind === 'schema' || plan.kind === 'import') && !input.revises && !deferred.length) {
-          const isUpdate = plan.kind === 'import' || plan.expectedRevision !== null;
+        const [firstPlan] = input.plans;
+        if (firstPlan && input.plans.every(item => item.kind === 'schema' || item.kind === 'import')) {
+          const isUpdate = input.plans.every(item => item.kind === 'import' || item.expectedRevision !== null);
           const applied = await policyWrite(
             runtime,
             privateBud,
             context,
             'create-table',
             input,
-            async bound => {
-              const url = await privateBud!.link(workspaceId, 'tables', plan.tableId);
+            async (bound, tx) => {
+              if (
+                tx.commonVersion < unlimitedAutoAuthoringVersion &&
+                (input.plans.length > 1 || input.revises || deferred.length)
+              )
+                return null;
+              const url = await privateBud!.link(workspaceId, 'tables', firstPlan.tableId);
               if (!url) return null;
               const result = await createChatTableProposals(bound, objects).propose(
                 workspaceId,
@@ -824,7 +830,8 @@ export function createChatTools(
               return {
                 id: result.id,
                 digest: result.digest,
-                tableId: plan.tableId,
+                tableId: firstPlan.tableId,
+                ...(input.plans.length > 1 ? { tableIds: input.plans.map(item => item.tableId) } : {}),
                 url,
                 status: 'saving',
                 decision: 'workspace-policy',
@@ -837,7 +844,13 @@ export function createChatTools(
           );
           if (applied && 'result' in applied) {
             const { url: _publicationLink, ...output } = applied.result;
-            return output;
+            if (!deferred.length || 'error' in output) return output;
+            return {
+              ...output,
+              deferredPlans: deferred,
+              deferredInstruction:
+                'The records and import plans listed in deferredPlans target a table that is still being created. Propose them once the table is ready. Do not ask the person to approve the table.',
+            };
           }
         }
         const result = await proposals.propose(workspaceId, actor, callId, context.origin, input);
@@ -1196,7 +1209,7 @@ export function createChatTools(
                 'Link to the agent. Check agents.status with the setup command and setup=true when present, otherwise the definition command. Do not repeat the save. Report activation only when setup is active. A blocked setup can still have a saved definition.',
             });
           },
-          { update: updating },
+          { update: updating, keepInactive: updating && !input.expectedActivationIds?.length },
         );
         if (applied && 'result' in applied) return applied.result;
         return createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, origin, proposal);

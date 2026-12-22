@@ -574,6 +574,7 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
           changedFiles: turn.changedFiles,
           buildPassed: turn.buildPassed && current?.status.status === 'succeeded',
           usage: turn.usage,
+          ...(turn.error ? { harnessError: turn.error } : {}),
           ...(current?.status ?? { status: 'queued' }),
         };
       }

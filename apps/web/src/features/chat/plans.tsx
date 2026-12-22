@@ -81,7 +81,7 @@ export type PlanDetail = PlanView;
 type PlanTask = PlanView['tasks'][number];
 type PlanControl =
   | { action: 'start' }
-  | { action: 'approve'; contentRevision: number; timeZone: string }
+  | { action: 'approve'; contentRevision: number; timeZone: string; budget?: PlanView['budget'] }
   | { action: 'pause' }
   | { action: 'resume'; budget?: PlanView['budget'] }
   | { action: 'stop' };
@@ -1183,12 +1183,14 @@ function PlanControls({
     budget.credits === current.credits &&
     budget.toolCalls === current.toolCalls &&
     budget.activeMilliseconds === current.activeMilliseconds;
+  const unapproved = !!revision && view.approval?.revision !== revision;
   const approve = () =>
     revision &&
     void run({
       action: 'approve',
       contentRevision: revision,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ...(paused && budget && { budget }),
     });
   const run = async (control: PlanControl) => {
     const key = `${control.action}:${view.version}`;
@@ -1263,11 +1265,19 @@ function PlanControls({
               size="sm"
               variant={demotePrimary ? 'outline' : 'default'}
               disabled={!!busy || atMaximum || view.pause === 'starter-access'}
-              aria-busy={busy === 'resume'}
-              onClick={() => void run(budget ? { action: 'resume', budget } : { action: 'resume' })}
+              aria-busy={busy === 'resume' || busy === 'approve'}
+              onClick={() => (unapproved ? approve() : void run({ action: 'resume', ...(budget && { budget }) }))}
             >
               <PlayIcon size="sm" aria-hidden="true" />
-              {busy === 'resume' ? 'Resuming…' : budget ? 'Add budget and resume' : 'Resume plan'}
+              {busy === 'resume' || busy === 'approve'
+                ? 'Resuming…'
+                : unapproved
+                  ? budget
+                    ? 'Approve with added budget'
+                    : 'Approve and resume'
+                  : budget
+                    ? 'Add budget and resume'
+                    : 'Resume plan'}
             </Button>
           )
         ) : (

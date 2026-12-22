@@ -23,7 +23,7 @@ import { conversationFixture } from '../../conversations/test/fixture.ts';
 import { tableDefinition } from '../../tables/test/fixture.ts';
 import { createActionReviewService } from '@tulipfarm/workspaces/action-review';
 
-test('direct private Bud queues one new table per turn and honors a saved table review rule', async t => {
+test('direct private Bud saves every requested table in Auto and honors a saved table review rule', async t => {
   const f = await conversationFixture();
   t.after(() => f.close());
   const { workspace: w, runtime } = f;
@@ -31,10 +31,10 @@ test('direct private Bud queues one new table per turn and honors a saved table 
   const team = (await f.db.platform.query(`SELECT id FROM ${f.table('tf_teams')} WHERE name='_everyone'`)).rows[0].id;
   await f.db.platform.query(`UPDATE ${f.table('tf_soul_head')} SET revision=$1 WHERE id=1`, ['a'.repeat(40)]);
   const tools = createChatTools(runtime, { privateBud: { link: async (_, kind, id) => `/test/${kind}/${id}` } });
-  async function request(text) {
+  async function request(text, who = actor) {
     const conversationId = randomUUID();
-    await f.store.create(w.id, w.userId, { chatId: conversationId, commandId: randomUUID() });
-    const { turnId } = await f.store.send(w.id, w.userId, conversationId, {
+    await f.store.create(w.id, who.userId, { chatId: conversationId, commandId: randomUUID() });
+    const { turnId } = await f.store.send(w.id, who.userId, conversationId, {
       model: 'gpt-astra',
       messageId: randomUUID(),
       commandId: randomUUID(),
@@ -72,33 +72,62 @@ test('direct private Bud queues one new table per turn and honors a saved table 
   assert.equal(queued.url, undefined);
   assert.deepEqual(await direct.invoke(), queued);
   assert.equal((await direct.invoke('Orders revised', callId)).error, 'idempotency-conflict');
-  assert.equal((await direct.invoke('Orders revised')).status, 'pending');
+  const related = [
+    tableDefinition({ owningTeamId: team, label: 'Suppliers' }),
+    tableDefinition({ owningTeamId: team, label: 'Shipments' }),
+  ];
+  const many = (
+    await tools.invokeWithSources(
+      { workspaceId: w.id, actor, callId: randomUUID(), origin: direct.origin },
+      {
+        tool: 'tables.propose',
+        input: JSON.stringify({
+          plans: related.map(target => ({
+            kind: 'schema',
+            tableId: target.id,
+            expectedRevision: null,
+            dependsOn: [],
+            target,
+            transforms: { outputs: [] },
+          })),
+        }),
+      },
+    )
+  ).result;
+  assert.equal(many.status, 'saving', JSON.stringify(many));
+  assert.equal(many.decision, 'workspace-policy');
+  assert.deepEqual([...many.tableIds].sort(), related.map(target => target.id).sort());
   const advance = createTableExecution({
     ...tableExecutionAccess,
     resolveMigrationCredential: async () => f.db.login(w, 'migration'),
   });
+  const commits = ['b', 'd', 'e'].map(digit => digit.repeat(40));
   const publish = createTablePublication({
     runtime,
     ...tableExecutionAccess,
     prepareRevision: async input => ({
-      commit: 'b'.repeat(40),
+      commit: commits.shift(),
       parentCommit: input.expectedParentCommit,
       bundle: { key: `test/${input.commandId}`, sha256: 'c'.repeat(64) },
       projection: { definition: input.definition },
     }),
   });
-  let state;
-  for (let i = 0; i < 10 && state !== 'completed' && state !== 'blocked'; i++) {
-    state = await advance(w.id, queued.id);
-    if (state === 'publish') await publish(w.id, queued.id);
+  for (const id of [queued.id, many.id]) {
+    let state;
+    for (let i = 0; i < 20 && state !== 'completed' && state !== 'blocked'; i++) {
+      state = await advance(w.id, id);
+      if (state === 'publish') await publish(w.id, id);
+    }
+    assert.equal(state, 'completed');
   }
-  assert.equal(state, 'completed');
-  assert.ok(
+  assert.equal(
     (
-      await f.db.platform.query(`SELECT applied_revision FROM ${f.table('tf_table_catalog')} WHERE id=$1`, [
-        direct.target.id,
-      ])
-    ).rows[0]?.applied_revision,
+      await f.db.platform.query(
+        `SELECT id FROM ${f.table('tf_table_catalog')} WHERE id=ANY($1::uuid[]) AND applied_revision IS NOT NULL`,
+        [[direct.target.id, ...related.map(target => target.id)]],
+      )
+    ).rowCount,
+    3,
   );
   assert.equal(
     (await (await request('Show me what a table named Orders would look like.')).invoke()).status,
@@ -106,8 +135,8 @@ test('direct private Bud queues one new table per turn and honors a saved table 
   );
 
   const settings = createActionReviewService({ runtime });
-  async function addRow(value) {
-    const { origin } = await request(`Can you add ${value} to Orders?`);
+  async function addRow(value, table = direct.target, revision = 'b'.repeat(40), who = actor) {
+    const { origin } = await request(`Can you add ${value} to ${table.label}?`, who);
     const callId = randomUUID();
     await f.db.platform.query(
       `INSERT INTO ${f.table('tf_conversation_tool_calls')}(id,conversation_id,turn_id,sequence,tool,status) VALUES ($1,$2,$3,1,'rows.create','running')`,
@@ -115,17 +144,52 @@ test('direct private Bud queues one new table per turn and honors a saved table 
     );
     return (
       await tools.invokeWithSources(
-        { workspaceId: w.id, actor, callId, origin },
+        { workspaceId: w.id, actor: who, callId, origin },
         {
           tool: 'rows.create',
-          tableId: direct.target.id,
-          expectedAppliedRevision: 'b'.repeat(40),
-          values: { [direct.target.fields[0].id]: { kind: 'text', value } },
+          tableId: table.id,
+          expectedAppliedRevision: revision,
+          values: { [table.fields[0].id]: { kind: 'text', value } },
         },
       )
     ).result;
   }
   assert.ok((await addRow('Acme')).id);
+  const member = { kind: 'human', userId: randomUUID(), membershipId: randomUUID() };
+  const crew = randomUUID();
+  await f.db.platform.query(`INSERT INTO ${f.table('tf_memberships')}(id,user_id,role) VALUES($1,$2,'member')`, [
+    member.membershipId,
+    member.userId,
+  ]);
+  await f.db.platform.query(`INSERT INTO ${f.table('tf_teams')}(id,name) VALUES($1,'Crew')`, [crew]);
+  await f.db.platform.query(`INSERT INTO ${f.table('tf_member_teams')}(membership_id,team_id) VALUES($1,$2)`, [
+    member.membershipId,
+    crew,
+  ]);
+  for (const table of related) {
+    await f.db.platform.query(
+      `INSERT INTO ${f.table('tf_grants')}(team_id,asset_id,permission) VALUES($1,$2,'table.row.create'),($1,$2,'table.row.read')`,
+      [crew, table.id],
+    );
+    const { applied_revision: revision } = (
+      await f.db.platform.query(`SELECT applied_revision FROM ${f.table('tf_table_catalog')} WHERE id=$1`, [table.id])
+    ).rows[0];
+    for (const [writer, value] of [
+      [actor, 'Pine'],
+      [member, 'Birch'],
+    ]) {
+      const row = await addRow(value, table, revision, writer);
+      assert.ok(row.id, JSON.stringify(row));
+      for (const reader of [actor, member]) {
+        const { origin } = await request(`Show ${value}.`, reader);
+        const { result } = await tools.invokeWithSources(
+          { workspaceId: w.id, actor: reader, callId: randomUUID(), origin },
+          { tool: 'rows.get', tableId: table.id, expectedAppliedRevision: revision, recordId: row.id },
+        );
+        assert.deepEqual(result.values[table.fields[0].id], { kind: 'text', value }, JSON.stringify(result));
+      }
+    }
+  }
   const rule = 'ask before creating a table or an agent';
   const { revision, confirmation } = await settings.preview(w.id, w.userId, { rule });
   await settings.save(w.id, w.userId, { mode: 'ask', expectedRevision: revision, confirmation, rule });
@@ -146,7 +210,7 @@ test('direct private Bud queues one new table per turn and honors a saved table 
         `SELECT call_id FROM ${f.table('tf_action_review_receipts')} WHERE action='create-table'`,
       )
     ).rowCount,
-    1,
+    2,
   );
   assert.equal(
     (await f.db.platform.query(`SELECT proposal_id FROM ${f.table('tf_table_proposal_decisions')}`)).rowCount,

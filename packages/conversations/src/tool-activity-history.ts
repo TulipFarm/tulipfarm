@@ -121,13 +121,19 @@ export const tableProposalSupersededCondition = (table: (name: string) => string
           OR (jsonb_typeof(np->'before')='null' AND jsonb_typeof(op->'before')='null'
             AND lower(btrim(np->'after'->>'label'))=lower(btrim(op->'after'->>'label')))))))`;
 
+function autoAppliedPlans(version: number) {
+  if (version < 175)
+    return `jsonb_array_length(p.manifest->'plans')=1 AND p.manifest#>>'{plans,0,input,kind}' IN ('schema','import')`;
+  return `NOT EXISTS (SELECT 1 FROM jsonb_array_elements(p.manifest->'plans') item
+      WHERE COALESCE(item#>>'{input,kind}','') NOT IN ('schema','import'))`;
+}
+
 export function tablePlanApprovalReceipt(table: (name: string) => string, version: number, current = false) {
   if (version < 149) return 'false';
   return `EXISTS (SELECT 1 FROM ${table('tf_action_review_receipts')} receipt
     WHERE receipt.call_id=p.id AND receipt.conversation_id=p.conversation_id AND receipt.turn_id=p.turn_id
     AND receipt.action='create-table' AND receipt.result->>'digest'=p.digest
-    AND receipt.result->>'decision'='plan-approval' AND jsonb_array_length(p.manifest->'plans')=1
-    AND p.manifest#>>'{plans,0,input,kind}' IN ('schema','import')
+    AND receipt.result->>'decision'='plan-approval' AND ${autoAppliedPlans(version)}
     ${
       current
         ? `AND EXISTS (SELECT 1 FROM ${table('tf_agent_plans')} ap
@@ -148,8 +154,7 @@ export function tablePolicyReceipt(table: (name: string) => string, version: num
         : ''
     }
     WHERE receipt.call_id=p.id AND receipt.conversation_id=p.conversation_id AND receipt.turn_id=p.turn_id
-    AND receipt.action='create-table' AND receipt.result->>'digest'=p.digest AND jsonb_array_length(p.manifest->'plans')=1
-    AND p.manifest#>>'{plans,0,input,kind}' IN ('schema','import'))`;
+    AND receipt.action='create-table' AND receipt.result->>'digest'=p.digest AND ${autoAppliedPlans(version)})`;
   if (version < 149) return workspacePolicy;
   return `(${workspacePolicy} OR ${tablePlanApprovalReceipt(table, version, current)})`;
 }

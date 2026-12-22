@@ -16,7 +16,7 @@ import { actionReviewApi, type ReviewSettings, type ReviewPreview } from './acti
 import './action-review.css';
 
 const permissionModes = [
-  { value: 'auto', label: 'Auto', description: 'Bud saves eligible changes without asking.' },
+  { value: 'auto', label: 'Auto', description: 'Bud saves changes, runs code and uses connected apps without asking.' },
   { value: 'ask', label: 'Ask for permissions', description: 'Bud asks before changes that match your prompt.' },
 ];
 
