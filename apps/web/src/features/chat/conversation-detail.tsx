@@ -308,7 +308,7 @@ export function ConversationDetail({
   const text = validContent ? chatDocumentText(validContent) : '';
   const composerInput = useRef<RichTextEditorHandle>(null);
   const composerFileInput = useRef<HTMLInputElement>(null);
-  useComposerFocus(composerInput, visible && !compact, draft ? 'new' : chatId);
+  useComposerFocus(composerInput, visible && !compact && read.state.kind === 'ready', draft);
   const canvas = useCanvas();
   useLiveBrowserOpening(workspace.id, chatId, activityTools, privateChat && !compact);
   const { setOpen: setNavigationOpen } = useSidebar();

@@ -1,7 +1,10 @@
+import type { RichTextEditorHandle } from '@tulipfarm/sprout/rich-text-editor';
 import { useEffect, useRef, type RefObject } from 'react';
 import { handleComposerSlash } from './composer-focus';
 
-export function useComposerFocus(input: RefObject<{ focus: () => void } | null>, enabled: boolean, chatKey: string) {
+const editorFrames = 60;
+
+export function useComposerFocus(input: RefObject<RichTextEditorHandle | null>, enabled: boolean, newChat: boolean) {
   useEffect(() => {
     if (!enabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -11,10 +14,23 @@ export function useComposerFocus(input: RefObject<{ focus: () => void } | null>,
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [enabled, input]);
-  const focusedKey = useRef<string | null>(null);
+  const focused = useRef(false);
   useEffect(() => {
-    if (!enabled || focusedKey.current === chatKey) return;
-    focusedKey.current = chatKey;
-    input.current?.focus();
-  }, [enabled, chatKey, input]);
+    if (!newChat) focused.current = false;
+    if (!enabled || !newChat || focused.current || window.matchMedia('(pointer: coarse)').matches) return;
+    const before = document.activeElement;
+    let frame = 0;
+    const focus = (frames: number) => {
+      const active = document.activeElement;
+      const moved = active !== before && active !== document.body && !active?.matches('[data-slot="chat-title"]');
+      if (!moved && !input.current?.editor() && frames > 1) {
+        frame = requestAnimationFrame(() => focus(frames - 1));
+        return;
+      }
+      focused.current = true;
+      if (!moved) input.current?.focus();
+    };
+    focus(editorFrames);
+    return () => cancelAnimationFrame(frame);
+  }, [enabled, newChat, input]);
 }
