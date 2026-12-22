@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { currentTerm } from '@tulipfarm/config/legacy-terms';
 import { createWorkspaceSchema } from './contracts.ts';
-import { operationDefinitionSchema } from './operation-contracts.ts';
+import { operationDefinitionSchema, operationInputSchema } from './operation-contracts.ts';
 import { onboardingGoalIds, onboardingPersonas, onboardingWorkAreaIds, starterAgentIds } from './onboarding-catalog.ts';
 
 export const onboardingTokenSchema = z.string().regex(/^[a-f0-9]{64}$/);
@@ -85,11 +85,8 @@ export const onboardingDetailsSchema = createWorkspaceSchema
     profile: onboardingProfileSchema.optional(),
   })
   .strict();
-export const saveOnboardingDetailsSchema = onboardingDetailsSchema
-  .extend({
-    slug: onboardingDetailsSchema.shape.slug.optional(),
-  })
-  .strict();
+export const onboardingInputSchema = onboardingDetailsSchema.extend({ operation: operationInputSchema.optional() });
+export const saveOnboardingDetailsSchema = onboardingInputSchema.partial({ slug: true });
 export const saveOnboardingSchema = z
   .object({
     token: onboardingTokenSchema,

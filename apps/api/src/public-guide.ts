@@ -11,7 +11,7 @@ import {
   helloHelperRequestSchema,
   helloHelperTurnSchema,
 } from '@tulipfarm/agents/onboarding-helper';
-import { onboardingDetailsSchema, onboardingTokenSchema } from '@tulipfarm/workspaces/onboarding-contracts';
+import { onboardingInputSchema, onboardingTokenSchema } from '@tulipfarm/workspaces/onboarding-contracts';
 import { helloOnboardingAgent } from './hello-onboarding-agent.ts';
 import {
   businessLookupRequestSchema,
@@ -34,7 +34,7 @@ import { requestBoundaryError } from './security.ts';
 const sessionSchema = z.strictObject({ challengeToken: z.string().min(1).max(2048) });
 const signupFields = {
   token: onboardingTokenSchema,
-  details: onboardingDetailsSchema,
+  details: onboardingInputSchema,
   challengeToken: z.string().min(1).max(2048),
 };
 const signupSchema = z.discriminatedUnion('method', [

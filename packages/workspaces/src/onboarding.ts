@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { suggestWorkspaceSlug, workspaceSlugError } from './contracts.ts';
 import {
   onboardingDetailsSchema,
+  onboardingInputSchema,
   onboardingDraftSchema,
   onboardingProfileSchema,
   type OnboardingDetails,
@@ -94,7 +95,7 @@ export async function saveOnboarding(pool: Pool, token: string, details: SaveOnb
     return saved;
   }
   const autoSlug = !details.slug;
-  const resolved = onboardingDetailsSchema.parse({
+  const resolved = onboardingInputSchema.parse({
     ...details,
     slug: details.slug ?? (await pickWorkspaceSlug(pool, details.name)),
     ...(autoSlug ? { autoSlug: true } : { autoSlug: undefined }),
