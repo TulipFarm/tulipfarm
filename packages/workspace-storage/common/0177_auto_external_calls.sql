@@ -97,3 +97,4 @@ BEGIN
   RETURN NEW;
 END $function$;
 REVOKE ALL ON FUNCTION {{schema}}.tf_mcp_validate_claim() FROM PUBLIC;
+GRANT SELECT ON {{schema}}.tf_action_review TO {{confirmation}};
