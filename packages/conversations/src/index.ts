@@ -21,6 +21,7 @@ import { googleToolActivity } from './google-tool-activity.ts';
 import { browserNotOpened } from './browser-receipts.ts';
 import { apiCallReceipt, executionReceipt, toolPresentation } from './tool-activity.ts';
 import {
+  storedPrivateQuestion,
   storedToolActivity,
   storedToolPresentation,
   waitingRowDraft,
@@ -1294,12 +1295,16 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
             const generated = origins.get(message.id);
             if (generated && retained.success) row.sources = mergeSources([...retained.data, ...generated]);
             if (!(await canReadToolDetails(tx, actor, row.sources, row.output, chat.projectId ? chatId : undefined))) {
+              const privateQuestion = storedPrivateQuestion(row);
               message.tools.push(
                 toolReceiptSchema.parse({
                   id: row.id,
                   tool: row.tool,
                   status: row.status,
                   presentation: { label: 'Used a tool', brand: null },
+                  ...(privateQuestion
+                    ? { activityStatus: privateQuestion.status, activityDetail: privateQuestion.detail }
+                    : {}),
                   ...(row.row_draft_id ? { rowDraftId: row.row_draft_id } : {}),
                 }),
               );

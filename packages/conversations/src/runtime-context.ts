@@ -539,7 +539,8 @@ export async function loadTurnContext(
             if (hidden) hidden.text = '';
             continue;
           }
-          for (const dependency of row.sources)
+          for (const dependency of row.sources) {
+            if (chat.project_id && dependency.kind === 'creation-team') continue;
             inherited.push(
               ownerOnly &&
                 dependency.kind === 'private-conversation' &&
@@ -547,6 +548,7 @@ export async function loadTurnContext(
                 ? { ...dependency, snapshot: true }
                 : dependency,
             );
+          }
         }
         if (rows.length !== assistants.length && !chat.project_id) inherited.push({ kind: 'unknown' });
         if (chat.slack) {

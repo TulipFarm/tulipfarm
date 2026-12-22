@@ -1174,8 +1174,7 @@ impl Policy {
                         )
                         .await;
                 }
-                !project
-                    && required_permissions.is_none()
+                required_permissions.is_none()
                     && read_proof.is_none()
                     && self
                         .integration(
@@ -1191,7 +1190,7 @@ impl Policy {
                 if matches!(local, Local::McpIntegration { .. }) {
                     denial = MCP;
                 }
-                self.local(w, local, project).await?
+                self.local(w, local, project, context).await?
             }
         };
         Ok((!ok).then_some(denial))
@@ -1342,6 +1341,7 @@ impl Policy {
         w: &WorkspaceTx<'_>,
         local: Local,
         project: bool,
+        context: Context,
     ) -> Result<bool, EntryError> {
         let project_allowed = matches!(
             local,
@@ -1350,6 +1350,12 @@ impl Policy {
                 | Local::TableSchema { .. }
                 | Local::TulipfarmFile { .. }
                 | Local::LibraryFile { .. }
+                | Local::Project { .. }
+                | Local::WorkspaceSkill { .. }
+                | Local::AgentDefinition { .. }
+                | Local::CreationTeam { .. }
+                | Local::WorkflowDefinition { .. }
+                | Local::WorkflowProvider { .. }
         );
         if project && !project_allowed {
             return Ok(false);
@@ -1413,6 +1419,7 @@ impl Policy {
             {
                 return Ok(false);
             }
+            Local::CreationTeam { .. } if project && context == Context::Reply => return Ok(true),
             Local::WorkflowProvider { generation, .. } if generation <= 0 => return Ok(false),
             Local::TulipfarmFile { ref read, .. }
             | Local::LibraryFile {

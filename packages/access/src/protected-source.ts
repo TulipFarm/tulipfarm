@@ -156,6 +156,7 @@ export async function chatReviewClosure(
   tx: AuthorizationTransaction,
   actor: HumanActor,
   sources: readonly SourceDependency[],
+  options: Parameters<typeof protectedSourceClosure>[3] = {},
 ): Promise<SourceDependency[]> {
   const direct = new Set(
     (
@@ -164,12 +165,14 @@ export async function chatReviewClosure(
         await protectedSourceClosure(
           tx,
           sources.filter(source => source.kind !== 'private-conversation'),
+          undefined,
+          options,
         ),
       )
     ).map(source => JSON.stringify(source)),
   );
   const closure: SourceDependency[] = [];
-  for (const source of await currentTableRevisions(tx, await protectedSourceClosure(tx, sources)))
+  for (const source of await currentTableRevisions(tx, await protectedSourceClosure(tx, sources, undefined, options)))
     if (direct.has(JSON.stringify(source)) || (await tableSourceReadable(tx, actor, source))) closure.push(source);
   return closure;
 }

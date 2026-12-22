@@ -72,20 +72,20 @@ const rowPermissions: [RegExp, string][] = [
 ];
 
 const adminTableDenial =
-  'Access denied. As a workspace admin you already have every table permission, so a table or file this step used changed or isn’t available to this chat. Ask again to retry.';
+  'This step was refused, and it didn’t change anything. Your admin role already includes full access to tables, so your role isn’t the cause. We don’t know the exact reason. Start a new chat and ask again.';
 
 export function deniedDetail(tool: string, { admin = false }: Viewer = {}) {
   if (admin && /^(tables|schema|rows)\./.test(tool)) return adminTableDenial;
   if (tool === 'files.read')
     return 'Access denied. You can’t open this file. Ask its owner to share it with you, then ask again.';
   if (admin)
-    return 'Access denied. Something this step used changed or isn’t available to this chat, such as a file, table or connected account. Ask again to retry.';
+    return 'This step was refused, so it wasn’t completed. We don’t know the exact reason. Start a new chat and ask again.';
   if (tool === 'tables.propose' || tool.startsWith('tables.import.'))
     return `Access denied. This change needs a table permission you don’t have, such as Create tables for the owning team, or Manage schema, Read rows, Create rows, Update rows or Delete rows on the table. ${tableAccessStep}`;
   const rows = rowPermissions.find(([pattern]) => pattern.test(tool))?.[1];
   if (rows) return `Access denied. This step needs ${rows} on the table. ${tableAccessStep}`;
   if (/^(tables|schema)\./.test(tool)) return `Access denied. This step needs access to the table. ${tableAccessStep}`;
-  return 'Access denied. Your role doesn’t allow this step. Ask a workspace admin to give you the access it needs, or ask someone who has it to do it.';
+  return 'This step was refused, so it wasn’t completed. We don’t know the exact reason, but it may be your access. Ask a workspace admin to check that you have the access this step needs. If you do, start a new chat and ask again.';
 }
 
 function webDetail(tool: Tool, viewer: Viewer) {
