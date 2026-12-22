@@ -165,6 +165,7 @@ export function AgentEditor({
   const [showErrors, setShowErrors] = useState(false);
   const [parseFailed, setParseFailed] = useState(false);
   const [baseRevision, setBaseRevision] = useState(detail?.savedRevision ?? null);
+  const [baseDraft, setBaseDraft] = useState(draft);
   const [live, setLive] = useState<Awaited<ReturnType<typeof activateRevision>> | null>(null);
   const [review, setReview] = useState<
     | { kind: 'save'; input: AgentInput; activation: Omit<RevisionActivation, 'savedRevision'> }
@@ -210,6 +211,7 @@ export function AgentEditor({
       handled.current = latestCommand.commandId;
       if (!needsPoll) void changed(id);
       setBaseRevision(latestCommand.savedRevision);
+      setBaseDraft(draft);
       setFinished(true);
       const intent = activateAfterSave.current;
       activateAfterSave.current = null;
@@ -217,7 +219,7 @@ export function AgentEditor({
         void activation.submit({ ...intent, savedRevision: latestCommand.savedRevision });
       if (onAccepted) onAccepted(latestCommand);
     }
-  }, [latestCommand, needsPoll, changed, id, refresh, onAccepted]);
+  }, [latestCommand, needsPoll, changed, id, refresh, onAccepted, draft]);
   const update = (change: Partial<DefinitionDraft>) => setDraft(current => ({ ...current, ...change }));
   const continueEditing = () => {
     setCommand(null);
@@ -232,6 +234,15 @@ export function AgentEditor({
     (status.state.kind === 'loading' || (status.state.kind === 'ready' && status.state.data.status === 'preparing'));
   const commandUnknown = needsPoll && (status.state.kind === 'error' || status.state.kind === 'unavailable');
   const changedElsewhere = !finished && baseRevision !== (detail?.savedRevision ?? null);
+  const dirty =
+    !finished && (JSON.stringify(draft) !== JSON.stringify(baseDraft) || (!detail && teamId !== 'personal'));
+  useEffect(() => {
+    if (!detail || !changedElsewhere || dirty || command || review || write.state.kind !== 'idle') return;
+    const current = savedDraft(detail);
+    setBaseDraft(current);
+    setDraft(current);
+    setBaseRevision(detail.savedRevision);
+  }, [detail, changedElsewhere, dirty, command, review, write.state.kind]);
   const save: ButtonState =
     write.state.kind === 'sending' || commandPending || activation.state.kind === 'sending'
       ? { kind: 'busy' }
@@ -251,8 +262,6 @@ export function AgentEditor({
               }
             : { kind: 'ready' };
   const locked = save.kind !== 'ready';
-  const dirty =
-    !finished && (JSON.stringify(draft) !== JSON.stringify(savedDraft(detail)) || (!detail && teamId !== 'personal'));
   const errors = showErrors ? agentDraftErrors(draft) : {};
   const browserError = showErrors && browsing ? parseBrowserSites(draft.browserSites).error : undefined;
   if (concealed) return <UnsavedChanges dirty={dirty || write.state.kind === 'uncertain'} />;
@@ -842,6 +851,7 @@ export function AgentEditor({
             variant="outline"
             onClick={() => {
               setBaseRevision(detail.savedRevision);
+              setBaseDraft(savedDraft(detail));
               setDraft(savedDraft(detail));
               setCommand(null);
               write.reset();
@@ -853,6 +863,7 @@ export function AgentEditor({
             variant="outline"
             onClick={() => {
               setBaseRevision(detail.savedRevision);
+              setBaseDraft(savedDraft(detail));
               setCommand(null);
               write.reset();
             }}

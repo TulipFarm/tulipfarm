@@ -959,3 +959,80 @@ test('Built-in pi coding runs work without a connected subscription plan and par
   );
   assert.match(planRequiredMessage('pi'), /built-in model API key/);
 });
+
+test('runCodingJob passes workspace cache mount and snapshotTemplate when supported', async () => {
+  const workspaceId = randomUUID();
+  const calls = [];
+  const data = Buffer.from(summary({})).toString('base64');
+  const backend = {
+    descriptor: {
+      capabilities: {
+        isolation: 'microvm',
+        network: 'public-only',
+        hardDeadlines: true,
+        reconnect: true,
+        previews: false,
+        secrets: true,
+        volumes: true,
+        snapshots: true,
+      },
+      profiles: [profile],
+      templates: ['claude-code'],
+    },
+    prepare: async input => {
+      calls.push(input);
+      return { state: 'ready' };
+    },
+    inspect: async () => ({ state: 'ready' }),
+    destroy: async () => ({ state: 'stopped' }),
+    startJob: async () => ({ state: 'completed', exitCode: 0 }),
+    inspectJob: async () => ({ state: 'completed', exitCode: 0 }),
+    stopJob: async () => ({ state: 'cancelled' }),
+    readOutput: async function* () {
+      yield { kind: 'chunk', sequence: 1, stream: 'stdout', data };
+      yield { kind: 'end', sequence: 2 };
+    },
+    listFiles: async function* () {},
+    readFile: async function* () {},
+    writeFile: async () => {},
+    removeFile: async () => {},
+  };
+
+  await runCodingJob(backend, configuration, {
+    workspaceId,
+    areaId: randomUUID(),
+    repository: 'octo/app',
+    task: 'Test caching',
+    branch: 'main',
+    agent: 'claude-code',
+    planToken,
+    githubToken,
+    snapshotTemplate: 'tf-warm-abc123-1',
+  });
+  assert.deepEqual(calls[0].cache, {
+    key: `workspace:${workspaceId}`,
+    path: '/cache',
+    sizeGiB: 10,
+    onConflict: 'skip',
+  });
+  assert.equal(calls[0].snapshotTemplate, 'tf-warm-abc123-1');
+
+  await runCodingJob(backend, configuration, {
+    workspaceId,
+    areaId: randomUUID(),
+    repository: 'octo/app',
+    task: 'Test cache opt-out',
+    branch: 'main',
+    agent: 'claude-code',
+    planToken,
+    githubToken,
+    cache: false,
+  });
+  assert.equal(calls[1].cache, undefined);
+  assert.equal(calls[1].snapshotTemplate, undefined);
+
+  const script = codingRunScript('claude-code');
+  assert.match(script, /if \[ -d \/cache \] && \[ -w \/cache \]; then/);
+  assert.match(script, /PNPM_STORE_DIR=\/cache\/pnpm-store/);
+  assert.match(script, /if \[ -d "\$work\/repo\/\.git" \]; then/);
+});

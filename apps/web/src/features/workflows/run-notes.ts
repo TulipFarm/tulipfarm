@@ -91,6 +91,10 @@ export function runOrderReference(input: unknown, source: string) {
 }
 
 const runErrors: Record<string, string> = {
+  'refund-spending-limit':
+    'The spending limit blocked the simulated refund. Check available funds and holds, then get new approval before resubmitting.',
+  'campaign-spending-limit':
+    'Campaign blocked by the spending limit. Check available funds and outstanding holds before requesting a new publication.',
   'http-outcome-unresolved':
     'An HTTP request may have changed data in the other system, but TulipFarm did not receive confirmation. It was not sent again. Check that system using the operation ID on the step before running the workflow again.',
   'transform-input-invalid': 'The workflow couldn’t prepare the data. Check for missing or invalid input values.',

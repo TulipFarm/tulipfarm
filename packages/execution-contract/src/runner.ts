@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type {
   ExecutionAllocation,
   ExecutionBackend,
+  ExecutionCacheMount,
   ExecutionCommand,
   ExecutionConfiguration,
   ExecutionJob,
@@ -75,6 +76,9 @@ export async function prepareExecutionAllocation(
     deadline: string;
     secrets?: readonly ExecutionSecret[] | undefined;
     idleSeconds?: number | undefined;
+    env?: Readonly<Record<string, string>> | undefined;
+    cache?: ExecutionCacheMount | undefined;
+    snapshotTemplate?: string | undefined;
   },
   signal: AbortSignal,
 ) {
@@ -88,6 +92,9 @@ export async function prepareExecutionAllocation(
       workspaceId: input.workspaceId,
       ...(input.secrets?.length ? { secrets: input.secrets } : {}),
       ...(input.idleSeconds ? { idleSeconds: input.idleSeconds } : {}),
+      ...(input.env && Object.keys(input.env).length ? { env: input.env } : {}),
+      ...(input.cache ? { cache: input.cache } : {}),
+      ...(input.snapshotTemplate ? { snapshotTemplate: input.snapshotTemplate } : {}),
     },
     { signal },
   );

@@ -48,6 +48,7 @@ import {
   type WakeAfterRunner,
   type WorkflowOptions,
   type WorkflowProviders,
+  type SpendingReason,
   type WorkflowTransactionRunner,
 } from './service-helpers.ts';
 
@@ -179,6 +180,7 @@ export function createWorkflowExecution(deps: {
     agent?: {
       work: AgentWork;
       handoff?: string;
+      reason?: SpendingReason;
       taskId?: string | undefined;
       result?: Awaited<ReturnType<AgentTaskClient['result']>> | undefined;
       failed?: boolean;
@@ -578,7 +580,7 @@ export function createWorkflowExecution(deps: {
             agent.work.stepId === step.id &&
             agent.work.request?.requestId === task.request?.requestId
           )
-            return failStep('agent-handoff-required', agent.handoff, 'blocked');
+            return failStep(agent.reason ?? 'agent-handoff-required', agent.handoff, 'blocked');
           if (agent && agent.work.request?.requestId === task.request?.requestId && agent.failed)
             return fail('agent-task-unavailable');
           if (agent && agent.work.taskId === task.taskId && agent.failed) return fail('agent-task-unavailable');
@@ -911,6 +913,7 @@ export function createWorkflowExecution(deps: {
     if (progress.kind === 'agent') {
       let agentOutcome: {
         handoff?: string;
+        reason?: SpendingReason;
         taskId?: string | undefined;
         result?: Awaited<ReturnType<AgentTaskClient['result']>> | undefined;
         failed?: true;
@@ -918,7 +921,13 @@ export function createWorkflowExecution(deps: {
       try {
         if (progress.request) {
           const installed = await options.installedAgent?.({ ...progress, request: progress.request });
-          if (installed?.status === 'blocked') agentOutcome = { handoff: installed.text };
+          if (installed?.status === 'blocked')
+            agentOutcome = {
+              handoff: installed.text,
+              ...(installed.reason === 'campaign-spending-limit' || installed.reason === 'refund-spending-limit'
+                ? { reason: installed.reason }
+                : {}),
+            };
           else if (installed) agentOutcome = installed.status === 'failed' ? { failed: true } : { result: installed };
           else if (typeof options.agentTasks?.start !== 'function') agentOutcome = { failed: true };
           else {

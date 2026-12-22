@@ -44,6 +44,7 @@ import { modelFamilyEnabled } from './model-availability.ts';
 import type { ModelEnvironment } from './model-environment.ts';
 import type { ModelFamilyEligibility } from './model-policy-contracts.ts';
 import { relation, type AgentStorage, type AgentTransaction } from './store.ts';
+import { repeatedProcedures, saveProcedure } from './skill-learning.ts';
 
 export const agentLessonsCommonVersion = 102;
 const compatibility = { minimum: agentLessonsCommonVersion, maximum: commonCompatibility.maximum };
@@ -415,6 +416,8 @@ export function createAgentLessonLearning(options: {
         await finish(workspaceId, job, learned?.keys ?? null, learned?.complete ?? false);
         if (learned?.complete) done++;
       }
+      const drafts = await transaction(workspaceId, repeatedProcedures);
+      for (const draft of drafts.slice(0, batch)) await saveProcedure(runtime, workspaceId, draft);
       return done;
     },
   };

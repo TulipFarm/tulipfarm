@@ -345,6 +345,14 @@ function skillImportOutput(row: { tool: string; status: string; output?: unknown
     !['skills.draft', 'skills.import', 'skills.import.status', 'skills.import.select'].includes(row.tool)
   )
     return {};
+  if (row.tool === 'skills.draft') {
+    const saved = z
+      .object({
+        result: z.object({ status: z.literal('saved'), skillId: uuidSchema, skillName: z.string().min(1) }),
+      })
+      .safeParse(row.output);
+    if (saved.success) return { savedSkill: { id: saved.data.result.skillId, name: saved.data.result.skillName } };
+  }
   const output = z.object({ result: z.object({ importId: uuidSchema }) }).safeParse(row.output);
   return output.success ? { importId: output.data.result.importId } : {};
 }

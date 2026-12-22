@@ -338,7 +338,10 @@ export type WorkflowOptions = ProviderOptions & {
     stepId: string;
     request: Parameters<AgentTaskClient['start']>[2];
   }) => Promise<
-    { status: 'completed'; text: string } | { status: 'blocked'; text: string } | { status: 'failed' } | undefined
+    | { status: 'completed'; text: string }
+    | { status: 'blocked'; text: string; reason?: SpendingReason }
+    | { status: 'failed' }
+    | undefined
   >;
   agentSteps?: boolean;
   agentResultReadable?: AgentResultReadable;
@@ -375,6 +378,7 @@ export type WorkflowOptions = ProviderOptions & {
   gmailFetch?: typeof fetch;
 };
 
+export type SpendingReason = 'campaign-spending-limit' | 'refund-spending-limit';
 export type WorkflowProviders = ReturnType<typeof createWorkflowProviders>;
 export type WorkflowTransactionRunner = <T>(
   workspaceId: string,

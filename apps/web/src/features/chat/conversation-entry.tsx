@@ -519,6 +519,7 @@ export function ConversationTools({
           tool =>
             succeeded(tool) &&
             !tool.importId &&
+            !tool.savedSkill &&
             !tool.memoryChange &&
             ([
               'agents.draft',
@@ -568,6 +569,13 @@ export function ConversationTools({
         .map(tool => (
           <IntegrationCard key={tool.id} workspaceId={workspace.id} slug={workspace.slug} card={tool.integration!} />
         ))}
+      {message.tools.map(({ id, savedSkill }) =>
+        savedSkill ? (
+          <Link key={id} to="/$workspaceSlug/skills/$skillId" params={{ workspaceSlug: slug, skillId: savedSkill.id }}>
+            {savedSkill.name}
+          </Link>
+        ) : null,
+      )}
       {message.tools
         .filter(tool => tool.status === 'completed' && tool.importId)
         .map(tool => (

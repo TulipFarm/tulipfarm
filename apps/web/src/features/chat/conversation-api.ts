@@ -170,6 +170,7 @@ const messageSchema = z.object({
         fileId: z.uuid().optional(),
         fileIds: z.array(z.uuid()).max(64).optional(),
         importId: z.uuid().optional(),
+        savedSkill: z.object({ id: z.uuid(), name: z.string() }).optional(),
         followUpId: z.uuid().optional(),
         googleProposalId: z.uuid().optional(),
         tableProposal: z.literal(true).optional(),
