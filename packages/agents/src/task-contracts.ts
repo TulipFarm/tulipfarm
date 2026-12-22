@@ -117,6 +117,7 @@ export type TaskPauseReason = z.infer<typeof taskPauseReasonSchema>;
 export const taskFailureReasonSchema = z.enum(['authority-revoked', 'internal']);
 export type TaskFailureReason = z.infer<typeof taskFailureReasonSchema>;
 export const taskSummarySchema = taskReceiptSchema.extend({
+  suggestedSkill: z.object({ id: uuidSchema, name: z.string() }).optional(),
   pauseReason: taskPauseReasonSchema.nullish(),
   failureReason: taskFailureReasonSchema.nullish(),
   waitingOn: z.enum(['browser']).nullish(),

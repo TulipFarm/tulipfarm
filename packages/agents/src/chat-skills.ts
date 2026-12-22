@@ -3,6 +3,7 @@ import type { ChatSkills } from '@tulipfarm/conversations/skill-invocations';
 import { skillIdSchema } from './skills.ts';
 import { procedureSelectionSchema } from './workspace-skill-contracts.ts';
 import { resolveProcedures } from './workspace-skills.ts';
+export { chatProcedure } from './skill-learning.ts';
 
 export const chatSkills: ChatSkills = {
   async resolve(tx, actor, invocation) {
