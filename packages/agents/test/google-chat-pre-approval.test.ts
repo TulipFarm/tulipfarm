@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { GoogleLifecycleError } from '@tulipfarm/google-workspace/operations';
+import { verifyChatPreApproval } from '../src/chat-action-review.ts';
 import { invokeGoogleTool } from '../src/google-tools.ts';
 
 const workspaceId = '00000000-0000-4000-8000-000000000001';
@@ -20,13 +21,36 @@ const sendOperation = {
   body: 'Test email',
 };
 
-function runtimeForTurn(turn: { prompt: string; mode?: 'default' | 'planning'; createdAt?: string; status?: string }) {
+function runtimeForTurn(turn: {
+  prompt: string;
+  mode?: 'default' | 'planning';
+  createdAt?: string;
+  status?: string;
+  policy?: 'auto' | 'ask';
+  earlier?: readonly string[];
+}) {
   return {
     transaction: async (_wsId: string, _compat: unknown, fn: (tx: unknown) => Promise<unknown>) => {
       const tx = {
         schema: 'ws_test',
+        ...(turn.policy ? { commonVersion: 175 } : {}),
         client: {
           query: async (sql: string) => {
+            if (sql.includes('tf_action_review')) {
+              const ask = turn.policy === 'ask';
+              return {
+                rowCount: 1,
+                rows: [
+                  {
+                    mode: turn.policy,
+                    revision: 1,
+                    rule: ask ? 'Ask before creating tables' : null,
+                    interpretation: ask ? 'Ask before creating tables' : null,
+                    actions: ask ? ['create-table'] : [],
+                  },
+                ],
+              };
+            }
             if (sql.includes('tf_conversation_turns')) {
               if (turn.mode === 'planning') {
                 return { rowCount: 0, rows: [] };
@@ -41,6 +65,10 @@ function runtimeForTurn(turn: { prompt: string; mode?: 'default' | 'planning'; c
                   },
                 ],
               };
+            }
+            if (sql.includes('tf_conversation_messages')) {
+              const rows = (turn.earlier ?? []).map(text => ({ text }));
+              return { rowCount: rows.length, rows };
             }
             return {
               rowCount: 1,
@@ -90,6 +118,44 @@ test('google.propose executes immediately when the active human chat turn explic
   assert.equal(result.error, undefined);
   assert.equal((result.data as { preApproved?: boolean }).preApproved, true);
   assert.equal((result.data as { id?: string }).id, proposalId);
+});
+
+test('external actions follow the workspace approval mode', async () => {
+  const cases = [
+    { prompt: 'Send a test email to test@example.com.', policy: 'auto', runs: true },
+    { prompt: 'Cancel my 3pm meeting and email Sam. Can you do that?', policy: 'auto', runs: true },
+    { prompt: 'Write the email but do not send it yet.', policy: 'auto', runs: false },
+    { prompt: 'Email Sam, but ask me before publishing.', policy: 'auto', runs: false },
+    { prompt: 'Draft an email to Sam and send it.', policy: 'auto', runs: true },
+    { prompt: 'Create a draft PR for the fix.', policy: 'auto', runs: true },
+    { prompt: "Don't email Sam yet, just write it.", policy: 'auto', runs: false },
+    { prompt: 'Do not merge the PR.', policy: 'auto', runs: false },
+    { prompt: 'Write a reply to Sam but save it as a draft.', policy: 'auto', runs: false },
+    { prompt: 'Write the email, let me see it first.', policy: 'auto', runs: false },
+    { prompt: 'Just draft an email to Sam.', policy: 'auto', runs: false },
+    { prompt: 'Make it shorter.', earlier: ['Do not send the email yet.'], policy: 'auto', runs: false },
+    { prompt: 'Yes, go ahead.', earlier: ['Do not send the email yet.'], policy: 'auto', runs: true },
+    { prompt: 'Create the issue after my approval.', policy: 'auto', runs: false },
+    { prompt: 'Send the email once I approve it.', policy: 'auto', runs: false },
+    { prompt: 'Merge it only when I’ve reviewed the diff.', policy: 'auto', runs: false },
+    { prompt: 'This needs my sign-off before it goes out.', policy: 'auto', runs: false },
+    { prompt: 'Yes, go ahead.', earlier: ['Create the issue after my approval.'], policy: 'auto', runs: true },
+    { prompt: 'Send the email without asking for my approval.', policy: 'auto', runs: true },
+    {
+      prompt: 'Add a subject line.',
+      earlier: ['Send it now.', 'Do not send the email yet.'],
+      policy: 'auto',
+      runs: true,
+    },
+    { prompt: 'Send a test email to test@example.com.', policy: 'auto', mode: 'planning', runs: false },
+    { prompt: 'Send a test email to test@example.com.', policy: 'ask', runs: false },
+  ] as const;
+  for (const { runs, ...turn } of cases)
+    assert.equal(
+      await verifyChatPreApproval(runtimeForTurn(turn) as never, workspaceId, actor, origin),
+      runs,
+      turn.prompt,
+    );
 });
 
 test('google.propose stays on review card for ordinary requests and planning mode', async () => {

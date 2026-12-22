@@ -51,6 +51,8 @@ export const APP_TURN_TIMEOUT_MS = 10 * 60 * 1000;
 
 export const APP_HARNESS_RESULT_MARKER = 'TULIPFARM_APP_TURN ';
 
+const ERROR_OUTPUT_CHARS = 2000;
+
 export type AppHarnessPlanAvailability = {
   readonly 'claude-code': boolean;
   readonly codex: boolean;
@@ -123,11 +125,6 @@ export function resolveAppHarness(
   if (available.codex) return 'codex';
   if (available.copilot) return 'copilot';
   return 'pi';
-}
-
-export function spawnboxTemplateForHarness(harness: AppHarnessKind): string {
-  if (harness === 'pi') return 'pi';
-  return 'coding';
 }
 
 export function buildAppAgentsMd(input: {
@@ -353,7 +350,7 @@ export function buildAppHarnessScript(input: {
     'mkdir -p "$WORKDIR"',
     'cd "$WORKDIR"',
     'if [ ! -d .git ]; then',
-    '  git init -b main >/dev/null 2>&1',
+    '  git init -b main >/dev/null',
     '  git config user.name "TulipFarm App Builder"',
     '  git config user.email "apps@tulipfarm.ai"',
     'fi',
@@ -392,6 +389,7 @@ export function buildAppHarnessScript(input: {
     `${harnessInvocation(input.harness, input.model)} || HARNESS_EXIT=$?`,
     'rm -f .mcp.json',
     'BUILD_OK=1',
+    'rm -f /tmp/typecheck.log /tmp/build.log "$RUN_ROOT/.tulipfarm/out.bundle"',
     'if [ -f package.json ] && [ -d node_modules ]; then',
     '  npm run typecheck >/tmp/typecheck.log 2>&1 || BUILD_OK=0',
     '  if [ "$BUILD_OK" = "1" ]; then npm run build >/tmp/build.log 2>&1 || BUILD_OK=0; fi',
@@ -417,7 +415,7 @@ export function buildAppHarnessScript(input: {
     );
   }
   lines.push(
-    `node -e 'const out={exitCode:Number(process.argv[1]||0),buildPassed:process.argv[2]==="1",commitSha:process.argv[3]||null,changedFiles:(process.argv[4]||"").split("\\n").filter(Boolean)};process.stdout.write(${JSON.stringify(APP_HARNESS_RESULT_MARKER)}+JSON.stringify(out)+"\\n");' "$HARNESS_EXIT" "$BUILD_OK" "$AFTER_SHA" "$CHANGED"`,
+    `node -e 'const fs=require("node:fs");const read=f=>{try{return fs.readFileSync(f)}catch{return null}};const bundle=read(process.argv[5]);const out={exitCode:Number(process.argv[1]||0),buildPassed:process.argv[2]==="1",commitSha:process.argv[3]||null,changedFiles:(process.argv[4]||"").split("\\n").filter(Boolean),log:process.argv[2]==="1"?"":String(read("/tmp/build.log")??read("/tmp/typecheck.log")??"").slice(-${ERROR_OUTPUT_CHARS}),bundle:bundle&&{size:bundle.length,sha256:require("node:crypto").createHash("sha256").update(bundle).digest("hex")}};process.stdout.write(${JSON.stringify(APP_HARNESS_RESULT_MARKER)}+JSON.stringify(out)+"\\n");' "$HARNESS_EXIT" "$BUILD_OK" "$AFTER_SHA" "$CHANGED" "$RUN_ROOT/.tulipfarm/out.bundle"`,
   );
   return lines.join('\n');
 }
@@ -586,11 +584,20 @@ export async function runAppHarnessTurn(
   const baseProfile = input.configuration
     ? resolveExecutionProfileForMemory(input.configuration, { memoryMiB: input.memoryMiB, cpuMillis: input.cpuMillis })
     : (backend.descriptor.profiles[0] ?? { id: 'default', resources: { kind: 'shared' as const } });
-  const desiredTemplate = spawnboxTemplateForHarness(input.harness);
-  const availableTemplates = backend.descriptor.templates;
-  const chosenTemplate =
-    !availableTemplates || availableTemplates.includes(desiredTemplate) ? desiredTemplate : baseProfile.template;
-  const profile = { ...baseProfile, ...(chosenTemplate ? { template: chosenTemplate } : {}) };
+  if (backend.descriptor.templates && !backend.descriptor.templates.includes(input.harness)) {
+    const error = `${appHarnessLabels[input.harness]} is not available in this deployment's coding sandboxes (missing template "${input.harness}").`;
+    return {
+      status: 'failed',
+      harness: input.harness,
+      summary: error,
+      changedFiles: [],
+      commitSha: null,
+      buildPassed: false,
+      usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 },
+      error,
+    };
+  }
+  const profile = { ...baseProfile, template: input.harness };
   const controller = new AbortController();
   const op = { signal: controller.signal };
 
@@ -621,9 +628,12 @@ export async function runAppHarnessTurn(
     buildPassed: boolean;
     commitSha: string | null;
     changedFiles: string[];
+    log?: string;
+    bundle?: { size: number; sha256: string } | null;
   };
   let markerPayload: MarkerPayload | null = null;
   let lineBuffer = '';
+  let outputTail = '';
   const processLine = async (line: string) => {
     if (line.startsWith(APP_HARNESS_RESULT_MARKER)) {
       try {
@@ -633,6 +643,7 @@ export async function runAppHarnessTurn(
       }
       return;
     }
+    if (!line.trimStart().startsWith('{')) outputTail = `${outputTail}\n${line}`.slice(-ERROR_OUTPUT_CHARS * 2);
     const event = parseHarnessEventLine(input.harness, line);
     if (!event) return;
     if (event.kind === 'usage') {
@@ -712,22 +723,11 @@ export async function runAppHarnessTurn(
         await processLine(lineBuffer);
       }
       const produced = markerPayload as MarkerPayload | null;
-      if (
-        !cancelled &&
-        !timedOut &&
-        produced?.commitSha &&
-        typeof backend.listFiles === 'function' &&
-        typeof backend.readFile === 'function'
-      ) {
-        for await (const file of backend.listFiles(allocation, op)) {
-          if (file.path !== '.tulipfarm/out.bundle') continue;
-          const chunks: Uint8Array[] = [];
-          for await (const bytes of backend.readFile({ ...allocation, file }, op)) {
-            chunks.push(bytes);
-          }
-          outputBundle = Buffer.concat(chunks);
-          break;
-        }
+      if (!cancelled && !timedOut && produced?.commitSha && produced.bundle) {
+        const file = { path: '.tulipfarm/out.bundle', ...produced.bundle, executable: false };
+        const chunks: Uint8Array[] = [];
+        for await (const bytes of backend.readFile({ ...allocation, file }, op)) chunks.push(bytes);
+        outputBundle = Buffer.concat(chunks);
       }
     } finally {
       input.signal?.removeEventListener('abort', onAbort);
@@ -761,6 +761,18 @@ export async function runAppHarnessTurn(
     };
   }
   const ok = Boolean(finalPayload && finalPayload.exitCode === 0 && finalPayload.buildPassed);
+  const redact = (text: string) =>
+    [input.harnessToken, input.workspaceMcpToken, input.bundleReadUrl, input.bundleWriteUrl]
+      .filter((secret): secret is string => Boolean(secret))
+      .reduce((clean, secret) => clean.replaceAll(secret, '[redacted]'), text)
+      .trim()
+      .slice(-ERROR_OUTPUT_CHARS);
+  const reason = !finalPayload
+    ? 'The coding sandbox stopped before the app turn finished.'
+    : finalPayload.exitCode !== 0
+      ? `${appHarnessLabels[input.harness]} exited with code ${finalPayload.exitCode}.`
+      : 'The app did not pass its type check or build.';
+  const detail = redact(finalPayload?.log || outputTail);
   return {
     status: ok ? 'completed' : 'failed',
     harness: input.harness,
@@ -770,5 +782,6 @@ export async function runAppHarnessTurn(
     buildPassed: Boolean(finalPayload?.buildPassed),
     usage: totalUsage,
     ...(outputBundle ? { bundle: outputBundle } : {}),
+    ...(ok ? {} : { error: detail ? `${reason}\n${detail}` : reason }),
   };
 }

@@ -721,9 +721,16 @@ test(
     await plans.control(w.id, w.userId, created.id, {
       requestId: randomUUID(),
       expectedVersion: paused.version,
-      action: 'resume',
+      action: 'approve',
+      contentRevision: paused.contentRevision,
+      timeZone: 'Asia/Kolkata',
       budget: { toolCalls: 20, activeMilliseconds: 120000, credits: 50 },
     });
+    const resumed = await plans.read(w.id, w.userId, created.id);
+    assert.equal(paused.approval, null);
+    assert.equal(resumed.approval.revision, resumed.contentRevision);
+    assert.equal(resumed.approval.approvedByMembershipId, w.membershipId);
+    assert.equal(resumed.approval.timeZone, 'Asia/Kolkata');
 
     const turns = (
       await db.platform.query(
@@ -772,6 +779,11 @@ test(
         expectedVersion: pause.version,
         action: 'resume',
       });
+      assert.equal(
+        (await db.platform.query(`SELECT 1 FROM ${table('tf_agent_plan_approvals')} WHERE plan_id=$1`, [created.id]))
+          .rowCount,
+        2,
+      );
       const pending = await db.platform.query(
         `SELECT id,status,plan_id FROM ${table('tf_conversation_turns')}
          WHERE conversation_id=$1 AND status NOT IN ('completed','cancelled','blocked')`,

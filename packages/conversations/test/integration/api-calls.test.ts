@@ -112,6 +112,10 @@ test('a chat change waits for approval, is sent once and resumes the reply', { t
     actor = { kind: 'human', userId: w.userId, membershipId: w.membershipId },
     api = await server(t, routes),
     chatId = randomUUID();
+  await f.db.platform.query(
+    `UPDATE ${f.table('tf_action_review')} SET mode='ask', rule='Ask before creating tables',
+       interpretation='Ask before creating tables', actions=ARRAY['create-table'] WHERE id=1`,
+  );
   await f.store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
   const sent = await f.store.send(w.id, w.userId, chatId, {
     commandId: randomUUID(),

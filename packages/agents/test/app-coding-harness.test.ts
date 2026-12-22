@@ -7,7 +7,6 @@ import {
   parseHarnessEventLine,
   resolveAppHarness,
   runAppHarnessTurn,
-  spawnboxTemplateForHarness,
   starterTemplateFiles,
   type AppActivityEvent,
   type AppHarnessUsage,
@@ -19,8 +18,6 @@ test('resolveAppHarness picks connected harness or falls back to built-in pi', (
   assert.equal(resolveAppHarness({ 'claude-code': true, codex: true, copilot: false }, 'codex'), 'codex');
   assert.equal(resolveAppHarness({ 'claude-code': false, codex: false, copilot: true }, 'claude-code'), 'copilot');
   assert.equal(resolveAppHarness({ 'claude-code': true, codex: false, copilot: false }, 'pi'), 'pi');
-  assert.equal(spawnboxTemplateForHarness('pi'), 'pi');
-  assert.equal(spawnboxTemplateForHarness('claude-code'), 'coding');
 });
 
 test('starterTemplateFiles generates Vite+React+TS+Tailwind4+Sprout starter and visibility-aware AGENTS.md', () => {
@@ -121,7 +118,7 @@ test('runAppHarnessTurn streams incremental activity and meters Pi usage increme
         previews: false,
       },
       profiles: [{ id: 'default', resources: { kind: 'shared' } }],
-      templates: ['coding', 'pi'],
+      templates: ['claude-code', 'pi'],
     },
     async prepare(input: { profile: { template?: string } }) {
       preparedTemplate = input.profile.template;
@@ -179,7 +176,7 @@ test('runAppHarnessTurn streams incremental activity and meters Pi usage increme
   );
 });
 
-test('runAppHarnessTurn syncs initialBundle and out.bundle via ExecutionBackend files and falls back template', async () => {
+test('runAppHarnessTurn reads out.bundle on a backend that cannot list files', async () => {
   const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
   const inBundle = new Uint8Array([1, 2, 3, 4]);
   const outBundle = new Uint8Array([5, 6, 7, 8, 9]);
@@ -196,7 +193,7 @@ test('runAppHarnessTurn syncs initialBundle and out.bundle via ExecutionBackend 
         previews: false,
       },
       profiles: [{ id: 'default', resources: { kind: 'shared' } }],
-      templates: ['coding'],
+      templates: ['pi'],
     },
     async prepare(input: { profile: { template?: string } }) {
       preparedTemplate = input.profile.template;
@@ -223,16 +220,21 @@ test('runAppHarnessTurn syncs initialBundle and out.bundle via ExecutionBackend 
         sequence: 1,
         stream: 'stdout',
         data: b64(
-          `${APP_HARNESS_RESULT_MARKER}${JSON.stringify({ exitCode: 0, buildPassed: true, commitSha: 'def5678', changedFiles: ['src/App.tsx'] })}\n`,
+          `${APP_HARNESS_RESULT_MARKER}${JSON.stringify({ exitCode: 0, buildPassed: true, commitSha: 'def5678', changedFiles: ['src/App.tsx'], bundle: { size: outBundle.byteLength, sha256: 'a'.repeat(64) } })}\n`,
         ),
       };
       yield { kind: 'end', sequence: 2 };
     },
-    async *listFiles() {
-      yield { path: '.tulipfarm/out.bundle', size: outBundle.byteLength, sha256: 'abc', executable: false };
+    listFiles() {
+      throw new Error('execution-file-listing-unsupported');
     },
-    async *readFile(input: { file: { path: string } }) {
-      assert.equal(input.file.path, '.tulipfarm/out.bundle');
+    async *readFile(input: { file: { path: string; size: number; sha256: string } }) {
+      assert.deepEqual(input.file, {
+        path: '.tulipfarm/out.bundle',
+        size: outBundle.byteLength,
+        sha256: 'a'.repeat(64),
+        executable: false,
+      });
       yield outBundle;
     },
     async stopJob() {
@@ -253,7 +255,7 @@ test('runAppHarnessTurn syncs initialBundle and out.bundle via ExecutionBackend 
     initialBundle: inBundle,
   });
 
-  assert.equal(preparedTemplate, undefined);
+  assert.equal(preparedTemplate, 'pi');
   assert.equal(written.length, 1);
   assert.equal(written[0]?.path, '.tulipfarm/in.bundle');
   assert.deepEqual(written[0]?.bytes, inBundle);
@@ -283,7 +285,7 @@ test('runAppHarnessTurn configures Copilot secret prefix, wildcard host, and JSO
         previews: false,
       },
       profiles: [{ id: 'default', resources: { kind: 'shared' } }],
-      templates: ['coding'],
+      templates: ['copilot'],
     },
     async prepare(input: { secrets?: typeof preparedSecrets }) {
       preparedSecrets = input.secrets ?? [];
@@ -339,4 +341,106 @@ test('runAppHarnessTurn configures Copilot secret prefix, wildcard host, and JSO
   assert.ok(startedScript.includes('--output-format json --silent'));
   assert.equal(result.status, 'completed');
   assert.equal(result.summary, 'Built Calculator');
+});
+
+function scriptedBackend(templates: string[], output: string) {
+  const seen = { prepared: undefined as string | undefined, started: false, destroyed: false };
+  let read = false;
+  const backend = {
+    descriptor: {
+      capabilities: {
+        isolation: 'microvm',
+        network: 'public-only',
+        hardDeadlines: true,
+        reconnect: true,
+        previews: false,
+      },
+      profiles: [{ id: 'default', resources: { kind: 'shared' } }],
+      templates,
+    },
+    async prepare(input: { profile: { template?: string } }) {
+      seen.prepared = input.profile.template;
+      return { state: 'ready' };
+    },
+    async startJob() {
+      seen.started = true;
+      return { state: 'running' };
+    },
+    async inspectJob() {
+      return read ? { state: 'completed', exitCode: 128 } : { state: 'running' };
+    },
+    async *readOutput() {
+      read = true;
+      yield { kind: 'chunk', sequence: 1, stream: 'stderr', data: Buffer.from(output).toString('base64') };
+      yield { kind: 'end', sequence: 2 };
+    },
+    async stopJob() {
+      return { state: 'cancelled' };
+    },
+    async destroy() {
+      seen.destroyed = true;
+      return { state: 'absent' };
+    },
+  } as unknown as ExecutionBackend;
+  return { backend, seen };
+}
+
+const scriptedTurn = {
+  workspaceId: '11111111-1111-4111-8111-111111111111',
+  appId: '22222222-2222-4222-8222-222222222222',
+  appName: 'Ops Hub',
+  visibility: 'private',
+  prompt: 'Build an orders dashboard',
+} as const;
+
+test('each coding harness runs in the sandbox template that contains it', async () => {
+  for (const harness of ['claude-code', 'codex', 'copilot', 'pi'] as const) {
+    const { backend, seen } = scriptedBackend(['claude-code', 'codex', 'copilot', 'pi'], '');
+    await runAppHarnessTurn(backend, { ...scriptedTurn, harness });
+    assert.equal(seen.prepared, harness);
+  }
+});
+
+test('a missing harness template fails clearly instead of running somewhere without the harness', async () => {
+  const { backend, seen } = scriptedBackend(['tulipfarm-runtime'], '');
+  const result = await runAppHarnessTurn(backend, { ...scriptedTurn, harness: 'claude-code' });
+  assert.equal(result.status, 'failed');
+  assert.match(result.error ?? '', /Claude Code.*not available/);
+  assert.equal(seen.prepared, undefined);
+  assert.equal(seen.started, false);
+});
+
+test('a turn that dies early reports its output without tokens or signed links', async () => {
+  const token = 'sk-ant-oat01-secret-token';
+  const readUrl = 'https://files.example.test/in?signature=abc';
+  const { backend, seen } = scriptedBackend(
+    ['claude-code'],
+    `${'noise\n'.repeat(2000)}fatal: cannot open ${readUrl} with ${token}\nbash: claude: command not found`,
+  );
+  const result = await runAppHarnessTurn(backend, {
+    ...scriptedTurn,
+    harness: 'claude-code',
+    harnessToken: token,
+    bundleReadUrl: readUrl,
+  });
+  assert.equal(result.status, 'failed');
+  assert.equal(seen.destroyed, true);
+  assert.match(result.error ?? '', /claude: command not found/);
+  assert.ok((result.error ?? '').length < 2500);
+  assert.equal(result.error?.includes(token), false);
+  assert.equal(result.error?.includes(readUrl), false);
+});
+
+test('a failed app check returns the check log', async () => {
+  const marker = {
+    exitCode: 0,
+    buildPassed: false,
+    commitSha: 'abc',
+    changedFiles: [],
+    log: 'src/App.tsx: error TS2322',
+  };
+  const { backend } = scriptedBackend(['pi'], `${APP_HARNESS_RESULT_MARKER}${JSON.stringify(marker)}\n`);
+  const result = await runAppHarnessTurn(backend, { ...scriptedTurn, harness: 'pi' });
+  assert.equal(result.status, 'failed');
+  assert.match(result.error ?? '', /TS2322/);
 });

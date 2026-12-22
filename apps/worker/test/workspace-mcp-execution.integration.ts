@@ -72,6 +72,10 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
   const stream = await workspaceTableMigrations();
   const workspace = await db.create(stream);
   const table = name => `"${workspace.names.schema}".${name}`;
+  await db.platform.query(
+    `UPDATE ${table('tf_action_review')} SET mode='ask', rule='Ask before creating tables',
+       interpretation='Ask before creating tables', actions=ARRAY['create-table'] WHERE id=1`,
+  );
   const open = () =>
     createWorkspaceRuntime({
       replicaCount: 1,

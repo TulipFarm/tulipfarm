@@ -1393,11 +1393,11 @@ test('agent intent stays with the human creation request across schedule clarifi
   assert.deepEqual(await check([[request]]), { activate: true, allowed: false });
   assert.deepEqual(await check([['Activate it.']]), { activate: true, allowed: false });
   assert.deepEqual(await check([['Create an agent using Operations.', schedule], ['9 AM UTC.']]), {
-    activate: false,
+    activate: true,
     allowed: true,
   });
   assert.deepEqual(await check([[request, schedule], ['9 AM UTC.']]), { activate: true, allowed: false });
-  assert.deepEqual(await check([['Operations.']]), { activate: false, allowed: false });
+  assert.deepEqual(await check([['Operations.']]), { activate: true, allowed: false });
   for (const answer of ['Operations', "Use the Operations team for the agent's table access."]) {
     assert.deepEqual(
       await check([
@@ -1407,7 +1407,7 @@ test('agent intent stays with the human creation request across schedule clarifi
         ],
         [answer],
       ]),
-      { activate: false, allowed: true },
+      { activate: true, allowed: true },
     );
   }
   assert.deepEqual(
@@ -1418,7 +1418,7 @@ test('agent intent stays with the human creation request across schedule clarifi
       ],
       ['Operations.'],
     ]),
-    { activate: false, allowed: true },
+    { activate: true, allowed: true },
   );
   for (const text of [
     'Create an agent that reports to Operations.',
@@ -1426,10 +1426,52 @@ test('agent intent stays with the human creation request across schedule clarifi
     'Create an agent but do not use Operations and activate it.',
     'Create an agent using Operations or Support and activate it.',
   ])
-    assert.deepEqual(await check([[text]]), { activate: false, allowed: false });
+    assert.deepEqual(await check([[text]]), { activate: true, allowed: false });
   assert.deepEqual(
     await check([['Create an agent using Operations and activate it.', schedule], ['Create another agent.']]),
-    { activate: false, allowed: false },
+    { activate: true, allowed: false },
+  );
+  for (const text of [
+    'Create an agent using Operations but do not activate it.',
+    "Create an agent using Operations and don't turn it on.",
+    'Create an inactive agent using Operations.',
+    'Create an agent using Operations and keep it off.',
+    'Create an agent using Operations without activating it.',
+    'Create an agent using Operations and save it as a draft.',
+    "Create an agent using Operations. I'll activate it myself later.",
+  ])
+    assert.notEqual((await check([[text]]))?.activate, true, text);
+  for (const text of [
+    'Create an agent that emails inactive customers.',
+    'Create an agent that never starts before 9am.',
+    'Create an agent that should not start a new thread.',
+    'Create an agent for inactive agent cleanup.',
+    'Create an agent that saves replies as a draft.',
+  ])
+    assert.equal((await check([[text]])).activate, true, text);
+  assert.equal(
+    (await check([['Create an agent but do not activate it.', schedule], ['Create another agent.']])).activate,
+    true,
+    'an opt-out does not carry over to another agent',
+  );
+  assert.equal(
+    (await check([['Create an agent using Operations but do not activate it.', schedule], ['9 AM UTC.']])).activate,
+    false,
+    'an earlier opt-out survives a follow-up answer',
+  );
+  assert.equal(
+    (await check([['Create an agent using Operations but do not activate it.', schedule], ['Activate it.']])).activate,
+    true,
+    'a later activation request wins',
+  );
+  const settings = createActionReviewService({ runtime: f.runtime });
+  const rule = 'ask before creating an agent';
+  const { revision, confirmation } = await settings.preview(f.w.id, f.w.userId, { rule });
+  await settings.save(f.w.id, f.w.userId, { mode: 'ask', rule, expectedRevision: revision, confirmation });
+  assert.equal(
+    (await check([['Create an agent using Operations. You have my approval.']])).activate,
+    false,
+    'Ask mode never activates without being told to',
   );
 });
 

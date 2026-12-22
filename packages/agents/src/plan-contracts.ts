@@ -356,6 +356,7 @@ export const planControlSchema = z.discriminatedUnion('action', [
     expectedVersion: z.number().int().nonnegative(),
     contentRevision: z.number().int().positive(),
     timeZone: z.string().min(1).max(64).refine(isTimeZone, 'Use an IANA time zone such as Europe/London.'),
+    budget: planBudgetSchema.optional(),
   }),
 ]);
 export type PlanControl = z.infer<typeof planControlSchema>;

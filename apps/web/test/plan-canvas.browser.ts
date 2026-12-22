@@ -170,18 +170,29 @@ function view(id, title, tasks, extra = {}) {
   });
 }
 
+const approval = {
+  revision: 1,
+  approvedByMembershipId: uuid(801),
+  approvedBy: null,
+  approvedAt: workspace.createdAt,
+  timeZone: 'UTC',
+};
+
 function fixtures() {
   return {
     waitlist: view(uuid(101), 'Build a waitlist', waitlistTasks(), {
       brief: 'A single page where people join the launch waitlist, stored in a table we can report on.',
+      approval,
     }),
     budget: view(
       uuid(102),
       'Research competitor pricing',
       [task('collect', 'Collect public pricing pages', { state: 'ready' })],
-      { lifecycle: 'paused', pause: 'budget' },
+      { lifecycle: 'paused', pause: 'budget', contentRevision: 2 },
     ),
-    later: view(uuid(103), 'Draft the launch email', [task('draft', 'Draft the email', { state: 'running' })]),
+    later: view(uuid(103), 'Draft the launch email', [task('draft', 'Draft the email', { state: 'running' })], {
+      approval,
+    }),
   };
 }
 
@@ -260,7 +271,7 @@ test(
           if (plan === plans.waitlist && body.action === 'pause') staleDetail = structuredClone(plan);
           controls.push({ plan: plan.title, ...body });
           if (body.action === 'pause') Object.assign(plan, { lifecycle: 'paused', pause: 'starter' });
-          if (body.action === 'resume')
+          if (body.action === 'resume' || body.action === 'approve')
             Object.assign(plan, { lifecycle: 'active', pause: null, budget: body.budget ?? plan.budget });
           if (body.action === 'stop') Object.assign(plan, { lifecycle: 'stopped', pause: null });
           plan.version += 1;
@@ -359,7 +370,7 @@ test(
       if (shots) await page.screenshot({ path: `${shots}/plan-desktop.png` });
 
       const pricing = page.getByRole('region', { name: 'Plan: Research competitor pricing' });
-      await pricing.getByRole('button', { name: 'Add budget and resume' }).waitFor();
+      await pricing.getByRole('button', { name: 'Approve with added budget' }).waitFor();
       failRead = { id: plans.budget.id, status: 503 };
       await canvas.getByRole('button', { name: 'Pause plan' }).click();
       await canvas.getByText('Paused', { exact: true }).first().waitFor({ timeout: 5000 });
@@ -371,11 +382,11 @@ test(
       await canvas.getByRole('button', { name: 'Resume plan' }).waitFor({ timeout: 5000 });
       await pricing.getByText('Couldn’t refresh this plan’s details.').waitFor();
       if (shots) await pricing.screenshot({ path: `${shots}/cached-error.png` });
-      assert.equal(await pricing.getByRole('button', { name: /resume/i }).count(), 0);
+      assert.equal(await pricing.getByRole('button', { name: /resume|approve/i }).count(), 0);
       await pricing.getByRole('button', { name: 'Stop plan' }).waitFor();
       failRead = null;
       await pricing.getByRole('button', { name: 'Load details again' }).click();
-      await pricing.getByRole('button', { name: 'Add budget and resume' }).waitFor();
+      await pricing.getByRole('button', { name: 'Approve with added budget' }).waitFor();
       await page.getByRole('region', { name: 'Plan: Draft the launch email' }).waitFor();
       assert.equal(
         await panel.getByRole('tab', { name: 'Draft the launch email' }).count(),
@@ -398,19 +409,20 @@ test(
         'a stopped plan has no controls',
       );
 
-      await pricing.getByRole('button', { name: 'Add budget and resume' }).click();
+      await pricing.getByRole('button', { name: 'Approve with added budget' }).click();
       await pricing.getByRole('button', { name: 'Pause plan' }).waitFor();
       assert.deepEqual(
         controls.map(({ plan, action, budget }) => [plan, action, budget]),
         [
           ['Build a waitlist', 'pause', undefined],
           ['Build a waitlist', 'stop', undefined],
-          ['Research competitor pricing', 'resume', { toolCalls: 600, activeMilliseconds: 3600000, credits: 600 }],
+          ['Research competitor pricing', 'approve', { toolCalls: 600, activeMilliseconds: 3600000, credits: 600 }],
         ],
       );
       assert.equal(new Set(controls.map(control => control.requestId)).size, 3);
 
       failRead = { id: plans.later.id, status: 500 };
+      await page.addInitScript(() => void indexedDB.deleteDatabase('tulipfarm-query-cache'));
       await page.reload();
       await page
         .getByRole('region', { name: 'Plan: Draft the launch email' })

@@ -245,8 +245,15 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
                 ],
                 "uniqueKeys": [],
             }))?;
-            let proposal_id =
-                seed_creation(&mut platform, schema, names.uuid, actor, &definition).await?;
+            let proposal_id = seed_creation(
+                &mut platform,
+                schema,
+                names.uuid,
+                actor,
+                &[&definition],
+                true,
+            )
+            .await?;
             let config = TableExecutionConfig {
                 batch_rows: 2,
                 cutover_rows: 1,
@@ -528,7 +535,8 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
                 schema,
                 names.uuid,
                 &outsider,
-                &denied_definition,
+                &[&denied_definition],
+                true,
             )
             .await?;
             assert_eq!(
@@ -559,6 +567,33 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
                     )
                     .await?
                     .is_none()
+            );
+        }
+        for actor in [&admin_actor, &member] {
+            let [suppliers, shipments] = ["Suppliers", "Shipments"].map(|label| {
+                serde_json::from_value::<TableDefinition>(json!({
+                    "formatVersion": 2, "id": Uuid::new_v4(), "owningTeamId": team_id, "label": label,
+                    "fields": [{"id": Uuid::new_v4(), "label": "Title", "kind": "text", "required": false, "maxLength": 1000}],
+                    "uniqueKeys": [],
+                }))
+            });
+            let proposal_id = seed_creation(
+                &mut platform,
+                schema,
+                names.uuid,
+                actor,
+                &[&suppliers?, &shipments?],
+                false,
+            )
+            .await?;
+            let config = TableExecutionConfig {
+                batch_rows: 2,
+                cutover_rows: 1,
+            };
+            assert_eq!(
+                advance_table_proposal(&migration_url, &setup_workspace, proposal_id, &config)
+                    .await?,
+                AdvanceOutcome::Publish,
             );
         }
         agent_grant_edges(
@@ -961,23 +996,30 @@ async fn seed_creation(
     schema: &str,
     workspace_id: Uuid,
     actor: &HumanActor,
-    definition: &TableDefinition,
+    definitions: &[&TableDefinition],
+    approved: bool,
 ) -> TestResult<Uuid> {
     let proposal_id = Uuid::new_v4();
     let conversation_id = Uuid::new_v4();
     let turn_id = Uuid::new_v4();
     let message_id = Uuid::new_v4();
     let empty_digest = table_proposal_digest(&json!([]))?;
+    let plans: Vec<Value> = definitions
+        .iter()
+        .map(|definition| {
+            json!({
+                "input": {"kind": "schema", "tableId": definition.id, "dependsOn": [], "expectedRevision": null,
+                    "target": definition, "transforms": {"outputs": []}},
+                "before": null, "after": definition, "effectCount": 0, "effectsDigest": empty_digest,
+                "freshnessDigest": empty_digest, "importSources": [],
+            })
+        })
+        .collect();
     let manifest = json!({
         "formatVersion": 1, "id": proposal_id, "workspaceId": workspace_id,
         "requester": {"kind": "human", "userId": actor.user_id, "membershipId": actor.membership_id},
         "conversationId": conversation_id, "turnId": turn_id, "sources": [],
-        "plans": [{
-            "input": {"kind": "schema", "tableId": definition.id, "dependsOn": [], "expectedRevision": null,
-                "target": definition, "transforms": {"outputs": []}},
-            "before": null, "after": definition, "effectCount": 0, "effectsDigest": empty_digest,
-            "freshnessDigest": empty_digest, "importSources": [],
-        }],
+        "plans": plans,
     });
     let digest = table_proposal_digest(&manifest)?;
     let tx = client.transaction().await?;
@@ -1001,10 +1043,19 @@ async fn seed_creation(
         &format!("INSERT INTO {}(id,conversation_id,turn_id,membership_id,user_id,input_digest,digest,manifest,expires_at) VALUES($1,$2,$3,$4,$5,$6,$6,$7,clock_timestamp()+interval '1 hour')", qualified(schema, "tf_table_proposals")),
         &[&proposal_id, &conversation_id, &turn_id, &actor.membership_id, &actor.user_id, &digest, &manifest],
     ).await?;
-    tx.execute(
-        &format!("INSERT INTO {}(proposal_id,digest,membership_id,command_id,decision) VALUES($1,$2,$3,$4,'approve')", qualified(schema, "tf_table_proposal_decisions")),
-        &[&proposal_id, &digest, &actor.membership_id, &Uuid::new_v4()],
-    ).await?;
+    if approved {
+        tx.execute(
+            &format!("INSERT INTO {}(proposal_id,digest,membership_id,command_id,decision) VALUES($1,$2,$3,$4,'approve')", qualified(schema, "tf_table_proposal_decisions")),
+            &[&proposal_id, &digest, &actor.membership_id, &Uuid::new_v4()],
+        ).await?;
+    } else {
+        let receipt = json!({"digest": digest, "decision": "workspace-policy"});
+        let recorded = tx.execute(
+            &format!("INSERT INTO {}(call_id,conversation_id,turn_id,action,revision,result,input_digest) SELECT $1,$2,$3,'create-table',revision,$4,$5 FROM {} WHERE id=1 AND mode='auto'", qualified(schema, "tf_action_review_receipts"), qualified(schema, "tf_action_review")),
+            &[&proposal_id, &conversation_id, &turn_id, &receipt, &"a".repeat(64)],
+        ).await?;
+        assert_eq!(recorded, 1);
+    }
     tx.commit().await?;
     Ok(proposal_id)
 }

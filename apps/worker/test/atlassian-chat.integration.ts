@@ -30,6 +30,10 @@ import {
 async function chatFixture(t) {
   const f = await operationFixture();
   t.after(() => f.close());
+  await f.db.platform.query(
+    `UPDATE ${f.table('tf_action_review')} SET mode='ask', rule='Ask before creating tables',
+       interpretation='Ask before creating tables', actions=ARRAY['create-table'] WHERE id=1`,
+  );
   const env = {
     ANTHROPIC_API_KEY: 'synthetic-model-key',
     INTEGRATION_CREDENTIAL_KEY_ID: f.keyring.activeKeyId,
