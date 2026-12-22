@@ -287,8 +287,8 @@ function installBudMock() {
           {
             id: '11111111-1111-4111-8111-111111111102',
             revision: 'b2c3d4e5f60718293a4b5c6d7e8f90123456789a',
-            name: 'invoice-reconciler',
-            description: 'Match incoming invoices against bank statements and flag variances',
+            name: 'bill-reconciler',
+            description: 'Match incoming bills against bank statements and flag variances',
             source: 'Workspace skill',
             status: 'enabled',
           },

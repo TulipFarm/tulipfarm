@@ -9,6 +9,9 @@ and the same helper and common-stream hashes. The base revision was
 The recorded UTC timestamps are 27 September 2026. The shell environment's
 calendar label was 28 September; the JSON preserves the actual process clock.
 
+The fixture tables were later renamed to `bills` and `future_bills` in the script and
+the reports. Results are unchanged; the hashes below are those of the original files.
+
 ## Scope and implementation choice
 
 Extending the existing script reused its disposable database, non-superuser

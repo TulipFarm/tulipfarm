@@ -69,10 +69,10 @@ const starterPrompts: readonly { id: string; label: string; brand: Brand; prompt
     prompt: 'Draft customer replies in Gmail using our company info and docs',
   },
   {
-    id: 'track-invoices',
-    label: 'Track invoices',
+    id: 'track-bills',
+    label: 'Track bills',
     brand: 'google-sheets',
-    prompt: 'Track invoices from Gmail in Google Sheets for my approval',
+    prompt: 'Track bills from Gmail in Google Sheets for my approval',
   },
   {
     id: 'triage-bugs',

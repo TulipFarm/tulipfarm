@@ -75,7 +75,7 @@ test('conversation Knowledge publishes saved recaps and dynamically retains the 
       requester = owner,
       sources = [],
       title = 'Orchid agreement',
-      text = 'Orchid delivery was agreed. Open work: send the invoice.',
+      text = 'Orchid delivery was agreed. Open work: send the bill.',
     } = {}) {
       const coverageMessageId = randomUUID();
       await db.platform.query(
@@ -257,7 +257,7 @@ test('conversation Knowledge publishes saved recaps and dynamically retains the 
           conversationId: privateInput.conversationId,
           generation: 2,
           coveredThrough: 2,
-          text: 'Orchid invoice was sent. Open work: confirm delivery.',
+          text: 'Orchid bill was sent. Open work: confirm delivery.',
         });
         const next = await service.publish(refreshed);
         assert.equal(next.documentId, first.documentId);

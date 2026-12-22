@@ -8,6 +8,7 @@ import {
   type AuthorizationTransaction,
   type HumanActor,
 } from '@tulipfarm/access';
+import { billWords } from '@tulipfarm/config/legacy-terms';
 import {
   PersonalMemoryUnavailable,
   readPersonalMemory,
@@ -230,8 +231,10 @@ const engineeringPattern =
 const marketingPattern =
   /\b(marketing|campaign|content|seo|growth|launch|newsletter|social|blog|competitor|brand|copy)\b/i;
 const supportPattern = /\b(support|ticket|customer|helpdesk|onboarding|crm|sla|escalation|triage|churn)\b/i;
-const opsPattern =
-  /\b(ops|operations|finance|invoice|procurement|vendor|compliance|founder|executive|leadership|calendar)\b/i;
+const opsPattern = new RegExp(
+  String.raw`\b(ops|operations|finance|${billWords}|procurement|vendor|compliance|founder|executive|leadership|calendar)\b`,
+  'i',
+);
 
 export function inferCoachDirection(input: {
   memoryText: string;

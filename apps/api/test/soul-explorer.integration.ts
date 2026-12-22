@@ -93,7 +93,7 @@ test('Soul HTTP reads enforce current admin, file grants and immutable accepted 
     const agentId = randomUUID();
     const definition = {
       name: 'Read-only accountant',
-      instructions: 'Read only the requested invoices.',
+      instructions: 'Read only the requested bills.',
       tools: ['rows.list'],
       skills: [],
     };
@@ -148,7 +148,7 @@ test('Soul HTTP reads enforce current admin, file grants and immutable accepted 
       formatVersion: 2,
       id: randomUUID(),
       owningTeamId: team,
-      label: 'Unapplied invoices',
+      label: 'Unapplied bills',
       fields: [{ id: randomUUID(), label: 'Number', kind: 'text', required: true, maxLength: 120 }],
       uniqueKeys: [],
     };

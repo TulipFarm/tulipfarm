@@ -111,7 +111,7 @@ test('transforms carry declared fields and nested known shapes, preserving unkno
 
 test('live table fields supply readable labels and exact typed value shapes, never file fields', () => {
   const fields = [
-    { id: 'amount', label: 'Invoice total', kind: 'numeric' },
+    { id: 'amount', label: 'Bill total', kind: 'numeric' },
     { id: 'state', label: 'State', kind: 'single-select' },
     { id: 'tags', label: 'Tags', kind: 'multi-select' },
     { id: 'links', label: 'Customers', kind: 'relationship' },
@@ -121,7 +121,7 @@ test('live table fields supply readable labels and exact typed value shapes, nev
   const shapes = stepOutputShapes([source], [{ id, fields }]),
     shape = shapes.get('find');
   const choices = outputChoices(shape);
-  assert.deepEqual(choices.find(choice => choice.label.endsWith('Invoice total / value')).path, [
+  assert.deepEqual(choices.find(choice => choice.label.endsWith('Bill total / value')).path, [
     'rows',
     '0',
     'values',
@@ -145,7 +145,7 @@ test('live table fields supply readable labels and exact typed value shapes, nev
       ],
     },
   ]);
-  assert.ok(hints.some(hint => hint.label === 'rows / Item 2 (1) / values / Invoice total / value (run hint)'));
+  assert.ok(hints.some(hint => hint.label === 'rows / Item 2 (1) / values / Bill total / value (run hint)'));
   for (const path of [
     ['rows', '2', 'values', 'amount', 'value'],
     ['rows', '0', 'values', 'state', 'optionId'],

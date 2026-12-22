@@ -54,7 +54,7 @@ test(
           ? { kind: 'tool', call: { tool: 'rows.page', tableId: resource, revision, limit: 10 } }
           : {
               kind: 'answer',
-              text: modelCalls.length === 2 ? '**Created** your invoice.' : 'You asked me to create an invoice.',
+              text: modelCalls.length === 2 ? '**Created** your bill.' : 'You asked me to create a bill.',
             };
       response.setHeader('content-type', 'application/json');
       response.end(
@@ -84,8 +84,8 @@ test(
         db: f.db,
         workspace: f.workspace,
         runtime: f.runtime,
-        definition: tableDefinition({ owningTeamId: team, label: 'Invoices', fields: [field] }),
-        records: [{ values: textValues(field, 'Slack invoice') }],
+        definition: tableDefinition({ owningTeamId: team, label: 'Bills', fields: [field] }),
+        records: [{ values: textValues(field, 'Slack bill') }],
       });
       resource = created.tableId;
       revision = created.revision;
@@ -215,7 +215,7 @@ test(
           }
           assert.fail('durable worker outcome timed out');
         };
-        await send('original', '100.000001', 'Create an invoice');
+        await send('original', '100.000001', 'Create a bill');
         await startWorker();
         await wait(() => f.requests.length === 1);
         assert.equal(modelCalls.length, 0);
@@ -272,7 +272,7 @@ test(
         await stopWorker();
         assert.equal(modelCalls.length, 2);
         assert.equal(completionChecks, 1);
-        assert.match(JSON.stringify(modelCalls[0]), /Create an invoice/);
+        assert.match(JSON.stringify(modelCalls[0]), /Create a bill/);
         const credit = (await f.db.platform.query(`SELECT available FROM ${f.table('tf_credit_account')}`)).rows[0]
           .available;
         await send('unpaid', '102.000001', 'Wait for credits');
@@ -292,7 +292,7 @@ test(
         assert.equal(answer.body.thread_ts, '100.000001');
         assert.equal(answer.body.blocks[0].type, 'rich_text');
         assert.equal(JSON.stringify(answer.body.blocks).includes('**'), false);
-        assert.equal(answer.body.text, 'Created your invoice.');
+        assert.equal(answer.body.text, 'Created your bill.');
         assert.equal(modelCalls.length, 2);
         await stopWorker();
         assert.equal(
@@ -308,12 +308,12 @@ test(
         );
         await f.db.platform.query(`UPDATE ${f.table('tf_credit_account')} SET available=$1`, [credit]);
         await startWorker();
-        assert.equal((await send('original', '100.000001', 'Create an invoice')).duplicate, true);
+        assert.equal((await send('original', '100.000001', 'Create a bill')).duplicate, true);
         await send('followup', '101.000001', 'What did I ask?', '100.000001');
-        await wait(() => f.requests.at(-1).body.text === 'You asked me to create an invoice.');
+        await wait(() => f.requests.at(-1).body.text === 'You asked me to create a bill.');
         assert.equal(modelCalls.length, 3);
         assert.equal(completionChecks, 2);
-        assert.match(JSON.stringify(modelCalls[2]), /Create an invoice/);
+        assert.match(JSON.stringify(modelCalls[2]), /Create a bill/);
         assert.match(JSON.stringify(modelCalls[2]), /Created/);
         await stopWorker();
         await startWorker();
@@ -328,7 +328,7 @@ test(
           const history = await client.workflow.getHandle(execution.workflowId, execution.runId).fetchHistory();
           const text = JSON.stringify(history);
           assert.equal(text.includes('synthetic-bot-token'), false);
-          assert.equal(text.includes('Create an invoice'), false);
+          assert.equal(text.includes('Create a bill'), false);
           for (const event of history.events) {
             const input =
               event.workflowExecutionStartedEventAttributes?.input ?? event.activityTaskScheduledEventAttributes?.input;

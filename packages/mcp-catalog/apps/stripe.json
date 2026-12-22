@@ -9,7 +9,7 @@
   "summary": "Manage payments, customers, and subscriptions",
   "capabilities": [
     "Create customers, products, prices, and payment links",
-    "Look up payments, refunds, invoices, and subscriptions",
+    "Look up payments, refunds, bills, and subscriptions",
     "Search Stripe docs and knowledge base"
   ],
   "official": {

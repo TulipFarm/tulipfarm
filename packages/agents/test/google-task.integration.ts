@@ -15,7 +15,7 @@ import { createModelRouteHealth } from '../src/model-health.ts';
 import { savedTaskAgent } from './task-fixture.ts';
 import { createAgentExecutor } from '../src/executor.ts';
 
-const terms = 'Freight is invoiced on the first of each month.';
+const terms = 'Freight is billed on the first of each month.';
 const drive = 'https://www.googleapis.com/auth/drive';
 
 test(
@@ -134,7 +134,7 @@ test(
       taskGoogleFilesReader(reader),
     );
     const limits = { toolCalls: 10, credits: 100, activeMilliseconds: 120000 };
-    const start = (sources, text = 'When is freight invoiced?') =>
+    const start = (sources, text = 'When is freight billed?') =>
       tasks.start(w.id, user, { requestId: randomUUID(), agentId: agent.agentId, scope: [], text, sources, limits });
     const run = async id => {
       for (let n = 0; n < 8 && ['pending', 'waiting-approval'].includes((await tasks.read(w.id, user, id)).status); n++)

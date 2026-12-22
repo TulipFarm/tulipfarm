@@ -498,7 +498,7 @@ export function AgentEditor({
         name={draft.name}
         error={errors.name}
         disabled={locked}
-        placeholder="Invoice follow-up"
+        placeholder="Bill follow-up"
         onNameChange={name => update({ name })}
         onShuffleAvatar={avatarSeed => update({ avatarSeed })}
       />

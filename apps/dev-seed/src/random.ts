@@ -101,7 +101,7 @@ export const cities = [
 export const topics = [
   'Q3 planning',
   'supplier onboarding',
-  'invoice follow-up',
+  'bill follow-up',
   'hiring pipeline',
   'customer renewal',
   'shipping delay',

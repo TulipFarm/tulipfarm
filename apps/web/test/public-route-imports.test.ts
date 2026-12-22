@@ -22,7 +22,7 @@ test('URL contracts retain shared values, validation, fallbacks and viewer curso
   });
   const search = {
     section: 'google',
-    q: 'invoice',
+    q: 'bill',
     scope: 'all',
     type: 'pdf',
     owner: 'others',

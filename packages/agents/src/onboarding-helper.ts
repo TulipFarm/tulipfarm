@@ -1,10 +1,16 @@
 import { z } from 'zod';
+import { billWords } from '@tulipfarm/config/legacy-terms';
 import { starterAgentIds, starterAgents, type StarterAgentId } from '@tulipfarm/workspaces/onboarding-catalog';
 import {
   emptyOnboardingProfile,
   onboardingProfileSchema,
   type OnboardingProfile,
 } from '@tulipfarm/workspaces/onboarding-contracts';
+
+const googlePattern = new RegExp(
+  String.raw`\b(gmail|email|calendar|meeting|lead|customer|sales|support|${billWords}|sheet|drive|doc|sop)\b`,
+  'i',
+);
 
 export const onboardingHelperAgent = Object.freeze({
   id: 'onboarding-helper',
@@ -79,7 +85,7 @@ EXACT PRODUCT MAP (matches the sidebar next to this chat):
    - Jira, Confluence, Trello (Integrations -> Jira / Confluence / Trello): Read issues/pages/boards, triage bugs, create or move items (changes ask approval first).
    - ChatGPT & Claude plans (Integrations -> ChatGPT / Claude): Connect an existing AI plan to use its models in chats and coding workflows.
 3. Knowledge: Upload docs, pricing sheets, SOPs, FAQs, and playbooks so agents answer from real team context.
-4. Tables: Structured trackers (leads, orders, invoices, projects, bills) that agents read and propose updates to.
+4. Tables: Structured trackers (leads, orders, projects, bills) that agents read and propose updates to.
 5. Agents: Specialized AI teammates with clear instructions, chosen tools, and bounded permissions.
 6. Workflows: Repeatable multi-step automations on a schedule or trigger, combining tools, agents, and human checkpoints.
 7. Inbox: The human-in-the-loop approval center where drafts and external changes wait for one-click approval before anything external happens.
@@ -101,7 +107,7 @@ HOW TO RUN THIS CONVERSATION (Value-first, zero clutter):
 
 WHEN TO RETURN A BLUEPRINT CARD:
 1. Concrete workflow or task (mode: "setup"):
-   - As soon as the visitor describes a specific job, workflow, or tools they want help with (including turn-1 prompts like "Prep me before every meeting", "Manage my calendar", "Draft email replies", "Track invoices", "Triage bugs"), design ONE concrete starter setup in "blueprint" with "mode": "setup".
+   - As soon as the visitor describes a specific job, workflow, or tools they want help with (including turn-1 prompts like "Prep me before every meeting", "Manage my calendar", "Draft email replies", "Track bills", "Triage bugs"), design ONE concrete starter setup in "blueprint" with "mode": "setup".
    - If the visitor asks to tweak or add a tool ("also post to Slack", "skip internal threads"), return an updated "blueprint" incorporating the change. The logged-out chat stays open — never cut them off.
    - Use exact canonical integration names in blueprint.connections[].app (Gmail, Google Calendar, Slack, GitHub, Jira, Confluence, Trello, Google Drive, Google Sheets, Google Docs, Google Slides, ChatGPT, Claude). Keep to 1–3 connections.
    - Always include a crisp "approval" line stating what pauses for their OK before external actions happen.
@@ -350,7 +356,7 @@ export function fallbackHelloTurn(input: HelloHelperRequest): HelloHelperTurn {
     };
   }
 
-  if (/\b(gmail|email|calendar|meeting|lead|customer|sales|support|invoice|sheet|drive|doc|sop)\b/i.test(text)) {
+  if (googlePattern.test(text)) {
     const agents: StarterAgentId[] = ['email-replies', 'lead-follow-up', 'meeting-prep', 'daily-summary'];
     return {
       reply: wantsConnect

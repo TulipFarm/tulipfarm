@@ -11,7 +11,8 @@ import { createAbuseLimiter, registerAbuseHooks } from '../src/abuse.ts';
 import { registerWorkspaces } from '../src/workspaces.ts';
 import { rustFront } from './rust-front.ts';
 import { expireOnboarding } from '@tulipfarm/workspaces/onboarding';
-import { operationExamples } from '@tulipfarm/workspaces/operation-contracts';
+import { operationDefinitionSchema, operationExamples } from '@tulipfarm/workspaces/operation-contracts';
+import { legacyBillKind } from '@tulipfarm/config/legacy-terms';
 import { saveOperation } from '../src/operation-drafts.ts';
 
 test(
@@ -320,6 +321,33 @@ test(
     assert.equal(await saveOperation(pool, otherUser, workspaceId, custom), 'saved');
     assert.deepEqual(await sample(custom.id), queued);
     assert.equal(await saveOperation(pool, otherUser, workspaceId, { ...custom, revision: 1 }), 'conflict');
+
+    const renamed = {
+      id: randomUUID(),
+      revision: 1,
+      definition: operationDefinitionSchema.parse({ kind: legacyBillKind, ...operationExamples.bills }),
+    };
+    const stored = { ...renamed.definition, kind: legacyBillKind };
+    await pool.query('INSERT INTO app.operation_drafts(id,workspace_id,owner_id,definition) VALUES($1,$2,$3,$4)', [
+      renamed.id,
+      workspaceId,
+      otherUser,
+      stored,
+    ]);
+    const raised = { ...renamed.definition, threshold: renamed.definition.threshold + 1 };
+    assert.equal(
+      await saveOperation(pool, otherUser, workspaceId, { ...renamed, definition: { ...raised, title: 'Other' } }),
+      'conflict',
+    );
+    assert.equal(await saveOperation(pool, otherUser, workspaceId, { ...renamed, definition: raised }), 'saved');
+    const quoteId = randomUUID();
+    await pool.query('UPDATE app.operation_drafts SET definition=$2, sample_job=$3 WHERE id=$1', [
+      renamed.id,
+      stored,
+      { id: quoteId, status: 'quoted', quote: { estimate: '100', maximum: '200', expires: Date.now() + 60_000 } },
+    ]);
+    const confirmRenamed = { ...renamed, revision: 2, preview: true, decision: 'confirm', quoteId };
+    assert.equal(await saveOperation(pool, otherUser, workspaceId, confirmRenamed), 'saved');
 
     await pool.query('DELETE FROM app.api_rate_limits');
     for (let i = 0; i < 20; i++)

@@ -60,16 +60,16 @@ function fakeHost() {
       act: async (sessionId, action) => {
         calls.push(['act', sessionId, action]);
         const s = state(sessionId);
-        if (action.action === 'navigate') Object.assign(s, { url: action.url, title: 'Invoices' });
+        if (action.action === 'navigate') Object.assign(s, { url: action.url, title: 'Bills' });
         const downloads = [];
         if (action.action === 'click') {
-          const download = { id: randomUUID(), name: 'invoice.csv', size: 9 };
+          const download = { id: randomUUID(), name: 'bill.csv', size: 9 };
           held.set(download.id, Buffer.from('paid,12\n\n'));
           downloads.push(download);
         }
         return {
           state: s,
-          snapshot: '- heading "Invoices"',
+          snapshot: '- heading "Bills"',
           truncated: false,
           ...(downloads.length ? { downloads } : {}),
         };
@@ -77,7 +77,7 @@ function fakeHost() {
       download: async (_sessionId, id) => {
         const bytes = held.get(id);
         held.delete(id);
-        return { name: 'invoice.csv', bytes };
+        return { name: 'bill.csv', bytes };
       },
       upload: async (sessionId, input, bytes) => {
         calls.push(['upload', sessionId, { ...input, text: Buffer.from(bytes).toString() }]);
@@ -199,7 +199,7 @@ test(
         agentId: agent.agentId,
         scope: [],
         sources,
-        text: 'Download the latest invoice.',
+        text: 'Download the latest bill.',
         limits: { toolCalls: 10, credits: 100, activeMilliseconds: 120000 },
       });
     const settle = async taskId => {
@@ -228,7 +228,7 @@ test(
           {
             kind: 'tool',
             text: 'Opening the billing site.',
-            call: { tool: 'browser.act', action: { action: 'navigate', url: 'https://billing.example/invoices' } },
+            call: { tool: 'browser.act', action: { action: 'navigate', url: 'https://billing.example/bills' } },
           },
           handoff,
           { kind: 'answer', text: 'Downloaded.' },
@@ -317,14 +317,14 @@ test(
       async t => {
         t.after(() => delete browser.files);
         browser.files = files;
-        const folder = await files.createFolder(w.id, owner.userId, randomUUID(), { name: 'Invoices', parentId: null });
+        const folder = await files.createFolder(w.id, owner.userId, randomUUID(), { name: 'Bills', parentId: null });
         const upload = (name, mediaType, text) =>
           files.upload(w.id, owner.userId, randomUUID(), { name, parentId: null, mediaType }, Buffer.from(text));
         const attached = await upload('Form.csv', 'text/csv', 'name,Ada\n');
         const unrelated = await upload('Salary.csv', 'text/csv', 'secret,1\n');
         const click = folderId => ({
           kind: 'tool',
-          text: 'Downloading the invoice.',
+          text: 'Downloading the bill.',
           call: { tool: 'browser.act', action: { action: 'click', ref: 'e4' }, ...(folderId ? { folderId } : {}) },
         });
         const send = file => ({ kind: 'tool', text: 'Uploading.', call: { tool: 'browser.upload', file, ref: 'e2' } });
@@ -360,14 +360,14 @@ test(
             saved.id,
           ])
         ).rows;
-        assert.deepEqual(row, { name: 'invoice.csv', parentId: folder.id });
+        assert.deepEqual(row, { name: 'bill.csv', parentId: folder.id });
         assert.equal(
           Buffer.from((await files.download(w.id, owner.userId, saved.id)).bytes).toString(),
           'paid,12\n\n',
           "the download is the run's owner's file",
         );
 
-        assert.equal(uploadedSaved.uploaded, 'invoice.csv', 'the run uploads a file it saved');
+        assert.equal(uploadedSaved.uploaded, 'bill.csv', 'the run uploads a file it saved');
         assert.equal(notSaved.files, undefined);
         assert.deepEqual(
           notSaved.downloadsNotSaved.map(entry => entry.error),
@@ -383,7 +383,7 @@ test(
             .slice(uploadsBefore)
             .map(c => [c[2].name, c[2].text]),
           [
-            ['invoice.csv', 'paid,12\n\n'],
+            ['bill.csv', 'paid,12\n\n'],
             ['Form.csv', 'name,Ada\n'],
           ],
           'the unrelated file never reaches the browser',

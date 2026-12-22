@@ -211,7 +211,7 @@ test('profile completion returns to the original free-chat prompt', async () => 
       }),
     );
     const origin = server.resolvedUrls.local[0];
-    const prompt = 'Sort leads & invoices';
+    const prompt = 'Sort leads & bills';
     await page.goto(new URL(`/hello?prompt=${encodeURIComponent(prompt)}`, origin).href);
     await page.waitForURL(url => url.pathname === '/complete-profile');
     const destination = new URL(new URL(page.url()).searchParams.get('redirect') ?? '/', origin);

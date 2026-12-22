@@ -274,7 +274,7 @@ test('an automatic Gmail source rolls its 90-day window forward with the clock',
       [binding.integrationId, ws.userId, ws.membershipId, binding.accountId, binding.requiredScopes],
     );
     let clock = Date.now() + 1000;
-    const messages = new Map([['oldmail', { at: clock - 80 * day, text: 'orchid invoice from the old quarter' }]]);
+    const messages = new Map([['oldmail', { at: clock - 80 * day, text: 'orchid bill from the old quarter' }]]);
     const lists = [];
     const inWindow = (id, s) =>
       messages.get(id).at >= Date.parse(s.after) && messages.get(id).at < Date.parse(s.before);
@@ -333,7 +333,7 @@ test('an automatic Gmail source rolls its 90-day window forward with the clock',
     assert.deepEqual(await live(source.sourceId), ['oldmail']);
 
     clock += 20 * day;
-    messages.set('newmail', { at: clock - day, text: 'orchid invoice paid this week' });
+    messages.set('newmail', { at: clock - day, text: 'orchid bill paid this week' });
     await drain(google, db, ws, table, 'google_sources', source.sourceId);
     await drain(google, db, ws, table, 'google_sources', source.sourceId);
     assert.deepEqual(

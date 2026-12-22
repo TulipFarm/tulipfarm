@@ -71,7 +71,7 @@ export const modes: readonly Mode[] = [
 
 export const agents: readonly Agent[] = [
   { id: 'operations', label: 'Operations', description: 'Runs day-to-day workflows', icon: UserIcon },
-  { id: 'bookkeeper', label: 'Bookkeeper', description: 'Reconciles invoices and payments', icon: CalculatorIcon },
+  { id: 'bookkeeper', label: 'Bookkeeper', description: 'Reconciles bills and payments', icon: CalculatorIcon },
   { id: 'support', label: 'Support', description: 'Drafts replies to customer requests', icon: HeadsetIcon },
   { id: 'fulfillment', label: 'Fulfillment', description: 'Tracks orders and shipments', icon: TruckIcon },
 ];

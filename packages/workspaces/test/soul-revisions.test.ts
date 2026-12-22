@@ -25,7 +25,7 @@ const resource = definitionSchema.parse({
   formatVersion: 2,
   id: tableId,
   owningTeamId,
-  label: 'Invoices',
+  label: 'Bills',
   fields: [{ id: fieldId, label: 'Total', kind: 'text', required: false, maxLength: 1000 }],
   uniqueKeys: [],
 });
@@ -184,7 +184,7 @@ test('resource and agent revisions restore full Git history and immutable per-fi
   reads.length = 0;
   assert.deepEqual(await readVerifiedProjection(storage, seed.workspaceId, first.projection), resource);
   assert.deepEqual(reads, [first.projection.key]);
-  const agent = { formatVersion: 1, id: randomUUID(), name: 'Accountant', instructions: 'Summarize invoices.' };
+  const agent = { formatVersion: 1, id: randomUUID(), name: 'Accountant', instructions: 'Summarize bills.' };
   const second = await prepareSoulRevision(storage, seed, first.bundle, change(first.bundle, agent, 'agent'));
   assert.deepEqual((await verifySoulRevision(storage, seed, second.bundle, second.projection)).definition, agent);
   assert.deepEqual((await verifySoulRevision(storage, seed, first.bundle, first.projection)).definition, resource);
@@ -237,7 +237,7 @@ test('adding a model family preserves old agent bytes and creates a new Git revi
     formatVersion: 1,
     id: randomUUID(),
     name: 'Reader',
-    instructions: 'Read invoices.',
+    instructions: 'Read bills.',
     tools: ['rows.list'],
   };
   const first = await prepareSoulRevision(storage, seed, parent, change(parent, agent, 'agent'));
@@ -434,7 +434,7 @@ test('rejects arbitrary paths, records, multiple definitions, relationships, dup
     { ...command, definition: { ...resource, fields: [...resource.fields, resource.fields[0]] } },
     { ...command, definition: { ...resource, id: '../soul' } },
     { ...command, commandId: '../initial' },
-    { ...command, definition: { formatVersion: 1, id: tableId, name: 'Invoices', fields: [] } },
+    { ...command, definition: { formatVersion: 1, id: tableId, name: 'Bills', fields: [] } },
   ];
   reads.length = 0;
   for (const input of invalid) await assert.rejects(prepareSoulRevision(storage, seed, parent, input));

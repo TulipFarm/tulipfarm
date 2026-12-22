@@ -196,7 +196,7 @@ export async function seedOngoingAgents(context: SeedContext, options: Options) 
           title: 'Northwind billing check',
           turns: [
             {
-              user: 'Verify whether Northwind’s annual renewal invoice was updated with the new seat count.',
+              user: 'Verify whether Northwind’s annual renewal bill was updated with the new seat count.',
               assistant: 'Confirmed — finance updated Northwind to 45 seats and reissued the renewal PDF this morning.',
             },
           ],
@@ -236,8 +236,8 @@ export async function seedOngoingAgents(context: SeedContext, options: Options) 
       key: 'finance',
       name: 'Finance',
       instructions:
-        'Track invoices, cloud spend variance, and monthly close readiness inside a single ongoing finance conversation.',
-      prompt: 'Check overdue invoices and summarize monthly spend against budget.',
+        'Track bills, cloud spend variance, and monthly close readiness inside a single ongoing finance conversation.',
+      prompt: 'Check overdue bills and summarize monthly spend against budget.',
       triggers: [
         { key: 'monthly-close', trigger: { kind: 'cron', expression: '0 9 1 * *', timezone: 'UTC' } },
         { key: 'new-contact', trigger: { kind: 'row', tableId: contacts.tableId, event: 'created' } },
@@ -245,12 +245,12 @@ export async function seedOngoingAgents(context: SeedContext, options: Options) 
       chats: [
         {
           key: 'finance',
-          title: 'Monthly burn & overdue invoices',
+          title: 'Monthly burn & overdue bills',
           turns: [
             {
-              user: 'Summarize open invoices over 30 days and current monthly burn variance.',
+              user: 'Summarize open bills over 30 days and current monthly burn variance.',
               assistant:
-                'Two invoices are past 30 days ($14,200 total). Cloud infra spend is 6% under forecast this month; full reconciliation is attached.',
+                'Two bills are past 30 days ($14,200 total). Cloud infra spend is 6% under forecast this month; full reconciliation is attached.',
             },
           ],
         },

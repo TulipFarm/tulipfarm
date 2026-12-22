@@ -571,7 +571,7 @@ test('a necessary question ends without a warning only when the checker confirms
   const result = await inferWithTools(
     nativeRoutes.azure,
     [{ role: 'user', text: 'Create a read-only agent.' }],
-    async () => ({ tables: [{ label: 'Tickets' }, { label: 'Invoices' }] }),
+    async () => ({ tables: [{ label: 'Tickets' }, { label: 'Bills' }] }),
     undefined,
     false,
     null,

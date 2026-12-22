@@ -37,24 +37,24 @@ test(
           capability: 'migration',
           operation: async ({ client, schema }) => {
             await client.query(
-              `CREATE TABLE ${qualified(schema, 'invoices')} (id bigserial PRIMARY KEY, value text NOT NULL)`,
+              `CREATE TABLE ${qualified(schema, 'bills')} (id bigserial PRIMARY KEY, value text NOT NULL)`,
             );
           },
         });
       }
-      await runtime.query(`INSERT INTO ${at('invoices')} (value) VALUES ('a-only')`);
-      assert.deepEqual((await runtime.query(`SELECT id::integer, value FROM ${at('invoices')}`)).rows, [
+      await runtime.query(`INSERT INTO ${at('bills')} (value) VALUES ('a-only')`);
+      assert.deepEqual((await runtime.query(`SELECT id::integer, value FROM ${at('bills')}`)).rows, [
         { id: 1, value: 'a-only' },
       ]);
-      await runtime.query(`UPDATE ${at('invoices')} SET value = 'updated' WHERE id = 1`);
-      assert.equal((await runtime.query(`SELECT value FROM ${at('invoices')}`)).rows[0].value, 'updated');
-      await runtime.query(`DELETE FROM ${at('invoices')} WHERE id = 1`);
-      assert.equal((await runtime.query(`SELECT * FROM ${at('invoices')}`)).rowCount, 0);
+      await runtime.query(`UPDATE ${at('bills')} SET value = 'updated' WHERE id = 1`);
+      assert.equal((await runtime.query(`SELECT value FROM ${at('bills')}`)).rows[0].value, 'updated');
+      await runtime.query(`DELETE FROM ${at('bills')} WHERE id = 1`);
+      assert.equal((await runtime.query(`SELECT * FROM ${at('bills')}`)).rowCount, 0);
       for (const client of [runtime, migration, confirmation]) {
         for (const sql of [
           `SELECT * FROM ${bt('tf_memberships')}`,
-          `INSERT INTO ${bt('invoices')} (value) VALUES ('attack')`,
-          `SELECT nextval('${bt('invoices_id_seq')}')`,
+          `INSERT INTO ${bt('bills')} (value) VALUES ('attack')`,
+          `SELECT nextval('${bt('bills_id_seq')}')`,
           'SELECT * FROM app.accounts',
           "UPDATE app.accounts SET secret = 'attack'",
           'SELECT * FROM database_management.common_target',
@@ -85,24 +85,24 @@ test(
         await denied(runtime, sql);
       await denied(migration, `CREATE TABLE ${at('not_assumed')} (id integer)`);
       await migration.query(`SET ROLE ${escapeIdentifier(a.names.customOwner)}`);
-      await migration.query(`ALTER TABLE ${at('invoices')} ADD COLUMN optional_note text`);
-      await migration.query(`CREATE TABLE ${at('future_invoices')} (id bigserial PRIMARY KEY, value text)`);
-      await runtime.query(`INSERT INTO ${at('future_invoices')} (value) VALUES ('future')`);
-      assert.deepEqual((await runtime.query(`SELECT id::integer, value FROM ${at('future_invoices')}`)).rows, [
+      await migration.query(`ALTER TABLE ${at('bills')} ADD COLUMN optional_note text`);
+      await migration.query(`CREATE TABLE ${at('future_bills')} (id bigserial PRIMARY KEY, value text)`);
+      await runtime.query(`INSERT INTO ${at('future_bills')} (value) VALUES ('future')`);
+      assert.deepEqual((await runtime.query(`SELECT id::integer, value FROM ${at('future_bills')}`)).rows, [
         { id: 1, value: 'future' },
       ]);
       for (const sql of [
-        `SELECT * FROM ${bt('invoices')}`,
-        `SELECT nextval('${bt('invoices_id_seq')}')`,
-        `ALTER TABLE ${bt('invoices')} ADD COLUMN attack text`,
+        `SELECT * FROM ${bt('bills')}`,
+        `SELECT nextval('${bt('bills_id_seq')}')`,
+        `ALTER TABLE ${bt('bills')} ADD COLUMN attack text`,
         `ALTER TABLE ${at('tf_memberships')} ADD COLUMN attack text`,
         `UPDATE ${at('tf_memberships')} SET role = 'admin'`,
         `INSERT INTO ${at('tf_confirmations')} DEFAULT VALUES`,
-        `ALTER TABLE ${at('tf_memberships')} ADD COLUMN custom_reference bigint REFERENCES ${at('invoices')} (id)`,
+        `ALTER TABLE ${at('tf_memberships')} ADD COLUMN custom_reference bigint REFERENCES ${at('bills')} (id)`,
         `CREATE TABLE ${at('dependency')} (id uuid REFERENCES ${at('tf_memberships')} (id))`,
         `CREATE TABLE ${at('identity_dependency')} (id integer REFERENCES app.accounts (id))`,
         `CREATE TABLE ${at('inherited_attack')} () INHERITS (${at('tf_memberships')})`,
-        `CREATE OR REPLACE VIEW ${at('tf_memberships')} AS SELECT * FROM ${at('invoices')}`,
+        `CREATE OR REPLACE VIEW ${at('tf_memberships')} AS SELECT * FROM ${at('bills')}`,
       ])
         await denied(migration, sql);
       await migration.query(`CREATE VIEW ${at('custom_view')} AS SELECT id FROM ${at('tf_memberships')}`);
@@ -121,7 +121,7 @@ test(
       const receipt = randomUUID();
       await runtime.query(`INSERT INTO ${at('tf_teams')} (id, name) VALUES ($1, 'Finance')`, [team]);
       await runtime.query(
-        `INSERT INTO ${at('tf_table_catalog')} (id, owning_team_id, physical_table, display_name, target_revision) VALUES ($1, $2, 'invoices', 'Invoices', 'revision-1')`,
+        `INSERT INTO ${at('tf_table_catalog')} (id, owning_team_id, physical_table, display_name, target_revision) VALUES ($1, $2, 'bills', 'Bills', 'revision-1')`,
         [resource, team],
       );
       await runtime.query(

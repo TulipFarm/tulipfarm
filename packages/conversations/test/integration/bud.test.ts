@@ -220,7 +220,7 @@ test('Bud persists one private thread, consent, undo, and quiet nudges per membe
     assert.equal((await bud.read(w.id, w.userId)).nudge.presented, true);
     await bud.command(w.id, w.userId, { kind: 'dismiss', fingerprint });
     assert.equal((await bud.read(w.id, w.userId)).nudge, null);
-    items[0] = { ...items[0], label: 'Create an invoices table' };
+    items[0] = { ...items[0], label: 'Create a bills table' };
     await db.platform.query(`UPDATE ${table('tf_recommendation_snapshots')} SET items=$2 WHERE membership_id=$1`, [
       w.membershipId,
       JSON.stringify(items),

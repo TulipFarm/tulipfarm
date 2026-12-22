@@ -39,7 +39,7 @@ Keep the value in the same table when:
 
 - It is a plain label from a short fixed list, such as status or priority. Use `single-select` or `multi-select`.
 - Nobody tracks anything else about it, such as a requester email on a ticket.
-- The value must stay as it was at that moment, such as the price on an order or the shipping address on an invoice. Copy the value onto the row, even if a Products or Customers table also holds it, because the linked value can change later.
+- The value must stay as it was at that moment, such as the price on an order or the shipping address on a bill. Copy the value onto the row, even if a Products or Customers table also holds it, because the linked value can change later.
 - The person asked for something simple and has no other tables yet. One table is easier to start with, and you can split it later.
 
 Linked tables have costs. A relationship target must already exist or be created by an earlier plan in `dependsOn`. With `onDelete: "restrict"`, a linked row cannot be deleted while others point to it. Each extra table is one more thing to fill in. For a first version, propose at most two or three tables, and explain why each split helps.
@@ -64,7 +64,7 @@ There is no user or person field kind. For an assignee, use `text` for a simple 
 
 Mark a field `required` only when a row is useless without it. Required fields make every new row harder to add.
 
-Add a unique key only for a real business identifier, such as an invoice number. Do not add one on the title.
+Add a unique key only for a real business identifier, such as a bill number. Do not add one on the title.
 
 ## Examples
 

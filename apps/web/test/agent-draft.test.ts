@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import { agentDraftErrors, agentDraftFooterError } from '../src/features/agents/draft.ts';
 
 const complete = {
-  name: 'Invoice follow-up',
-  instructions: 'Chase invoices that are more than 30 days overdue.',
+  name: 'Bill follow-up',
+  instructions: 'Chase bills that are more than 30 days overdue.',
   tools: ['rows.list', 'rows.update'],
 };
 

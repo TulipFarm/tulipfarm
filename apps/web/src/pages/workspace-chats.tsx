@@ -537,7 +537,7 @@ function ConversationList({ api, projectId }: { api: ConversationApi; projectId:
                         kind="empty"
                         icon={ChatIcon}
                         title="No chats yet"
-                        description="Ask about your customers, orders, or invoices in plain language. Every private conversation is saved here so you can pick it up later."
+                        description="Ask about your customers, orders, or bills in plain language. Every private conversation is saved here so you can pick it up later."
                         sample={<ChatsSample />}
                       >
                         <Button nativeButton={false} render={<Link to="/$workspaceSlug" params={{ workspaceSlug }} />}>

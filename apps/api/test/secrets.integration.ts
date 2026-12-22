@@ -225,7 +225,7 @@ test('answering a task’s secrets form wakes the task, and only its owner can',
           membershipId: w.membershipId,
           origin: { kind: 'task', taskId, runId: randomUUID() },
           request: {
-            purpose: 'Read the billing invoices',
+            purpose: 'Read the open bills',
             fields: [{ id: 'key', label: 'Billing token', kind: 'token', placement: { kind: 'bearer' } }],
             destinations: [{ kind: 'host', host: 'billing.example' }],
           },

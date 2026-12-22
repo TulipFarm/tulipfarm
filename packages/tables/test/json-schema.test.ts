@@ -85,7 +85,7 @@ function soulDocument(input) {
   return {
     ...input,
     formatVersion: 3,
-    id: 'invoices',
+    id: 'bills',
     fields: input.fields.map(field =>
       field.kind === 'relationship' ? { ...field, targetTableId: 'customers' } : field,
     ),

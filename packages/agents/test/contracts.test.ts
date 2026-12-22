@@ -26,20 +26,19 @@ test('tool admission excludes SQL, credentials, confirmation and role overrides'
 
 test('saved definitions allow only the bounded registered tool vocabulary', () => {
   assert.equal(
-    agentDefinitionSchema.safeParse({ name: 'Billing', instructions: 'Read invoices', tools: ['rows.list'] }).success,
+    agentDefinitionSchema.safeParse({ name: 'Billing', instructions: 'Read bills', tools: ['rows.list'] }).success,
     true,
   );
   assert.equal(
     agentDefinitionSchema.safeParse({
       name: 'Billing',
-      instructions: 'Read incoming invoice links',
+      instructions: 'Read incoming bill links',
       tools: ['rows.reverse'],
     }).success,
     true,
   );
   assert.equal(
-    agentDefinitionSchema.safeParse({ name: 'Billing', instructions: 'Read invoices', tools: ['schema.confirm'] })
-      .success,
+    agentDefinitionSchema.safeParse({ name: 'Billing', instructions: 'Read bills', tools: ['schema.confirm'] }).success,
     false,
   );
 });
@@ -165,7 +164,7 @@ test('summary and linked-name lookup tools are bounded read requests', () => {
 });
 
 test('model preference is optional and cannot carry a concrete route or fallback override', () => {
-  const legacy = { name: 'Reader', instructions: 'Read invoices.', tools: ['rows.list'] };
+  const legacy = { name: 'Reader', instructions: 'Read bills.', tools: ['rows.list'] };
   assert.deepEqual(agentDefinitionSchema.parse(legacy), legacy);
   assert.deepEqual(agentDefinitionSchema.parse({ ...legacy, modelFamilyId: 'claude-opus' }), {
     ...legacy,

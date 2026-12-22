@@ -55,7 +55,7 @@ const pages = {
     <a href="/slow.bin">Download slowly</a>
     <a href="/stream.bin?tab" target="_blank">Download in a new tab</a>
     <a href="/shared.bin">Download shared</a>
-    <label>Invoice <input id="invoice" type="file"></label>
+    <label>Bill <input id="bill" type="file"></label>
     <div role="button" aria-label="Upload photo" style="display:inline-block;padding:8px">Upload photo
       <input type="file" style="display:none" id="photo"></div>
     <label>Name <input name="name"></label>
@@ -760,7 +760,7 @@ test('the agent uploads a file only into a file input', async t => {
   t.after(() => host.shutdown());
   await host.open(sessionId);
   let result = await host.act(sessionId, { action: 'navigate', url: `${origin}/files` });
-  const file = { name: 'invoice.txt', mediaType: 'text/plain' };
+  const file = { name: 'bill.txt', mediaType: 'text/plain' };
   await assert.rejects(
     host.upload(sessionId, { ...file, ref: ref(result.snapshot, /textbox "Name"/) }, Buffer.from('x')),
     { code: 'field-refused' },
@@ -768,10 +768,10 @@ test('the agent uploads a file only into a file input', async t => {
   await assert.rejects(host.upload(sessionId, { ...file, ref: 'e999' }, Buffer.from('x')), { code: 'ref-not-found' });
   result = await host.upload(
     sessionId,
-    { ...file, ref: ref(result.snapshot, /button "Invoice"/) },
+    { ...file, ref: ref(result.snapshot, /button "Bill"/) },
     Buffer.from('Total: 42'),
   );
-  assert.match(result.snapshot, /invoice: invoice.txt text\/plain Total: 42/);
+  assert.match(result.snapshot, /bill: bill.txt text\/plain Total: 42/);
   result = await host.upload(
     sessionId,
     { name: 'photo.txt', mediaType: 'text/plain', ref: ref(result.snapshot, /button "Upload photo"/) },
@@ -979,8 +979,8 @@ test('downloads are not saved once a secret is typed in the session', async t =>
   result = await host.act(sessionId, { action: 'navigate', url: `${origin}/files` });
   result = await host.upload(
     sessionId,
-    { name: 'invoice.txt', mediaType: 'text/plain', ref: ref(result.snapshot, /button "Invoice"/) },
+    { name: 'bill.txt', mediaType: 'text/plain', ref: ref(result.snapshot, /button "Bill"/) },
     Buffer.from('Total: 42'),
   );
-  assert.match(result.snapshot, /invoice: invoice.txt/, 'uploads still work');
+  assert.match(result.snapshot, /bill: bill.txt/, 'uploads still work');
 });

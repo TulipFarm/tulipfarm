@@ -529,12 +529,12 @@ test('A run saves downloads to the folder its task names, and leaves them in the
   const lookups = [];
   files.folder = async name => (
     lookups.push(name),
-    name === 'Invoices' ? { id: folderId } : { error: 'folder-not-found', instruction: 'No such folder.' }
+    name === 'Bills' ? { id: folderId } : { error: 'folder-not-found', instruction: 'No such folder.' }
   );
   const run = { client, sessionId: 'run-session', mode: 'task', imageInput: false, files };
   const act = extra => runBrowserCall(run, { tool: 'browser.act', action: { action: 'click', ref: 'e4' }, ...extra });
 
-  const named = await act({ folderName: 'Invoices' });
+  const named = await act({ folderName: 'Bills' });
   assert.deepEqual(
     named.result.files.map(file => file.name),
     ['report.csv'],
@@ -548,13 +548,13 @@ test('A run saves downloads to the folder its task names, and leaves them in the
   assert.equal(taken, 1, 'a download with no folder stays on the host for a later step');
 
   await act({ folderId, folderName: 'Receipts' });
-  assert.deepEqual(lookups, ['Invoices', 'Receipts'], 'an id wins over a name');
+  assert.deepEqual(lookups, ['Bills', 'Receipts'], 'an id wins over a name');
 });
 
 test('A folder name must pick out one folder the run owner can add to', async () => {
   const folders = [
-    { id: 'a', kind: 'folder', name: 'Invoices', role: 'manager', parentName: null },
-    { id: 'b', kind: 'folder', name: 'Invoices 2026', role: 'manager', parentName: null },
+    { id: 'a', kind: 'folder', name: 'Bills', role: 'manager', parentName: null },
+    { id: 'b', kind: 'folder', name: 'Bills 2026', role: 'manager', parentName: null },
     { id: 'c', kind: 'folder', name: 'Team', role: 'viewer', parentName: null },
     { id: 'd', kind: 'folder', name: 'team', role: 'viewer', parentName: 'Shared' },
     { id: 'e', kind: 'file', name: 'Shared', role: 'editor', parentName: null },
@@ -574,12 +574,12 @@ test('A folder name must pick out one folder the run owner can add to', async ()
     ),
   };
   const find = name => findBrowserFolder(library, 'w', 'u', name);
-  assert.deepEqual(await find(' invoices '), { id: 'a' });
+  assert.deepEqual(await find(' bills '), { id: 'a' });
   assert.deepEqual(
     queries.slice(0, 2).map(query => [query.section, query.query, query.filters.type]),
     [
-      ['mine', 'invoices', 'folder'],
-      ['shared', 'invoices', 'folder'],
+      ['mine', 'bills', 'folder'],
+      ['shared', 'bills', 'folder'],
     ],
   );
   assert.equal((await find('Team')).error, 'folder-read-only');
