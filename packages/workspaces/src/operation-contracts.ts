@@ -29,6 +29,26 @@ export const operationDefinitionSchema = z.strictObject({
 export type OperationDefinition = z.infer<typeof operationDefinitionSchema>;
 export const suggestedRule = { metric: 'Choose from description', threshold: 0, action: 'Choose from description' };
 export const quoteRule = { metric: 'Quote above expected price (%)', action: 'Flag quote for review' };
+export function isQuoteRequest(title: string) {
+  return /\b(?:supplier|vendor)s?\b/i.test(title) && /\bquotes?\b/i.test(title);
+}
+
+export function isQuoteOperation(definition: OperationDefinition) {
+  return definition.kind === 'custom' && isQuoteRequest(definition.title);
+}
+
+export function hasQuoteRule(definition: OperationDefinition) {
+  return definition.metric === quoteRule.metric && definition.action === quoteRule.action;
+}
+
+export function needsQuotePercentage(definition: OperationDefinition) {
+  return isQuoteOperation(definition) && definition.metric === suggestedRule.metric;
+}
+
+export const operationInputSchema = operationDefinitionSchema.refine(
+  definition => !isQuoteOperation(definition) || hasQuoteRule(definition),
+  { path: ['threshold'], message: 'Enter the percentage above the expected price.' },
+);
 export const sampleCaseSchema = z.strictObject({
   record: z.string(),
   outcome: z.string(),
@@ -134,11 +154,17 @@ export const operationResponseSchema = z.object({
   remaining: z.number().int().min(0).max(freeSampleRuns),
   approvalRequired: z.boolean(),
 });
-export const operationCommandSchema = z.strictObject({
-  id: z.uuid(),
-  revision: z.number().int().min(0),
-  definition: operationDefinitionSchema,
-  preview: z.boolean(),
-  decision: z.enum(['confirm', 'cancel']).optional(),
-  quoteId: z.uuid().optional(),
-});
+export const operationCommandSchema = z
+  .strictObject({
+    id: z.uuid(),
+    revision: z.number().int().min(0),
+    definition: operationDefinitionSchema,
+    preview: z.boolean(),
+    decision: z.enum(['confirm', 'cancel']).optional(),
+    quoteId: z.uuid().optional(),
+  })
+  .refine(
+    ({ definition, revision, decision }) =>
+      decision === 'cancel' ||
+      (revision > 0 ? !needsQuotePercentage(definition) : operationInputSchema.safeParse(definition).success),
+  );

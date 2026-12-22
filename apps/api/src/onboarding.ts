@@ -5,12 +5,12 @@ import { z } from 'zod';
 import { createWorkspaceSchema, workspaceSchema, type Workspace } from '@tulipfarm/workspaces/contracts';
 import {
   saveOnboardingSchema,
-  onboardingDetailsSchema,
   resumeOnboardingSchema,
   completeOnboardingSchema,
   onboardingDraftSchema,
   workspaceUrlAvailabilitySchema,
 } from '@tulipfarm/workspaces/onboarding-contracts';
+import { needsQuotePercentage, operationInputSchema } from '@tulipfarm/workspaces/operation-contracts';
 import {
   saveOnboarding,
   resumeOnboarding,
@@ -141,9 +141,9 @@ export function registerOnboarding(
     );
     const preferences = resumeOnboardingSchema.extend({
       workspaceId: z.uuid(),
-      operation: onboardingDetailsSchema.shape.operation.unwrap(),
+      operation: operationInputSchema,
     });
-    routes.post(
+    routes.post<{ Body: z.infer<typeof preferences> }>(
       '/onboarding/preferences',
       {
         schema: {
@@ -151,13 +151,18 @@ export function registerOnboarding(
           tags: ['Onboarding'],
           summary: 'Finish personalizing a workspace created from a signed-in draft',
           body: json(preferences),
-          response: { 200: json(z.object({ saved: z.boolean() })), 401: errorSchema, 404: errorSchema },
+          response: {
+            200: json(z.object({ saved: z.boolean() })),
+            400: errorSchema,
+            401: errorSchema,
+            404: errorSchema,
+          },
         },
       },
       async (request, reply) => {
         const session = await requestSession(request, auth);
         if (!session) return reply.code(401).send({ error: 'Sign in to save your preferences.' });
-        const input = preferences.parse(request.body);
+        const input = request.body;
         const draft = await resumeOnboarding(pool, input.token, session.user.id);
         const workspace = await pool.query(
           'SELECT id FROM app.workspaces WHERE id = $1 AND created_by = $2 AND request_id = $3',
@@ -245,7 +250,7 @@ export function registerOnboarding(
             id: saved.id,
             revision: 0,
             definition: saved.details.operation,
-            preview: true,
+            preview: !needsQuotePercentage(saved.details.operation),
           });
           if (result === 'conflict') throw new OnboardingConflict();
         }

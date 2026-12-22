@@ -956,7 +956,6 @@
 .ongoing-agents-tab-count {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  opacity: 0.75;
 }
 
 .agent-hover-card {

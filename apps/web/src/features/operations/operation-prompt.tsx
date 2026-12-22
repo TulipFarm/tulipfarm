@@ -6,8 +6,10 @@ import { Input } from '@tulipfarm/sprout/input';
 import { Textarea } from '@tulipfarm/sprout/textarea';
 import {
   operationExamples,
+  isQuoteRequest,
   maximumThreshold,
   operationDefinitionSchema,
+  operationInputSchema,
   quoteRule,
   suggestedRule,
   type OperationDefinition,
@@ -48,6 +50,43 @@ export function OperationExamples({
   );
 }
 
+export function QuotePercentage({
+  value,
+  busy,
+  onChange,
+}: {
+  value: string;
+  busy: boolean;
+  onChange: (value: string) => void;
+}) {
+  const [touched, setTouched] = useState(false);
+  const error =
+    value === ''
+      ? touched && 'Enter the percentage above the expected price.'
+      : (Number(value) < 0 || Number(value) > maximumThreshold) && `Enter 0 to ${maximumThreshold}.`;
+  return (
+    <Field
+      required
+      id="threshold"
+      label="How far above the expected price should we flag a quote (%)?"
+      error={error || undefined}
+    >
+      <Input
+        id="threshold"
+        required
+        type="number"
+        min={0}
+        max={maximumThreshold}
+        step="any"
+        value={value}
+        disabled={busy}
+        onBlur={() => setTouched(true)}
+        onChange={event => onChange(event.target.value)}
+      />
+    </Field>
+  );
+}
+
 export function OperationPrompt({
   busy,
   onPreview,
@@ -57,12 +96,12 @@ export function OperationPrompt({
 }) {
   const [{ title, threshold }, change] = useState({ title: '', threshold: '' });
   const example = examples.find(item => item.title.toLowerCase() === title.trim().toLowerCase());
-  const quote = /supplier quotes?|vendor quotes?/i.test(title);
-  const rule = operationDefinitionSchema.safeParse(
+  const quote = isQuoteRequest(title);
+  const rule = operationInputSchema.safeParse(
     example ?? {
       kind: 'custom',
       title,
-      ...(quote && threshold.trim() ? { ...quoteRule, threshold: Number(threshold) } : suggestedRule),
+      ...(quote ? { ...quoteRule, threshold: threshold.trim() ? Number(threshold) : undefined } : suggestedRule),
     },
   );
   return (
@@ -84,20 +123,7 @@ export function OperationPrompt({
       />
       <OperationExamples value={title} disabled={busy} onChoose={title => change({ title, threshold: '' })} />
       {quote && !example && (
-        <div className="space-y-3">
-          <Field optional id="threshold" label="How far above the expected price should we flag a quote (%)?">
-            <Input
-              id="threshold"
-              type="number"
-              min={0}
-              max={maximumThreshold}
-              step="any"
-              value={threshold}
-              disabled={busy}
-              onChange={event => change({ title, threshold: event.target.value })}
-            />
-          </Field>
-        </div>
+        <QuotePercentage value={threshold} busy={busy} onChange={threshold => change({ title, threshold })} />
       )}
       <p className="text-sm text-muted-foreground">
         Try two sample cases in a private draft. Nothing will be sent or changed in your connected tools.

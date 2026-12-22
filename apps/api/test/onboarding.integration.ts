@@ -11,7 +11,7 @@ import { createAbuseLimiter, registerAbuseHooks } from '../src/abuse.ts';
 import { registerWorkspaces } from '../src/workspaces.ts';
 import { rustFront } from './rust-front.ts';
 import { expireOnboarding } from '@tulipfarm/workspaces/onboarding';
-import { operationExamples } from '@tulipfarm/workspaces/operation-contracts';
+import { operationExamples, quoteRule, suggestedRule } from '@tulipfarm/workspaces/operation-contracts';
 import { saveOperation } from '../src/operation-drafts.ts';
 
 test(
@@ -320,6 +320,42 @@ test(
     assert.equal(await saveOperation(pool, otherUser, workspaceId, custom), 'saved');
     assert.deepEqual(await sample(custom.id), queued);
     assert.equal(await saveOperation(pool, otherUser, workspaceId, { ...custom, revision: 1 }), 'conflict');
+
+    const legacyToken = randomBytes(32).toString('hex');
+    const legacy = await post(second, 'drafts', { token: legacyToken, details: { ...details, slug: 'purchasing' } });
+    assert.equal(legacy.statusCode, 200, legacy.body);
+    const id = legacy.json().id;
+    const definition = { kind: 'custom', title: 'Review supplier quotes', ...suggestedRule };
+    await pool.query(
+      `UPDATE app.onboarding_drafts SET details=jsonb_set(details, '{operation}', $2::jsonb) WHERE id=$1`,
+      [id, definition],
+    );
+    const completion = await post(second, 'complete', { token: legacyToken, challengeToken: 'valid' }, headers);
+    assert.equal(completion.statusCode, 202, completion.body);
+    const purchasing = completion.json().id;
+    const stored = await pool.query(
+      'SELECT definition, sample_job, sample_result FROM app.operation_drafts WHERE id=$1 AND workspace_id=$2 AND owner_id=$3',
+      [id, purchasing, owner],
+    );
+    assert.deepEqual(stored.rows, [{ definition, sample_job: null, sample_result: null }]);
+    const corrected = { id, preview: false, revision: 1, definition: { ...definition, ...quoteRule, threshold: 0 } };
+    for (const change of [{ title: 'Review vendor quotes' }, { action: 'Send order' }, { metric: 'Price' }])
+      assert.equal(
+        await saveOperation(pool, owner, purchasing, {
+          ...corrected,
+          definition: { ...corrected.definition, ...change },
+        }),
+        'conflict',
+      );
+    assert.equal(await saveOperation(pool, otherUser, purchasing, corrected), 'conflict');
+    assert.equal(await saveOperation(pool, owner, purchasing, corrected), 'saved');
+    assert.equal(await saveOperation(pool, owner, purchasing, corrected), 'conflict');
+    assert.equal(await sample(id), null);
+    assert.equal(
+      await saveOperation(pool, owner, purchasing, { ...corrected, revision: 2, preview: true }),
+      'approval',
+    );
+    await pool.query('DELETE FROM app.onboarding_drafts WHERE id=$1', [id]);
 
     await pool.query('DELETE FROM app.api_rate_limits');
     for (let i = 0; i < 20; i++)
