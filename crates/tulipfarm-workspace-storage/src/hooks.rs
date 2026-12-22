@@ -16,6 +16,14 @@ pub struct WorkspaceCreatedEvent {
     pub user_email: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct ReferralProgram {
+    pub new_user_credits: i32,
+    pub link_reward: i32,
+    pub teammate_reward: i32,
+    pub reward_limit: i64,
+}
+
 #[async_trait]
 pub trait ProvisionHooks: Send + Sync {
     async fn on_provision_schema(
@@ -27,6 +35,21 @@ pub trait ProvisionHooks: Send + Sync {
     }
 
     async fn on_workspace_created(&self, _event: WorkspaceCreatedEvent) {}
+
+    fn referral_program(&self) -> Option<ReferralProgram> {
+        None
+    }
+
+    async fn add_credits(
+        &self,
+        _tx: &Transaction<'_>,
+        _schema: &str,
+        _credits: i32,
+    ) -> Result<(), WorkspaceStorageError> {
+        Err(WorkspaceStorageError::Lifecycle(
+            "Adding credits is not supported".to_owned(),
+        ))
+    }
 }
 
 #[derive(Default)]

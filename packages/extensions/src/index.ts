@@ -27,6 +27,7 @@ export {
   registerExtension,
   reportError,
   resetExtensions,
+  referralProgram,
   resourceMeter,
   shutdownExtensions,
   socialPlatformApps,

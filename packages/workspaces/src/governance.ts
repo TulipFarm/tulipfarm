@@ -19,7 +19,7 @@ import {
 } from '@tulipfarm/access';
 import { afterCommit, qualified, type createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { pipelinedAll } from '@tulipfarm/workspace-storage/transaction-reads';
-import { emitHook } from '@tulipfarm/extensions';
+import { emitHook, referralProgram } from '@tulipfarm/extensions';
 import { trackEvent } from '@tulipfarm/observability';
 import {
   activeRecommendationMembers,
@@ -32,6 +32,7 @@ import {
   workspaceMembersTable,
 } from '@tulipfarm/tables/store';
 import { memberProfileSchema, WorkspaceMemberError } from '@tulipfarm/tables/workspace-members';
+import { recordTeammateReferral } from './referrals.ts';
 import { bindWorkspaceMemberAccount, requireWorkspaceMemberInvitation } from './member-links.ts';
 import {
   capabilityGrantSchema,
@@ -2204,6 +2205,32 @@ export function createGovernanceService(dependencies: {
       `INSERT INTO ${table(transaction, 'tf_invitation_redemptions')} (invitation_id, membership_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
       [row.id, membershipId],
     );
+    if (!existing && referralProgram()) {
+      const issued = z
+        .object({ user_id: z.uuid(), invited_at: z.date() })
+        .optional()
+        .parse(
+          (
+            await transaction.client.query(
+              `WITH RECURSIVE sent AS (
+                SELECT id, predecessor_id, created_at FROM ${table(transaction, 'tf_invitations')} WHERE id = $1
+                UNION ALL
+                SELECT p.id, p.predecessor_id, p.created_at FROM ${table(transaction, 'tf_invitations')} p JOIN sent ON p.id = sent.predecessor_id
+              )
+              SELECT m.user_id, (SELECT min(created_at) FROM sent) AS invited_at FROM ${table(transaction, 'tf_invitations')} i JOIN ${table(transaction, 'tf_memberships')} m ON m.id = i.issuer_membership_id WHERE i.id = $1`,
+              [row.id],
+            )
+          ).rows[0],
+        );
+      if (issued)
+        await recordTeammateReferral(dependencies.identity, {
+          workspaceId,
+          invitationId: row.id,
+          referrerId: issued.user_id,
+          userId,
+          invitedAt: issued.invited_at,
+        });
+    }
     await audit(transaction, { kind: 'human', userId, membershipId }, 'invitation.redeem', row.id);
     await recommendationChange(transaction, row.id, await activeRecommendationMembers(transaction));
     afterCommit(transaction.client, () => trackEvent('member_joined', { userId, workspaceId }));

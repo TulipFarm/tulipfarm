@@ -10,6 +10,7 @@ import { registerWorkspaceSettings } from './workspace-settings.ts';
 import { registerSoulExplorer } from './soul-explorer.ts';
 import { registerCredits } from './credits.ts';
 import { registerCoach } from './coach.ts';
+import { registerReferrals } from './referrals.ts';
 import { dispatchRecommendationMember } from './recommendation-dispatch.ts';
 import { registerRecommendations } from './recommendations.ts';
 import { registerRecommendationEvents } from './recommendation-events.ts';
@@ -140,6 +141,7 @@ export function registerStorageComposition(
   } = services;
   const { confirmation, approvalRequests, replies, conversations, followUps, gmail } = services;
   registerCredits(app, { runtime, auth: dependencies.auth });
+  registerReferrals(app, { runtime, auth: dependencies.auth, identity: dependencies.pool });
   registerCoach(app, {
     runtime,
     auth: dependencies.auth,

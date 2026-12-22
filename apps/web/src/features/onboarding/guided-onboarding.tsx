@@ -8,6 +8,7 @@ import { Input } from '@tulipfarm/sprout/input';
 import type { SaveOnboardingDetails } from '@tulipfarm/workspaces/onboarding-contracts';
 import { accountExistsMessage, AuthForm, SignInAvailable } from '@/features/auth/form';
 import { PublicAuthQueryProvider } from '@/features/auth/public-query';
+import { ReferralWelcome } from '@/features/referrals/welcome';
 import { AuthVerification } from '@/features/auth/verification';
 import {
   completeOnboarding,
@@ -252,6 +253,7 @@ export function GuidedOnboarding({
                   ? 'Your message will be ready to edit before you send it.'
                   : 'You can use your name or your team’s name.'}
               </p>
+              {fresh && <ReferralWelcome />}
               {returnError !== null && (
                 <p role="alert">
                   {returnError === 'ACCOUNT_EXISTS'

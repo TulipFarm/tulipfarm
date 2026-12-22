@@ -1,33 +1,46 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use deadpool_postgres::Pool;
 use tokio::sync::watch;
 use tulipfarm_keyring::Keyring;
 use tulipfarm_tables::run_table_cleanup_batch;
-use tulipfarm_workspace_storage::{expire_invitations_sweep, resolve_migration_credential};
+use tulipfarm_workspace_storage::{
+    WorkspaceMaintenance, expire_invitations_sweep, resolve_migration_credential,
+};
 use uuid::Uuid;
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
 const INVITATION_WORKSPACE_BATCH: i64 = 100;
 const INVITATION_EXPIRY_BATCH: i64 = 1000;
 const TABLE_CLEANUP_WORKSPACE_BATCH: i64 = 10;
+const REFERRAL_BATCH: i64 = 100;
 
 pub struct BackgroundSweeps {
+    maintenance: Arc<WorkspaceMaintenance>,
     registry: Pool,
     migration_keyring: Keyring,
     cleanup_batch_rows: usize,
     invitation_after: Option<Uuid>,
     table_after: Option<Uuid>,
+    referral_after: Option<Uuid>,
 }
 
 impl BackgroundSweeps {
-    pub fn new(registry: Pool, migration_keyring: Keyring, cleanup_batch_rows: usize) -> Self {
+    pub fn new(
+        maintenance: Arc<WorkspaceMaintenance>,
+        registry: Pool,
+        migration_keyring: Keyring,
+        cleanup_batch_rows: usize,
+    ) -> Self {
         Self {
+            maintenance,
             registry,
             migration_keyring,
             cleanup_batch_rows,
             invitation_after: None,
             table_after: None,
+            referral_after: None,
         }
     }
 
@@ -38,6 +51,25 @@ impl BackgroundSweeps {
         if let Err(err) = self.sweep_table_cleanup().await {
             tracing::error!(job = "table-cleanup", error = %err, "Table cleanup sweep failed");
         }
+        if let Err(err) = self.sweep_referrals().await {
+            tracing::error!(job = "referral-payout", error = %err, "Referral payout sweep failed");
+        }
+    }
+
+    async fn sweep_referrals(&mut self) -> Result<(), String> {
+        let result = self
+            .maintenance
+            .sweep_referrals(self.referral_after, REFERRAL_BATCH)
+            .await
+            .map_err(|e| e.to_string())?;
+        self.referral_after = result.next_after;
+        if result.failures > 0 {
+            return Err(format!(
+                "Referral payout sweep incomplete ({} failures)",
+                result.failures
+            ));
+        }
+        Ok(())
     }
 
     async fn sweep_invitations(&mut self) -> Result<(), String> {

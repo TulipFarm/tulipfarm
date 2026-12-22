@@ -1,3 +1,4 @@
+import { referralCodeSchema } from '@tulipfarm/workspaces/contracts';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { filesSearchSchema, viewerSearchSchema } from '@/features/files/search';
@@ -551,6 +552,10 @@ async function redirectAuthenticated({
 function authSearch(search: Record<string, unknown>): { redirect?: string } {
   return typeof search.redirect === 'string' ? { redirect: safeAuthRedirect(search.redirect) } : {};
 }
+function registerSearch(search: Record<string, unknown>): { redirect?: string; ref?: string } {
+  const code = referralCodeSchema.safeParse(search.ref);
+  return { ...authSearch(search), ...(code.success && { ref: code.data }) };
+}
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/login',
@@ -568,7 +573,7 @@ const registerRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/register',
   component: RegisterPage,
-  validateSearch: authSearch,
+  validateSearch: registerSearch,
   beforeLoad: redirectAuthenticated,
 });
 function helloSearch(search: Record<string, unknown>): { prompt?: string } {
@@ -652,7 +657,7 @@ const accountAliases = [
   createRoute({
     getParentRoute: () => rootRoute,
     path,
-    validateSearch: authSearch,
+    validateSearch: registerSearch,
     beforeLoad: ({ search }) => {
       throw redirect({ to, search, replace: true });
     },

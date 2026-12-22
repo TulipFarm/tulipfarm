@@ -210,6 +210,14 @@ export type SocialPlatformApps = {
   ): SocialPlatformAppResolution | Promise<SocialPlatformAppResolution>;
 };
 
+export type ReferralProgram = {
+  readonly newUserCredits: number;
+  readonly linkReward: number;
+  readonly teammateReward: number;
+  readonly rewardLimit: number;
+  readonly promptAfterReplies: number;
+};
+
 export type McpHostPackage = {
   readonly registry: 'npm' | 'pypi';
   readonly name: string;
@@ -427,6 +435,7 @@ export type ExtensionRegistrar = {
   resourceMeter(meter: ResourceMeter): void;
   flagProvider(provider: FlagProvider): void;
   socialPlatformApps(resolver: SocialPlatformApps): void;
+  referralProgram(program: ReferralProgram): void;
   mcpHost(host: McpHost): void;
   browserHost(host: BrowserHost): void;
   appBuilder(builder: AppBuilder): void;
