@@ -119,7 +119,8 @@ export function createMcpExecution(
           await refresh(context, action.integrationId);
           await service.dispatch(context.workspaceId, id);
         } catch (error) {
-          if (!(error instanceof McpError) || error.code !== 'disabled') throw error;
+          if (!(error instanceof McpError) || (error.code !== 'disabled' && error.code !== 'approval-required'))
+            throw error;
         }
       action = await service.action(context.workspaceId, context.actor, id);
     }
@@ -155,9 +156,9 @@ export function createMcpExecution(
       if (call.tool === 'mcp.describe')
         return { result: selected.catalog.describe(call.handle), sources: selected.sources };
       validateMcpCall(call, selected.catalog.model([call.handle]));
-      let preApproved = context.origin.kind === 'named-task';
+      let mayPreApprove = context.origin.kind === 'named-task';
       if (runtime && context.actor.kind === 'human' && context.origin.kind === 'private-chat')
-        preApproved = await verifyChatPreApproval(runtime, context.workspaceId, context.actor, {
+        mayPreApprove = await verifyChatPreApproval(runtime, context.workspaceId, context.actor, {
           conversationId: context.origin.conversationId,
           turnId: context.origin.turnId,
         });
@@ -166,7 +167,7 @@ export function createMcpExecution(
         origin: context.origin,
         handle: call.handle,
         arguments: call.arguments,
-        ...(preApproved ? { preApproved: true } : {}),
+        ...(mayPreApprove ? { preApproved: true } : {}),
       });
       return view.status === 'ready' ? resume(context, callId) : result(view);
     },

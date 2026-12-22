@@ -1,3 +1,4 @@
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { uuidSchema } from '@tulipfarm/access/contracts';
@@ -183,7 +184,7 @@ export function createGoogleOperations(options: {
     workspaceId: string,
     userId: string,
     proposalId: string,
-    requireRecordedApproval: boolean,
+    approval: 'recorded' | 'confirmed' | 'auto',
   ) {
     denyMcpEgress();
     const admit = (claim: boolean) =>
@@ -194,10 +195,12 @@ export function createGoogleOperations(options: {
         if (existing) return { kind: 'existing' as const, receipt: existing };
         const integration = await freshProposal(tx, actor, row);
         const recorded = await decision(tx, row.id);
-        if (requireRecordedApproval) {
+        if (approval === 'recorded') {
           if (recorded !== 'approve') throw new GoogleLifecycleError('operation-approval-required');
         } else {
           if (recorded === 'reject') throw new GoogleLifecycleError('operation-conflict');
+          if (approval === 'auto' && recorded !== 'approve' && !(await isAutoMode(tx)))
+            throw new GoogleLifecycleError('operation-approval-required');
           if (googleWriteTarget(row.operation).kind === 'unguarded')
             throw new GoogleLifecycleError('operation-unguarded-update');
         }
@@ -540,19 +543,27 @@ export function createGoogleOperations(options: {
       });
     },
     async execute(workspaceId: string, userId: string, proposalId: string) {
-      return runProposal(workspaceId, userId, proposalId, true);
+      return runProposal(workspaceId, userId, proposalId, 'recorded');
     },
     async executeConfirmed(workspaceId: string, userId: string, proposalId: string) {
-      return runProposal(workspaceId, userId, proposalId, false);
+      return runProposal(workspaceId, userId, proposalId, 'confirmed');
     },
-    async executePreApproved(workspaceId: string, userId: string, input: unknown) {
+    async executeAuto(workspaceId: string, userId: string, proposalId: string) {
+      return runProposal(workspaceId, userId, proposalId, 'auto');
+    },
+    async executePreApproved(
+      workspaceId: string,
+      userId: string,
+      input: unknown,
+      approval: 'confirmed' | 'auto' = 'confirmed',
+    ) {
       denyMcpEgress();
       const value = proposalRequestSchema.parse(input);
       if (!isGoogleWrite(value.operation)) throw new GoogleLifecycleError('operation-write-required');
       if (googleWriteTarget(value.operation).kind === 'unguarded')
         throw new GoogleLifecycleError('operation-unguarded-update');
       const created = await operations.propose(workspaceId, userId, value);
-      await runProposal(workspaceId, userId, created.id, false);
+      await runProposal(workspaceId, userId, created.id, approval);
       return operations.proposal(workspaceId, userId, created.id);
     },
     async executeAutonomous(workspaceId: string, userId: string, input: unknown) {

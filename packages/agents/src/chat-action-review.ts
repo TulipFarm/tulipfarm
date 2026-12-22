@@ -338,9 +338,15 @@ export async function verifyChatPlanApproval(
            'UTC') AS "timeZone"
          FROM ${relation(tx, 'tf_agent_plans')} p
          JOIN ${relation(tx, 'tf_agent_plan_revisions')} r ON r.plan_id=p.id AND r.revision=p.content_revision
-         WHERE p.id=$1 AND p.conversation_id=$5 AND r.created_at<$4::timestamptz
+         JOIN LATERAL (
+           SELECT created_at FROM ${relation(tx, 'tf_conversation_messages')}
+           WHERE conversation_id=p.conversation_id AND author_kind='assistant' AND sequence<$4 ORDER BY sequence DESC LIMIT 1
+         ) reply ON r.created_at<reply.created_at
+         WHERE p.id=$1 AND p.conversation_id=$5
+           AND ($6 OR r.created_at>(SELECT created_at FROM ${relation(tx, 'tf_conversation_messages')}
+             WHERE conversation_id=p.conversation_id AND author_kind='human' AND sequence<$4 ORDER BY sequence DESC LIMIT 1))
            AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_plan_approvals')} a WHERE a.plan_id=p.id AND a.revision=p.content_revision)`,
-        [planId, actor.membershipId, origin.turnId, turn.createdAt, origin.conversationId],
+        [planId, actor.membershipId, origin.turnId, turn.sequence, origin.conversationId, /approve/i.test(turn.text)],
       )
     ).rows[0];
     return shown ?? null;

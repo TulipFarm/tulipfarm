@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AccessDenied, currentMember, lockAuthorization, type HumanActor } from '@tulipfarm/access';
-import { readReviewPolicy } from '@tulipfarm/workspace-storage/action-review';
+import { autoExternalCallsVersion, isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { commonCompatibility, qualified, type SqlClient } from '@tulipfarm/workspace-storage/runtime';
 import {
   ApiCallError,
@@ -289,15 +289,9 @@ export type ResumeOptions = Pick<
   'secrets' | 'signal' | 'files' | 'privateHosts' | 'privateResults' | 'dependencies'
 > & { withoutAsking?: boolean };
 
-const autoApiCallsVersion = 176;
-
 async function sendable(tx: ApiCallTransaction, row: Row, withoutAsking: boolean | undefined) {
   if (row.decision !== null) return row.decision === 'approve' && row.decision_digest === row.digest;
-  return (
-    withoutAsking === true &&
-    (tx.commonVersion ?? 0) >= autoApiCallsVersion &&
-    (await readReviewPolicy(tx)).mode === 'auto'
-  );
+  return withoutAsking === true && (await isAutoMode(tx, autoExternalCallsVersion));
 }
 
 export async function resumeApiCall(

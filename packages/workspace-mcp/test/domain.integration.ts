@@ -617,6 +617,14 @@ test('named tasks require approved descriptors, exact tool revisions, private bi
     assert.equal((await f.service.dispatch(f.one.id, unasked.id)).status, 'succeeded');
     assert.equal((await f.service.dispatch(f.one.id, unasked.id)).status, 'succeeded');
     const review = `"${f.one.names.schema}".tf_action_review`;
+    const switched = await f.propose(
+      integrations[0],
+      f.members[0],
+      { ...taskOrigins[0], stepId: randomUUID() },
+      'read',
+      { preApproved: true },
+    );
+    assert.equal(switched.requiresConsent, false);
     await f.db.platform.query(
       `UPDATE ${review} SET mode='ask', rule='Ask first', interpretation='Ask first', actions=ARRAY['create-table'] WHERE id=1`,
     );
@@ -626,6 +634,13 @@ test('named tasks require approved descriptors, exact tool revisions, private bi
     assert.equal(asked.requiresConsent, true);
     await assert.rejects(f.service.dispatch(f.one.id, asked.id), /approval-required|approval required/i);
     assert.equal(f.calls.length, 3);
+    await assert.rejects(f.service.dispatch(f.one.id, switched.id), /approval-required|approval required/i);
+    const held = await f.service.action(f.one.id, f.members[0], switched.id);
+    assert.equal(held.status, 'awaiting-approval');
+    assert.equal(f.calls.length, 3);
+    await f.approve(held, f.members[0]);
+    assert.equal((await f.service.dispatch(f.one.id, switched.id)).status, 'succeeded');
+    assert.equal(f.calls.length, 4);
     assert.notEqual(f.calls[0].requestId, f.calls[1].requestId);
     const origin = f.origin();
     await f.select(integrations[0], f.members[0], origin);
@@ -633,7 +648,7 @@ test('named tasks require approved descriptors, exact tool revisions, private bi
     await f.approve(action);
     f.origins.get(origin.conversationId).revoked = true;
     await assert.rejects(f.service.dispatch(f.one.id, action.id), /origin denied/);
-    assert.equal(f.calls.length, 3);
+    assert.equal(f.calls.length, 4);
   } finally {
     await f.close();
   }

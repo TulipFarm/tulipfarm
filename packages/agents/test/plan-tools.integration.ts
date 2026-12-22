@@ -193,7 +193,13 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.deepEqual(read.sources, [chatSource, chatSource]);
 
     let sequence = 1;
+    const reply = () =>
+      db.platform.query(
+        `INSERT INTO ${table('tf_conversation_messages')} (id,conversation_id,sequence,author_kind) VALUES ($1,$2,$3,'assistant')`,
+        [randomUUID(), otherChat, ++sequence],
+      );
     const say = async text => {
+      await reply();
       const [message, id] = [randomUUID(), randomUUID()];
       sequence++;
       await db.platform.query(
@@ -247,6 +253,12 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     ).result.version;
     assert.equal((await start()).error, 'approval-required', 'a revision newer than the approval');
     assert.deepEqual(await approvals(), []);
+    await db.platform.query(
+      `INSERT INTO ${table('tf_conversation_messages')} (id,conversation_id,sequence,author_kind,membership_id) VALUES ($1,$2,$3,'human',$4)`,
+      [randomUUID(), otherChat, ++sequence, member],
+    );
+    await say('Go ahead');
+    assert.equal((await start()).error, 'approval-required', 'an answer to a later, unrelated reply');
     await say('Approved, go ahead');
     assert.equal((await start()).error, undefined);
     assert.deepEqual(await approvals(), [{ revision: 2, by: member, zone: 'UTC' }]);

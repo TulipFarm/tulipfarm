@@ -14,7 +14,7 @@ import { GitHubBatchError } from '@tulipfarm/github/batch-contracts';
 import { GitHubAccountError } from '@tulipfarm/github';
 import { githubTaskResultSchema, type githubTaskCallSchema } from './github-task-contracts.ts';
 import { relation, type AgentStorage } from './store.ts';
-import { readReviewPolicy } from '@tulipfarm/workspace-storage/action-review';
+import { autoModeSql } from '@tulipfarm/workspace-storage/action-review';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 
 export type GitHubTaskFactory = (runtime: AgentStorage) => ReturnType<typeof createGitHubTaskTools>;
@@ -84,17 +84,14 @@ export function createGitHubTaskTools(
               : await reads.prepareDownload(workspaceId, actor, origin, callId, call.operation);
           return result('completed', response.result, response.sources);
         }
-        const { sources, auto } = await options.runtime.transaction(
+        const sources = await options.runtime.transaction(
           workspaceId,
           { ...commonCompatibility, minimum: 1 },
           async tx => {
             await requireGitHubTaskExecution(tx, actor, taskId, generation, call.tool);
-            return {
-              sources: sourceDependenciesSchema
-                .parse(await protectedSourceClosure(tx, [{ kind: 'private-task', taskId }]))
-                .filter(source => source.kind !== 'private-task'),
-              auto: (await readReviewPolicy(tx)).mode === 'auto',
-            };
+            return sourceDependenciesSchema
+              .parse(await protectedSourceClosure(tx, [{ kind: 'private-task', taskId }]))
+              .filter(source => source.kind !== 'private-task');
           },
         );
         let batch = await batches.propose(
@@ -121,17 +118,20 @@ export function createGitHubTaskTools(
         const undecided = batch.decision === null && batch.actions.some(action => action.status !== 'succeeded');
         if (batch.expired && undecided)
           return result('failed', { batchId: batch.snapshot.id, error: 'batch-expired' }, retained);
-        if (undecided && !auto) return result('waiting-approval', batch, retained);
         if (batch.decision === 'reject') return result('completed', batch, retained);
         try {
           batch =
             batch.decision === null
-              ? await batches.executeConfirmed(workspaceId, actor, { taskId }, batch.snapshot.id)
+              ? await batches.executeAuto(workspaceId, actor, { taskId }, batch.snapshot.id)
               : await batches.execute(workspaceId, actor, { taskId }, batch.snapshot.id);
         } catch (error) {
-          if (!(error instanceof GitHubBatchError) || error.code !== 'batch-tool-limit') throw error;
+          if (
+            !(error instanceof GitHubBatchError) ||
+            (error.code !== 'batch-tool-limit' && error.code !== 'batch-approval-required')
+          )
+            throw error;
           return result(
-            'tool-limit',
+            error.code === 'batch-tool-limit' ? 'tool-limit' : 'waiting-approval',
             await batches.status(workspaceId, actor.userId, { taskId }, batch.snapshot.id),
             retained,
           );
@@ -173,7 +173,7 @@ export function createGitHubTaskTools(
 
 export const undecidedTaskBatch = (tx: Parameters<typeof relation>[0]) =>
   `d.decision IS NULL AND b.expires_at>clock_timestamp()
-    ${((tx as { commonVersion?: number }).commonVersion ?? 113) < 113 ? '' : `AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_action_review')} p WHERE p.id=1 AND p.mode='auto')`}
+    AND NOT ${autoModeSql(tx)}
     AND (SELECT count(*) FROM ${relation(tx, 'tf_github_action_receipts')} r WHERE r.batch_id=b.id AND r.status='succeeded')
       < jsonb_array_length(b.snapshot->'actions')`;
 

@@ -164,6 +164,28 @@ for (const [family, fixture, operation] of cases)
     );
   });
 
+test('a GitHub task action proposed under Ask runs only after the mode becomes Auto', async t => {
+  const [, fixture, operation] = cases[0];
+  const f = await fixture();
+  t.after(() => f.close());
+  const p = await taskFixture(f);
+  await f.db.platform.query(
+    `UPDATE ${f.table('tf_action_review')} SET mode='ask', rule='Ask first', interpretation='Ask first', actions=ARRAY['create-table'] WHERE id=1`,
+  );
+  const ids = await p.queue({ tool: 'github.personal.propose', actions: [operation] });
+  assert.equal(await p.executor.execute(ids), 'waiting');
+  const waiting = (await p.batches.list(f.one.id, p.actor.userId, { taskId: p.task.id })).batches[0];
+  await assert.rejects(p.batches.executeAuto(f.one.id, p.actor.userId, { taskId: p.task.id }, waiting.id), {
+    code: 'batch-approval-required',
+  });
+  assert.equal(f.effects.length, 0);
+  await f.db.platform.query(
+    `UPDATE ${f.table('tf_action_review')} SET mode='auto', rule=NULL, interpretation=NULL, actions=ARRAY[]::text[] WHERE id=1`,
+  );
+  await p.batches.executeAuto(f.one.id, p.actor.userId, { taskId: p.task.id }, waiting.id);
+  assert.equal(f.effects.length, 1);
+});
+
 for (const retainedSource of [false, true])
   test(`clear and reselect never restores discarded task context, retained GitHub source ${retainedSource}`, async t => {
     const f = await githubChatFixture();

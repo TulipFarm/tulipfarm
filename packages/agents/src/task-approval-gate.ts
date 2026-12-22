@@ -1,3 +1,4 @@
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { z } from 'zod';
 import {
   AccessDenied,
@@ -262,15 +263,13 @@ export async function taskActionEligibility(
     ).rowCount
   )
     throw new TaskApprovalError('proposal-conflict');
-  if (
-    !(
-      await tx.client.query(
-        `SELECT 1 FROM ${relation(tx, 'tf_agent_task_decisions')} WHERE proposal_id=$1 AND digest=$2 AND membership_id=$3 AND decision='approve'`,
-        [proposal.id, proposal.digest, owner.membershipId],
-      )
-    ).rowCount
-  )
-    throw new TaskApprovalError('approval-required');
+  const decided = (
+    await tx.client.query(
+      `SELECT decision='approve' AND digest=$2 AND membership_id=$3 AS approved FROM ${relation(tx, 'tf_agent_task_decisions')} WHERE proposal_id=$1`,
+      [proposal.id, proposal.digest, owner.membershipId],
+    )
+  ).rows[0];
+  if (decided ? decided.approved !== true : !(await isAutoMode(tx))) throw new TaskApprovalError('approval-required');
   for (const previous of proposal.actions) {
     if (previous.id === callId) break;
     if (

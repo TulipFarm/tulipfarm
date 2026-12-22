@@ -1,3 +1,4 @@
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { randomUUID } from 'node:crypto';
 import { findingProof, isThread } from './review-threads.ts';
 import type { IndependentReviewInput } from './review-lifecycle.ts';
@@ -222,7 +223,7 @@ export function createGitHubBatches(options: BatchOptions) {
     conversationId: GitHubContext,
     id: string,
     executionTurnId: string | undefined,
-    requireRecordedApproval: boolean,
+    approval: 'recorded' | 'confirmed' | 'auto',
     authorizeReview?: () => Promise<boolean>,
   ) {
     const initial = await read(workspaceId, principal, conversationId, id);
@@ -240,9 +241,12 @@ export function createGitHubBatches(options: BatchOptions) {
         await check(tx, actor, row.snapshot);
         if (row.snapshot.configurationDigest !== writeConfiguration(bindings))
           throw new GitHubBatchError('batch-conflict');
-        if (requireRecordedApproval && view.decision !== 'approve')
+        if (approval !== 'recorded' && view.decision === 'reject') throw new GitHubBatchError('batch-conflict');
+        if (
+          view.decision !== 'approve' &&
+          (approval === 'recorded' || (approval === 'auto' && !(await isAutoMode(tx))))
+        )
           throw new GitHubBatchError('batch-approval-required');
-        if (!requireRecordedApproval && view.decision === 'reject') throw new GitHubBatchError('batch-conflict');
         if (view.author === 'bot' && !view.bot) throw new GitHubBatchError('batch-conflict');
         if (row.snapshot.origin.kind === 'task') {
           const taskId = row.snapshot.origin.taskId;
@@ -697,7 +701,10 @@ export function createGitHubBatches(options: BatchOptions) {
       id: string,
       executionTurnId?: string,
     ) {
-      return runBatch(workspaceId, principal, conversationId, id, executionTurnId, true);
+      return runBatch(workspaceId, principal, conversationId, id, executionTurnId, 'recorded');
+    },
+    async executeAuto(workspaceId: string, principal: string | HumanActor, conversationId: GitHubContext, id: string) {
+      return runBatch(workspaceId, principal, conversationId, id, undefined, 'auto');
     },
     async executeConfirmed(
       workspaceId: string,
@@ -706,7 +713,7 @@ export function createGitHubBatches(options: BatchOptions) {
       id: string,
       executionTurnId?: string,
     ) {
-      return runBatch(workspaceId, principal, conversationId, id, executionTurnId, false);
+      return runBatch(workspaceId, principal, conversationId, id, executionTurnId, 'confirmed');
     },
     async reviewHistory(
       workspaceId: string,
@@ -780,7 +787,15 @@ export function createGitHubBatches(options: BatchOptions) {
       const proposed = await this.propose(workspaceId, principal, commandId, origin, input);
       const context: GitHubContext = 'conversationId' in origin ? origin.conversationId : { taskId: origin.taskId };
       const executionTurnId = 'turnId' in origin ? origin.turnId : undefined;
-      return runBatch(workspaceId, principal, context, proposed.snapshot.id, executionTurnId, false, authorizeReview);
+      return runBatch(
+        workspaceId,
+        principal,
+        context,
+        proposed.snapshot.id,
+        executionTurnId,
+        'confirmed',
+        authorizeReview,
+      );
     },
     async reconcile(workspaceId: string, userId: string, conversationId: GitHubContext, id: string) {
       const view = await read(workspaceId, userId, conversationId, id);
