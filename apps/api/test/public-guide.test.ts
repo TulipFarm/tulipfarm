@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import { shippedModelCatalogPath } from '@tulipfarm/config';
 import { databasePools } from '@tulipfarm/config/database-connections';
+import { suggestedRule } from '@tulipfarm/workspaces/operation-contracts';
 import { registerSecurity, securityServerOptions } from '../src/security.ts';
 import { registerPublicGuideRoutes } from '../src/public-guide.ts';
 import { guideTokens, GuideUnavailable } from '../src/public-guide-access.ts';
@@ -184,6 +185,9 @@ test('guide response contracts preserve the exact JSON bodies returned by the ha
         details: { accountType: 'business', name: 'Demo business', slug: 'demo-business' },
         ...(method === 'email' ? { name: 'Demo user', email: 'demo@example.com' } : {}),
       };
+      const operation = { kind: 'custom', title: 'Review supplier quotes', ...suggestedRule };
+      const incomplete = await post('signup', { ...input, details: { ...input.details, operation } });
+      assert.equal(incomplete.statusCode, 400);
       const signup = await post('signup', input);
       const previousSignup = await previous.post('signup', input);
       assert.equal(signup.statusCode, 200);

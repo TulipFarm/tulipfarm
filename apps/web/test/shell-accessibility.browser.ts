@@ -5,6 +5,7 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createBuiltAppServer as createServer } from './built-app.fixture.ts';
 import { chromium } from 'playwright';
+import { quoteRule, suggestedRule } from '@tulipfarm/workspaces/operation-contracts';
 import { createWorkspaceFixture, workspaceShellReads, serveWorkspaceShellEvent } from './workspace.fixture.ts';
 
 const require = createRequire(import.meta.url);
@@ -158,6 +159,127 @@ test('accessibility checks stop after one failed axe restoration', async () => {
     await assert.rejects(() => accessible(page), /axe is unavailable after one re-injection/);
     assert.equal(injections, 1);
   });
+});
+
+async function operationsPage(t) {
+  const { workspace, session } = createWorkspaceFixture({ slug: 'acme' });
+  const reads = new Map([
+    ...workspaceShellReads(workspace.id),
+    ['/v1/auth/get-session', session],
+    ['/v1/workspaces', [workspace]],
+    ['/v1/workspaces/acme', workspace],
+    [
+      `/v1/workspaces/${workspace.id}/governance/me`,
+      {
+        membershipId: workspace.id,
+        role: 'member',
+        teams: [],
+        capabilities: { manageGovernance: false, canLeave: true },
+      },
+    ],
+    ['/v1/workspaces/acme/operation-drafts', { drafts: [], remaining: 3, approvalRequired: false }],
+    ['/v1/workspaces/acme/operation-controls', { work: [], shared: [], requests: [] }],
+  ]);
+  const page = await browser.newPage({ reducedMotion: 'reduce' });
+  t.after(() => page.close());
+  await page.route('**/v1/**', async route => {
+    if (await serveWorkspaceShellEvent(route, workspace)) return;
+    const path = new URL(route.request().url()).pathname;
+    return reads.has(path) ? route.fulfill({ json: reads.get(path) }) : route.fulfill({ status: 404 });
+  });
+  return { page, reads, workspace };
+}
+
+test('Operations has one main, readable tab counts and a required quote percentage', async t => {
+  const { page } = await operationsPage(t);
+  await page.goto(`${origin}/acme/operations`);
+  const prompt = page.getByRole('textbox', { name: 'Describe your operation' });
+  await injectAxe(page, '/acme/operations', prompt);
+  await prompt.fill('Review supplier quotes');
+  const run = page.getByRole('button', { name: 'Run with sample data' });
+  assert.ok(await run.isDisabled());
+  const field = page.getByRole('spinbutton');
+  await field.focus();
+  await field.blur();
+  assert.equal(await field.getAttribute('aria-invalid'), 'true');
+  assert.ok(await field.getAttribute('aria-describedby'));
+  await field.fill('0');
+  assert.ok(await run.isEnabled());
+  assert.equal(await page.getByRole('main').count(), 1);
+  await page.locator('.ongoing-agents-tab-count').first().waitFor();
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme });
+    const failures = await page.evaluate(async () => {
+      const result = await window.axe.run('.ongoing-agents-tabs', { runOnly: ['color-contrast'] });
+      return result.violations.flatMap(item => item.nodes.map(node => node.failureSummary));
+    });
+    assert.deepEqual(failures, [], colorScheme);
+  }
+});
+
+test('Operations lets owners correct an incomplete supplier rule without accepting the previous price', async t => {
+  const { page, reads, workspace } = await operationsPage(t);
+  const definition = { kind: 'custom', title: 'Review supplier quotes', ...suggestedRule };
+  const draft = { id: chatId, revision: 1, definition, preview: null, previousPreview: null };
+  const sample = {
+    id: workspace.id,
+    status: 'quoted',
+    quote: { estimate: '1', maximum: '2', expires: Date.now() + 60000 },
+  };
+  const path = '/v1/workspaces/acme/operation-drafts';
+  reads.set(path, { drafts: [{ ...draft, sample }], remaining: 0, approvalRequired: true });
+  await page.goto(`${origin}/acme/operations/${chatId}`);
+  const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+  await cancel.waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Confirm paid run' }).count(), 0);
+  reads.set(path, { drafts: [{ ...draft, revision: 2 }], remaining: 0, approvalRequired: false });
+  await cancel.click();
+  const field = page.getByRole('spinbutton');
+  assert.equal(await field.inputValue(), '');
+  assert.ok(await page.getByRole('button', { name: 'Run with sample data' }).isDisabled());
+  await field.fill('0');
+  const saving = page.waitForRequest(request => request.url().endsWith(path) && request.method() === 'POST');
+  await page.getByRole('button', { name: 'Save rule' }).click();
+  assert.deepEqual((await saving).postDataJSON(), {
+    id: chatId,
+    revision: 2,
+    preview: false,
+    definition: { ...definition, ...quoteRule, threshold: 0 },
+  });
+});
+
+test('Operations shows singular and fractional credit amounts for estimates and receipts', async t => {
+  const { page, reads, workspace } = await operationsPage(t);
+  const definition = {
+    kind: 'custom',
+    title: 'Review supplier quotes',
+    ...quoteRule,
+    threshold: 5,
+  };
+  const cases = [4, 6].map(value => ({ record: `Quote ${value}`, value, outcome: 'Review', explanation: 'Sample' }));
+  reads.set('/v1/workspaces/acme/operation-drafts', {
+    drafts: [
+      {
+        id: chatId,
+        revision: 2,
+        definition,
+        previousPreview: null,
+        preview: { definition, cases, charged: '1000000000000' },
+        sample: {
+          id: workspace.id,
+          status: 'quoted',
+          quote: { estimate: '1000000000000', maximum: '1500000000000', expires: Date.now() + 60000 },
+        },
+      },
+    ],
+    remaining: 0,
+    approvalRequired: true,
+  });
+  await page.goto(`${origin}/acme/operations/${chatId}`);
+  await page.getByRole('region', { name: 'Paid sample run' }).waitFor();
+  for (const text of ['Estimated charge: 1 credit', 'Maximum charge: 1.5 credits', 'Actual charge: 1 credit']) {
+    assert.equal(await page.getByText(text, { exact: true }).count(), 1, text);
+  }
 });
 
 for (const mobile of [false, true])

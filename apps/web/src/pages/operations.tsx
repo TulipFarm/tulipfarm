@@ -8,11 +8,13 @@ import {
   operationResponseSchema,
   freeSampleRuns,
   maximumThreshold,
+  needsQuotePercentage,
+  quoteRule,
   suggestedRule,
   type OperationDefinition,
   type OperationDraft,
 } from '@tulipfarm/workspaces/operation-contracts';
-import { OperationPrompt } from '@/features/operations/operation-prompt';
+import { OperationPrompt, QuotePercentage } from '@/features/operations/operation-prompt';
 import { OperationControls, OperationInbox } from '@/features/operations/operation-controls';
 import { apiOrigin } from '@/lib/auth';
 import { requestJson, responseError } from '@/lib/http';
@@ -22,7 +24,8 @@ import { workspaceRoute } from '@/router';
 
 function credits(units: string) {
   const amount = units.padStart(13, '0');
-  return `${amount.slice(0, -12)}.${amount.slice(-12)}`.replace(/\.?0+$/, '') + ' credits';
+  const value = `${amount.slice(0, -12)}.${amount.slice(-12)}`.replace(/\.?0+$/, '');
+  return `${value} ${value === '1' ? 'credit' : 'credits'}`;
 }
 
 function pending({ sample }: OperationDraft) {
@@ -39,10 +42,13 @@ function Draft({
   save: (definition: OperationDefinition, preview: boolean, decision?: 'confirm' | 'cancel') => void;
 }) {
   const { definition, preview, previousPreview, sample } = draft;
-  const [value, setValue] = useState(String(definition.threshold));
+  const missingPercentage = needsQuotePercentage(definition);
+  const [value, setValue] = useState(missingPercentage ? '' : String(definition.threshold));
   const threshold = Number(value);
+  const edited = { ...definition, ...(missingPercentage && quoteRule), threshold };
   const valid = value !== '' && threshold >= 0 && threshold <= maximumThreshold;
-  const needsRule = !preview && definition.kind === 'custom' && definition.metric === suggestedRule.metric;
+  const needsRule =
+    !preview && definition.kind === 'custom' && definition.metric === suggestedRule.metric && !missingPercentage;
   const quote = sample?.status === 'quoted' ? sample.quote : null;
   return (
     <>
@@ -68,14 +74,22 @@ function Draft({
       )}
       {quote && (
         <section className="space-y-3 rounded-xl border p-5" aria-label="Paid sample run">
-          <h2 className="font-semibold">Run both cases with AI drafts?</h2>
-          <p>Estimated charge: {credits(quote.estimate)}</p>
-          <p>Maximum charge: {credits(quote.maximum)}</p>
-          <p>We’ll reserve the maximum from this workspace and charge only for actual AI usage.</p>
+          {missingPercentage ? (
+            <p>Cancel this estimate to enter the percentage and get a new estimate.</p>
+          ) : (
+            <>
+              <h2 className="font-semibold">Run both cases with AI drafts?</h2>
+              <p>Estimated charge: {credits(quote.estimate)}</p>
+              <p>Maximum charge: {credits(quote.maximum)}</p>
+              <p>We’ll reserve the maximum from this workspace and charge only for actual AI usage.</p>
+            </>
+          )}
           <div className="flex gap-2">
-            <Button disabled={busy} onClick={() => save(definition, true, 'confirm')}>
-              Confirm paid run
-            </Button>
+            {!missingPercentage && (
+              <Button disabled={busy} onClick={() => save(definition, true, 'confirm')}>
+                Confirm paid run
+              </Button>
+            )}
             <Button disabled={busy} variant="outline" onClick={() => save(definition, true, 'cancel')}>
               Cancel
             </Button>
@@ -87,10 +101,11 @@ function Draft({
           className="space-y-3"
           onSubmit={event => {
             event.preventDefault();
-            if (valid && !busy) save({ ...definition, threshold }, true);
+            if (valid && !busy) save(edited, true);
           }}
         >
-          {!needsRule && (
+          {missingPercentage && <QuotePercentage value={value} busy={busy} onChange={setValue} />}
+          {!missingPercentage && !needsRule && (
             <Field required label={definition.metric} id="operation-threshold">
               <Input
                 type="number"
@@ -112,8 +127,8 @@ function Draft({
               <Button
                 type="button"
                 variant="outline"
-                disabled={busy || !valid || threshold === definition.threshold}
-                onClick={() => save({ ...definition, threshold }, false)}
+                disabled={busy || !valid || (!missingPercentage && threshold === definition.threshold)}
+                onClick={() => save(edited, false)}
               >
                 Save rule
               </Button>
@@ -161,11 +176,11 @@ export default function OperationsPage() {
   const { workspace } = workspaceRoute.useRouteContext();
   const { operationId } = useParams({ strict: false });
   return (
-    <main className="h-full overflow-y-auto">
+    <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-3xl space-y-6 px-5 py-8">
         <Operations key={`${workspace.id}:${operationId ?? ''}`} slug={workspace.slug} id={operationId} />
       </div>
-    </main>
+    </div>
   );
 }
 

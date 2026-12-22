@@ -11,6 +11,10 @@ import {
   operationResponseSchema,
   evaluateOperationSample,
   freeSampleRuns,
+  hasQuoteRule,
+  isQuoteOperation,
+  needsQuotePercentage,
+  suggestedRule,
 } from '@tulipfarm/workspaces/operation-contracts';
 import { getWorkspace } from '@tulipfarm/workspaces/store';
 import type { WorkspaceStore } from '@tulipfarm/workspaces/storage';
@@ -36,6 +40,7 @@ const storedDefinition = `(CASE WHEN definition->>'kind'='${legacyBillKind}'
 type Command = z.infer<typeof operationCommandSchema>;
 
 export async function saveOperation(pool: Pool, user: string, workspace: string, input: Command) {
+  if (input.preview && input.decision !== 'cancel' && needsQuotePercentage(input.definition)) return 'conflict';
   if (input.decision || input.quoteId) {
     if (!input.decision || !input.quoteId || !input.revision || !input.preview) return 'conflict';
     const changed = await pool.query(
@@ -69,12 +74,16 @@ export async function saveOperation(pool: Pool, user: string, workspace: string,
         return existing.rowCount ? 'saved' : 'conflict';
       }
     } else {
+      const placeholder =
+        isQuoteOperation(input.definition) && hasQuoteRule(input.definition)
+          ? { ...input.definition, ...suggestedRule }
+          : null;
       const changed = await db.query(
         `UPDATE app.operation_drafts SET definition=$4, revision=revision+1, updated_at=now(), sample_job=NULL
          WHERE id=$1 AND workspace_id=$2 AND owner_id=$3 AND revision=$5
-           AND ${storedDefinition}-'threshold'=$4::jsonb-'threshold'
+           AND (${storedDefinition}-'threshold'=$4::jsonb-'threshold' OR (definition=$6::jsonb AND sample_result IS NULL))
            AND (sample_job IS NULL OR sample_job->>'status' IN ('quoted','failed')) RETURNING sample_result`,
-        [...scope, input.definition, input.revision],
+        [...scope, input.definition, input.revision, placeholder],
       );
       if (!changed.rowCount) {
         await db.query('ROLLBACK');
