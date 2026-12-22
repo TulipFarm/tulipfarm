@@ -118,6 +118,25 @@ export function registerCredits(
   dependencies: { runtime: WorkspaceRuntime; auth: ReturnType<typeof registerAuth>['auth'] },
 ) {
   const error = { type: 'object', properties: { error: { type: 'string' } }, required: ['error'] };
+  const amounts = { held: z.string(), settled: z.string() };
+  const governance = z.toJSONSchema(
+    z.object({
+      policy: creditPolicy,
+      version: z.string().optional(),
+      directory: z.array(z.object({ kind: z.string(), id: z.uuid(), name: z.string() })),
+      usage: z.array(
+        z.looseObject({ id: z.string(), lineage: z.array(z.uuid()), scopes: z.array(z.string()), ...amounts }),
+      ),
+      balances: z.array(z.object({ scope: z.string(), ...amounts })),
+      changes: z.array(
+        z.object({ version: z.string(), operator: z.uuid(), created_at: z.string(), enabled: z.boolean() }),
+      ),
+      queue: z.array(z.looseObject({ run_id: z.uuid(), scope: z.string(), queued_at: z.string() })),
+      refusals: z.array(
+        z.looseObject({ sequence: z.string(), reason: z.string(), queued: z.boolean(), decided_at: z.string() }),
+      ),
+    }),
+  );
   for (const method of ['GET', 'PUT'] as const)
     app.route({
       method,
@@ -131,7 +150,7 @@ export function registerCredits(
           properties: { workspaceId: { type: 'string', format: 'uuid' } },
           required: ['workspaceId'],
         },
-        response: { 400: error, 401: error, 404: error, 503: error },
+        response: { 200: governance, 400: error, 401: error, 404: error, 503: error },
       },
       async handler(request, reply) {
         reply.header('Cache-Control', 'no-store');
