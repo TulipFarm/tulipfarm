@@ -10,7 +10,7 @@ import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { magicLink } from 'better-auth/plugins';
 import type { Pool } from 'pg';
 import { loadModelCatalog, modelFamilyIdSchema } from '@tulipfarm/config';
-import { emitHook } from '@tulipfarm/extensions';
+import { emitHook, referralProgram } from '@tulipfarm/extensions';
 import { identifyUser, trackEvent } from '@tulipfarm/observability';
 import { createTurnstileVerifier, turnstileConfig } from './turnstile.ts';
 import { publicGuideOrigins } from './public-guide-config.ts';
@@ -288,13 +288,15 @@ export function createAuth(
           returned: false,
           fieldName: 'canonical_email',
         },
-        referralCode: {
-          type: 'string',
-          required: false,
-          input: false,
-          returned: false,
-          fieldName: 'referral_code',
-        },
+        ...(referralProgram() && {
+          referralCode: {
+            type: 'string',
+            required: false,
+            input: false,
+            returned: false,
+            fieldName: 'referral_code',
+          },
+        }),
         lastModelFamilyId: {
           type: 'string',
           required: false,
