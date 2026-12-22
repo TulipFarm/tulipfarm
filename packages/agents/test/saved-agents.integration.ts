@@ -135,8 +135,8 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       });
       const agentId = randomUUID();
       const definition = {
-        name: 'Invoice assistant',
-        instructions: 'Only read the requested invoices.',
+        name: 'Bill assistant',
+        instructions: 'Only read the requested bills.',
         tools: ['github.issue.read', 'rows.list', 'schema.inspect'],
         skills: [{ id: 'table-authoring', revision: '1' }],
       };

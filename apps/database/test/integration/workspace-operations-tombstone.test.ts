@@ -80,7 +80,7 @@ ${await readFile(new URL('../../migrations/0001_baseline.sql', import.meta.url),
         preparing = randomUUID();
       await db.platform.query(`INSERT INTO ${a.names.schema}.tf_teams (id,name) VALUES ($1,'Team')`, [team]);
       await db.platform.query(
-        `INSERT INTO ${a.names.schema}.tf_table_catalog (id,owning_team_id,physical_table,display_name,target_revision) VALUES ($1,$2,'invoices','Invoices','target')`,
+        `INSERT INTO ${a.names.schema}.tf_table_catalog (id,owning_team_id,physical_table,display_name,target_revision) VALUES ($1,$2,'bills','Bills','target')`,
         [resource, team],
       );
       await db.platform.query(

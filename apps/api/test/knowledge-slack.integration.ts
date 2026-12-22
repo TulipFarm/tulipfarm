@@ -296,7 +296,7 @@ test('authenticated Slack corpus HTTP uses each member own linked Slack identity
         const at = seconds => `${Number(slack.root.split('.')[0]) + seconds}.000300`;
         const added = [
           { ts: at(120), thread_ts: slack.root, user: 'UOWNER', text: 'Lilac substitution approved' },
-          { ts: at(180), thread_ts: slack.root, user: 'UREADER', text: 'Final orchid invoice sent' },
+          { ts: at(180), thread_ts: slack.root, user: 'UREADER', text: 'Final orchid bill sent' },
         ];
         general.reply_count = 3;
         general.replies = [...earlier, ...added];

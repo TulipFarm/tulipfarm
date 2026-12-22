@@ -65,7 +65,7 @@ const knowledgeSynthesisPrompt = [
   '- "deliverableTitle" & "deliverableBody": deliver immediate, concrete value directly for the visitor’s stated task using their real company context!',
   '  - Example: if they asked to manage calendar / prep meetings, write a realistic sample pre-meeting brief or discovery call cheat-sheet tailored to their actual product and positioning.',
   '  - Example: if they asked to draft replies, write a ready-to-send customer email reply grounded in their real offering.',
-  '  - Example: if they asked to track invoices or triage bugs, write a tailored triage/tracking workflow spec referencing their real product.',
+  '  - Example: if they asked to track bills or triage bugs, write a tailored triage/tracking workflow spec referencing their real product.',
   '  - Keep "deliverableBody" crisp, scannable Markdown (<= 1100 chars), zero fluff, zero sales pitch.',
   '- "nextQuestion": 1 short sentence inviting them to ask a follow-up question or try a draft right here in chat (do NOT tell them to sign up, and do NOT say "index" or "Knowledge").',
   '- "indexedContext": compact <= 550-char factual summary of their company so follow-up turns in this chat remember it.',

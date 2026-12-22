@@ -31,7 +31,7 @@ const route = {
 const bundle = syntheticOpusBundle('secret-task', route);
 const ask = {
   tool: 'secrets.request',
-  purpose: 'Read the billing service invoices.',
+  purpose: 'Read the billing service statements.',
   fields: [{ id: 'billing', label: 'Billing token', kind: 'token', placement: { kind: 'bearer' } }],
   destinations: [{ kind: 'host', host: 'billing' }],
 };
@@ -136,7 +136,7 @@ test(
         requestId: randomUUID(),
         agentId: agent.agentId,
         scope: [],
-        text: 'Compare the billing invoices.',
+        text: 'Compare the open bills.',
         limits: { toolCalls: 10, credits: 100, activeMilliseconds: 120000 },
       });
     const settle = async taskId => {

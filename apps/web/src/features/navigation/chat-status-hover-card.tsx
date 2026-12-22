@@ -1,6 +1,9 @@
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@tulipfarm/sprout/hover-card';
+import { billWords } from '@tulipfarm/config/legacy-terms';
 import type { Chat } from '@/features/chat/conversation-api';
 import { liveTriggers, triggerLine } from '@/features/workflows/triggers';
+
+const billPattern = new RegExp(String.raw`\b(overdue|${billWords}|burn)\b`);
 
 type AgentTrigger = ReturnType<typeof liveTriggers>[number];
 
@@ -85,10 +88,10 @@ function deriveTriggerSource(chat: Chat, raw: string, triggers: readonly AgentTr
     };
   }
 
-  if (/\b(overdue|invoice|burn)\b/.test(combined)) {
+  if (billPattern.test(combined)) {
     return {
       kind: 'event',
-      label: 'Invoices sheet',
+      label: 'Bills sheet',
       detail: rowTrigger ? triggerLine(rowTrigger) : 'Row status changed to overdue',
     };
   }

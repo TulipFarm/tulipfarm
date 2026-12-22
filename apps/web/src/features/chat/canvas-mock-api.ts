@@ -20,7 +20,7 @@ const workspace = {
   createdAt: '2026-10-12T00:00:00Z',
   soulCommit: revision,
 };
-const records = ['Check invoice totals', 'Confirm delivery date', 'Review customer request'].map((name, index) => ({
+const records = ['Check bill totals', 'Confirm delivery date', 'Review customer request'].map((name, index) => ({
   id: `44444444-4444-4444-8444-${String(index + 1).padStart(12, '0')}`,
   token: `55555555-5555-4555-8555-${String(index + 1).padStart(12, '0')}`,
   values: { [fieldId]: { kind: 'text', value: name } },

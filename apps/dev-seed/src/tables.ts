@@ -246,7 +246,7 @@ export const tableTemplates: Record<string, Template> = {
       return {
         [title.id]: {
           kind: 'text',
-          value: `${random.pick(['Cannot', 'Unable to', 'Error when trying to', 'Slow to'])} ${random.pick(['log in', 'export invoices', 'reset password', 'sync orders', 'upload files', 'change plan'])}`,
+          value: `${random.pick(['Cannot', 'Unable to', 'Error when trying to', 'Slow to'])} ${random.pick(['log in', 'export bills', 'reset password', 'sync orders', 'upload files', 'change plan'])}`,
         },
         [status.id]: choose(status, random),
         [priority.id]: choose(priority, random),

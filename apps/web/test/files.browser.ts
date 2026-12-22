@@ -889,7 +889,7 @@ test(
       for (const id of duplicates) {
         const response = await f.call(`${base}/${id}/folder`, {
           method: 'PUT',
-          body: { name: 'Duplicate invoices', parentId: null },
+          body: { name: 'Duplicate bills', parentId: null },
         });
         assert.equal(response.status, 200);
       }
@@ -897,7 +897,7 @@ test(
       for (const id of duplicates) {
         const reference = `ID ${id.slice(-8)}`;
         await page.getByText(reference, { exact: false }).waitFor();
-        await page.getByRole('link', { name: new RegExp(`Duplicate invoices.*Modified.*${reference}`) }).waitFor();
+        await page.getByRole('link', { name: new RegExp(`Duplicate bills.*Modified.*${reference}`) }).waitFor();
       }
       assert.deepEqual(errors, []);
       await context.close();

@@ -271,7 +271,7 @@ test(
       };
 
       const graduationCard: NonNullable<CoachState['card']> = {
-        id: 'graduate-invoices',
+        id: 'graduate-bills',
         fingerprint: '8'.repeat(64),
         kind: 'action',
         category: 'graduation',
@@ -279,15 +279,15 @@ test(
         preview: {
           kind: 'dry-run',
           sourceLabel: 'Sample schedule',
-          summary: 'Sample automated brief for overdue customer invoices',
+          summary: 'Sample automated brief for overdue customer bills',
           items: [{ title: 'Overdue accounts digest', subtitle: 'Grouped by days past due', meta: 'Output' }],
         },
-        title: 'Automate: Summarize overdue customer invoices',
+        title: 'Automate: Summarize overdue customer bills',
         description: 'You asked Bud about this 4 times across 3 chats. Turn it into a reusable workflow.',
         visual: 'workflow',
         brands: [],
         ctaLabel: 'Turn into workflow',
-        action: { kind: 'prompt', prompt: 'Turn overdue invoice summaries into a workflow.' },
+        action: { kind: 'prompt', prompt: 'Turn overdue bill summaries into a workflow.' },
       };
 
       const systemCard: NonNullable<CoachState['card']> = {

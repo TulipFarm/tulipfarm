@@ -52,7 +52,7 @@ const assignment = (row: { id: string }, runState: Api.AssignmentActivity['runSt
 test('each task lands in the lane for its state, and the live assignment wins over a stale Run state', () => {
   const fresh = record('Order labels');
   const finished = record('Write FAQ', { state: 'done' });
-  const failed = record('Send invoices', { state: 'failed' });
+  const failed = record('Send bills', { state: 'failed' });
   const stale = record('Chase payment', { assignee: agent, state: 'queued' });
   const reassigned = record('Book slot', { assignee: otherAgent, state: 'waiting' });
   const cards = taskCards([fresh, finished, failed, stale, reassigned], {
@@ -66,7 +66,7 @@ test('each task lands in the lane for its state, and the live assignment wins ov
     [
       ['Order labels', 'todo', false, 0],
       ['Write FAQ', 'done', false, 0],
-      ['Send invoices', 'needs-you', false, 0],
+      ['Send bills', 'needs-you', false, 0],
       ['Chase payment', 'working', true, 3],
       ['Book slot', 'needs-you', false, 0],
     ],

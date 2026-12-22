@@ -629,17 +629,17 @@ test('chat-to-automation graduation clusters recurring private prompts across ch
   const prompts = [
     {
       conversationId: 'c1',
-      text: 'Can you summarize overdue customer invoices and flag late accounts?',
+      text: 'Can you summarize overdue customer bills and flag late accounts?',
       createdAt: '2026-12-01T09:00:00.000Z',
     },
     {
       conversationId: 'c2',
-      text: 'Please summarize overdue customer invoices and highlight late accounts',
+      text: 'Please summarize overdue customer bills and highlight late accounts',
       createdAt: '2026-12-04T09:00:00.000Z',
     },
     {
       conversationId: 'c3',
-      text: 'Hey Bud, summarize overdue customer invoices for late accounts',
+      text: 'Hey Bud, summarize overdue customer bills for late accounts',
       createdAt: '2026-12-09T09:00:00.000Z',
     },
     {
@@ -691,7 +691,7 @@ test('chat-to-automation graduation clusters recurring private prompts across ch
       workflows: [
         {
           id: '99999999-9999-4999-8999-999999999999',
-          name: 'Overdue Customer Invoices Digest',
+          name: 'Overdue Customer Bills Digest',
           latestRunStatus: 'completed',
           failedRuns7d: 0,
         },

@@ -126,7 +126,7 @@ const action = {
     toolName: longTool,
     toolRevision: tool.revision,
     arguments: { customer: 'Confidential customer', note: '![remote](https://untrusted.example/argument.png)' },
-    sourceLabels: ['Private requester message', 'Protected source invoice'],
+    sourceLabels: ['Private requester message', 'Protected source bill'],
     outboundConsentRequired: true,
     standingExceptionApplied: true,
   },

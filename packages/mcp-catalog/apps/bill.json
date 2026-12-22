@@ -9,7 +9,7 @@
   "summary": "Review payables, receivables, and card spend",
   "capabilities": [
     "Search bills by vendor, due date, or status",
-    "Track outgoing payments and invoices",
+    "Track outgoing payments and bills",
     "Review card spend"
   ],
   "official": {

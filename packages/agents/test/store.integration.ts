@@ -64,7 +64,7 @@ test(
       await owner.query(`INSERT INTO "${names.schema}".tf_agents (id) VALUES ($1)`, [agentId]);
       await owner.query(
         `INSERT INTO "${names.schema}".tf_agent_definitions (agent_id,revision,definition) VALUES ($1,$2,$3)`,
-        [agentId, revision, { name: 'Billing', instructions: 'Create invoices', tools: ['schema.status'] }],
+        [agentId, revision, { name: 'Billing', instructions: 'Create bills', tools: ['schema.status'] }],
       );
       await owner.query(
         `INSERT INTO "${names.schema}".tf_agent_activations (id,agent_id,definition_revision,scope) VALUES ($1,$2,$3,$4)`,

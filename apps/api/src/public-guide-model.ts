@@ -14,7 +14,7 @@ export const guideFacts = {
   overview:
     'TulipFarm is a hosted workspace for business operations through chat. It brings tables, projects, files, knowledge, agents, skills, integrations and workflows together. Describe an outcome, inspect proposed work, and approve actions when required. The public website playground uses fictional local examples; these do not create live business records.',
   tables:
-    'A table defines a business data shape. A row is one instance, such as a customer or invoice. In a signed-in workspace, people can describe a table, review its proposed fields, and work with records. The website playground only changes local example data.',
+    'A table defines a business data shape. A row is one instance, such as a customer or bill. In a signed-in workspace, people can describe a table, review its proposed fields, and work with records. The website playground only changes local example data.',
   agents:
     'An agent has a role, instructions and bounded permissions. Tasks are work assigned to agents. A skill supplies a reusable procedure and does not grant authority. People can inspect task progress and approval requests in their signed-in workspace.',
   workflows:

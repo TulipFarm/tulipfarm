@@ -462,7 +462,7 @@ try {
       capability: 'migration',
       operation: async ({ client, schema }) => {
         await client.query(
-          `CREATE TABLE ${qualified(schema, 'invoices')} (id bigserial PRIMARY KEY, value text NOT NULL)`,
+          `CREATE TABLE ${qualified(schema, 'bills')} (id bigserial PRIMARY KEY, value text NOT NULL)`,
         );
       },
     });
@@ -476,20 +476,20 @@ try {
     const bt = table => qualified(other.names.schema, table);
     const prefix = workspace.label;
     await check(`${prefix} runtime own CRUD and sequence`, async () => {
-      await runtime.query(`INSERT INTO ${at('invoices')} (value) VALUES ('own')`);
-      assert.deepEqual((await runtime.query(`SELECT id::integer, value FROM ${at('invoices')}`)).rows, [
+      await runtime.query(`INSERT INTO ${at('bills')} (value) VALUES ('own')`);
+      assert.deepEqual((await runtime.query(`SELECT id::integer, value FROM ${at('bills')}`)).rows, [
         { id: 1, value: 'own' },
       ]);
-      await runtime.query(`UPDATE ${at('invoices')} SET value = 'updated' WHERE id = 1`);
-      assert.equal((await runtime.query(`SELECT value FROM ${at('invoices')}`)).rows[0].value, 'updated');
-      assert.equal((await runtime.query(`DELETE FROM ${at('invoices')} WHERE id = 1`)).rowCount, 1);
+      await runtime.query(`UPDATE ${at('bills')} SET value = 'updated' WHERE id = 1`);
+      assert.equal((await runtime.query(`SELECT value FROM ${at('bills')}`)).rows[0].value, 'updated');
+      assert.equal((await runtime.query(`DELETE FROM ${at('bills')} WHERE id = 1`)).rowCount, 1);
     });
     for (const [capability, client] of Object.entries(workspace.clients)) {
       for (const [name, sql] of [
         ['other common read', `SELECT * FROM ${bt('tf_memberships')}`],
-        ['other custom read', `SELECT * FROM ${bt('invoices')}`],
-        ['other custom write', `INSERT INTO ${bt('invoices')} (value) VALUES ('attack')`],
-        ['other sequence', `SELECT nextval(${literal(bt('invoices_id_seq'))})`],
+        ['other custom read', `SELECT * FROM ${bt('bills')}`],
+        ['other custom write', `INSERT INTO ${bt('bills')} (value) VALUES ('attack')`],
+        ['other sequence', `SELECT nextval(${literal(bt('bills_id_seq'))})`],
         ['platform read', 'SELECT * FROM app.accounts'],
         ['platform write', "UPDATE app.accounts SET secret = 'attack'"],
         ['other owner SET ROLE', `SET ROLE ${ident(other.names.customOwner)}`],
@@ -521,17 +521,17 @@ try {
     );
     await migration.query(`SET ROLE ${ident(workspace.names.customOwner)}`);
     await check(`${prefix} migration own custom ALTER and future table`, async () => {
-      await migration.query(`ALTER TABLE ${at('invoices')} ADD COLUMN note text`);
-      await migration.query(`CREATE TABLE ${at('future_invoices')} (id bigserial PRIMARY KEY, value text)`);
-      await runtime.query(`INSERT INTO ${at('future_invoices')} (value) VALUES ('future')`);
-      assert.deepEqual((await runtime.query(`SELECT id::integer, value FROM ${at('future_invoices')}`)).rows, [
+      await migration.query(`ALTER TABLE ${at('bills')} ADD COLUMN note text`);
+      await migration.query(`CREATE TABLE ${at('future_bills')} (id bigserial PRIMARY KEY, value text)`);
+      await runtime.query(`INSERT INTO ${at('future_bills')} (value) VALUES ('future')`);
+      assert.deepEqual((await runtime.query(`SELECT id::integer, value FROM ${at('future_bills')}`)).rows, [
         { id: 1, value: 'future' },
       ]);
     });
     for (const [name, sql] of [
-      ['other ALTER', `ALTER TABLE ${bt('invoices')} ADD COLUMN attack text`],
-      ['other read', `SELECT * FROM ${bt('invoices')}`],
-      ['other sequence', `SELECT nextval(${literal(bt('invoices_id_seq'))})`],
+      ['other ALTER', `ALTER TABLE ${bt('bills')} ADD COLUMN attack text`],
+      ['other read', `SELECT * FROM ${bt('bills')}`],
+      ['other sequence', `SELECT nextval(${literal(bt('bills_id_seq'))})`],
       ['platform read', 'SELECT * FROM app.accounts'],
       ['common ALTER', `ALTER TABLE ${at('tf_memberships')} ADD COLUMN attack text`],
       ['schema DROP', `DROP SCHEMA ${ident(workspace.names.schema)} CASCADE`],
@@ -564,7 +564,7 @@ try {
         receipt = randomUUID();
       await runtime.query(`INSERT INTO ${at('tf_teams')} (id, name) VALUES ($1, 'Finance')`, [team]);
       await runtime.query(
-        `INSERT INTO ${at('tf_table_catalog')} (id, owning_team_id, physical_table, display_name, target_revision) VALUES ($1, $2, 'invoices', 'Invoices', 'revision-1')`,
+        `INSERT INTO ${at('tf_table_catalog')} (id, owning_team_id, physical_table, display_name, target_revision) VALUES ($1, $2, 'bills', 'Bills', 'revision-1')`,
         [resource, team],
       );
       await runtime.query(
@@ -594,7 +594,7 @@ try {
         operation: async ({ client }) => {
           await client.query(`SELECT id FROM ${at('tf_authorization_lock')} WHERE id = 1 FOR SHARE`);
           await client.query(`SELECT id FROM ${at('tf_table_catalog')} WHERE id = $1 FOR UPDATE`, [resource]);
-          await client.query(`ALTER TABLE ${at('invoices')} DROP COLUMN note`);
+          await client.query(`ALTER TABLE ${at('bills')} DROP COLUMN note`);
           await client.query(
             `UPDATE ${at('tf_table_catalog')} SET applied_revision = 'revision-1', applied_definition = '{}' WHERE id = $1`,
             [resource],
@@ -657,17 +657,17 @@ try {
       await deny(
         client,
         `${workspace.label} ${capability} denies other future table`,
-        `SELECT * FROM ${qualified(other.names.schema, 'future_invoices')}`,
+        `SELECT * FROM ${qualified(other.names.schema, 'future_bills')}`,
       );
       await deny(
         client,
         `${workspace.label} ${capability} denies other future sequence`,
-        `SELECT nextval(${literal(qualified(other.names.schema, 'future_invoices_id_seq'))})`,
+        `SELECT nextval(${literal(qualified(other.names.schema, 'future_bills_id_seq'))})`,
       );
     }
   }
   await check('hostile identifiers rejected before SQL', async () => {
-    for (const name of ['x; DROP SCHEMA app CASCADE', 'tf_memberships', 'pg_class', 'a'.repeat(64), '"invoices"'])
+    for (const name of ['x; DROP SCHEMA app CASCADE', 'tf_memberships', 'pg_class', 'a'.repeat(64), '"bills"'])
       assert.throws(() => tableTableName(name));
     assert.throws(() => workspaceNames('x; DROP SCHEMA app CASCADE'));
     assert.deepEqual((await platform.query('SELECT * FROM app.accounts')).rows, [{ id: 1, secret: 'platform-only' }]);
@@ -847,8 +847,8 @@ try {
         'tf_agents',
         'tf_invitations',
         'tf_retired_teams',
-        'invoices',
-        'future_invoices',
+        'bills',
+        'future_bills',
       ]) {
         await deny(
           client,

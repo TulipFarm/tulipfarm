@@ -118,7 +118,7 @@ test('decision parsing admits granted tools across runtimes and rejects ungrante
   assert.equal(parseModelDecision(decision, input).call.tool, 'github.issue.read');
   const privateRead = {
     ...decision,
-    call: { tool: 'github.personal.read', operation: { kind: 'issue.search', query: 'invoice' } },
+    call: { tool: 'github.personal.read', operation: { kind: 'issue.search', query: 'bill' } },
   };
   assert.throws(() => parseModelDecision(privateRead, input), /tool-not-admitted/);
   const taskOnlyDefinition = { ...input.definition, tools: ['github.personal.read'] };

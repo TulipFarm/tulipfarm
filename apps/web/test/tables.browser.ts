@@ -454,7 +454,7 @@ try {
             {
               id: archivedTableId,
               revision: 'e'.repeat(40),
-              definition: { ...customerDefinition, id: archivedTableId, label: 'Old invoices' },
+              definition: { ...customerDefinition, id: archivedTableId, label: 'Old bills' },
               appliedAt: null,
               recordCount: '40',
             },
@@ -495,7 +495,7 @@ try {
         saved: null,
         applied: {
           revision: 'e'.repeat(40),
-          definition: { ...customerDefinition, id: archivedTableId, label: 'Old invoices' },
+          definition: { ...customerDefinition, id: archivedTableId, label: 'Old bills' },
           appliedAt: null,
         },
         rowPermissions: { create: false, update: false, delete: false },
@@ -1034,7 +1034,7 @@ try {
   await page.waitForURL(
     url => url.searchParams.get('archived') === 'true' && url.searchParams.get('sort') === '-records',
   );
-  await page.getByText('Old invoices', { exact: true }).waitFor();
+  await page.getByText('Old bills', { exact: true }).waitFor();
   assert.equal(await page.getByText('Support tickets', { exact: true }).count(), 0, 'Archived hides active tables');
   assert.deepEqual(listRequests.at(-1), { search: null, archived: true, sort: 'records', direction: 'desc' });
   await page.getByLabel('Search tables', { exact: true }).fill('missing');
@@ -1059,7 +1059,7 @@ try {
   await page.getByRole('menuitem', { name: 'Unarchive table', exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Unarchive table', exact: true }).click();
-  const unarchiveDialog = page.getByRole('alertdialog', { name: 'Unarchive Old invoices?' });
+  const unarchiveDialog = page.getByRole('alertdialog', { name: 'Unarchive Old bills?' });
   await unarchiveDialog.getByRole('button', { name: 'Unarchive table', exact: true }).click();
   await unarchiveDialog.waitFor({ state: 'detached' });
   await archivedPanel.waitFor({ state: 'detached' });
@@ -1109,7 +1109,7 @@ try {
   assert.equal(await createTableLink.getAttribute('href'), '/acme?intent=create-table');
   await createTableLink.click();
   const createTablePrompt =
-    'Help me create a new table. Ask me what kind of rows it holds (for example, customers or invoices) and which fields I need, then propose the table for my review.';
+    'Help me create a new table. Ask me what kind of rows it holds (for example, customers or bills) and which fields I need, then propose the table for my review.';
   const composer = page.getByRole('textbox', { name: 'Message', exact: true });
   await composer.waitFor();
   await page.waitForFunction(

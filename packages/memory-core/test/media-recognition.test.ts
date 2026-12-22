@@ -303,12 +303,12 @@ test('under the images rules a standalone image file is read as one recognised u
     error => error.code === 'unsupported',
   );
   await assert.rejects(parseKnowledgeDocument(file, { images: true }), error => error.code === 'ocr-required');
-  const model = recognizer(() => ({ kind: 'recognized', text: 'INVOICE 4417', description: 'A receipt' }));
+  const model = recognizer(() => ({ kind: 'recognized', text: 'BILL 4417', description: 'A receipt' }));
   const result = await parseKnowledgeDocument(file, { recognizer: model, images: true });
   assert.equal(model.calls.length, 1);
   assert.equal(model.calls[0].kind, 'image');
   assert.equal(model.calls[0].mediaType, 'image/png');
-  assert.match(result.markdown, /INVOICE 4417/);
+  assert.match(result.markdown, /BILL 4417/);
   assert.equal(result.profile.engine, 'image');
   assert.equal(result.profile.ocr, 'vision');
 });

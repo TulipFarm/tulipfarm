@@ -893,7 +893,7 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
     );
     const tableId = randomUUID();
     await f.platform.query(
-      `INSERT INTO "${a.names.schema}".tf_table_catalog (id, owning_team_id, physical_table, display_name, target_revision) VALUES ($1,$2,'invoices','Invoices',$3)`,
+      `INSERT INTO "${a.names.schema}".tf_table_catalog (id, owning_team_id, physical_table, display_name, target_revision) VALUES ($1,$2,'bills','Bills',$3)`,
       [tableId, teamId, 'a'.repeat(40)],
     );
     assert.deepEqual((await http(admin, 'DELETE', `/teams/${teamId}`)).json(), { error: 'team-owns-tables' });
@@ -999,7 +999,7 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
         archivedTable = randomUUID();
       await ok(admin, 'PUT', `/teams/${archivedOwner}`, { name: 'Archive owners' });
       await f.platform.query(
-        `INSERT INTO "${a.names.schema}".tf_table_catalog (id, owning_team_id, physical_table, display_name, target_revision) VALUES ($1,$2,'old_invoices','Old invoices',$3)`,
+        `INSERT INTO "${a.names.schema}".tf_table_catalog (id, owning_team_id, physical_table, display_name, target_revision) VALUES ($1,$2,'old_bills','Old bills',$3)`,
         [archivedTable, archivedOwner, 'b'.repeat(40)],
       );
       await grant(teamId, 'table.row.read', true, archivedTable);

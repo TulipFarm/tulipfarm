@@ -150,7 +150,7 @@ export function TableList({
                   kind="empty"
                   icon={DatabaseIcon}
                   title="No tables yet"
-                  description="Tables organize structured records like customers, invoices, or inventory. Describe the fields you need in chat to create one. Ask an admin if you need read access."
+                  description="Tables organize structured records like customers, bills, or inventory. Describe the fields you need in chat to create one. Ask an admin if you need read access."
                   sample={<TablesSample />}
                 >
                   <Button

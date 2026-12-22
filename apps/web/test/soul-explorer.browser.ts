@@ -42,11 +42,11 @@ test(
         '/v1/workspaces/61616161-6161-4161-8161-616161616161/soul/snapshot',
       ]);
       await page.getByRole('treeitem', { name: 'tables', exact: true }).click();
-      const file = 'invoices.json';
+      const file = 'bills.json';
       await page.getByRole('treeitem', { name: file, exact: true }).click();
       await page.getByRole('region', { name: `tables/${file}` }).waitFor();
-      assert.match(await page.getByRole('region', { name: `tables/${file}` }).innerText(), /Invoices/);
-      assert.equal(JSON.parse(await code()).id, 'invoices');
+      assert.match(await page.getByRole('region', { name: `tables/${file}` }).innerText(), /Bills/);
+      assert.equal(JSON.parse(await code()).id, 'bills');
       assert.ok(await page.getByRole('tree').evaluate(tree => tree.scrollWidth === tree.clientWidth));
       assert.equal(await page.locator('textarea,[contenteditable="true"]').count(), 0);
       assert.equal(await page.getByRole('button', { name: /^(Save|Delete|Upload|Download)$/ }).count(), 0);

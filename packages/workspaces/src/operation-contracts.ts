@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { currentTerm } from '@tulipfarm/config/legacy-terms';
 
 export const freeSampleRuns = 3;
 export const maximumThreshold = 1_000_000;
@@ -11,8 +12,8 @@ export const operationExamples = {
     threshold: 10,
     action: 'Escalate to on-call',
   },
-  invoices: {
-    title: 'Follow up on overdue invoices',
+  bills: {
+    title: 'Follow up on overdue bills',
     metric: 'Days overdue before a reminder',
     threshold: 7,
     action: 'Draft reminder',
@@ -20,7 +21,7 @@ export const operationExamples = {
 } as const;
 
 export const operationDefinitionSchema = z.strictObject({
-  kind: z.enum(['leads', 'support', 'invoices', 'custom']),
+  kind: z.preprocess(currentTerm, z.enum(['leads', 'support', 'bills', 'custom'])),
   title: z.string().trim().min(1).max(300),
   metric: z.string().trim().min(1).max(80),
   threshold: z.number().min(0).max(maximumThreshold),
@@ -82,17 +83,17 @@ export function evaluateOperationSample(definition: OperationDefinition, previou
         'Customers cannot complete purchases. Notify the on-call team immediately.',
       ),
     ],
-    invoices: () => [
+    bills: () => [
       evaluate(
-        'Invoice 4082 · Undisputed · 14 days overdue',
+        'Bill 4082 · Undisputed · 14 days overdue',
         14,
         'Wait before following up',
-        'Draft: Hello, invoice 4082 is two weeks overdue. Could you confirm when we can expect payment?',
+        'Draft: Hello, bill 4082 is two weeks overdue. Could you confirm when we can expect payment?',
       ),
       {
-        record: 'Invoice 4083 · 21 days overdue',
+        record: 'Bill 4083 · 21 days overdue',
         outcome: 'Hold for finance',
-        explanation: 'The customer disputes this invoice. Do not send a reminder.',
+        explanation: 'The customer disputes this bill. Do not send a reminder.',
       },
     ],
     custom: () =>

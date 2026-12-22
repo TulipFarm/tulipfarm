@@ -233,7 +233,7 @@ test(
           'PUT',
           `/v1/workspaces/${workspaceId}/conversations/${chat}/messages/${randomUUID()}`,
           user,
-          { commandId: randomUUID(), parts: [{ kind: 'text', text: 'Prepare the reviewed Invoices table changes.' }] },
+          { commandId: randomUUID(), parts: [{ kind: 'text', text: 'Prepare the reviewed Bills table changes.' }] },
         );
         return {
           workspaceId,
@@ -280,11 +280,11 @@ test(
       const field = randomUUID();
       const base = `/v1/workspaces/${a.id}/tables/${tableId}`;
       const nameField = { id: field, label: 'Name', kind: 'text', required: false, maxLength: 1000 };
-      const invoices = {
+      const bills = {
         formatVersion: 2,
         id: tableId,
         owningTeamId: team,
-        label: 'Invoices',
+        label: 'Bills',
         fields: [nameField],
         uniqueKeys: [],
       };
@@ -293,7 +293,7 @@ test(
         tableId,
         expectedRevision: null,
         dependsOn: [],
-        target: invoices,
+        target: bills,
         transforms: { outputs: [] },
       });
       const strangerDecision = await app.inject({
@@ -323,17 +323,17 @@ test(
       let revision = await completed(create);
       let tableState = await request('GET', base, headers);
       assert.equal(tableState.applied.revision, revision);
-      assert.deepEqual(tableState.applied.definition, invoices);
+      assert.deepEqual(tableState.applied.definition, bills);
       const otherTeam = randomUUID();
       const otherTable = randomUUID();
       const otherField = randomUUID();
       await request('PUT', `/v1/workspaces/${b.id}/governance/teams/${otherTeam}`, users[1], { name: 'Finance B' });
       const chatB = await openChat(b.id, users[1]);
-      const otherInvoices = {
+      const otherBills = {
         formatVersion: 2,
         id: otherTable,
         owningTeamId: otherTeam,
-        label: 'Invoices',
+        label: 'Bills',
         fields: [{ id: otherField, label: 'Amount', kind: 'numeric', required: true, precision: 12, scale: 2 }],
         uniqueKeys: [],
       };
@@ -342,13 +342,13 @@ test(
         tableId: otherTable,
         expectedRevision: null,
         dependsOn: [],
-        target: otherInvoices,
+        target: otherBills,
         transforms: { outputs: [] },
       });
       await approve(otherCreate);
       const otherRevision = await completed(otherCreate);
       const otherState = await request('GET', `/v1/workspaces/${b.id}/tables/${otherTable}`, users[1]);
-      assert.deepEqual(otherState.applied.definition, otherInvoices);
+      assert.deepEqual(otherState.applied.definition, otherBills);
       assert.equal((await app.inject({ url: `/v1/workspaces/${b.id}/tables/${otherTable}`, headers })).statusCode, 404);
       const deniedRows = await app.inject({
         url: `/v1/workspaces/${b.id}/tables/${otherTable}/rows?revision=${otherRevision}&limit=1`,
@@ -378,9 +378,9 @@ test(
         tableId,
         revision,
         recordId: rowId,
-        values: { [field]: { kind: 'text', value: 'invoice-private-value' } },
+        values: { [field]: { kind: 'text', value: 'bill-private-value' } },
       });
-      assert.deepEqual(row.values, { [field]: { kind: 'text', value: 'invoice-private-value' } });
+      assert.deepEqual(row.values, { [field]: { kind: 'text', value: 'bill-private-value' } });
       const recipient = await createAuth(
         identityPool,
         async () => {},
@@ -433,9 +433,9 @@ test(
         revision,
         recordId: rowId,
         expectedToken: row.token,
-        values: { [field]: { kind: 'text', value: 'invoice-private-value' } },
+        values: { [field]: { kind: 'text', value: 'bill-private-value' } },
       });
-      assert.deepEqual(memberUpdate.values, { [field]: { kind: 'text', value: 'invoice-private-value' } });
+      assert.deepEqual(memberUpdate.values, { [field]: { kind: 'text', value: 'bill-private-value' } });
       assert.notEqual(memberUpdate.token, row.token, 'The member update wrote the row');
       const memberProposal = await app.inject({
         method: 'PUT',
@@ -450,7 +450,7 @@ test(
                 tableId,
                 expectedRevision: revision,
                 dependsOn: [],
-                target: { ...invoices, label: 'Forbidden' },
+                target: { ...bills, label: 'Forbidden' },
                 transforms: { outputs: [] },
               },
             ],
@@ -472,7 +472,7 @@ test(
                 tableId,
                 expectedRevision: revision,
                 dependsOn: [],
-                target: { ...invoices, label: 'Forbidden' },
+                target: { ...bills, label: 'Forbidden' },
                 transforms: { outputs: [] },
               },
             ],
@@ -496,7 +496,7 @@ test(
         tableId,
         expectedRevision: revision,
         dependsOn: [],
-        target: { ...invoices, fields: [nameField, memo] },
+        target: { ...bills, fields: [nameField, memo] },
         transforms: {
           outputs: [
             {
@@ -520,7 +520,7 @@ test(
       ordinary = startWorker('src/worker.ts', ordinaryEnv);
       revision = await completed(backfill);
       const backfilledRow = {
-        [field]: { kind: 'text', value: 'invoice-private-value' },
+        [field]: { kind: 'text', value: 'bill-private-value' },
         [extra]: { kind: 'text', value: 'backfilled-private-value' },
       };
       assert.deepEqual(
@@ -532,7 +532,7 @@ test(
         tableId,
         expectedRevision: revision,
         dependsOn: [],
-        target: invoices,
+        target: bills,
         transforms: { outputs: [] },
       });
       const memberDecision = await app.inject({
@@ -561,10 +561,10 @@ test(
       revision = await completed(drop);
       assert.deepEqual(
         (await request('GET', `${base}/rows?revision=${revision}`, headers)).find(row => row.id === rowId).values,
-        { [field]: { kind: 'text', value: 'invoice-private-value' } },
+        { [field]: { kind: 'text', value: 'bill-private-value' } },
       );
       tableState = await request('GET', base, headers);
-      assert.deepEqual(tableState.applied.definition, invoices);
+      assert.deepEqual(tableState.applied.definition, bills);
       const schemaHistory = (await request('GET', `${base}/schema-history`, headers)).entries;
       assert.deepEqual(
         schemaHistory.map(entry => [entry.phase, entry.definition.fields.length, entry.savedAt !== null]).sort(),
@@ -597,7 +597,7 @@ test(
           .fetchHistory();
         const text = JSON.stringify(history);
         for (const secret of [
-          'invoice-private-value',
+          'bill-private-value',
           'backfilled-private-value',
           password,
           process.env.WORKSPACE_RUNTIME_KEY,

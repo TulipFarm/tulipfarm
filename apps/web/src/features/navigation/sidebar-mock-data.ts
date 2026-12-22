@@ -166,7 +166,7 @@ export const initialChats: MockChat[] = [
   },
   {
     id: 'chat-def-7',
-    title: 'Invoice follow-up templates',
+    title: 'Bill follow-up templates',
     projectId: 'proj-default',
     agentId: null,
     updatedLabel: '14d',

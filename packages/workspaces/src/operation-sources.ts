@@ -8,6 +8,7 @@ import {
   type AuthorizationTransaction,
   type HumanActor,
 } from '@tulipfarm/access';
+import { currentTerm, legacyBillPackage } from '@tulipfarm/config/legacy-terms';
 import { tableIdSchema, valueSchema, type TableField, type TableValue } from '@tulipfarm/tables/definition';
 import { currentGeneration, lockCatalogs, readRecords, type Generation } from '@tulipfarm/tables/store';
 import { readableWorkflow } from '@tulipfarm/workflows/authorization';
@@ -23,7 +24,7 @@ type Scalar = string | number | boolean | null;
 type SourceRecord = { id: string; version: string; values: Record<string, Scalar> };
 type Overlap = { id: string | null; name: string };
 
-const suggestedPackages = ['lead-qualification', 'support-desk', 'invoice-collections'];
+const suggestedPackages = ['lead-qualification', 'support-desk', 'bill-collections', legacyBillPackage];
 const scalarKinds = new Set<TableField['kind']>([
   'text',
   'numeric',
@@ -78,7 +79,7 @@ async function catalog(tx: AuthorizationTransaction, actor: HumanActor, tableId:
     const source: Source = {
       id: generation.table_id,
       name: generation.definition.label,
-      packageName: row.package_name,
+      packageName: currentTerm(row.package_name) as string | null,
       fields: fields.map(field => ({ id: field.id, name: field.label, kind: field.kind })),
     };
     return { source, generation: { ...generation, definition: { ...generation.definition, fields } } };

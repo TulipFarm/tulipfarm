@@ -19,7 +19,7 @@ export function createChatsMock(scenario: string) {
     'Summarize this month’s support themes',
     'GitHub PR to Slack notification workflow',
     'Prepare the product launch checklist',
-    'Compare invoice approval steps',
+    'Compare bill approval steps',
     'Plan next week’s team meeting',
     'Review the customer handoff process',
   ];

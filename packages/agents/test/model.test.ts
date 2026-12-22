@@ -149,7 +149,7 @@ test('task runs are offered files.read only while their api.request response fil
 test('a task is offered the browser only when its agent has it and browser use is on', () => {
   const input = extra =>
     agentModelInputSchema.parse({
-      prompt: 'Download the invoice.',
+      prompt: 'Download the bill.',
       definition: { name: 'Agent', instructions: 'Do work.', tools: ['browser.act'] },
       scope: [],
       task: true,

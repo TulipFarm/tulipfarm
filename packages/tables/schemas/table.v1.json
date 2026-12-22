@@ -573,7 +573,7 @@
         "kind"
       ],
       "additionalProperties": false,
-      "description": "A calendar-date field, such as an invoice due date."
+      "description": "A calendar-date field, such as a bill due date."
     },
     "__schema21": {
       "type": "string",

@@ -13,8 +13,8 @@ const prompts = [
     text: 'Create two linked tables for a CRM. "Eval Companies": name (text, required, unique), industry (single-select: Software, Retail, Healthcare, Finance, Manufacturing, Education, Logistics, Media, Energy, Hospitality, Agriculture, Government), employee count (whole number, up to 9 digits), and created at (date and time). "Eval Contacts": full name (text, required), email (text, required, unique), primary contact (boolean), and company (a link to exactly one company in Eval Companies).',
   },
   {
-    id: 'invoice',
-    text: 'Create a table "Eval Invoices". Fields: invoice number (text, required, unique), issued on (date, required), due on (date), amount (money, 12 digits total with 2 decimal places, required), tax rate (decimal with 4 decimal places, at most 5 digits total), paid (boolean), paid at (date and time), status (single-select: Draft, Sent, Paid, Overdue, Void), and PDF (file).',
+    id: 'bill',
+    text: 'Create a table "Eval Bills". Fields: bill number (text, required, unique), issued on (date, required), due on (date), amount (money, 12 digits total with 2 decimal places, required), tax rate (decimal with 4 decimal places, at most 5 digits total), paid (boolean), paid at (date and time), status (single-select: Draft, Sent, Paid, Overdue, Void), and PDF (file).',
   },
   {
     id: 'leave',

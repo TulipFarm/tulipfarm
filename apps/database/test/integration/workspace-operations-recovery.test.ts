@@ -45,13 +45,13 @@ test(
         formatVersion: 2,
         id: tableId,
         owningTeamId: randomUUID(),
-        label: 'Invoices',
+        label: 'Bills',
         fields: [{ id: fieldId, label: 'Amount', kind: 'text', required: true, maxLength: 100 }],
         uniqueKeys: [],
       };
       await writeFile(join(repository, 'tables', `${tableId}.json`), JSON.stringify(document));
       await git(repository, ['add', '.']);
-      await git(repository, ['commit', '-m', 'Save invoice definition'], seed);
+      await git(repository, ['commit', '-m', 'Save bill definition'], seed);
       const revision = (await git(repository, ['rev-parse', 'HEAD'])).stdout.trim();
       await git(repository, ['bundle', 'create', join(directory, 'accepted.bundle'), '--all']);
       const soulDigest = createHash('sha256')
