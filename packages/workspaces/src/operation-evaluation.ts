@@ -12,12 +12,12 @@ export class OperationConflict extends Error {}
 
 export function checkMapping(source: LiveSource, { mapping, definition }: OperationPolicy) {
   const fields = new Map(source.source.fields.map(f => [f.id, f.kind]));
-  const invoice = definition.kind === 'invoices';
+  const bill = definition.kind === 'bills';
   if (
     ![mapping.label, mapping.metric, ...(mapping.filter ? [mapping.filter.field] : [])].every(key => fields.has(key)) ||
-    (invoice && (!mapping.status || !fields.has(mapping.status))) ||
+    (bill && (!mapping.status || !fields.has(mapping.status))) ||
     (mapping.status && !fields.has(mapping.status)) ||
-    !(invoice ? /date/i : /numeric|number|integer|decimal|currency|percent/i).test(fields.get(mapping.metric) ?? '')
+    !(bill ? /date/i : /numeric|number|integer|decimal|currency|percent/i).test(fields.get(mapping.metric) ?? '')
   ) {
     throw new OperationConflict('Choose matching fields for this rule before continuing.');
   }
@@ -47,7 +47,7 @@ export function evaluateRecord({ mapping, definition }: OperationPolicy, row: Ro
     reason,
     review,
   });
-  if (kind === 'invoices') {
+  if (kind === 'bills') {
     if (/^(paid|settled|cancelled|canceled|void|voided|closed|written off|refunded)$/.test(status)) return null;
     if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(raw)) return null;
     const days = Math.floor((Date.parse(at.toISOString().slice(0, 10)) - Date.parse(raw.slice(0, 10))) / 86400000);
@@ -57,7 +57,7 @@ export function evaluateRecord({ mapping, definition }: OperationPolicy, row: Ro
         'hold',
         'Hold for finance',
         /disput/.test(status)
-          ? 'The invoice is disputed. Do not send a reminder.'
+          ? 'The bill is disputed. Do not send a reminder.'
           : 'Check payment and dispute status before following up.',
       );
     return proposal(

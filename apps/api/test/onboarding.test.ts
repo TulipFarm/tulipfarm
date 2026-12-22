@@ -150,16 +150,16 @@ test('Bud continues the chat with the picked agents and remembers the business',
 
   const goalFallback = onboardingSeed({
     workspaceName: 'Basecamp',
-    messages: [{ role: 'user', content: 'Track vendor invoices in Stripe and Slack' }],
+    messages: [{ role: 'user', content: 'Track vendor bills in Stripe and Slack' }],
     profile: {
       ...emptyOnboardingProfile,
-      goal: { id: 'other', text: 'Track vendor invoices automatically' },
+      goal: { id: 'other', text: 'Track vendor bills automatically' },
     },
   });
   assert.match(goalFallback.welcome, /Let’s set this up for Basecamp\./);
   assert.match(
     goalFallback.request ?? '',
-    /Continue setting up what I asked for during onboarding for Basecamp: Track vendor invoices automatically/,
+    /Continue setting up what I asked for during onboarding for Basecamp: Track vendor bills automatically/,
   );
 
   const messageFallback = onboardingSeed({

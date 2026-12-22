@@ -106,7 +106,7 @@ test('interval occurrences preserve the activation-time grid across delayed swee
 
 test('only recurring and one-time triggers have a next run', () => {
   const now = new Date('2026-09-28T12:00:00Z');
-  assert.equal(nextOccurrence({ kind: 'event', name: 'invoice_paid' }, now), null);
+  assert.equal(nextOccurrence({ kind: 'event', name: 'bill_paid' }, now), null);
   assert.equal(nextOccurrence({ kind: 'webhook' }, now), null);
 });
 

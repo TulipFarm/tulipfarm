@@ -11,8 +11,8 @@ test('heartbeat begins now, pins instructions, uses real Gmail q, deduplicates a
     assert.equal((await f.service.read(f.workspace.id, f.member.userId)).enabled, false);
     const commandId = randomUUID();
     const settings = {
-      query: 'from:billing@example.test {subject:invoice subject:receipt} -is:spam',
-      instructions: 'Extract the invoice amount.',
+      query: 'from:billing@example.test {subject:bill subject:receipt} -is:spam',
+      instructions: 'Extract the bill amount.',
       labelId: 'INBOX',
     };
     const config = await f.configure(settings, 0, commandId);
@@ -30,20 +30,20 @@ test('heartbeat begins now, pins instructions, uses real Gmail q, deduplicates a
     const search = f.calls.find(url => url.pathname.endsWith('/messages'));
     assert.match(
       search.searchParams.get('q'),
-      /^\(from:billing@example.test \{subject:invoice subject:receipt\} -is:spam\) after:\d+$/,
+      /^\(from:billing@example.test \{subject:bill subject:receipt\} -is:spam\) after:\d+$/,
     );
     assert.equal(search.searchParams.get('labelIds'), 'INBOX');
-    assert.equal((await f.results()).results[0].instructions, 'Extract the invoice amount.');
+    assert.equal((await f.results()).results[0].instructions, 'Extract the bill amount.');
     await f.service.process(work, async input => {
       await input.authorize();
-      return 'Invoice amount is $42.';
+      return 'Bill amount is $42.';
     });
-    assert.equal((await f.results()).results[0].answer, 'Invoice amount is $42.');
+    assert.equal((await f.results()).results[0].answer, 'Bill amount is $42.');
     await f.configure({ instructions: 'Different instructions.' }, 1);
     await f.service.poll(work);
     await f.service.poll(work);
     assert.equal((await f.results()).results.length, 1);
-    assert.equal((await f.results()).results[0].instructions, 'Extract the invoice amount.');
+    assert.equal((await f.results()).results[0].instructions, 'Extract the bill amount.');
     await assert.rejects(f.service.results(f.workspace.id, f.admin.userId), /integration-required/);
     assert.equal((await f.service.read(f.workspace.id, f.admin.userId)).revision, 0);
     await f.connect({ userId: f.admin.userId, sessionId: randomUUID() });

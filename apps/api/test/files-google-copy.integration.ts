@@ -30,7 +30,7 @@ test(
         bytes: Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff, 0x10, 0x80]),
       },
       pdf: {
-        meta: { id: 'pdf-1', name: 'Invoice.pdf', mimeType: 'application/pdf' },
+        meta: { id: 'pdf-1', name: 'Bill.pdf', mimeType: 'application/pdf' },
         bytes: Buffer.from('%PDF-1.4\n%\xe2\xe3\n1 0 obj\n%%EOF\n', 'latin1'),
       },
       big: { meta: { id: 'big-1', name: 'Archive.zip', mimeType: 'application/zip' }, bytes: Buffer.alloc(2048, 7) },
@@ -199,12 +199,12 @@ test(
 
       const folder = randomUUID();
       assert.equal(
-        (await call(`/${folder}/folder`, { method: 'PUT', body: { name: 'Invoices', parentId: null } })).status,
+        (await call(`/${folder}/folder`, { method: 'PUT', body: { name: 'Bills', parentId: null } })).status,
         200,
       );
       const original = randomUUID();
       const blob = await copy(original, {
-        name: 'Invoice.pdf',
+        name: 'Bill.pdf',
         parentId: folder,
         format: 'original',
         source: { fileId: 'pdf-1' },

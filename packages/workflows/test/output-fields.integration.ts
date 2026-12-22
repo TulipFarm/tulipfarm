@@ -42,7 +42,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     ]);
     const amount = {
       id: randomUUID(),
-      label: 'Invoice total',
+      label: 'Bill total',
       required: false,
       kind: 'numeric',
       precision: 10,
@@ -67,7 +67,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       formatVersion: 2,
       id: randomUUID(),
       owningTeamId: team,
-      label: 'Invoices',
+      label: 'Bills',
       fields: [amount, file, choice],
       uniqueKeys: [],
     };

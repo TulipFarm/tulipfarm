@@ -458,10 +458,10 @@ try {
       assert.match(await tablePrompt.innerText(), /^Help me create a new table\./);
       await page.waitForURL(url => url.search === '');
       await page.waitForFunction(() => window.getSelection()?.toString().startsWith('Help me create a new table.'));
-      await page.keyboard.type('Track vendor invoices');
+      await page.keyboard.type('Track vendor bills');
       assert.equal(
         await tablePrompt.innerText(),
-        'Track vendor invoices',
+        'Track vendor bills',
         'Typing replaces the suggested prompt instead of adding to it',
       );
       await page.keyboard.press('ControlOrMeta+A');

@@ -12,9 +12,9 @@ export function taskSecretMock(settled: () => void) {
     status: 'waiting',
     revision: 1,
     expiresAt: at(23 * hour),
-    purpose: 'I need read access to the billing service to compare last week’s failed invoices with checkout errors.',
+    purpose: 'I need read access to the billing service to compare last week’s failed bills with checkout errors.',
     destinations: [
-      { kind: 'endpoint', value: 'http://billing.internal:8080/api/invoices', plainHttp: true },
+      { kind: 'endpoint', value: 'http://billing.internal:8080/api/bills', plainHttp: true },
       { kind: 'host', value: 'api.stripe.com', plainHttp: false },
     ],
     fields: [

@@ -47,7 +47,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     w.id,
     w.userId,
     randomUUID(),
-    { name: 'Invoice.csv', parentId: null, mediaType: 'text/csv' },
+    { name: 'Bill.csv', parentId: null, mediaType: 'text/csv' },
     Buffer.from('total,12\n'),
   );
   await db.platform.query(`INSERT INTO ${table('tf_memberships')} (id,user_id,role) VALUES ($1,'person-1','member')`, [
@@ -118,8 +118,8 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   assert.deepEqual(uploads, [], 'a file the person may not read never reaches the browser');
 
   const sent = await tool({ tool: 'browser.upload', file: mine.id, ref: 'e2' });
-  assert.equal(sent.uploaded, 'Invoice.csv');
-  assert.deepEqual(uploads, [{ ref: 'e2', name: 'Invoice.csv', mediaType: 'text/csv', text: 'total,12\n' }]);
+  assert.equal(sent.uploaded, 'Bill.csv');
+  assert.deepEqual(uploads, [{ ref: 'e2', name: 'Bill.csv', mediaType: 'text/csv', text: 'total,12\n' }]);
 
   const clicked = await tool({ tool: 'browser.act', action: { action: 'click', ref: 'e4' } });
   assert.equal(clicked.files.length, 1);

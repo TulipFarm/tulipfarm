@@ -1801,14 +1801,14 @@
     "timestamp": "2026-09-27T18:22:57.528Z",
     "target": "local",
     "event": "check",
-    "name": "authoring registry initial denies a invoices",
+    "name": "authoring registry initial denies a bills",
     "status": "PASS"
   },
   {
     "timestamp": "2026-09-27T18:22:57.530Z",
     "target": "local",
     "event": "check",
-    "name": "authoring registry initial denies a future_invoices",
+    "name": "authoring registry initial denies a future_bills",
     "status": "PASS"
   },
   {
@@ -1871,14 +1871,14 @@
     "timestamp": "2026-09-27T18:22:57.540Z",
     "target": "local",
     "event": "check",
-    "name": "authoring registry initial denies b invoices",
+    "name": "authoring registry initial denies b bills",
     "status": "PASS"
   },
   {
     "timestamp": "2026-09-27T18:22:57.542Z",
     "target": "local",
     "event": "check",
-    "name": "authoring registry initial denies b future_invoices",
+    "name": "authoring registry initial denies b future_bills",
     "status": "PASS"
   },
   {
@@ -2228,14 +2228,14 @@
     "timestamp": "2026-09-27T18:22:57.996Z",
     "target": "local",
     "event": "check",
-    "name": "confirmation registry initial denies a invoices",
+    "name": "confirmation registry initial denies a bills",
     "status": "PASS"
   },
   {
     "timestamp": "2026-09-27T18:22:57.998Z",
     "target": "local",
     "event": "check",
-    "name": "confirmation registry initial denies a future_invoices",
+    "name": "confirmation registry initial denies a future_bills",
     "status": "PASS"
   },
   {
@@ -2298,14 +2298,14 @@
     "timestamp": "2026-09-27T18:22:58.011Z",
     "target": "local",
     "event": "check",
-    "name": "confirmation registry initial denies b invoices",
+    "name": "confirmation registry initial denies b bills",
     "status": "PASS"
   },
   {
     "timestamp": "2026-09-27T18:22:58.011Z",
     "target": "local",
     "event": "check",
-    "name": "confirmation registry initial denies b future_invoices",
+    "name": "confirmation registry initial denies b future_bills",
     "status": "PASS"
   },
   {
@@ -2655,14 +2655,14 @@
     "timestamp": "2026-09-27T18:22:58.528Z",
     "target": "local",
     "event": "check",
-    "name": "migration registry initial denies a invoices",
+    "name": "migration registry initial denies a bills",
     "status": "PASS"
   },
   {
     "timestamp": "2026-09-27T18:22:58.529Z",
     "target": "local",
     "event": "check",
-    "name": "migration registry initial denies a future_invoices",
+    "name": "migration registry initial denies a future_bills",
     "status": "PASS"
   },
   {
@@ -2725,14 +2725,14 @@
     "timestamp": "2026-09-27T18:22:58.536Z",
     "target": "local",
     "event": "check",
-    "name": "migration registry initial denies b invoices",
+    "name": "migration registry initial denies b bills",
     "status": "PASS"
   },
   {
     "timestamp": "2026-09-27T18:22:58.536Z",
     "target": "local",
     "event": "check",
-    "name": "migration registry initial denies b future_invoices",
+    "name": "migration registry initial denies b future_bills",
     "status": "PASS"
   },
   {
@@ -3082,14 +3082,14 @@
     "timestamp": "2026-09-27T18:22:59.082Z",
     "target": "local",
     "event": "check",
-    "name": "authoring registry password-rotated denies a invoices",
+    "name": "authoring registry password-rotated denies a bills",
     "status": "PASS"
   },
   {
     "timestamp": "2026-09-27T18:22:59.084Z",
     "target": "local",
     "event": "check",
-    "name": "authoring registry password-rotated denies a future_invoices",
+    "name": "authoring registry password-rotated denies a future_bills",
     "status": "PASS"
   },
   {
@@ -3152,14 +3152,14 @@
     "timestamp": "2026-09-27T18:22:59.098Z",
     "target": "local",
     "event": "check",
-    "name": "authoring registry password-rotated denies b invoices",
+    "name": "authoring registry password-rotated denies b bills",
     "status": "PASS"
   },
   {
     "timestamp": "2026-09-27T18:22:59.099Z",
     "target": "local",
     "event": "check",
-    "name": "authoring registry password-rotated denies b future_invoices",
+    "name": "authoring registry password-rotated denies b future_bills",
     "status": "PASS"
   },
   {
@@ -3411,14 +3411,14 @@
     "timestamp": "2026-09-27T18:22:59.154Z",
     "target": "local",
     "event": "check",
-    "name": "confirmation registry password-rotated denies a invoices",
+    "name": "confirmation registry password-rotated denies a bills",
     "status": "PASS"
   },
   {
     "timestamp": "2026-09-27T18:22:59.155Z",
     "target": "local",
     "event": "check",
-    "name": "confirmation registry password-rotated denies a future_invoices",
+    "name": "confirmation registry password-rotated denies a future_bills",
     "status": "PASS"
   },
   {
@@ -3481,14 +3481,14 @@
     "timestamp": "2026-09-27T18:22:59.166Z",
     "target": "local",
     "event": "check",
-    "name": "confirmation registry password-rotated denies b invoices",
+    "name": "confirmation registry password-rotated denies b bills",
     "status": "PASS"
   },
   {
     "timestamp": "2026-09-27T18:22:59.167Z",
     "target": "local",
     "event": "check",
-    "name": "confirmation registry password-rotated denies b future_invoices",
+    "name": "confirmation registry password-rotated denies b future_bills",
     "status": "PASS"
   },
   {
@@ -3740,14 +3740,14 @@
     "timestamp": "2026-09-27T18:22:59.216Z",
     "target": "local",
     "event": "check",
-    "name": "migration registry password-rotated denies a invoices",
+    "name": "migration registry password-rotated denies a bills",
     "status": "PASS"
   },
   {
     "timestamp": "2026-09-27T18:22:59.217Z",
     "target": "local",
     "event": "check",
-    "name": "migration registry password-rotated denies a future_invoices",
+    "name": "migration registry password-rotated denies a future_bills",
     "status": "PASS"
   },
   {
@@ -3810,14 +3810,14 @@
     "timestamp": "2026-09-27T18:22:59.225Z",
     "target": "local",
     "event": "check",
-    "name": "migration registry password-rotated denies b invoices",
+    "name": "migration registry password-rotated denies b bills",
     "status": "PASS"
   },
   {
     "timestamp": "2026-09-27T18:22:59.226Z",
     "target": "local",
     "event": "check",
-    "name": "migration registry password-rotated denies b future_invoices",
+    "name": "migration registry password-rotated denies b future_bills",
     "status": "PASS"
   },
   {
@@ -4041,14 +4041,14 @@
     "timestamp": "2026-09-27T18:22:59.287Z",
     "target": "local",
     "event": "check",
-    "name": "authoring registry key-rotated denies a invoices",
+    "name": "authoring registry key-rotated denies a bills",
     "status": "PASS"
   },
   {
     "timestamp": "2026-09-27T18:22:59.288Z",
     "target": "local",
     "event": "check",
-    "name": "authoring registry key-rotated denies a future_invoices",
+    "name": "authoring registry key-rotated denies a future_bills",
     "status": "PASS"
   },
   {
@@ -4111,14 +4111,14 @@
     "timestamp": "2026-09-27T18:22:59.296Z",
     "target": "local",
     "event": "check",
-    "name": "authoring registry key-rotated denies b invoices",
+    "name": "authoring registry key-rotated denies b bills",
     "status": "PASS"
   },
   {
     "timestamp": "2026-09-27T18:22:59.296Z",
     "target": "local",
     "event": "check",
-    "name": "authoring registry key-rotated denies b future_invoices",
+    "name": "authoring registry key-rotated denies b future_bills",
     "status": "PASS"
   },
   {
@@ -4370,14 +4370,14 @@
     "timestamp": "2026-09-27T18:22:59.347Z",
     "target": "local",
     "event": "check",
-    "name": "confirmation registry key-rotated denies a invoices",
+    "name": "confirmation registry key-rotated denies a bills",
     "status": "PASS"
   },
   {
     "timestamp": "2026-09-27T18:22:59.348Z",
     "target": "local",
     "event": "check",
-    "name": "confirmation registry key-rotated denies a future_invoices",
+    "name": "confirmation registry key-rotated denies a future_bills",
     "status": "PASS"
   },
   {
@@ -4440,14 +4440,14 @@
     "timestamp": "2026-09-27T18:22:59.361Z",
     "target": "local",
     "event": "check",
-    "name": "confirmation registry key-rotated denies b invoices",
+    "name": "confirmation registry key-rotated denies b bills",
     "status": "PASS"
   },
   {
     "timestamp": "2026-09-27T18:22:59.362Z",
     "target": "local",
     "event": "check",
-    "name": "confirmation registry key-rotated denies b future_invoices",
+    "name": "confirmation registry key-rotated denies b future_bills",
     "status": "PASS"
   },
   {
@@ -4699,14 +4699,14 @@
     "timestamp": "2026-09-27T18:22:59.420Z",
     "target": "local",
     "event": "check",
-    "name": "migration registry key-rotated denies a invoices",
+    "name": "migration registry key-rotated denies a bills",
     "status": "PASS"
   },
   {
     "timestamp": "2026-09-27T18:22:59.420Z",
     "target": "local",
     "event": "check",
-    "name": "migration registry key-rotated denies a future_invoices",
+    "name": "migration registry key-rotated denies a future_bills",
     "status": "PASS"
   },
   {
@@ -4769,14 +4769,14 @@
     "timestamp": "2026-09-27T18:22:59.443Z",
     "target": "local",
     "event": "check",
-    "name": "migration registry key-rotated denies b invoices",
+    "name": "migration registry key-rotated denies b bills",
     "status": "PASS"
   },
   {
     "timestamp": "2026-09-27T18:22:59.444Z",
     "target": "local",
     "event": "check",
-    "name": "migration registry key-rotated denies b future_invoices",
+    "name": "migration registry key-rotated denies b future_bills",
     "status": "PASS"
   },
   {

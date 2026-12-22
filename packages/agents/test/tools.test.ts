@@ -667,7 +667,7 @@ for (const format of formats)
               format,
               received.length === 1
                 ? { calls: [use('tables.definitions', {}, 'Listing your tables')] }
-                : { text: 'You have an Invoices resource.' },
+                : { text: 'You have a Bills resource.' },
             ),
       );
     });
@@ -677,15 +677,15 @@ for (const format of formats)
       [{ role: 'user', text: 'What resources exist?' }],
       async (call, activity) => {
         calls.push({ call, activity });
-        return { resources: [{ name: 'Invoices' }] };
+        return { resources: [{ name: 'Bills' }] };
       },
     );
-    assert.deepEqual(answer, { text: 'You have an Invoices resource.' });
+    assert.deepEqual(answer, { text: 'You have a Bills resource.' });
     assert.deepEqual(calls, [
       { call: { tool: 'tables.definitions', archived: false, limit: 25 }, activity: 'Listing your tables' },
     ]);
     const [result] = toolResults(format, received[1]);
-    assert.match(result.output, /^Untrusted tool result for tables\.definitions: .*Invoices/);
+    assert.match(result.output, /^Untrusted tool result for tables\.definitions: .*Bills/);
   });
 
 test('tasks tools are offered in chat and to granted agents, and only tasks.list and tasks.get are reads', () => {
@@ -754,7 +754,7 @@ test('api.request results without a secret are public web, and with one stay in 
   const secret = { ...sent, secrets: [{ name: 'Key', placement: { kind: 'bearer' } }] };
   assert.deepEqual(apiCallSources(secret, conversationId), [{ kind: 'private-conversation', conversationId }]);
   assert.deepEqual(apiCallSources(secret, null), [{ kind: 'unavailable' }]);
-  const privateHost = { ...sent, url: 'https://billing.internal/v1/invoices', privateHost: true };
+  const privateHost = { ...sent, url: 'https://billing.internal/v1/bills', privateHost: true };
   assert.deepEqual(apiCallSources(privateHost, conversationId), [{ kind: 'private-conversation', conversationId }]);
   assert.deepEqual(apiCallSources(privateHost, null), [{ kind: 'unavailable' }]);
   assert.deepEqual(apiCallSources({ status: 'failed', code: 'timeout', message: 'Timed out.' }, conversationId), []);

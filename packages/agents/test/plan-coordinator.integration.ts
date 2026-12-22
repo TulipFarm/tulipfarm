@@ -252,6 +252,17 @@ test(
       expectedVersion: view.version,
     });
     const checked = await receipt('agents.read', { active: true });
+    const planRead = await receipt('plans.read', { plan: { id: created.id } });
+    const mixed = report(checked);
+    mixed.checks[0].evidence.push(planRead);
+    await assert.rejects(
+      coordinator.reportCoordinator(w.id, w.userId, await origin('plans.report'), {
+        planId: created.id,
+        attemptId: resumedClaim.attemptId,
+        report: mixed,
+      }),
+      { code: 'planning-evidence', instruction: /plans\.read/ },
+    );
     const reportOrigin = await origin('plans.report');
     const submitted = { planId: created.id, attemptId: resumedClaim.attemptId, report: report(checked) };
     const accepted = await coordinator.reportCoordinator(w.id, w.userId, reportOrigin, submitted);
@@ -743,22 +754,26 @@ test(
     assert.equal(outbox.length, 1);
     assert.equal(outbox[0].dispatched_at, null);
 
-    await t.test('pausing an in-flight reply leaves the next resume dispatchable', async () => {
+    await t.test('pause and stop cancel in-flight replies, and resume dispatches a fresh reply', async () => {
+      const interrupt = async (id: string, action: 'pause' | 'stop') => {
+        await db.platform.query(
+          `UPDATE ${table('tf_conversation_turns')} SET status='processing',attempt_epoch=1,lease_until=clock_timestamp()+interval '60 seconds' WHERE id=$1`,
+          [id],
+        );
+        const receipt = await plans.control(w.id, w.userId, created.id, {
+          requestId: randomUUID(),
+          expectedVersion: (await plans.read(w.id, w.userId, created.id)).version,
+          action,
+        });
+        const interrupted = await db.platform.query(
+          `SELECT status,error_code,lease_until FROM ${table('tf_conversation_turns')} WHERE id=$1`,
+          [id],
+        );
+        assert.deepEqual(interrupted.rows, [{ status: 'cancelled', error_code: null, lease_until: null }]);
+        return receipt;
+      };
       const reply = turns[1].id;
-      await db.platform.query(
-        `UPDATE ${table('tf_conversation_turns')} SET status='processing',attempt_epoch=1,lease_until=clock_timestamp()+interval '60 seconds' WHERE id=$1`,
-        [reply],
-      );
-      const pause = await plans.control(w.id, w.userId, created.id, {
-        requestId: randomUUID(),
-        expectedVersion: (await plans.read(w.id, w.userId, created.id)).version,
-        action: 'pause',
-      });
-      const interrupted = await db.platform.query(
-        `SELECT status,error_code,lease_until FROM ${table('tf_conversation_turns')} WHERE id=$1`,
-        [reply],
-      );
-      assert.deepEqual(interrupted.rows, [{ status: 'cancelled', error_code: null, lease_until: null }]);
+      const pause = await interrupt(reply, 'pause');
       await plans.control(w.id, w.userId, created.id, {
         requestId: randomUUID(),
         expectedVersion: pause.version,
@@ -778,6 +793,9 @@ test(
       assert.notEqual(pending.rows[0].id, reply);
       assert.equal(pending.rows[0].status, 'queued');
       assert.equal(pending.rows[0].plan_id, created.id);
+
+      await interrupt(pending.rows[0].id, 'stop');
+      assert.equal((await plans.read(w.id, w.userId, created.id)).lifecycle, 'stopped');
     });
   },
 );

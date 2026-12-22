@@ -11,6 +11,7 @@ import {
 } from '@tulipfarm/sprout/combobox';
 import { Input } from '@tulipfarm/sprout/input';
 import { Label } from '@tulipfarm/sprout/label';
+import { billWords } from '@tulipfarm/config/legacy-terms';
 import type { OperationDraft } from '@tulipfarm/workspaces/operation-contracts';
 import {
   controlStateSchema,
@@ -25,6 +26,9 @@ import { apiOrigin } from '@/lib/auth';
 import { requestJson, responseError } from '@/lib/http';
 import { useFeatureRead } from '@/lib/query';
 import { WorkspaceRequestError } from '@/lib/workspaces';
+
+const sourceName = new RegExp(`lead|${billWords}|ticket`, 'i');
+const labelName = new RegExp(`^(name|title|company|(${billWords})( number)?|subject|supplier|quote number)$`, 'i');
 
 type Choice = { id: string; name: string };
 function Choose({
@@ -134,17 +138,17 @@ function Settings({
   const target = { id: draft.id, generation };
   const installed = {
     leads: 'lead-qualification',
-    invoices: 'invoice-collections',
+    bills: 'bill-collections',
     support: 'support-desk',
     custom: '',
   }[kind];
-  const invoice = kind === 'invoices';
+  const bill = kind === 'bills';
   const metricName = draft.definition.metric
     .toLowerCase()
     .replace(/\s*\([^)]*\)$/, '')
     .trim();
   const matchesMetric = (field: { name: string; kind: string }) => {
-    if (invoice) return field.kind === 'date' && /^(due date|due)$/i.test(field.name);
+    if (bill) return field.kind === 'date' && /^(due date|due)$/i.test(field.name);
     if (field.kind !== 'numeric') return false;
     if (kind === 'custom')
       return (
@@ -157,7 +161,7 @@ function Settings({
   };
   const candidates = sources.filter(s => s.fields.some(matchesMetric));
   const suggested =
-    sources.find(s => s.packageName === installed && /lead|invoice|ticket/i.test(s.name)) ??
+    sources.find(s => s.packageName === installed && sourceName.test(s.name)) ??
     (candidates.length === 1 ? candidates[0] : undefined);
   const [table, setTable] = useState(policy?.mapping.tableId ?? suggested?.id ?? '');
   const [project, setProject] = useState(projectId ?? '');
@@ -170,7 +174,7 @@ function Settings({
     const choices = sources.find(s => s.id === id)?.fields ?? [];
     const match = (test: RegExp) => choices.find(f => test.test(f.name))?.id ?? '';
     return {
-      label: initial?.label ?? match(/^(name|title|company|invoice|invoice number|subject|supplier|quote number)$/i),
+      label: initial?.label ?? match(labelName),
       metric: initial?.metric ?? choices.find(matchesMetric)?.id ?? '',
       status: initial?.status ?? match(/^status$/i),
       filter: initial?.filter?.field ?? '',
@@ -186,7 +190,7 @@ function Settings({
     filter: fields.filter ? { field: fields.filter, value: fields.value } : null,
     destination: dest ? { kind: dest.kind, id: dest.id } : null,
   });
-  const canInspect = source && mapping.success && (!invoice || fields.status) && !busy;
+  const canInspect = source && mapping.success && (!bill || fields.status) && !busy;
   async function handle(action: 'inspect' | 'publish' | 'request') {
     if (!mapping.success) return;
     const input = { ...target, draftRevision: draft.revision, mapping: mapping.data };
@@ -299,13 +303,13 @@ function Settings({
                           select={change('label')}
                         />
                         <Choose
-                          label={invoice ? 'Invoice due date' : draft.definition.metric}
-                          items={source.fields.filter(f => (invoice ? /date/i.test(f.kind) : f.kind === 'numeric'))}
+                          label={bill ? 'Bill due date' : draft.definition.metric}
+                          items={source.fields.filter(f => (bill ? /date/i.test(f.kind) : f.kind === 'numeric'))}
                           value={fields.metric}
                           select={change('metric')}
                         />
                         <Choose
-                          label={invoice ? 'Payment and dispute status' : 'Status (optional)'}
+                          label={bill ? 'Payment and dispute status' : 'Status (optional)'}
                           items={source.fields}
                           value={fields.status}
                           select={change('status')}

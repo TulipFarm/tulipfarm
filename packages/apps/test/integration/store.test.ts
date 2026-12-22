@@ -594,12 +594,12 @@ test('ending an expired lease with nothing staged leaves the next holder in plac
 
 test('two apps building the same commit and recipe each get their own build', { timeout: 120000 }, async t => {
   const { transact, admin, publicApp } = await setup(t);
-  const [orders, invoices] = [await publicApp('orders'), await publicApp('invoices')];
+  const [orders, bills] = [await publicApp('orders'), await publicApp('bills')];
   const commit = 'c'.repeat(40);
   const recipe = { kind: 'copy', root: '.' };
   const request = appId => transact(tx => requestBuild(tx, { appId, commit, recipe, builder, requestedBy: admin }));
-  const [first, second] = [await request(orders.id), await request(invoices.id)];
-  assert.deepEqual([first.appId, second.appId], [orders.id, invoices.id]);
+  const [first, second] = [await request(orders.id), await request(bills.id)];
+  assert.deepEqual([first.appId, second.appId], [orders.id, bills.id]);
   assert.notEqual(first.id, second.id);
 });
 
@@ -856,7 +856,7 @@ test(
     assert.deepEqual(await runtime(), serving);
     assert.equal((await fail(another.id)).retiredHostRef, null);
 
-    const staticApp = await publicApp('invoices');
+    const staticApp = await publicApp('bills');
     await approve(staticApp.id);
     const noServer = await transact(tx =>
       admitResize(tx, {

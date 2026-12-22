@@ -18,7 +18,7 @@ test('real Soul files preserve bytes, restrict paths and read only the selected 
     formatVersion: 2,
     id: randomUUID(),
     owningTeamId: randomUUID(),
-    label: 'Invoices',
+    label: 'Bills',
     fields: [],
     uniqueKeys: [],
   };

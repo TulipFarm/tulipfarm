@@ -6,9 +6,9 @@
   "homepage": "https://www.xero.com",
   "category": "finance-and-accounting",
   "teams": ["finance"],
-  "summary": "Manage invoices, contacts, and accounting reports",
+  "summary": "Manage bills, contacts, and accounting reports",
   "capabilities": [
-    "Create and update invoices, quotes, and contacts",
+    "Create and update bills, quotes, and contacts",
     "Read profit and loss, balance sheet, and trial balance",
     "Look up bank transactions and payments"
   ],

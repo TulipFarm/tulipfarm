@@ -58,7 +58,7 @@ try {
     directory: [{ id: memberId, name: 'Ada', email: 'ada@example.com', image: null, role: 'admin' }],
     tableTeamIds: [],
     teams: [],
-    tables: [{ id: tableId, name: 'Invoices', owningTeamId: memberId }],
+    tables: [{ id: tableId, name: 'Bills', owningTeamId: memberId }],
     grants: [],
   };
   let readStatus = 503;
@@ -366,29 +366,29 @@ try {
   await page.getByRole('button', { name: 'Create a policy', exact: true }).first().click();
   await dialog.getByRole('heading', { name: 'Add a policy for Operations' }).waitFor();
   await dialog.getByRole('combobox', { name: 'Applies to' }).click();
-  await page.getByRole('option', { name: 'Invoices', exact: true }).click();
+  await page.getByRole('option', { name: 'Bills', exact: true }).click();
   assert.equal(await dialog.getByRole('checkbox', { name: 'Read rows', exact: true }).isChecked(), true);
   assert.equal(await dialog.getByRole('checkbox', { name: 'Manage schema', exact: true }).isChecked(), false);
   await dialog.getByRole('checkbox', { name: 'Create rows', exact: true }).click();
   await dialog.getByRole('button', { name: 'Add policy', exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
-  await status.getByText('Operations can now read and create rows in Invoices.', { exact: true }).waitFor();
+  await status.getByText('Operations can now read and create rows in Bills.', { exact: true }).waitFor();
   assert.deepEqual(
     snapshot.grants.map(grant => grant.target.permission),
     ['table.row.read', 'table.row.create'],
   );
   assert.ok(workspaceLists >= listsBeforeNavigation);
   const policies = page.getByRole('table', { name: 'Access policies for Operations' });
-  await policies.getByText('Invoices', { exact: true }).waitFor();
+  await policies.getByText('Bills', { exact: true }).waitFor();
   writeFails = true;
-  await page.getByRole('button', { name: 'Actions for the policy on Invoices for Operations', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Edit the policy on Invoices for Operations', exact: true }).click();
+  await page.getByRole('button', { name: 'Actions for the policy on Bills for Operations', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Edit the policy on Bills for Operations', exact: true }).click();
   await dialog.getByRole('heading', { name: 'Edit policy for Operations' }).waitFor();
   await dialog.getByRole('checkbox', { name: 'Delete rows', exact: true }).click();
   await dialog.getByRole('button', { name: 'Save policy', exact: true }).click();
   await dialog
     .getByText(
-      'Your change wasn’t saved. The policy for Operations on Invoices is unchanged: Read rows, Create rows. Try again.',
+      'Your change wasn’t saved. The policy for Operations on Bills is unchanged: Read rows, Create rows. Try again.',
       { exact: true },
     )
     .waitFor();

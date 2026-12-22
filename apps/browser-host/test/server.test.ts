@@ -146,8 +146,8 @@ test('the client uploads a file as the body and takes a download once', async t 
   });
   t.after(() => server.close());
   const client = createBrowserHostClient({ endpoint: base, headers: { authorization: `Bearer ${token}` } });
-  await client.upload(sessionId, { ref: 'e4', name: 'invoice.pdf', mediaType: 'application/pdf' }, Buffer.from('%PDF'));
-  assert.deepEqual(uploads, [[{ ref: 'e4', name: 'invoice.pdf', mediaType: 'application/pdf' }, '%PDF']]);
+  await client.upload(sessionId, { ref: 'e4', name: 'bill.pdf', mediaType: 'application/pdf' }, Buffer.from('%PDF'));
+  assert.deepEqual(uploads, [[{ ref: 'e4', name: 'bill.pdf', mediaType: 'application/pdf' }, '%PDF']]);
   await assert.rejects(client.upload(sessionId, { ref: 'e4', name: 'x', mediaType: 'not a type' }, Buffer.from('x')), {
     code: 'invalid-request',
   });

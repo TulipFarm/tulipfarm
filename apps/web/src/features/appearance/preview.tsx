@@ -113,7 +113,7 @@ export function WorkspaceSample({ prefs }: { prefs: AppearancePreferences }) {
 
         <div className="appearance-sample-thread">
           <div className="appearance-sample-user-turn">
-            Require finance sign-off on renewals above $25k before sending the invoice.
+            Require finance sign-off on renewals above $25k before sending the bill.
           </div>
 
           <div className="space-y-1.5">

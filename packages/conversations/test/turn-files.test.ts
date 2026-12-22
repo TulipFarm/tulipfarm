@@ -54,7 +54,7 @@ async function attachmentBlock(download, family = { ...textFamily, maxInputToken
   return read.context(messageId);
 }
 
-const recognised = async () => ({ kind: 'recognized', text: 'INVOICE 42', description: 'A blue square' });
+const recognised = async () => ({ kind: 'recognized', text: 'BILL 42', description: 'A blue square' });
 const reading = (recognize, cache) => ({
   recognition: { recognizer: { modelId: 'vision', promptVersion: 'media-v1', recognize }, ...(cache ? { cache } : {}) },
 });
@@ -72,7 +72,7 @@ test('an image is an image for a family that reads images and recognised text ot
     { ...textFamily, ...reading(recognised) },
   );
   assert.equal(described.segments[0].kind, 'recognised');
-  assert.match(described.segments[0].text, /INVOICE 42/);
+  assert.match(described.segments[0].text, /BILL 42/);
   assert.match(described.segments[0].text, /A blue square/);
 });
 
@@ -327,12 +327,12 @@ test('recognised images are labelled and a second read of the same image comes f
     authorize: check => check({}),
   });
   assert.match(first.context(messageId), /\[Recognised image\]\n\*\*Image:\*\* /);
-  assert.match(first.context(messageId), /INVOICE 42/);
+  assert.match(first.context(messageId), /BILL 42/);
   const again = await readFile(
     { name: 'shot.png', mediaType: 'image/png', bytes },
     { ...textFamily, ...reading(counting, cache) },
   );
-  assert.match(again.segments[0].text, /INVOICE 42/);
+  assert.match(again.segments[0].text, /BILL 42/);
   assert.equal(calls, 1, 'the same image with the same model and prompt is recognised once');
 });
 

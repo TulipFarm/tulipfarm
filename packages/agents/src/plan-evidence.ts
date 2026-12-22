@@ -74,6 +74,14 @@ export async function requirePlanEvidence(
       )
     ).rows,
   );
+  if (successful && attempt && receipts.some(receipt => receipt.tool.startsWith('plans.'))) {
+    throw new PlanGraphError(
+      'planning-evidence',
+      undefined,
+      undefined,
+      'Plans tools, including plans.read, cannot prove work was completed. Remove all plans.* receipts. For each passed check, cite only successful independent checks made after this claim in this turn. Reuse valid receipts without repeating actions. If you cannot verify the result, report unknown.',
+    );
+  }
   if (
     receipts.length !== ids.length ||
     receipts.some(

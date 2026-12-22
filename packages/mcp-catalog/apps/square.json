@@ -11,7 +11,7 @@
     "Look up payments, orders, and refunds",
     "Manage catalog items and inventory",
     "Find and update customers",
-    "Work with invoices and bookings"
+    "Work with bills and bookings"
   ],
   "official": {
     "evidence": "https://developer.squareup.com/docs/mcp",

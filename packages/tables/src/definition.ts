@@ -203,7 +203,7 @@ const dateFieldSchema = z
     ...base,
     kind: z.literal('date').meta({ description: 'A calendar date without a time of day.' }),
   })
-  .meta({ description: 'A calendar-date field, such as an invoice due date.' });
+  .meta({ description: 'A calendar-date field, such as a bill due date.' });
 const timestampFieldSchema = z
   .strictObject({
     ...base,

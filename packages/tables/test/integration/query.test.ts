@@ -169,7 +169,7 @@ ${await readFile(new URL('../../../../apps/database/migrations/0001_baseline.sql
     'Refund',
     'null',
     'Café order',
-    'Invoice missing',
+    'Bill missing',
     'Slow page',
   ];
   const records = Array.from({ length: 40 }, (_, i) => {

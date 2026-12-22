@@ -45,7 +45,7 @@ const catalog = JSON.stringify({
     { ...model('claude-opus'), default: false },
   ],
 });
-const recognisedText = 'INVOICE 4417 TOTAL 93.10';
+const recognisedText = 'BILL 4417 TOTAL 93.10';
 const isRecognition = body => JSON.stringify(body.system ?? '').includes('You read one image');
 const huntsman = 'https://huntsman.example.com';
 

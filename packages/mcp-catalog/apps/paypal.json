@@ -6,9 +6,9 @@
   "homepage": "https://www.paypal.com",
   "category": "payments-and-commerce",
   "teams": ["finance", "sales"],
-  "summary": "Manage invoices, orders, and payments",
+  "summary": "Manage bills, orders, and payments",
   "capabilities": [
-    "Create and send invoices",
+    "Create and send bills",
     "Create orders and process refunds",
     "Look up transactions and disputes",
     "Manage products and subscriptions"

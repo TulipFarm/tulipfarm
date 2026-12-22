@@ -645,7 +645,7 @@ test('decide steps validate question sets and allow downstream condition branchi
       route: {
         type: 'choice',
         question: 'Which team?',
-        criteria: { billing: 'Invoice issue', support: 'Technical issue' },
+        criteria: { billing: 'Bill issue', support: 'Technical issue' },
       },
     },
     minConfidence: 0.7,

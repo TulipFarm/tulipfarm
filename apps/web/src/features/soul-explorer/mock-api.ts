@@ -25,15 +25,15 @@ if (import.meta.env.DEV && /^\/soul-explorer-mock(?:\/|$)/.test(window.location.
     ],
     ['skills-lock.json', '{}\n'],
     [
-      'tables/invoices.json',
+      'tables/bills.json',
       JSON.stringify(
         {
           formatVersion: 3,
-          id: 'invoices',
+          id: 'bills',
           owningTeamId: id,
-          label: 'Invoices',
+          label: 'Bills',
           fields: [
-            { id: agentId, label: 'Invoice number', kind: 'text', required: true, maxLength: 120 },
+            { id: agentId, label: 'Bill number', kind: 'text', required: true, maxLength: 120 },
             { id: tableId, label: 'Amount', kind: 'numeric', required: true, precision: 12, scale: 2 },
           ],
           uniqueKeys: [],
@@ -48,8 +48,8 @@ if (import.meta.env.DEV && /^\/soul-explorer-mock(?:\/|$)/.test(window.location.
         {
           formatVersion: 1,
           id: agentId,
-          name: 'Invoice assistant',
-          instructions: 'Read the requested invoices.\nSummarize outstanding balances. Do not change records.',
+          name: 'Bill assistant',
+          instructions: 'Read the requested bills.\nSummarize outstanding balances. Do not change records.',
           tools: ['schema.inspect', 'rows.list'],
         },
         null,

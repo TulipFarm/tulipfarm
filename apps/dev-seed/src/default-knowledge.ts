@@ -60,7 +60,7 @@ const plans: Plan[] = [
       syncState: 'ready',
       items: [
         doc('Re: delivery window', 'Thursday morning works for the Rotterdam drop.'),
-        doc('Invoice 2041', 'Invoice 2041 for 3,000 stems is attached.'),
+        doc('Bill 2041', 'Bill 2041 for 3,000 stems is attached.'),
         doc('Re: holiday orders', 'Please confirm the 18 December cut-off.'),
         doc('Welcome aboard', 'Your account manager is Mia.'),
       ],

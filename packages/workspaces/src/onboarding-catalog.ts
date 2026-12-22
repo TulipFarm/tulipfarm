@@ -107,8 +107,8 @@ export const starterAgents = [
     apps: ['Gmail', 'Google Calendar'],
   },
   {
-    id: 'invoice-tracker',
-    name: 'Invoice tracker',
+    id: 'bill-tracker',
+    name: 'Bill tracker',
     description: 'Tracks who owes you what and drafts polite payment reminders.',
     goals: ['admin'],
     apps: ['Gmail', 'Google Sheets'],

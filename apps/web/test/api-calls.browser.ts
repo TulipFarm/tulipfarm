@@ -199,7 +199,7 @@ test(
       status: 'waiting',
       revision: 1,
       expiresAt: '2099-10-11T00:00:00.000Z',
-      purpose: `The agent needs the ${label} to read last week’s invoices.`,
+      purpose: `The agent needs the ${label} to read last week’s bills.`,
       destinations,
       fields: [{ id: 'token', label, kind: 'token', placement, options: [] }],
       declineReason: null,
@@ -208,7 +208,7 @@ test(
       secretRequestViewSchema.parse(
         form(
           'Billing service token',
-          [{ kind: 'endpoint', value: 'http://billing.internal:8080/api/invoices', plainHttp: true }],
+          [{ kind: 'endpoint', value: 'http://billing.internal:8080/api/bills', plainHttp: true }],
           null,
         ),
       ),

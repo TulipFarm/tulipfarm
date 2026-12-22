@@ -216,7 +216,7 @@ test('matchesGmailTrigger enforces excludeOwnSent loop protection and message fi
     matchesGmailTrigger({ ...customerReply, to: ['other@example.com'], cc: [] }, filtered, 'team@example.com'),
     false,
   );
-  assert.equal(matchesGmailTrigger({ ...customerReply, subject: 'Invoice' }, filtered, 'team@example.com'), false);
+  assert.equal(matchesGmailTrigger({ ...customerReply, subject: 'Bill' }, filtered, 'team@example.com'), false);
 });
 
 test('pollGmailMessages fetches unseen messages, filters own sent, shapes payloads, and advances cursor', async () => {

@@ -541,7 +541,7 @@ test('Inbox items go to Slack once, only for kinds the member keeps on', { timeo
 
 test('a working run stops when its agent is turned off or its sponsor leaves', { timeout: 60000 }, async t => {
   const { workspace: ws, s, query, agentId, create, assignment, paused, started, engine } = await harness(t);
-  const row = await create('Reconcile the invoices');
+  const row = await create('Reconcile the bills');
   await engine.step(ws.id);
   const { current_task_id: taskId } = await assignment(row.id);
   await query(`UPDATE ${s}.tf_agents SET enabled=false WHERE id=$1`, [agentId]);
@@ -585,7 +585,7 @@ test('the Tasks page reads live activity and marks tasks done or reopens them', 
   const work = createRowWork(runtime, commonCompatibility);
   assert.deepEqual(await work.tasksTable(ws.id, ws.userId), { tableId });
 
-  const running = await create('Reconcile the invoices');
+  const running = await create('Reconcile the bills');
   const waiting = await create('Chase the late payment');
   await engine.step(ws.id);
   const activity = await work.taskActivity(ws.id, ws.userId);
@@ -638,7 +638,7 @@ test(
   async t => {
     const { workspace, runtime, s, query, agentId, activationId, definitionRevision, create, assignment, engine } =
       await harness(t);
-    const row = await create('Download the latest invoice');
+    const row = await create('Download the latest bill');
     await engine.step(workspace.id);
     const taskId = (await assignment(row.id)).current_task_id;
     const runId = randomUUID();

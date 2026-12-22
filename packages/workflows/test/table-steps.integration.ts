@@ -452,13 +452,13 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     });
     await activate(service, w.id, w.userId, reminder.id, reminder.revision, true);
     const dueSoon = new Date(Date.now() + 1500).toISOString();
-    const invoice = await records.mutate(w.id, w.userId, {
+    const bill = await records.mutate(w.id, w.userId, {
       kind: 'create',
       tableId: leads.id,
       revision,
       recordId: randomUUID(),
       values: {
-        [fields.name.id]: { kind: 'text', value: 'Invoice 7' },
+        [fields.name.id]: { kind: 'text', value: 'Bill 7' },
         [fields.due.id]: { kind: 'timestamp', value: dueSoon },
       },
     });
@@ -474,14 +474,14 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     );
     await service.due(w.id);
     const [fired] = await service.history(w.id, w.userId, reminder.id).then(page => page.runs);
-    assert.deepEqual(fired.input.token, invoice.token, 'record runs carry the row token');
+    assert.deepEqual(fired.input.token, bill.token, 'record runs carry the row token');
     await drive(fired.id);
     const marked = (await service.history(w.id, w.userId, reminder.id).then(page => page.runs))[0];
     assert.deepEqual(
       [marked.status, marked.steps[0].output.operation, marked.steps[0].output.recordId],
-      ['completed', 'updated', invoice.id],
+      ['completed', 'updated', bill.id],
       'a record date run updates the row that fired it',
     );
-    assert.deepEqual((await row(invoice.id)).values[fields.status.id], { kind: 'single-select', optionId: overdue.id });
+    assert.deepEqual((await row(bill.id)).values[fields.status.id], { kind: 'single-select', optionId: overdue.id });
   },
 );

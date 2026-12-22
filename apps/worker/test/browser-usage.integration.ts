@@ -59,7 +59,7 @@ test(
       requestId: randomUUID(),
       agentId: agent.agentId,
       scope: [],
-      text: 'Download the latest invoice.',
+      text: 'Download the latest bill.',
       limits: { toolCalls: 10, credits: 1, activeMilliseconds: 120000 },
     });
     const { flow_id: flowId } = (
