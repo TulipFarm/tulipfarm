@@ -820,7 +820,7 @@ const descriptions: Record<ToolName, string> = {
   'agents.task.read':
     'Read the status and completed result of one task you own or directly delegated. Returns status, and the result once completed. It changes nothing; use agents.task.start to begin new work.',
   'skills.draft':
-    'Create or update a workspace skill package. New skills use skillId:new and expectedVersion:0. Prefer definition with name, description and instructions for a text skill. For files, use a lowercase hyphenated slug without spaces as the SKILL.md frontmatter name. File changes preserve untouched files on edits; null deletes a file. In Auto permission mode, this saves and activates the skill immediately; only a pending review requires human approval.',
+    'Create or update a workspace skill package. New skills are private to their creator by default, even when enabled. For a private skill, use skillId:new and expectedVersion:0; no sharing step is needed. Prefer definition with name, description and instructions for a text skill. For files, use a lowercase hyphenated slug without spaces as the SKILL.md frontmatter name. File changes preserve untouched files on edits; null deletes a file. Auto mode can save and activate explicit creations immediately. Learned skills always require manual review.',
   'skills.archive':
     'Archive 1–20 workspace skills the human manages, using IDs from skills.workspace or skills.workspace.read. Archived skills leave the skill list and cannot be newly added to agents; agents already using them keep working, and skills.restore brings them back. In Auto permission mode, this applies immediately; only a pending card requires human approval.',
   'skills.restore':

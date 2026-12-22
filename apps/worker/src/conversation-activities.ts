@@ -833,7 +833,7 @@ export function meteredReply(
           await plans?.retire('reconnect');
         throw error;
       });
-      if (learned?.status === 'needs-review' && slug && answer.text && !answer.fallback) {
+      if (learned?.status === 'needs-review' && slug && answer.text) {
         const label = learned.name.replace(/[^a-zA-Z0-9 .-]/g, '');
         answer.text += `\n\n[Review skill: ${label}](/${encodeURIComponent(slug)}/skills/${learned.id})`;
       }
