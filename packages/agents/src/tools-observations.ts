@@ -204,7 +204,7 @@ export const planErrorInstructions: Record<AgentPlanError['code'], string> = {
   'plan-closed': 'Nothing changed. This plan is closed. Create a new plan for new work.',
   'not-starter': 'Nothing changed. Only the person who started this plan can change it.',
   'approval-required':
-    'Nothing changed. The person who started this plan must approve its current revision in the plan, with Approve and start or Approve and resume. Ask them to review it.',
+    'Nothing changed. The person who started this plan must approve its current revision. Ask them to review it, then reply “approved” or use Approve in the plan.',
   'revision-conflict': 'Nothing changed. The plan changed meanwhile. Call plans.read to see its current revision.',
   'document-unavailable':
     'Nothing changed. Plan documents are not available in this workspace. Leave out document and make the call again.',

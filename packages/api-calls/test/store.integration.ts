@@ -265,6 +265,50 @@ test('an unanswered change expires and can no longer be approved', async t => {
   assert.equal(f.api.received.length, 0);
 });
 
+test('in Auto an unasked change is sent once, and only when its caller may skip asking', async t => {
+  const f = await setup(t);
+  const { callId } = await f.propose(await f.waitingTurn());
+  assert.deepEqual(await f.resume(callId), { state: 'waiting' });
+  const [first, second] = await Promise.all([
+    f.resume(callId, { withoutAsking: true }),
+    f.resume(callId, { withoutAsking: true }),
+  ]);
+  assert.ok([first, second].some(done => done.state === 'done' && done.result.status === 'sent'));
+  assert.equal((await f.resume(callId, { withoutAsking: true })).result.status, 'sent');
+  assert.equal(f.api.received.length, 1);
+  assert.equal((await f.view(f.member, callId)).status, 'sent');
+});
+
+test('Auto never overrides a rejection or an expiry, and other modes still wait', async t => {
+  const f = await setup(t);
+  const rejected = await f.propose(await f.waitingTurn());
+  const seen = await f.view(f.member, rejected.callId);
+  await f.decide(f.member, rejected.callId, { commandId: randomUUID(), decision: 'reject', digest: seen.digest });
+  const claim = callId =>
+    f.read(tx =>
+      tx.client.query(
+        `UPDATE "${tx.schema}".tf_api_calls SET status='sending', claimed_at=clock_timestamp() WHERE id=$1`,
+        [callId],
+      ),
+    );
+  await rejects(claim(rejected.callId), /not approved/);
+  assert.equal((await f.resume(rejected.callId, { withoutAsking: true })).result.code, 'rejected');
+
+  const expired = await f.propose(await f.waitingTurn());
+  await f.backdate(expired.callId, 'expires_at');
+  await rejects(claim(expired.callId), /not approved/);
+  assert.equal((await f.resume(expired.callId, { withoutAsking: true })).result.code, 'expired');
+
+  const asked = await f.propose(await f.waitingTurn());
+  await f.db.platform.query(
+    `UPDATE ${f.table('tf_action_review')} SET mode='ask', rule='Ask before creating tables',
+       interpretation='Ask before creating tables', actions=ARRAY['create-table'] WHERE id=1`,
+  );
+  assert.deepEqual(await f.resume(asked.callId, { withoutAsking: true }), { state: 'waiting' });
+  await rejects(claim(asked.callId), /not approved/);
+  assert.equal(f.api.received.length, 0);
+});
+
 test('a change whose chat stopped waiting cannot be approved', async t => {
   const f = await setup(t);
   const origin = await f.waitingTurn();

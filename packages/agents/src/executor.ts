@@ -1805,7 +1805,11 @@ export function createAgentExecutor(options: Options) {
                   ...reach,
                 });
                 if ('provider' in proposed) {
-                  const resumed = await resumeApiCall(runtime, ids.workspaceId, ids.callId, { ...files, ...reach });
+                  const resumed = await resumeApiCall(runtime, ids.workspaceId, ids.callId, {
+                    ...files,
+                    ...reach,
+                    withoutAsking: true,
+                  });
                   response = resumed.state === 'waiting' ? proposed : resumed.result;
                 } else response = proposed;
               }
@@ -2222,7 +2226,7 @@ export function createAgentExecutor(options: Options) {
               const result = await invokeGoogleTool(
                 guarded,
                 options.google,
-                { workspaceId: ids.workspaceId, actor: owner, callId: ids.callId, googleConnection },
+                { workspaceId: ids.workspaceId, actor: owner, callId: ids.callId, googleConnection, task: true },
                 outcome.call,
               );
               return await guarded.transaction(ids.workspaceId, agentCompatibility, async tx => {

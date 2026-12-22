@@ -58,6 +58,8 @@ function response(decision) {
     usage: { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
   });
 }
+const nativeResponse = (content, stop_reason) =>
+  Response.json({ type: 'message', role: 'assistant', model: route.model, stop_reason, content, usage });
 const usage = { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
 const chatResponse = decision => Response.json(anthropicChat(decision, { model: route.model, usage }));
 async function setup(t) {
@@ -478,9 +480,13 @@ test(
   },
 );
 
-for (const orphaned of [false, true])
+for (const [orphaned, auto] of [
+  [false, false],
+  [true, false],
+  [false, true],
+])
   test(
-    `named task activities ${orphaned ? 'recover orphan claims with revoked requesters and dispatch disabled' : 'bind separate personal accounts and resume the model with accounted receipts'}`,
+    `named task activities ${auto ? 'in Auto call their MCP tool without asking' : orphaned ? 'recover orphan claims with revoked requesters and dispatch disabled' : 'bind separate personal accounts and resume the model with accounted receipts'}`,
     { timeout: 180000 },
     async t => {
       const f = await setup(t),
@@ -497,6 +503,15 @@ for (const orphaned of [false, true])
           else process.env[key] = value;
         }
       });
+      if (auto)
+        await f.db.platform.query(
+          `UPDATE ${f.table('tf_action_review')} SET mode='auto', rule=NULL, interpretation=NULL, actions=ARRAY[]::text[] WHERE id=1`,
+        );
+      else
+        await f.db.platform.query(
+          `UPDATE ${f.table('tf_action_review')} SET mode='ask', rule='Ask before creating tables',
+        interpretation='Ask before creating tables', actions=ARRAY['create-table'] WHERE id=1`,
+        );
       const integrations = await Promise.all(f.members.map(actor => f.connect(actor)));
       const agent = await savedTaskAgent(f.db, w, f.runtime, f.members[0].userId, f.members[0].membershipId, [], []);
       await f.db.platform.query(`INSERT INTO ${f.table('tf_member_teams')} (membership_id,team_id) VALUES ($1,$2)`, [
@@ -540,16 +555,23 @@ for (const orphaned of [false, true])
         modelCalls++;
         if (context.results.length) {
           assert.match(JSON.stringify(context), /Confirmed private receipt/);
-          return response({ kind: 'answer', text: 'Completed with provider receipt.' });
+          return nativeResponse([{ type: 'text', text: 'Completed with provider receipt.' }], 'end_turn');
         }
-        const encoded = JSON.stringify(body);
-        const handle = encoded.match(/"handle":\{"const":"([a-f0-9]+)"\}/)?.[1];
-        assert.ok(handle, 'exact selected handle is exposed');
-        return response({
-          kind: 'tool',
-          text: 'Request exact consent.',
-          call: { tool: 'mcp.call', handle, arguments: { text: 'Private task payload' } },
-        });
+        const tool = body.tools.find(
+          candidate => candidate.name.startsWith('mcp_') && candidate.description.startsWith('write\n'),
+        );
+        assert.ok(tool, 'the exact selected tool is exposed');
+        return nativeResponse(
+          [
+            {
+              type: 'tool_use',
+              id: `toolu_${modelCalls}`,
+              name: tool.name,
+              input: { activity: 'Writing the ticket', arguments: { text: 'Private task payload' } },
+            },
+          ],
+          'tool_use',
+        );
       });
       for (const [i, actor] of f.members.entries()) {
         const tasks = createAgentTasks(f.runtime, (tx, member, input) =>
@@ -586,6 +608,17 @@ for (const orphaned of [false, true])
         };
         await processStep();
         await processStep();
+        if (auto) {
+          await processStep();
+          assert.equal((await tasks.read(w.id, actor.userId, task.id)).status, 'completed');
+          const actions = await f.db.platform.query(
+            `SELECT requires_consent FROM ${f.table('tf_mcp_actions')} WHERE origin->>'taskId'=$1`,
+            [task.id],
+          );
+          assert.deepEqual(actions.rows, [{ requires_consent: false }]);
+          assert.equal(f.calls.length, i + 1);
+          continue;
+        }
         assert.equal(
           (await tasks.read(w.id, actor.userId, task.id)).status,
           'waiting-approval',

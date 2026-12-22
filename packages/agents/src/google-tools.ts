@@ -21,7 +21,8 @@ import {
   type createGoogleOperations,
 } from '@tulipfarm/google-workspace/operations';
 import { GoogleWorkspaceError, googleAppScopes, type GoogleApp } from '@tulipfarm/google-workspace/contracts';
-import { qualified } from '@tulipfarm/workspace-storage/runtime';
+import { readReviewPolicy } from '@tulipfarm/workspace-storage/action-review';
+import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
 import type { createFiles } from '@tulipfarm/files';
 import { readOfficeImages } from '@tulipfarm/conversations/file-outputs';
 
@@ -236,6 +237,7 @@ export async function invokeGoogleTool(
     callId: string;
     origin?: { conversationId: string; turnId: string };
     googleConnection?: AgentDefaults['googleConnection'];
+    task?: boolean;
   },
   call: GoogleToolCall,
   files?: Pick<ReturnType<typeof createFiles>, 'download'>,
@@ -251,6 +253,12 @@ export async function invokeGoogleTool(
       }),
   };
   const service = factory(guarded);
+  const taskAuto = () =>
+    guarded.transaction(
+      context.workspaceId,
+      commonCompatibility,
+      async tx => (await readReviewPolicy(tx)).mode === 'auto',
+    );
   const { workspaceId, actor, callId, googleConnection } = context;
   const integrationId = call.integrationId ?? googleConnection?.integrationId;
   let data: unknown;
@@ -312,7 +320,10 @@ export async function invokeGoogleTool(
             });
           }
         }
-        if (operation && (await verifyChatPreApproval(runtime, workspaceId, actor, context.origin))) {
+        const preApproved = context.task
+          ? await taskAuto()
+          : await verifyChatPreApproval(runtime, workspaceId, actor, context.origin);
+        if (operation && preApproved) {
           const executed = await service.executePreApproved(workspaceId, actor.userId, {
             commandId: callId,
             operation,
@@ -335,7 +346,12 @@ export async function invokeGoogleTool(
         try {
           data = await service.execute(workspaceId, actor.userId, call.proposalId);
         } catch (error) {
-          if (error instanceof GoogleLifecycleError && error.code === 'operation-approval-required' && context.origin) {
+          const unasked = error instanceof GoogleLifecycleError && error.code === 'operation-approval-required';
+          if (unasked && context.task && (await taskAuto())) {
+            data = await service.executeConfirmed(workspaceId, actor.userId, call.proposalId);
+            break;
+          }
+          if (unasked && context.origin) {
             const createdAt = await service.proposalCreatedAt(
               workspaceId,
               actor.userId,

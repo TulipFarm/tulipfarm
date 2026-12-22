@@ -191,5 +191,65 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.deepEqual(read.result.results, [{ key: 'examples', result: 'Three examples.' }]);
     assert.deepEqual(read.result.withheld, ['pricing']);
     assert.deepEqual(read.sources, [chatSource, chatSource]);
+
+    let sequence = 1;
+    const say = async text => {
+      const [message, id] = [randomUUID(), randomUUID()];
+      sequence++;
+      await db.platform.query(
+        `UPDATE ${table('tf_conversation_turns')} SET status='cancelled' WHERE conversation_id=$1`,
+        [otherChat],
+      );
+      await db.platform.query(
+        `INSERT INTO ${table('tf_conversation_messages')} (id,conversation_id,sequence,author_kind,membership_id) VALUES ($1,$2,$3,'human',$4)`,
+        [message, otherChat, sequence, member],
+      );
+      await db.platform.query(
+        `INSERT INTO ${table('tf_conversation_parts')} (conversation_id,message_id,ordinal,kind,text) VALUES ($1,$2,0,'text',$3)`,
+        [otherChat, message, text],
+      );
+      await db.platform.query(
+        `INSERT INTO ${table('tf_conversation_turns')} (id,conversation_id,source_message_id,accepted_sequence) VALUES ($1,$2,$3,$4)`,
+        [id, otherChat, message, sequence],
+      );
+      turns[otherChat] = id;
+    };
+    await say('Approved');
+    const draft = (await call(otherChat, { ...outline, execution: 'plan-only' })).result;
+    let version = draft.version;
+    const start = async () =>
+      (await call(otherChat, { tool: 'plans.start', planId: draft.planId, expectedVersion: version })).result;
+    const approvals = async () =>
+      (
+        await db.platform.query(
+          `SELECT revision,approved_by_membership_id AS by,time_zone AS zone FROM ${table('tf_agent_plan_approvals')} WHERE plan_id=$1`,
+          [draft.planId],
+        )
+      ).rows;
+    assert.equal((await start()).error, 'approval-required', 'an approval typed before the plan existed');
+    for (const text of [
+      'Approved?',
+      'Go ahead after I approve',
+      'Approved, but drop the pricing step',
+      'Not approved',
+    ]) {
+      await say(text);
+      assert.equal((await start()).error, 'approval-required', text);
+    }
+    await say('Approved');
+    version = (
+      await call(otherChat, {
+        tool: 'plans.update',
+        planId: draft.planId,
+        expectedVersion: version,
+        mutations: [{ op: 'add', task: { key: 'review', title: 'Review', dependsOn: ['summary'] } }],
+      })
+    ).result.version;
+    assert.equal((await start()).error, 'approval-required', 'a revision newer than the approval');
+    assert.deepEqual(await approvals(), []);
+    await say('Approved, go ahead');
+    assert.equal((await start()).error, undefined);
+    assert.deepEqual(await approvals(), [{ revision: 2, by: member, zone: 'UTC' }]);
+    assert.equal((await call(otherChat, { tool: 'plans.read' })).result.plan.lifecycle, 'active');
   },
 );

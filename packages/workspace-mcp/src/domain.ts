@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AccessDenied, type AuthorizationTransaction, type HumanActor } from '@tulipfarm/access';
+import { readReviewPolicy } from '@tulipfarm/workspace-storage/action-review';
 import {
   integrationManagers,
   managerGrantsSchema,
@@ -1163,7 +1164,8 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
         const sources = sourceUnion(authority.sources, [
           { kind: 'mcp-integration', integrationId: row.id, authorizationEpoch: row.authorization_epoch },
         ]);
-        const requiresConsent = value.origin.kind === 'named-task';
+        const preApproved = Boolean(value.preApproved) && (await readReviewPolicy(tx)).mode === 'auto';
+        const requiresConsent = value.origin.kind === 'named-task' && !preApproved;
         const hash = digest([
           'workspace-mcp-action-v1',
           value.id,
@@ -1210,7 +1212,7 @@ export function createWorkspaceMcp(options: WorkspaceMcpOptions) {
             JSON.stringify(secrets),
           ],
         );
-        if (!requiresConsent && (policy.standing_exception || value.preApproved))
+        if (!requiresConsent && (policy.standing_exception || preApproved))
           await tx.client.query(
             `INSERT INTO ${table(tx, 'policy_evaluations')} (action_id,policy_version,digest) VALUES ($1,$2,$3)`,
             [value.id, policy.policy_version, hash],

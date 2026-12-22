@@ -155,13 +155,12 @@ export function createMcpExecution(
       if (call.tool === 'mcp.describe')
         return { result: selected.catalog.describe(call.handle), sources: selected.sources };
       validateMcpCall(call, selected.catalog.model([call.handle]));
-      const preApproved =
-        runtime && context.actor.kind === 'human' && context.origin.kind === 'private-chat'
-          ? await verifyChatPreApproval(runtime, context.workspaceId, context.actor, {
-              conversationId: context.origin.conversationId,
-              turnId: context.origin.turnId,
-            })
-          : false;
+      let preApproved = context.origin.kind === 'named-task';
+      if (runtime && context.actor.kind === 'human' && context.origin.kind === 'private-chat')
+        preApproved = await verifyChatPreApproval(runtime, context.workspaceId, context.actor, {
+          conversationId: context.origin.conversationId,
+          turnId: context.origin.turnId,
+        });
       const view = await service.propose(context.workspaceId, context.actor, {
         id: callId,
         origin: context.origin,

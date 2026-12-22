@@ -5,6 +5,7 @@ import { AccessDenied, denyMcpEgress, type HumanActor, type SourceDependency } f
 import {
   apiCallLedger,
   proposeApiCall,
+  resumeApiCall,
   readMethods,
   sendApiCall,
   type ApiCallFiles,
@@ -13,7 +14,7 @@ import {
   type SendApiCallOptions,
 } from '@tulipfarm/api-calls';
 import { isOwnServiceUrl, ownServiceRefusal } from './own-service.ts';
-import { verifyChatPreApproval } from './chat-action-review.ts';
+import { verifyChatPlanApproval, verifyChatPreApproval } from './chat-action-review.ts';
 import { withHuman } from './saved-policy.ts';
 import { createAuthoringDrafts } from './drafts.ts';
 import { createFollowUps } from './follow-ups.ts';
@@ -505,11 +506,16 @@ export function createChatToolSubsystems(deps: {
         return { result, sources: chat };
       } else if (call.tool === 'plans.start') {
         await inChat(call.planId);
+        const approved = await verifyChatPlanApproval(runtime, workspaceId, actor, origin, call.planId);
         receipt = await plans.control(
           workspaceId,
           actor.userId,
           call.planId,
-          { action: 'start', expectedVersion: call.expectedVersion, requestId: callId },
+          {
+            ...(approved ? { action: 'approve', ...approved } : { action: 'start' }),
+            expectedVersion: call.expectedVersion,
+            requestId: callId,
+          },
           origin.turnId,
         );
       } else if (call.tool === 'plans.create') {
@@ -558,22 +564,6 @@ export function createChatToolSubsystems(deps: {
     const privateResults = origin
       ? () => privateChatResults(runtime, context.workspaceId, context.actor, origin.conversationId)
       : undefined;
-    if (
-      chat &&
-      apiApprovals &&
-      !readMethods.has(call.method) &&
-      !(await verifyChatPreApproval(runtime, context.workspaceId, context.actor, origin))
-    )
-      return proposeApiCall(runtime, {
-        workspaceId: context.workspaceId,
-        membershipId: context.actor.membershipId,
-        origin: chat,
-        callId: context.callId,
-        call,
-        secrets,
-        privateHosts: apiPrivateHosts,
-        privateResults,
-      });
     const keep = chatFiles?.turnFiles.apiFiles?.keep;
     const files: ApiCallFiles | undefined =
       origin && keep && telemetryRuntime === 'chat'
@@ -593,6 +583,32 @@ export function createChatToolSubsystems(deps: {
                 : null,
           }
         : undefined;
+    if (chat && apiApprovals && !readMethods.has(call.method)) {
+      const proposed = await proposeApiCall(runtime, {
+        workspaceId: context.workspaceId,
+        membershipId: context.actor.membershipId,
+        origin: chat,
+        callId: context.callId,
+        call,
+        secrets,
+        privateHosts: apiPrivateHosts,
+        privateResults,
+      });
+      if (
+        !('provider' in proposed) ||
+        !(await verifyChatPreApproval(runtime, context.workspaceId, context.actor, origin))
+      )
+        return proposed;
+      const resumed = await resumeApiCall(runtime, context.workspaceId, context.callId, {
+        files,
+        secrets,
+        privateHosts: apiPrivateHosts,
+        privateResults,
+        signal: context.signal,
+        withoutAsking: true,
+      });
+      return resumed.state === 'waiting' ? proposed : resumed.result;
+    }
     return sendApiCall(call, {
       files,
       workspaceId: context.workspaceId,

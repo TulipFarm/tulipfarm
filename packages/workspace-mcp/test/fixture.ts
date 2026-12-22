@@ -145,7 +145,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       });
       return selectedOrigin;
     }
-    async function propose(integration, actor = members[0], selectedOrigin, toolName = 'write') {
+    async function propose(integration, actor = members[0], selectedOrigin, toolName = 'write', extra = {}) {
       const context = selectedOrigin ?? (await select(integration, actor));
       const catalog = await service.catalog(one.id, actor, context);
       const tool = catalog.tools.find(tool => tool.tool.name === toolName);
@@ -155,6 +155,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         origin: context,
         handle: tool.handle,
         arguments: toolName === 'write' ? { text: 'private input' } : {},
+        ...extra,
       });
       return action;
     }

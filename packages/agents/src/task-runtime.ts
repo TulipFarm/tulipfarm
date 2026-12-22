@@ -97,7 +97,7 @@ import {
 } from '@tulipfarm/conversations/file-references';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { taskMcpSources, authorizeMcpSources } from './mcp-authority.ts';
-import type { GitHubTaskFactory } from './github-tasks.ts';
+import { undecidedTaskBatch, type GitHubTaskFactory } from './github-tasks.ts';
 import type { KnowledgeToolsFactory } from './tools.ts';
 import { commonCompatibility, transientStorageError } from '@tulipfarm/workspace-storage/runtime';
 import {
@@ -1939,7 +1939,7 @@ export function createTaskRuntime(
                         SELECT 1 FROM ${relation(tx, 'tf_github_batches')} b
                         LEFT JOIN ${relation(tx, 'tf_github_batch_decisions')} d ON d.batch_id=b.id
                         WHERE b.command_id=s.call_id AND b.task_id IS NOT NULL
-                          AND ((d.decision IS NULL AND b.expires_at>clock_timestamp())
+                          AND ((${undecidedTaskBatch(tx)})
                             OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_github_action_receipts')} r WHERE r.batch_id=b.id AND r.status='unknown'))
                       )
                   )
@@ -1951,7 +1951,7 @@ export function createTaskRuntime(
                     WHERE s.task_id=t.id AND s.generation=t.generation AND NOT s.completed
                       AND (
                         r.status='succeeded'
-                        OR (c.action_id IS NULL AND (a.expires_at<=clock_timestamp() OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_mcp_decisions')} d WHERE d.action_id=a.id)))
+                        OR (c.action_id IS NULL AND (a.expires_at<=clock_timestamp() OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_mcp_decisions')} d WHERE d.action_id=a.id) OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_mcp_policy_evaluations')} p WHERE p.action_id=a.id)))
                         OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_mcp_cancellations')} x WHERE x.action_id=a.id)
                         OR EXISTS (SELECT 1 FROM ${relation(tx, 'tf_mcp_reconciliations')} x WHERE x.action_id=a.id AND x.observation<>'still-unknown')
                         OR (c.deadline<=clock_timestamp() AND r.action_id IS NULL)

@@ -5,7 +5,8 @@ import { savedTaskAgent } from '../../../packages/agents/test/task-fixture.ts';
 import { createAgentExecutor } from '../../../packages/agents/dist/executor.js';
 import { createAgentTasks } from '../../../packages/agents/dist/tasks.js';
 import { createTaskApprovals } from '../../../packages/agents/dist/task-approvals.js';
-import { createGitHubTaskTools } from '../../../packages/agents/dist/github-tasks.js';
+import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
+import { createGitHubTaskTools, taskGitHubWaiting } from '../../../packages/agents/dist/github-tasks.js';
 import { createGitHubReads } from '@tulipfarm/github/reads';
 import { createGitHubBatches } from '@tulipfarm/github/batches';
 import { createGitHubBatchDecision } from '@tulipfarm/github/batch-approval';
@@ -139,6 +140,28 @@ for (const [family, fixture, operation] of cases)
     assert.equal(await p.executor.execute(ids), 'completed');
     assert.deepEqual(await p.executor.readResult(ids, p.actor), result);
     assert.equal(f.effects.length, 1);
+  });
+
+for (const [family, fixture, operation] of cases)
+  test(`${family} task executor in Auto runs once without asking and never waits`, async t => {
+    const f = await fixture();
+    t.after(() => f.close());
+    await f.db.platform.query(
+      `UPDATE ${f.table('tf_action_review')} SET mode='auto', rule=NULL, interpretation=NULL, actions=ARRAY[]::text[] WHERE id=1`,
+    );
+    const p = await taskFixture(f);
+    const ids = await p.queue({ tool: 'github.personal.propose', actions: [operation] });
+    assert.equal(await p.executor.execute(ids), 'completed');
+    const batch = (await p.batches.list(f.one.id, p.actor.userId, { taskId: p.task.id })).batches[0];
+    assert.equal(batch.decision, null);
+    assert.equal(batch.actions[0].status, 'succeeded');
+    assert.equal(f.effects.length, 1);
+    assert.equal(await p.executor.execute(ids), 'completed');
+    assert.equal(f.effects.length, 1);
+    assert.equal(
+      await f.runtime.transaction(f.one.id, commonCompatibility, tx => taskGitHubWaiting(tx, ids.callId)),
+      false,
+    );
   });
 
 for (const retainedSource of [false, true])
