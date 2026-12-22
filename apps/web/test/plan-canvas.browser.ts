@@ -170,10 +170,19 @@ function view(id, title, tasks, extra = {}) {
   });
 }
 
+const approval = {
+  revision: 1,
+  approvedByMembershipId: uuid(801),
+  approvedBy: null,
+  approvedAt: workspace.createdAt,
+  timeZone: 'UTC',
+};
+
 function fixtures() {
   return {
     waitlist: view(uuid(101), 'Build a waitlist', waitlistTasks(), {
       brief: 'A single page where people join the launch waitlist, stored in a table we can report on.',
+      approval,
     }),
     budget: view(
       uuid(102),
@@ -181,7 +190,9 @@ function fixtures() {
       [task('collect', 'Collect public pricing pages', { state: 'ready' })],
       { lifecycle: 'paused', pause: 'budget', contentRevision: 2 },
     ),
-    later: view(uuid(103), 'Draft the launch email', [task('draft', 'Draft the email', { state: 'running' })]),
+    later: view(uuid(103), 'Draft the launch email', [task('draft', 'Draft the email', { state: 'running' })], {
+      approval,
+    }),
   };
 }
 
