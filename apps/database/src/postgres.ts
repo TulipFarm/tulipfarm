@@ -143,6 +143,12 @@ export async function grantApplicationAccess(
       privileges: 'SELECT, INSERT (workspace_id, user_id, profile, messages), UPDATE (continued_at)',
     },
     {
+      table: 'operation_drafts',
+      privileges:
+        'SELECT, INSERT, UPDATE (definition, sample_job, sample_result, previous_preview, revision, updated_at)',
+    },
+    { table: 'operation_preview_usage', privileges: 'SELECT, INSERT, UPDATE (free_runs)' },
+    {
       table: 'slack_workspace_links',
       privileges:
         'SELECT, INSERT, UPDATE (team_id, generation, state, state_hash, session_id, user_id, membership_id, expires_at)',
