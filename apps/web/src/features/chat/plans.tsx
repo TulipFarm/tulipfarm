@@ -721,6 +721,8 @@ export function PlanCanvas({
   const { workspaceSlug } = workspaceRoute.useParams();
   const api = useMemo(() => planApi(workspaceId), [workspaceId]);
   const read = usePlan(api, chatId, planId);
+  const list = usePlans(api, chatId, false).state;
+  const summary = list.kind === 'ready' ? list.data.find(plan => plan.id === planId) : undefined;
   const dockNeedsAttention = useApprovalDockNeedsAttention();
   const state = read.state;
   if (state.kind === 'loading')
@@ -763,7 +765,8 @@ export function PlanCanvas({
       </StatePanel>
     );
   const view = state.data;
-  const { status, tone } = planStatus(view);
+  const newer = summary && summary.version > view.version ? summary : null;
+  const { status, tone } = planStatus(newer ? { ...newer, pause: null } : view);
   const verification = view.tasks.find(task => task.key === view.planning?.verificationTask)?.report;
   const prerequisites = view.planning?.prerequisites ?? [];
   const requirements = view.planning?.requirements ?? [];
@@ -861,7 +864,14 @@ export function PlanCanvas({
         </Collapsible>
       </div>
     ) : null;
-  const outline = (
+  const outline = newer ? (
+    <div className="flex flex-col gap-2">
+      <h3 className="text-sm font-medium">{newer.title}</h3>
+      <p role="status" className="text-xs text-muted-foreground">
+        <span>{status}</span> · {planProgress(newer.counts)}
+      </p>
+    </div>
+  ) : (
     <PlanOutline
       title={view.title}
       brief={view.brief}
@@ -873,7 +883,7 @@ export function PlanCanvas({
   );
   return (
     <CanvasSection>
-      {state.error && (
+      {(state.error || (newer && !state.refreshing)) && (
         <Alert>
           <AlertTitle>Showing the last loaded plan</AlertTitle>
           <AlertDescription>Newer progress couldn’t be loaded.</AlertDescription>
@@ -892,11 +902,15 @@ export function PlanCanvas({
         <TabsContent value="outline">
           <div className="flex flex-col gap-4 pt-3">
             {outline}
-            <PlanNotice view={view} />
-            {view.canControl && open(view) && (
+            {newer ? (
+              state.refreshing && <RefreshingIndicator label="Refreshing plan…" inline />
+            ) : (
+              <PlanNotice view={view} />
+            )}
+            {!newer && view.canControl && open(view) && (
               <PlanControls api={api} chatId={chatId} view={view} demotePrimary={dockNeedsAttention} />
             )}
-            {scopeAndChecks}
+            {!newer && scopeAndChecks}
           </div>
         </TabsContent>
         <TabsContent value="document">
@@ -1012,11 +1026,20 @@ function PlanReference({
     read.state.kind === 'unavailable' ||
     (read.state.kind === 'ready' && read.state.error !== null);
   const latest = view && view.version >= plan.version ? view : null;
+  const behind = view !== null && !latest;
+  const refreshing = read.state.kind === 'ready' && read.state.refreshing;
+  const requested = useRef<number | null>(null);
+  const { refresh } = read;
+  useEffect(() => {
+    if (!behind || refreshing || failed || requested.current === plan.version) return;
+    requested.current = plan.version;
+    void refresh();
+  }, [behind, refreshing, failed, plan.version, refresh]);
   const current = latest ?? plan;
   const controlled = latest ?? (view || failed ? plan : null);
   const { status, tone } = planStatus({ ...current, pause: latest?.pause ?? null });
   const viewingInCanvas = canvas.open && canvas.activeId === `plan:${plan.id}` && view !== null;
-  const activeTask = view?.tasks.find(task => task.state === 'running');
+  const activeTask = latest?.tasks.find(task => task.state === 'running');
   useResultAttention(`plan:${plan.id}`, tone === 'attention', 'A plan needs your attention');
   const evidence = new Set(
     view?.tasks.flatMap(task =>
@@ -1077,14 +1100,12 @@ function PlanReference({
       state={tone === 'done' ? 'success' : tone === 'failed' ? 'error' : tone === 'active' ? 'running' : 'default'}
       action={{ label: 'Open plan', onClick: () => canvas.show(planCanvasItem(workspaceId, chatId, current)) }}
     >
-      {view?.tasks.length ? (
-        <TaskTree tasks={planTree(view)} summary={planProgress(view.counts)} />
+      {latest?.tasks.length ? (
+        <TaskTree tasks={planTree(latest)} summary={planProgress(latest.counts)} />
       ) : (
         <p className="text-xs text-muted-foreground tabular-nums">{planProgress(current.counts)}</p>
       )}
-      {read.state.kind === 'ready' && read.state.refreshing && !failed && (
-        <RefreshingIndicator label="Refreshing plan…" inline />
-      )}
+      {refreshing && !failed && <RefreshingIndicator label="Refreshing plan…" inline />}
       {failed && (
         <div className="flex flex-wrap items-center gap-2">
           <p role="status" className="text-xs text-muted-foreground">
@@ -1184,8 +1205,8 @@ function PlanControls({
       );
       if (failure instanceof TableRequestError) request.current = null;
     } finally {
-      setBusy(null);
       await change({ keys: [conversationKeys.plans(chatId)] });
+      setBusy(null);
     }
   };
   const paused = view.lifecycle === 'paused';
