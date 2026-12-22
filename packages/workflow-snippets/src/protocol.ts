@@ -70,3 +70,9 @@ export const resultSchema = z.discriminatedUnion('kind', [
 ]);
 export type SnippetResult = z.infer<typeof resultSchema>;
 export type SnippetClient = { submit(job: SnippetJob): Promise<SnippetResult> };
+export class SnippetRefused extends Error {
+  constructor(code: string) {
+    super(code);
+    this.name = 'SnippetRefused';
+  }
+}

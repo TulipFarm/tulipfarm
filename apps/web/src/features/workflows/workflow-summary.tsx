@@ -193,6 +193,15 @@ export function workflowState(workflow: Workflow): WorkflowState {
     return { mark: 'stopped', label: 'Archived', detail: formatWorkflowTime(workflow.archivedAt) };
   if (workflow.enabled && workflow.activeRevision !== workflow.revision)
     return { mark: 'warning', label: 'Saved changes not active', detail: nextRun(workflow) };
+  if (workflow.recovery?.status === 'recovering')
+    return {
+      mark: 'pending',
+      label: 'Recovering',
+      detail: workflow.recovery.nextAttemptAt
+        ? `Next try ${formatWorkflowTime(workflow.recovery.nextAttemptAt)}`
+        : undefined,
+    };
+  if (workflow.recovery?.status === 'catching-up') return { mark: 'pending', label: 'Catching up' };
   if (workflow.enabled) return { mark: 'success', label: 'Active', detail: nextRun(workflow) };
   if (workflow.disabledReason)
     return { mark: 'error', label: `Disabled: ${disabledReasons[workflow.disabledReason].status}` };

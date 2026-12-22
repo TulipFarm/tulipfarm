@@ -49,6 +49,14 @@ import { nextOccurrence } from './schedule.ts';
 import { createWorkflowProviders } from './providers.ts';
 import { providerCursorSchema } from './provider-contracts.ts';
 import { administrativeCommand, WorkflowConflict, WorkflowLimitReached, workflowLimits } from './commands.ts';
+import {
+  endRecovery,
+  isSettling,
+  notHeld,
+  recoveryInstalled,
+  skipBeyondRecoveryLimit,
+  stopRecovery,
+} from './recovery.ts';
 import { canonical } from '@tulipfarm/workflow-snippets/canonical';
 import { credentialCipher } from '@tulipfarm/integrations/credentials';
 import {
@@ -102,6 +110,7 @@ import {
 } from './service-helpers.ts';
 import { createWorkflowQueries } from './service-queries.ts';
 import { createWorkflowWebhooks } from './service-webhooks.ts';
+import { createWorkflowRecovery, readRecovery } from './service-recovery.ts';
 import { createWorkflowTriggers } from './service-triggers.ts';
 import { createWorkflowExecution, httpWriteReceiptSchema, retryableWrite } from './service-execution.ts';
 
@@ -381,6 +390,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     return workflowSchema.parse({
       ...row,
       nextRunAt,
+      recovery: row.enabled && capabilities.read ? await readRecovery(tx, id) : null,
       activeTriggers,
       triggers,
       rowQueue,
@@ -900,7 +910,9 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
               )
             ).rows)
               woken.add(idSchema.parse(row.id));
+          if (!enabled) await stopRecovery(tx, id);
           if (enabled) {
+            await endRecovery(tx, id, 'stopped');
             await resolveWorkflowFailureNotification(tx, id);
             if (current.activeRevision !== null && (current.activeRevision !== revision || !current.enabled)) {
               const latestRun = (
@@ -996,6 +1008,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
       )
     ).rows)
       woken.add(idSchema.parse(row.id));
+    await stopRecovery(tx, id);
     await auditWorkflow(tx, actorMembershipId, 'workflow.archive', id);
   }
   async function restoreRow(tx: WorkflowTransaction, id: string, actorMembershipId: string) {
@@ -1221,6 +1234,18 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
       'write',
     );
   }
+  async function runCounts(tx: WorkflowTransaction, membershipId: string, workflowId: string) {
+    return z
+      .object({ workspace: z.number(), member: z.number(), workflow: z.number(), parked: z.number() })
+      .parse(
+        (
+          await tx.client.query(
+            `WITH live AS (SELECT r.membership_id,r.workflow_id,r.sponsorship_id,${parked(tx, 'r')} AS parked FROM ${table(tx, 'tf_workflow_runs')} r WHERE r.status IN ('queued','running','waiting') AND ${notHeld(tx, 'r')}) SELECT count(*) FILTER (WHERE NOT parked)::integer AS workspace,count(*) FILTER (WHERE NOT parked AND membership_id=$1)::integer AS member,count(*) FILTER (WHERE NOT parked AND workflow_id=$2 AND sponsorship_id IS NOT NULL)::integer AS workflow,count(*) FILTER (WHERE parked AND workflow_id=$2)::integer AS parked FROM live`,
+            [membershipId, workflowId],
+          )
+        ).rows[0],
+      );
+  }
   async function admit(
     tx: WorkflowTransaction,
     workflowId: string,
@@ -1328,24 +1353,19 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
         }
       }
     }
-    const counts = z
-      .object({ workspace: z.number(), member: z.number(), workflow: z.number(), parked: z.number() })
-      .parse(
-        (
-          await tx.client.query(
-            `WITH live AS (SELECT r.membership_id,r.workflow_id,r.sponsorship_id,${parked(tx, 'r')} AS parked FROM ${table(tx, 'tf_workflow_runs')} r WHERE r.status IN ('queued','running','waiting')) SELECT count(*) FILTER (WHERE NOT parked)::integer AS workspace,count(*) FILTER (WHERE NOT parked AND membership_id=$1)::integer AS member,count(*) FILTER (WHERE NOT parked AND workflow_id=$2 AND sponsorship_id IS NOT NULL)::integer AS workflow,count(*) FILTER (WHERE parked AND workflow_id=$2)::integer AS parked FROM live`,
-            [membershipId, workflowId],
-          )
-        ).rows[0],
-      );
-    if (sponsor && counts.workflow >= workflowLimits.workflow) throw new WorkflowLimitReached('workflow');
-    if (sponsor && counts.parked >= workflowLimits.parked) throw new WorkflowLimitReached('parked');
-    if (counts.member >= workflowLimits.member) throw new WorkflowLimitReached('member');
-    if (counts.workspace >= workflowLimits.workspace) throw new WorkflowLimitReached('workspace');
+    const held = !key.startsWith('manual:') && (await isSettling(tx, workflowId));
+    const beyondLimit = held && (await skipBeyondRecoveryLimit(tx, workflowId));
+    if (!held) {
+      const counts = await runCounts(tx, membershipId, workflowId);
+      if (sponsor && counts.workflow >= workflowLimits.workflow) throw new WorkflowLimitReached('workflow');
+      if (sponsor && counts.parked >= workflowLimits.parked) throw new WorkflowLimitReached('parked');
+      if (counts.member >= workflowLimits.member) throw new WorkflowLimitReached('member');
+      if (counts.workspace >= workflowLimits.workspace) throw new WorkflowLimitReached('workspace');
+    }
     const runId = randomUUID(),
       scheduledFor = /^(schedule|record):/.test(key) ? scheduledInstant(input) : null;
     await tx.client.query(
-      `INSERT INTO ${table(tx, 'tf_workflow_runs')} (id,workflow_id,revision,request_key,membership_id,input,sponsorship_id,scheduled_for,trigger_id,fired_trigger_ids) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      `INSERT INTO ${table(tx, 'tf_workflow_runs')} (id,workflow_id,revision,request_key,membership_id,input,sponsorship_id,scheduled_for,trigger_id,fired_trigger_ids,status,error${held ? ',recovery_state' : ''}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12${held ? ',$13' : ''})`,
       [
         runId,
         workflowId,
@@ -1357,6 +1377,9 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
         scheduledFor,
         fired.triggerId,
         fired.firedTriggerIds,
+        beyondLimit ? 'skipped' : 'queued',
+        beyondLimit ? 'recovery-limit' : null,
+        ...(held ? [beyondLimit ? null : 'held'] : []),
       ],
     );
     if (sponsor)
@@ -1455,6 +1478,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
       `UPDATE ${table(tx, 'tf_workflows')} SET sponsor_membership_id=$2,sponsorship_id=$3,sponsorship_revision=revision,enabled=false,generation=generation+1 WHERE id=$1`,
       [id, membershipId, randomUUID()],
     );
+    if (current.sponsorMembershipId !== membershipId) await stopRecovery(tx, id);
     await setTriggerTimes(tx, id, []);
     await liveRuns(tx, id, woken);
     await tx.client.query(`UPDATE ${table(tx, 'tf_provider_polls')} SET fence=$2 WHERE workflow_id=$1`, [
@@ -1555,10 +1579,11 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     targetRevision: string,
     actorMembershipId: string,
     woken: Set<string>,
+    auditActor = actorMembershipId,
   ) {
     const sourceRun = (
       await tx.client.query(
-        `SELECT membership_id,input,sponsorship_id,scheduled_for,trigger_id,fired_trigger_ids FROM ${table(tx, 'tf_workflow_runs')} WHERE id=$1 AND workflow_id=$2`,
+        `SELECT membership_id,input,sponsorship_id,scheduled_for,trigger_id,fired_trigger_ids${recoveryInstalled(tx) ? ',COALESCE(resumed_from_at,created_at)::text AS resumed_from_at' : ''} FROM ${table(tx, 'tf_workflow_runs')} WHERE id=$1 AND workflow_id=$2`,
         [sourceRunId, workflowId],
       )
     ).rows[0];
@@ -1578,7 +1603,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     const newRunId = randomUUID();
     const requestKey = sponsorshipId ? `retry:${sourceRunId}:${newRunId}` : `manual:retry:${sourceRunId}:${newRunId}`;
     await tx.client.query(
-      `INSERT INTO ${table(tx, 'tf_workflow_runs')} (id,workflow_id,revision,request_key,membership_id,input,sponsorship_id,scheduled_for,trigger_id,fired_trigger_ids) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      `INSERT INTO ${table(tx, 'tf_workflow_runs')} (id,workflow_id,revision,request_key,membership_id,input,sponsorship_id,scheduled_for,trigger_id,fired_trigger_ids${recoveryInstalled(tx) ? ',resumed_from_at' : ''}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10${recoveryInstalled(tx) ? ',$11' : ''})`,
       [
         newRunId,
         workflowId,
@@ -1590,8 +1615,14 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
         sourceRun.scheduled_for ?? null,
         sourceRun.trigger_id ?? null,
         sourceRun.fired_trigger_ids ?? [],
+        ...(recoveryInstalled(tx) ? [sourceRun.resumed_from_at] : []),
       ],
     );
+    if (recoveryInstalled(tx))
+      await tx.client.query(
+        `UPDATE ${table(tx, 'tf_workflow_runs')} SET recovery_state='resumed' WHERE id=$1 AND recovery_state IS NOT NULL`,
+        [sourceRunId],
+      );
     await tx.client.query(
       `INSERT INTO ${table(tx, 'tf_workflow_run_audience')} (run_id,membership_id) SELECT $1,membership_id FROM ${table(tx, 'tf_workflow_run_audience')} WHERE run_id=$2 ON CONFLICT DO NOTHING`,
       [newRunId, sourceRunId],
@@ -1633,7 +1664,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
       );
     }
     woken.add(newRunId);
-    await auditWorkflow(tx, actorMembershipId, 'workflow.retry', newRunId);
+    await auditWorkflow(tx, auditActor, 'workflow.retry', newRunId);
     return newRunId;
   }
   async function retry(workspaceId: string, user: string, workflowId: string, runId: string) {
@@ -1666,6 +1697,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
           `UPDATE ${table(tx, 'tf_workflows')} SET enabled=true,active_revision=COALESCE(active_revision,revision) WHERE id=$1`,
           [wfId],
         );
+        await endRecovery(tx, wfId, 'stopped');
       }
       const targetRevision = idSchema.parse(workflowRow.active_revision ?? workflowRow.revision);
       const newRunId = await resumeFailedRun(tx, wfId, rId, targetRevision, actor.membershipId, woken);
@@ -1728,6 +1760,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     githubTriggerConnected,
     admit,
     skip,
+    recovery: createWorkflowRecovery({ resumeFailedRun, writeRetryBlock, runCounts }),
   });
 
   const { advance, codingJob, recordCodingResult, settleCodingStep } = createWorkflowExecution({

@@ -16,6 +16,16 @@ import {
 import type { GitHubSubscriptions } from './github-triggers.ts';
 import { type SnippetClient } from '@tulipfarm/workflow-snippets/protocol';
 import { createWorkflowProviders, type ProviderOptions } from './providers.ts';
+import {
+  failureCause,
+  openRecovery,
+  probeFailedOtherwise,
+  recoveryInstalled,
+  serviceFailureCodes,
+  type WorkflowFailureCode,
+} from './recovery.ts';
+import { recordWorkflowFailureCause } from '@tulipfarm/observability';
+import { afterCommit } from '@tulipfarm/workspace-storage/runtime';
 
 export type WorkflowRuntime = Pick<ReturnType<typeof createWorkspaceRuntime>, 'transaction'>;
 export const table = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, name);
@@ -192,7 +202,7 @@ export async function recordWorkflowFailure(
     status?: 'failed' | 'blocked' | undefined;
     runId: string;
     workflowId: string;
-    error: string;
+    error: WorkflowFailureCode;
     stepId?: string | null;
     stepMessage?: string | null;
     recipientMembershipId: string | null;
@@ -204,20 +214,34 @@ export async function recordWorkflowFailure(
     input.error,
     input.status ?? 'failed',
   ]);
+  const cause = failureCause(input.error);
+  afterCommit(tx.client, () => recordWorkflowFailureCause(cause, input.error));
   let autoPaused = false;
+  if (input.enabled && recoveryInstalled(tx)) {
+    const outcome =
+      cause === 'service' && input.status !== 'blocked'
+        ? await openRecovery(tx, { ...input, stepId: input.stepId ?? null })
+        : await probeFailedOtherwise(tx, input.workflowId, input.runId);
+    if (outcome === 'trial-failed') {
+      await disableAutomatically(tx, input.workflowId, 'workflow.disable.consecutive-failures');
+      return;
+    }
+    if (outcome === 'opened' || outcome === 'continued') return;
+  }
   if (input.enabled) {
     const recent = (
       await tx.client.query(
         `SELECT status FROM ${table(tx, 'tf_workflow_runs')}
          WHERE workflow_id=$1
            AND status IN ('completed','failed')
+           AND NOT (status='failed' AND error=ANY($3::text[]))
            AND created_at >= COALESCE((
              SELECT max(created_at) FROM ${table(tx, 'tf_audit_events')}
              WHERE subject_id=$1 AND operation IN ('workflow.activate','workflow.sponsor','workflow.save')
            ), '-infinity'::timestamptz)
          ORDER BY created_at DESC,id DESC
          LIMIT $2`,
-        [input.workflowId, CONSECUTIVE_FAILURE_PAUSE_THRESHOLD],
+        [input.workflowId, CONSECUTIVE_FAILURE_PAUSE_THRESHOLD, recoveryInstalled(tx) ? serviceFailureCodes : []],
       )
     ).rows;
     if (recent.length >= CONSECUTIVE_FAILURE_PAUSE_THRESHOLD && recent.every(row => row.status === 'failed')) {
@@ -225,9 +249,30 @@ export async function recordWorkflowFailure(
       autoPaused = true;
     }
   }
+  await notifyWorkflowFailure(tx, {
+    ...input,
+    stepId: input.stepId ?? null,
+    signature: `${input.stepId ?? ''}:${input.error}`,
+    summary: workflowInboxFailureSummary(input.error, input.stepMessage),
+    autoPaused,
+  });
+}
+
+export async function notifyWorkflowFailure(
+  tx: WorkflowTransaction,
+  input: {
+    runId: string;
+    workflowId: string;
+    error: string;
+    stepId: string | null;
+    signature: string;
+    summary: string;
+    autoPaused: boolean;
+    recipientMembershipId: string | null;
+  },
+) {
   if (!(await failureNotificationsInstalled(tx))) return;
-  const signature = `${input.stepId ?? ''}:${input.error}`;
-  const summary = workflowInboxFailureSummary(input.error, input.stepMessage);
+  const { signature, summary, autoPaused } = input;
   const existing = (
     await tx.client.query(
       `SELECT error_signature,resolved_at FROM ${table(tx, 'tf_workflow_failure_notifications')} WHERE workflow_id=$1 FOR UPDATE`,
@@ -293,7 +338,7 @@ export async function recordWorkflowFailure(
       input.workflowId,
       signature,
       input.error,
-      input.stepId ?? null,
+      input.stepId,
       summary,
       input.runId,
       autoPaused,
@@ -424,3 +469,17 @@ export type WorkflowSkip = (
     | 'trigger-disabled',
   fired: Fired,
 ) => Promise<void>;
+export type WorkflowResume = (
+  tx: WorkflowTransaction,
+  workflowId: string,
+  sourceRunId: string,
+  targetRevision: string,
+  actorMembershipId: string,
+  woken: Set<string>,
+  auditActor?: string,
+) => Promise<string>;
+export type WorkflowRunCounts = (
+  tx: WorkflowTransaction,
+  membershipId: string,
+  workflowId: string,
+) => Promise<{ workspace: number; member: number; workflow: number; parked: number }>;

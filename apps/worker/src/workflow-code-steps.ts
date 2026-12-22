@@ -2,6 +2,7 @@ import { runIsolated, type ChatExecutionResult } from '@tulipfarm/agents/chat-ex
 import type { ExecutionBackend, ExecutionCommand, ExecutionConfiguration } from '@tulipfarm/execution-contract';
 import {
   snippetPayloadSchema,
+  SnippetRefused,
   type SnippetClient,
   type SnippetJob,
   type SnippetResult,
@@ -71,6 +72,15 @@ export function stepResult(language: SnippetJob['language'], run: ChatExecutionR
   return parsed.success ? { kind: 'completed', output: parsed.data } : { kind: 'failed', error: 'output-limit' };
 }
 
+const retriedStatuses = new Set(['408', '409', '425', '429']);
+export function refusalCode(error: unknown) {
+  if (!(error instanceof Error)) return null;
+  const configured = /^execution-(?:profile|template)[a-z-]*/.exec(error.message);
+  if (configured) return configured[0];
+  const answered = /^[a-z]+-(4\d\d)\b/.exec(error.message);
+  return answered?.[1] && !retriedStatuses.has(answered[1]) ? answered[0] : null;
+}
+
 export function createExecutionSnippetClient(
   backend: ExecutionBackend,
   configuration: Exclude<ExecutionConfiguration, { mode: 'off' }>,
@@ -92,6 +102,9 @@ export function createExecutionSnippetClient(
         ...(cpuMillis !== undefined ? { cpuMillis } : {}),
         command: stepCommand(job.language, job.source, JSON.stringify(job.input)),
         timeoutMs: stepTimeoutMs,
+      }).catch((error: unknown) => {
+        const code = refusalCode(error);
+        throw code ? new SnippetRefused(code) : error;
       });
       return stepResult(job.language, run);
     },
