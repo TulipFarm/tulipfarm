@@ -277,20 +277,57 @@ read -r source new ref old &&
   ! read -r extra || { echo "Stale repair head or unexpected ref" >&2; exit 1; }
 `;
 
+export const codingCacheMountPath = '/cache';
+export const codingCacheSizeGiB = 10;
+
+export function workspaceCacheKey(workspaceId: string): string {
+  return `workspace:${workspaceId}`;
+}
+
+export const codingCacheEnv: Readonly<Record<string, string>> = {
+  PNPM_STORE_DIR: `${codingCacheMountPath}/pnpm-store`,
+  npm_config_cache: `${codingCacheMountPath}/npm`,
+  YARN_CACHE_FOLDER: `${codingCacheMountPath}/yarn`,
+  BUN_INSTALL_CACHE_DIR: `${codingCacheMountPath}/bun`,
+  CARGO_HOME: `${codingCacheMountPath}/cargo`,
+  GOMODCACHE: `${codingCacheMountPath}/go/mod`,
+  GOCACHE: `${codingCacheMountPath}/go/build`,
+  UV_CACHE_DIR: `${codingCacheMountPath}/uv`,
+  PIP_CACHE_DIR: `${codingCacheMountPath}/pip`,
+  PLAYWRIGHT_BROWSERS_PATH: `${codingCacheMountPath}/playwright`,
+};
+
 export function codingRunScript(agent: CodingAgent, tokenPrefix = '') {
   const prefixLine = agent === 'copilot' ? copilotPrefixCommand(tokenPrefix) : null;
   const prefixToken = prefixLine ? [prefixLine] : [];
+  const cacheDirs = Object.values(codingCacheEnv).join(' ');
+  const cacheExports = Object.entries(codingCacheEnv)
+    .map(([key, value]) => `${key}=${value}`)
+    .join(' ');
   return [
     'repo=$1 task=$2 branch=$3 agent=$4 limit=$5 model=$6 push=$7 name=$8 email=$9 message=${10} pushRepo=${11} pin=${12}',
     'work=$PWD out=$PWD/.tulipfarm-run',
     'mkdir -p "$out"',
     'export GIT_TERMINAL_PROMPT=0',
+    `if [ -d ${codingCacheMountPath} ] && [ -w ${codingCacheMountPath} ]; then mkdir -p ${cacheDirs} 2>/dev/null || true; export ${cacheExports}; fi`,
     'stage=clone',
     'args=(clone --quiet --no-tags)',
     'if [ -n "$branch" ]; then args+=(--branch "$branch" --single-branch); fi',
     'checkout() {',
-    '  git "${args[@]}" -- "https://github.com/$repo.git" "$work/repo" || return 1',
-    '  cd "$work/repo" || return 1',
+    '  if [ -d "$work/repo/.git" ]; then',
+    '    cd "$work/repo" || return 1',
+    '    git remote set-url origin "https://github.com/$repo.git" || return 1',
+    '    if [ -n "$branch" ]; then',
+    '      git fetch --quiet --no-tags origin "refs/heads/$branch:refs/remotes/origin/$branch" && git checkout --quiet -f -B "$branch" "refs/remotes/origin/$branch" || return 1',
+    '    else',
+    '      headBranch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)',
+    '      git fetch --quiet --no-tags origin "refs/heads/$headBranch:refs/remotes/origin/$headBranch" && git checkout --quiet -f -B "$headBranch" "refs/remotes/origin/$headBranch" || return 1',
+    '    fi',
+    '    git reset --hard --quiet || return 1',
+    '  else',
+    '    git "${args[@]}" -- "https://github.com/$repo.git" "$work/repo" || return 1',
+    '    cd "$work/repo" || return 1',
+    '  fi',
     '  if [ -n "$reviewNumber" ]; then',
     '    git fetch --quiet --no-tags origin "refs/pull/$reviewNumber/head" && [ "$(git rev-parse FETCH_HEAD)" = "$reviewSha" ] && git checkout --quiet --detach "$reviewSha" || return 1',
     '  fi',
@@ -679,6 +716,8 @@ export type CodingJob = {
   githubToken: string;
   memoryMiB?: number | undefined;
   cpuMillis?: number | undefined;
+  cache?: boolean | undefined;
+  snapshotTemplate?: string | undefined;
   push?: { branch: string; name: string; email: string; message: string; repository?: string };
   repair?: { branch: string; headSha: string };
   review?: { number: number; headSha: string };
@@ -821,6 +860,17 @@ export async function runCodingJob(
       areaId: job.areaId,
       ...(job.memoryMiB !== undefined ? { memoryMiB: job.memoryMiB } : {}),
       ...(job.cpuMillis !== undefined ? { cpuMillis: job.cpuMillis } : {}),
+      ...(job.snapshotTemplate ? { snapshotTemplate: job.snapshotTemplate } : {}),
+      ...(backend.descriptor.capabilities.volumes && job.cache !== false
+        ? {
+            cache: {
+              key: workspaceCacheKey(job.workspaceId),
+              path: codingCacheMountPath,
+              sizeGiB: codingCacheSizeGiB,
+              onConflict: 'skip' as const,
+            },
+          }
+        : {}),
       command: {
         program: 'bash',
         args: [

@@ -5,6 +5,7 @@ import {
   runExecutionJob as runJob,
   type ExecutionAllocation as Allocation,
   type ExecutionBackend,
+  type ExecutionCacheMount,
   type ExecutionCommand,
   type ExecutionFile,
   type ExecutionJobOutput,
@@ -61,6 +62,9 @@ export async function runIsolated(
     memoryMiB?: number;
     cpuMillis?: number;
     secrets?: readonly ExecutionSecret[];
+    env?: Readonly<Record<string, string>>;
+    cache?: ExecutionCacheMount;
+    snapshotTemplate?: string;
     outputBytes?: number;
   },
   outer?: AbortSignal,
@@ -86,6 +90,9 @@ export async function runIsolated(
         profile,
         deadline: new Date(Date.now() + timeout + margin).toISOString(),
         secrets: input.secrets,
+        env: input.env,
+        cache: input.cache,
+        snapshotTemplate: input.snapshotTemplate,
       },
       signal,
     );

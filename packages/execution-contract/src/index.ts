@@ -38,8 +38,17 @@ export const executionCapabilitiesSchema = z.strictObject({
   reconnect: z.boolean(),
   previews: z.boolean(),
   secrets: z.boolean().optional(),
+  volumes: z.boolean().optional(),
+  snapshots: z.boolean().optional(),
 });
 export type ExecutionCapabilities = z.infer<typeof executionCapabilitiesSchema>;
+
+export type ExecutionCacheMount = {
+  readonly key: string;
+  readonly path: string;
+  readonly sizeGiB?: number | undefined;
+  readonly onConflict?: 'fail' | 'read_only' | 'skip' | undefined;
+};
 
 export const executionDescriptorSchema = z.strictObject({
   capabilities: executionCapabilitiesSchema,
@@ -218,6 +227,9 @@ export interface ExecutionBackend {
       readonly secrets?: readonly ExecutionSecret[];
       readonly workspaceId?: string;
       readonly idleSeconds?: number;
+      readonly env?: Readonly<Record<string, string>>;
+      readonly cache?: ExecutionCacheMount;
+      readonly snapshotTemplate?: string;
     },
     operation: Operation,
   ): Promise<ExecutionAllocationState>;
@@ -243,8 +255,18 @@ export interface ExecutionBackend {
     operation: Operation,
   ): Promise<void>;
   removeFile(input: ExecutionAllocation & { readonly path: string }, operation: Operation): Promise<void>;
+  snapshot?(input: ExecutionAllocation & { readonly name: string }, operation: Operation): Promise<void>;
+  deleteSnapshot?(input: { readonly name: string }, operation: Operation): Promise<void>;
+  deleteCache?(input: { readonly key: string }, operation: Operation): Promise<void>;
   shutdown?(): Promise<void>;
 }
+
+const optionalMethods = [
+  'snapshot',
+  'deleteSnapshot',
+  'deleteCache',
+  'shutdown',
+] as const satisfies readonly (keyof ExecutionBackend)[];
 
 const methods = [
   'prepare',
@@ -267,7 +289,7 @@ export function executionBackendValid(value: unknown): value is ExecutionBackend
     'descriptor' in value &&
     executionDescriptorSchema.safeParse(value.descriptor).success &&
     methods.every(method => method in value && typeof Reflect.get(value, method) === 'function') &&
-    (!('shutdown' in value) || typeof value.shutdown === 'function')
+    optionalMethods.every(method => !(method in value) || typeof Reflect.get(value, method) === 'function')
   );
 }
 
