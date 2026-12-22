@@ -382,6 +382,9 @@ the existing role sizes, not a geometric type scale. Display text belongs to the
 reference-page title; page headings use the headline role. Standard body copy uses
 the body role, while controls and lists use the compact label size.
 
+Chat messages, replies and the composer use Geist Variable, with Geist Mono for code,
+to match the blog. Both are defaults that Appearance settings can change.
+
 Captions and identifiers use 12px text with 16px line height. Introductory text uses
 18px with 28px line height. Body text uses weight 450; controls and headings use 500.
 Monospace is reserved for code, identifiers, and keyboard shortcuts. Numeric columns

@@ -47,7 +47,41 @@ export const canvasScenarios = {
   blocked: 'Access denied',
   unknown: 'Unconfirmed step',
   'skill-only': 'Hidden skill reads',
+  reply: 'Formatted reply',
 };
+const formattedReply = `Yes. I can build an **Open Source Installation & Adoption Tracker** directly into your CLI, with a dashboard in TulipFarm.
+
+**What you'll be able to track**
+- **Installations:** New installs, unique installations and upgrades.
+- **User identity:** GitHub username or email when users voluntarily sign in or share it.
+- **Environment:** Operating system, architecture and software version.
+- **Adoption:** First run, active installations and retention.
+
+**How it'll work**
+
+\`\`\`text
+User installs your CLI
+        ↓
+First run and telemetry consent
+        ↓
+TulipFarm tracking database
+\`\`\`
+
+I'll make telemetry transparent, opt-in, non-blocking and easy to disable. No scraping local Git credentials, private files or environment secrets.
+
+**One important distinction:** We can measure consenting installations, but identifying individual people requires voluntary identification or authentication.
+
+## What I'll build
+
+1. A CLI integration with a pull request that adds \`telemetry.ts\`
+2. An installs table with [daily reports](https://example.com)
+
+| Event | When it is sent |
+| --- | --- |
+| \`install\` | First run after consent |
+| \`upgrade\` | Version changes |
+
+> Anonymous downloads alone won't reveal who installed your software.`;
 let scenario = import.meta.env.DEV
   ? (new URLSearchParams(window.location.search).get('scenario') ?? 'running')
   : 'running';
@@ -385,6 +419,25 @@ if (import.meta.env.DEV && window.location.pathname.startsWith('/canvas-mock/'))
         capabilities: { manageGovernance: false, canLeave: false },
       });
     if (path.endsWith('/model-catalog')) return Response.json(catalogFixture());
+    if (path.endsWith(`/requests/${tableId}`))
+      return Response.json({
+        id: tableId,
+        turnId: id,
+        revision: 1,
+        prompt: 'Which GitHub repository should I add the opt-in CLI installation tracking to?',
+        expiresAt: new Date(Date.now() + 86400000).toISOString(),
+        answerSchema: {
+          kind: 'choices',
+          multiple: false,
+          allowText: true,
+          choices: [
+            { id: 'cli', label: 'The CLI repository' },
+            { id: 'new', label: 'A new repository' },
+          ],
+        },
+        status: 'pending',
+        response: null,
+      });
     if (path.endsWith('/messages') || historyWindow) {
       if (scenario.startsWith('knowledge'))
         return Response.json({
@@ -641,7 +694,15 @@ if (import.meta.env.DEV && window.location.pathname.startsWith('/canvas-mock/'))
             sequence: 2,
             author: 'human',
             createdAt: started,
-            parts: [{ kind: 'text', text: 'Show the latest tasks.' }],
+            parts: [
+              {
+                kind: 'text',
+                text:
+                  scenario === 'reply'
+                    ? 'I want to track who installs my open source software using the CLI. Can you build a system for it?'
+                    : 'Show the latest tasks.',
+              },
+            ],
             turn: {
               id,
               status: scenario === 'running' ? 'processing' : scenario === 'failed' ? 'failed' : 'completed',
@@ -649,7 +710,7 @@ if (import.meta.env.DEV && window.location.pathname.startsWith('/canvas-mock/'))
             },
             tools: [
               { id: '77777777-7777-4777-8777-777777777777', tool: 'skills.read', status: 'completed' },
-              ...(scenario === 'skill-only'
+              ...(scenario === 'skill-only' || scenario === 'reply'
                 ? []
                 : [
                     { id: fieldId, tool: 'tables.definitions', status: 'completed' },
@@ -677,8 +738,14 @@ if (import.meta.env.DEV && window.location.pathname.startsWith('/canvas-mock/'))
                   parts: [
                     {
                       kind: 'text',
-                      text: scenario === 'skill-only' ? 'I read the procedure.' : 'The results are ready to review.',
+                      text:
+                        scenario === 'reply'
+                          ? formattedReply
+                          : scenario === 'skill-only'
+                            ? 'I read the procedure.'
+                            : 'The results are ready to review.',
                     },
+                    ...(scenario === 'reply' ? [{ kind: 'request', requestId: tableId }] : []),
                   ],
                   turn: null,
                   tools: [],

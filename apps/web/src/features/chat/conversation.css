@@ -321,6 +321,11 @@
   padding-top: 4px;
 }
 
+.question-panel h4 .sprout-message-response {
+  font-family: inherit;
+  font-weight: inherit;
+}
+
 .question-panel-docked .sprout-a2ui {
   gap: 8px;
 }

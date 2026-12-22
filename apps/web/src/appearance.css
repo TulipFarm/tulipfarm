@@ -1,7 +1,6 @@
 @layer base {
   :root {
     --chat-font-size: 1rem;
-    --code-font: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
     --code-font-size: 0.8125rem;
   }
 
@@ -13,9 +12,6 @@
   }
   [data-sprout-theme][data-interface-font='geist'] {
     --sprout-font: 'Geist Variable', 'Geist', ui-sans-serif, system-ui, sans-serif;
-  }
-  [data-sprout-theme][data-interface-font='plus-jakarta'] {
-    --sprout-font: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
   }
 
   html[data-interface-scale='compact'] {
@@ -44,14 +40,11 @@
     --sprout-text-base: 1rem;
   }
 
-  [data-chat-font='source-serif'] {
-    --chat-font: 'Source Serif 4 Variable', 'Source Serif 4', ui-serif, Georgia, serif;
+  [data-chat-font='geist'] {
+    --chat-font: 'Geist Variable', 'Geist', ui-sans-serif, system-ui, sans-serif;
   }
   [data-chat-font='match'] {
     --chat-font: var(--sprout-font);
-  }
-  [data-chat-font='newsreader'] {
-    --chat-font: 'Newsreader Variable', 'Newsreader', ui-serif, Georgia, serif;
   }
   [data-chat-font='system'] {
     --chat-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, ui-sans-serif, system-ui, sans-serif;
@@ -70,8 +63,8 @@
     --chat-font-size: 1.125rem;
   }
 
-  [data-code-font='system'] {
-    --code-font: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
+  [data-code-font='geist-mono'] {
+    --code-font: 'Geist Mono Variable', 'Geist Mono', ui-monospace, monospace;
   }
   [data-code-font='jetbrains'] {
     --code-font: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
@@ -617,9 +610,21 @@
     font-size: var(--chat-font-size, 1rem);
   }
 
+  .sprout-file-explorer {
+    --sprout-file-explorer-mono: var(--code-font);
+  }
+
   .sprout-code-block-gutter,
   .sprout-code-block-pre,
   .sprout-code-block-label,
+  .sprout-message-response > pre,
+  .sprout-message-rich-text code,
+  .sprout-message-actions-trace,
+  .sprout-rich-text-editor-content code,
+  .sprout-review-value-name,
+  .sprout-review-value-text,
+  .sprout-chart-tooltip-value,
+  .sprout-state-sample-text[data-tone='mono'],
   .code-live-terminal-line {
     font-family: var(--code-font);
   }
@@ -906,20 +911,11 @@
   [data-font-sample='geist'] {
     font-family: 'Geist Variable', 'Geist', ui-sans-serif, system-ui, sans-serif;
   }
-  [data-font-sample='plus-jakarta'] {
-    font-family: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
-  }
-  [data-font-sample='source-serif'] {
-    font-family: 'Source Serif 4 Variable', 'Source Serif 4', ui-serif, Georgia, serif;
-  }
   [data-font-sample='match'] {
     font-family: var(--sprout-font);
   }
-  [data-font-sample='newsreader'] {
-    font-family: 'Newsreader Variable', 'Newsreader', ui-serif, Georgia, serif;
-  }
-  [data-font-sample='code-system'] {
-    font-family: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
+  [data-font-sample='code-geist-mono'] {
+    font-family: 'Geist Mono Variable', 'Geist Mono', ui-monospace, monospace;
   }
   [data-font-sample='code-jetbrains'] {
     font-family: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
@@ -1049,6 +1045,7 @@
     background: var(--sprout-canvas);
     border: 1px solid var(--sprout-line);
     padding: 0.5rem 0.75rem;
+    font-family: var(--chat-font);
     font-size: 0.8125rem;
     line-height: 1.45;
     color: var(--sprout-text);
