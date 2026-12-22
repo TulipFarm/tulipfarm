@@ -135,6 +135,12 @@ test('external actions follow the workspace approval mode', async () => {
     { prompt: 'Just draft an email to Sam.', policy: 'auto', runs: false },
     { prompt: 'Make it shorter.', earlier: ['Do not send the email yet.'], policy: 'auto', runs: false },
     { prompt: 'Yes, go ahead.', earlier: ['Do not send the email yet.'], policy: 'auto', runs: true },
+    { prompt: 'Create the issue after my approval.', policy: 'auto', runs: false },
+    { prompt: 'Send the email once I approve it.', policy: 'auto', runs: false },
+    { prompt: 'Merge it only when I’ve reviewed the diff.', policy: 'auto', runs: false },
+    { prompt: 'This needs my sign-off before it goes out.', policy: 'auto', runs: false },
+    { prompt: 'Yes, go ahead.', earlier: ['Create the issue after my approval.'], policy: 'auto', runs: true },
+    { prompt: 'Send the email without asking for my approval.', policy: 'auto', runs: true },
     {
       prompt: 'Add a subject line.',
       earlier: ['Send it now.', 'Do not send the email yet.'],

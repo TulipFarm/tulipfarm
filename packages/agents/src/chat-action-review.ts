@@ -114,7 +114,10 @@ const chatPreApprovalDeclinePhrase =
   /\b(?:(?:don't|don’t|do\s+not|never)\s+(?:send|run|execute|create|save|update|delete|post|apply|publish|call|do|proceed|write|make|build|add|move|rename|share|archive|restore|activate)|cancel|reject|abort|stop|hold\s+off|not\s+yet|wait\s+for\s+me)\b/i;
 
 const explicitChatPreApprovalPhrase =
-  /\b(?:pre[\s-]?approved|already\s+an?\s+approved\b|(?:it\s+is|it['’]s|this\s+is|that\s+is|request\s+is|action\s+is)\s+(?:already\s+)?approved\b|approved\s+(?:from\s+my\s+side|by\s+me|on\s+my\s+end|already)\b|you\s+have\s+my\s+(?:approval|permission)|i\s+(?:pre[\s-]?)?approve\s+(?:this|it|that)\b|without\s+(?:my\s+|requiring\s+|asking\s+for\s+|needing\s+|waiting\s+for\s+)?(?:approval|confirmation|review)\b|no\s+(?:approval|confirmation|review)\s+(?:needed|required|necessary)\b|(?:don't|don’t|do\s+not)\s+(?:ask|wait)(?:\s+me)?\s+for\s+(?:approval|confirmation|review)\b|skip\s+(?:the\s+)?(?:approval|confirmation|review)(?:\s+step)?\b)/i;
+  /\b(?:pre[\s-]?approved|already\s+an?\s+approved\b|(?:it\s+is|it['’]s|this\s+is|that\s+is|request\s+is|action\s+is)\s+(?:already\s+)?approved\b|approved\s+(?:from\s+my\s+side|by\s+me|on\s+my\s+end|already)\b|you\s+have\s+my\s+(?:approval|permission)|i\s+(?:pre[\s-]?)?approve\s+(?:this|it|that)\b|without\s+(?:my\s+|requiring\s+|asking\s+for\s+|needing\s+|waiting\s+for\s+)?(?:my\s+)?(?:approval|confirmation|review)\b|no\s+(?:approval|confirmation|review)\s+(?:needed|required|necessary)\b|(?:don't|don’t|do\s+not)\s+(?:ask|wait)(?:\s+me)?\s+for\s+(?:approval|confirmation|review)\b|skip\s+(?:the\s+)?(?:approval|confirmation|review)(?:\s+step)?\b)/i;
+
+const conditionalApprovalPhrase =
+  /\b(?:(?:after|once|until|till|unless|when|if|pending|await(?:ing)?|subject\s+to|(?<!(?:n['’]t|not|no|never)\s+)(?:needs?|requires?|get))\s+my\s+(?:approv|confirm|permission|review|sign[\s-]?off|go[\s-]?ahead|ok)|(?:after|once|until|till|unless|when|if)\s+I(?:['’]ve|\s+have)?\s+(?:approv|confirm|review|check|ok|sign|say))\w*/i;
 
 const autoHoldPhrase =
   /\b(?:(?:don['’]t|do\s+not|never|without)\s+(?:\w+\s+)?(?:send|run|execut|e-?mail|messag|repl[yi]|post|call|proceed|merg|push|open|comment|submit|submis|publish|shar[ei]|forward|book|invit|creat|delet|cancel|clos[ei])\w*|(?:just|only)\s+(?:draft|write|prepare|compose|preview|show)|draft\s+only|sav(?:e|ing)\s+(?:(?:it|this|that|the\s+\w+)\s+)?(?:as|to|in)\s+(?:(?:a|my|the)\s+)?drafts?|draft\s+(?:me\s+)?(?:an?|the)\s+(?:[\w-]+\s+){0,3}(?:e-?mail|reply|message|response)\b(?![\s\S]*\bsend\b)|let\s+me\s+(?:see|review|check|read|look|approve)|show\s+(?:me|it)\b[^.!?]*\b(?:first|before)|before\s+(?:you\s+send|sending)|I(?:['’]ll|\s+will)\s+(?:send|post|merge|submit|publish|share)|for\s+my\s+(?:review|approval)|hold\s+off|not\s+yet|wait\s+for\s+me|(?:check|confirm)\s+with\s+me|ask\s+me\s+(?:first|before))\b/i;
@@ -128,7 +131,7 @@ const explicitActionExecuteConfirmPhrase =
 export function explicitChatPreApproval(text: string): boolean {
   const normalized = text.trim();
   if (!normalized || hasQuestionMark(normalized) || chatPreApprovalDeclinePhrase.test(normalized)) return false;
-  if (!explicitChatPreApprovalPhrase.test(normalized)) return false;
+  if (conditionalApprovalPhrase.test(normalized) || !explicitChatPreApprovalPhrase.test(normalized)) return false;
   const remainder = normalized.replace(new RegExp(explicitChatPreApprovalPhrase.source, 'gi'), ' ');
   return (
     !explicitPreviewOptOut.test(remainder) && !previewOnlyPhrase.test(remainder) && !saveDraftOnlyPhrase.test(remainder)
@@ -162,7 +165,14 @@ export async function verifyChatPreApproval(
     if (explicitChatPreApproval(turn.text)) return true;
     if (!(tx.commonVersion >= 113) || explicitPreviewOptOut.test(turn.text)) return false;
     if ((await readReviewPolicy(tx)).mode !== 'auto') return false;
-    return !(await stillDeclined(tx, origin.conversationId, actor, turn, autoHoldPhrase, [holdReleasePhrase]));
+    return !(await stillDeclined(
+      tx,
+      origin.conversationId,
+      actor,
+      turn,
+      [autoHoldPhrase, conditionalApprovalPhrase],
+      [holdReleasePhrase],
+    ));
   });
 }
 
@@ -426,7 +436,7 @@ async function stillDeclined(
   conversationId: string,
   actor: HumanActor,
   turn: { text: string; sequence: number },
-  declined: RegExp,
+  declined: RegExp[],
   released: RegExp[],
 ): Promise<boolean> {
   const name = (s: string) => relation(tx, s);
@@ -439,7 +449,7 @@ async function stillDeclined(
     [conversationId, actor.membershipId, turn.sequence],
   );
   for (const text of [turn.text, ...rows.map(row => row.text ?? '')]) {
-    if (declined.test(text)) return true;
+    if (declined.some(phrase => phrase.test(text))) return true;
     if (released.some(phrase => phrase.test(text))) return false;
   }
   return false;
@@ -518,10 +528,14 @@ export async function policyWrite(
       (action === 'create-agent' &&
         policy.mode === 'auto' &&
         !options?.keepInactive &&
-        !(await stillDeclined(tx, origin.conversationId, actor, turn, activationOptOut, [
-          explicitActivateVerb,
-          newAgentRequest,
-        ])));
+        !(await stillDeclined(
+          tx,
+          origin.conversationId,
+          actor,
+          turn,
+          [activationOptOut],
+          [explicitActivateVerb, newAgentRequest],
+        )));
     const result = await write(bound, tx, policy.revision, activate, intent.choice);
     if (!result) {
       logPolicyFallback(action, 'write-declined');

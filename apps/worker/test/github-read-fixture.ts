@@ -14,6 +14,10 @@ import {
 
 export async function githubChatFixture(options) {
   const f = await githubFixture(options);
+  await f.db.platform.query(
+    `UPDATE ${f.table('tf_action_review')} SET mode='ask', rule='Ask before creating tables',
+       interpretation='Ask before creating tables', actions=ARRAY['create-table'] WHERE id=1`,
+  );
   const env = {
     ANTHROPIC_API_KEY: 'synthetic-model-key',
     INTEGRATION_CREDENTIAL_KEY_ID: 'test',
