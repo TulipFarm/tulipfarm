@@ -42,6 +42,11 @@ until the CLA is signed.
 
 5. Open a pull request that explains what changed and why. Add screenshots for
    visual changes.
+6. If you changed product code, fill in the `Docs:` line in the description. Say
+   what people will notice, or write `Docs: none, <reason>`. We use these lines to
+   update the [docs](https://tulipfarm.ai/docs/) after each release.
+7. If your change makes a README or an `AGENTS.md` wrong, fix it in the same pull
+   request.
 
 ## Focused checks while you work
 
@@ -53,6 +58,7 @@ step 4, which CI runs on every pull request. Setup for each prerequisite is in
 | Change               | Command                                                      | Needs                   |
 | -------------------- | ------------------------------------------------------------ | ----------------------- |
 | README or other docs | `node tooling/check-doc-links.ts [file.md]`                  | Node.js                 |
+| `AGENTS.md` files    | `node tooling/check-agent-guides.ts`                         | Node.js                 |
 | README or other docs | `pnpm exec oxfmt --check README.md`                          | Node.js, `pnpm install` |
 | CLI in `apps/cli`    | `cargo fmt -p tulipfarm-cli --check`                         | Rust                    |
 | CLI in `apps/cli`    | `cargo clippy -p tulipfarm-cli --all-targets -- -D warnings` | Rust                    |
