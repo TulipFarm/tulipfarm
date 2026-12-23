@@ -32,7 +32,6 @@ export const reservedAppNames: ReadonlySet<string> = new Set([
   'packs',
 ]);
 export const reservedAppSlugs: ReadonlySet<string> = new Set(['new']);
-export const reservedPageSlugs: ReadonlySet<string> = new Set(['edit', 'settings', 'versions']);
 
 export const appSlugSchema = z
   .string()

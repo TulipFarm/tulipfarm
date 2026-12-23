@@ -13,9 +13,6 @@ export type AppId = z.infer<typeof appIdSchema>;
 export const releaseIdSchema = z.uuid().brand<'AppReleaseId'>();
 export type AppReleaseId = z.infer<typeof releaseIdSchema>;
 
-export const versionIdSchema = z.uuid().brand<'AppVersionId'>();
-export type AppVersionId = z.infer<typeof versionIdSchema>;
-
 export const buildIdSchema = z
   .string()
   .regex(/^[0-9a-f]{64}$/)
