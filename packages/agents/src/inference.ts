@@ -47,6 +47,7 @@ import { reviewCardReference, type ReviewCardReference, type ReviewCardState } f
 import {
   mentionsTable,
   rowReviewMatches,
+  asksToBuild,
   rowReviewPrefilter,
   tableCreationRequest as tableRequest,
 } from './row-review-request.ts';
@@ -226,6 +227,9 @@ import {
   cardsForRequest,
   waitingCardMisdescribed,
   rowRequest,
+  otherCardInReply,
+  otherCardKept,
+  rowReviewStoppedBesideCard,
   rowReviewStoppedReply,
   rowReviewReceipt,
   rowReviewClarification,
@@ -375,9 +379,12 @@ export async function inferWithTools(
   const items: LoopItem[] = messages.map(turn => ({ kind: 'turn', turn }));
   const latest = [...messages].reverse().find(turn => turn.role === 'user');
   const latestSource = [...sourceMessages].reverse().find(turn => turn.role === 'user');
+  const sourceTurns = sourceMessages.map(textTurn);
+  const buildRequested = asksToBuild(sourceTurns);
   const rowReviewAllowed =
-    tools?.permissionMode !== 'auto' || asksForPreview(latestSource ? textTurn(latestSource).text : '');
-  let rowReviewCandidate = rowReviewAllowed ? rowReviewPrefilter(sourceMessages.map(textTurn)) : undefined;
+    buildRequested !== 'only' &&
+    (tools?.permissionMode !== 'auto' || asksForPreview(latestSource ? textTurn(latestSource).text : ''));
+  let rowReviewCandidate = rowReviewAllowed ? rowReviewPrefilter(sourceTurns) : undefined;
   let request = rowReviewCandidate ?? (latest ? textTurn(latest).text : '');
   let rowReviewRequested = false;
   const fileRequest = latest ? textTurn(latest).text : '';
@@ -388,10 +395,10 @@ export async function inferWithTools(
     .filter(turn => turn !== latest)
     .map(turn => textTurn(turn).text)
     .join('\n');
-  const directoryListing = directoryListingExpected(sourceMessages.map(textTurn));
+  const directoryListing = directoryListingExpected(sourceTurns);
   let directoryExpected =
-    directoryListing || (!invitationLookup(sourceMessages) && directoryAnswerExpected(sourceMessages.map(textTurn)));
-  let directoryLookup = directoryExpected && directoryLookupExpected(sourceMessages.map(textTurn));
+    directoryListing || (!invitationLookup(sourceMessages) && directoryAnswerExpected(sourceTurns));
+  let directoryLookup = directoryExpected && directoryLookupExpected(sourceTurns);
   let directoryCheckNeeded = directoryExpected;
   let directory: WorkspaceDirectory | undefined;
   let directoryMatches: WorkspaceDirectory | undefined;
@@ -721,12 +728,17 @@ export async function inferWithTools(
     if (rowReviewRequested && !rowReviewMade() && !rowReviewClarification(text, items)) {
       const written = writtenRows(items);
       const held = heldBackWrites(items)[0];
+      const otherCard = otherCardInReply(items);
       return completeReply(
         held
           ? [written, heldBackReply(held, request)].filter(Boolean).join(' ')
           : written
-            ? `${written} ${noCardReply((await tools?.waitingCards?.()) ?? 0)}`
-            : rowReviewStoppedReply,
+            ? otherCard
+              ? `${written} That change has no review card. ${otherCardKept}`
+              : `${written} ${noCardReply((await tools?.waitingCards?.()) ?? 0)}`
+            : otherCard
+              ? rowReviewStoppedBesideCard
+              : rowReviewStoppedReply,
         true,
       );
     }
@@ -1272,7 +1284,7 @@ export async function inferWithTools(
       ? tools.decisions
           .preloadTools({
             request,
-            earlier: sourceMessages.slice(0, -1).map(textTurn),
+            earlier: sourceTurns.slice(0, -1),
             ...chatToolSizes(
               tools.earlierMessages ?? false,
               tools.chatFiles ?? false,
@@ -1792,7 +1804,7 @@ export async function inferWithTools(
         }
         if (rowReviewAllowed && !rowReviewCandidate) {
           rowReviewCandidate = rowReviewPrefilter(
-            sourceMessages.map(textTurn),
+            sourceTurns,
             inventory?.tables.map(table => table.name),
           );
           if (rowReviewCandidate) {
@@ -2713,9 +2725,7 @@ export async function inferWithTools(
         if (directoryRecovery || finalizing) {
           const found = directory ?? directoryMatches;
           return finish(
-            found
-              ? directoryAnswer(found, directoryRequest(sourceMessages.map(textTurn)) || request)
-              : directoryUnavailableReply,
+            found ? directoryAnswer(found, directoryRequest(sourceTurns) || request) : directoryUnavailableReply,
             true,
           );
         }
@@ -3368,12 +3378,11 @@ export async function inferWithTools(
     }
     const calendar = only && valid.length === 1 ? calendarTextTarget(only.call) : null;
     if (only && calendar) {
-      const calendarMessages = sourceMessages.map(textTurn);
       const key = JSON.stringify(calendar.target);
       let binding = calendarBindings.get(key);
       if (!binding && tools?.decisions?.calendarTextFastPath) {
         const fast = await tools.decisions
-          .calendarTextFastPath(calendar.target, calendarMessages, signal)
+          .calendarTextFastPath(calendar.target, sourceTurns, signal)
           .catch(() => false);
         if (fast) {
           binding = { summary: { mode: 'unspecified' }, description: { mode: 'unspecified' } };
@@ -3391,7 +3400,7 @@ export async function inferWithTools(
                     role: 'user',
                     text: JSON.stringify({
                       target: calendar.target,
-                      messages: calendarMessages.map((message, index) => ({ index, ...message })),
+                      messages: sourceTurns.map((message, index) => ({ index, ...message })),
                     }),
                   },
                 ],
@@ -3402,7 +3411,7 @@ export async function inferWithTools(
             body => {
               const checked = decision(config, body);
               const bound =
-                checked.kind === 'decision' ? bindCalendarText(unwrapDecision(checked.value), calendarMessages) : null;
+                checked.kind === 'decision' ? bindCalendarText(unwrapDecision(checked.value), sourceTurns) : null;
               return { value: bound, failed: !bound };
             },
           ),

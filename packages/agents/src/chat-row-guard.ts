@@ -7,6 +7,7 @@ import { relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { directChatRowLimit, rowsAlreadyWrittenSchema, type rowReviewReasonSchema } from './draft-contracts.ts';
 import type { z } from 'zod';
 import { namesTable } from './chat-table-lookup.ts';
+import { planApprovalVersion } from './plans.ts';
 import { rowReviewPrefilter, type RowReviewTurn } from './row-review-request.ts';
 
 type RowReviewReason = z.infer<typeof rowReviewReasonSchema>;
@@ -203,7 +204,8 @@ export async function chatRowReview(
       if (repeated) return repeated;
     }
     if (direct) return null;
-    const named = namesTable(texts, label);
+    const named =
+      namesTable(texts, label) || namesTable(await approvedPlanTexts(tx, origin.conversationId, actor), label);
     const moved = named ? null : await waitingCardElsewhere(tx, origin.conversationId, callId, call.tableId, sent);
     if (moved) return moved;
     if (proposing && !auto) return { ...changing, table: label };
@@ -218,7 +220,7 @@ export async function chatRowReview(
       return {
         reason: 'table-not-named',
         table: label,
-        instruction: `The person never named the table "${label}", so this change needs approval on the chat card. Write rows only to the table they named. If that table does not exist or is not ready yet, tell them and write nothing; never use a similar table instead.`,
+        instruction: `The person never named the table "${label}" in this chat or in a plan they approved, so this change needs approval on the chat card. Write rows only to the table they named. If that table does not exist or is not ready yet, tell them and write nothing; never use a similar table instead.`,
       };
     const writes = (
       await tx.client.query<EarlierWrite & { turnId: string }>(
@@ -264,6 +266,35 @@ export async function chatRowReview(
 }
 
 type GuardTransaction = Parameters<Parameters<typeof withHuman>[4]>[0];
+
+async function approvedPlanTexts(tx: GuardTransaction, conversationId: string, actor: HumanActor) {
+  if (tx.commonVersion < planApprovalVersion) return [];
+  return (
+    await tx.client.query<{ text: string }>(
+      `SELECT shown.text FROM ${relation(tx, 'tf_agent_plans')} p
+        JOIN ${relation(tx, 'tf_agent_plan_revisions')} r ON r.plan_id=p.id AND r.revision=p.content_revision
+        CROSS JOIN LATERAL (
+          SELECT r.snapshot->>'title' AS text
+          UNION ALL SELECT r.snapshot->>'brief'
+          UNION ALL SELECT requirement->>'description' FROM jsonb_array_elements(r.snapshot->'requirements') requirement
+          UNION ALL SELECT part FROM jsonb_array_elements(r.snapshot->'tasks') task
+            CROSS JOIN LATERAL (
+              SELECT task->>'title' AS part
+              UNION ALL SELECT task->>'brief'
+              UNION ALL SELECT jsonb_array_elements_text(task->'criteria')
+              UNION ALL SELECT spec->>'name' FROM jsonb_array_elements(COALESCE(task->'specs','[]'::jsonb)) spec
+                WHERE spec->>'kind'='table'
+            ) parts
+        ) shown
+        WHERE p.conversation_id=$1 AND p.starter_user_id=$2 AND p.starter_membership_id=$3 AND p.lifecycle='active'
+          AND shown.text IS NOT NULL AND EXISTS (
+            SELECT 1 FROM ${relation(tx, 'tf_agent_plan_approvals')} a
+            WHERE a.plan_id=p.id AND a.revision=p.content_revision AND a.approved_by_membership_id=$3
+          )`,
+      [conversationId, actor.userId, actor.membershipId],
+    )
+  ).rows.map(row => row.text);
+}
 
 const shownRepeats = 10;
 const duplicateRequest = /\b(?:duplicates?|duplicated?|copies|(?:second|another|extra) cop(?:y|ies))\b/i;
