@@ -2,6 +2,7 @@ import {
   AccessDenied,
   SourceAuthorizationUnavailable,
   chatReviewClosure,
+  checkOnce,
   tableSourceReadable,
   canAccessAsset,
   canAccessTable,
@@ -86,80 +87,90 @@ export async function requireResultSources(
   sources: unknown,
 ) {
   await currentMember(tx, actor);
-  for (const source of sourceDependenciesSchema.parse(sources)) {
-    switch (source.kind) {
-      case 'private-conversation':
-        if (source.conversationId !== conversationId) throw new AccessDenied();
-        break;
-      case 'table':
-      case 'table-rows':
-      case 'table-schema':
-        if (
-          source.kind !== 'table' &&
-          !(
-            await tx.client.query(
-              `SELECT 1 FROM ${qualified(tx.schema, 'tf_table_catalog')} WHERE id=$1 AND ${source.kind === 'table-schema' ? 'target_revision' : 'applied_revision'}=$2 FOR SHARE`,
-              [source.tableId, source.revision],
-            )
-          ).rowCount
-        )
-          throw new AccessDenied();
-        if (!(await canAccessTable(tx, actor, source.tableId, 'table.row.read'))) throw new AccessDenied();
-        break;
-      case 'integration-source':
-        if (
-          !(
-            await tx.client.query(
-              `SELECT 1 FROM ${qualified(tx.schema, 'tf_integrations')} c JOIN ${qualified(tx.schema, 'tf_integration_sources')} s ON s.integration_id=c.id WHERE c.id=$1 AND s.id=$2 AND c.enabled AND c.deleted_at IS NULL`,
-              [source.integrationId, source.sourceId],
-            )
-          ).rowCount ||
-          !(await canAccessAsset(tx, actor, source.integrationId, 'integration.use')) ||
-          !(await canAccessAsset(tx, actor, source.sourceId, 'github.issue.read'))
-        )
-          throw new AccessDenied();
-        break;
-      case 'public-web':
-        break;
-      case 'knowledge-document':
-        await requireProtectedSource(tx, actor, source);
-        break;
-      case 'tulipfarm-file':
-        await requireReadableFile(tx, actor, source.fileId);
-        break;
-      case 'library-file':
-        await requireCitedLibraryFile(tx, actor, source.fileId, source.read !== null);
-        break;
-      case 'creation-team':
-        break;
-      case 'agent-definition':
-      case 'workspace-skill':
-      case 'project':
-        await requireProtectedSource(tx, actor, source);
-        break;
-      case 'workflow-definition':
-      case 'workflow-provider':
-        await requireWorkflowSources(tx, actor, [source]);
-        break;
-      case 'github-source':
-        if (source.investigation) throw new AccessDenied();
-        await requireProtectedSource(tx, actor, source);
-        break;
-      case 'google-file':
-      case 'private-task':
-      case 'mcp-integration':
-      case 'github-personal':
-      case 'atlassian-source':
-      case 'google-integration':
-      case 'shared-slack-turn':
-      case 'personal-memory':
-      case 'unknown':
-      case 'unavailable':
+  for (const source of sourceDependenciesSchema.parse(sources))
+    await checkOnce(tx, ['result', actor.membershipId, conversationId, source], () =>
+      requireResultSource(tx, actor, conversationId, source),
+    );
+}
+
+async function requireResultSource(
+  tx: AuthorizationTransaction,
+  actor: HumanActor,
+  conversationId: string,
+  source: SourceDependency,
+): Promise<void> {
+  switch (source.kind) {
+    case 'private-conversation':
+      if (source.conversationId !== conversationId) throw new AccessDenied();
+      break;
+    case 'table':
+    case 'table-rows':
+    case 'table-schema':
+      if (
+        source.kind !== 'table' &&
+        !(
+          await tx.client.query(
+            `SELECT 1 FROM ${qualified(tx.schema, 'tf_table_catalog')} WHERE id=$1 AND ${source.kind === 'table-schema' ? 'target_revision' : 'applied_revision'}=$2 FOR SHARE`,
+            [source.tableId, source.revision],
+          )
+        ).rowCount
+      )
         throw new AccessDenied();
-      default: {
-        const exhaustive: never = source;
-        return exhaustive;
-      }
+      if (!(await canAccessTable(tx, actor, source.tableId, 'table.row.read'))) throw new AccessDenied();
+      break;
+    case 'integration-source':
+      if (
+        !(
+          await tx.client.query(
+            `SELECT 1 FROM ${qualified(tx.schema, 'tf_integrations')} c JOIN ${qualified(tx.schema, 'tf_integration_sources')} s ON s.integration_id=c.id WHERE c.id=$1 AND s.id=$2 AND c.enabled AND c.deleted_at IS NULL`,
+            [source.integrationId, source.sourceId],
+          )
+        ).rowCount ||
+        !(await canAccessAsset(tx, actor, source.integrationId, 'integration.use')) ||
+        !(await canAccessAsset(tx, actor, source.sourceId, 'github.issue.read'))
+      )
+        throw new AccessDenied();
+      break;
+    case 'public-web':
+      break;
+    case 'knowledge-document':
+      await requireProtectedSource(tx, actor, source);
+      break;
+    case 'tulipfarm-file':
+      await requireReadableFile(tx, actor, source.fileId);
+      break;
+    case 'library-file':
+      await requireCitedLibraryFile(tx, actor, source.fileId, source.read !== null);
+      break;
+    case 'creation-team':
+      break;
+    case 'agent-definition':
+    case 'workspace-skill':
+    case 'project':
+      await requireProtectedSource(tx, actor, source);
+      break;
+    case 'workflow-definition':
+    case 'workflow-provider':
+      await requireWorkflowSources(tx, actor, [source]);
+      break;
+    case 'github-source':
+      if (source.investigation) throw new AccessDenied();
+      await requireProtectedSource(tx, actor, source);
+      break;
+    case 'google-file':
+    case 'private-task':
+    case 'mcp-integration':
+    case 'github-personal':
+    case 'atlassian-source':
+    case 'google-integration':
+    case 'shared-slack-turn':
+    case 'personal-memory':
+    case 'unknown':
+    case 'unavailable':
+      throw new AccessDenied();
+    default: {
+      const exhaustive: never = source;
+      return exhaustive;
     }
   }
 }
@@ -250,7 +261,9 @@ export async function requireWorkflowSources(tx: AuthorizationTransaction, actor
     .parse(sources)
     .filter(source => source.kind === 'workflow-definition' || source.kind === 'workflow-provider');
   if (!workflows.length) return;
-  await requireWorkflowDefinitionSources(tx, actor, workflows);
+  await checkOnce(tx, ['workflows', actor.membershipId, workflows], () =>
+    requireWorkflowDefinitionSources(tx, actor, workflows),
+  );
 }
 
 async function ownProjectChat(
@@ -261,7 +274,10 @@ async function ownProjectChat(
 ) {
   if (source.kind !== 'private-conversation' || source.snapshot || source.conversationId !== conversationId)
     return false;
-  return !!(await chatAccess(tx, actor, source.conversationId)).projectId;
+  const chat = await checkOnce(tx, ['chat', actor.membershipId, source.conversationId], () =>
+    chatAccess(tx, actor, source.conversationId),
+  );
+  return !!chat.projectId;
 }
 
 export async function requireRetainedToolSources(
