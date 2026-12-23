@@ -11,7 +11,11 @@ export function routeValidation(options: {
     typeof schema === 'object' && schema !== null ? validators.get(schema) : undefined;
   const serializerCompiler: FastifySerializerCompiler<unknown> = ({ schema }) => {
     const validator = lookup(schema);
-    return value => JSON.stringify(validator ? validator.parse(value) : value);
+    return value => {
+      const result = validator?.safeParse(value);
+      if (result && !result.success) throw new Error('Response does not match its schema', { cause: result.error });
+      return JSON.stringify(result ? result.data : value);
+    };
   };
   return {
     serializerCompiler,
@@ -29,7 +33,11 @@ export function routeValidation(options: {
           return result.success ? { value: result.data } : { error: options.invalid(result.error) };
         };
       });
-      if (serialize) routes.setSerializerCompiler(serializerCompiler);
+      if (serialize)
+        routes.setSerializerCompiler(({ schema }) => {
+          const validator = lookup(schema);
+          return value => JSON.stringify(validator ? validator.parse(value) : value);
+        });
     },
   };
 }

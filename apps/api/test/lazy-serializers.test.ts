@@ -125,3 +125,18 @@ for (const { name, operationId, url, register, body } of largeReads)
     assert.deepEqual(response.json(), body);
     assert.deepEqual(compiled, []);
   });
+
+test('an agent chat turn its schema cannot describe is a server failure, not an invalid request', async t => {
+  const chat = largeReads.find(read => read.operationId === 'getAgentChatTurnV1');
+  const app = Fastify({ schemaController: { compilersFactory: { buildSerializer: lazySerializers() } } });
+  app.addHook('onRoute', route => {
+    if (route.schema?.operationId === chat.operationId)
+      route.handler = async () => ({ ...chat.body, call: { tool: 'not-a-listed-tool' } });
+  });
+  chat.register(app);
+  t.after(() => app.close());
+
+  const response = await app.inject(chat.url);
+  assert.equal(response.statusCode, 503, response.body);
+  assert.deepEqual(response.json(), { error: 'agent-operation-unavailable' });
+});
