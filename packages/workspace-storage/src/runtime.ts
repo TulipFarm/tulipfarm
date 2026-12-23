@@ -189,6 +189,7 @@ const compatibilitySchema = z
     minimum: z.number().int().nonnegative(),
     maximum: z.number().int().nonnegative(),
     deadlineAt: z.number().int().optional(),
+    cancelWithCaller: z.boolean().optional(),
   })
   .refine(({ minimum, maximum }) => maximum >= minimum);
 const identitySchema = z.object({ session_user: z.string(), current_user: z.string(), fenced: z.boolean() });
@@ -566,7 +567,13 @@ export function createWorkspaceRuntime(
 
   function transaction<T>(
     workspaceIdInput: string,
-    compatibility: { minimum: number; maximum: number; access?: 'exclusive'; deadlineAt?: number },
+    compatibility: {
+      minimum: number;
+      maximum: number;
+      access?: 'exclusive';
+      deadlineAt?: number;
+      cancelWithCaller?: boolean;
+    },
     operation: (transaction: {
       client: SqlClient;
       schema: string;
@@ -579,7 +586,13 @@ export function createWorkspaceRuntime(
 
   async function runTransaction<T>(
     workspaceIdInput: string,
-    compatibility: { minimum: number; maximum: number; access?: 'exclusive'; deadlineAt?: number },
+    compatibility: {
+      minimum: number;
+      maximum: number;
+      access?: 'exclusive';
+      deadlineAt?: number;
+      cancelWithCaller?: boolean;
+    },
     operation: (transaction: {
       client: SqlClient;
       schema: string;
@@ -617,7 +630,7 @@ export function createWorkspaceRuntime(
           );
         }),
       );
-      deadline.started();
+      if (!versions.cancelWithCaller) deadline.started();
       return await observeWorkspaceConnection('hold', async () => {
         let destroy = false;
         const onError = () => undefined;

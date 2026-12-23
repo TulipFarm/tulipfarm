@@ -14,6 +14,7 @@ const workspaceId = '00000000-0000-4000-8000-000000000001';
 const names = workspaceNames(workspaceId);
 
 function setup(t) {
+  const released = [];
   const client = Object.assign(new EventEmitter(), {
     async query(sql) {
       if (sql.startsWith('SELECT session_user, current_user'))
@@ -23,7 +24,9 @@ function setup(t) {
       if (sql.includes('count(*)')) return { rows: [{ version: compatibility.maximum }] };
       return { rows: [] };
     },
-    release() {},
+    release(destroy) {
+      released.push(destroy);
+    },
   });
   t.mock.method(Pool.prototype, 'connect', async () => client);
   const runtime = createWorkspaceRuntime({
@@ -54,7 +57,7 @@ function setup(t) {
     });
     return { entered: entered.promise, release: release.resolve, done };
   };
-  return { runtime, hold };
+  return { runtime, hold, released };
 }
 
 test('a queued transaction leaves the queue without running when its caller leaves', async t => {
@@ -102,4 +105,29 @@ test('a started transaction finishes after its caller leaves', async t => {
   caller.abort();
   release.resolve();
   assert.equal(await running, 'committed');
+});
+
+test('a started read gives up its connection when its caller leaves', async t => {
+  const { runtime, released } = setup(t);
+  const caller = new AbortController();
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const running = withCallerSignal(caller.signal, () =>
+    runtime.transaction(workspaceId, { ...compatibility, cancelWithCaller: true }, async () => {
+      entered.resolve();
+      await release.promise;
+      throw new Error('late failure');
+    }),
+  );
+  await entered.promise;
+  caller.abort();
+  const outcome = await Promise.race([
+    running.catch(error => error),
+    new Promise(resolve => setTimeout(resolve, 1000, 'still running')),
+  ]);
+  release.resolve();
+  assert.ok(outcome instanceof StorageUnavailableError, String(outcome));
+  assert.equal(outcome.code, 'caller_left');
+  assert.equal(runtime.stats().activeTransactions, 0);
+  assert.deepEqual(released, [true]);
 });
