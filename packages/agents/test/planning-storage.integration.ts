@@ -229,11 +229,23 @@ test(
     assert.equal(approved.approval.timeZone, 'Europe/London');
     assert.deepEqual(approved.changesSinceApproval, []);
     await t.test('plan reads and scheduling recheck revoked and restored library access', async () => {
+      await db.platform.query(
+        `INSERT INTO ${table('tf_agent_plan_documents')} (plan_id,revision,generation,status,html_object_key,html_size,html_digest) VALUES ($1,$2,99,'ready',$3,1,$4)`,
+        [created.id, approved.contentRevision, randomUUID(), '0'.repeat(64)],
+      );
+      const documented = await plans.readRedacted(w.id, w.userId, created.id);
+      assert.equal(documented.documentRender.pageRevision, approved.contentRevision);
       await db.platform.query(`DELETE FROM ${table('tf_file_grants')} WHERE item_id=$1 AND subject_id=$2`, [
         fileId,
         w.membershipId,
       ]);
       await assert.rejects(plans.read(w.id, w.userId, created.id), AccessDenied);
+      const opened = await plans.readRedacted(w.id, w.userId, created.id);
+      assert.equal(opened.title, approved.title);
+      assert.deepEqual(opened.hiddenChecks, [approved.planning.prerequisites[0].key]);
+      assert.deepEqual(opened.planning.prerequisites[0].evidence, []);
+      assert.equal(opened.documentRender, null);
+      assert.equal(opened.planning.prerequisites[0].status, approved.planning.prerequisites[0].status);
       await scheduler.step(w.id, created.id);
       await shareFolder();
       const blocked = await plans.read(w.id, w.userId, created.id);

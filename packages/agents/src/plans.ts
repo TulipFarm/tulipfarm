@@ -7,6 +7,7 @@ import {
   type HumanActor,
   lockAndResolveHuman,
   requireTaskInvocation,
+  SourceAuthorizationUnavailable,
   uuidSchema,
 } from '@tulipfarm/access';
 import { sourceDependencySchema } from '@tulipfarm/access/source-dependencies';
@@ -40,6 +41,7 @@ import {
   PlanGraphError,
   specialistInputSchema,
   summarizePlan,
+  tasksAwaiting,
   updatePlanSchema,
   advancePlan,
   applyPlanningPrerequisites,
@@ -133,6 +135,43 @@ export const toNode = (task: TaskRow): PlanNode => ({
   specs: task.specs,
   reason: task.reason,
 });
+
+function evidenceUnreadable(error: unknown) {
+  if (error instanceof SourceAuthorizationUnavailable) return false;
+  return error instanceof AccessDenied || (error instanceof PlanGraphError && error.code === 'planning-evidence');
+}
+
+function withoutHiddenEvidence(
+  plan: PlanRow,
+  tasks: readonly TaskRow[],
+  hiddenChecks: ReadonlySet<string>,
+  hiddenReports: ReadonlySet<string>,
+) {
+  if (!hiddenChecks.size && !hiddenReports.size) return { plan, tasks };
+  const checks = plan.planning?.prerequisites ?? [];
+  const held = checks.filter(check => hiddenChecks.has(check.key)).flatMap(check => check.tasks);
+  const derived = new Set([...held, ...tasksAwaiting(tasks.map(toNode), [...held, ...hiddenReports])]);
+  return {
+    plan: plan.planning
+      ? {
+          ...plan,
+          planning: {
+            ...plan.planning,
+            prerequisites: checks.map(check => {
+              if (!hiddenChecks.has(check.key)) return check;
+              const { reason: _reason, ...rest } = check;
+              return { ...rest, evidence: [] };
+            }),
+          },
+        }
+      : plan,
+    tasks: tasks.map(task =>
+      hiddenReports.has(task.key) || (task.state === 'blocked' && derived.has(task.key))
+        ? { ...task, reason: null }
+        : task,
+    ),
+  };
+}
 
 export async function loadTasks(tx: AgentTransaction & { commonVersion?: number }, planId: string) {
   const hasSpecs = (tx.commonVersion ?? 0) >= planTaskSpecsVersion;
@@ -756,6 +795,73 @@ export function createAgentPlans(
     });
   }
 
+  async function load(workspaceId: string, user: string, planId: string, hideUnreadable: boolean) {
+    let approverUserId: string | undefined;
+    const projection = await deferRemoteSourceChecks(() =>
+      transaction(workspaceId, user, async (tx, actor) => {
+        const plan = await loadPlan(tx, actor, planId, false);
+        const readable = async (evidence: z.infer<typeof planReportSchema>['checks'][number]['evidence']) => {
+          try {
+            await requirePlanEvidence(tx, actor, plan, evidence, false);
+            return true;
+          } catch (error) {
+            if (hideUnreadable && evidenceUnreadable(error)) return false;
+            throw error;
+          }
+        };
+        const hiddenChecks = new Set<string>();
+        for (const check of plan.planning?.prerequisites ?? [])
+          if (!(await readable(check.evidence))) hiddenChecks.add(check.key);
+        const reports = z.array(z.object({ key: planKeySchema, report: planReportSchema })).parse(
+          (
+            await tx.client.query(
+              `SELECT DISTINCT ON (task_key) task_key AS key,report FROM ${relation(tx, 'tf_agent_plan_attempts')}
+          WHERE plan_id=$1 AND coordinator AND report IS NOT NULL ORDER BY task_key,generation DESC`,
+              [plan.id],
+            )
+          ).rows,
+        );
+        const hiddenReports = new Set<string>();
+        for (const { key, report } of reports)
+          if (!(await readable([...report.checks, ...report.requirements].flatMap(check => check.evidence))))
+            hiddenReports.add(key);
+        const shown = withoutHiddenEvidence(plan, await loadTasks(tx, plan.id), hiddenChecks, hiddenReports);
+        const projection = view(
+          shown.plan,
+          shown.tasks,
+          await loadSpecialists(tx, plan.id),
+          actor,
+          await pauseReason(tx, plan),
+          await waitingTasks(tx, plan, actor),
+          await approvalState(tx, plan),
+          hiddenChecks.size ? null : await documentRenderState(tx, plan.id),
+        );
+        projection.hiddenChecks = [...hiddenChecks];
+        const byKey = new Map(reports.map(item => [item.key, item.report]));
+        for (const task of projection.tasks) {
+          task.reportHidden = hiddenReports.has(task.key);
+          task.report = task.reportHidden ? null : (byKey.get(task.key) ?? null);
+        }
+        if (projection.approval && options.names)
+          approverUserId = z
+            .object({ userId: z.string() })
+            .optional()
+            .parse(
+              (
+                await tx.client.query(`SELECT user_id AS "userId" FROM ${relation(tx, 'tf_memberships')} WHERE id=$1`, [
+                  projection.approval.approvedByMembershipId,
+                ])
+              ).rows[0],
+            )?.userId;
+        return projection;
+      }),
+    );
+    if (projection.approval && approverUserId && options.names)
+      projection.approval.approvedBy =
+        (await options.names([approverUserId]).catch(() => undefined))?.get(approverUserId) ?? null;
+    return projection;
+  }
+
   return {
     async create(
       workspaceId: string,
@@ -1240,63 +1346,8 @@ export function createAgentPlans(
         return receipt;
       });
     },
-    async read(workspaceId: string, user: string, planId: string) {
-      let approverUserId: string | undefined;
-      const projection = await deferRemoteSourceChecks(() =>
-        transaction(workspaceId, user, async (tx, actor) => {
-          const plan = await loadPlan(tx, actor, planId, false);
-          for (const check of plan.planning?.prerequisites ?? [])
-            await requirePlanEvidence(tx, actor, plan, check.evidence, false);
-          const projection = view(
-            plan,
-            await loadTasks(tx, plan.id),
-            await loadSpecialists(tx, plan.id),
-            actor,
-            await pauseReason(tx, plan),
-            await waitingTasks(tx, plan, actor),
-            await approvalState(tx, plan),
-            await documentRenderState(tx, plan.id),
-          );
-          const reports = z.array(z.object({ key: planKeySchema, report: planReportSchema })).parse(
-            (
-              await tx.client.query(
-                `SELECT DISTINCT ON (task_key) task_key AS key,report FROM ${relation(tx, 'tf_agent_plan_attempts')}
-          WHERE plan_id=$1 AND coordinator AND report IS NOT NULL ORDER BY task_key,generation DESC`,
-                [plan.id],
-              )
-            ).rows,
-          );
-          for (const { key, report } of reports) {
-            await requirePlanEvidence(
-              tx,
-              actor,
-              plan,
-              [...report.checks, ...report.requirements].flatMap(check => check.evidence),
-              false,
-            );
-            const task = projection.tasks.find(task => task.key === key);
-            if (task) task.report = report;
-          }
-          if (projection.approval && options.names)
-            approverUserId = z
-              .object({ userId: z.string() })
-              .optional()
-              .parse(
-                (
-                  await tx.client.query(
-                    `SELECT user_id AS "userId" FROM ${relation(tx, 'tf_memberships')} WHERE id=$1`,
-                    [projection.approval.approvedByMembershipId],
-                  )
-                ).rows[0],
-              )?.userId;
-          return projection;
-        }),
-      );
-      if (projection.approval && approverUserId && options.names)
-        projection.approval.approvedBy =
-          (await options.names([approverUserId]).catch(() => undefined))?.get(approverUserId) ?? null;
-      return projection;
-    },
+    read: (workspaceId: string, user: string, planId: string) => load(workspaceId, user, planId, false),
+    readRedacted: (workspaceId: string, user: string, planId: string) => load(workspaceId, user, planId, true),
     async results(workspaceId: string, user: string, planId: string) {
       return transaction(workspaceId, user, async (tx, actor) => {
         const plan = await loadPlan(tx, actor, planId, false);

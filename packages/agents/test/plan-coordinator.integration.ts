@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { AccessDenied } from '@tulipfarm/access';
+import { AccessDenied, SourceAuthorizationUnavailable } from '@tulipfarm/access';
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { settleCredits } from '@tulipfarm/workspace-storage/credits';
@@ -336,6 +336,61 @@ test(
       ).rows[0].count,
       2,
     );
+    await t.test('a plan opens without a report whose source the reader lost, and never shows its text', async () => {
+      assert.deepEqual(await plans.readRedacted(w.id, w.userId, created.id), view);
+      const setSources = sources =>
+        db.platform.query(`UPDATE ${table('tf_conversation_execution_steps')} SET sources=$2 WHERE call_id=$1`, [
+          checked.callId,
+          JSON.stringify(sources),
+        ]);
+      const setReason = (key, state, reason) =>
+        db.platform.query(`UPDATE ${table('tf_agent_plan_tasks')} SET state=$3,reason=$4 WHERE plan_id=$1 AND key=$2`, [
+          created.id,
+          key,
+          state,
+          reason,
+        ]);
+      await setSources([{ kind: 'table', tableId: randomUUID() }]);
+      await setReason('setup', 'failed', 'Agent is active.');
+      await setReason('verify', 'blocked', 'Waiting on "Setup", which failed: Agent is active.');
+      try {
+        await assert.rejects(plans.read(w.id, w.userId, created.id), AccessDenied);
+        const opened = await plans.readRedacted(w.id, w.userId, created.id);
+        const setup = opened.tasks.find(task => task.key === 'setup');
+        const verify = opened.tasks.find(task => task.key === 'verify');
+        assert.equal(setup.report, null);
+        assert.equal(setup.reportHidden, true);
+        assert.equal(verify.reportHidden, false);
+        assert.equal(verify.report.outcome, 'passed');
+        assert.equal(setup.reason, null);
+        assert.match(verify.reason, /^Waiting on .+, which failed\.$/);
+        const unavailable = new SourceAuthorizationUnavailable();
+        const failing = {
+          ...runtime,
+          transaction: (id, compatibility, operation) =>
+            runtime.transaction(id, compatibility, tx =>
+              operation({
+                ...tx,
+                client: {
+                  query: (sql, args) => {
+                    if (sql.includes('SELECT c.id,c.tool,c.status,s.sources,s.output')) throw unavailable;
+                    return tx.client.query(sql, args);
+                  },
+                },
+              }),
+            ),
+        };
+        await assert.rejects(
+          createAgentPlans(failing).readRedacted(w.id, w.userId, created.id),
+          error => error === unavailable,
+          'an unfinished access check is not reported as hidden work',
+        );
+      } finally {
+        await setSources([]);
+        await setReason('setup', 'completed', null);
+        await setReason('verify', 'completed', null);
+      }
+    });
 
     const partial = await plans.create(
       w.id,

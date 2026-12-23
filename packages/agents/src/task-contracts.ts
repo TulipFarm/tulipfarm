@@ -136,6 +136,7 @@ export const taskSummarySchema = taskReceiptSchema.extend({
   createdAt: z.string(),
   cost: z.object({ chargedCreditUnits: z.string().regex(/^\d+$/), heldCreditUnits: z.string().regex(/^\d+$/) }),
   activity: z.array(activityReceiptSchema).default([]),
+  historyAvailable: z.boolean().optional(),
 });
 export const taskMessageSchema = z.object({
   sequence: z.number().int().nonnegative(),

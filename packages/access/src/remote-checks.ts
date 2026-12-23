@@ -85,6 +85,13 @@ export function withRemoteSourceCheckBudget<T>(
   );
 }
 
+export function withoutRemoteSourceChecks<T>(operation: () => Promise<T>): Promise<T> {
+  const outcomes = scopes.getStore()?.outcomes ?? new Map<string, Outcome>();
+  return scopes.run({ outcomes, pending: new Map(), inline: true }, () =>
+    budgets.run({ deadline: null, checks: 0, unavailable: true, milliseconds: 0 }, operation),
+  );
+}
+
 export function remoteSourceCheckDeadline(milliseconds?: number) {
   const budget = budgets.getStore();
   if (milliseconds === undefined) return budget ? start(budget) : Date.now() + remoteSourceCheckLimits.milliseconds;
