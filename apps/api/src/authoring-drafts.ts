@@ -73,6 +73,7 @@ export function registerAuthoringDrafts(
       base,
       {
         logLevel: 'silent',
+        serializerCompiler: validation.serializerCompiler,
         schema: {
           operationId: 'readAuthoringDraftV1',
           params: validation.json(params),
