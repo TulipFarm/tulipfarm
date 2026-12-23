@@ -15,6 +15,7 @@ import {
   withRemoteSourceCheckMemo,
   type AuthorizationTransaction,
 } from '@tulipfarm/access';
+import { escapeMarkdown } from '@tulipfarm/memory-core/parser/tokens';
 import { requireCredits, CreditsExhausted, CreditAttemptAlreadyDispatched } from '@tulipfarm/workspace-storage/credits';
 import { commonCompatibility, workspaceSchemaPending } from '@tulipfarm/workspace-storage/runtime';
 import { modelFallbackCode, modelFallbackCodePrefix } from './contracts.ts';
@@ -957,8 +958,13 @@ export function createConversationExecutor(
         }
         if (tx.commonVersion >= 113 && !chat.project_id && !chat.slack && !chat.context && !chat.standalone) {
           const links = (
-            await tx.client.query<{ action: string; url: string }>(
-              `SELECT action,result->>'url' AS url
+            await tx.client.query<{ action: string; url: string; name: string | null }>(
+              `SELECT action,result->>'url' AS url,
+              CASE action
+                WHEN 'create-table' THEN (SELECT display_name FROM ${table(tx, 'tf_table_catalog')} WHERE id::text=a.result->>'tableId')
+                WHEN 'create-skill' THEN result->>'skillName'
+                ELSE (SELECT proposal#>>'{input,definition,name}' FROM ${table(tx, 'tf_chat_authoring_drafts')} WHERE id=a.call_id)
+              END AS name
             FROM ${table(tx, 'tf_action_review_receipts')} a WHERE conversation_id=$1 AND turn_id=$2 AND result ? 'url'
             AND (action<>'create-table' OR EXISTS (
               SELECT 1 FROM ${table(tx, 'tf_table_proposal_receipts')} published WHERE published.proposal_id=a.call_id
@@ -967,16 +973,17 @@ export function createConversationExecutor(
               [fence.conversationId, fence.turnId],
             )
           ).rows;
-          for (const { action, url } of links) {
+          for (const { action, url, name } of links) {
             if (
               !/^\/[a-zA-Z0-9_%.-]+\/(?:tables|agents|skills|workflows)\/[a-f0-9-]{36}$/.test(url) ||
               [...result, ...(layout ? [layoutText(layout)] : [])].some(part => part.includes(url))
             )
               continue;
+            const label = escapeMarkdown(name?.replace(/\s+/g, ' ').trim() ?? '') || action.slice(7);
             await tx.client.query(
               `INSERT INTO ${table(tx, 'tf_conversation_parts')}(conversation_id,message_id,ordinal,kind,text)
               VALUES ($1,$2,$3,'text',$4)`,
-              [fence.conversationId, messageId, ordinal++, `[Open ${action.slice(7)}](${url})`],
+              [fence.conversationId, messageId, ordinal++, `[Open ${label}](${url})`],
             );
           }
         }
