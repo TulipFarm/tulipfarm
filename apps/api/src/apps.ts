@@ -138,7 +138,7 @@ const workflowIds = {
   edge: (app: AppRecord) => `app-edge-${app.id}-${app.edgeVersion}`,
 };
 
-const privateReleasesVersion = 180;
+const privateReleasesVersion = 179;
 
 export function registerApps(app: FastifyInstance, dependencies: AppRouteDependencies) {
   const { runtime, platform, start } = dependencies;
