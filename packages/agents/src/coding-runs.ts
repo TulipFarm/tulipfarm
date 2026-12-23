@@ -133,6 +133,10 @@ const summarySchema = z.object({
     .string()
     .regex(/^[a-f0-9]{40}$/)
     .optional(),
+  startSha: z
+    .string()
+    .regex(/^[a-f0-9]{40}$/)
+    .optional(),
   exitCode: z.number().int().nullable(),
   message: z.string(),
   files: z.array(z.string()),
@@ -228,6 +232,7 @@ else if (evidence && !process.argv[4]) message += '\\n\\nVerification: ' + evide
 const [diff, diffTruncated] = read('diff.patch', ${diffBytes});
 process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({
   headSha: read('head.txt', 41)[0].trim() || undefined,
+  startSha: read('start.txt', 41)[0].trim() || undefined,
   stage, base: read('base.txt', 256)[0].trim(), pushed: read('pushed', 4)[0].trim() === '1', exitCode: exit === '' ? null : Number(exit), message: truncate(message, ${messageBytes}),
   files: read('files.txt', 65536)[0].split('\\n').filter(Boolean).slice(0, 500), diff, diffTruncated,
   log: stage === 'clone' ? tail('clone.log', 2048) : stage === 'push' ? tail('push.log', 2048) : tail('agent.log', 2048),
@@ -332,6 +337,7 @@ export function codingRunScript(agent: CodingAgent, tokenPrefix = '') {
     '    git fetch --quiet --no-tags origin "refs/pull/$reviewNumber/head" && [ "$(git rev-parse FETCH_HEAD)" = "$reviewSha" ] && git checkout --quiet --detach "$reviewSha" || return 1',
     '  fi',
     '  start=$(git rev-parse HEAD) || return 1',
+    '  echo "$start" >"$out/start.txt"',
     '  git rev-parse --abbrev-ref HEAD >"$out/base.txt" || return 1',
     '  if [ -n "$pin" ] && { [ "$start" != "$pin" ] || [ "$branch" != "$push" ] || [ "$(git symbolic-ref HEAD)" != "refs/heads/$branch" ]; }; then',
     '    echo "Stale repair head or wrong branch"; return 1',
@@ -733,6 +739,7 @@ export type CodingJobOutcome = {
   base: string | null;
   pushed: boolean;
   headSha?: string;
+  startSha?: string;
   log?: string;
 };
 
@@ -944,6 +951,7 @@ export async function runCodingJob(
     base: value.base || null,
     pushed: repair ? Boolean(repairedHead) : value.pushed,
     ...(repairedHead ? { headSha: repairedHead } : {}),
+    ...(value.startSha ? { startSha: value.startSha } : {}),
     ...(status === 'completed' ? {} : { log: value.log }),
   };
 }

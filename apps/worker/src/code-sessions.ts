@@ -235,6 +235,7 @@ export function createCodeSessionActivities(
     configuration: Exclude<ExecutionConfiguration, { mode: 'off' }>;
   },
 ): CodeSessionActivities {
+  const autoMode = (workspaceId: string) => runtime.transaction(workspaceId, commonCompatibility, tx => isAutoMode(tx));
   const services = codingRunServices(runtime);
   let reads: ReturnType<typeof githubChatReads> | undefined;
 
@@ -560,7 +561,7 @@ export function createCodeSessionActivities(
         activeMs,
       });
 
-      return { outcome, activeMs };
+      return { outcome, activeMs, ...(stage === 'verify' ? { headSha: job.startSha } : {}) };
     },
 
     async openCodeSessionInboxRequest(workspaceId, sessionId, payload) {
@@ -788,7 +789,7 @@ export function createCodeSessionActivities(
       return { verdicts, approved: allApproved, activeMs };
     },
 
-    codeSessionAutoReview: workspaceId => runtime.transaction(workspaceId, commonCompatibility, tx => isAutoMode(tx)),
+    codeSessionAutoMode: autoMode,
 
     async mergeCodeSessionPullRequest(workspaceId, sessionId, approval) {
       const session = await readCodeSessionSystem(runtime, workspaceId, sessionId);
@@ -819,10 +820,10 @@ export function createCodeSessionActivities(
           : undefined;
       const head = await readSessionPullHead(github.token, session);
       let approved: string | null;
-      if (approval === 'auto') {
-        const auto = await runtime.transaction(workspaceId, commonCompatibility, tx => isAutoMode(tx));
+      if ('auto' in approval) {
+        const auto = await autoMode(workspaceId);
         const current = await readCodeSessionSystem(runtime, workspaceId, sessionId);
-        approved = auto && current.stage === 'merging' ? head : null;
+        approved = auto && current.stage === 'merging' ? approval.headSha : null;
       } else {
         const state = await readCodeSessionRequestForWorker(runtime, workspaceId, sessionId, approval.requestId);
         approved =

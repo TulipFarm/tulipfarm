@@ -9,6 +9,7 @@ import { Client, Connection } from '@temporalio/client';
 import { NativeConnection, Worker } from '@temporalio/worker';
 import { codeSession, codeSessionSignal } from '../src/code-session-workflows.ts';
 
+const verifiedHead = 'b'.repeat(40);
 const answers = {
   'plan-approval': { kind: 'plan-approval', decision: 'approve' },
   'pr-approval': { kind: 'pr-approval', decision: 'open-pr' },
@@ -53,6 +54,7 @@ function sessionActivities(options, answer) {
       },
       runCodeSessionStage: async (_workspaceId, _sessionId, stage) => ({
         activeMs: 0,
+        ...(stage === 'verify' ? { headSha: verifiedHead } : {}),
         outcome:
           stage === 'brainstorm' || stage === 'plan'
             ? { kind: 'plan', title: 'Fix login', summary: 'Fix it', markdown: '# Fix it' }
@@ -67,7 +69,7 @@ function sessionActivities(options, answer) {
           answer: null,
         };
         requests.set(request.id, request);
-        await answer(request.id, answers[payload.kind]);
+        await answer(request.id, options[payload.kind] ?? answers[payload.kind]);
         return request;
       },
       readCodeSessionRequestState: async (_workspaceId, _sessionId, id) => ({
@@ -79,10 +81,11 @@ function sessionActivities(options, answer) {
         return { status: 'opened', number: 7, url: 'https://github.com/octo/site/pull/7' };
       },
       runCodeSessionReviews: async () => ({ verdicts: [], approved: true, activeMs: 0 }),
-      codeSessionAutoReview: async () => options.auto(session.stage),
+      codeSessionAutoMode: async () => options.auto(session.stage),
       mergeCodeSessionPullRequest: async (_workspaceId, _sessionId, approval) => {
-        seen.merges.push(approval === 'auto' ? 'auto' : typeof approval);
-        return { status: options.merge ?? 'merged', message: options.merge ?? 'Merged' };
+        seen.merges.push(approval.auto ? `auto:${approval.headSha === verifiedHead}` : typeof approval);
+        const status = approval.auto ? (options.merge ?? 'merged') : 'merged';
+        return { status, message: status };
       },
     },
   };
@@ -140,7 +143,7 @@ test('a coding session asks at each step only while the workspace asks', { timeo
     assert.deepEqual(await run({ auto: () => true }), {
       requests: [],
       drafts: [false],
-      merges: ['auto'],
+      merges: ['auto:true'],
       stage: 'merged',
     });
   });
@@ -164,8 +167,16 @@ test('a coding session asks at each step only while the workspace asks', { timeo
     assert.deepEqual(await run({ auto: () => true, merge: 'conflict' }), {
       requests: ['stuck'],
       drafts: [false],
-      merges: ['auto', 'auto', 'auto'],
+      merges: ['auto:true', 'auto:true', 'auto:true'],
       stage: 'stopped',
+    });
+  });
+  await t.test('Auto asks for the merge after the pull request changed since verification', async () => {
+    assert.deepEqual(await run({ auto: () => true, merge: 'blocked', stuck: { kind: 'stuck', decision: 'retry' } }), {
+      requests: ['stuck', 'merge-approval'],
+      drafts: [false],
+      merges: ['auto:true', 'object'],
+      stage: 'merged',
     });
   });
 });

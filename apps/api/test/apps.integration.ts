@@ -282,6 +282,17 @@ test('app routes answer members by role and repeat safely', { timeout: 60000 }, 
   assert.equal(unapproved.body.failure.code, 'approval-required');
   assert.equal((await http(reader, 'POST', `/${appId}/publish`, publish)).status, 403);
 
+  const rejected = await http(admin, 'POST', `/${appId}/approval`, { requestId: randomUUID(), decision: 'reject' });
+  assert.equal(rejected.body.approval.state, 'rejected');
+  await setReviewMode('auto');
+  assert.equal(
+    (await http(editor, 'POST', `/${appId}/approval-request`, { requestId: randomUUID() })).status,
+    403,
+    'asking again in Auto does not clear a rejection',
+  );
+  assert.equal((await http(editor, 'POST', `/${appId}/publish`, publish)).body.failure.code, 'approval-required');
+  await setReviewMode('legacy');
+
   const asked = await http(editor, 'POST', `/${appId}/approval-request`, {
     requestId: '44444444-4444-4444-8444-444444444444',
   });

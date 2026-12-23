@@ -11,9 +11,10 @@ Status: accepted
 - Every review step reads the workspace's review mode on the server. In Auto it applies the work; in Ask it keeps its card.
 - The runtime facts of each chat carry `permissionMode`. It only guides wording. The server checks decide.
 - Auto applies rows, comments and reminders even when the chat used outside content, such as a web page. This removes a stop against prompt injection, and is the cost of never asking.
-- A public app goes live with `approval_state='approved'` and no `approval_by`: policy approved it, not a person. An app an admin rejected stays blocked.
-- A coding session starts its plan, opens its pull request as ready and merges it. After three refused merges it stops and asks.
+- A public app goes live with `approval_state='approved'` and no `approval_by`: policy approved it, not a person. An app an admin rejected stays blocked until an admin approves it; asking again does not clear the rejection.
+- A coding session starts its plan, opens its pull request as ready and merges the commit it verified. If that commit is no longer the head, or after three merge conflicts, it stops and asks.
 - A package installs after its last required answer. New workflows start active, and an edited workflow that was running keeps running.
+- An agent that takes a Slack channel from another agent does so without a second confirmation, and Bud names the replaced agent.
 - When several teams could give an agent access to a table, the agent author picks one instead of asking.
 - A chat's own earlier table changes no longer block its next ones. Another chat's change still does. Reading a table waits up to 20 seconds for a change the same chat queued.
 

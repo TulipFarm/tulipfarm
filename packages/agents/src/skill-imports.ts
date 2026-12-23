@@ -32,7 +32,7 @@ import {
 import { createSkillSourceReader, resolveSkillSource } from './skill-import-sources.ts';
 import { isSkillScript, reviewSkillPackage, type SkillSafetyReviewer } from './skill-package-review.ts';
 import { requireOwnDefinitionSources } from './draft-sources.ts';
-import { workspaceSkillReceiptSchema } from './workspace-skill-contracts.ts';
+import { WorkspaceSkillError, workspaceSkillReceiptSchema } from './workspace-skill-contracts.ts';
 import { requireSavedSkillSources } from './skill-sources.ts';
 import { skillHistoryPageSchema, skillHistoryQuerySchema } from './skill-import-contracts.ts';
 
@@ -410,30 +410,32 @@ export function createSkillImports(
     try {
       if (claimed.phase === 'reviewing') {
         const candidates = claimed.candidates;
+        let available = false;
         for (const candidate of candidates) {
           if (!claimed.selected.includes(candidate.id)) continue;
           await live();
           const prepared = await worker.objects.readPrepared(workspaceId, claimed.actor, candidate.id);
+          const runnable =
+            prepared.package.manifest.files.some(file => isSkillScript(file.path)) && (await worker.runtimeAvailable());
+          available ||= runnable;
           const { report } = await reviewSkillPackage(
             candidate.id,
             prepared.package,
             prepared.files,
             worker.review(workspaceId, claimed.actor, id),
-            prepared.package.manifest.files.some(file => isSkillScript(file.path))
-              ? await worker.runtimeAvailable()
-              : false,
+            runnable,
           );
           candidate.report = report;
         }
-        await transaction(workspaceId, claimed.actor, 'write', async (tx, actor) => {
+        await transaction(workspaceId, claimed.actor, 'write', async (tx, actor, bound) => {
           const row = await load(tx, actor, id);
           if (row.status !== claimed.phase || row.expired) throw new SkillPackageError('import-expired');
           await tx.client.query(
             `UPDATE ${relation(tx, 'tf_skill_imports')} SET status='ready',candidates=$2,digest=$3 WHERE id=$1`,
             [id, JSON.stringify(candidates), skillDefinitionRevision({ input: claimed.input, candidates })],
           );
+          await installInAuto(workspaceId, tx, actor, bound, id, available);
         });
-        await installInAuto(workspaceId, claimed.actor, id);
         return;
       }
       if (!claimed.input.url) throw new SkillPackageError('source-unsupported');
@@ -615,37 +617,47 @@ export function createSkillImports(
     }
     return receipts;
   }
-  async function installInAuto(workspaceId: string, member: HumanActor, id: string) {
-    const snapshot = await read(workspaceId, member, id);
-    if (snapshot.input.reviewFirst || !snapshot.digest) return;
+  async function installInAuto(
+    workspaceId: string,
+    tx: AgentTransaction,
+    actor: HumanActor,
+    bound: AgentStorage,
+    id: string,
+    available: boolean,
+  ) {
+    const policy = await readReviewPolicy(tx);
+    const row = await load(tx, actor, id);
+    if (policy.mode !== 'auto' || skillImportInputSchema.parse(row.input).reviewFirst) return;
     const input = {
-      digest: snapshot.digest,
-      selected: snapshot.selected,
+      digest: z.string().parse(row.digest),
+      selected: z.array(uuidSchema).parse(row.selected),
       acknowledgeWarnings: false,
       replaceLocalChanges: false,
     };
-    const available = await scriptRuntime(snapshot, input.selected);
+    await tx.client.query('SAVEPOINT skill_import_install');
     try {
-      await transaction(workspaceId, member, 'write', async (tx, actor, bound) => {
-        const row = await load(tx, actor, id);
-        const policy = await readReviewPolicy(tx);
-        if (row.status !== 'ready' || policy.mode !== 'auto') return;
-        const receipts = await install(workspaceId, tx, actor, bound, row, input, available);
-        await tx.client.query(
-          `INSERT INTO ${relation(tx, 'tf_skill_import_decisions')} (import_id,membership_id,command_id,input,receipts) VALUES ($1,$2,$3,$4,$5)`,
-          [
-            id,
-            actor.membershipId,
-            randomUUID(),
-            { decision: 'workspace-policy', revision: policy.revision, digest: input.digest, selected: input.selected },
-            JSON.stringify(receipts),
-          ],
-        );
-        await tx.client.query(`UPDATE ${relation(tx, 'tf_skill_imports')} SET status='installed' WHERE id=$1`, [id]);
-      });
+      const receipts = await install(workspaceId, tx, actor, bound, row, input, available);
+      await tx.client.query(
+        `INSERT INTO ${relation(tx, 'tf_skill_import_decisions')} (import_id,membership_id,command_id,input,receipts) VALUES ($1,$2,$3,$4,$5)`,
+        [
+          id,
+          actor.membershipId,
+          randomUUID(),
+          { decision: 'workspace-policy', revision: policy.revision, digest: input.digest, selected: input.selected },
+          JSON.stringify(receipts),
+        ],
+      );
+      await tx.client.query(`UPDATE ${relation(tx, 'tf_skill_imports')} SET status='installed' WHERE id=$1`, [id]);
     } catch (error) {
-      if (!(error instanceof SkillPackageError) && !(error instanceof AccessDenied)) throw error;
+      if (
+        !(error instanceof SkillPackageError) &&
+        !(error instanceof WorkspaceSkillError) &&
+        !(error instanceof AccessDenied)
+      )
+        throw error;
+      await tx.client.query('ROLLBACK TO SAVEPOINT skill_import_install');
     }
+    await tx.client.query('RELEASE SAVEPOINT skill_import_install');
   }
   async function approve(workspaceId: string, user: string, id: string, value: unknown) {
     const input = skillImportDecisionSchema.parse(value);

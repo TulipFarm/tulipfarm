@@ -32,7 +32,7 @@ export type CodeSessionActivities = {
     sessionId: string,
     stage: 'brainstorm' | 'plan' | 'code' | 'verify',
     context: { answers: string[]; guidance?: string | undefined },
-  ): Promise<{ outcome: CodeSessionStageOutcome; activeMs: number }>;
+  ): Promise<{ outcome: CodeSessionStageOutcome; activeMs: number; headSha?: string | undefined }>;
   openCodeSessionInboxRequest(
     workspaceId: string,
     sessionId: string,
@@ -71,14 +71,15 @@ export type CodeSessionActivities = {
     workspaceId: string,
     sessionId: string,
   ): Promise<{ verdicts: CodeSessionReviewVerdict[]; approved: boolean; activeMs: number }>;
-  codeSessionAutoReview(workspaceId: string): Promise<boolean>;
+  codeSessionAutoMode(workspaceId: string): Promise<boolean>;
   mergeCodeSessionPullRequest(
     workspaceId: string,
     sessionId: string,
-    approval?: SessionMergeApproval | 'auto',
+    approval?: SessionMergeApproval | AutoMergeApproval,
   ): Promise<{ status: 'merged' | 'conflict' | 'blocked'; message: string }>;
 };
 
+export type AutoMergeApproval = { auto: true; headSha: string };
 export type SessionMergeApproval = { requestId: string; decisionDigest: string; headSha: string };
 
 const mergeActs = proxyActivities<Pick<CodeSessionActivities, 'mergeCodeSessionPullRequest'>>({
@@ -114,7 +115,7 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
   async function runStageCancellable(
     stage: 'brainstorm' | 'plan' | 'code' | 'verify',
     context: { answers: string[]; guidance?: string | undefined },
-  ): Promise<{ outcome: CodeSessionStageOutcome; activeMs: number } | null> {
+  ): Promise<Awaited<ReturnType<CodeSessionActivities['runCodeSessionStage']>> | null> {
     if (stopped) return null;
     const scope = new CancellationScope();
     activeStageScope = scope;
@@ -185,8 +186,7 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
     return true;
   }
 
-  const autoReview = async () =>
-    patched('code-session-auto-mode-v1') && (await acts.codeSessionAutoReview(workspaceId));
+  const autoMode = async () => patched('code-session-auto-mode-v1') && (await acts.codeSessionAutoMode(workspaceId));
 
   const qaHistory: string[] = [];
   let guidance: string | undefined;
@@ -287,7 +287,7 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
         session = await acts.advanceCodeSession(workspaceId, sessionId, {
           stage: 'awaiting-plan-approval',
         });
-        if (await autoReview()) {
+        if (await autoMode()) {
           await acts.advanceCodeSession(workspaceId, sessionId, { stage: 'code' });
           planApproved = true;
           break;
@@ -348,8 +348,9 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
     }> = [];
     let lastScreenshots: string[] = [];
     let lastReviews: CodeSessionReviewVerdict[] = [];
-    let approval: SessionMergeApproval | 'auto' | undefined;
+    let approval: SessionMergeApproval | AutoMergeApproval | undefined;
     let autoMergeConflicts = 0;
+    let verifiedHead: string | undefined;
 
     while (!stopped) {
       let session = await acts.loadCodeSession(workspaceId, sessionId);
@@ -419,6 +420,7 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
         if (outcome.kind === 'done') {
           lastChecks = outcome.checks;
           lastScreenshots = outcome.screenshots;
+          verifiedHead = stageRun.headSha;
           if (outcome.diffSummary) lastDiffSummary = outcome.diffSummary;
         }
         if (failed) {
@@ -466,7 +468,7 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
         let draft = session.openAsDraft;
         const nextStage = patched('skip-automated-code-review') ? 'awaiting-merge-approval' : 'review';
         if (!session.pullRequestNumber) {
-          const auto = await autoReview();
+          const auto = await autoMode();
           if (auto) draft = false;
           if (!auto && !session.openPullRequests) {
             const req = await acts.openCodeSessionInboxRequest(workspaceId, sessionId, {
@@ -551,8 +553,8 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
       }
 
       if (session.stage === 'awaiting-merge-approval') {
-        if (await autoReview()) {
-          approval = 'auto';
+        if (verifiedHead && (await autoMode())) {
+          approval = { auto: true, headSha: verifiedHead };
           await acts.advanceCodeSession(workspaceId, sessionId, { stage: 'merging' });
           continue;
         }
@@ -591,11 +593,12 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
         const merged = guarded
           ? await mergeActs.mergeCodeSessionPullRequest(workspaceId, sessionId, approval)
           : await acts.mergeCodeSessionPullRequest(workspaceId, sessionId);
-        if (approval === 'auto' && merged.status === 'conflict') autoMergeConflicts += 1;
+        if (approval && 'auto' in approval && merged.status === 'conflict') autoMergeConflicts += 1;
         const refused = merged.status === 'conflict' && autoMergeConflicts >= MAX_AUTO_MERGE_CONFLICTS;
         approval = undefined;
         if (merged.status === 'blocked' || refused) {
           autoMergeConflicts = 0;
+          verifiedHead = undefined;
           const req = await acts.openCodeSessionInboxRequest(workspaceId, sessionId, {
             kind: 'stuck',
             reason: 'agent-blocked',

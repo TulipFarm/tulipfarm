@@ -122,6 +122,14 @@ test('Auto installs a reviewed import by itself and stops only for a found risk 
   await imports.process(w.id, several.id);
   assert.equal((await imports.read(w.id, actor, several.id)).receipts.length, 1);
   skills = [skill('one')];
+  const decisions = qualified(w.names.schema, 'tf_skill_import_decisions');
+  await f.db.platform.query(`ALTER TABLE ${decisions} ADD CONSTRAINT stop_install CHECK (false) NOT VALID`);
+  const interrupted = randomUUID();
+  await imports.begin(w.id, actor, interrupted, { url: 'https://example.com/SKILL.md' });
+  await imports.process(w.id, interrupted);
+  await assert.rejects(imports.process(w.id, interrupted));
+  assert.equal((await imports.read(w.id, actor, interrupted)).status, 'failed');
+  await f.db.platform.query(`ALTER TABLE ${decisions} DROP CONSTRAINT stop_install`);
   for (const value of ['ask', 'legacy']) {
     await mode(value);
     assert.equal((await run()).status, 'discovered', value);
