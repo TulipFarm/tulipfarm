@@ -13,6 +13,7 @@ import {
   auditWorkflow,
   disabledReasonColumn,
   workflowActiveSponsorshipCommonVersion,
+  workflowDeclinedRunsCommonVersion,
 } from './authorization.ts';
 import { changeGrant, listGrants, sharingCandidates } from './sharing.ts';
 import { afterCommit } from '@tulipfarm/workspace-storage/runtime';
@@ -1505,6 +1506,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
       await authorizeSources(tx, current.definition, recipient);
     }
   }
+  const recordsResponder = (tx: WorkflowTransaction) => tx.commonVersion >= workflowDeclinedRunsCommonVersion;
   async function respond(workspaceId: string, user: string, workflowId: string, runId: string, value: unknown) {
     const input = parseToolInput(
       z.strictObject({ stepId: z.string().max(48), responseId: idSchema, output: payloadSchema }),
@@ -1527,8 +1529,14 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
       const current = await read(tx, workflowId);
       if (!current.enabled) throw new WorkflowConflict('workflow-disabled');
       await tx.client.query(
-        `UPDATE ${table(tx, 'tf_workflow_steps')} SET status='completed',output=$3,response_id=$4 WHERE run_id=$1 AND step_id=$2`,
-        [runId, input.stepId, JSON.stringify(input.output), input.responseId],
+        `UPDATE ${table(tx, 'tf_workflow_steps')} SET status='completed',output=$3,response_id=$4${recordsResponder(tx) ? ',responded_by=$5' : ''} WHERE run_id=$1 AND step_id=$2`,
+        [
+          runId,
+          input.stepId,
+          JSON.stringify(input.output),
+          input.responseId,
+          ...(recordsResponder(tx) ? [actor.membershipId] : []),
+        ],
       );
       await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='running' WHERE id=$1`, [runId]);
       await auditWorkflow(tx, actor.membershipId, 'workflow.respond', runId);
@@ -1634,7 +1642,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     );
     const completedSteps = (
       await tx.client.query(
-        `SELECT step_id,output FROM ${table(tx, 'tf_workflow_steps')} WHERE run_id=$1 AND status='completed' ORDER BY ordinal`,
+        `SELECT step_id,output${recordsResponder(tx) ? ',responded_by' : ''} FROM ${table(tx, 'tf_workflow_steps')} WHERE run_id=$1 AND status='completed' ORDER BY ordinal`,
         [sourceRunId],
       )
     ).rows;
@@ -1644,8 +1652,8 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
       const ordinal = targetOrdinal.get(stepId);
       if (ordinal === undefined) continue;
       await tx.client.query(
-        `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status,output) VALUES ($1,$2,$3,'completed',$4)`,
-        [newRunId, stepId, ordinal, JSON.stringify(row.output)],
+        `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status,output${recordsResponder(tx) ? ',responded_by' : ''}) VALUES ($1,$2,$3,'completed',$4${recordsResponder(tx) ? ',$5' : ''})`,
+        [newRunId, stepId, ordinal, JSON.stringify(row.output), ...(recordsResponder(tx) ? [row.responded_by] : [])],
       );
     }
     const httpSteps = new Set(targetDefinition.steps.filter(step => step.kind === 'http').map(step => step.id));

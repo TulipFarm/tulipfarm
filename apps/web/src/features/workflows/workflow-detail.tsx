@@ -386,7 +386,9 @@ function WorkflowRunSteps({
           <li key={step.stepId} className="min-w-0 space-y-1 py-2 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-medium text-foreground">{step.stepId.replaceAll('_', ' ')}</p>
-              <span className="text-xs text-muted-foreground">{stepStatusLabel(run.status, step.status)}</span>
+              <span className="text-xs text-muted-foreground">
+                {stepStatusLabel(run.status, step.status, step === run.steps.at(-1))}
+              </span>
             </div>
             {stepNote(step.output) && <p className="text-xs text-muted-foreground">{stepNote(step.output)}</p>}
             {step.output !== null && (

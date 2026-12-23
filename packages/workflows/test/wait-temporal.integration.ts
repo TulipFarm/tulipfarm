@@ -219,7 +219,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       );
       await Promise.all(stalled.map(wake));
       await settled(lost);
-      assert.equal((await run(review, lost)).status, 'completed');
+      assert.equal((await run(review, lost)).status, 'declined');
 
       const routed = await create('Routed delay', [
         {

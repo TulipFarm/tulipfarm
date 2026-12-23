@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { AccessDenied, type AuthorizationTransaction } from '@tulipfarm/access';
-import { hasGrant } from './authorization.ts';
+import { hasGrant, workflowDeclinedRunsCommonVersion } from './authorization.ts';
 import { log } from '@tulipfarm/observability';
 import {
   isTableStep,
@@ -13,6 +13,7 @@ import {
   resolveValue,
   runCondition,
   ConditionIncomparable,
+  declinedStep,
   nextStep,
   transform,
   runTriggerKey,
@@ -290,7 +291,8 @@ export function createWorkflowExecution(deps: {
         for (const row of rows)
           if (row.status === 'completed') outputs.set(z.string().parse(row.step_id), payloadSchema.parse(row.output));
         outputs.set(runTriggerKey, startedBy ? { id: startedBy.id, kind: startedBy.kind } : manualRunTrigger);
-        const next = nextStep(definition.steps, outputs);
+        const declined = declinedStep(definition.steps, outputs) !== null;
+        const next = declined ? null : nextStep(definition.steps, outputs);
         if (
           raw.recovery_proof &&
           ((raw.recovery_step && outputs.has(raw.recovery_step)) || (!next && raw.recovery_probe))
@@ -300,9 +302,15 @@ export function createWorkflowExecution(deps: {
           if (raw.recovery_notified) await resolveWorkflowFailureNotification(tx, workflowId);
         }
         if (!next) {
-          await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='completed' WHERE id=$1`, [
-            work.runId,
-          ]);
+          const [status, error] = !declined
+            ? ['completed', null]
+            : tx.commonVersion >= workflowDeclinedRunsCommonVersion
+              ? ['declined', null]
+              : ['cancelled', 'request-declined'];
+          await tx.client.query(
+            `UPDATE ${table(tx, 'tf_workflow_runs')} SET status=$2,error=COALESCE($3,error) WHERE id=$1`,
+            [work.runId, status, error],
+          );
           await resolveWorkflowFailureNotification(tx, idSchema.parse(raw.workflow_id));
           return { kind: 'done' };
         }

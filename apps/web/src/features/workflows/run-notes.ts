@@ -8,6 +8,7 @@ import {
   resolveValue,
   payloadSchema,
   type Definition,
+  type receiptSchema,
   type runSchema,
 } from '@tulipfarm/workflows/contracts';
 import { runInputPaths } from './run-input.ts';
@@ -37,7 +38,16 @@ const when = (iso: string) =>
     timeZoneName: 'short',
   });
 
-export function runNote(run: Pick<z.infer<typeof runSchema>, 'source' | 'status' | 'input' | 'error'>) {
+export function runNote(
+  run: Pick<z.infer<typeof runSchema>, 'source' | 'status' | 'input' | 'error'> & {
+    steps?: z.infer<typeof receiptSchema>[];
+  },
+) {
+  const declined = run.status === 'declined' ? run.steps?.at(-1) : undefined;
+  if (declined) {
+    const step = declined.stepId.replaceAll('_', ' ');
+    return `${declined.respondedBy ? `${declined.respondedBy.name} declined the request` : 'The request was declined'} at ${step}. No later steps ran.`;
+  }
   if (run.source === 'row') return rowNote(run);
   if (run.source === 'github')
     return run.status === 'skipped' && run.error === 'github-repository-not-connected'
@@ -195,8 +205,8 @@ type RunStatus = z.infer<typeof runSchema>['status'];
 
 export const runIsLive = (status: RunStatus) => unfinishedStatuses.some(live => live === status);
 
-export function stepStatusLabel(runStatus: RunStatus, stepStatus: 'waiting' | 'completed') {
-  if (stepStatus === 'completed') return 'Completed';
+export function stepStatusLabel(runStatus: RunStatus, stepStatus: 'waiting' | 'completed', last = false) {
+  if (stepStatus === 'completed') return runStatus === 'declined' && last ? 'Declined' : 'Completed';
   if (runIsLive(runStatus)) return 'Waiting';
   return runStatus === 'failed' ? 'Failed' : runStatus === 'cancelled' ? 'Cancelled' : 'Stopped';
 }

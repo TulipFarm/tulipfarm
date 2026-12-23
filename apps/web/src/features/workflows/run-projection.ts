@@ -66,7 +66,16 @@ export function workflowRunStates({
       continue;
     }
     const eligible = required.every(([id, branch]) => choices.get(id!) === branch);
-    states[step.id] = blame && eligible ? 'failed' : next && eligible ? 'next' : live || failed ? 'pending' : 'unknown';
+    states[step.id] =
+      run.status === 'declined'
+        ? 'skipped'
+        : blame && eligible
+          ? 'failed'
+          : next && eligible
+            ? 'next'
+            : live || failed
+              ? 'pending'
+              : 'unknown';
     next = false;
     blame = false;
   }

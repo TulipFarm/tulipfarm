@@ -233,7 +233,7 @@ export async function recordWorkflowFailure(
       await tx.client.query(
         `SELECT status FROM ${table(tx, 'tf_workflow_runs')}
          WHERE workflow_id=$1
-           AND status IN ('completed','failed')
+           AND status IN ('completed','declined','failed')
            AND NOT (status='failed' AND error=ANY($3::text[]))
            AND created_at >= COALESCE((
              SELECT max(created_at) FROM ${table(tx, 'tf_audit_events')}
