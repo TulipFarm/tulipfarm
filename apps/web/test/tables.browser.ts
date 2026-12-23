@@ -45,6 +45,7 @@ const memberId = randomUUID(),
   teamId = randomUUID(),
   chatId = randomUUID(),
   proposalId = randomUUID(),
+  refusedProposalId = randomUUID(),
   turnId = randomUUID(),
   tableId = randomUUID(),
   membersTableId = randomUUID();
@@ -270,6 +271,7 @@ let listStatus = 200,
   dropRecord = false,
   listDelay = 0;
 let effectsStatus = 200;
+const outcomeRequests: (string | undefined)[] = [];
 const governance = {
   actorMembershipId: memberId,
   members: [{ id: memberId, userId: 'ada', role: 'admin', name: 'Ada', email: 'ada@example.com' }],
@@ -414,8 +416,10 @@ try {
           view.status = view.cancelled ? 'cancelled' : 'approved';
         }
         json = view;
-      } else if (path.endsWith('/outcome')) json = { kind: 'proposal' };
-      else if (readStatus !== 200)
+      } else if (path.endsWith('/outcome')) {
+        outcomeRequests.push(path.split('/').at(-2));
+        json = { kind: 'proposal' };
+      } else if (readStatus !== 200)
         return route.fulfill({ status: readStatus, json: { error: 'proposal-unavailable' } });
       else if (path.endsWith('/effects')) {
         if (effectsStatus !== 200)
@@ -670,6 +674,7 @@ try {
                 status: 'completed',
                 ...(liveTurn ? { activityStatus: 'waiting' } : {}),
               },
+              { id: refusedProposalId, tool: 'tables.propose', status: 'completed', tableNotProposed: true },
             ],
           },
         ],
@@ -752,6 +757,7 @@ try {
   effectsStatus = 503;
   await card.getByRole('button', { name: 'Try again', exact: true }).click();
   await card.getByRole('button', { name: 'Apply changes', exact: true }).waitFor();
+  assert.deepEqual([...new Set(outcomeRequests)], [proposalId], 'A refused proposal is not looked up');
   assert.equal(await card.getByRole('button', { name: 'Apply changes', exact: true }).isDisabled(), true);
   await card.getByRole('button', { name: 'Approval details', exact: true }).click();
   await card.getByRole('button', { name: /^Row effects/ }).click();

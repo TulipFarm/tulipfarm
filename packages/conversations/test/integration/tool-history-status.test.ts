@@ -177,3 +177,38 @@ test('expected table proposal answers show their reason, and only real errors sh
     await f.close();
   }
 });
+
+test('history marks a table call that stored no proposal', async () => {
+  const f = await conversationFixture();
+  try {
+    const w = f.workspace;
+    for (const { result, marked } of [
+      { result: { error: 'table-linked', instruction: 'x' }, marked: true },
+      { result: { status: 'blocked', records: [], total: 1 }, marked: undefined },
+    ]) {
+      const chatId = randomUUID();
+      await f.store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+      const sent = await f.store.send(w.id, w.userId, chatId, {
+        commandId: randomUUID(),
+        messageId: randomUUID(),
+        parts: [{ kind: 'text', text: 'Archive the table' }],
+      });
+      const executor = createConversationExecutor(f.runtime, async ({ executeTool }) => {
+        await executeTool('tables.propose', false, async () => ({ result, sources: [] }), [], {
+          tool: 'tables.propose',
+          input: '{}',
+        });
+        return 'Nothing changed.';
+      });
+      assert.equal(
+        await executor.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 }),
+        'completed',
+      );
+      const [tool] = (await f.store.history(w.id, w.userId, chatId)).messages[0].tools;
+      assert.equal(tool.status, 'completed');
+      assert.equal(tool.tableNotProposed, marked);
+    }
+  } finally {
+    await f.close();
+  }
+});

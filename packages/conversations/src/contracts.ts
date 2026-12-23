@@ -435,6 +435,7 @@ export const toolReceiptSchema = z.object({
   api: apiCallReceiptSchema.nullable().optional(),
   execution: executionReceiptSchema.nullable().optional(),
   browserNotOpened: z.literal(true).optional(),
+  tableNotProposed: z.literal(true).optional(),
   codingRun: z.literal(true).optional(),
   knowledge: knowledgeActivitySchema.nullable().optional(),
   fileId: uuidSchema.optional(),

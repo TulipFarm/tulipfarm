@@ -12,6 +12,8 @@ import {
   toolObservation,
   toolOutcome,
 } from '../src/tools.ts';
+import { formatUnpublishedTableSignal } from '../src/unpublished-table-signal.ts';
+import { telemetryErrorCode } from '@tulipfarm/observability';
 import { nativeChatTools } from '../src/native-tools.ts';
 import { createChatToolGuard } from '../src/chat-tool-guard.ts';
 import { apiCallSources, resultSources } from '../src/tool-sources.ts';
@@ -287,6 +289,16 @@ test('chat can plan work, but cannot set the plan budget, and saved agents canno
     discoverTools({ kind: 'agent', tools: ['agents.list'] }).some(tool => tool.name.startsWith('plans.')),
     false,
   );
+});
+
+test('a table still being created is waiting, and one that failed to be created is a failure', () => {
+  const execution = { proposalId: randomUUID(), errorCode: null, displayName: 'PRIVATE' };
+  const observed = (phase: string) =>
+    toolObservation(formatUnpublishedTableSignal(randomUUID(), { ...execution, phase }), 'schema.status');
+  assert.deepEqual(observed('applying'), { outcome: 'waiting', errorCode: 'table-still-applying' });
+  assert.deepEqual(observed('blocked'), { outcome: 'result_error', errorCode: 'table-creation-failed' });
+  for (const code of ['table-still-applying', 'table-creation-failed', 'proposal-unavailable'])
+    assert.equal(telemetryErrorCode(code), code);
 });
 
 test('tool outcomes include returned failures and waiting without using payload values as labels', () => {

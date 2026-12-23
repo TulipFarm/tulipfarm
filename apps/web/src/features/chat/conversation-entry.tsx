@@ -668,7 +668,7 @@ export function ConversationTools({
         ),
       )}
       {message.tools
-        .filter(tool => tool.status === 'completed' && tool.tool === 'tables.propose')
+        .filter(tool => tool.status === 'completed' && tool.tool === 'tables.propose' && !tool.tableNotProposed)
         .map(tool => (
           <TableProposalCard
             key={tool.id}
