@@ -316,6 +316,7 @@ jobs:
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/api-calls-task.integration.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/table-approval.integration.ts
             pnpm --filter @tulipfarm/tables exec node --test --test-concurrency=1 test/integration/activation-retry.test.ts
+            pnpm --filter @tulipfarm/knowledge exec node --test --test-concurrency=1 test/github-access.integration.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/task-data-scope.integration.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-name-pattern='table enrollment' test/setup.integration.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/activation-replacement.integration.ts

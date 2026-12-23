@@ -341,7 +341,8 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         );
         fake.account.revoked = true;
         fake.account.generation = 2;
-        assert.notEqual(await pass(), 'ready');
+        assert.equal(await pass(), 'retry');
+        assert.equal(await pass(), null, 'a revoked account is not tried again until it is reconnected');
         const source = await listed();
         assert.equal(source.connection, 'reconnect-required');
         assert.equal(source.accountId, accountId);
