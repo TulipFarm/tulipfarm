@@ -3,21 +3,25 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use temporalio_client::{ConnectionOptions, TlsOptions, Url};
-use tulipfarm_config::env_map_with_secret_files;
 use tulipfarm_keyring::{Keyring, parse_keyring};
 use tulipfarm_workspace_storage::WorkspaceMaintenanceConfig;
 
-const SECRET_FILE_VARS: &[&str] = &[
+pub const SECRET_FILE_VARS: &[&str] = &[
     "DATABASE_URL",
     "DATABASE_ADMIN_URL",
     "WORKSPACE_PROVISIONING_DATABASE_URL",
     "WORKSPACE_MIGRATION_REGISTRY_DATABASE_URL",
+    "WORKSPACE_AUTHORING_DATABASE_URL",
     "WORKSPACE_RUNTIME_KEY",
-    "WORKSPACE_RUNTIME_PREVIOUS_KEY",
+    "WORKSPACE_RUNTIME_PREVIOUS_KEYS",
     "WORKSPACE_MIGRATION_KEY",
-    "WORKSPACE_MIGRATION_PREVIOUS_KEY",
+    "WORKSPACE_MIGRATION_PREVIOUS_KEYS",
     "WORKSPACE_CONFIRMATION_KEY",
-    "WORKSPACE_CONFIRMATION_PREVIOUS_KEY",
+    "WORKSPACE_CONFIRMATION_PREVIOUS_KEYS",
+    "EMAIL_DELIVERY_KEY",
+    "EMAIL_DELIVERY_PREVIOUS_KEYS",
+    "INTEGRATION_CREDENTIAL_KEY",
+    "INTEGRATION_CREDENTIAL_PREVIOUS_KEYS",
     "TEMPORAL_API_KEY",
     "TULIPFARM_OBJECT_STORAGE_ACCESS_KEY_ID",
     "TULIPFARM_OBJECT_STORAGE_SECRET_ACCESS_KEY",
@@ -25,6 +29,19 @@ const SECRET_FILE_VARS: &[&str] = &[
     "TULIPFARM_SOUL_WRITE_SECRET_ACCESS_KEY",
     "TULIPFARM_SOUL_READ_ACCESS_KEY_ID",
     "TULIPFARM_SOUL_READ_SECRET_ACCESS_KEY",
+    "R2_SECRET_ACCESS_KEY",
+    "R2_SOUL_READ_SECRET_ACCESS_KEY",
+    "ANTHROPIC_API_KEY",
+    "OPENAI_API_KEY",
+    "XAI_API_KEY",
+    "GEMINI_API_KEY",
+    "GITHUB_COPILOT_TOKEN",
+    "TYPESAFE_API_KEY",
+    "AZURE_FOUNDRY_API_KEY",
+    "GITHUB_OAUTH_CLIENT_SECRET",
+    "GOOGLE_WORKSPACE_CLIENT_SECRET",
+    "CLOUD_TELEMETRY_OTLP_AUTHORIZATION",
+    "CLOUD_TELEMETRY_OTLP_HEADERS",
     "OTEL_EXPORTER_OTLP_HEADERS",
 ];
 
@@ -105,8 +122,7 @@ fn load_cli_env_files(
 }
 
 impl StorageWorkerConfig {
-    pub fn from_process_env() -> Result<Self> {
-        let mut env = env_map_with_secret_files(SECRET_FILE_VARS)?;
+    pub fn from_env_and_args(mut env: HashMap<String, String>) -> Result<Self> {
         load_cli_env_files(std::env::args(), &mut env)?;
         Self::from_env_map(env)
     }
@@ -219,6 +235,70 @@ fn parse_positive_usize(env: &HashMap<String, String>, key: &str, default: usize
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tulipfarm_config::load_secret_files_map;
+    use tulipfarm_keyring::{decrypt_versioned, encrypt_versioned};
+
+    #[test]
+    fn credentials_saved_before_a_key_rotation_decrypt_with_keys_from_files() -> Result<()> {
+        let mut env: HashMap<String, String> = [
+            ("WORKSPACE_PROVISIONING_DATABASE_URL", "postgres://db/app"),
+            (
+                "WORKSPACE_MIGRATION_REGISTRY_DATABASE_URL",
+                "postgres://db/app",
+            ),
+            ("WORKSPACE_DATABASE_ENDPOINT", "postgres://db"),
+            ("TULIPFARM_OBJECT_STORAGE_SOUL_BUCKET", "souls"),
+            ("TULIPFARM_OBJECT_STORAGE_REGION", "us-east-1"),
+        ]
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .into();
+        let prefixes = [
+            "WORKSPACE_RUNTIME",
+            "WORKSPACE_MIGRATION",
+            "WORKSPACE_CONFIRMATION",
+        ];
+        for (index, prefix) in prefixes.into_iter().enumerate() {
+            env.insert(format!("{prefix}_KEY_ID"), "old".to_owned());
+            env.insert(format!("{prefix}_KEY"), format!("{:064x}", index + 1));
+        }
+        let before = StorageWorkerConfig::from_env_map(env.clone())?;
+        let saved = [
+            &before.maintenance.runtime_keyring,
+            &before.maintenance.migration_keyring,
+            &before.maintenance.confirmation_keyring,
+            &before.migration_keyring,
+        ]
+        .map(|keyring| encrypt_versioned("password", &keyring.current, b"aad"));
+
+        let dir = std::env::temp_dir().join(format!(
+            "tulipfarm-storage-worker-rotation-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir)?;
+        for (index, prefix) in prefixes.into_iter().enumerate() {
+            let path = dir.join(prefix);
+            std::fs::write(&path, format!("{{\"old\":\"{:064x}\"}}\n", index + 1))?;
+            env.insert(format!("{prefix}_KEY_ID"), "new".to_owned());
+            env.insert(format!("{prefix}_KEY"), format!("{:064x}", index + 11));
+            env.insert(
+                format!("{prefix}_PREVIOUS_KEYS_FILE"),
+                path.display().to_string(),
+            );
+        }
+        load_secret_files_map(&mut env, SECRET_FILE_VARS)?;
+        std::fs::remove_dir_all(&dir)?;
+        let after = StorageWorkerConfig::from_env_map(env)?;
+        let keyrings = [
+            &after.maintenance.runtime_keyring,
+            &after.maintenance.migration_keyring,
+            &after.maintenance.confirmation_keyring,
+            &after.migration_keyring,
+        ];
+        for (keyring, saved) in keyrings.into_iter().zip(saved) {
+            assert_eq!(decrypt_versioned(&saved?, keyring, b"aad")?, "password");
+        }
+        Ok(())
+    }
 
     #[test]
     fn load_cli_env_files_parses_values_without_overriding_existing_env() -> Result<()> {

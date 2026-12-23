@@ -7,6 +7,15 @@ use crate::env_file::{MANAGED_SECRET_KEYS, format_env_file, generate_secrets, pa
 use crate::types::{CliMode, LauncherConfig};
 
 pub const DEFAULT_LOCAL_PORT: u16 = 3080;
+pub const COMPOSE_PROFILES: [&str; 3] = ["temporal", "public-web", "render"];
+
+pub fn unknown_profiles(names: &[String]) -> Vec<String> {
+    names
+        .iter()
+        .filter(|name| !COMPOSE_PROFILES.contains(&name.as_str()))
+        .cloned()
+        .collect()
+}
 
 const TEMPLATE_COMPOSE_YAML: &str = include_str!("../../../self-host/compose.yaml");
 const TEMPLATE_CADDYFILE: &str = include_str!("../../../self-host/Caddyfile");
@@ -130,9 +139,43 @@ pub fn build_compose_override_yaml(config: &LauncherConfig) -> String {
     format!("{}\n", lines.join("\n"))
 }
 
-pub fn ensure_secrets(existing: &BTreeMap<String, String>) -> BTreeMap<String, Option<String>> {
+fn move_old_smtp_settings(env: &mut BTreeMap<String, String>) {
+    let filled = |env: &BTreeMap<String, String>, name: &str| {
+        env.get(name).is_some_and(|value| !value.is_empty())
+    };
+    if !filled(env, "SMTP_HOST") {
+        return;
+    }
+    let mut take = |name| env.remove(name).filter(|value| !value.is_empty());
+    let password = take("SMTP_PASS");
+    let from = take("EMAIL_FROM").map(|value| {
+        value
+            .split_once('<')
+            .and_then(|(_, rest)| rest.split_once('>'))
+            .map_or(value.as_str(), |(address, _)| address)
+            .trim()
+            .to_string()
+    });
+    if password.is_none() && from.is_none() {
+        return;
+    }
+    if !filled(env, "ACS_CONNECTION_STRING") && !filled(env, "EMAIL_PROVIDER") {
+        env.insert("EMAIL_PROVIDER".to_string(), "smtp".to_string());
+    }
+    for (name, value) in [("SMTP_PASSWORD", password), ("SMTP_FROM_ADDRESS", from)] {
+        if !filled(env, name)
+            && let Some(value) = value
+        {
+            env.insert(name.to_string(), value);
+        }
+    }
+}
+
+pub fn prepare_env(existing: &BTreeMap<String, String>) -> BTreeMap<String, Option<String>> {
     let generated = generate_secrets();
-    let mut merged: BTreeMap<String, Option<String>> = existing
+    let mut current = existing.clone();
+    move_old_smtp_settings(&mut current);
+    let mut merged: BTreeMap<String, Option<String>> = current
         .iter()
         .map(|(k, v)| (k.clone(), Some(v.clone())))
         .collect();

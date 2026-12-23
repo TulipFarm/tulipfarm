@@ -8,13 +8,67 @@ use crate::docker::{
 };
 use crate::env_file::build_local_model_catalog;
 use crate::home::{
-    DEFAULT_LOCAL_PORT, ensure_secrets, locate_source_repo_root, materialize_home,
-    read_existing_env, read_launcher_config, resolve_tulipfarm_home,
+    COMPOSE_PROFILES, DEFAULT_LOCAL_PORT, locate_source_repo_root, materialize_home, prepare_env,
+    read_existing_env, read_launcher_config, resolve_tulipfarm_home, unknown_profiles,
 };
 use crate::types::{
     CliMode, CliRuntime, CommandFlags, DetectedLocalServer, DiscoveryReport, ExecStdio,
     LauncherConfig,
 };
+
+const WORKSPACE_ROLLOUT: [&str; 11] = [
+    "run",
+    "--rm",
+    "-T",
+    "--entrypoint",
+    "node",
+    "setup",
+    "--env-file=/setup/storage-worker.env",
+    "apps/database/src/cli.ts",
+    "workspace-rollout",
+    "--env",
+    "local",
+];
+
+const PUBLIC_WEB_ENDPOINTS: [(&str, &str); 2] = [
+    ("HUNTSMAN_ENDPOINT", "http://huntsman:8080"),
+    ("SEARXNG_ENDPOINT", "http://searxng:8080"),
+];
+
+fn has_profile(config: &LauncherConfig, name: &str) -> bool {
+    config.profiles.iter().any(|profile| profile == name)
+}
+
+fn read_startable_config(runtime: &CliRuntime, tulipfarm_home: &Path) -> Option<LauncherConfig> {
+    let mut config = read_launcher_config(tulipfarm_home)?;
+    let unknown = unknown_profiles(&config.profiles);
+    if !unknown.is_empty() {
+        runtime.output.err(&format!(
+            "Ignoring unknown Compose profiles: {}. Valid profiles: {}.",
+            unknown.join(", "),
+            COMPOSE_PROFILES.join(", ")
+        ));
+        config.profiles.retain(|name| !unknown.contains(name));
+    }
+    Some(config)
+}
+
+fn connect_public_web(
+    env: &mut BTreeMap<String, Option<String>>,
+    config: &LauncherConfig,
+    previous: Option<&LauncherConfig>,
+) {
+    let enabled = has_profile(config, "public-web");
+    let was_enabled = previous.is_some_and(|config| has_profile(config, "public-web"));
+    for (name, bundled) in PUBLIC_WEB_ENDPOINTS {
+        let current = env.get(name).cloned().flatten().unwrap_or_default();
+        if enabled && current.is_empty() {
+            env.insert(name.to_string(), Some(bundled.to_string()));
+        } else if !enabled && was_enabled && current == bundled {
+            env.remove(name);
+        }
+    }
+}
 
 fn public_url_for(config: &LauncherConfig) -> String {
     if config.mode == CliMode::Team
@@ -23,6 +77,25 @@ fn public_url_for(config: &LauncherConfig) -> String {
         return format!("https://{domain}");
     }
     format!("http://127.0.0.1:{}", config.port)
+}
+
+async fn wait_until_healthy(runtime: &CliRuntime, url: &str) -> bool {
+    runtime.output.out(&format!(
+        "Waiting for TulipFarm health check at {url}/v1/health..."
+    ));
+    let healthy = wait_for_health(
+        url,
+        runtime.health_timeout_ms,
+        runtime.health_poll_interval_ms,
+        runtime.http.as_ref(),
+    )
+    .await;
+    if !healthy {
+        runtime.output.err(&format!(
+            "Timed out waiting for {url}/v1/health. Run `tulipfarm logs api` to inspect startup."
+        ));
+    }
+    healthy
 }
 
 struct WizardResult {
@@ -269,7 +342,7 @@ pub async fn run_up_command(runtime: &CliRuntime, flags: &CommandFlags) -> i32 {
     }
 
     let tulipfarm_home = resolve_tulipfarm_home(&runtime.env, &runtime.home_dir);
-    let existing_config = read_launcher_config(&tulipfarm_home);
+    let existing_config = read_startable_config(runtime, &tulipfarm_home);
     let existing_env = read_existing_env(&tulipfarm_home);
     let first_run = existing_config.is_none();
 
@@ -337,7 +410,7 @@ pub async fn run_up_command(runtime: &CliRuntime, flags: &CommandFlags) -> i32 {
         return 1;
     }
 
-    let mut env_entries = ensure_secrets(&existing_env);
+    let mut env_entries = prepare_env(&existing_env);
     let mut configured_providers = existing_config
         .as_ref()
         .map_or_else(Vec::new, |cfg| cfg.configured_providers.clone());
@@ -378,6 +451,7 @@ pub async fn run_up_command(runtime: &CliRuntime, flags: &CommandFlags) -> i32 {
         repo_root,
         configured_providers,
     };
+    connect_public_web(&mut env_entries, &config, existing_config.as_ref());
 
     if mode == CliMode::Local {
         env_entries.insert("TULIPFARM_LOCAL_MODE".to_string(), Some("true".to_string()));
@@ -439,20 +513,7 @@ pub async fn run_up_command(runtime: &CliRuntime, flags: &CommandFlags) -> i32 {
     }
 
     let url = public_url_for(&config);
-    runtime.output.out(&format!(
-        "Waiting for TulipFarm health check at {url}/v1/health..."
-    ));
-    let healthy = wait_for_health(
-        &url,
-        runtime.health_timeout_ms,
-        runtime.health_poll_interval_ms,
-        runtime.http.as_ref(),
-    )
-    .await;
-    if !healthy {
-        runtime.output.err(&format!(
-            "Timed out waiting for {url}/v1/health. Run `tulipfarm logs api` to inspect startup."
-        ));
+    if !wait_until_healthy(runtime, &url).await {
         return 1;
     }
 
@@ -579,9 +640,69 @@ fn is_valid_domain(domain: &str) -> bool {
         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'.' || *b == b'-')
 }
 
+fn is_single_email_address(value: &str) -> bool {
+    let valid = |part: &str| {
+        !part.is_empty()
+            && !part.contains(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '@'))
+    };
+    value
+        .split_once('@')
+        .is_some_and(|(local, host)| valid(local) && valid(host))
+}
+
+fn ask_email_settings(
+    runtime: &CliRuntime,
+    domain: &str,
+) -> Result<Vec<(String, Option<String>)>, &'static str> {
+    let ask = |question: &str, default: Option<&str>| {
+        runtime.prompt.input(question, default).trim().to_string()
+    };
+    match ask(
+        "Email delivery for magic-link sign-in (smtp/skip)",
+        Some("smtp"),
+    )
+    .to_ascii_lowercase()
+    .as_str()
+    {
+        "smtp" => {}
+        "skip" => return Ok(Vec::new()),
+        _ => return Err("Choose smtp or skip for email delivery."),
+    }
+
+    let host = ask("SMTP_HOST", None);
+    if host.is_empty() {
+        return Err("SMTP_HOST is required to send email.");
+    }
+    let port = ask("SMTP_PORT", Some("587"));
+    if !port.parse::<u16>().is_ok_and(|port| port > 0) {
+        return Err("SMTP_PORT must be a number from 1 to 65535.");
+    }
+    let user = ask("SMTP_USER", None);
+    let password = runtime.prompt.secret("SMTP_PASSWORD").trim().to_string();
+    if user.is_empty() != password.is_empty() {
+        return Err("Enter both SMTP_USER and SMTP_PASSWORD, or leave both empty.");
+    }
+    let from = ask("SMTP_FROM_ADDRESS", Some(&format!("noreply@{domain}")));
+    if !is_single_email_address(&from) {
+        return Err("SMTP_FROM_ADDRESS must be a single email address.");
+    }
+
+    Ok([
+        ("EMAIL_PROVIDER", "smtp".to_string()),
+        ("SMTP_HOST", host),
+        ("SMTP_PORT", port),
+        ("SMTP_USER", user),
+        ("SMTP_PASSWORD", password),
+        ("SMTP_FROM_ADDRESS", from),
+    ]
+    .into_iter()
+    .map(|(name, value)| (name.to_string(), Some(value)))
+    .collect())
+}
+
 pub async fn run_promote_command(runtime: &CliRuntime, flags: &CommandFlags) -> i32 {
     let tulipfarm_home = resolve_tulipfarm_home(&runtime.env, &runtime.home_dir);
-    let Some(config) = read_launcher_config(&tulipfarm_home) else {
+    let Some(config) = read_startable_config(runtime, &tulipfarm_home) else {
         runtime.output.err(&format!(
             "No local TulipFarm installation found in {}. Run `tulipfarm web` first.",
             tulipfarm_home.display()
@@ -604,7 +725,8 @@ pub async fn run_promote_command(runtime: &CliRuntime, flags: &CommandFlags) -> 
     }
 
     let existing_env = read_existing_env(&tulipfarm_home);
-    let mut env_entries = ensure_secrets(&existing_env);
+    let mut env_entries = prepare_env(&existing_env);
+    connect_public_web(&mut env_entries, &config, None);
     env_entries.insert(
         "TULIPFARM_LOCAL_MODE".to_string(),
         Some("false".to_string()),
@@ -619,56 +741,13 @@ pub async fn run_promote_command(runtime: &CliRuntime, flags: &CommandFlags) -> 
     env_entries.insert("CHATGPT_OAUTH_CALLBACK_HOST".to_string(), None);
 
     if !flags.yes && runtime.is_tty {
-        let auth_choice = runtime
-            .prompt
-            .input(
-                "Email delivery for magic-link sign-in (smtp/resend/skip)",
-                Some("smtp"),
-            )
-            .trim()
-            .to_ascii_lowercase();
-        let default_from = format!("noreply@{domain}");
-        if auth_choice == "resend" {
-            let api_key = runtime.prompt.secret("RESEND_API_KEY").trim().to_string();
-            let from = runtime
-                .prompt
-                .input("EMAIL_FROM", Some(&default_from))
-                .trim()
-                .to_string();
-            if !api_key.is_empty() {
-                env_entries.insert("RESEND_API_KEY".to_string(), Some(api_key));
-            }
-            if !from.is_empty() {
-                env_entries.insert("EMAIL_FROM".to_string(), Some(from));
-            }
-        } else if auth_choice == "smtp" {
-            let host = runtime.prompt.input("SMTP_HOST", None).trim().to_string();
-            let port = runtime
-                .prompt
-                .input("SMTP_PORT", Some("587"))
-                .trim()
-                .to_string();
-            let user = runtime.prompt.input("SMTP_USER", None).trim().to_string();
-            let pass = runtime.prompt.secret("SMTP_PASS").trim().to_string();
-            let from = runtime
-                .prompt
-                .input("EMAIL_FROM", Some(&default_from))
-                .trim()
-                .to_string();
-            if !host.is_empty() {
-                env_entries.insert("SMTP_HOST".to_string(), Some(host));
-            }
-            if !port.is_empty() {
-                env_entries.insert("SMTP_PORT".to_string(), Some(port));
-            }
-            if !user.is_empty() {
-                env_entries.insert("SMTP_USER".to_string(), Some(user));
-            }
-            if !pass.is_empty() {
-                env_entries.insert("SMTP_PASS".to_string(), Some(pass));
-            }
-            if !from.is_empty() {
-                env_entries.insert("EMAIL_FROM".to_string(), Some(from));
+        match ask_email_settings(runtime, &domain) {
+            Ok(settings) => env_entries.extend(settings),
+            Err(message) => {
+                runtime
+                    .output
+                    .err(&format!("{message} Nothing was changed."));
+                return 1;
             }
         }
     }
@@ -710,7 +789,7 @@ pub async fn run_promote_command(runtime: &CliRuntime, flags: &CommandFlags) -> 
 
 pub async fn run_upgrade_command(runtime: &CliRuntime) -> i32 {
     let tulipfarm_home = resolve_tulipfarm_home(&runtime.env, &runtime.home_dir);
-    let Some(config) = read_launcher_config(&tulipfarm_home) else {
+    let Some(config) = read_startable_config(runtime, &tulipfarm_home) else {
         runtime.output.err(&format!(
             "No TulipFarm installation found in {}.",
             tulipfarm_home.display()
@@ -718,8 +797,9 @@ pub async fn run_upgrade_command(runtime: &CliRuntime) -> i32 {
         return 1;
     };
     let existing_env = read_existing_env(&tulipfarm_home);
-    let mut env_entries = ensure_secrets(&existing_env);
-    if config.profiles.iter().any(|p| p == "temporal") {
+    let mut env_entries = prepare_env(&existing_env);
+    connect_public_web(&mut env_entries, &config, None);
+    if has_profile(&config, "temporal") {
         let temporal_ui_port =
             resolve_temporal_ui_port(runtime, &tulipfarm_home, Some(&config), &existing_env).await;
         env_entries.insert("TEMPORAL_UI_PORT".to_string(), Some(temporal_ui_port));
@@ -755,6 +835,26 @@ pub async fn run_upgrade_command(runtime: &CliRuntime) -> i32 {
         .await;
     if up.code != 0 {
         return up.code;
+    }
+
+    if !wait_until_healthy(runtime, &public_url_for(&config)).await {
+        return 1;
+    }
+
+    runtime.output.out("Upgrading workspace databases...");
+    let rollout_args = build_compose_args(&tulipfarm_home, &config, &WORKSPACE_ROLLOUT);
+    let rollout = runtime
+        .exec
+        .exec("docker", &rollout_args, ExecStdio::Inherit)
+        .await;
+    if rollout.code != 0 {
+        if !rollout.stderr.is_empty() {
+            runtime.output.err(&rollout.stderr);
+        }
+        runtime.output.err(
+            "TulipFarm is running the new version, but upgrading the workspace databases failed. Fix the error above. Run `tulipfarm upgrade` again to retry; it is safe to repeat.",
+        );
+        return rollout.code;
     }
 
     runtime.output.out("TulipFarm upgraded successfully.");
