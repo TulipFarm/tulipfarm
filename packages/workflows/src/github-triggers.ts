@@ -137,14 +137,13 @@ type Wake = (workflowId: string) => Promise<void>;
 export function createPullWaits(pool: Client) {
   return {
     async claim(workspaceId: string, id: string, effect: 'merge' | 'repair', head: string) {
-      const result = await pool.query(
-        `INSERT INTO app.event_wait_deliveries(workspace_id,kind,objective_id,delivery_id)
-        SELECT workspace_id,kind,objective_id,$4 FROM app.event_waits WHERE workspace_id=$1 AND kind='task'
-        AND objective_id=$2 AND revision=$3 AND expires_at>clock_timestamp()
-        ON CONFLICT DO NOTHING RETURNING objective_id`,
-        [workspaceId, id, head, `effect:${effect}:${head}`],
-      );
-      return result.rows.length === 1;
+      const result = await pool.query('SELECT app.claim_event_wait($1,$2,$3,$4) AS claimed', [
+        workspaceId,
+        id,
+        effect,
+        head,
+      ]);
+      return z.tuple([z.object({ claimed: z.boolean() })]).parse(result.rows)[0].claimed;
     },
     async watch(
       workspaceId: string,
@@ -152,20 +151,16 @@ export function createPullWaits(pool: Client) {
       id: string,
       pull: { repositoryId: number; pullRequestId: number; number: number; headSha: string },
     ) {
-      await pool.query(
-        `WITH expired AS (DELETE FROM app.event_waits WHERE expires_at<=clock_timestamp())
-        INSERT INTO app.event_waits(workspace_id,kind,objective_id,provider,resource,revision,expires_at)
-        VALUES($1,$2,$3,'github',$4,$5,clock_timestamp()+interval '7 days')
-        ON CONFLICT(workspace_id,kind,objective_id) DO NOTHING`,
-        [workspaceId, kind, id, `${pull.repositoryId}:${pull.number}:${pull.pullRequestId}`, pull.headSha],
-      );
-    },
-    async remove(workspaceId: string, kind: WaitKind, id: string) {
-      await pool.query('DELETE FROM app.event_waits WHERE workspace_id=$1 AND kind=$2 AND objective_id=$3', [
+      await pool.query('SELECT app.watch_event_wait($1,$2,$3,$4,$5)', [
         workspaceId,
         kind,
         id,
+        `${pull.repositoryId}:${pull.number}:${pull.pullRequestId}`,
+        pull.headSha,
       ]);
+    },
+    async remove(workspaceId: string, kind: WaitKind, id: string) {
+      await pool.query('SELECT app.remove_event_wait($1,$2,$3)', [workspaceId, kind, id]);
     },
   };
 }

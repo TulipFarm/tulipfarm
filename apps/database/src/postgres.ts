@@ -123,6 +123,7 @@ export async function grantApplicationAccess(
     { table: 'github_workflow_subscription_repositories', privileges: 'SELECT, INSERT, DELETE' },
     { table: 'event_waits', privileges: 'SELECT, INSERT, DELETE' },
     { table: 'event_wait_deliveries', privileges: 'SELECT, INSERT, DELETE' },
+    { table: 'official_skills_bundles', privileges: 'SELECT, INSERT, UPDATE' },
     { table: 'referral_links', privileges: 'SELECT, INSERT' },
     { table: 'referrals', privileges: 'SELECT, INSERT' },
     { table: 'deployment_identity', privileges: 'SELECT, INSERT' },
