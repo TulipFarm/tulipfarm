@@ -15,7 +15,7 @@ import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import type { AccessTokenScope } from './access-token-secret.ts';
 import { createWindows } from './app-data-windows.ts';
 import { derivedId, idempotencyKeySchema, type ExternalApi } from './external-api.ts';
-import { registerExternalRoutes, requiredKey, uuidParam } from './public-api.ts';
+import { registerExternalRoutes, requiredIdempotencyKey, uuidParam } from './public-api.ts';
 import { problem } from './public-errors.ts';
 
 export async function resolvePrivateAppViewer(
@@ -30,7 +30,7 @@ export async function resolvePrivateAppViewer(
   const member = rows[0];
   if (!member) return null;
   const app = await readApp(tx, claim.appId);
-  if (!app || app.archivedAt) return null;
+  if (app?.kind !== 'private' || app.archivedAt) return null;
   const role = member.role === 'admin' ? 'edit' : await appRole(tx, claim.appId, claim.membershipId);
   if (!role) return null;
   return {
@@ -160,7 +160,7 @@ function registerWorkflowRoutes(
     const workflowId = uuidParam(request, 'workflowId');
     const { input } = startSchema.pick({ input: true }).parse(request.body);
     const started = await workflows.start(viewer.workspaceId, viewer.userId, workflowId, {
-      requestId: derivedId('workflow-run', workflowId, writeKey(request, requiredKey(request))),
+      requestId: derivedId('workflow-run', workflowId, writeKey(request, requiredIdempotencyKey(request))),
       input,
     });
     return reply.code(202).send(started);

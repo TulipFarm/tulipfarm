@@ -154,7 +154,7 @@ test('a private app reaches workspace data through the gateway as the person usi
   });
   await activate(workflows, workspace.id, member.id, workflowId, revision, true);
 
-  const openApp = async () => {
+  const openApp = async (kind: 'private' | 'public' = 'private') => {
     const post = async (path: string, body: unknown) => {
       const response = await fetch(`${front.address}/v1/workspaces/${workspace.id}/apps${path}`, {
         method: 'POST',
@@ -165,7 +165,7 @@ test('a private app reaches workspace data through the gateway as the person usi
       assert.ok(response.ok, `${path}: ${response.status} ${text}`);
       return JSON.parse(text);
     };
-    const created = await post('', { requestId: randomUUID(), kind: 'private', title: `Desk ${randomUUID()}` });
+    const created = await post('', { requestId: randomUUID(), kind, title: `Desk ${randomUUID()}` });
     // oxlint-disable-next-line tulipfarm/product-copy -- This is the API path.
     const { ticket, entryUrl } = await post(`/${created.id}/preview-tickets`, { mode: 'draft' });
     const entry = new URL(entryUrl);
@@ -364,6 +364,11 @@ test('a private app reaches workspace data through the gateway as the person usi
       headers: { 'tulipfarm-private-app-viewer': 'forged' },
     });
     assert.equal(forged.status, 404);
+  });
+
+  await t.test('a public app’s draft cannot use it', async () => {
+    const site = await openApp('public');
+    for (const path of ['/me', '/tables']) expect(await site.call(path), 403);
   });
 
   await t.test('losing access to the app ends its access to data', async () => {

@@ -62,6 +62,7 @@ These are the only endpoints. Paths are relative to `/_tulipfarm/v1`; anything e
   - `POST /tables/<tableId>/rows` with `{ "rows": [{ "values": { ... } }] }` → `{ results: [{ status: "created", row } | { status: "failed", id, error }] }`. Check every result: some rows can fail while others are saved
   - `PATCH /tables/<tableId>/rows/<rowId>` with `{ "expectedToken": "<row.token>", "values": { ... } }`
   - `DELETE /tables/<tableId>/rows/<rowId>` with `{ "expectedToken": "<row.token>" }`
+  - `GET /tables/<tableId>/requests?key=<Idempotency-Key>&kind=create|update|delete` → whether an earlier write was applied. `unknown` means not confirmed, not failed
 - **Files**
   - `GET /files?parentId=&query=&after=` → `{ items, nextCursor }`
   - `GET /files/<fileId>` → file details; `GET /files/<fileId>/content` → the bytes

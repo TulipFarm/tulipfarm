@@ -147,7 +147,7 @@ export function registerPublicApi(
   });
 }
 
-export function requiredKey(request: FastifyRequest) {
+export function requiredIdempotencyKey(request: FastifyRequest) {
   const value = request.headers['idempotency-key'];
   if (typeof value !== 'string' || !value)
     throw new ExternalApiError(400, 'idempotency-key-required', 'Send an Idempotency-Key header with every write.');
@@ -179,11 +179,11 @@ export function registerExternalRoutes(
   routes.setErrorHandler((error, request, reply: FastifyReply) => {
     const mapped = publicError(error);
     if (mapped) return sendProblem(reply, mapped);
-    request.log.error({ err: error }, 'Public API request failed');
+    request.log.error({ err: error }, 'External API request failed');
     return reply.code(500).send(problem('internal-server-error'));
   });
   routes.setNotFoundHandler((_request, reply) => reply.code(404).send(problem('not-found', options.notFound)));
-  const key = (request: FastifyRequest) => options.writeKey(request, requiredKey(request));
+  const key = (request: FastifyRequest) => options.writeKey(request, requiredIdempotencyKey(request));
 
   routes.get(
     `${base}/tables`,
