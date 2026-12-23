@@ -341,7 +341,18 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         );
         fake.account.revoked = true;
         fake.account.generation = 2;
+        const waitSeconds = async () =>
+          Number(
+            (
+              await db.platform.query(
+                `SELECT extract(epoch FROM next_attempt_at-clock_timestamp()) AS wait FROM ${table('github_sources')} WHERE source_id=$1`,
+                [sourceId],
+              )
+            ).rows[0].wait,
+          );
         assert.equal(await pass(), 'retry');
+        const first = await waitSeconds();
+        assert.ok(first > 20 && first <= 30, `the first failure retries soon, not after ${first}s`);
         assert.equal(await pass(), null, 'a revoked account is not tried again until it is reconnected');
         const source = await listed();
         assert.equal(source.connection, 'reconnect-required');
@@ -355,8 +366,11 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
           `UPDATE ${table('tf_github_accounts')} SET state='active',generation=3,credential='{}' WHERE id=$1`,
           [accountId],
         );
-        fake.account.revoked = false;
         fake.account.generation = 3;
+        assert.equal(await pass(), 'retry');
+        const repeated = await waitSeconds();
+        assert.ok(repeated > 590 && repeated <= 600, `a repeated failure waits 10 minutes, not ${repeated}s`);
+        fake.account.revoked = false;
         await sync();
         const resumed = await listed();
         assert.equal(resumed.connection, 'connected');

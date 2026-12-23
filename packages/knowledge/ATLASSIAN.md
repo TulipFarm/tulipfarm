@@ -109,8 +109,8 @@ Failures are isolated by scope:
   successful listing reactivates it.
 - Credential errors and rate limits stop the work item. A rate limit honors
   `Retry-After`; the cursor is kept. After `not-linked` or `reconnect-required`, an
-  active source is not due again until its owner has reader access; a repeat of the
-  same failure waits 10 minutes instead of 30 seconds.
+  active source is not due again until its owner has reader access; if the next
+  pass fails either way again, it waits 10 minutes instead of 30 seconds.
 
 Search makes no Atlassian requests. Readers refresh up to 100 items per request.
 Owner work items renew at most 50 stale owner checks each.

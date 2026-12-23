@@ -252,8 +252,8 @@ repositories continue to sync and the source is not revoked. The next sync or
 GitHub user once that account is live at a new generation, so reconnecting resumes
 syncing without another action. After a pass fails with `not-linked` or
 `reconnect-required`, the source is not due again until the owner is an active
-member with a live account for that GitHub user. A repeat of the same failure waits
-10 minutes instead of 30 seconds.
+member with a live account for that GitHub user. If the next pass fails either way
+again, it waits 10 minutes instead of 30 seconds.
 
 Repositories are keyed by GitHub repository ID. The check by ID updates the full
 name, visibility and title, so a renamed or transferred repository keeps its row,
