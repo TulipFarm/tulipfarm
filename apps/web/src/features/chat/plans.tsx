@@ -535,7 +535,7 @@ export function planOutline(view: PlanView, slug: string): PlanOutlineTask[] {
           : [];
       }),
       action:
-        task.specs.length || task.waitingTaskId || task.report ? (
+        task.specs.length || task.waitingTaskId || task.report || task.reportHidden ? (
           <div className="w-full min-w-0 space-y-3">
             <PlanTaskSpecs specs={task.specs} />
             {task.waitingTaskId && (
@@ -552,6 +552,11 @@ export function planOutline(view: PlanView, slug: string): PlanOutlineTask[] {
               >
                 {task.state === 'waiting-approval' ? 'Review in task' : 'Answer in task'}
               </Button>
+            )}
+            {task.reportHidden && (
+              <p className="text-xs text-muted-foreground">
+                This task’s report uses sources you can’t open. Ask the plan’s starter about the result.
+              </p>
             )}
             {task.report && (
               <div className="space-y-2 text-xs text-muted-foreground">
@@ -841,6 +846,11 @@ export function PlanCanvas({
                           </div>
                           {check.reason && check.status !== 'verified' && (
                             <p className="mt-1 text-xs text-muted-foreground">{check.reason}</p>
+                          )}
+                          {view.hiddenChecks.includes(check.key) && (
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              This check uses sources you can’t open.
+                            </p>
                           )}
                           {check.evidence.length > 0 && (
                             <CollapsibleContent>

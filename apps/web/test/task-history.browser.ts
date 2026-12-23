@@ -45,6 +45,7 @@ test(
         cost: { chargedCreditUnits: '0', heldCreditUnits: '0' },
       }),
     );
+    tasks[1].historyAvailable = false;
     const names = ['New task request', 'Existing task request', 'Older existing task request'];
     const cursor = Buffer.from(JSON.stringify({ createdAt: '2026-11-02T09:00:00.000000Z', id: tasks[1].id })).toString(
       'base64url',
@@ -87,6 +88,8 @@ test(
       }
       for (const [index, task] of tasks.entries()) {
         if (path === `${base}/agent-tasks/${task.id}`) return send(task);
+        if (path === `${base}/agent-tasks/${task.id}/history` && task.historyAvailable === false)
+          unexpected.push('hidden task history requested');
         if (path === `${base}/agent-tasks/${task.id}/history`)
           return send({
             messages: [
@@ -109,7 +112,10 @@ test(
     });
     try {
       await page.goto(`${server.origin}/${fixture.workspace.slug}/agent-tasks`);
-      await page.getByRole('link', { name: names[1], exact: true }).waitFor();
+      await page.getByRole('link', { name: names[0], exact: true }).waitFor();
+      await page.getByText('Task request unavailable. Check your source access.', { exact: true }).waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Retry task identity' }).count(), 0);
+      await captureBuilderScreenshot(page, 'tasks-hidden-request');
       await Promise.all([
         page.waitForResponse(response => {
           const url = new URL(response.url());

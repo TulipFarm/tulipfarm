@@ -8,6 +8,8 @@ import {
   AccessDenied,
   canAccessAsset,
   deferRemoteSourceChecks,
+  SourceAuthorizationUnavailable,
+  withoutRemoteSourceChecks,
   githubTaskContext,
   type HumanActor,
   lockAndResolveHuman,
@@ -68,7 +70,7 @@ import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-read
 const columns = (tx: AgentTransaction) =>
   `id, agent_id AS "agentId", activation_id AS "activationId", definition_revision AS "definitionRevision", parent_task_id AS "parentTaskId", delegation_depth AS "delegationDepth", delegation_tools AS "delegationTools", skills, scope, limits, flow_id AS "flowId", generation, status, pause_reason AS "pauseReason", ${recordsTaskFailure(tx) ? 'failure_reason' : 'NULL::text'} AS "failureReason", active_milliseconds::text AS "activeMilliseconds", tool_calls AS "toolCalls", created_at::text AS "createdAt", CASE WHEN status='waiting-approval' AND EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_task_runs')} b JOIN ${relation(tx, 'tf_agent_tool_calls')} c ON c.run_id=b.run_id WHERE b.task_id=${relation(tx, 'tf_agent_tasks')}.id AND b.generation=${relation(tx, 'tf_agent_tasks')}.generation AND c.status='waiting' AND c.call->>'tool'='browser.handoff') THEN 'browser' END AS "waitingOn"`;
 const storedSchema = taskSummarySchema
-  .omit({ cost: true, agentLifecycle: true })
+  .omit({ cost: true, agentLifecycle: true, historyAvailable: true })
   .extend({ delegationTools: z.array(toolNameSchema).nullable() });
 type Task = z.infer<typeof storedSchema>;
 type Sources = z.infer<typeof taskSourcesSchema>;
@@ -1057,7 +1059,10 @@ export function createAgentTasks(
         if (matched.length > query.limit) break;
       }
       const tasks = [];
-      for (const row of matched.slice(0, query.limit)) tasks.push(await summary(tx, row));
+      for (const row of matched.slice(0, query.limit)) {
+        const historyAvailable = await historyReadable(tx, actor, row.id);
+        tasks.push({ ...(await summary(tx, row)), ...(historyAvailable === undefined ? {} : { historyAvailable }) });
+      }
       const last =
         matched.length > query.limit ? matched[query.limit - 1] : rows.length === scanLimit ? rows.at(-1) : null;
       return {
@@ -1072,6 +1077,16 @@ export function createAgentTasks(
     id = uuidSchema.parse(id);
     const query = taskHistoryQuerySchema.parse(value);
     return reader(workspaceId, user, (tx, actor) => readHistory(tx, actor, id, query));
+  }
+  async function historyReadable(tx: AgentTransaction, actor: HumanActor, id: string) {
+    try {
+      await withoutRemoteSourceChecks(() => readHistory(tx, actor, id, taskHistoryQuerySchema.parse({})));
+      return true;
+    } catch (error) {
+      if (error instanceof SourceAuthorizationUnavailable) return undefined;
+      if (error instanceof AccessDenied) return false;
+      throw error;
+    }
   }
   async function readHistory(
     tx: AgentTransaction,

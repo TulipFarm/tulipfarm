@@ -234,6 +234,11 @@ test(
         w.membershipId,
       ]);
       await assert.rejects(plans.read(w.id, w.userId, created.id), AccessDenied);
+      const opened = await plans.open(w.id, w.userId, created.id);
+      assert.equal(opened.title, approved.title);
+      assert.deepEqual(opened.hiddenChecks, [approved.planning.prerequisites[0].key]);
+      assert.deepEqual(opened.planning.prerequisites[0].evidence, []);
+      assert.equal(opened.planning.prerequisites[0].status, approved.planning.prerequisites[0].status);
       await scheduler.step(w.id, created.id);
       await shareFolder();
       const blocked = await plans.read(w.id, w.userId, created.id);

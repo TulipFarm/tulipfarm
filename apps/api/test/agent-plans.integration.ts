@@ -151,10 +151,10 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       requestId: randomUUID(),
       action: 'resume',
       expectedVersion: 1,
-      budget: { toolCalls: 300, activeMilliseconds: 1800000, credits: 500 },
+      budget: { toolCalls: 900, activeMilliseconds: 3600000 },
     });
     assert.equal(resumed.statusCode, 200);
-    assert.equal((await read(starter)).json().budget.credits, 500);
+    assert.equal((await read(starter)).json().budget.toolCalls, 900);
     assert.equal(
       (await control(starter, { requestId: randomUUID(), action: 'stop', expectedVersion: 2 })).statusCode,
       200,
@@ -168,5 +168,24 @@ ${await readFile(new URL('../../database/migrations/0001_baseline.sql', import.m
       { error: 'plan-closed' },
     );
     assert.deepEqual(woken, [created.id, created.id, created.id]);
+
+    const planning = {
+      requirements: [{ key: 'live', description: 'The page is live', tasks: ['page'] }],
+      prerequisites: [
+        {
+          key: 'access',
+          title: 'Site access',
+          tasks: ['page'],
+          status: 'verified',
+          evidence: [{ callId: randomUUID(), summary: 'Private source detail' }],
+        },
+      ],
+      verificationTask: 'qa',
+    };
+    await db.platform.query(`UPDATE ${s}.tf_agent_plans SET planning=$2 WHERE id=$1`, [created.id, planning]);
+    const partlyHidden = await read(viewer);
+    assert.equal(partlyHidden.statusCode, 200);
+    assert.deepEqual(partlyHidden.json().hiddenChecks, ['access']);
+    assert.equal(partlyHidden.body.includes('Private source detail'), false);
   },
 );

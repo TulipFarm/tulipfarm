@@ -676,6 +676,22 @@ export function missingBlockReasons(nodes: readonly PlanNode[]) {
   return derived;
 }
 
+export function tasksAwaiting(nodes: readonly PlanNode[], keys: Iterable<string>) {
+  const { prerequisites } = compilePlan(nodes);
+  const reached = new Set(keys);
+  const affected = new Set<string>();
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [key, needs] of prerequisites) {
+      if (affected.has(key) || ![...needs].some(need => reached.has(need))) continue;
+      affected.add(key);
+      reached.add(key);
+      grew = true;
+    }
+  }
+  return affected;
+}
+
 export type PlanCounts = Record<PlanTaskState, number> & { total: number };
 export type PlanOutcome = 'empty' | 'active' | 'waiting' | 'completed' | 'failed';
 function count(states: readonly PlanTaskState[]): PlanCounts {
@@ -1086,7 +1102,7 @@ export function applyPlanningPrerequisites(nodes: readonly PlanNode[], specifica
         check => check.status !== 'verified' && !check.optional && check.tasks.includes(node.key),
       ) ?? [];
     const prerequisiteBlock = unresolved.length
-      ? unresolved.map(check => `${check.title}: ${check.reason}`).join('; ')
+      ? unresolved.map(check => (check.reason ? `${check.title}: ${check.reason}` : check.title)).join('; ')
       : null;
     return {
       ...node,
@@ -1174,6 +1190,7 @@ export const planViewSchema = z.object({
   pause: planPauseSchema.nullable(),
   budget: planBudgetSchema,
   planning: planSpecificationSchema.nullable().default(null),
+  hiddenChecks: z.array(planKeySchema).default([]),
   contentRevision: z.number().int().positive().default(1),
   document: z
     .object({
@@ -1225,6 +1242,7 @@ export const planViewSchema = z.object({
       state: planTaskStateSchema,
       reason: z.string().nullable(),
       report: planReportSchema.nullable().default(null),
+      reportHidden: z.boolean().default(false),
       assignee: z
         .discriminatedUnion('kind', [
           z.object({ kind: z.literal('coordinator') }),
