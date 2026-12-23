@@ -10,16 +10,7 @@ import { AppGate } from '../app-page';
 import { AppPreviewFrame } from '../app-preview-frame';
 import { AppOverview } from '../overview';
 
-export function LivePage({
-  app,
-  missing,
-  onRefresh,
-}: {
-  app: AppDetail;
-  slug?: string | undefined;
-  missing?: ReactNode;
-  onRefresh?: () => Promise<void>;
-}) {
+export function LivePage({ app, missing }: { app: AppDetail; slug?: string | undefined; missing?: ReactNode }) {
   const { workspace } = workspaceRoute.useRouteContext();
   if (app.kind !== 'private')
     return (
@@ -42,7 +33,7 @@ export function LivePage({
       </StatePanel>
     );
   if (!app.liveRelease) {
-    return missing ? <>{missing}</> : <AppOverview app={app} onRefresh={onRefresh} />;
+    return missing ? <>{missing}</> : <AppOverview app={app} />;
   }
   return (
     <div className="h-screen w-full">
@@ -54,7 +45,7 @@ export function LivePage({
 export function AppHomePage() {
   return (
     <PageContent>
-      <AppGate>{(app, refresh) => <AppOverview app={app} onRefresh={refresh} />}</AppGate>
+      <AppGate>{app => <AppOverview app={app} />}</AppGate>
     </PageContent>
   );
 }
@@ -62,7 +53,7 @@ export function AppHomePage() {
 export function AppPagePage() {
   return (
     <PageContent>
-      <AppGate>{(app, refresh) => <LivePage app={app} onRefresh={refresh} />}</AppGate>
+      <AppGate>{app => <LivePage app={app} />}</AppGate>
     </PageContent>
   );
 }

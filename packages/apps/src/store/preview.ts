@@ -154,7 +154,7 @@ export type PreviewTarget =
 export async function readPreviewTarget(
   tx: AppTransaction,
   session: PreviewSession,
-): Promise<AppResult<{ readonly target: PreviewTarget }>> {
+): Promise<AppResult<{ readonly target: PreviewTarget; readonly mode: PreviewMode }>> {
   const role = await appRole(tx, session.appId, session.membershipId);
   const [appRow] = await rows<{
     kind: 'private' | 'public';
@@ -176,7 +176,7 @@ export async function readPreviewTarget(
   if (isLive) {
     if (appRow.kind !== 'private') return failed('not-found', 'App not found');
     if (role !== 'edit' && role !== 'use') return failed('forbidden', 'You do not have access to this app');
-    if (!appRow.live_release_id) return { ok: true, target: { kind: 'files', build: null } };
+    if (!appRow.live_release_id) return { ok: true, mode: 'live', target: { kind: 'files', build: null } };
     const [live] = await rows<{
       build_id: string;
       manifest_key: string | null;
@@ -191,7 +191,7 @@ export async function readPreviewTarget(
        WHERE l.id = $1 AND l.app_id = $2`,
       [appRow.live_release_id, session.appId],
     );
-    if (!live) return { ok: true, target: { kind: 'files', build: null } };
+    if (!live) return { ok: true, mode: 'live', target: { kind: 'files', build: null } };
     if (live.recipe_kind === 'server') {
       const host: DraftServer = appRow.budget_paused
         ? {
@@ -205,10 +205,11 @@ export async function readPreviewTarget(
         : live.host_ref !== null
           ? { state: 'ready', hostRef: live.host_ref }
           : { state: 'stopped' };
-      return { ok: true, target: { kind: 'server', host } };
+      return { ok: true, mode: 'live', target: { kind: 'server', host } };
     }
     return {
       ok: true,
+      mode: 'live',
       target: {
         kind: 'files',
         build:
@@ -259,10 +260,11 @@ export async function readPreviewTarget(
         : row.state === null
           ? { state: 'stopped' }
           : draftServerOf({ state: row.state, host_ref: row.host_ref, failure: row.failure });
-    return { ok: true, target: { kind: 'server', host } };
+    return { ok: true, mode: 'draft', target: { kind: 'server', host } };
   }
   return {
     ok: true,
+    mode: 'draft',
     target: {
       kind: 'files',
       build:

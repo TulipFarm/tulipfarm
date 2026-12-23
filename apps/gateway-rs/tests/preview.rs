@@ -11,7 +11,7 @@ use http_body_util::BodyExt;
 use tokio::sync::Mutex;
 use tulipfarm_apps::{
     AppHost, AppHostError, HostEndpoint, PreviewAccessResult, PreviewBuild, PreviewSession,
-    PreviewTarget,
+    PreviewTarget, PrivateAppMode,
 };
 use tulipfarm_config::ProxyMode;
 use tulipfarm_db::DbError;
@@ -61,6 +61,7 @@ impl PreviewStore for FakePreviewStore {
                 workspace_id: Uuid::from_u128(1),
                 app_id: Uuid::from_u128(2),
                 membership_id: Uuid::from_u128(3),
+                preview_key: preview_key.to_owned(),
             }))
         } else {
             Ok(None)
@@ -73,12 +74,15 @@ impl PreviewStore for FakePreviewStore {
         if role.as_str() != "edit" {
             return Ok(PreviewAccessResult::Forbidden);
         }
-        Ok(PreviewAccessResult::Ok(PreviewTarget::Files {
-            build: Some(PreviewBuild {
-                build_id: "a".repeat(64),
-                manifest_key: "manifests/b1.json".to_owned(),
-            }),
-        }))
+        Ok(PreviewAccessResult::Ok {
+            mode: PrivateAppMode::Draft,
+            target: PreviewTarget::Files {
+                build: Some(PreviewBuild {
+                    build_id: "a".repeat(64),
+                    manifest_key: "manifests/b1.json".to_owned(),
+                }),
+            },
+        })
     }
 }
 

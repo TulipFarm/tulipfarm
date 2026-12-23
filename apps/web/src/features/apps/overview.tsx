@@ -12,8 +12,9 @@ import { workspaceRoute } from '@/router';
 import { appApi, appFailureMessage, type AppDetail } from './api';
 import { AppPreviewFrame } from './app-preview-frame';
 import { creditPauseNote, kindLabels, roleLabels, servingStatus, tulipfarmAddress } from './labels';
+import { publishableBuild, usePublishApp } from './publish';
 
-export function AppOverview({ app, onRefresh }: { app: AppDetail; onRefresh?: (() => Promise<void>) | undefined }) {
+export function AppOverview({ app }: { app: AppDetail }) {
   const { workspace } = workspaceRoute.useRouteContext();
   const navigate = useNavigate();
   const serving = servingStatus(app);
@@ -23,23 +24,22 @@ export function AppOverview({ app, onRefresh }: { app: AppDetail; onRefresh?: ((
     // oxlint-disable-next-line tulipfarm/product-copy -- A draft state identifier, not user-facing copy.
     app.draft.state === 'preview-ready' || app.draft.state === 'live' || Boolean(app.draft.previewBuildId);
   const isBuilding = app.draft.state === 'building' || app.draft.state === 'editing';
-  const publishableBuildId =
-    // oxlint-disable-next-line tulipfarm/product-copy -- A draft state identifier, not user-facing copy.
-    app.draft.state === 'preview-ready' || app.draft.state === 'live'
-      ? app.draft.buildId
-      : (app.draft.previewBuildId ?? null);
-  const canPublish =
-    canEdit &&
-    !isBuilding &&
-    (Boolean(publishableBuildId) || app.draft.state === 'saved') &&
-    (!hasLive || app.draft.state !== 'live');
+  const publishableBuildId = publishableBuild(app);
 
   const [previewMode, setPreviewMode] = useState<'live' | 'draft'>(hasLive ? 'live' : 'draft');
   const [reloadKey, setReloadKey] = useState(0);
   const [copied, setCopied] = useState(false);
   const [openingChat, setOpeningChat] = useState(false);
-  const [publishing, setPublishing] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const {
+    publish,
+    publishing,
+    error: publishError,
+  } = usePublishApp(workspace.id, app.id, () => {
+    setPreviewMode('live');
+    setReloadKey(k => k + 1);
+  });
+  const actionError = publishError ?? chatError;
 
   const effectivePreviewMode: 'live' | 'draft' =
     previewMode === 'live' && hasLive ? 'live' : hasDraftBuild ? 'draft' : 'live';
@@ -66,7 +66,7 @@ export function AppOverview({ app, onRefresh }: { app: AppDetail; onRefresh?: ((
   const handleOpenChat = async () => {
     if (openingChat) return;
     setOpeningChat(true);
-    setActionError(null);
+    setChatError(null);
     try {
       const chatId = await appApi(workspace.id).chat(app.id);
       await navigate({
@@ -74,28 +74,9 @@ export function AppOverview({ app, onRefresh }: { app: AppDetail; onRefresh?: ((
         params: { workspaceSlug: workspace.slug, chatId },
       });
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Could not open app chat.');
+      setChatError(error instanceof Error ? error.message : 'Could not open app chat.');
     } finally {
       setOpeningChat(false);
-    }
-  };
-
-  const handlePublish = async () => {
-    if (publishing) return;
-    setPublishing(true);
-    setActionError(null);
-    try {
-      const api = appApi(workspace.id);
-      if (publishableBuildId) {
-        await api.publish(app.id, publishableBuildId);
-      } else {
-        await api.publishDraft(app.id, app.draft.revision);
-      }
-      await onRefresh?.();
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Could not publish this app.');
-    } finally {
-      setPublishing(false);
     }
   };
 
@@ -161,8 +142,13 @@ export function AppOverview({ app, onRefresh }: { app: AppDetail; onRefresh?: ((
                 <span>Open live</span>
               </Button>
             )}
-            {canPublish && (
-              <Button variant="default" size="sm" disabled={publishing} onClick={() => void handlePublish()}>
+            {publishableBuildId && (
+              <Button
+                variant="default"
+                size="sm"
+                disabled={publishing}
+                onClick={() => void publish(publishableBuildId)}
+              >
                 {publishing ? 'Publishing…' : 'Publish'}
               </Button>
             )}

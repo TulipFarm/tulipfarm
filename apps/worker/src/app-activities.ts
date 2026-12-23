@@ -616,39 +616,40 @@ export function createAppActivities(work: AppWork) {
 
     async stageAppRelease(input: { readonly workspaceId: string; readonly operationId: string }): Promise<boolean> {
       const id = input.operationId as AppOperationId;
-      if (!publisher) {
-        await transact(input.workspaceId, tx =>
-          failOperation(tx, id, failure('publisher-unavailable', 'This server has no app sites domain set up')),
-        );
-        return false;
-      }
       const target = await transact(input.workspaceId, async tx => {
         const operation = await readOperation(tx, id);
         if (!operation) throw new Error(`App operation ${id} not found`);
         if (operation.status !== 'admitted' && operation.status !== 'staging') return null;
+        const app = (await readApp(tx, operation.appId))!;
+        if (app.kind === 'public' && !publisher) {
+          await failOperation(tx, id, failure('publisher-unavailable', 'This server has no app sites domain set up'));
+          return null;
+        }
         await markOperationStaging(tx, id);
         const release = (await readRelease(tx, operation.targetReleaseId!))!;
         const build = (await readBuild(tx, release.buildId))!;
-        return { release, manifestKey: build.manifestKey! };
+        return { release, manifestKey: build.manifestKey!, publisher: app.kind === 'public' ? publisher : undefined };
       });
       if (!target) return false;
-      await heartbeating(async signal => {
-        const files = await readJson<AppFile[]>(target.manifestKey, signal);
-        await publisher.stage(
-          {
-            releaseId: target.release.id,
-            files,
-            read: file =>
-              (async function* () {
-                const object = await objects.get(`blobs/${file.sha256}`, signal);
-                if (!object) throw new Error(`Missing blob ${file.sha256} in the apps bucket`);
-                yield* object.body;
-              })(),
-          },
-          signal,
-        );
-      });
-      await transact(input.workspaceId, tx => markReleaseStaged(tx, target.release.id));
+      const { release, manifestKey, publisher: site } = target;
+      if (site)
+        await heartbeating(async signal => {
+          const files = await readJson<AppFile[]>(manifestKey, signal);
+          await site.stage(
+            {
+              releaseId: release.id,
+              files,
+              read: file =>
+                (async function* () {
+                  const object = await objects.get(`blobs/${file.sha256}`, signal);
+                  if (!object) throw new Error(`Missing blob ${file.sha256} in the apps bucket`);
+                  yield* object.body;
+                })(),
+            },
+            signal,
+          );
+        });
+      await transact(input.workspaceId, tx => markReleaseStaged(tx, release.id));
       return true;
     },
 

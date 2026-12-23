@@ -1,23 +1,28 @@
 import assert from 'node:assert/strict';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { WorkflowClient } from '@temporalio/client';
+import { s3AppStorage } from '@tulipfarm/apps/sites';
+import { finishBuild, requestBuild, setPreviewBuild } from '@tulipfarm/apps/store';
+import { objectStorageClient } from '@tulipfarm/workspaces/object-storage';
 import { createWorkflows } from '@tulipfarm/workflows';
-import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
+import { commonCompatibility, createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { fixture, markWorkspaceReady } from '../../../packages/workspace-storage/test/integration/fixture.ts';
 import { createTableWithRows, tableDefinition, textField, textValues } from '../../../packages/tables/test/fixture.ts';
 import { activate } from '../../../packages/workflows/test/commands.fixture.ts';
 import { encryptCredential } from '../../../packages/workspaces/src/credentials.ts';
 import { filesObjectFixture } from '../../../packages/workspaces/test/files-object-fixture.ts';
 import { readMigrations } from '../../database/src/migrations.ts';
+import { createAppActivities, type AppWork } from '../../worker/src/app-activities.ts';
 import { rustGateway } from './gateway-bin.ts';
 import { rustFront } from './rust-front.ts';
 
 const previewDomain = 'drafts.example.test';
 const webOrigin = 'http://localhost:5173';
 
-test('a private app reaches workspace data through the gateway as the person using it', async t => {
+test('a private app opens, publishes and reaches workspace data as the person using it', async t => {
   const old = { ...process.env };
   const db = await fixture();
   const cleanup: (() => Promise<unknown>)[] = [];
@@ -93,9 +98,13 @@ test('a private app reaches workspace data through the gateway as the person usi
   const member = await signIn('member@example.test');
   const memberMembership = randomUUID();
   const s = `"${workspace.names.schema}"`;
-  await db.platform.query(`INSERT INTO ${s}.tf_memberships(id,user_id,role) VALUES($1,$2,'member')`, [
+  const viewer = await signIn('viewer@example.test');
+  const viewerMembership = randomUUID();
+  await db.platform.query(`INSERT INTO ${s}.tf_memberships(id,user_id,role) VALUES($1,$2,'member'),($3,$4,'member')`, [
     memberMembership,
     member.id,
+    viewerMembership,
+    viewer.id,
   ]);
   const [ops, finance] = [randomUUID(), randomUUID()];
   await db.platform.query(`INSERT INTO ${s}.tf_teams(id,name) VALUES($1,'Ops'),($2,'Finance')`, [ops, finance]);
@@ -154,20 +163,29 @@ test('a private app reaches workspace data through the gateway as the person usi
   });
   await activate(workflows, workspace.id, member.id, workflowId, revision, true);
 
-  const openApp = async (kind: 'private' | 'public' = 'private') => {
-    const post = async (path: string, body: unknown) => {
-      const response = await fetch(`${front.address}/v1/workspaces/${workspace.id}/apps${path}`, {
-        method: 'POST',
-        headers: { cookie: member.cookie, origin: webOrigin, 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      const text = await response.text();
-      assert.ok(response.ok, `${path}: ${response.status} ${text}`);
-      return JSON.parse(text);
-    };
-    const created = await post('', { requestId: randomUUID(), kind, title: `Desk ${randomUUID()}` });
+  const request = async (person: { cookie: string }, method: string, path: string, body?: unknown) => {
+    const response = await fetch(`${front.address}/v1/workspaces/${workspace.id}/apps${path}`, {
+      method,
+      headers: { cookie: person.cookie, origin: webOrigin, 'content-type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await response.text();
+    return { status: response.status, text, json: text ? JSON.parse(text) : null };
+  };
+  const post = async (path: string, body: unknown) => {
+    const response = await request(member, 'POST', path, body);
+    assert.ok(response.status < 300, `${path}: ${response.status} ${response.text}`);
+    return response.json;
+  };
+  const createApp = async (kind: 'private' | 'public' = 'private'): Promise<string> =>
+    (await post('', { requestId: randomUUID(), kind, title: `Desk ${randomUUID()}` })).id;
+  const ticketFor = (appId: string, person: { cookie: string }, mode: 'draft' | 'live') =>
     // oxlint-disable-next-line tulipfarm/product-copy -- This is the API path.
-    const { ticket, entryUrl } = await post(`/${created.id}/preview-tickets`, { mode: 'draft' });
+    request(person, 'POST', `/${appId}/preview-tickets`, { mode });
+  const enter = async (appId: string, person = member, mode: 'draft' | 'live' = 'draft') => {
+    const issued = await ticketFor(appId, person, mode);
+    assert.ok(issued.status < 300, `${mode} ticket: ${issued.status} ${issued.text}`);
+    const { ticket, entryUrl } = issued.json;
     const entry = new URL(entryUrl);
     const send = (
       path: string,
@@ -227,8 +245,9 @@ test('a private app reaches workspace data through the gateway as the person usi
       }
       return { ...response, json };
     };
-    return { id: created.id as string, call };
+    return { id: appId, host: entry.host, call, page: (path = '/') => send(path, { headers: { cookie } }) };
   };
+  const openApp = async (kind: 'private' | 'public' = 'private') => enter(await createApp(kind));
   const expect = (result: { status: number; text: string }, status: number) =>
     assert.equal(result.status, status, `expected ${status}, got ${result.status}: ${result.text}`);
   const desk = await openApp();
@@ -381,6 +400,111 @@ test('a private app reaches workspace data through the gateway as the person usi
     assert.deepEqual([...new Set(statuses)], [200, 429]);
     assert.equal(statuses.filter(status => status === 200).length, 600);
     expect(await desk.call('/me'), 200);
+  });
+
+  await t.test('publishing makes it live for the people who can use it, and only for them', async () => {
+    const started = mock.method(WorkflowClient.prototype, 'start', async () => ({}));
+    const inWorkspace = <T>(action: Parameters<typeof runtime.transaction<T>>[2]) =>
+      runtime.transaction(workspace.id, commonCompatibility, action);
+    const storage = objectStorageClient(process.env);
+    const releases = createAppActivities({
+      transact: (_workspaceId, action) => inWorkspace(action),
+      platform: db.platform,
+      objects: s3AppStorage(storage, 'private-apps-fixture'),
+      publisher: undefined,
+    } as unknown as AppWork);
+    try {
+      const appId = await createApp();
+      const build = async (commit: string, text: string) => {
+        const body = Buffer.from(`<h1>${text}</h1>`);
+        const sha256 = createHash('sha256').update(body).digest('hex');
+        const manifest = Buffer.from(
+          JSON.stringify([{ path: 'index.html', sha256, bytes: body.length, contentType: 'text/html' }]),
+        );
+        await db.platform.query(`UPDATE ${s}.tf_app_drafts SET head_commit = $2 WHERE app_id = $1`, [appId, commit]);
+        return inWorkspace(async tx => {
+          const { id } = await requestBuild(tx, {
+            appId: appId as never,
+            commit: commit as never,
+            recipe: { kind: 'copy', root: '.' },
+            builder: 'copy@1',
+            requestedBy: memberMembership as never,
+          });
+          const manifestKey = `builds/${id}/manifest.json`;
+          objects.objects.set(`/private-apps-fixture/${manifestKey}`, manifest);
+          objects.objects.set(`/private-apps-fixture/blobs/${sha256}`, body);
+          await finishBuild(tx, id, {
+            ok: true,
+            manifestKey,
+            manifestDigest: createHash('sha256').update(manifest).digest('hex'),
+            files: 1,
+            bytes: body.length,
+          });
+          await setPreviewBuild(tx, id);
+          return id as string;
+        });
+      };
+      const publish = async (buildId: string) => {
+        const admitted = await request(member, 'POST', `/${appId}/publish`, { requestId: randomUUID(), buildId });
+        expect(admitted, 202);
+        assert.equal(started.mock.calls.at(-1)!.arguments[0], 'appPublish');
+        const input = { workspaceId: workspace.id, operationId: admitted.json.operation.id };
+        assert.equal(await releases.stageAppRelease(input), true);
+        assert.deepEqual(await releases.switchAppRelease(input), { appId, status: 'switched', switched: true });
+        const settled = await request(member, 'GET', `/${appId}/operations/${input.operationId}`);
+        expect(settled, 200);
+        assert.equal(settled.json.operation.status, 'switched');
+      };
+
+      const first = await build('a'.repeat(40), 'First');
+      await db.platform.query(
+        `INSERT INTO ${s}.tf_app_grants(app_id,grantee,membership_id,role,granted_by)
+         VALUES($1,'member:' || $2::uuid,$2::uuid,'use',$3)`,
+        [appId, viewerMembership, memberMembership],
+      );
+      expect(await request(viewer, 'POST', `/${appId}/publish`, { requestId: randomUUID(), buildId: first }), 403);
+      await publish(first);
+      const live = await enter(appId, viewer, 'live');
+      const shown = await live.page();
+      expect(shown, 200);
+      assert.equal(shown.text, '<h1>First</h1>');
+      const me = await live.call('/me');
+      expect(me, 200);
+      assert.equal(me.json.membershipId, viewerMembership);
+      assert.deepEqual([me.json.appRole, me.json.mode], ['use', 'live']);
+      expect(await ticketFor(appId, viewer, 'draft'), 403);
+
+      const second = await build('b'.repeat(40), 'Second');
+      assert.equal((await live.page()).text, '<h1>First</h1>');
+      const draft = await enter(appId, member, 'draft');
+      assert.equal((await draft.page()).text, '<h1>Second</h1>');
+      assert.equal((await draft.call('/me')).json.mode, 'draft');
+      assert.notEqual(draft.host, live.host);
+      await publish(second);
+      assert.equal((await live.page()).text, '<h1>Second</h1>');
+
+      const listed = await request(member, 'GET', `/${appId}/releases`);
+      expect(listed, 200);
+      assert.deepEqual(
+        listed.json.releases.map((release: { number: number; live: boolean }) => [release.number, release.live]),
+        [
+          [2, true],
+          [1, false],
+        ],
+      );
+      expect(await request(viewer, 'GET', `/${appId}/releases`), 403);
+      const { rows } = await db.platform.query('SELECT 1 FROM app.app_hostnames WHERE app_id = $1', [appId]);
+      assert.equal(rows.length, 0);
+      await db.platform.query(`DELETE FROM ${s}.tf_app_grants WHERE app_id = $1 AND membership_id = $2`, [
+        appId,
+        viewerMembership,
+      ]);
+      expect(await live.page(), 403);
+      expect(await live.call('/me'), 403);
+    } finally {
+      started.mock.restore();
+      storage.destroy();
+    }
   });
 
   await t.test('losing access to the app ends its access to data', async () => {
