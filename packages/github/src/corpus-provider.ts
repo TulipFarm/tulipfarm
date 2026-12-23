@@ -41,6 +41,10 @@ const retryCapMs = 8000;
 const paceBelowRatio = 0.2;
 const rateReserveRatio = 0.05;
 const maxPaceMs = 10_000;
+const expectedStatuses: Partial<Record<DependencyEndpoint, readonly number[]>> = {
+  'github-head': [409],
+  'github-repository': [404],
+};
 const budgetKey = (token: string, endpoint: DependencyEndpoint) =>
   `${createHash('sha256').update(token).digest('hex').slice(0, 32)}:${endpoint === 'github-graphql' ? 'graphql' : 'core'}`;
 const repositorySchema = z.object({
@@ -669,7 +673,10 @@ export function createGitHubCorpusProvider(options: {
     await pace(budget);
     let response: Response;
     try {
-      response = await observeFetch('github', 'request', fetcher, { endpoint })(`https://api.github.com${path}`, {
+      response = await observeFetch('github', 'request', fetcher, {
+        endpoint,
+        expectedStatuses: expectedStatuses[endpoint],
+      })(`https://api.github.com${path}`, {
         method: init.body === undefined ? 'GET' : 'POST',
         redirect: 'manual',
         signal: init.signal ?? AbortSignal.timeout(limits.requestTimeoutMs),
