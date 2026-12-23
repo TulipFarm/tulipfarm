@@ -61,7 +61,7 @@ import {
 } from './service-helpers.ts';
 
 const snippetStepSeconds = 300;
-const snippetUnreachableSeconds = 30;
+const snippetUnreachableSeconds = 240;
 const acceptedSnippetSchema = z.object({ accepted: z.literal(true) });
 type CodeWork = { kind: 'code'; job: SnippetJob };
 type AgentWork = {
