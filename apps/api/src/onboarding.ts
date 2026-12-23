@@ -8,6 +8,7 @@ import {
   resumeOnboardingSchema,
   completeOnboardingSchema,
   onboardingDraftSchema,
+  onboardingProfileSchema,
   workspaceUrlAvailabilitySchema,
 } from '@tulipfarm/workspaces/onboarding-contracts';
 import { needsQuotePercentage, operationInputSchema } from '@tulipfarm/workspaces/operation-contracts';
@@ -141,7 +142,8 @@ export function registerOnboarding(
     );
     const preferences = resumeOnboardingSchema.extend({
       workspaceId: z.uuid(),
-      operation: operationInputSchema,
+      operation: operationInputSchema.optional(),
+      profile: onboardingProfileSchema.optional(),
     });
     routes.post<{ Body: z.infer<typeof preferences> }>(
       '/onboarding/preferences',
@@ -163,19 +165,27 @@ export function registerOnboarding(
         const session = await requestSession(request, auth);
         if (!session) return reply.code(401).send({ error: 'Sign in to save your preferences.' });
         const input = request.body;
+        if (!input.operation && !input.profile) return reply.code(400).send({ error: 'Choose what to personalize.' });
         const draft = await resumeOnboarding(pool, input.token, session.user.id);
         const workspace = await pool.query(
           'SELECT id FROM app.workspaces WHERE id = $1 AND created_by = $2 AND request_id = $3',
           [input.workspaceId, session.user.id, draft.id],
         );
         if (!workspace.rowCount) return reply.code(404).send({ error: 'Workspace unavailable.' });
-        const result = await saveOperation(pool, session.user.id, input.workspaceId, {
-          id: draft.id,
-          revision: 0,
-          definition: input.operation,
-          preview: true,
-        });
-        if (result === 'conflict') throw new OnboardingConflict();
+        if (input.operation) {
+          const result = await saveOperation(pool, session.user.id, input.workspaceId, {
+            id: draft.id,
+            revision: 0,
+            definition: input.operation,
+            preview: true,
+          });
+          if (result === 'conflict') throw new OnboardingConflict();
+        }
+        if (input.profile)
+          await keepOnboardingProfile(pool, input.workspaceId, session.user.id, {
+            ...draft.details,
+            profile: input.profile,
+          });
         return { saved: true };
       },
     );
@@ -228,19 +238,23 @@ export function registerOnboarding(
         if (!saved.details.autoSlug) {
           workspace = await attemptCreate(saved.details.slug);
         } else {
-          let slug = (await workspaceUrlAvailable(pool, saved.details.slug))
-            ? saved.details.slug
-            : await pickWorkspaceSlug(pool, saved.details.name);
+          const chooseSlug = async () => {
+            const existing = await pool.query(
+              'SELECT slug FROM app.workspaces WHERE request_id = $1 AND created_by = $2',
+              [saved.id, session.user.id],
+            );
+            if (existing.rows[0]) return z.string().parse(existing.rows[0].slug);
+            return (await workspaceUrlAvailable(pool, saved.details.slug))
+              ? saved.details.slug
+              : pickWorkspaceSlug(pool, saved.details.name);
+          };
           let created: Workspace | null = null;
           for (let attempt = 0; attempt < 3; attempt++) {
             try {
-              created = await attemptCreate(slug);
+              created = await attemptCreate(await chooseSlug());
               break;
             } catch (error) {
-              const isSlugTaken =
-                error instanceof WorkspaceConflict && error.message === 'This workspace URL is already taken.';
-              if (!isSlugTaken || attempt === 2) throw error;
-              slug = await pickWorkspaceSlug(pool, saved.details.name);
+              if (!(error instanceof WorkspaceConflict) || attempt === 2) throw error;
             }
           }
           workspace = created!;

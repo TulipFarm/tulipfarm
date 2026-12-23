@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
-import { onboardingTokenSchema } from '@tulipfarm/workspaces/onboarding-contracts';
+import { emptyOnboardingProfile, onboardingTokenSchema } from '@tulipfarm/workspaces/onboarding-contracts';
 import type { Workspace } from '@tulipfarm/workspaces/contracts';
 import { Button } from '@tulipfarm/sprout/button';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
@@ -10,17 +10,19 @@ import { OnboardingChatHistory, OnboardingChatSetup } from '@/features/auth/onbo
 import { clearHelloChat } from '@/features/hello/hello-storage';
 import { provisionFirstAgent, rememberPendingFirstAgent } from '@/features/onboarding/first-agent';
 import { firstTaskFromHash, type FirstTask } from '@/features/onboarding/first-task';
+import { clearOnboardingProgress, OnboardingQuestions, type OnboardingAnswers } from '@/features/onboarding/questions';
 import { useWorkspaceChanges } from '@/features/workspaces/changes';
 import {
   completeOnboarding,
   firstChatState,
   markOnboardingToContinue,
   resumeOnboarding,
+  saveOnboardingPreferences,
   waitForWorkspace,
   retryProtection,
   protectionUnavailable,
 } from '@/lib/onboarding';
-import { WorkspaceRequestError } from '@/lib/workspaces';
+import { getWorkspaceSetup, WorkspaceRequestError } from '@/lib/workspaces';
 
 export function OnboardingChatPage() {
   return <OnboardingPage chat />;
@@ -38,7 +40,18 @@ function OnboardingResume({ token, chat, task }: { token: string; chat: boolean;
   const navigate = useNavigate();
   const changes = useWorkspaceChanges();
   const [draft, setDraft] = useState<Awaited<ReturnType<typeof resumeOnboarding>> | null>(null);
-  const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const locationState = useRouterState({ select: state => state.location.state });
+  const [created] = useState(locationState.createdWorkspace);
+  const [workspace, setWorkspace] = useState<Workspace | null>(created?.workspace ?? null);
+  const [answers, setAnswers] = useState<OnboardingAnswers | null>(null);
+  const answersFailed = useRef(false);
+  const guided =
+    !chat &&
+    !task &&
+    !!draft &&
+    !draft.details.operation &&
+    !draft.details.profile &&
+    draft.details.messages.length === 0;
   const [phase, setPhase] = useState<'loading' | 'ready' | 'creating' | 'error' | 'unavailable' | 'opening'>('loading');
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
@@ -58,7 +71,7 @@ function OnboardingResume({ token, chat, task }: { token: string; chat: boolean;
   const load = useCallback(async () => {
     setPhase('loading');
     setDraft(null);
-    setWorkspace(null);
+    setWorkspace(created?.workspace ?? null);
     setConflict(false);
     setError('');
     setChallenge(null);
@@ -69,7 +82,7 @@ function OnboardingResume({ token, chat, task }: { token: string; chat: boolean;
       return;
     }
     try {
-      const saved = await resumeOnboarding(token);
+      const saved = created?.draft ?? (await resumeOnboarding(token));
       if (!mounted.current || activeToken.current !== token) return;
       setDraft(saved);
       setPhase('ready');
@@ -84,7 +97,7 @@ function OnboardingResume({ token, chat, task }: { token: string; chat: boolean;
       );
       setPhase(error instanceof WorkspaceRequestError && error.status === 404 ? 'unavailable' : 'error');
     }
-  }, [token, destination, navigate]);
+  }, [token, destination, navigate, created]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -163,6 +176,62 @@ function OnboardingResume({ token, chat, task }: { token: string; chat: boolean;
     [changes.changed, navigate, token, chat, draft, task],
   );
 
+  const openAnswered = useCallback(
+    async (target: Workspace, { workAreas, tools, task: sample }: OnboardingAnswers) => {
+      if (!draft) return;
+      const active = () => mounted.current && activeToken.current === token;
+      setPhase('opening');
+      try {
+        await saveOnboardingPreferences(token, target.id, {
+          ...emptyOnboardingProfile,
+          workAreas,
+          tools,
+          sampleTask: true,
+        });
+      } catch (error) {
+        if (!active()) return;
+        if (error instanceof WorkspaceRequestError && error.status === 401) {
+          await navigate({ to: '/login', search: { redirect: destination }, replace: true });
+          return;
+        }
+        if (!answersFailed.current) {
+          answersFailed.current = true;
+          setError('Your workspace was created, but your answers were not saved. Try again.');
+          setPhase('error');
+          return;
+        }
+      }
+      try {
+        const ready =
+          target.status === 'ready' || (await getWorkspaceSetup(target.id).catch(() => null))?.stage === 'ready';
+        await changes.changed();
+        if (!active()) return;
+        clearOnboardingProgress(draft.id);
+        const redirect = created?.redirect;
+        const state = firstChatState(draft.details.firstChatPrompt ?? sample?.prompt);
+        if (!ready)
+          await navigate({
+            to: '/workspace-setups/$setupId',
+            params: { setupId: target.id },
+            search: redirect ? { redirect } : {},
+            state,
+            replace: true,
+          });
+        else if (redirect) await navigate({ href: redirect, replace: true });
+        else await navigate({ to: '/$workspaceSlug', params: { workspaceSlug: target.slug }, state, replace: true });
+      } catch {
+        if (!active()) return;
+        setError('Your workspace was created, but could not be opened. Try opening it again.');
+        setPhase('error');
+      }
+    },
+    [changes.changed, created, destination, draft, navigate, token],
+  );
+
+  useEffect(() => {
+    if (guided && answers && workspace && phase === 'ready') void openAnswered(workspace, answers);
+  }, [guided, answers, workspace, phase, openAnswered]);
+
   const signIn = useCallback(() => {
     void navigate({ to: '/login', search: { redirect: destination }, replace: true });
   }, [navigate, destination]);
@@ -179,7 +248,7 @@ function OnboardingResume({ token, chat, task }: { token: string; chat: boolean;
         if (!mounted.current || activeToken.current !== token) return;
         clearHelloChat();
         setWorkspace(created);
-        if (chat) setPhase('ready');
+        if (chat || guided) setPhase('ready');
         else await open(created);
       })
       .catch(async error => {
@@ -205,7 +274,25 @@ function OnboardingResume({ token, chat, task }: { token: string; chat: boolean;
       .finally(() => {
         if (inFlight.current === token) inFlight.current = null;
       });
-  }, [phase, draft, workspace, challenge, token, open, navigate, chat, destination]);
+  }, [phase, draft, workspace, challenge, token, open, navigate, chat, destination, guided]);
+
+  const verification = draft && !workspace && phase !== 'unavailable' && (
+    <div className="flex justify-center pb-8">
+      <PublicAuthQueryProvider>
+        <AuthVerification key={attempt} action="create_workspace" onToken={setChallenge} />
+      </PublicAuthQueryProvider>
+    </div>
+  );
+  if (guided && ['ready', 'creating', 'opening'].includes(phase))
+    return (
+      <OnboardingQuestions
+        id={draft.id}
+        offerTasks={!draft.details.firstChatPrompt && !created?.redirect}
+        busy={answers !== null}
+        verification={verification}
+        onFinish={setAnswers}
+      />
+    );
 
   return (
     <main className={chat ? 'min-h-svh px-2 py-8 min-[360px]:px-6' : 'flex min-h-svh items-center justify-center px-2'}>
@@ -236,7 +323,7 @@ function OnboardingResume({ token, chat, task }: { token: string; chat: boolean;
             ) : (
               <Button
                 onClick={() => {
-                  if (workspace) void open(workspace);
+                  if (workspace && !guided) void open(workspace);
                   else if (!draft) void load();
                   else setPhase('ready');
                 }}
@@ -292,13 +379,7 @@ function OnboardingResume({ token, chat, task }: { token: string; chat: boolean;
             }
           />
         )}
-        {draft && !workspace && phase !== 'unavailable' && (
-          <div className="flex justify-center pb-8">
-            <PublicAuthQueryProvider>
-              <AuthVerification key={attempt} action="create_workspace" onToken={setChallenge} />
-            </PublicAuthQueryProvider>
-          </div>
-        )}
+        {verification}
       </div>
     </main>
   );
