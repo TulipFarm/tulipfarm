@@ -259,30 +259,32 @@ export function BuilderTriggers({
           <p className="text-xs text-muted-foreground">When this agent starts automatically</p>
         </div>
         {items.length > 0 && (
-          <Button
-            type="button"
-            variant={picking ? 'ghost' : 'outline'}
-            size="sm"
-            state={
-              disabled ? { kind: 'blocked', reason: 'Wait for the current request to finish.' } : { kind: 'ready' }
-            }
-            onClick={() => {
-              setPicking(current => !current);
-              setQuery('');
-            }}
-          >
-            {picking ? (
-              <>
-                <CloseIcon data-icon="inline-start" aria-hidden="true" />
-                Close
-              </>
-            ) : (
-              <>
-                <AddIcon data-icon="inline-start" aria-hidden="true" />
-                Add
-              </>
-            )}
-          </Button>
+          <div className="shrink-0">
+            <Button
+              type="button"
+              variant={picking ? 'ghost' : 'outline'}
+              size="sm"
+              state={
+                disabled ? { kind: 'blocked', reason: 'Wait for the current request to finish.' } : { kind: 'ready' }
+              }
+              onClick={() => {
+                setPicking(current => !current);
+                setQuery('');
+              }}
+            >
+              {picking ? (
+                <>
+                  <CloseIcon data-icon="inline-start" aria-hidden="true" />
+                  Close
+                </>
+              ) : (
+                <>
+                  <AddIcon data-icon="inline-start" aria-hidden="true" />
+                  Add
+                </>
+              )}
+            </Button>
+          </div>
         )}
       </div>
 
@@ -374,9 +376,9 @@ export function BuilderTriggers({
                         <TriggerSettings
                           workspaceId={workspaceId}
                           kind={item.kind}
+                          minimumMinutes={agentTriggerMinimumMinutes}
                           trigger={item.body}
                           disabled={disabled}
-                          minimumMinutes={agentTriggerMinimumMinutes}
                           onChange={body => update(item.id, current => ({ ...current, body }))}
                           onValidityChange={(valid, reason) =>
                             update(item.id, current => ({ ...current, invalid: valid ? undefined : reason }))
