@@ -391,6 +391,10 @@ restricted `EMAIL_DELIVERY_DATABASE_URL` and email encryption keys, which setup
 generates. Set `EMAIL_PROVIDER=smtp` on the API as well so password reset email
 is offered; keep the SMTP password only on the worker.
 
+`tulipfarm promote` asks for the SMTP settings and saves them under these names.
+`tulipfarm web`, `upgrade` and `promote` also move `SMTP_PASS` and `EMAIL_FROM`,
+saved by older launchers, to `SMTP_PASSWORD` and `SMTP_FROM_ADDRESS`.
+
 ## Web app
 
 The web image is built by Compose and calls the API on the same origin, so it needs

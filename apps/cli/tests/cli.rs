@@ -803,3 +803,166 @@ async fn upgrade_rolls_out_workspace_databases_once_healthy() -> Result<(), std:
     }
     Ok(())
 }
+
+struct ScriptedPrompter {
+    answers: BTreeMap<&'static str, &'static str>,
+    asked: Mutex<Vec<String>>,
+}
+
+impl ScriptedPrompter {
+    fn new(answers: &[(&'static str, &'static str)]) -> Arc<Self> {
+        Arc::new(Self {
+            answers: answers.iter().copied().collect(),
+            asked: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn answer(&self, question: &str) -> Option<String> {
+        if let Ok(mut asked) = self.asked.lock() {
+            asked.push(question.to_string());
+        }
+        self.answers
+            .iter()
+            .find(|(part, _)| question.starts_with(**part))
+            .map(|(_, answer)| (*answer).to_string())
+    }
+}
+
+impl Prompter for ScriptedPrompter {
+    fn confirm(&self, _question: &str, default_yes: bool) -> bool {
+        default_yes
+    }
+    fn input(&self, question: &str, default_value: Option<&str>) -> String {
+        self.answer(question)
+            .unwrap_or_else(|| default_value.unwrap_or_default().to_string())
+    }
+    fn secret(&self, question: &str) -> String {
+        self.answer(question).unwrap_or_default()
+    }
+}
+
+const PROMOTE: [&str; 3] = ["promote", "--domain", "farm.example.com"];
+const SMTP_ANSWERS: [(&str, &str); 4] = [
+    ("Email delivery", "smtp"),
+    ("SMTP_HOST", "smtp.example.com"),
+    ("SMTP_USER", "mailer"),
+    ("SMTP_PASSWORD", "pa$HOME\\n\"x'"),
+];
+
+async fn promotable(answers: &[(&'static str, &'static str)]) -> Result<Stack, std::io::Error> {
+    let mut stack = Stack::new()?;
+    assert_eq!(stack.run(&["web", "--yes", "--no-open"]).await.0, 0);
+    stack.runtime.is_tty = true;
+    stack.runtime.prompt = ScriptedPrompter::new(answers);
+    Ok(stack)
+}
+
+#[tokio::test]
+async fn promote_saves_the_smtp_settings_the_worker_reads() -> Result<(), std::io::Error> {
+    let mut stack = promotable(&SMTP_ANSWERS).await?;
+    let before = stack.env();
+    let (code, output, _) = stack.run(&PROMOTE).await;
+    assert_eq!(code, 0, "{output}");
+    let env = stack.env();
+    for (name, value) in [
+        ("EMAIL_PROVIDER", "smtp"),
+        ("SMTP_HOST", "smtp.example.com"),
+        ("SMTP_PORT", "587"),
+        ("SMTP_USER", "mailer"),
+        ("SMTP_PASSWORD", "pa$HOME\\n\"x'"),
+        ("SMTP_FROM_ADDRESS", "noreply@farm.example.com"),
+    ] {
+        assert_eq!(env.get(name).map(String::as_str), Some(value), "{name}");
+    }
+
+    let compose = fs::read_to_string(stack.dir.join("compose.yaml"))?;
+    let (_, worker) = compose.split_once("\n  worker:\n").unwrap_or_default();
+    let (worker, _) = worker
+        .split_once("\n  storage-worker:\n")
+        .unwrap_or_default();
+    for name in env.keys().filter(|name| !before.contains_key(*name)) {
+        assert!(worker.contains(&format!("{name}: ${{{name}")), "{name}");
+    }
+
+    let raw = fs::read_to_string(stack.dir.join(".env"))?;
+    assert!(raw.contains(r#"SMTP_PASSWORD="pa\$HOME\\n\"x'""#), "{raw}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn promote_refuses_email_settings_that_cannot_send() -> Result<(), std::io::Error> {
+    for (question, answer, message) in [
+        ("Email delivery", "resend", "smtp or skip"),
+        ("SMTP_HOST", "", "SMTP_HOST"),
+        ("SMTP_PORT", "70000", "SMTP_PORT"),
+        ("SMTP_PASSWORD", "", "SMTP_USER and SMTP_PASSWORD"),
+        ("SMTP_FROM_ADDRESS", "Farm <a@b.test>", "SMTP_FROM_ADDRESS"),
+    ] {
+        let mut answers = SMTP_ANSWERS.to_vec();
+        answers.retain(|(name, _)| *name != question);
+        answers.push((question, answer));
+        let mut stack = promotable(&answers).await?;
+        let before = stack.env();
+        let (code, output, calls) = stack.run(&PROMOTE).await;
+        assert_eq!(code, 1, "{question}: {output}");
+        assert!(output.contains(message), "{output}");
+        assert_eq!(stack.env(), before);
+        assert_eq!(position(&calls, " up -d"), None);
+    }
+
+    let mut stack = promotable(&[("Email delivery", "skip")]).await?;
+    assert_eq!(stack.run(&PROMOTE).await.0, 0);
+    assert!(!stack.env().contains_key("EMAIL_PROVIDER"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn saved_smtp_settings_move_to_the_names_the_worker_reads() -> Result<(), std::io::Error> {
+    let old = "SMTP_HOST=smtp.example.com\nSMTP_PORT=587\nSMTP_USER=mailer\nSMTP_PASS=\"pa$HOME\"\nEMAIL_FROM=\"Farm <noreply@farm.example.com>\"\n";
+    for command in [
+        &["upgrade"][..],
+        &["web", "--yes", "--no-open"],
+        &["promote", "--domain", "farm.example.com", "--yes"],
+    ] {
+        let mut stack = promotable(&[]).await?;
+        let path = stack.dir.join(".env");
+        let base = fs::read_to_string(&path)?;
+        fs::write(&path, format!("{base}{old}"))?;
+        let (code, output, _) = stack.run(command).await;
+        assert_eq!(code, 0, "{output}");
+        let env = stack.env();
+        for (name, value) in [
+            ("EMAIL_PROVIDER", Some("smtp")),
+            ("SMTP_PASSWORD", Some("pa$HOME")),
+            ("SMTP_FROM_ADDRESS", Some("noreply@farm.example.com")),
+            ("SMTP_PASS", None),
+            ("EMAIL_FROM", None),
+        ] {
+            assert_eq!(env.get(name).map(String::as_str), value, "{name}");
+        }
+
+        fs::write(
+            &path,
+            format!("{base}{old}SMTP_PASSWORD=new\nSMTP_FROM_ADDRESS=new@farm.example.com\n"),
+        )?;
+        assert_eq!(stack.run(command).await.0, 0);
+        let env = stack.env();
+        assert_eq!(env.get("SMTP_PASSWORD").map(String::as_str), Some("new"));
+        assert_eq!(
+            env.get("SMTP_FROM_ADDRESS").map(String::as_str),
+            Some("new@farm.example.com")
+        );
+    }
+
+    let mut stack = promotable(&[]).await?;
+    let path = stack.dir.join(".env");
+    let base = fs::read_to_string(&path)?;
+    fs::write(
+        &path,
+        format!("{base}RESEND_API_KEY=re_1\nEMAIL_FROM=a@b.test\n"),
+    )?;
+    assert_eq!(stack.run(&["upgrade"]).await.0, 0);
+    let env = stack.env();
+    assert!(!env.contains_key("EMAIL_PROVIDER") && !env.contains_key("SMTP_FROM_ADDRESS"));
+    Ok(())
+}
