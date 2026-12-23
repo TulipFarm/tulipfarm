@@ -6,8 +6,8 @@ import { readSavedRecommendations } from '@tulipfarm/recommendations';
 import { creditAccountExtension } from '@tulipfarm/workspace-storage/credit-account';
 import { recordRecommendationChange, recommendationCompatibility } from '@tulipfarm/workspace-storage/recommendations';
 import { conversationFixture } from '../../../packages/conversations/test/fixture.ts';
-import { createConversationActivities } from '../dist/conversation-activities.js';
-import { createRecommendationComposition } from '../dist/recommendation-activities.js';
+import { createConversationActivities } from '../src/conversation-activities.ts';
+import { createRecommendationComposition } from '../src/recommendation-activities.ts';
 import { modelCatalogOf } from './model-catalog-fixture.ts';
 import { completionReply, isCompletionRequest } from './native-chat-fixture.ts';
 
