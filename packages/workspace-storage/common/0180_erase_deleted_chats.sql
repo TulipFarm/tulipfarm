@@ -188,7 +188,7 @@ $$;
 REVOKE ALL ON FUNCTION {{schema}}.tf_lock_erasable_conversation(uuid) FROM PUBLIC;
 
 -- Sending a file also lists it in Files. These are the listed files of a chat that nobody has changed or used since.
--- Opening one is not a use. A record that names a file in a way this does not know must be added here.
+-- Opening one is not a use, and neither is a list of files that includes it (`read` is null). A record that names a file in a way this does not know must be added here.
 CREATE FUNCTION {{schema}}.tf_unused_conversation_files(target uuid) RETURNS uuid[]
 LANGUAGE plpgsql STABLE SET search_path=pg_catalog AS $$
 DECLARE
@@ -211,13 +211,28 @@ BEGIN
           ('x' || left(encode(sha256(convert_to('tulipfarm-project-file:' || k.project_id, 'UTF8')), 'hex'), 32))::bit(128)
           & X'ffffffffffff0fff3fffffffffffffff'));
   FOR place IN
-    SELECT format('SELECT jsonb_path_query(%I, ''$.**.fileId'') #>> ''{}'' AS id FROM {{schema}}.%I', a.attname, c.relname)
-      AS listing
-    FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
-    WHERE c.relnamespace = (SELECT relnamespace FROM pg_class WHERE oid = '{{schema}}.tf_files'::regclass)
-      AND c.relkind = 'r' AND NOT a.attisdropped AND a.atttypid = 'jsonb'::regtype
-      AND (a.attname = 'sources' OR (c.relname, a.attname) IN (
-        ('tf_social_revisions', 'payload'), ('tf_knowledge_revisions', 'original')))
+    SELECT format('SELECT jsonb_path_query(%s, ''$.** ? (!(@.read == null)).%s'') #>> ''{}'' AS id FROM {{schema}}.%I',
+      p.value, p.key, p.name) AS listing
+    FROM (
+      SELECT c.relname, quote_ident(a.attname), 'fileId'
+      FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+      WHERE c.relnamespace = (SELECT relnamespace FROM pg_class WHERE oid = '{{schema}}.tf_files'::regclass)
+        AND c.relkind = 'r' AND NOT a.attisdropped AND a.atttypid = 'jsonb'::regtype AND a.attname = 'sources'
+      UNION ALL VALUES
+        ('tf_conversation_execution_steps', 'output->''sources''', 'fileId'),
+        ('tf_knowledge_revisions', 'original', 'fileId'),
+        ('tf_social_revisions', 'payload', 'fileId'),
+        ('tf_system_package_installations', 'bindings', 'id'),
+        ('tf_workspace_skill_revisions', 'definition->''sources''', 'fileId')
+    ) p(name, value, key)
+    UNION ALL
+    SELECT format('SELECT jsonb_path_query(%I, ''$.**.fileId'') #>> ''{}'' AS id FROM {{schema}}.%I WHERE conversation_id <> %L',
+      p.value, p.name, target)
+    FROM (VALUES ('tf_conversation_parts', 'layout'), ('tf_chat_authoring_drafts', 'proposal')) p(name, value)
+    UNION ALL
+    SELECT 'SELECT jsonb_path_query(e.effect, ''$.**.fileIds[*]'') #>> ''{}'' AS id
+      FROM {{schema}}.tf_table_proposal_effects e JOIN {{schema}}.tf_table_proposals p ON p.id = e.proposal_id
+      WHERE p.expires_at > clock_timestamp()'
     UNION ALL
     SELECT format('SELECT unnest(%s)::text AS id FROM {{schema}}.%I',
       string_agg(CASE WHEN a.atttypid = 'uuid'::regtype THEN format('ARRAY[%I]', a.attname)

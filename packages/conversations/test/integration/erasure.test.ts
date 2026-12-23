@@ -749,11 +749,78 @@ test('a sent file leaves Files with its chat unless someone used it elsewhere', 
       ...(removed ? { removed_at: '2026-01-01' } : {}),
     });
   };
+  const read = { readAt: '2026-01-01T00:00:00.000Z', sha256: hash('read'), representation: 'extracted' };
+  const librarySource = (id: string, receipt: typeof read | null) => [
+    { kind: 'library-file', fileId: id, membershipId: w.membershipId, read: receipt },
+  ];
+  const modelSources = (id: string, receipt: typeof read | null) =>
+    f.insertUnlinked('tf_conversation_model_sources', {
+      turn_id: randomUUID(),
+      epoch: 0,
+      step: 0,
+      sources: librarySource(id, receipt),
+    });
+  const toolResult = (id: string, receipt: typeof read | null) =>
+    f.insertUnlinked('tf_conversation_execution_steps', {
+      call_id: randomUUID(),
+      turn_id: randomUUID(),
+      call: {},
+      sources: [],
+      output: { result: { items: [{ fileId: id }] }, sources: librarySource(id, receipt) },
+    });
+  const card = (id: string, chatId: string) =>
+    f.insertUnlinked('tf_conversation_parts', {
+      conversation_id: chatId,
+      message_id: randomUUID(),
+      ordinal: 0,
+      kind: 'layout',
+      text: '[workspace-file]',
+      layout: {
+        protocol: 'a2ui/1.0',
+        placement: 'chat',
+        messages: [
+          { updateComponents: { components: [{ component: 'Embed', ref: { kind: 'workspace-file', fileId: id } }] } },
+        ],
+      },
+    });
+  const knowledgeDraft = (id: string, chatId: string) =>
+    f.insertUnlinked('tf_chat_authoring_drafts', {
+      id: randomUUID(),
+      conversation_id: chatId,
+      turn_id: randomUUID(),
+      membership_id: w.membershipId,
+      user_id: w.userId,
+      proposal: {
+        kind: 'knowledge',
+        input: { operation: 'add', title: 'Notes', content: { kind: 'file', fileId: id, fileName: 'Notes.txt' } },
+      },
+      digest: hash(id),
+      sources: [],
+    });
+  const tableChange = async (id: string, created: string, expires: string) => {
+    const proposal = randomUUID();
+    await f.insertUnlinked('tf_table_proposals', {
+      id: proposal,
+      membership_id: w.membershipId,
+      user_id: w.userId,
+      input_digest: hash('input'),
+      digest: hash('digest'),
+      manifest: {},
+      created_at: created,
+      expires_at: expires,
+    });
+    await f.insertUnlinked('tf_table_proposal_effects', {
+      proposal_id: proposal,
+      table_id: randomUUID(),
+      ordinal: 0,
+      effect: { kind: 'create', after: { values: { field: { kind: 'file', fileIds: [id] } } } },
+    });
+  };
   const changedAt = (id: string, value: string) =>
     f.db.databaseAdmin.query(
       `BEGIN;SET LOCAL session_replication_role=replica;UPDATE ${f.table('tf_files')} SET modified_at=${value} WHERE id='${id}';COMMIT`,
     );
-  const erased: Record<string, (id: string) => Promise<unknown>> = {
+  const erased: Record<string, (id: string, chatId: string) => Promise<unknown>> = {
     untouched: async () => {},
     opened: id => f.files.recordRecentUse(w.id, w.userId, id),
     'listed a moment after it was made': id => changedAt(id, `created_at + interval '40 microseconds'`),
@@ -761,8 +828,13 @@ test('a sent file leaves Files with its chat unless someone used it elsewhere', 
     trashed: id => f.files.trash(w.id, w.userId, id, true),
     'in a row that can no longer be restored': id => history(id, '2026-01-01'),
     'taken out of a project': id => project(id, true),
+    'only listed in another chat': id => modelSources(id, null),
+    'only listed by a tool in another chat': id => toolResult(id, null),
+    'on a card in its own chat': card,
+    'in an unsaved draft of its own chat': knowledgeDraft,
+    'in a table change that expired': id => tableChange(id, '2026-01-01T00:00Z', '2026-01-01T00:10Z'),
   };
-  const kept: Record<string, (id: string) => Promise<unknown>> = {
+  const kept: Record<string, (id: string, chatId: string) => Promise<unknown>> = {
     renamed: id => f.files.rename(w.id, w.userId, id, 'Plan.txt'),
     'renamed before change times were kept': async id => {
       await f.files.rename(w.id, w.userId, id, 'Plan.txt');
@@ -800,12 +872,30 @@ test('a sent file leaves Files with its chat unless someone used it elsewhere', 
         kind: 'file',
         file_id: id,
       }),
-    'read in another chat': id =>
-      f.insertUnlinked('tf_conversation_model_sources', {
-        turn_id: randomUUID(),
-        epoch: 0,
-        step: 0,
-        sources: [{ kind: 'library-file', fileId: id }],
+    'read in another chat': id => modelSources(id, read),
+    'read by a tool in another chat': id => toolResult(id, read),
+    'on a card in another chat': id => card(id, later),
+    'in an unsaved draft of another chat': id => knowledgeDraft(id, later),
+    'in a table change waiting for approval': id => tableChange(id, '2099-01-01T00:00Z', '2099-01-01T00:10Z'),
+    'a source of a skill': id =>
+      f.insertUnlinked('tf_workspace_skill_revisions', {
+        skill_id: randomUUID(),
+        revision: hash(id),
+        definition: { name: 'Notes', sources: librarySource(id, read) },
+        author_id: w.membershipId,
+      }),
+    'chosen for a package': id =>
+      f.insertUnlinked('tf_system_package_installations', {
+        id: randomUUID(),
+        membership_id: w.membershipId,
+        user_id: w.userId,
+        request_id: randomUUID(),
+        package_digest: hash('package'),
+        input_digest: hash('input'),
+        package: {},
+        bindings: { logo: { kind: 'file', id } },
+        identities: {},
+        nodes: [],
       }),
     'given to a task': task,
     'added to Knowledge': id =>
@@ -843,14 +933,18 @@ test('a sent file leaves Files with its chat unless someone used it elsewhere', 
   ] as const)
     for (const [name, use] of Object.entries(uses)) {
       const sent = await f.sentFile();
-      await use(sent.fileId);
+      await use(sent.fileId, sent.id);
       await f.remove(sent.id, 31);
       cases.push({ name, keep, ...sent });
     }
   let total = 0;
   for (let pass = 0; pass <= cases.length / 5; pass++) total += await f.erasure.sweep(w.id);
   assert.equal(total, cases.length);
-  assert.equal((await f.files.sweepDeletions(w.id)).failed, 0);
+  for (let attempted = 1; attempted;) {
+    const swept = await f.files.sweepDeletions(w.id);
+    assert.equal(swept.failed, 0);
+    attempted = swept.attempted;
+  }
 
   const left = new Set((await f.query(`SELECT id FROM ${f.table('tf_files')}`)).map(row => row.id));
   const stored = [...f.objects.values()].map(body => body.toString());
