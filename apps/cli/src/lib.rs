@@ -46,7 +46,7 @@ Commands:
 Options:
   --port <n>            Local port for web UI (default: 3080)
   --no-open             Do not open the browser after startup
-  --profiles <list>     Comma-separated Compose profiles (e.g. search,browser,render)
+  --profiles <list>     Comma-separated Compose profiles (e.g. public-web,render)
   --yes, -y             Accept defaults without interactive prompts
   --reconfigure         Re-run credential wizard on start
   --build-from-source   Build images from local TulipFarm git checkout
@@ -360,6 +360,15 @@ pub async fn run_cli(argv: &[String], runtime: &CliRuntime) -> i32 {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    let unknown = home::unknown_profiles(&profiles);
+    if !unknown.is_empty() {
+        runtime.output.err(&format!(
+            "Unknown Compose profiles: {}. Valid profiles: {}.",
+            unknown.join(", "),
+            home::COMPOSE_PROFILES.join(", ")
+        ));
+        return 1;
+    }
 
     let command = parsed
         .positionals

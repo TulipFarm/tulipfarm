@@ -7,6 +7,15 @@ use crate::env_file::{MANAGED_SECRET_KEYS, format_env_file, generate_secrets, pa
 use crate::types::{CliMode, LauncherConfig};
 
 pub const DEFAULT_LOCAL_PORT: u16 = 3080;
+pub const COMPOSE_PROFILES: [&str; 3] = ["temporal", "public-web", "render"];
+
+pub fn unknown_profiles(names: &[String]) -> Vec<String> {
+    names
+        .iter()
+        .filter(|name| !COMPOSE_PROFILES.contains(&name.as_str()))
+        .cloned()
+        .collect()
+}
 
 const TEMPLATE_COMPOSE_YAML: &str = include_str!("../../../self-host/compose.yaml");
 const TEMPLATE_CADDYFILE: &str = include_str!("../../../self-host/Caddyfile");

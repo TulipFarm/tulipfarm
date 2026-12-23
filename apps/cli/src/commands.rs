@@ -8,8 +8,8 @@ use crate::docker::{
 };
 use crate::env_file::build_local_model_catalog;
 use crate::home::{
-    DEFAULT_LOCAL_PORT, locate_source_repo_root, materialize_home, prepare_env, read_existing_env,
-    read_launcher_config, resolve_tulipfarm_home,
+    COMPOSE_PROFILES, DEFAULT_LOCAL_PORT, locate_source_repo_root, materialize_home, prepare_env,
+    read_existing_env, read_launcher_config, resolve_tulipfarm_home, unknown_profiles,
 };
 use crate::types::{
     CliMode, CliRuntime, CommandFlags, DetectedLocalServer, DiscoveryReport, ExecStdio,
@@ -29,6 +29,46 @@ const WORKSPACE_ROLLOUT: [&str; 11] = [
     "--env",
     "local",
 ];
+
+const PUBLIC_WEB_ENDPOINTS: [(&str, &str); 2] = [
+    ("HUNTSMAN_ENDPOINT", "http://huntsman:8080"),
+    ("SEARXNG_ENDPOINT", "http://searxng:8080"),
+];
+
+fn has_profile(config: &LauncherConfig, name: &str) -> bool {
+    config.profiles.iter().any(|profile| profile == name)
+}
+
+fn read_startable_config(runtime: &CliRuntime, tulipfarm_home: &Path) -> Option<LauncherConfig> {
+    let mut config = read_launcher_config(tulipfarm_home)?;
+    let unknown = unknown_profiles(&config.profiles);
+    if !unknown.is_empty() {
+        runtime.output.err(&format!(
+            "Ignoring unknown Compose profiles: {}. Valid profiles: {}.",
+            unknown.join(", "),
+            COMPOSE_PROFILES.join(", ")
+        ));
+        config.profiles.retain(|name| !unknown.contains(name));
+    }
+    Some(config)
+}
+
+fn connect_public_web(
+    env: &mut BTreeMap<String, Option<String>>,
+    config: &LauncherConfig,
+    previous: Option<&LauncherConfig>,
+) {
+    let enabled = has_profile(config, "public-web");
+    let was_enabled = previous.is_some_and(|config| has_profile(config, "public-web"));
+    for (name, bundled) in PUBLIC_WEB_ENDPOINTS {
+        let current = env.get(name).cloned().flatten().unwrap_or_default();
+        if enabled && current.is_empty() {
+            env.insert(name.to_string(), Some(bundled.to_string()));
+        } else if !enabled && was_enabled && current == bundled {
+            env.remove(name);
+        }
+    }
+}
 
 fn public_url_for(config: &LauncherConfig) -> String {
     if config.mode == CliMode::Team
@@ -302,7 +342,7 @@ pub async fn run_up_command(runtime: &CliRuntime, flags: &CommandFlags) -> i32 {
     }
 
     let tulipfarm_home = resolve_tulipfarm_home(&runtime.env, &runtime.home_dir);
-    let existing_config = read_launcher_config(&tulipfarm_home);
+    let existing_config = read_startable_config(runtime, &tulipfarm_home);
     let existing_env = read_existing_env(&tulipfarm_home);
     let first_run = existing_config.is_none();
 
@@ -411,6 +451,7 @@ pub async fn run_up_command(runtime: &CliRuntime, flags: &CommandFlags) -> i32 {
         repo_root,
         configured_providers,
     };
+    connect_public_web(&mut env_entries, &config, existing_config.as_ref());
 
     if mode == CliMode::Local {
         env_entries.insert("TULIPFARM_LOCAL_MODE".to_string(), Some("true".to_string()));
@@ -661,7 +702,7 @@ fn ask_email_settings(
 
 pub async fn run_promote_command(runtime: &CliRuntime, flags: &CommandFlags) -> i32 {
     let tulipfarm_home = resolve_tulipfarm_home(&runtime.env, &runtime.home_dir);
-    let Some(config) = read_launcher_config(&tulipfarm_home) else {
+    let Some(config) = read_startable_config(runtime, &tulipfarm_home) else {
         runtime.output.err(&format!(
             "No local TulipFarm installation found in {}. Run `tulipfarm web` first.",
             tulipfarm_home.display()
@@ -685,6 +726,7 @@ pub async fn run_promote_command(runtime: &CliRuntime, flags: &CommandFlags) -> 
 
     let existing_env = read_existing_env(&tulipfarm_home);
     let mut env_entries = prepare_env(&existing_env);
+    connect_public_web(&mut env_entries, &config, None);
     env_entries.insert(
         "TULIPFARM_LOCAL_MODE".to_string(),
         Some("false".to_string()),
@@ -747,7 +789,7 @@ pub async fn run_promote_command(runtime: &CliRuntime, flags: &CommandFlags) -> 
 
 pub async fn run_upgrade_command(runtime: &CliRuntime) -> i32 {
     let tulipfarm_home = resolve_tulipfarm_home(&runtime.env, &runtime.home_dir);
-    let Some(config) = read_launcher_config(&tulipfarm_home) else {
+    let Some(config) = read_startable_config(runtime, &tulipfarm_home) else {
         runtime.output.err(&format!(
             "No TulipFarm installation found in {}.",
             tulipfarm_home.display()
@@ -756,7 +798,8 @@ pub async fn run_upgrade_command(runtime: &CliRuntime) -> i32 {
     };
     let existing_env = read_existing_env(&tulipfarm_home);
     let mut env_entries = prepare_env(&existing_env);
-    if config.profiles.iter().any(|p| p == "temporal") {
+    connect_public_web(&mut env_entries, &config, None);
+    if has_profile(&config, "temporal") {
         let temporal_ui_port =
             resolve_temporal_ui_port(runtime, &tulipfarm_home, Some(&config), &existing_env).await;
         env_entries.insert("TEMPORAL_UI_PORT".to_string(), Some(temporal_ui_port));

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -964,5 +964,113 @@ async fn saved_smtp_settings_move_to_the_names_the_worker_reads() -> Result<(), 
     assert_eq!(stack.run(&["upgrade"]).await.0, 0);
     let env = stack.env();
     assert!(!env.contains_key("EMAIL_PROVIDER") && !env.contains_key("SMTP_FROM_ADDRESS"));
+    Ok(())
+}
+
+fn saved_profiles(stack: &Stack) -> Result<Vec<String>, std::io::Error> {
+    let raw = fs::read_to_string(stack.dir.join("config.json"))?;
+    let config: tulipfarm_cli::types::LauncherConfig = serde_json::from_str(&raw)?;
+    Ok(config.profiles)
+}
+
+#[tokio::test]
+async fn profile_names_match_compose_and_unknown_ones_are_refused() -> Result<(), std::io::Error> {
+    let mut stack = Stack::new()?;
+    let (code, output, calls) = stack
+        .run(&[
+            "web",
+            "--yes",
+            "--no-open",
+            "--profiles",
+            "render,search,browser",
+        ])
+        .await;
+    assert_eq!(code, 1, "{output}");
+    assert!(calls.is_empty());
+    assert!(!stack.dir.exists());
+    assert!(output.contains("search, browser"));
+
+    let compose = include_str!("../../../self-host/compose.yaml");
+    let defined: BTreeSet<&str> = compose
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("profiles: ["))
+        .flat_map(|list| list.trim_end_matches(']').split(','))
+        .map(str::trim)
+        .collect();
+    let (_, listed) = output.split_once("Valid profiles: ").unwrap_or_default();
+    let listed: BTreeSet<&str> = listed.trim().trim_end_matches('.').split(", ").collect();
+    assert_eq!(listed, defined);
+
+    let (_, help, _) = stack.run(&["--help"]).await;
+    let (_, examples) = help
+        .split_once("Compose profiles (e.g. ")
+        .unwrap_or_default();
+    let (examples, _) = examples.split_once(')').unwrap_or_default();
+    for name in examples.split(',') {
+        assert!(defined.contains(name), "{name}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn saved_unknown_profiles_are_dropped_with_a_message() -> Result<(), std::io::Error> {
+    for command in [
+        &["web", "--yes", "--no-open"][..],
+        &["upgrade"],
+        &["promote", "--domain", "farm.example.com", "--yes"],
+    ] {
+        let mut stack = Stack::new()?;
+        assert_eq!(stack.run(&["web", "--yes", "--no-open"]).await.0, 0);
+        let path = stack.dir.join("config.json");
+        let saved = fs::read_to_string(&path)?;
+        fs::write(
+            &path,
+            saved.replace("\"temporal\"", "\"temporal\", \"search\", \"render\""),
+        )?;
+        let (code, output, calls) = stack.run(command).await;
+        assert_eq!(code, 0, "{output}");
+        assert!(output.contains("Ignoring unknown Compose profiles: search."));
+        assert_eq!(saved_profiles(&stack)?, ["temporal", "render"]);
+        assert!(position(&calls, "--profile search").is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn public_web_profile_connects_agents_to_its_services() -> Result<(), std::io::Error> {
+    let start = ["web", "--yes", "--no-open", "--profiles"];
+    let endpoints = |stack: &Stack| {
+        let env = stack.env();
+        ["HUNTSMAN_ENDPOINT", "SEARXNG_ENDPOINT"].map(|name| env.get(name).cloned())
+    };
+    let bundled = [
+        Some("http://huntsman:8080".to_string()),
+        Some("http://searxng:8080".to_string()),
+    ];
+    let mut stack = Stack::new()?;
+    let public_web = [&start[..], &["public-web"]].concat();
+    assert_eq!(stack.run(&public_web).await.0, 0);
+    assert_eq!(endpoints(&stack), bundled);
+
+    let render = [&start[..], &["render"]].concat();
+    assert_eq!(stack.run(&render).await.0, 0);
+    assert_eq!(endpoints(&stack), [None, None]);
+
+    let path = stack.dir.join(".env");
+    let base = fs::read_to_string(&path)?;
+    fs::write(
+        &path,
+        format!("{base}HUNTSMAN_ENDPOINT=https://pages.example.com\n"),
+    )?;
+    assert_eq!(stack.run(&public_web).await.0, 0);
+    let own = Some("https://pages.example.com".to_string());
+    assert_eq!(endpoints(&stack), [own.clone(), bundled[1].clone()]);
+    assert_eq!(stack.run(&render).await.0, 0);
+    assert_eq!(endpoints(&stack), [own, None]);
+
+    assert_eq!(stack.run(&public_web).await.0, 0);
+    fs::write(&path, &base)?;
+    assert_eq!(stack.run(&["upgrade"]).await.0, 0);
+    assert_eq!(endpoints(&stack), bundled);
     Ok(())
 }

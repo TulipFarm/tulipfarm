@@ -201,6 +201,10 @@ publishes a port. `searxng/settings.yml` enables JSON output and turns off the
 public-instance limiter. Without `SEARXNG_SECRET`, each start generates a new
 SearXNG secret key.
 
+With the CLI, run `tulipfarm web --profiles public-web`. It starts both services
+and sets any endpoint you have not set yourself. `--profiles` replaces the saved
+list, so name every profile you want, for example `public-web,render`.
+
 To use your own services, leave `public-web` out of `COMPOSE_PROFILES` and set
 the endpoints to their origins. Huntsman serves `POST /v1/scrape`; set
 `HUNTSMAN_TOKEN` (or `HUNTSMAN_TOKEN_FILE`, mounted into api and worker) to the
