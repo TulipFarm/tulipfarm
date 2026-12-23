@@ -127,10 +127,10 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   );
   const governance = createGovernanceService({ runtime, identity: db.platform, compatibility: executionCompatibility });
   const transaction = operation => runtime.transaction(ws.id, executionCompatibility, operation);
-  const chatProposal = async (makePlan, requester = actor, discover = true) => {
+  const chatProposal = async (makePlan, requester = actor, discover = true, existingChat = undefined) => {
     const discovery = discover === true ? { tool: 'tables.definitions', limit: 100 } : discover || null;
-    const chat = randomUUID();
-    await conversations.create(ws.id, requester.userId, { chatId: chat, commandId: randomUUID() });
+    const chat = existingChat ?? randomUUID();
+    if (!existingChat) await conversations.create(ws.id, requester.userId, { chatId: chat, commandId: randomUUID() });
     const sent = await conversations.send(ws.id, requester.userId, chat, {
       messageId: randomUUID(),
       commandId: randomUUID(),
@@ -173,7 +173,11 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.ok(
       manifest.sources.some(source => source.kind === 'private-conversation' && source.conversationId === chat),
     );
-    if (discovery) assert.ok(manifest.sources.some(source => source.tableId === manifest.plans[0].input.tableId));
+    if (discovery)
+      assert.ok(
+        manifest.plans[0].input.expectedRevision === null ||
+          manifest.sources.some(source => source.tableId === manifest.plans[0].input.tableId),
+      );
     assert.deepEqual(
       (
         await db.platform.query(
@@ -268,7 +272,7 @@ for (const scenario of ['resume', 'external-change', 'revoked-read'])
     for (const id of [a.id, b.id])
       for (const permission of ['table.schema.manage', 'table.row.read']) {
         await f.db.platform.query(
-          `INSERT INTO ${f.s}.tf_table_person_grants(membership_id,asset_id,permission) VALUES($1,$2,$3)`,
+          `INSERT INTO ${f.s}.tf_table_person_grants(membership_id,asset_id,permission) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,
           [f.actor.membershipId, id, permission],
         );
       }
@@ -417,6 +421,45 @@ for (const scenario of ['resume', 'external-change', 'revoked-read'])
     assert.deepEqual(stored.manifest, p.manifest);
     assert.equal(stored.digest, p.digest);
     assert.equal(tableProposalDigest(stored.manifest), p.digest);
+  });
+
+for (const [name, sameChat] of [
+  ['the same chat', true],
+  ['another chat', false],
+] as const)
+  test(`a new table stays publishable only while other tables it read are changed by its own chat: changed by ${name}`, async t => {
+    const f = await setup(t);
+    const existing = await f.create();
+    const change = label => list => {
+      const plan = f.schema(
+        list.tables.find(row => row.id === existing.id),
+        label,
+      );
+      plan.target.fields.push({ id: randomUUID(), label, kind: 'text', required: false, maxLength: 1000 });
+      return plan;
+    };
+    const first = await f.chatProposal(change('Notes'));
+    const added = await f.chatProposal(
+      () => {
+        const definition = { ...existing.definition, id: randomUUID(), label: 'Suppliers' };
+        definition.fields = definition.fields.map(field => ({ ...field, id: randomUUID() }));
+        return f.schema({ id: definition.id, revision: null, definition }, 'Suppliers');
+      },
+      f.actor,
+      true,
+      sameChat ? first.chat : undefined,
+    );
+    assert.ok(
+      added.manifest.sources.some(
+        source => 'tableId' in source && source.tableId === existing.id && source.revision === existing.revision,
+      ),
+    );
+    await f.approve(first);
+    assert.equal(await f.finish(first), 'completed');
+    if (sameChat) {
+      await f.approve(added);
+      assert.equal(await f.finish(added), 'completed');
+    } else await assert.rejects(f.approve(added), AccessDenied);
   });
 
 test('chat discovery provenance survives its own label/schema publication and rejects external active/saved changes', async t => {

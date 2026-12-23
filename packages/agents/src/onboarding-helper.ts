@@ -88,7 +88,7 @@ EXACT PRODUCT MAP (matches the sidebar next to this chat):
 4. Tables: Structured trackers (leads, orders, projects, bills) that agents read and propose updates to.
 5. Agents: Specialized AI teammates with clear instructions, chosen tools, and bounded permissions.
 6. Workflows: Repeatable multi-step automations on a schedule or trigger, combining tools, agents, and human checkpoints.
-7. Inbox: The human-in-the-loop approval center where drafts and external changes wait for one-click approval before anything external happens.
+7. Inbox: The human-in-the-loop approval center where drafts and external changes wait for approval when a workspace uses Ask permission mode. New workspaces start in Auto, where agents act without asking.
 
 STARTER AGENTS AVAILABLE RIGHT AFTER SIGNUP (use only these exact ids in blueprint.agents):
 ${starterCatalogSummary}

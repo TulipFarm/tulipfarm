@@ -267,7 +267,8 @@ when it is next changed or approved. With the flag on, the starter approves an e
 control, which also takes their IANA time zone and is recorded in `tf_agent_plan_approvals`. Approve starts a draft,
 resumes a paused plan or only records approval of a running one; `start` returns `approval-required`, and an outdated
 `contentRevision` returns 409 `revision-conflict` with the current plan. A starter content change to an approved
-plan that is active or paused pauses it with reason `awaiting-approval`; only approval resumes it. With the flag off,
+plan that is active or paused pauses it with reason `awaiting-approval`; only approval resumes it. In Auto permission
+mode a plan needs no approval: `start` runs the draft, a content change keeps the plan running, and no approval row is written. With the flag off,
 `start` behaves as before and `document` returns `document-unavailable`.
 
 Current limits: delegated child tasks share their parent's credit flow but their

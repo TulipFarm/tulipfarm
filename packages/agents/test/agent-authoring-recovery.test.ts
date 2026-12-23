@@ -816,3 +816,45 @@ test('a rendered form awaiting setup input is kept instead of triggering authori
   assert.deepEqual(executed, ['agents.context']);
   assert.equal(requests.length, 2);
 });
+
+for (const permissionMode of ['auto', 'ask'] as const)
+  test(`two teams that both fit are ${permissionMode === 'auto' ? 'returned for a retry in Auto' : 'offered to the person in Ask'}`, async t => {
+    let attempts = 0;
+    const chosen = draftInput();
+    chosen.setup.enrollment = [member];
+    const { result } = await replay(
+      t,
+      [
+        { calls: [use('agents.context')] },
+        { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] },
+        ...(permissionMode === 'auto'
+          ? [
+              { calls: [use('agents.context')] },
+              { calls: [use('agents.draft', { agent: 'new', input: chosen })] },
+              { text: ready },
+            ]
+          : []),
+      ],
+      async call => {
+        if (call.tool === 'agents.context') return context;
+        return attempts++
+          ? receipt
+          : {
+              error: 'agent-table-access-unavailable',
+              repairable: true,
+              details: {
+                reason: 'enrolled-team-grant-incompatible',
+                compatibleTeams: [{ name: 'Admin' }, { name: 'Operations' }],
+              },
+            };
+      },
+      { permissionMode },
+    );
+    assert.equal(
+      result.text,
+      permissionMode === 'auto'
+        ? ready
+        : "Which team should provide the agent's table access? Choose one: Admin, Operations.",
+    );
+    assert.equal(attempts, permissionMode === 'auto' ? 2 : 1);
+  });

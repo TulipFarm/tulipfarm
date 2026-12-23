@@ -133,6 +133,60 @@ test('direct private Bud saves every requested table in Auto and honors a saved 
     (await (await request('Show me what a table named Orders would look like.')).invoke()).status,
     'pending',
   );
+  const autoMode = mode => f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode=$1 WHERE id=1`, [mode]);
+  const change = async (kind, plan = {}) => {
+    const { origin } = await request(`Please ${kind} Suppliers.`);
+    return (
+      await tools.invokeWithSources(
+        { workspaceId: w.id, actor, callId: randomUUID(), origin },
+        {
+          tool: 'tables.propose',
+          input: JSON.stringify({
+            plans: [
+              {
+                kind,
+                tableId: related[0].id,
+                dependsOn: [],
+                expectedRevision: (
+                  await f.db.platform.query(`SELECT applied_revision FROM ${f.table('tf_table_catalog')} WHERE id=$1`, [
+                    related[0].id,
+                  ])
+                ).rows[0].applied_revision,
+                ...plan,
+              },
+            ],
+          }),
+        },
+      )
+    ).result;
+  };
+  const settle = async id => {
+    for (let i = 0; i < 20; i++) {
+      const state = await advance(w.id, id);
+      if (state === 'completed' || state === 'blocked') return state;
+    }
+  };
+  const added = () => ({
+    changes: [
+      {
+        kind: 'create',
+        recordId: randomUUID(),
+        expectedToken: null,
+        values: { [related[0].fields[0].id]: { kind: 'text', value: 'Willow' } },
+      },
+    ],
+  });
+  for (const [kind, plan] of [['records', added()], ['archive'], ['restore']]) {
+    const saved = await change(kind, plan);
+    assert.equal(saved.status, 'saving', `${kind} ${JSON.stringify(saved)}`);
+    assert.equal(await settle(saved.id), 'completed', kind);
+  }
+  const interrupted = await change('records', added());
+  await autoMode('legacy');
+  assert.notEqual(await settle(interrupted.id), 'completed');
+  for (const [kind, plan] of [['records', added()], ['archive']])
+    assert.equal((await change(kind, plan)).status, 'pending', kind);
+  await autoMode('auto');
 
   const settings = createActionReviewService({ runtime });
   async function addRow(value, table = direct.target, revision = 'b'.repeat(40), who = actor) {
@@ -210,7 +264,7 @@ test('direct private Bud saves every requested table in Auto and honors a saved 
         `SELECT call_id FROM ${f.table('tf_action_review_receipts')} WHERE action='create-table'`,
       )
     ).rowCount,
-    2,
+    6,
   );
   assert.equal(
     (await f.db.platform.query(`SELECT proposal_id FROM ${f.table('tf_table_proposal_decisions')}`)).rowCount,
@@ -323,7 +377,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.ok(output.reviewSummary.includes(JSON.stringify(input.plans[0].target.label)));
     assert.match(output.reviewSummary, /no rows are included/);
     assert.equal(output.rowsIncluded, false);
-    assert.match(output.instruction, /holds no rows, so approving it imports nothing/);
+    assert.match(output.instruction, /holds no rows/);
     const review = await createChatTableProposals(runtime).read(ws.id, actor, conversationId, output.id);
     assert.equal(review.manifest.plans[0].effectCount, 0);
     assert.equal(review.content, 'available');

@@ -9,5 +9,5 @@
 ## Common Root Causes & Remediations
 
 - **Field type or option mismatch**: A workflow/agent wrote an invalid status option, wrong field ID, or mismatched value type. Cite the exact field ID and allowed options from `schema.context`.
-- **Missing column or renamed field**: Load `table-authoring` to prepare a reviewable schema update, or `workflow-authoring` / `agent-authoring` if the caller's mapping is stale (use `present.choice` if either side could be changed).
+- **Missing column or renamed field**: Load `table-authoring` to prepare a schema update, or `workflow-authoring` / `agent-authoring` if the caller's mapping is stale (use `present.choice` if either side could be changed).
 - **Permission / review policy block**: Explain whether the requester or agent lacks write/delete permission or whether untrusted-content review policy requires human approval.

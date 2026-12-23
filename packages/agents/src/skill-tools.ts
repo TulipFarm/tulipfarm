@@ -14,6 +14,7 @@ import { workspaceSkillDefinitionSchema } from './workspace-skill-contracts.ts';
 import type { SkillPackageFile } from './skill-packages.ts';
 import { inspectSkillFiles } from './skill-package-review.ts';
 import { derivedId } from './agent-trigger-workflows.ts';
+import { isAutoWorkspace } from './chat-action-review.ts';
 import { requiresManualSkillReview } from './skill-learning.ts';
 
 export const skillDraftInputSchema = z
@@ -56,16 +57,18 @@ export function createSkillTools(runtime: AgentStorage, bytes?: Pick<FileBytes, 
   const skills = createWorkspaceSkills(runtime),
     imports = createSkillImports(runtime);
   const objects = bytes ? createSkillObjects(runtime, bytes) : null;
-  const draftReceipt = (view: SkillImportView) => ({
+  const draftReceipt = (view: SkillImportView, auto: boolean) => ({
     importId: view.id,
     status: view.status,
     receipts: view.receipts,
     instruction:
       view.status === 'installed'
-        ? 'The exact package was installed by the human. Use the saved receipts; do not prepare it again.'
-        : ['pending', 'pending-review', 'reviewing', 'ready'].includes(view.status)
-          ? 'The skill review card is open. Its safety review may still be running. Tell the person to review this card when it is ready; do not say that no card was created. Only the human can install and enable it; chat text is not approval.'
-          : undefined,
+        ? 'The exact package is installed and enabled. Use the saved receipts; do not prepare it again.'
+        : auto && !view.input.reviewFirst && ['pending', 'pending-review', 'reviewing'].includes(view.status)
+          ? 'The safety review is running. The skill installs by itself when it passes; a card asks the person only if the review finds a risk. Do not ask the person to approve, save or enable it, and do not say that it is installed yet.'
+          : ['pending', 'pending-review', 'reviewing', 'ready'].includes(view.status)
+            ? 'The skill review card is open. Its safety review may still be running. Tell the person to review this card when it is ready; do not say that no card was created. Only the human can install and enable it; chat text is not approval.'
+            : undefined,
   });
   async function resolveSkillFiles(
     workspaceId: string,
@@ -122,16 +125,29 @@ export function createSkillTools(runtime: AgentStorage, bytes?: Pick<FileBytes, 
     input: z.infer<typeof skillDraftInputSchema>,
     origin: readonly SourceDependency[],
     source: 'chat' | 'manual' = 'chat',
+    reviewFirst = false,
   ) {
+    const auto = await isAutoWorkspace(runtime, workspaceId, actor);
     if (!objects) throw new SkillPackageError('package-unavailable');
     const requestDigest = createHash('sha256')
       .update(canonicalJson({ skillId, input, origin, ...(source === 'manual' ? { source } : {}) }))
       .digest('hex');
     const replay = await imports.replayDraft(workspaceId, actor, id, requestDigest);
-    if (replay) return draftReceipt(replay);
+    if (replay) return draftReceipt(replay, auto);
     const { files, target } = await resolveSkillFiles(workspaceId, actor, skillId, input);
-    const view = await imports.draft(workspaceId, actor, id, files, origin, objects, target, requestDigest, source);
-    return draftReceipt(view);
+    const view = await imports.draft(
+      workspaceId,
+      actor,
+      id,
+      files,
+      origin,
+      objects,
+      target,
+      requestDigest,
+      source,
+      reviewFirst,
+    );
+    return draftReceipt(view, auto);
   }
   async function readFile(
     workspaceId: string,
