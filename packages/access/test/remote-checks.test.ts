@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { SourceAuthorizationUnavailable } from '../src/index.ts';
+import { AccessDenied, SourceAuthorizationUnavailable } from '../src/index.ts';
 import {
   deferRemoteSourceChecks,
   flushDeferredRemoteSourceChecks,
@@ -13,6 +13,7 @@ import {
   RemoteSourceChecksDeferred,
   withRemoteSourceCheckBudget,
   withRemoteSourceCheckMemo,
+  withoutRemoteSourceChecks,
 } from '../src/remote-checks.ts';
 
 function transaction(log, checks) {
@@ -327,4 +328,36 @@ test('isRemoteSourceCheckRemembered reflects memo entries until they expire', as
     now = remoteSourceCheckLimits.reuseMilliseconds;
     assert.equal(isRemoteSourceCheckRemembered('target'), false);
   });
+});
+
+test('without remote checks, known answers are reused and unknown ones start no request', async () => {
+  const log = [];
+  const denied = new AccessDenied();
+  const known = transaction(log, [['known', async () => {}]]);
+  await deferRemoteSourceChecks(async () => {
+    await known();
+    assert.deepEqual(await withoutRemoteSourceChecks(known), ['known:verified']);
+    await assert.rejects(
+      withoutRemoteSourceChecks(transaction(log, [['unknown', async () => {}]])),
+      SourceAuthorizationUnavailable,
+    );
+  });
+  await assert.rejects(
+    deferRemoteSourceChecks(async () => {
+      const lost = transaction(log, [
+        [
+          'lost',
+          async () => {
+            throw denied;
+          },
+        ],
+      ]);
+      await lost().catch(async error => {
+        if (error !== denied) throw error;
+        await withoutRemoteSourceChecks(lost);
+      });
+    }),
+    error => error === denied,
+  );
+  assert.equal(log.includes('check unknown'), false);
 });

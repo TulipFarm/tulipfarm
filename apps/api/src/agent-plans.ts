@@ -106,7 +106,7 @@ export function registerAgentPlans(
       { schema: schema('readAgentPlanV1', 'Read the read-only outline of a plan', plan, planViewSchema) },
       request => {
         const p = plan.parse(request.params);
-        return service.read(p.workspaceId, user(request), p.planId);
+        return service.readRedacted(p.workspaceId, user(request), p.planId);
       },
     );
     routes.post(
@@ -129,7 +129,7 @@ export function registerAgentPlans(
           return receipt;
         } catch (error) {
           if (!(error instanceof AgentPlanError) || error.code !== 'revision-conflict') throw error;
-          const current = await service.read(p.workspaceId, user(request), p.planId);
+          const current = await service.readRedacted(p.workspaceId, user(request), p.planId);
           return reply.code(409).send({ error: error.code, plan: current });
         }
       },

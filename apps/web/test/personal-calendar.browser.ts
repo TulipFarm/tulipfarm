@@ -16,6 +16,7 @@ const shots = process.env.PERSONAL_CALENDAR_SCREENSHOTS,
 const { workspace, session } = createWorkspaceFixture({ slug: 'calendar-qa', name: 'Acme Studio' });
 const id = '33333333-3333-4333-8333-333333333333',
   otherId = '44444444-4444-4444-8444-444444444444',
+  hiddenTaskId = '66666666-6666-4666-8666-666666666666',
   briefId = '55555555-5555-4555-8555-555555555555';
 const scope = 'https://www.googleapis.com/auth/calendar';
 const scopes = ['openid', 'https://www.googleapis.com/auth/userinfo.email', scope];
@@ -108,6 +109,7 @@ test(
         failTasks = false,
         moreTasks = false,
         hideTasks = false,
+        hiddenHistoryReads = 0,
         hideActions = false,
         follow = false,
         proposal = null,
@@ -223,7 +225,13 @@ test(
           json = { following: follow };
         } else if (path.endsWith('/agent-tasks')) {
           if (failTasks) return route.fulfill({ status: 503, json: { error: 'tasks-unavailable' } });
-          json = { tasks: hideTasks ? [] : [task], nextCursor: moreTasks ? 'next-page' : null };
+          json = {
+            tasks: hideTasks ? [] : [{ ...task, id: hiddenTaskId, historyAvailable: false }, task],
+            nextCursor: moreTasks ? 'next-page' : null,
+          };
+        } else if (path.endsWith(`/agent-tasks/${hiddenTaskId}/history`)) {
+          hiddenHistoryReads++;
+          return route.fulfill({ status: 404, json: { error: 'task-not-found' } });
         } else if (path.endsWith(`/agent-tasks/${otherId}/history`))
           json = {
             messages: [
@@ -785,6 +793,7 @@ test(
       await pending.click();
       const taskCard = dropdown.getByRole('article', { name: taskTitle, exact: true });
       await taskCard.waitFor();
+      assert.equal(hiddenHistoryReads, 0);
       assert.match(
         await taskCard.getByRole('link', { name: taskTitle, exact: true }).getAttribute('href'),
         new RegExp(`/agent-tasks/${otherId}$`),

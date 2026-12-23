@@ -73,7 +73,10 @@ export function useTaskDestinations(api: Api, search: string) {
       const page = await api.list(signal, undefined, search);
       const tasks = await Promise.all(
         page.tasks
-          .filter(task => task.agentLifecycle === 'active' && taskAcceptsMessage(task.status))
+          .filter(
+            task =>
+              task.agentLifecycle === 'active' && taskAcceptsMessage(task.status) && task.historyAvailable !== false,
+          )
           .map(async task => {
             try {
               return {
@@ -181,10 +184,11 @@ export function useTaskIdentity(
   taskId: string,
   agentId: string,
   lifecycle: TaskSummary['agentLifecycle'],
+  historyAvailable = true,
 ) {
   const api = useTaskApi(workspaceId);
   const agents = useMemo(() => agentApi(workspaceId), [workspaceId]);
-  const history = useFeatureRead(taskReads.history(api, taskId));
+  const history = useFeatureRead({ ...taskReads.history(api, taskId), enabled: historyAvailable });
   const agent = useAgentDetail(agents, agentId, lifecycle === 'active');
   const agentState: ReadState<AgentDetail | null> =
     lifecycle !== 'active' || (agent.state.kind === 'unavailable' && agent.state.status !== 401)
