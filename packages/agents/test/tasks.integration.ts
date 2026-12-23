@@ -657,6 +657,9 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     );
     await db.platform.query(`DELETE FROM ${table('tf_grants')} WHERE asset_id=$1`, [tableId]);
     await assert.rejects(tasks.history(w.id, user, linked.id), AccessDenied);
+    const listed = (await tasks.list(w.id, user, { limit: 100 })).tasks;
+    assert.equal(listed.find(task => task.id === linked.id).historyAvailable, false);
+    assert.equal(listed.find(task => task.id === first.id).historyAvailable, true);
     await assert.rejects(
       tasks.start(w.id, user, { ...input, requestId: randomUUID(), sources: [reference] }),
       AccessDenied,

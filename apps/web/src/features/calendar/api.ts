@@ -175,6 +175,7 @@ export const calendarApi = {
       );
     const tasks = [];
     for (const task of result.tasks) {
+      if (task.historyAvailable === false) continue;
       try {
         const history = await taskApi(workspaceId).history(task.id, signal);
         const text = history.messages

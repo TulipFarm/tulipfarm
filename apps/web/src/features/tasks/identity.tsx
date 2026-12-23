@@ -7,21 +7,24 @@ import { useTaskIdentity } from './queries';
 export { useTaskIdentity } from './queries';
 
 export function TaskIdentity({ workspaceId, slug, task }: { workspaceId: string; slug: string; task: TaskSummary }) {
-  const read = useTaskIdentity(workspaceId, task.id, task.agentId, task.agentLifecycle);
-  if (read.state.kind === 'loading')
+  const read = useTaskIdentity(workspaceId, task.id, task.agentId, task.agentLifecycle, task.historyAvailable);
+  const hidden = task.historyAvailable === false;
+  if (!hidden && read.state.kind === 'loading')
     return (
       <div role="status" aria-label="Loading task identity">
         <Skeleton />
       </div>
     );
-  if (read.state.kind !== 'ready')
+  if (hidden || read.state.kind !== 'ready')
     return (
       <div className="space-y-2">
-        <p>Task request unavailable. Check your source access or retry.</p>
+        <p>Task request unavailable. Check your source access{hidden ? '.' : ' or retry.'}</p>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={() => void read.refresh()}>
-            Retry task identity
-          </Button>
+          {!hidden && (
+            <Button variant="outline" onClick={() => void read.refresh()}>
+              Retry task identity
+            </Button>
+          )}
           <Button
             variant="link"
             nativeButton={false}
