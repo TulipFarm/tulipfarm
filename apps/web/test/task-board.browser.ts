@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { startBuiltApp, builderBrowserOptions, captureBrowserFailure } from './built-app.fixture.ts';
-import { rowId, tasksApi, until } from './tasks.fixture.ts';
+import {
+  startBuiltApp,
+  builderBrowserOptions,
+  captureBrowserFailure,
+  captureBuilderScreenshot,
+} from './built-app.fixture.ts';
+import { rowId, tasksApi, teammate, until } from './tasks.fixture.ts';
 
 const server = await startBuiltApp();
 const { origin } = server;
@@ -179,6 +184,57 @@ try {
   }, 'Opening a card shows the task on its own page');
   await page.getByRole('heading', { name: 'TUL-001' }).or(page.getByText('TUL-001').first()).waitFor();
   assert.equal(await page.getByRole('textbox', { name: 'Title' }).inputValue(), 'Order new labels');
+
+  const comments = () => api.writes.filter(([kind]) => kind === 'comment').map(([, method, body]) => [method, body]);
+  const conversation = page.getByRole('region', { name: 'Row thread' });
+  const box = conversation.getByRole('textbox', { name: 'Comment' });
+  await box.click();
+  await box.pressSequentially('Please check @gr');
+  const people = page.getByRole('listbox', { name: 'People you can mention' });
+  await people.getByRole('option', { name: /Grace/ }).waitFor();
+  assert.equal(await people.getByRole('option').count(), 1, 'Only people who can see the task are offered');
+  await people.locator('img').waitFor();
+  await captureBuilderScreenshot(page, 'task-comment-mention');
+  assert.equal(await box.getAttribute('aria-expanded'), 'true');
+  assert.equal(
+    await page.locator(`[id="${await box.getAttribute('aria-activedescendant')}"]`).getAttribute('aria-selected'),
+    'true',
+  );
+  await box.press('Escape');
+  await people.waitFor({ state: 'detached' });
+  await box.press('Enter');
+  assert.equal(await box.inputValue(), 'Please check @gr\n', 'Escape leaves the text alone');
+  await box.fill('Please check ');
+  await box.press('End');
+  await box.pressSequentially('@gra');
+  await people.getByRole('option', { name: /Grace/ }).waitFor();
+  await box.press('Enter');
+  await people.waitFor({ state: 'detached' });
+  assert.equal(await box.inputValue(), 'Please check @Grace ');
+  await conversation.getByRole('button', { name: 'Remove mention of Grace' }).waitFor();
+  await box.pressSequentially('today');
+  await captureBuilderScreenshot(page, 'task-comment-mentioned');
+  await conversation.getByRole('button', { name: 'Comment', exact: true }).click();
+  await until(async () => (await box.inputValue()) === '', 'Sending clears the comment box');
+  assert.deepEqual(comments().at(-1), [
+    'POST',
+    { body: 'Please check @Grace today', mentions: [teammate.id], attachmentIds: [] },
+  ]);
+  assert.equal(await conversation.getByRole('button', { name: 'Remove mention of Grace' }).count(), 0);
+
+  await conversation.getByRole('button', { name: 'Edit', exact: true }).click();
+  const editor = conversation.getByRole('textbox', { name: 'Edit comment' });
+  await conversation.getByRole('button', { name: 'Remove mention of Grace' }).waitFor();
+  await editor.fill('Please check @Grace tomorrow');
+  await captureBuilderScreenshot(page, 'task-comment-edit');
+  await conversation.getByRole('button', { name: 'Save comment' }).click();
+  await editor.waitFor({ state: 'detached' });
+  assert.deepEqual(comments().at(-1)[1].mentions, [teammate.id], 'Editing keeps the mention');
+  await conversation.getByRole('button', { name: 'Edit', exact: true }).click();
+  await conversation.getByRole('button', { name: 'Remove mention of Grace' }).click();
+  await conversation.getByRole('button', { name: 'Save comment' }).click();
+  await editor.waitFor({ state: 'detached' });
+  assert.deepEqual(comments().at(-1)[1].mentions, [], 'A removed mention is not sent');
 
   const before = page.url();
   await page.getByRole('button', { name: 'New task', exact: true }).click();

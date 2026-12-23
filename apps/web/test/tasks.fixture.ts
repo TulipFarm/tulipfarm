@@ -16,6 +16,7 @@ export const membersTableId = '55555555-5555-4555-8555-555555555556';
 export const agentId = '66666666-6666-4666-8666-666666666666';
 export const teammate = governance.members[1];
 export const teammatePhoto = `${base}/workspace-members/77777777-7777-4777-8777-777777777777/photos/${'b'.repeat(64)}`;
+export const outsider = { id: '33333333-3333-4333-8333-333333333335', name: 'Grant', email: 'grant@example.test' };
 const photoPng = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
   'base64',
@@ -155,6 +156,7 @@ export function tasksApi() {
               photo: teammatePhoto,
               current: true,
             },
+            { membershipId: outsider.id, name: outsider.name, email: outsider.email, photo: null, current: true },
           ],
           agents: [{ id: agentId, name: 'Ops Helper', available: true }],
         });
@@ -235,6 +237,32 @@ export function tasksApi() {
         const move = done[2] === 'run-now' ? 'run' : method === 'POST' ? 'done' : 'reopen';
         writes.push([move, row.title]);
         row.state = move === 'run' ? 'queued' : move === 'done' ? 'done' : null;
+        return json(thread);
+      }
+      if (path.endsWith('/mentionable')) return json({ membershipIds: [membership.membershipId, teammate.id] });
+      const comment = path.match(/\/thread\/comments(?:\/([^/]+))?$/);
+      if (comment) {
+        const body = request.postDataJSON();
+        writes.push(['comment', method, body]);
+        if (method === 'POST')
+          thread.items.push({
+            id: `bbbbbbbb-bbbb-4bbb-8bbb-${String(thread.items.length + 1).padStart(12, '0')}`,
+            kind: 'comment',
+            author: { type: 'member', id: membership.membershipId },
+            body: body.body,
+            event: null,
+            mentions: body.mentions,
+            createdAt: '2026-11-25T09:00:00.000Z',
+            editedAt: null,
+            deleted: false,
+            mine: true,
+            attachments: [],
+          });
+        else
+          Object.assign(
+            thread.items.find(item => item.id === comment[1]),
+            { body: body.body, mentions: body.mentions, editedAt: '2026-11-25T10:00:00.000Z' },
+          );
         return json(thread);
       }
       if (path.endsWith('/thread')) return json(thread);

@@ -15,6 +15,7 @@ import { ActorName } from './actors';
 import { AssignmentCheckpoint } from './assignment-checkpoint';
 import { commentFileLimit, pastedFiles, RowFiles, rowAttachmentSchema, useRowUploads } from './row-attachments';
 import { TableRequestError } from './request-state';
+import { useRowMentions } from './row-mentions';
 
 const runStateSchema = z.enum(['queued', 'working', 'waiting', 'done', 'failed', 'stopped']);
 export const rowThreadSchema = z.object({
@@ -54,10 +55,11 @@ export const rowThreadSchema = z.object({
   ),
 });
 export type RowThread = z.infer<typeof rowThreadSchema>;
+const mentionableSchema = z.object({ membershipIds: z.array(z.uuid()) });
 
 export function rowThreadApi(workspaceId: string, tableId: string, rowId: string) {
   const base = `${apiOrigin}/v1/workspaces/${encodeURIComponent(workspaceId)}/tables/${encodeURIComponent(tableId)}/rows/${encodeURIComponent(rowId)}`;
-  const send = async (path: string, method: string, body?: unknown, signal = AbortSignal.timeout(30_000)) => {
+  const request = async (path: string, method: string, body?: unknown, signal = AbortSignal.timeout(30_000)) => {
     const response = await jsonResponse(`${base}${path}`, { method, body, signal, cache: 'no-store' });
     const value = await readJson(response, true);
     if (!response.ok)
@@ -66,14 +68,17 @@ export function rowThreadApi(workspaceId: string, tableId: string, rowId: string
         responseError(value, 'row-work-unavailable'),
         'The row thread could not be updated. Try again.',
       );
-    return rowThreadSchema.parse(value);
+    return value;
   };
+  const send = async (...input: Parameters<typeof request>) => rowThreadSchema.parse(await request(...input));
   return {
     read: (signal: AbortSignal) => send('/thread', 'GET', undefined, signal),
-    comment: (body: string, attachmentIds: string[] = []) =>
-      send('/thread/comments', 'POST', { body, mentions: [], attachmentIds }),
-    edit: (itemId: string, body: string, attachmentIds: string[]) =>
-      send(`/thread/comments/${encodeURIComponent(itemId)}`, 'PATCH', { body, mentions: [], attachmentIds }),
+    mentionable: async (signal: AbortSignal) =>
+      mentionableSchema.parse(await request('/mentionable', 'GET', undefined, signal)),
+    comment: (body: string, mentions: string[], attachmentIds: string[]) =>
+      send('/thread/comments', 'POST', { body, mentions, attachmentIds }),
+    edit: (itemId: string, body: string, mentions: string[], attachmentIds: string[]) =>
+      send(`/thread/comments/${encodeURIComponent(itemId)}`, 'PATCH', { body, mentions, attachmentIds }),
     remove: (itemId: string) => send(`/thread/comments/${encodeURIComponent(itemId)}`, 'DELETE'),
     runNow: () => send('/run-now', 'POST'),
     clearWake: () => send('/wake', 'DELETE'),
@@ -81,6 +86,8 @@ export function rowThreadApi(workspaceId: string, tableId: string, rowId: string
     reopen: () => send('/done', 'DELETE'),
   };
 }
+
+export type RowThreadApi = ReturnType<typeof rowThreadApi>;
 
 const runStateLabels: Record<z.infer<typeof runStateSchema>, [string, BadgeVariant]> = {
   queued: ['Queued', 'secondary'],
@@ -145,6 +152,64 @@ export function foldRepeats(items: ThreadItem[]) {
   return folded;
 }
 
+function CommentEditor({
+  workspaceId,
+  tableId,
+  rowId,
+  api,
+  item,
+  busy,
+  save,
+  cancel,
+}: {
+  workspaceId: string;
+  tableId: string;
+  rowId: string;
+  api: RowThreadApi;
+  item: ThreadItem;
+  busy: boolean;
+  save: (body: string, mentions: string[]) => void;
+  cancel: () => void;
+}) {
+  const [body, setBody] = useState(item.body ?? '');
+  const mentions = useRowMentions({
+    workspaceId,
+    tableId,
+    rowId,
+    api,
+    text: body,
+    setText: setBody,
+    initial: item.mentions,
+  });
+  return (
+    <div className="relative space-y-2">
+      {mentions.panel}
+      <Textarea
+        aria-expanded={mentions.open}
+        aria-autocomplete="list"
+        aria-controls={mentions.listId}
+        aria-activedescendant={mentions.activeId}
+        onSelect={mentions.track}
+        onBlur={mentions.close}
+        aria-label="Edit comment"
+        value={body}
+        maxLength={20000}
+        onChange={event => setBody(event.target.value)}
+        onKeyDown={mentions.onKeyDown}
+      />
+      {mentions.chips}
+      <div className="flex gap-2">
+        <Button size="sm" disabled={busy || !body.trim()} onClick={() => save(body, mentions.ids)}>
+          Save comment
+        </Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={cancel}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function RowThreadPanel({
   commentRef,
   workspaceId,
@@ -165,15 +230,17 @@ export function RowThreadPanel({
   const { api, read } = useRowThread(workspaceId, tableId, rowId);
   const [latest, setLatest] = useState<RowThread | null>(null);
   const [draft, setDraft] = useState('');
-  const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const uploads = useRowUploads(workspaceId, tableId, commentFileLimit);
+  const mentions = useRowMentions({ workspaceId, tableId, rowId, api, text: draft, setText: setDraft });
   const canSend = !busy && Boolean(draft.trim()) && uploads.ready;
   const send = () =>
-    void act(() => api.comment(draft, uploads.ids())).then(saved => {
+    void act(() => api.comment(draft, mentions.ids, uploads.ids())).then(saved => {
       if (!saved) return;
       setDraft('');
+      mentions.clear();
       uploads.clear();
     });
   const picker = useRef<HTMLInputElement>(null);
@@ -255,49 +322,35 @@ export function RowThreadPanel({
             </div>
             {item.deleted ? (
               <p className="text-sm text-muted-foreground italic">Comment deleted</p>
-            ) : editing?.id === item.id ? (
-              <div className="space-y-2">
-                <Textarea
-                  aria-label="Edit comment"
-                  value={editing.body}
-                  maxLength={20000}
-                  onChange={event => setEditing({ id: item.id, body: event.target.value })}
-                />
-                <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    disabled={busy || !editing.body.trim()}
-                    onClick={() =>
-                      void act(() =>
-                        api.edit(
-                          item.id,
-                          editing.body,
-                          item.attachments.map(file => file.id),
-                        ),
-                      ).then(saved => saved && setEditing(null))
-                    }
-                  >
-                    Save comment
-                  </Button>
-                  <Button size="sm" variant="outline" disabled={busy} onClick={() => setEditing(null)}>
-                    Cancel
-                  </Button>
-                </div>
-              </div>
+            ) : editing === item.id ? (
+              <CommentEditor
+                workspaceId={workspaceId}
+                tableId={tableId}
+                rowId={rowId}
+                api={api}
+                item={item}
+                busy={busy}
+                save={(body, mentioned) =>
+                  void act(() =>
+                    api.edit(
+                      item.id,
+                      body,
+                      mentioned,
+                      item.attachments.map(file => file.id),
+                    ),
+                  ).then(saved => saved && setEditing(null))
+                }
+                cancel={() => setEditing(null)}
+              />
             ) : (
               item.body && <MessageResponse>{item.body}</MessageResponse>
             )}
             {!item.deleted && (
               <RowFiles workspaceId={workspaceId} tableId={tableId} rowId={rowId} saved={item.attachments} />
             )}
-            {item.mine && item.kind === 'comment' && !item.deleted && editing?.id !== item.id && (
+            {item.mine && item.kind === 'comment' && !item.deleted && editing !== item.id && (
               <div className="mt-2 flex gap-2">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => setEditing({ id: item.id, body: item.body ?? '' })}
-                >
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(item.id)}>
                   Edit
                 </Button>
                 <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(() => api.remove(item.id))}>
@@ -309,7 +362,7 @@ export function RowThreadPanel({
         ))}
       </ol>
       <div
-        className="space-y-2 rounded-lg border bg-card p-3 focus-within:border-ring"
+        className="relative space-y-2 rounded-lg border bg-card p-3 focus-within:border-ring"
         onDragOver={event => event.preventDefault()}
         onDrop={event => {
           if (!event.dataTransfer.files.length) return;
@@ -317,7 +370,14 @@ export function RowThreadPanel({
           void uploads.add([...event.dataTransfer.files]);
         }}
       >
+        {mentions.panel}
         <BareText
+          aria-expanded={mentions.open}
+          aria-autocomplete="list"
+          aria-controls={mentions.listId}
+          aria-activedescendant={mentions.activeId}
+          onSelect={mentions.track}
+          onBlur={mentions.close}
           ref={commentRef}
           aria-label="Comment"
           placeholder={thread?.assignment ? 'Leave a comment, or give the agent more direction…' : 'Leave a comment…'}
@@ -330,9 +390,11 @@ export function RowThreadPanel({
             if (files.length) void uploads.add(files);
           }}
           onKeyDown={event => {
+            if (mentions.onKeyDown(event)) return;
             if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && canSend) send();
           }}
         />
+        {mentions.chips}
         <RowFiles workspaceId={workspaceId} tableId={tableId} rowId={null} saved={[]} uploads={uploads} />
         {error && (
           <p role="alert" className="text-sm text-destructive">
