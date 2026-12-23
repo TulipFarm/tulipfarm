@@ -10,6 +10,7 @@ import {
   lockAndResolvePrincipal,
   protectedSourceClosure,
   requireNoMcpDerived,
+  requirePersonalMemorySource,
   requireProtectedSource,
   sourceDependenciesSchema,
   type SourceDependency,
@@ -125,14 +126,19 @@ export function createKnowledgeAuthorizer(
       if (
         !conversation &&
         closure.some(item =>
-          ['github-personal', 'private-task', 'private-conversation', 'knowledge-document'].includes(item.kind),
+          ['github-personal', 'personal-memory', 'private-task', 'private-conversation', 'knowledge-document'].includes(
+            item.kind,
+          ),
         )
       )
         throw new AccessDenied();
       if (conversation && closure.some(item => item.kind === 'knowledge-document' && item.documentId === documentId))
         throw new AccessDenied();
     },
-    protectedSource: source => requireProtectedSource(tx, actor, source),
+    protectedSource: source =>
+      source.kind === 'personal-memory'
+        ? requirePersonalMemorySource(tx, actor, source)
+        : requireProtectedSource(tx, actor, source),
     file: fileId => requireReadableFile(tx, actor, fileId),
     member: () => currentMember(tx, actor),
     task: runId => requireTaskRun(tx, actor, runId),

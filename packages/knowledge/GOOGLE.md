@@ -29,6 +29,10 @@ Management actions are pause, resume, retry, and remove. Retry can rebind a newe
 integration generation for the same Google account. A different account requires
 a new source selection.
 
+After a pass fails with `not-linked` or `reconnect-required`, an active source is
+not due again until its owner has reader access. If the next pass fails either way
+again, it waits 10 minutes instead of 30 seconds.
+
 ## Reconciliation and authority
 
 This adapter uses full reconciliation rather than a changes feed. Each work item

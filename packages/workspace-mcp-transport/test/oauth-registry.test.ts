@@ -5,7 +5,6 @@ import { createServer } from 'node:http';
 import test from 'node:test';
 import {
   createOAuthOperations,
-  createRegistryCatalog,
   resolveRegistryEndpoint,
   searchRegistry,
   MCP_OAUTH_REDIRECT_URI,
@@ -459,243 +458,28 @@ function record(name, { status = 'active', endpoint = 'https://mcp.example.test/
   };
 }
 
-test('Registry retains safe failure reasons without provider bodies and clears them after recovery', async t => {
-  const cases = [
-    ['catalog-http', () => new Response('PRIVATE', { status: 503 })],
-    ['catalog-response', () => new Response('PRIVATE', { headers: { 'content-type': 'text/plain' } })],
-    ['catalog-invalid-json', () => new Response('PRIVATE', { headers: { 'content-type': 'application/json' } })],
-    ['catalog-invalid-schema', () => Response.json({ servers: [{ private: 'PRIVATE' }], metadata: {} })],
-    [
-      'catalog-invalid-timestamp',
-      () => {
-        const item = record('org/example');
-        item._meta['io.modelcontextprotocol.registry/official'].updatedAt = 'PRIVATE';
-        return Response.json({ servers: [item], metadata: {} });
-      },
-    ],
-    ['catalog-cursor-loop', () => Response.json({ servers: [], metadata: { nextCursor: 'PRIVATE' } })],
-    [
-      'network-failed',
-      () => {
-        throw new Error('PRIVATE');
-      },
-    ],
-  ];
-  for (const [code, response] of cases)
-    await t.test(code, async () => {
-      let failing = true;
-      const catalog = createRegistryCatalog({
-        fetcher: async () => (failing ? response() : Response.json({ servers: [], metadata: {} })),
-      });
-      const failed = await catalog.refresh();
-      assert.equal(failed.refreshFailed, true);
-      assert.equal(failed.failureCode, code);
-      assert.ok(failed.failureStage);
-      assert.ok(failed.failureDiagnostics.attempts >= 1);
-      assert.doesNotMatch(JSON.stringify(failed), /PRIVATE/);
-      failing = false;
-      const recovered = await catalog.refresh();
-      assert.equal(recovered.refreshFailed, false);
-      assert.equal(recovered.failureCode, undefined);
-      assert.equal(recovered.failureStage, undefined);
-      assert.equal(recovered.failureDiagnostics, undefined);
-    });
-});
+const answering = servers => ({ fetcher: async () => Response.json({ servers, metadata: {} }) });
 
-test('Registry captures exact HTTP status and failed-page diagnostics without response text or cursors', async () => {
-  let attempts = 0;
-  const first = JSON.stringify({ servers: [], metadata: { nextCursor: 'PRIVATE CURSOR' } });
-  const catalog = createRegistryCatalog({
-    fetcher: async () =>
-      ++attempts === 1
-        ? new Response(first, { headers: { 'content-type': 'application/json' } })
-        : new Response('PRIVATE PROVIDER BODY', { status: 429, headers: { 'retry-after': 'PRIVATE HEADER' } }),
-  });
-  const failed = await catalog.refresh();
-  assert.equal(failed.failureCode, 'catalog-http');
-  assert.equal(failed.failureStage, 'catalog-fetch');
-  assert.deepEqual(failed.failureDiagnostics, {
-    httpStatus: 429,
-    pageBytes: 0,
-    receivedBytes: Buffer.byteLength(first),
-    completedPages: 1,
-    attempts: 2,
-  });
-  failed.failureDiagnostics.receivedBytes = 0;
-  assert.equal(catalog.snapshot().failureDiagnostics.receivedBytes, Buffer.byteLength(first));
-  assert.doesNotMatch(JSON.stringify(catalog.snapshot()), /PRIVATE/);
-});
-
-test('Registry distinguishes a stalled response body from a request deadline', async t => {
-  const controller = new AbortController();
-  t.mock.method(AbortSignal, 'timeout', () => controller.signal);
-  let sent = false;
-  const catalog = createRegistryCatalog({
-    fetcher: async () =>
-      new Response(
-        new ReadableStream(
-          {
-            pull(stream) {
-              if (!sent) {
-                sent = true;
-                stream.enqueue(Buffer.from('{"servers":['));
-                return;
-              }
-              controller.abort();
-              stream.error(new Error('PRIVATE'));
-            },
-          },
-          { highWaterMark: 0 },
-        ),
-        { headers: { 'content-type': 'application/json' } },
-      ),
-  });
-  const failed = await catalog.refresh();
-  assert.equal(failed.failureCode, 'catalog-timeout');
-  assert.equal(failed.failureStage, 'catalog-read');
-  assert.deepEqual(failed.failureDiagnostics, {
-    httpStatus: 200,
-    pageBytes: 12,
-    receivedBytes: 12,
-    completedPages: 0,
-    attempts: 1,
-  });
-  assert.doesNotMatch(JSON.stringify(failed), /PRIVATE/);
-});
-
-test('Registry distinguishes the shared refresh deadline from a network error', async t => {
-  const controller = new AbortController();
-  t.mock.method(AbortSignal, 'timeout', () => controller.signal);
-  const catalog = createRegistryCatalog({
-    fetcher: async () => {
-      controller.abort();
-      throw new Error('PRIVATE');
-    },
-  });
-  const failed = await catalog.refresh();
-  assert.equal(failed.failureCode, 'catalog-timeout');
-  assert.equal(failed.failureStage, 'catalog-fetch');
-  assert.deepEqual(failed.failureDiagnostics, { pageBytes: 0, receivedBytes: 0, completedPages: 0, attempts: 1 });
-});
-
-test('Registry publishes atomic latest snapshots, removes absent listings and keeps stale last-good', async t => {
-  let date = new Date('2026-10-02T00:00:00Z');
-  let mode = 'initial';
-  const entered = Promise.withResolvers();
-  const release = Promise.withResolvers();
-  const f = await httpFixture(t, async (req, res) => {
-    if (mode === 'failure') {
-      json(res, { error: 'unavailable' }, 503);
-      return;
-    }
-    if (mode === 'initial') {
-      if (!req.url.searchParams.has('cursor'))
-        json(res, { servers: [record('org/alpha')], metadata: { nextCursor: 'second' } });
-      else {
-        entered.resolve();
-        await release.promise;
-        json(res, { servers: [record('org/beta')], metadata: {} });
-      }
-    } else if (mode === 'replacement')
-      json(res, { servers: [record('org/alpha', { status: 'deleted' }), record('org/gamma')], metadata: {} });
-    else json(res, { servers: [record('org/gamma', { status: 'deprecated' })], metadata: {} });
-  });
-  const catalog = createRegistryCatalog({ fetcher: f.fetcher, now: () => date });
-  const first = catalog.refresh();
-  await entered.promise;
-  assert.deepEqual(catalog.snapshot().entries, []);
-  const concurrent = catalog.refresh();
-  release.resolve();
-  await Promise.all([first, concurrent]);
-  assert.equal(f.received.length, 2);
-  assert.deepEqual(
-    catalog.search('ORG').map(entry => entry.name),
-    ['org/alpha', 'org/beta'],
-  );
-  const copy = catalog.snapshot();
-  assert.throws(() => {
-    copy.entries[0].name = 'mutated';
-  }, TypeError);
-  assert.equal(catalog.snapshot().entries[0].name, 'org/alpha');
-  date = new Date('2026-10-02T06:00:01Z');
-  mode = 'replacement';
-  await catalog.refreshIfDue();
-  assert.ok(
-    f.received.every(
-      request => request.url.searchParams.get('version') === 'latest' && !request.url.searchParams.has('updated_since'),
-    ),
+test('Registry search filters unsafe endpoints, marks authentication and resolves templates', async () => {
+  const found = await searchRegistry(
+    'org',
+    answering([
+      record('org/public'),
+      record('org/private', { endpoint: 'http://127.0.0.1' }),
+      record('org/template', {
+        endpoint: 'https://{tenant}.example.test/tools',
+        headers: [{ name: 'Authorization', isRequired: true, isSecret: true, value: 'do-not-copy' }],
+      }),
+    ]),
   );
   assert.deepEqual(
-    catalog.snapshot().entries.map(entry => entry.name),
-    ['org/gamma'],
-  );
-  mode = 'failure';
-  const failed = await catalog.refresh();
-  assert.equal(failed.stale, true);
-  assert.equal(failed.refreshFailed, true);
-  assert.equal(catalog.search('gamma').length, 1);
-  assert.equal(failed.syncedAt, '2026-10-02T06:00:01.000Z');
-  date = new Date('2026-10-03T00:00:01Z');
-  mode = 'full';
-  const resumed = await catalog.refreshIfDue();
-  assert.equal(f.received.at(-1).url.searchParams.has('updated_since'), false);
-  assert.deepEqual(
-    catalog.snapshot().entries.map(entry => [entry.name, entry.status]),
-    [['org/gamma', 'deprecated']],
-  );
-  assert.equal(resumed.refreshFailed, false);
-  assert.equal(resumed.refreshInProgress, false);
-  assert.equal(resumed.syncedAt, '2026-10-02T06:00:01.000Z');
-  assert.equal(resumed.stale, true);
-  const requests = f.received.length;
-  const fresh = await catalog.refreshIfDue();
-  assert.equal(f.received.length, requests + 1);
-  assert.equal(fresh.syncedAt, '2026-10-03T00:00:01.000Z');
-  assert.equal(fresh.stale, false);
-  assert.deepEqual(fresh.entries, resumed.entries);
-});
-
-test('Registry rejects cursor loops atomically, filters unsafe endpoints, marks unknown auth and resolves templates', async t => {
-  let loop = false;
-  const f = await httpFixture(t, (_req, res) =>
-    json(res, {
-      servers: [
-        record('org/public'),
-        record('org/private', { endpoint: 'http://127.0.0.1' }),
-        record('org/template', {
-          endpoint: 'https://{tenant}.example.test/tools',
-          headers: [{ name: 'Authorization', isRequired: true, isSecret: true, value: 'do-not-copy' }],
-        }),
-      ],
-      metadata: loop ? { nextCursor: 'loop' } : {},
-    }),
-  );
-  const catalog = createRegistryCatalog({ fetcher: f.fetcher });
-  await catalog.refresh();
-  assert.deepEqual(
-    catalog.snapshot().entries.map(entry => [entry.name, entry.authentication, entry.compatibility]),
+    found.map(entry => [entry.name, entry.authentication, entry.compatibility]),
     [
       ['org/public', 'unknown', 'unverified'],
       ['org/template', 'headers-required', 'template-required'],
     ],
   );
-  const retained = catalog.search('template')[0];
-  assert.deepEqual(Object.keys(retained).sort(), [
-    'authentication',
-    'compatibility',
-    'description',
-    'endpoint',
-    'id',
-    'name',
-    'status',
-    'title',
-    'transport',
-    'version',
-  ]);
-  assert.equal(JSON.stringify(retained).includes('do-not-copy'), false);
-  loop = true;
-  assert.equal((await catalog.refresh()).refreshFailed, true);
-  assert.equal(catalog.snapshot().entries.length, 2);
+  assert.equal(JSON.stringify(found).includes('do-not-copy'), false);
   assert.equal(
     resolveRegistryEndpoint('https://{tenant}.example.test/tools', { tenant: 'acme' }),
     'https://acme.example.test/tools',
@@ -706,502 +490,7 @@ test('Registry rejects cursor loops atomically, filters unsafe endpoints, marks 
   assert.throws(() => resolveRegistryEndpoint('https://{tenant}.example.test/tools', {}), { code: 'endpoint-denied' });
 });
 
-test('Registry resumes bounded latest-only chunks without publishing partial data', async () => {
-  const requested = [];
-  const catalog = createRegistryCatalog({
-    fetcher: async input => {
-      const url = new URL(input);
-      assert.equal(url.searchParams.get('version'), 'latest');
-      assert.equal(url.searchParams.has('updated_since'), false);
-      const page = Number(url.searchParams.get('cursor') ?? 0);
-      requested.push(page);
-      return Response.json({
-        servers: [record(`org/latest-${page}`, { version: String(page) })],
-        metadata: page < 60 ? { nextCursor: String(page + 1) } : {},
-      });
-    },
-  });
-  for (const pages of [25, 50]) {
-    const partial = await catalog.refreshIfDue();
-    assert.equal(partial.completedPages, pages);
-    assert.equal(partial.refreshInProgress, true);
-    assert.equal(partial.refreshFailed, false);
-    assert.equal(partial.syncedAt, null);
-    assert.deepEqual(partial.entries, []);
-  }
-  const complete = await catalog.refreshIfDue();
-  assert.equal(complete.refreshInProgress, false);
-  assert.equal(complete.entries.length, 61);
-  assert.ok(complete.syncedAt);
-  assert.deepEqual(
-    requested,
-    Array.from({ length: 61 }, (_, index) => index),
-  );
-});
-
-test('Registry time slices resume a full latest snapshot even while the published snapshot is fresh', async () => {
-  let elapsed = 0;
-  let date = new Date('2026-10-02T00:00:00Z');
-  let delta = false;
-  const urls = [];
-  const catalog = createRegistryCatalog({
-    now: () => date,
-    elapsedNow: () => elapsed,
-    fetcher: async input => {
-      const url = new URL(input);
-      urls.push(url);
-      elapsed += 45000;
-      return Response.json(
-        delta
-          ? {
-              servers: [
-                record(url.searchParams.has('cursor') ? 'org/new' : 'org/old', {
-                  status: url.searchParams.has('cursor') ? 'active' : 'deleted',
-                }),
-              ],
-              metadata: url.searchParams.has('cursor') ? {} : { nextCursor: 'next' },
-            }
-          : { servers: [record('org/old')], metadata: {} },
-      );
-    },
-  });
-  await catalog.refresh();
-  delta = true;
-  date = new Date('2026-10-02T01:00:00Z');
-  const partial = await catalog.refresh();
-  assert.equal(partial.stale, false);
-  assert.equal(partial.refreshInProgress, true);
-  assert.deepEqual(
-    partial.entries.map(entry => entry.name),
-    ['org/old'],
-  );
-  date = new Date('2026-10-02T02:00:00Z');
-  const complete = await catalog.refreshIfDue();
-  assert.deepEqual(
-    complete.entries.map(entry => entry.name),
-    ['org/new'],
-  );
-  assert.equal(complete.syncedAt, '2026-10-02T01:00:00.000Z');
-  assert.deepEqual(
-    urls.slice(1).map(url => url.searchParams.get('updated_since')),
-    [null, null],
-  );
-});
-
-test('Registry retries only an unfinished page after timeout, HTTP and body failures', async t => {
-  for (const failure of ['timeout', 'http', 'body'])
-    await t.test(failure, async t => {
-      let controller;
-      t.mock.method(AbortSignal, 'timeout', () => {
-        controller = new AbortController();
-        return controller.signal;
-      });
-      let elapsed = 0;
-      let mode = 'initial';
-      let broken = true;
-      const cursors = [];
-      const catalog = createRegistryCatalog({
-        elapsedNow: () => elapsed,
-        fetcher: async input => {
-          const cursor = new URL(input).searchParams.get('cursor');
-          if (mode === 'initial') return Response.json({ servers: [record('org/old')], metadata: {} });
-          cursors.push(cursor);
-          elapsed += 45000;
-          if (cursor && broken) {
-            if (failure === 'timeout') {
-              controller.abort();
-              throw new Error('PRIVATE');
-            }
-            if (failure === 'http') return new Response('PRIVATE', { status: 503 });
-            return new Response(
-              new ReadableStream({
-                start(stream) {
-                  stream.enqueue(Buffer.from('{"servers":['));
-                },
-                pull(stream) {
-                  stream.error(new Error('PRIVATE'));
-                },
-              }),
-              { headers: { 'content-type': 'application/json' } },
-            );
-          }
-          return Response.json({
-            servers: [record(cursor ? 'org/second' : 'org/first')],
-            metadata: cursor ? {} : { nextCursor: 'second' },
-          });
-        },
-      });
-      const initial = await catalog.refresh();
-      mode = 'full';
-      await catalog.refresh();
-      const failed = await catalog.refresh();
-      assert.equal(
-        failed.failureCode,
-        { timeout: 'catalog-timeout', http: 'catalog-http', body: 'network-failed' }[failure],
-      );
-      assert.equal(failed.completedPages, 1);
-      assert.deepEqual(failed.entries, initial.entries);
-      assert.equal(failed.syncedAt, initial.syncedAt);
-      broken = false;
-      const recovered = await catalog.refresh();
-      assert.deepEqual(cursors, [null, 'second', 'second']);
-      assert.deepEqual(
-        recovered.entries.map(entry => entry.name),
-        ['org/first', 'org/second'],
-      );
-      assert.equal(recovered.failureCode, undefined);
-    });
-});
-
-test('Registry rejects cursor loops and malformed later records across chunks without publishing staged edits', async () => {
-  for (const failure of ['loop', 'timestamp']) {
-    let elapsed = 0;
-    let count = 0;
-    const catalog = createRegistryCatalog({
-      elapsedNow: () => elapsed,
-      fetcher: async () => {
-        elapsed += 45000;
-        count++;
-        const invalid = record('org/invalid');
-        invalid._meta['io.modelcontextprotocol.registry/official'].updatedAt = 'PRIVATE';
-        return Response.json({
-          servers: count === 2 && failure === 'timestamp' ? [record('org/staged'), invalid] : [record('org/first')],
-          metadata: { nextCursor: count === 2 && failure === 'timestamp' ? 'different' : 'repeat' },
-        });
-      },
-    });
-    assert.equal((await catalog.refresh()).completedPages, 1);
-    const failed = await catalog.refresh();
-    assert.equal(failed.failureCode, failure === 'loop' ? 'catalog-cursor-loop' : 'catalog-invalid-timestamp');
-    assert.deepEqual(failed.entries, []);
-    assert.equal(failed.refreshInProgress, false);
-  }
-});
-
-test('Registry keeps the cumulative request budget across chunks and retries', async () => {
-  let requests = 0;
-  const catalog = createRegistryCatalog({
-    fetcher: async () =>
-      Response.json({
-        servers: [],
-        metadata: { nextCursor: String(++requests) },
-      }),
-  });
-  let result;
-  do {
-    result = await catalog.refresh();
-  } while (!result.refreshFailed);
-  assert.equal(result.failureCode, 'catalog-page-limit');
-  assert.equal(requests, 2000);
-  assert.deepEqual(result.entries, []);
-
-  requests = 0;
-  const interrupted = createRegistryCatalog({
-    fetcher: async () => {
-      requests++;
-      let sent = false;
-      return new Response(
-        new ReadableStream(
-          {
-            pull(stream) {
-              if (sent) stream.error(new Error('PRIVATE'));
-              else {
-                sent = true;
-                stream.enqueue(Buffer.from('{"servers":['));
-              }
-            },
-          },
-          { highWaterMark: 0 },
-        ),
-        { headers: { 'content-type': 'application/json' } },
-      );
-    },
-  });
-  do {
-    result = await interrupted.refresh();
-    assert.ok(requests <= 2000);
-  } while (result.failureCode !== 'catalog-page-limit');
-  assert.equal(requests, 2000);
-  assert.equal(result.failureStage, 'catalog-page');
-  assert.equal(result.failureDiagnostics.receivedBytes, 24000);
-  assert.deepEqual(result.entries, []);
-});
-
-test('Registry completes a bounded 1500-page latest catalog without exposing partial data', async () => {
-  let pages = 0;
-  const catalog = createRegistryCatalog({
-    fetcher: async () => {
-      pages++;
-      return Response.json({
-        servers: [record(`org/latest-${pages}`, { version: String(pages) })],
-        metadata: pages < 1500 ? { nextCursor: String(pages) } : {},
-      });
-    },
-  });
-  let result = await catalog.refresh();
-  while (result.refreshInProgress) {
-    assert.equal(result.refreshFailed, false);
-    assert.deepEqual(result.entries, []);
-    assert.equal(result.syncedAt, null);
-    result = await catalog.refreshIfDue();
-  }
-  assert.equal(pages, 1500);
-  assert.equal(result.refreshFailed, false);
-  assert.equal(result.entries.length, 1500);
-  assert.equal(result.entries[0].version, '1');
-  assert.equal(result.entries.at(-1).version, '1500');
-  assert.ok(result.syncedAt);
-});
-
-test('Registry drops unused raw metadata while atomically retaining bounded latest listings', async () => {
-  let scanning = false;
-  let pages = 0;
-  let receivedBytes = 0;
-  const catalog = createRegistryCatalog({
-    fetcher: async () => {
-      if (!scanning) return Response.json({ servers: [record('org/last-good')], metadata: {} });
-      pages++;
-      const item = record(`org/latest-${pages}`, {
-        version: String(pages),
-        headers: [{ name: 'Authorization', isRequired: true, value: 'private-header-value' }],
-      });
-      item.server.remotes[0].variables = { unused: 'x'.repeat(1700000) };
-      const body = JSON.stringify({ servers: [item], metadata: pages < 40 ? { nextCursor: String(pages) } : {} });
-      receivedBytes += Buffer.byteLength(body);
-      return new Response(body, { headers: { 'content-type': 'application/json' } });
-    },
-  });
-  const initial = await catalog.refresh();
-  scanning = true;
-  const partial = await catalog.refresh();
-  assert.equal(partial.completedPages, 25);
-  assert.equal(partial.refreshFailed, false);
-  assert.deepEqual(partial.entries, initial.entries);
-  assert.equal(partial.syncedAt, initial.syncedAt);
-  const complete = await catalog.refreshIfDue();
-  assert.ok(receivedBytes > 64 * 1024 * 1024);
-  assert.equal(pages, 40);
-  assert.equal(complete.refreshFailed, false);
-  assert.equal(complete.refreshInProgress, false);
-  assert.equal(complete.entries.length, 40);
-  assert.ok(Buffer.byteLength(JSON.stringify(complete.entries)) < 32768);
-  assert.equal(JSON.stringify(complete.entries).includes('private-header-value'), false);
-  assert.ok(
-    complete.entries.every(
-      entry => entry.authentication === 'headers-required' && !('variables' in entry) && !('headers' in entry),
-    ),
-  );
-  assert.deepEqual(
-    complete.entries.map(entry => entry.version),
-    Array.from({ length: 40 }, (_, index) => String(index + 1)),
-  );
-});
-
-test('Registry rejects oversized pages and normalized state without replacing the last-good snapshot', async t => {
-  for (const mode of ['page', 'state', 'entries', 'names'])
-    await t.test(mode, async () => {
-      let scanning = false;
-      let pages = 0;
-      const catalog = createRegistryCatalog({
-        fetcher: async () => {
-          if (!scanning) return Response.json({ servers: [record('org/last-good')], metadata: {} });
-          pages++;
-          if (mode === 'page')
-            return new Response('x'.repeat(2097153), { headers: { 'content-type': 'application/json' } });
-          const servers = Array.from({ length: 100 }, (_, index) => {
-            const item = record(`org/bounded-${pages}-${index}`);
-            if (mode === 'state') item.server.description = 'x'.repeat(16000);
-            else
-              item.server.remotes =
-                mode === 'names'
-                  ? []
-                  : Array.from({ length: 64 }, () => ({
-                      type: 'streamable-http',
-                      url: 'https://mcp.example.test/tools',
-                    }));
-            return item;
-          });
-          return Response.json({ servers, metadata: { nextCursor: String(pages) } });
-        },
-      });
-      const initial = await catalog.refresh();
-      scanning = true;
-      let result = await catalog.refresh();
-      while (!result.refreshFailed) {
-        assert.ok(pages < (mode === 'names' ? 1002 : 50));
-        assert.deepEqual(result.entries, initial.entries);
-        result = await catalog.refreshIfDue();
-      }
-      assert.equal(
-        result.failureCode,
-        ['entries', 'names'].includes(mode) ? 'catalog-entry-limit' : 'catalog-byte-limit',
-      );
-      assert.equal(result.failureStage, mode === 'page' ? 'catalog-read' : 'catalog-page');
-      assert.equal(result.refreshInProgress, false);
-      assert.deepEqual(result.entries, initial.entries);
-      assert.equal(result.syncedAt, initial.syncedAt);
-    });
-});
-
-test('Registry accounts for repeated latest records and deletions across bounded chunks', async () => {
-  let date = new Date('2026-10-14T00:00:00Z');
-  let updating = false;
-  let pages = 0;
-  let receivedBytes = 0;
-  const records = Array.from({ length: 64 }, (_, index) => {
-    const item = record(`org/replaced-${index}`);
-    item.server.description = 'x'.repeat(16000);
-    return item;
-  });
-  const catalog = createRegistryCatalog({
-    now: () => date,
-    fetcher: async () => {
-      if (!updating) return Response.json({ servers: records, metadata: {} });
-      pages++;
-      const servers =
-        pages === 70
-          ? records.slice(0, 32).map(item => ({
-              ...item,
-              _meta: {
-                'io.modelcontextprotocol.registry/official': {
-                  status: 'deleted',
-                  updatedAt: date.toISOString(),
-                  isLatest: true,
-                },
-              },
-            }))
-          : records;
-      const body = JSON.stringify({ servers, metadata: pages < 70 ? { nextCursor: String(pages) } : {} });
-      receivedBytes += Buffer.byteLength(body);
-      return new Response(body, { headers: { 'content-type': 'application/json' } });
-    },
-  });
-  const initial = await catalog.refresh();
-  updating = true;
-  date = new Date('2026-10-14T01:00:00Z');
-  let result = await catalog.refresh();
-  while (result.refreshInProgress) {
-    assert.equal(result.refreshFailed, false);
-    assert.deepEqual(result.entries, initial.entries);
-    result = await catalog.refreshIfDue();
-  }
-  assert.ok(receivedBytes > 64 * 1024 * 1024);
-  assert.equal(result.refreshFailed, false);
-  assert.equal(result.entries.length, 32);
-  assert.deepEqual(
-    result.entries.map(entry => entry.name),
-    records.slice(32).map(item => item.server.name),
-  );
-  assert.equal(result.syncedAt, date.toISOString());
-});
-
-test('Registry deduplicates in-flight latest refreshes', async () => {
-  let delta = false;
-  const entered = Promise.withResolvers();
-  const release = Promise.withResolvers();
-  const queries = [];
-  const catalog = createRegistryCatalog({
-    fetcher: async input => {
-      const url = new URL(input);
-      queries.push(url);
-      if (delta) {
-        entered.resolve();
-        await release.promise;
-      }
-      return Response.json({ servers: [record(delta ? 'org/new' : 'org/old')], metadata: {} });
-    },
-  });
-  await catalog.refresh();
-  delta = true;
-  const pending = catalog.refresh();
-  await entered.promise;
-  assert.equal(catalog.refresh(), pending);
-  release.resolve();
-  const complete = await pending;
-  assert.equal(complete.refreshInProgress, false);
-  assert.equal(queries.length, 2);
-  assert.equal(queries.at(-1).searchParams.has('updated_since'), false);
-  assert.deepEqual(
-    complete.entries.map(entry => entry.name),
-    ['org/new'],
-  );
-});
-
-test('Registry follows official promotion with old timestamps and never falls back to historical remotes', async () => {
-  let latest = record('org/promoted', { version: 'arbitrary-new-label' });
-  let extra = [record('org/deleted')];
-  const catalog = createRegistryCatalog({
-    fetcher: async input => {
-      const url = new URL(input);
-      assert.equal(url.searchParams.get('version'), 'latest');
-      assert.equal(url.searchParams.has('updated_since'), false);
-      return Response.json({ servers: [latest, ...extra], metadata: {} });
-    },
-  });
-  await catalog.refresh();
-  latest = record('org/promoted', { version: 'older-official-label', status: 'deprecated' });
-  latest.server.remotes.push({ type: 'streamable-http', url: 'https://second.example.test/mcp' });
-  extra = [record('org/deleted', { status: 'deleted' })];
-  const promoted = await catalog.refresh();
-  assert.deepEqual(
-    promoted.entries.map(entry => [entry.id, entry.status]),
-    [
-      ['org/promoted@older-official-label:0', 'deprecated'],
-      ['org/promoted@older-official-label:1', 'deprecated'],
-    ],
-  );
-  for (const remotes of [
-    [],
-    [{ type: 'websocket', url: 'https://example.test/mcp' }],
-    [{ type: 'streamable-http', url: 'http://127.0.0.1/mcp' }],
-  ]) {
-    latest = record('org/promoted', { version: 'package-only-latest' });
-    latest.server.remotes = remotes;
-    assert.deepEqual((await catalog.refresh()).entries, []);
-  }
-});
-
-test('Registry rejects conflicting latest versions across pages, including unusable records, atomically', async () => {
-  for (const usable of [true, false]) {
-    let scanning = false;
-    let elapsed = 0;
-    const catalog = createRegistryCatalog({
-      elapsedNow: () => elapsed,
-      fetcher: async input => {
-        if (!scanning) return Response.json({ servers: [record('org/last-good')], metadata: {} });
-        elapsed += 45000;
-        const last = new URL(input).searchParams.has('cursor');
-        const item = record('org/changing', { version: last ? 'other-latest-label' : 'first-latest-label' });
-        if (!last && !usable) item.server.remotes = [];
-        return Response.json({ servers: [item], metadata: last ? {} : { nextCursor: 'last' } });
-      },
-    });
-    const initial = await catalog.refresh();
-    scanning = true;
-    assert.equal((await catalog.refresh()).refreshInProgress, true);
-    const failed = await catalog.refresh();
-    assert.equal(failed.failureCode, 'catalog-invalid-schema');
-    assert.equal(failed.refreshInProgress, false);
-    assert.deepEqual(failed.entries, initial.entries);
-    assert.equal(failed.syncedAt, initial.syncedAt);
-  }
-});
-
-test('Registry rejects non-latest metadata and malformed publication timestamps without replacing last-good', async () => {
-  let item = record('org/latest');
-  const catalog = createRegistryCatalog({ fetcher: async () => Response.json({ servers: [item], metadata: {} }) });
-  const initial = await catalog.refresh();
-  item = record('org/not-latest');
-  item._meta['io.modelcontextprotocol.registry/official'].isLatest = false;
-  assert.equal((await catalog.refresh()).failureCode, 'catalog-invalid-schema');
-  assert.deepEqual(catalog.snapshot().entries, initial.entries);
-  item = record('org/latest');
-  item._meta['io.modelcontextprotocol.registry/official'].publishedAt = 'invalid';
-  assert.equal((await catalog.refresh()).failureCode, 'catalog-invalid-timestamp');
-  assert.deepEqual(catalog.snapshot().entries, initial.entries);
-});
-
-test('Registry keeps packages with many variables and leaves out only records outside its bounds', async () => {
+test('Registry search keeps packages with many variables and leaves out only records outside its bounds', async () => {
   const variables = count => Array.from({ length: count }, (_, index) => ({ name: `SETTING_${index}` }));
   const packaged = record('org/many-settings');
   packaged.server.packages = [
@@ -1215,35 +504,47 @@ test('Registry keeps packages with many variables and leaves out only records ou
   ];
   const oversized = record('org/oversized');
   oversized.server.packages = [{ ...packaged.server.packages[0], environmentVariables: variables(1025) }];
-  const catalog = createRegistryCatalog({
-    fetcher: async () => Response.json({ servers: [packaged, oversized, record('org/plain')], metadata: {} }),
-  });
-  const result = await catalog.refresh();
-  assert.equal(result.refreshFailed, false);
-  assert.equal(result.failureCode, undefined);
-  assert.equal(result.skippedRecords, 1);
+  const found = await searchRegistry('org', answering([packaged, oversized, record('org/plain')]));
   assert.deepEqual(
-    result.entries.map(entry => entry.id),
+    found.map(entry => entry.id),
     ['org/many-settings@1:0', 'org/many-settings@1:package:0', 'org/plain@1:0'],
   );
-  assert.equal(result.entries[1].package.environment.length, 20);
+  assert.equal(found[1].package.environment.length, 20);
 });
 
-test('Registry replaces all endpoints when the same latest record repeats across pages', async () => {
-  const catalog = createRegistryCatalog({
-    fetcher: async input => {
-      const last = new URL(input).searchParams.has('cursor');
-      const item = record('org/latest');
-      if (!last) item.server.remotes.push({ type: 'streamable-http', url: 'https://removed.example.test/mcp' });
-      return Response.json({ servers: [item], metadata: last ? {} : { nextCursor: 'last' } });
+test('Registry search refuses unusable replies without repeating what they said', async t => {
+  const stale = record('org/not-latest');
+  stale._meta['io.modelcontextprotocol.registry/official'].isLatest = false;
+  const page = text => new Response(text, { headers: { 'content-type': 'application/json' } });
+  for (const [name, code, response] of [
+    ['wrong type', 'catalog-response', () => new Response('PRIVATE', { headers: { 'content-type': 'text/plain' } })],
+    ['invalid JSON', 'catalog-invalid-schema', () => page('PRIVATE')],
+    ['not the latest version', 'catalog-invalid-schema', () => Response.json({ servers: [stale], metadata: {} })],
+    ['oversized', 'catalog-byte-limit', () => page(' '.repeat(2 * 1024 * 1024 + 1))],
+  ])
+    await t.test(name, () =>
+      assert.rejects(searchRegistry('org', { fetcher: async () => response() }), error => {
+        assert.equal(error.code, code);
+        assert.doesNotMatch(String(error), /PRIVATE/);
+        return true;
+      }),
+    );
+});
+
+test('Registry search writes spaces as hyphens, because registry names have none', async () => {
+  const searches = [];
+  await searchRegistry(' Google  Drive ', {
+    fetcher: async url => {
+      searches.push(url.searchParams.get('search'));
+      return Response.json({ servers: [], metadata: {} });
     },
   });
-  const complete = await catalog.refresh();
-  assert.equal(complete.refreshFailed, false);
-  assert.deepEqual(
-    complete.entries.map(entry => entry.id),
-    ['org/latest@1:0'],
-  );
+  assert.deepEqual(searches, ['Google-Drive']);
+});
+
+test('Registry search finds nothing, without a request, for names shorter than the registry accepts', async () => {
+  const fetcher = async () => assert.fail('the registry refuses fewer than three characters');
+  for (const query of ['', '  ', 'ab', ' ab ']) assert.deepEqual(await searchRegistry(query, { fetcher }), []);
 });
 
 test('Registry search asks the registry once and keeps only usable remote endpoints', async () => {

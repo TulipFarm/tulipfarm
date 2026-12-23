@@ -279,14 +279,6 @@ export function buildApp(
           });
           if (preview)
             registerPreviewTickets(business, auth.auth, { pool: auth.pool, runtime: storage }, preview, start);
-          const privateAppViewerSecret = (process.env.TULIPFARM_PRIVATE_APP_VIEWER_SECRET ?? '').trim();
-          if (privateAppViewerSecret) {
-            registerPrivateAppApi(business, {
-              secret: Buffer.from(privateAppViewerSecret, 'utf8'),
-              resolveViewer: claim =>
-                storage.transaction(claim.workspaceId, commonCompatibility, tx => resolvePrivateAppViewer(tx, claim)),
-            });
-          }
         }
         registerFeatureFlags(
           business,
@@ -399,6 +391,16 @@ export function buildApp(
           prefix: '/public',
         });
         registerPublicMcp(external, { tokens: accessTokens, api, limiter });
+        const viewerSecret = (process.env.TULIPFARM_PRIVATE_APP_VIEWER_SECRET ?? '').trim();
+        const { runtime, workflows } = externalServices;
+        if (viewerSecret)
+          registerPrivateAppApi(external, {
+            secret: Buffer.from(viewerSecret, 'utf8'),
+            resolveViewer: claim =>
+              runtime.transaction(claim.workspaceId, commonCompatibility, tx => resolvePrivateAppViewer(tx, claim)),
+            api,
+            workflows,
+          });
       });
       v1.register(async data => {
         if (!workspaceStorage) return;

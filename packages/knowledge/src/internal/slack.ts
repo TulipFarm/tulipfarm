@@ -36,6 +36,7 @@ import { publicationSeed, recordParse } from './media.ts';
 import {
   createProviderKnowledgeCore,
   deterministicUuid as identity,
+  failureRetryMs,
   knowledgeTable as table,
   readMarkdownOriginal,
   sha256Digest as digest,
@@ -1023,10 +1024,11 @@ export function createSlackKnowledge({
     } catch (error) {
       return transaction(work.workspaceId, 'read', async tx => {
         const owned = await tx.client.query(
-          `SELECT 1 FROM ${table(tx, 'slack_sources')} WHERE source_id=$1 AND generation=$2 AND lease_token=$3 FOR NO KEY UPDATE`,
+          `SELECT failure FROM ${table(tx, 'slack_sources')} WHERE source_id=$1 AND generation=$2 AND lease_token=$3 FOR NO KEY UPDATE`,
           [work.sourceId, work.generation, token],
         );
         if (!owned.rowCount) return { disposition: 'stale' as const };
+        const previous = z.string().nullable().parse(owned.rows[0].failure);
         const failure =
           error instanceof SlackCorpusError
             ? error.code
@@ -1045,7 +1047,7 @@ export function createSlackKnowledge({
           [
             work.sourceId,
             failure,
-            Math.max(30000, error instanceof SlackCorpusError ? (error.retryAfterMs ?? 0) : 0),
+            failureRetryMs(previous, failure, error instanceof SlackCorpusError ? error.retryAfterMs : undefined),
             invalidCursor,
             initialCursor(),
           ],

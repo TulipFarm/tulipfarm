@@ -11,7 +11,7 @@ import { actionsSchema } from './contracts';
 export const mcpKeys = {
   all: ['workspace-mcp'] as const,
   capabilities: ['workspace-mcp', 'capabilities'] as const,
-  catalog: (search: string, cursor: string) => ['workspace-mcp', 'catalog', { search, cursor }] as const,
+  catalog: (search: string) => ['workspace-mcp', 'catalog', { search }] as const,
   integrations: ['workspace-mcp', 'integrations'] as const,
   integration: (id: string) => ['workspace-mcp', 'integration', id] as const,
   permissions: (id: string) => ['workspace-mcp', 'permissions', id] as const,
@@ -133,8 +133,8 @@ export function useMcpIntegrations(api: McpApi, enabled = true) {
   useProviderAuthority(['workspace-mcp', 'authority'], [mcpKeys.integrations], privateKeys);
   return useFeatureRead({ key: mcpKeys.integrations, load: api.integrations, enabled });
 }
-export function useMcpCatalog(api: McpApi, search: string, cursor: string) {
-  return useFeatureRead({ key: mcpKeys.catalog(search, cursor), load: signal => api.catalog(search, cursor, signal) });
+export function useMcpCatalog(api: McpApi, search: string) {
+  return useFeatureRead({ key: mcpKeys.catalog(search), load: signal => api.catalog(search, signal) });
 }
 export function useMcpIntegration(api: McpApi, id: string) {
   useProviderAuthority(['workspace-mcp', 'integration-authority', id], [mcpKeys.integration(id)], privateKeys);

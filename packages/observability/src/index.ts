@@ -253,11 +253,6 @@ const spanAttributes = new Set([
   'entryPoint',
   'run_id',
   'dependency.endpoint',
-  'catalog.http_status',
-  'catalog.page_bytes',
-  'catalog.received_bytes',
-  'catalog.completed_pages',
-  'catalog.attempts',
   'parser.elapsedMs',
   'parser.exitCode',
   'parser.signalNumber',
@@ -307,6 +302,9 @@ const logOnlyAttributes = new Set([
   'layout.reason',
   'error.site',
   'task.id',
+  'workspace.id',
+  'conversation.id',
+  'maintenance.job_id',
   'table',
   'workspace.version',
   'source.kinds',
@@ -380,7 +378,8 @@ function safeAttribute(key: string, value: unknown, logLine = false): boolean {
     if (key === 'stream.edge_request_id') return typeof value === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(value);
     if (key === 'stream.last_event') return safeProviderCode(value) === value;
     if (key === 'slack.event_id') return typeof value === 'string' && rowIdPattern.test(value);
-    if (key === 'task.id') return typeof value === 'string' && rowIdPattern.test(value);
+    if (['task.id', 'workspace.id', 'conversation.id', 'maintenance.job_id'].includes(key))
+      return typeof value === 'string' && rowIdPattern.test(value);
     if (key === 'github.ratelimit_resource') return typeof value === 'string' && /^[a-z_]{1,32}$/.test(value);
     if (key.startsWith('github.')) return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
     if (key === 'completion.reason') return typeof value === 'string' && value.length > 0 && value.length <= 240;
@@ -432,7 +431,7 @@ function safeAttribute(key: string, value: unknown, logLine = false): boolean {
   if (key === 'authorization_lock.outcome') return (authorizationLockOutcomes as readonly unknown[]).includes(value);
   if (key.startsWith('authorization_lock.'))
     return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-  if (key === 'http.response.status_code' || key.startsWith('catalog.')) return safeDiagnosticNumber(key, value);
+  if (key === 'http.response.status_code') return safeDiagnosticNumber(key, value);
   if (key.startsWith('media.')) return safeMediaAttribute(key, value);
   return true;
 }
@@ -1563,7 +1562,6 @@ export const backgroundJobs = [
   'workspace-provisioning-dispatch',
   'onboarding-expiry',
   'abuse-expiry',
-  'mcp-catalog-refresh',
   'official-skills-sync',
   'mcp-hosted-sweep',
   'conversation-stream-expiry',

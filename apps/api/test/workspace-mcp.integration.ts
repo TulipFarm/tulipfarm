@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import swagger from '@fastify/swagger';
 import { apiMcpFixture } from './workspace-mcp-fixture.ts';
-import { createRegistryCatalog } from '@tulipfarm/workspace-mcp-transport';
+import { searchRegistry } from '@tulipfarm/workspace-mcp-transport';
 import { createWorkspaceMcpApi } from '../src/workspace-mcp-service.ts';
 import { registerWorkspaceMcp } from '../src/workspace-mcp.ts';
 import { workspaceMcpCatalog } from '../src/workspace-mcp-catalog.ts';
@@ -38,12 +38,8 @@ test('workspace MCP HTTP uses real restricted domain storage and never dispatche
       },
     },
   };
-  const catalog = workspaceMcpCatalog(
-    createRegistryCatalog({
-      fetcher: async () => {
-        throw new Error('registry-down-private-diagnostic');
-      },
-    }),
+  const catalog = workspaceMcpCatalog(query =>
+    searchRegistry(query, { fetcher: async () => new Response('registry-down-private-diagnostic', { status: 502 }) }),
   );
   const permissions = workspaceMcpPermissions(f.runtime, f.service);
   const service = createWorkspaceMcpApi({ ...f.options, service: f.service, catalog, permissions });
@@ -99,10 +95,9 @@ test('workspace MCP HTTP uses real restricted domain storage and never dispatche
       },
     );
     await t.test('catalog outage does not block manual setup and integration creation is durable', async () => {
-      await catalog.refresh();
-      const listing = await request({ url: `${base}/catalog?search=missing` }, 200);
-      assert.equal(listing.stale, true);
-      assert.deepEqual(listing.entries, []);
+      assert.deepEqual(await request({ url: `${base}/catalog?search=missing` }, 503), {
+        error: 'mcp-network-unavailable',
+      });
       const payload = {
         requestId: randomUUID(),
         name: 'Private reports',
@@ -769,7 +764,7 @@ test('saved-secret setup only binds in the API and hands discovery to the worker
   const auth = {
     api: { getSession: async () => ({ user: { id: member.userId }, session: { id: `session-${member.userId}` } }) },
   };
-  const catalog = workspaceMcpCatalog(createRegistryCatalog({ fetcher: async () => new Response('[]') }));
+  const catalog = workspaceMcpCatalog(async () => []);
   const permissions = workspaceMcpPermissions(f.runtime, f.service);
   const api = queueDiscovery =>
     createWorkspaceMcpApi({ ...f.options, service: f.service, catalog, permissions, queueDiscovery });

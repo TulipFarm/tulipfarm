@@ -10,7 +10,6 @@ import { Pool } from 'pg';
 import { authConfig, createAuth } from '../src/auth.ts';
 import { registerAgentTasks } from '../src/agent-tasks.ts';
 import { protectWorkspaceRequests } from '../src/business.ts';
-import { workspaceMcpCatalog } from '../src/workspace-mcp-catalog.ts';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { encryptCredential } from '../../../packages/workspaces/src/credentials.ts';
 import { connect, fixture } from '../../../packages/workspace-storage/test/integration/fixture.ts';
@@ -215,9 +214,6 @@ test(
       EMAIL_DELIVERY_KEY: '44'.repeat(32),
     };
     t.mock.method(WorkflowClient.prototype, 'signalWithStart', async () => ({}));
-    t.mock.module('../src/workspace-mcp-catalog.ts', {
-      namedExports: { workspaceMcpCatalog, registerWorkspaceMcpCatalogRefresh: () => {} },
-    });
     const { buildApp } = await import('../src/app.ts');
     let db, identity, runtime, app, attachmentApp, directory;
     t.after(async () => {

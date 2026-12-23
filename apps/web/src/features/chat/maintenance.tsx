@@ -105,6 +105,8 @@ export function ChatMaintenance({
 function maintenanceReason(code: string) {
   if (code === 'generation-unconfirmed')
     return 'The previous model call could not be confirmed. Automatic retries are paused to avoid charging twice. A workspace operator must review that call before this update can continue.';
+  if (code === 'compaction-invalid-summary')
+    return 'The summary model kept returning an answer that could not be used, so automatic retries are paused. Resume the job to try again.';
   if (code.includes('credit'))
     return 'Workspace credits are unavailable. Work will continue when credits are available.';
   if (code.includes('access') || code.includes('author') || code.includes('member') || code.includes('source'))

@@ -38,6 +38,7 @@ import { publicationSeed, recordParse } from './media.ts';
 import {
   createProviderKnowledgeCore,
   deterministicUuid as identity,
+  failureRetryMs,
   knowledgeTable as table,
   readMarkdownOriginal,
   sha256Digest as digest,
@@ -1108,7 +1109,11 @@ export function createAtlassianKnowledge({
           [
             work.sourceId,
             failure,
-            Math.max(30000, error instanceof AtlassianCorpusError ? (error.retryAfterMs ?? 0) : 0),
+            failureRetryMs(
+              current.failure,
+              failure,
+              error instanceof AtlassianCorpusError ? error.retryAfterMs : undefined,
+            ),
             invalidCursor,
             initialCursor(),
             work.generation,

@@ -6,6 +6,7 @@ import {
   SourceAuthorizationUnavailable,
   currentMember,
   lockAuthorization,
+  requirePersonalMemorySource,
   requireProtectedSource,
   protectedSourceClosure,
   type AuthorizationTransaction,
@@ -36,7 +37,7 @@ import {
   type MaintenanceFence,
   type MaintenanceWork,
 } from './maintenance-contracts.ts';
-import { errorType, log, telemetryErrorCode } from '@tulipfarm/observability';
+import { errorSite, errorType, log, telemetryErrorCode } from '@tulipfarm/observability';
 import { reconcileMaintenanceMemory } from './memory-reconciliation.ts';
 import {
   knowledgeLearningInstalled,
@@ -172,6 +173,8 @@ export async function resumeMaintenance(
   ]);
 }
 
+const deniedSources = new WeakMap<AccessDenied, SourceDependency['kind']>();
+
 export async function requireMaintenanceFence(tx: AuthorizationTransaction, fence: MaintenanceFence) {
   const chat = (
     await tx.client.query(
@@ -196,7 +199,13 @@ export async function requireMaintenanceFence(tx: AuthorizationTransaction, fenc
   await chatAccess(tx, actor, fence.conversationId, 'turn');
   for (const source of job.sources) {
     if (source.kind === 'private-conversation' && source.conversationId === fence.conversationId) continue;
-    await requireProtectedSource(tx, actor, source);
+    try {
+      if (source.kind === 'personal-memory') await requirePersonalMemorySource(tx, actor, source);
+      else await requireProtectedSource(tx, actor, source);
+    } catch (error) {
+      if (error instanceof AccessDenied) deniedSources.set(error, source.kind);
+      throw error;
+    }
   }
   await tx.client.query(
     `UPDATE ${table(tx, 'tf_conversation_maintenance')} SET lease_until=clock_timestamp()+$2*interval '1 second' WHERE id=$1`,
@@ -579,12 +588,22 @@ export function createConversationMaintenance(runtime: ConversationRuntime) {
       const learning = <T>(
         operation: (
           tx: AuthorizationTransaction,
-          current: { actor: HumanActor; coveredThrough: number | null; policy: EffectiveCompactionPolicy | null },
+          current: {
+            actor: HumanActor;
+            coveredThrough: number | null;
+            policy: EffectiveCompactionPolicy | null;
+            sources: readonly SourceDependency[];
+          },
         ) => Promise<T>,
       ) =>
         transaction(work.workspaceId, async tx => {
           const { actor, job } = await requireMaintenanceFence(tx, fence);
-          return operation(tx, { actor, coveredThrough: job.covered_through, policy: job.compaction_policy });
+          return operation(tx, {
+            actor,
+            coveredThrough: job.covered_through,
+            policy: job.compaction_policy,
+            sources: job.sources,
+          });
         });
       const learningComplete =
         (await reconcileMaintenanceMemory(
@@ -645,7 +664,9 @@ export function createConversationMaintenance(runtime: ConversationRuntime) {
       const denied = error instanceof AccessDenied && !unavailable;
       const memoryFailure =
         error instanceof Error && ['memory-invalid-preferences', 'memory-too-large'].includes(error.message);
-      const blocked = denied || error instanceof CreditAttemptAlreadyDispatched || capacity || memoryFailure;
+      const credits = error instanceof CreditsExhausted;
+      const invalid = error instanceof Error && error.message === 'compaction-invalid-summary';
+      const blocked = denied || error instanceof CreditAttemptAlreadyDispatched || capacity || memoryFailure || invalid;
       const code = denied
         ? 'access-denied'
         : unavailable
@@ -654,7 +675,7 @@ export function createConversationMaintenance(runtime: ConversationRuntime) {
             ? 'generation-unconfirmed'
             : capacity
               ? 'knowledge-capacity-blocked'
-              : error instanceof CreditsExhausted
+              : credits
                 ? 'credits-exhausted'
                 : error instanceof Error && knownFailures.has(error.message)
                   ? error.message
@@ -662,10 +683,16 @@ export function createConversationMaintenance(runtime: ConversationRuntime) {
       const storageCode = telemetryErrorCode(
         typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined,
       );
-      log('error', 'activity', 'call_failed', {
+      const deniedSource = denied ? deniedSources.get(error) : undefined;
+      log(credits ? 'info' : stale || denied ? 'warn' : 'error', 'activity', 'call_failed', {
         operation: 'conversation.maintenance',
+        'workspace.id': work.workspaceId,
+        'conversation.id': work.conversationId,
+        'maintenance.job_id': work.jobId,
         'error.type': errorType(error),
         'error.code': code,
+        'error.site': errorSite(error),
+        ...(deniedSource ? { 'source.kinds': deniedSource } : {}),
         ...(storageCode ? { 'error.storageCode': storageCode } : {}),
       });
       const repin = code === 'compaction-model-unavailable' || code === 'compaction-families-unavailable';
@@ -673,12 +700,14 @@ export function createConversationMaintenance(runtime: ConversationRuntime) {
         await tx.client.query(
           `UPDATE ${table(tx, 'tf_conversation_maintenance')} SET state=$3,error_code=$4,lease_until=NULL,dispatched_at=NULL,
           compaction_policy=CASE WHEN $5 THEN NULL ELSE compaction_policy END,
-          next_attempt_at=clock_timestamp()+LEAST(1800,30*power(2,LEAST(attempts,6)))*interval '1 second',updated_at=clock_timestamp()
+          next_attempt_at=clock_timestamp()+CASE WHEN $3='queued' THEN 1800 ELSE LEAST(1800,30*power(2,LEAST(attempts,6))) END*interval '1 second',
+          updated_at=clock_timestamp()
           WHERE id=$1 AND epoch=$2 AND state IN ('running','publishing')`,
-          [work.jobId, fence.epoch, stale ? 'stale' : blocked ? 'blocked' : 'failed', code, repin],
+          [work.jobId, fence.epoch, credits ? 'queued' : stale ? 'stale' : blocked ? 'blocked' : 'failed', code, repin],
         );
         await notifyConversationChange(tx, { workspaceId: work.workspaceId, conversationId: work.conversationId });
       });
+      if (error instanceof CreditsExhausted) return 'queued';
       return stale ? 'stale' : blocked ? 'blocked' : 'failed';
     }
   }
