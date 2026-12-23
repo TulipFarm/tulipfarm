@@ -296,7 +296,7 @@ test('the next request after access is lost is denied', async t => {
   access.role = 'use';
   const revoked = await call(port, { headers: { accept: 'text/html' } });
   assert.equal(revoked.status, 403);
-  assert.match(revoked.body, /You can no longer edit this app/);
+  assert.match(revoked.body, /You can no longer open this app/);
   assert.equal((await connect(port)).status, 403);
 
   access.role = 'edit';
@@ -313,7 +313,7 @@ test('a failing access check denies the request', async t => {
 
   const response = await call(port, { headers: { accept: 'text/html' } });
   assert.equal(response.status, 503);
-  assert.match(response.body, /The draft could not be loaded/);
+  assert.match(response.body, /The app could not be loaded/);
   assert.equal((await connect(port)).status, 503);
   assert.equal(calls.connects, 0);
   assert.equal(upstream.requests, 0);
@@ -394,10 +394,7 @@ test('a draft whose server is starting asks the page to refresh without contacti
   assert.equal(response.status, 503);
   assert.equal(response.headers['retry-after'], '5');
   assert.match(response.body, /<meta http-equiv="refresh" content="5">/);
-  assert.match(
-    response.body,
-    /<p>This draft&#39;s server is starting\. This page will refresh in a few seconds\.<\/p>/,
-  );
+  assert.match(response.body, /<p>This app&#39;s server is starting\. This page will refresh in a few seconds\.<\/p>/);
   assert.match(response.headers['content-security-policy'], /^default-src 'none'; script-src 'nonce-/);
   assert.match(response.headers['content-security-policy'], /frame-ancestors https:\/\/app\.tulipfarm\.test$/);
   const [, nonce] = response.headers['content-security-policy'].match(/style-src 'nonce-([^']+)'/);
@@ -428,7 +425,7 @@ test('a draft whose server could not start shows why without contacting a host',
   assert.doesNotMatch(response.body, /http-equiv/);
   assert.match(
     response.body,
-    /<p>This draft&#39;s server could not start\. The app server did not start in time\. Try &#60;again&#62;\.<\/p>/,
+    /<p>This app&#39;s server could not start\. The app server did not start in time\. Try &#60;again&#62;\.<\/p>/,
   );
   assert.equal((await connect(port)).status, 503);
   assert.equal(calls.connects, 0);
@@ -442,10 +439,7 @@ test('a draft whose server is stopped says how to start it without contacting a 
   const response = await call(port, { headers: { accept: 'text/html' } });
   assert.equal(response.status, 503);
   assert.doesNotMatch(response.body, /http-equiv/);
-  assert.match(
-    response.body,
-    /<p>This draft&#39;s server is stopped\. Reload the draft in TulipFarm to start it\.<\/p>/,
-  );
+  assert.match(response.body, /<p>This app&#39;s server is stopped\. Reload the app in TulipFarm to start it\.<\/p>/);
   assert.equal((await connect(port)).status, 503);
   assert.equal(calls.connects, 0);
   assert.equal(upstream.requests, 0);

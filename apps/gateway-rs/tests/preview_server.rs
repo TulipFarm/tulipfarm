@@ -21,7 +21,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, watch};
 use tulipfarm_apps::{
     AppHost, AppHostError, DraftServer, HostEndpoint, PreviewAccessResult, PreviewSession,
-    PreviewTarget,
+    PreviewTarget, PrivateAppMode,
 };
 use tulipfarm_config::ProxyMode;
 use tulipfarm_db::{DbError, StorageUnavailableCode};
@@ -223,6 +223,7 @@ impl PreviewStore for FakeDraftPreviewStore {
                 workspace_id: Uuid::from_u128(1),
                 app_id: app_id(),
                 membership_id: Uuid::from_u128(3),
+                preview_key: preview_key.to_owned(),
             }))
         } else {
             Ok(None)
@@ -237,7 +238,10 @@ impl PreviewStore for FakeDraftPreviewStore {
             return Ok(PreviewAccessResult::Forbidden);
         }
         let host = self.access.host.lock().await.clone();
-        Ok(PreviewAccessResult::Ok(PreviewTarget::Server { host }))
+        Ok(PreviewAccessResult::Ok {
+            mode: PrivateAppMode::Draft,
+            target: PreviewTarget::Server { host },
+        })
     }
 }
 

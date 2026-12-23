@@ -1,11 +1,11 @@
-import { inferWithSystem, measureToolRequest } from '@tulipfarm/agents/inference';
+import { inferWithSystem, measureToolRequest, pricedUsage } from '@tulipfarm/agents/inference';
 import { filterCompactionMessages } from '@tulipfarm/agents/decisions';
 import { effectiveCompactionPolicy } from '@tulipfarm/agents/compaction-policy';
 import { renewConversationReplyLease, type ConversationRuntime } from '@tulipfarm/conversations/runtime';
 import type { ChatMessage, ConversationCompactor } from '@tulipfarm/conversations/compaction';
 import { projectContextReminder, type ProjectContext } from '@tulipfarm/conversations/project-context';
 import { requireCurrentConversationSources } from '@tulipfarm/conversations/source-access';
-import { calculateUsageCost, estimateInputTokens, reserveModelCost, usageTokenCounts } from '@tulipfarm/config';
+import { estimateInputTokens, reserveModelCost, usageTokenCounts } from '@tulipfarm/config';
 import type { ConversationModel } from './conversation-model.ts';
 import { recordUsage } from '@tulipfarm/extensions';
 import {
@@ -221,6 +221,7 @@ export function conversationCompactor(
                 maxOutputTokens,
                 date: new Date().toISOString().slice(0, 10),
               };
+              const reserved = reserveModelCost(quote);
               const admitted = await runtime.transaction(fence.workspaceId, commonCompatibility, async tx => {
                 await observeChatDetail('authorize', async () => {
                   await lockAuthorization(tx);
@@ -236,7 +237,7 @@ export function conversationCompactor(
                   modelId: price.modelId,
                   agentId: null,
                   activity: 'chat',
-                  providerPicoUsd: reserveModelCost(quote),
+                  providerPicoUsd: reserved,
                   pricingRevision: quote.pricingRevision,
                 });
               });
@@ -247,7 +248,7 @@ export function conversationCompactor(
                   return;
                 }
                 const { kind, ...tokens } = usage;
-                const cost = calculateUsageCost({ ...quote, usage: { kind, tokens } });
+                const cost = pricedUsage({ ...quote, usage: { kind, tokens } }, BigInt(reserved), route);
                 if (cost.kind !== 'known') return;
                 await runtime.transaction(fence.workspaceId, commonCompatibility, tx =>
                   settleCredits(tx, id, cost.providerPicoUsd),

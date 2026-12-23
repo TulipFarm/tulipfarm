@@ -10,9 +10,7 @@ import { privateQuestionActivity, storedToolPresentation, teamChoiceActivity } f
 import { toolOutcomeStatus, toolPresentation } from './tool-activity.ts';
 import {
   AccessDenied,
-  InvestigationBoundaryDenied,
   ProjectAudienceDenied,
-  McpEgressDenied,
   SourceAuthorizationUnavailable,
   currentMember,
   deferRemoteSourceChecks,
@@ -23,6 +21,7 @@ import {
   type AuthorizationTransaction,
 } from '@tulipfarm/access';
 
+import { explainedDenial } from './explained-denials.ts';
 import { afterCommit, afterCommitMark, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { chatToolCallLimit } from './contracts.ts';
 import { notifyConversationTool } from './event-publisher.ts';
@@ -921,9 +920,7 @@ export function createTurnToolExecutor(deps: {
           'error.type': 'invalid-arguments',
           'error.issues': error.issues.map(issue => `${issue.path.join('.')}:${issue.code}`),
         });
-      const egress = error instanceof McpEgressDenied;
-      const investigationBoundary = error instanceof InvestigationBoundaryDenied;
-      const projectAudience = error instanceof ProjectAudienceDenied;
+      const explained = explainedDenial(error);
       if (!toolFailureLogged(error))
         log('error', 'tool', 'call_failed', {
           tool: name,
@@ -931,7 +928,7 @@ export function createTurnToolExecutor(deps: {
           operation: name,
           outcome: status === 'blocked' ? 'blocked' : 'error',
           'error.type': errorType(error),
-          ...(egress || investigationBoundary || projectAudience ? { 'error.code': error.code } : {}),
+          ...(explained ? { 'error.code': explained.error } : {}),
           ...(authoringFailure.success ? { 'error.code': authoringFailure.data.code } : {}),
           ...(repairableFailure
             ? { 'error.code': repairableFailure.error, 'error.category': repairableFailure.category }
@@ -941,11 +938,7 @@ export function createTurnToolExecutor(deps: {
             : {}),
         });
       const admin =
-        !planningFailure &&
-        !egress &&
-        !investigationBoundary &&
-        !projectAudience &&
-        !(error instanceof SourceAuthorizationUnavailable)
+        !planningFailure && !explained && !(error instanceof SourceAuthorizationUnavailable)
           ? await transaction(
               fence.workspaceId,
               async tx =>
@@ -988,30 +981,7 @@ export function createTurnToolExecutor(deps: {
               : null) ??
             skillFailure(name, error) ??
             repairableFailure ??
-            (egress
-              ? {
-                  ...toolFailure('Denied', 'mcp-egress-denied'),
-                  error: 'mcp-egress-denied',
-                  instruction:
-                    'This step was not run. This reply includes data from a connected MCP integration, such as its tool descriptions or results, and TulipFarm does not pass that data to other tools or outside services. This is a data-protection rule, not missing access and not a fault. Tell the person plainly that this step is unavailable in this reply and that nothing changed. Do not mention permissions, roles or admins, and do not repeat this call in this reply. Answer with what you already have.',
-                }
-              : null) ??
-            (investigationBoundary
-              ? {
-                  ...toolFailure('Denied', 'investigation-boundary-denied'),
-                  error: 'investigation-boundary-denied',
-                  instruction:
-                    'This step was not run because this chat is in read-only GitHub investigation mode, which blocks non-investigation tools (including tables, workflows, apps, and other integrations). This is not missing access and not a fault. Tell the person plainly that this chat is in read-only GitHub investigation mode and that they can click "End investigation and clear context" or start a new chat to use other tools. Do not mention permissions, roles or admins, and do not repeat this call in this reply.',
-                }
-              : null) ??
-            (projectAudience
-              ? {
-                  ...toolFailure('Denied', 'project-audience-denied'),
-                  error: 'project-audience-denied',
-                  instruction:
-                    'The question was not shown. This reply uses information that at least one person in this project cannot see, so it stays out of the shared chat. This is not missing access for the requester and not a fault. Tell them to ask again in a private chat outside this project. Do not reveal or describe the information, mention permissions, roles or admins, or repeat this call in this reply.',
-                }
-              : null) ??
+            explained ??
             (error instanceof SourceAuthorizationUnavailable
               ? {
                   ...toolFailure('Retryable', 'source-unavailable'),

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   AccessDenied,
+  TurnSuperseded,
   deferRemoteSourceChecks,
   lockAuthorization,
   withRemoteSourceCheckBudget,
@@ -212,7 +213,8 @@ async function admitCoordinator(
         )
       ).rows[0],
     );
-  if (!binding || (binding.newer && (binding.linked || input.tool?.startsWith('plans.')))) throw new AccessDenied();
+  if (!binding) throw new AccessDenied();
+  if (binding.newer && (binding.linked || input.tool?.startsWith('plans.'))) throw new TurnSuperseded();
   if (
     binding.linked &&
     binding.lifecycle !== 'active' &&

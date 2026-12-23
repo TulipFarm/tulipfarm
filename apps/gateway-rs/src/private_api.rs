@@ -51,6 +51,7 @@ impl PrivateApi {
         headers: &HeaderMap,
         body: Bytes,
         session: &PreviewSession,
+        mode: PrivateAppMode,
     ) -> Result<reqwest::Response, String> {
         let minted_at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -60,7 +61,7 @@ impl PrivateApi {
             workspace_id: session.workspace_id,
             app_id: session.app_id,
             membership_id: session.membership_id,
-            mode: PrivateAppMode::Draft,
+            mode,
             minted_at,
         };
         let token = sign_private_app_viewer(&self.secret, &claim)
@@ -99,6 +100,7 @@ pub async fn handle_private_api(
     api: Option<&PrivateApi>,
     req: Request<GatewayBody>,
     session: &PreviewSession,
+    mode: PrivateAppMode,
     shell_origin: &str,
 ) -> GatewayResponse {
     let (parts, body) = req.into_parts();
@@ -121,7 +123,7 @@ pub async fn handle_private_api(
         None => subpath.to_owned(),
     };
     let upstream = match api
-        .send(parts.method, &target, &parts.headers, body, session)
+        .send(parts.method, &target, &parts.headers, body, session, mode)
         .await
     {
         Ok(response) => response,

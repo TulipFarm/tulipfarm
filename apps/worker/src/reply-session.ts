@@ -4,7 +4,7 @@ import type { McpExecutionFactory, McpExecutionPort } from '@tulipfarm/agents/mc
 import type { SlackActionsFactory } from '@tulipfarm/agents/slack-actions';
 import { requireDraftSources } from '@tulipfarm/agents/draft-sources';
 import { coordinatorReplyBudget, recordCoordinatorReplyTime } from '@tulipfarm/agents/plan-runtime';
-import type { InferenceUsage, ToolModelMeter } from '@tulipfarm/agents/inference';
+import { pricedUsage, type InferenceUsage, type ToolModelMeter } from '@tulipfarm/agents/inference';
 import {
   calculateUsageCost,
   isByokProvider,
@@ -33,7 +33,7 @@ import {
 } from '@tulipfarm/conversations/source-access';
 import { turnRequester } from '@tulipfarm/conversations/turn-requester';
 import { creditPricing, creditRates, recordUsage } from '@tulipfarm/extensions';
-import { billingSource, errorSite, log, observeChatDetail } from '@tulipfarm/observability';
+import { log, observeChatDetail } from '@tulipfarm/observability';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import {
   CreditAttemptAlreadyDispatched,
@@ -690,49 +690,4 @@ export async function beginReplySession(input: {
       lease.close();
     },
   };
-}
-
-export function pricedUsage(
-  input: Omit<Parameters<typeof calculateUsageCost>[0], 'usage'> & {
-    usage: { kind: 'known'; tokens: Parameters<typeof usageTokenCounts>[0] };
-  },
-  worstCase: bigint,
-  attempt: { provider: string; model: string },
-): ReturnType<typeof calculateUsageCost> {
-  try {
-    return calculateUsageCost(input);
-  } catch (error) {
-    const { tokens } = input.usage;
-    const reported = (() => {
-      try {
-        const cost = calculateUsageCost({
-          ...input,
-          maxInputTokens: Number.MAX_SAFE_INTEGER,
-          maxOutputTokens: Number.MAX_SAFE_INTEGER,
-        });
-        return cost.kind === 'known' && BigInt(cost.providerPicoUsd) <= worstCase ? cost : undefined;
-      } catch {
-        return undefined;
-      }
-    })();
-    log('warn', 'activity', 'call_failed', {
-      operation: 'chat.usage-cost',
-      outcome: reported ? 'over_limit' : 'estimated',
-      'gen_ai.provider.name': attempt.provider,
-      'gen_ai.request.model': attempt.model,
-      'billing.source': billingSource(attempt.provider),
-      'gen_ai.usage.input_tokens': usageTokenCounts(tokens).inputTokens,
-      'gen_ai.usage.output_tokens': tokens.output,
-      ...(errorSite(error) ? { 'error.site': errorSite(error) } : {}),
-    });
-    if (reported) return reported;
-    return {
-      kind: 'known',
-      providerPicoUsd: worstCase.toString(),
-      pricingRevision: input.pricingRevision,
-      modelId: input.modelId,
-      date: input.date,
-      promptTokensAbove: null,
-    };
-  }
 }

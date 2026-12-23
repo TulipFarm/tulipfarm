@@ -30,7 +30,8 @@ export async function resolvePrivateAppViewer(
   const member = rows[0];
   if (!member) return null;
   const app = await readApp(tx, claim.appId);
-  if (app?.kind !== 'private' || app.archivedAt) return null;
+  if (app?.kind !== 'private' || app.archivedAt || app.stops.disabledAt) return null;
+  if (claim.mode === 'live' && (!app.liveReleaseId || app.stops.editorPausedAt)) return null;
   const role = member.role === 'admin' ? 'edit' : await appRole(tx, claim.appId, claim.membershipId);
   if (!role) return null;
   return {
