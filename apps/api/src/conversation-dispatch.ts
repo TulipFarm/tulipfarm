@@ -9,6 +9,7 @@ import { createConversationRequests } from '@tulipfarm/conversations/requests';
 import { workspaceSchemaPending } from '@tulipfarm/workspace-storage/runtime';
 import { registerChatLatency } from './chat-latency.ts';
 import { createConversationMaintenance, maintenanceCompatibility } from '@tulipfarm/conversations/maintenance';
+import type { createConversationErasure } from '@tulipfarm/conversations/erasure';
 import { createKeepChatRecallDelivery } from '@tulipfarm/conversations/keep-chat-recall';
 import { errorAttributes, log } from '@tulipfarm/observability';
 
@@ -91,6 +92,7 @@ export function registerConversationDispatch(
     temporal: ReturnType<typeof createTemporalClient>;
     attachments?: ReturnType<typeof createAttachments> | undefined;
     rowAttachments?: { cleanup: (workspaceId: string) => Promise<unknown> } | undefined;
+    erasure?: ReturnType<typeof createConversationErasure>;
     expireApprovals?: (workspaceId: string) => Promise<void>;
     fireFollowUps?: (workspaceId: string) => Promise<unknown>;
     replies: ReplyDispatch;
@@ -187,6 +189,29 @@ export function registerConversationDispatch(
     },
     'Chat recall delivery will retry',
     'chat-recall-delivery',
+    { intervalMs: sweepIntervals.sync },
+  );
+  const { erasure } = dependencies;
+  if (!erasure) return;
+  let erasureAfter: string | null = null;
+  backgroundSweep(
+    app,
+    async stopped => {
+      const rows = await readyWorkspaces(pool, erasureAfter, 100);
+      for (const row of rows) {
+        if (stopped()) return;
+        try {
+          await erasure.sweep(row.workspace_id, stopped);
+        } catch (error) {
+          if (!workspaceSchemaPending(error))
+            app.log.error({ workspaceId: row.workspace_id, ...errorAttributes(error) }, 'Chat erasure will retry');
+        }
+        erasureAfter = row.workspace_id;
+      }
+      if (rows.length < 100) erasureAfter = null;
+    },
+    'Chat erasure will retry',
+    'chat-erasure',
     { intervalMs: sweepIntervals.sync },
   );
 }

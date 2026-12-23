@@ -126,10 +126,10 @@ test('a freed pool connection goes to a waiting request before a waiting job', {
   await job.entered;
   const order = [];
   const queuedJob = run(true, async () => order.push('job'));
-  await eventually(() => runtime.stats().activeTransactions === 2, 'job waits for the connection');
+  await eventually(() => runtime.stats().queuedTransactions === 1, 'job waits for the connection');
   await delay(20);
   const request = run(false, async () => order.push('request'));
-  await eventually(() => runtime.stats().activeTransactions === 3, 'request waits for the connection');
+  await eventually(() => runtime.stats().queuedTransactions === 2, 'request waits for the connection');
   await delay(20);
   job.release();
   await Promise.all([queuedJob, request]);
@@ -186,9 +186,9 @@ test(
       await finish.promise;
     };
     const request = run(false, queue('request'));
-    await eventually(() => runtime.stats().activeTransactions === 3, 'request waits for a connection');
+    await eventually(() => runtime.stats().queuedTransactions === 1, 'request waits for a connection');
     const job = run(true, queue('job'));
-    await eventually(() => runtime.stats().activeTransactions === 4, 'job waits for a connection');
+    await eventually(() => runtime.stats().queuedTransactions === 2, 'job waits for a connection');
     requests[0].release();
     await eventually(() => order.length === 1, 'one waiter gets the connection');
     requests[1].release();

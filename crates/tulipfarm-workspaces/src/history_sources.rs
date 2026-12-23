@@ -5,7 +5,9 @@ use std::{
     collections::{HashMap, HashSet},
     time::Duration,
 };
-use tulipfarm_access::{AccessError, HumanActor, can_access_table, require_table_sources};
+use tulipfarm_access::{
+    AccessError, HumanActor, can_access_table, chat_erased, require_table_sources,
+};
 use tulipfarm_db::WorkspaceTx;
 use uuid::Uuid;
 
@@ -1079,11 +1081,17 @@ impl Policy {
                 membership_id==member && !project && read.valid(true) && (1..=512).contains(&account_id.len())
                 && (1..=256).contains(&file_id.len()) && file_id.bytes().all(|c|c.is_ascii_alphanumeric() || b"_-".contains(&c))
                 && self.google(w,integration_id,&account_id,generation,&["https://www.googleapis.com/auth/drive".into()]).await?
-                && w.tx.query_opt(&format!("SELECT 1 FROM {} p JOIN {} m ON m.id=p.message_id AND m.conversation_id=p.conversation_id
+                && (w.tx.query_opt(&format!("SELECT 1 FROM {} p JOIN {} m ON m.id=p.message_id AND m.conversation_id=p.conversation_id
                     JOIN {} c ON c.id=p.conversation_id WHERE c.project_id IS NULL AND c.id=$1 AND m.membership_id=$2
                     AND m.author_kind='human' AND p.kind='google-file' AND p.google_file @> $3 LIMIT 1",
                     w.table("tf_conversation_parts"),w.table("tf_conversation_messages"),w.table("tf_conversations")),
                     &[&conversation_id,&member,&serde_json::json!({"fileId":file_id,"integrationId":integration_id,"generation":generation,"accountId":account_id})]).await?.is_some()
+                    || allowed(
+                        chat_erased(w.tx, w.schema, conversation_id, member, true)
+                            .await
+                            .and_then(|ok| ok.then_some(()).ok_or(AccessError::Denied)),
+                        w.version,
+                    )?)
             }
             Source::GithubPersonal {
                 membership_id,

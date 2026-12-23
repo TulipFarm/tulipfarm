@@ -21,7 +21,7 @@ pub use capabilities::{
 };
 pub use policy::{ReviewPolicy, read_review_policy, should_ask};
 pub use sources::{
-    ImportReference, SourceDependency, current_table_sources, require_no_mcp_derived,
+    ImportReference, SourceDependency, chat_erased, current_table_sources, require_no_mcp_derived,
     require_table_files, require_table_import_reference, require_table_sources,
 };
 pub use tulipfarm_error::{DomainError, ErrorClass};
