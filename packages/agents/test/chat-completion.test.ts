@@ -1136,6 +1136,15 @@ test('a completion check that stays in prose keeps the answer after one retry', 
   assert.deepEqual(outcomes, ['error']);
 });
 
+test('a completion decision sent with the wrong tool arguments is not treated as prose', async t => {
+  const { result, outcomes, requests } = await checkedByAutoRoute(t, [
+    selectReply('azure', { kind: 'answer', text: 'Looks finished to me.' }),
+  ]);
+  assert.equal(result.text, 'The last import had 12 rows.');
+  assert.equal(requests.length, 2);
+  assert.deepEqual(outcomes, ['error']);
+});
+
 test('completion check provider failures are metered and keep the answer', async t => {
   const outcomes = checkOutcomes(t);
   const previews = [],

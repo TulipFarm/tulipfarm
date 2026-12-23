@@ -214,7 +214,6 @@ layoutAwaitingInput, when true, means the candidate renders a form whose buttons
 Judge the content and the work, not the presentation: never use continue only because the reply lacks a layout, render tool, buttons, form, chart or table, or because a presentation tool failed; the reply is laid out separately.
 Do not demand tools for ordinary answers, questions, or refusals. Do not mistake a clarification answer for action approval. Explain the evidence gap in one short sentence, at most 240 characters.`;
 
-const textDecisionSchema = z.object({ decision: z.object({ kind: z.literal('answer'), text: z.string() }) });
 export const completionDecisionReminder =
   'That was not a decision. Call select_action once with the structured decision and write nothing else.';
 export function completionDecision(
@@ -228,9 +227,8 @@ export function completionDecision(
   if (selected.kind === 'failure') return selected;
   const parsed = completionCheckSchema.safeParse(unwrapDecision(selected.value));
   if (parsed.success) return { kind: 'decision', decision: parsed.data.decision };
-  const answered = textDecisionSchema.safeParse(selected.value);
-  if (!answered.success) return { kind: 'failure', reason: 'invalid-decision' };
-  const text = answered.data.decision.text.trim();
+  const text = selected.written;
+  if (text === undefined) return { kind: 'failure', reason: 'invalid-decision' };
   try {
     const value: unknown = JSON.parse(text.replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1'));
     for (const candidate of [unwrapDecision(value), { decision: value }]) {
