@@ -13,6 +13,7 @@ import { createTableWithRows, tableDefinition, textField } from '../../tables/te
 import { connect } from '../../workspace-storage/test/integration/fixture.ts';
 import { createAgentRecordTools } from '../src/record-tools.ts';
 import { createAuthoringDrafts } from '../src/drafts.ts';
+import { createAgentPlans } from '../src/plans.ts';
 import { createChatTools } from '../src/tools.ts';
 import { createFiles } from '../../files/dist/index.js';
 import {
@@ -524,6 +525,96 @@ test('chat row writes after untrusted content become member-approved review draf
       );
       assert.equal(tools.find(tool => tool.tool === call.tool)?.rowDraftId, result.draftId);
     });
+
+  await t.test('an approved plan names the tables its steps write to, and no other plan text does', async t => {
+    const plans = createAgentPlans(runtime);
+    const batch = (count = 5) => ({
+      tool: 'rows.create.batch',
+      tableId: table.tableId,
+      expectedAppliedRevision: table.revision,
+      rows: Array.from({ length: count }, (_, index) => ({ values: { [note.id]: text(`Planned ${index + 1}`) } })),
+    });
+    const planned = async ({ approved = true, tasks = [{ key: 'fill', title: 'Insert five Notes' }], after } = {}) => {
+      const chatId = randomUUID();
+      await f.store.create(w.id, owner.userId, { chatId, commandId: randomUUID() });
+      const { id } = await plans.create(w.id, owner.userId, chatId, randomUUID(), {
+        title: 'Set up the clinic',
+        tasks,
+      });
+      const control = async command =>
+        plans.control(w.id, owner.userId, id, {
+          requestId: randomUUID(),
+          expectedVersion: (await plans.read(w.id, owner.userId, id)).version,
+          ...command,
+        });
+      if (approved)
+        await control({
+          action: 'approve',
+          timeZone: 'Europe/London',
+          contentRevision: (await plans.read(w.id, owner.userId, id)).contentRevision,
+        });
+      await after?.(id, control);
+      return chatId;
+    };
+    const run = (chatId, call = batch()) => chatTool(call, [], { chatId, message: 'Start the saved plan.' });
+
+    await t.test('the approved step writes its rows without a card', async () => {
+      const before = (await live()).length;
+      const { result } = await run(await planned());
+      assert.equal(result.records?.length, 5, JSON.stringify(result));
+      assert.equal((await live()).length - before, 5);
+    });
+    await t.test('an approved plan does not raise the direct row limit', async () => {
+      const before = await live();
+      const { result } = await run(await planned(), batch(6));
+      assert.equal(result.reason, 'too-many-rows', JSON.stringify(result));
+      assert.deepEqual(await live(), before);
+    });
+    await t.test('a name split across two steps does not name the table', async () => {
+      const chatId = await planned({
+        tasks: ['Other', 'Notes'].map(title => ({ key: title.toLowerCase(), title })),
+      });
+      const { result } = await run(chatId, {
+        ...batch(),
+        tableId: otherTable.tableId,
+        expectedAppliedRevision: otherTable.revision,
+      });
+      assert.equal(result.reason, 'table-not-named', JSON.stringify(result));
+    });
+    for (const [name, options] of [
+      ['a plan nobody approved', { approved: false }],
+      [
+        'a revision newer than the approved one',
+        {
+          tasks: [{ key: 'fill', title: 'Insert five rows' }],
+          after: async id => {
+            await plans.update(w.id, owner.userId, id, randomUUID(), {
+              expectedVersion: (await plans.read(w.id, owner.userId, id)).version,
+              mutations: [{ op: 'revise', key: 'fill', title: 'Insert five Notes' }],
+            });
+            await f.db.platform.query(`UPDATE ${f.table('tf_agent_plans')} SET lifecycle='active' WHERE id=$1`, [id]);
+          },
+        },
+      ],
+      [
+        'a plan another person approved',
+        {
+          after: id =>
+            f.db.platform.query(
+              `UPDATE ${f.table('tf_agent_plan_approvals')} SET approved_by_membership_id=$2 WHERE plan_id=$1`,
+              [id, other.membershipId],
+            ),
+        },
+      ],
+      ['a plan that ended', { after: (_id, control) => control({ action: 'stop' }) }],
+    ])
+      await t.test(`${name} keeps the card`, async () => {
+        const before = await live();
+        const { result } = await run(await planned(options));
+        assert.equal(result.reason, 'table-not-named', JSON.stringify(result));
+        assert.deepEqual(await live(), before);
+      });
+  });
 
   await t.test('an explicit review-card retry inherits the human row request without a direct write', async () => {
     const before = await live();
