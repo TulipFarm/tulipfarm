@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   AccessDenied,
+  requirePersonalMemorySource,
   requireProtectedSource,
   uuidSchema,
   type AuthorizationTransaction,
@@ -498,12 +499,22 @@ export async function summarize(
   const end = Math.min(chunks.length, start + (continuation?.maxChunks ?? chunks.length));
   for (let index = start; index < end; index++) {
     const chunk = chunks[index]!;
+    const known = new Set([...coveredIds, ...(summary?.references.map(item => item.messageId) ?? [])]);
+    const protectedIds = new Set([...requesterIds, ...(summary?.protectedMessageIds ?? [])]);
     const response = await compactor.summarize({
       fence,
       purpose: 'summary',
       step: index,
       system: summarySystemPrompt,
       families,
+      accepts: text => {
+        try {
+          parseWorkingSummary(text, known, protectedIds);
+          return true;
+        } catch {
+          return false;
+        }
+      },
       messages: [
         {
           role: 'user',
@@ -515,8 +526,6 @@ export async function summarize(
         },
       ],
     });
-    const known = new Set([...coveredIds, ...(summary?.references.map(item => item.messageId) ?? [])]);
-    const protectedIds = new Set([...requesterIds, ...(summary?.protectedMessageIds ?? [])]);
     summary = parseWorkingSummary(response.text, known, protectedIds);
     familyId = response.familyId;
     fallbackFrom ??= response.fallbackFrom;
@@ -541,6 +550,7 @@ export async function handoff(
     step: 0,
     system: handoffSystem(prompt),
     families,
+    accepts: text => text.trim().length > 0,
     messages: [
       {
         role: 'user',
@@ -620,7 +630,8 @@ export async function readCompaction(
       if (detail.trigger === 'inactivity')
         for (const source of sources) {
           if (source.kind === 'private-conversation' && source.conversationId === conversationId) continue;
-          await requireProtectedSource(tx, actor, source);
+          if (source.kind === 'personal-memory') await requirePersonalMemorySource(tx, actor, source);
+          else await requireProtectedSource(tx, actor, source);
         }
     } catch (error) {
       if (!(error instanceof AccessDenied)) throw error;

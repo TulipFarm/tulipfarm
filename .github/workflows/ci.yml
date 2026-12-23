@@ -313,6 +313,7 @@ jobs:
           (
             set -euo pipefail
             pnpm --filter @tulipfarm/conversations exec node --test --test-concurrency=1 test/integration/api-calls.test.ts
+            pnpm --filter @tulipfarm/conversations exec node --test --test-concurrency=1 test/integration/maintenance.test.ts test/integration/knowledge-learning.test.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/api-calls-task.integration.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/table-approval.integration.ts
             pnpm --filter @tulipfarm/tables exec node --test --test-concurrency=1 test/integration/activation-retry.test.ts
@@ -345,6 +346,7 @@ jobs:
             set -euo pipefail
             pnpm --filter @tulipfarm/workspace-storage exec node --test --test-concurrency=1 test/integration/model-usage.test.ts test/integration/credit-alerts.test.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/plan-chat.integration.ts
+            pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/conversation-maintenance.integration.ts
             pnpm --filter @tulipfarm/workspace-storage exec node --test --test-concurrency=1 test/integration/resource-credits.test.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/browser-usage.integration.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/operation-samples.integration.ts

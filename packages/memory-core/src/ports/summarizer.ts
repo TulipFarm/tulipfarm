@@ -29,5 +29,6 @@ export type Summarizer<PolicyContext, Fence, ReplyFence = Fence> = {
     system: string;
     messages: readonly ChatMessage[];
     families: readonly string[];
+    accepts?: (text: string) => boolean;
   }): Promise<{ text: string; familyId: string; fallbackFrom: string | null }>;
 };

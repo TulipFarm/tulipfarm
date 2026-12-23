@@ -369,6 +369,75 @@ test(
 );
 
 test(
+  'a chat that used its owner’s personal memory gets a recap only that owner can read',
+  { timeout: 60000 },
+  async () => {
+    const f = await conversationFixture();
+    try {
+      const w = f.workspace,
+        maintenance = createConversationMaintenance(f.runtime);
+      async function close(membershipId) {
+        const id = await chat(f);
+        const sent = await f.store.send(w.id, w.userId, id, {
+          commandId: randomUUID(),
+          messageId: randomUUID(),
+          parts: [{ kind: 'text', text: 'Launch Tuesday' }],
+        });
+        const executor = createConversationExecutor(f.runtime, async () => ({
+          text: 'Invitations remain open',
+          sources: [
+            { kind: 'private-conversation', conversationId: id },
+            { kind: 'personal-memory', membershipId: w.membershipId },
+          ],
+        }));
+        assert.equal(
+          await executor.process({ workspaceId: w.id, conversationId: id, turnId: sent.turnId, generation: 0 }),
+          'completed',
+        );
+        if (membershipId !== w.membershipId)
+          await f.db.platform.query(
+            `UPDATE ${f.table('tf_conversation_results')} SET sources=$2 WHERE conversation_id=$1`,
+            [
+              id,
+              JSON.stringify([
+                { kind: 'private-conversation', conversationId: id },
+                { kind: 'personal-memory', membershipId },
+              ]),
+            ],
+          );
+        await due(f, id);
+        await maintenance.sweep(w.id);
+        return { id, job: (await work(f, maintenance)).find(value => value.conversationId === id) };
+      }
+      const own = await close(w.membershipId);
+      let publication;
+      assert.equal(
+        await maintenance.process(own.job, compactor(), async input => {
+          publication = input;
+          return published();
+        }),
+        'ready',
+      );
+      assert.ok(
+        publication.sources.some(source => source.kind === 'personal-memory' && source.membershipId === w.membershipId),
+        'the recap still records that it used personal memory',
+      );
+      const { maintenance: finished } = await f.store.maintenance(w.id, w.userId, own.id);
+      const detail = await f.store.compaction(w.id, w.userId, own.id, finished.compactionId);
+      assert.match(detail.handoff.text, /Launch Tuesday/);
+
+      const other = await close(randomUUID());
+      const model = compactor();
+      assert.equal(await maintenance.process(other.job, model, async () => published()), 'blocked');
+      assert.equal(model.calls.length, 0, 'another member’s memory is never summarized');
+      assert.equal((await f.store.maintenance(w.id, w.userId, other.id)).maintenance.errorCode, 'access-denied');
+    } finally {
+      await f.close();
+    }
+  },
+);
+
+test(
   'archived chats remain eligible, credit blocks back off, and duplicate claims do not duplicate recaps',
   { timeout: 60000 },
   async () => {
@@ -386,11 +455,17 @@ test(
       assert.deepEqual(await maintenance.sweep(w.id), { closed: 1, queued: 1 });
       const [job] = await work(f, maintenance);
       await f.db.platform.query(`UPDATE ${f.table('tf_credit_account')} SET available=0 WHERE id=1`);
-      assert.equal(await maintenance.process(job, model, async () => published()), 'failed');
+      assert.equal(await maintenance.process(job, model, async () => published()), 'queued');
       assert.equal(model.calls.length, 0);
-      assert.equal((await f.store.maintenance(w.id, w.userId, id)).maintenance.errorCode, 'credits-exhausted');
+      const waiting = (await f.store.maintenance(w.id, w.userId, id)).maintenance;
+      assert.deepEqual([waiting.state, waiting.errorCode], ['queued', 'credits-exhausted']);
+      const wait = Date.parse(waiting.retryAt) - Date.now();
+      assert.ok(wait > 25 * 60_000 && wait <= 31 * 60_000, 'an empty balance is checked again in half an hour');
       await f.db.platform.query(`UPDATE ${f.table('tf_credit_account')} SET available=100000000000000000 WHERE id=1`);
-      await f.store.resumeMaintenance(w.id, w.userId, id, { commandId: randomUUID() });
+      await f.db.platform.query(
+        `UPDATE ${f.table('tf_conversation_maintenance')} SET next_attempt_at=clock_timestamp() WHERE id=$1`,
+        [job.jobId],
+      );
       const results = await Promise.all([
         maintenance.process(job, model, async () => published()),
         maintenance.process(job, model, async () => published()),

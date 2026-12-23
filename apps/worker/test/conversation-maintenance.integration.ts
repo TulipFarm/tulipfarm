@@ -170,17 +170,19 @@ test('maintenance retains returned model answers across bounded save retries', {
       )
     ).rows[0];
   }
-  function provider(t, respond) {
+  function provider(t, respond, answer = () => undefined) {
     const calls = [];
     t.mock.method(globalThis, 'fetch', async (url, request) => {
       const body = JSON.parse(request.body);
       calls.push(body.model);
       if (respond) return respond();
-      const text = request.body.includes('Save durable business facts')
-        ? '{"entries":[]}'
-        : request.body.includes('Transcript chunk')
-          ? summary
-          : recap;
+      const text =
+        answer(request.body) ??
+        (request.body.includes('Save durable business facts')
+          ? '{"entries":[]}'
+          : request.body.includes('Transcript chunk')
+            ? summary
+            : recap);
       return Response.json(
         String(url).includes('anthropic.com')
           ? anthropicText(text)
@@ -427,6 +429,115 @@ test('maintenance retains returned model answers across bounded save retries', {
         }
       });
     }
+    for (const { name, bad, fallback, models } of [
+      {
+        name: 'text that is not JSON',
+        bad: 'Here is the summary you asked for.',
+        fallback: null,
+        models: ['claude-haiku-4-5'],
+      },
+      { name: 'an empty summary', bad: '{}', fallback: null, models: ['claude-haiku-4-5'] },
+      { name: 'the wrong shape', bad: '{"goal":["Launch"]}', fallback: 'claude-sonnet', models: [] },
+    ]) {
+      await t.test(`a model answer that is ${name} is replaced by a fresh answer in the same run`, async t => {
+        const job = await prepare(fallback);
+        let summaries = 0;
+        const calls = provider(t, undefined, body =>
+          body.includes('Transcript chunk') && ++summaries === 1 ? bad : undefined,
+        );
+        const activities = createConversationMaintenanceActivities(f.runtime, { publish });
+        assert.equal(await activities.processConversationMaintenance(job), 'ready');
+        assert.equal(summaries, 2);
+        const saved = await state(job);
+        assert.deepEqual([saved.state, saved.error_code, saved.recap], ['ready', null, recap]);
+        assert.equal(saved.receipts, 4, 'the rejected answer and its replacement are each paid for once');
+        assert.equal(saved.settled, 4);
+        if (models.length) assert.deepEqual([...new Set(calls)], models);
+        else assert.notEqual(calls[0], calls[1], 'the fallback model is tried before the first model repeats');
+      });
+    }
+    await t.test('an empty recap is replaced by a fresh answer in the same run', async t => {
+      const job = await prepare(null);
+      let recaps = 0;
+      provider(t, undefined, body =>
+        !body.includes('Transcript chunk') && !body.includes('Save durable business facts') && ++recaps === 1
+          ? ' '
+          : undefined,
+      );
+      const activities = createConversationMaintenanceActivities(f.runtime, { publish });
+      assert.equal(await activities.processConversationMaintenance(job), 'ready');
+      assert.equal(recaps, 2);
+    });
+    await t.test('three unusable summaries pause the job, and Resume gives it a fresh start', async t => {
+      const job = await prepare(null);
+      let usable = false,
+        summaries = 0;
+      provider(t, undefined, body => {
+        if (!body.includes('Transcript chunk')) return undefined;
+        summaries++;
+        return usable ? undefined : 'not a summary';
+      });
+      const activities = createConversationMaintenanceActivities(f.runtime, { publish });
+      assert.equal(await activities.processConversationMaintenance(job), 'blocked');
+      assert.equal(summaries, 3);
+      const paused = await state(job);
+      assert.deepEqual([paused.state, paused.error_code], ['blocked', 'compaction-invalid-summary']);
+      assert.equal(await activities.processConversationMaintenance(job), 'idle', 'no more model calls are paid for');
+      assert.equal(summaries, 3);
+
+      usable = true;
+      await f.store.resumeMaintenance(w.id, w.userId, job.conversationId, { commandId: randomUUID() });
+      assert.equal(await activities.processConversationMaintenance(job), 'ready');
+      assert.equal(summaries, 4);
+    });
+    const saveUnusableSummary = async job => {
+      await f.db.platform.query(
+        `INSERT INTO ${f.table('tf_conversation_maintenance_steps')} (job_id,purpose,step,family,response)
+        VALUES ($1,'summary',0,'claude-haiku',$2)`,
+        [job.jobId, JSON.stringify({ text: 'not a summary', familyId: 'claude-haiku', fallbackFrom: null })],
+      );
+      await f.db.platform.query(
+        `INSERT INTO ${f.table('tf_credit_usage')} SELECT (jsonb_populate_record(NULL::${f.table('tf_credit_usage')}, to_jsonb(u) || jsonb_build_object('id',$1::text,'flow_id',$2::text))).*
+        FROM (SELECT * FROM ${f.table('tf_credit_usage')} WHERE id LIKE 'compact-maintenance:%:summary:0:claude-haiku' LIMIT 1) u`,
+        [`compact-maintenance:${job.jobId}:summary:0:claude-haiku`, job.conversationId],
+      );
+    };
+    await t.test('a job stuck on an unusable summary saved earlier recovers on its next attempt', async t => {
+      const job = await prepare(null),
+        calls = provider(t);
+      await saveUnusableSummary(job);
+      const activities = createConversationMaintenanceActivities(f.runtime, { publish });
+      assert.equal(await activities.processConversationMaintenance(job), 'ready');
+      assert.equal(calls.length, 3, 'only the unusable step is generated again');
+      assert.equal((await state(job)).recap, recap);
+    });
+    await t.test('a retry starts with the fallback when the first model already gave an unusable summary', async t => {
+      const job = await prepare('claude-sonnet'),
+        calls = provider(t);
+      await saveUnusableSummary(job);
+      const activities = createConversationMaintenanceActivities(f.runtime, { publish });
+      assert.equal(await activities.processConversationMaintenance(job), 'ready');
+      assert.match(calls[0], /sonnet/);
+      assert.match(calls[1], /haiku/, 'later steps still start with the first model');
+    });
+    await t.test('an unusable summary saved before Resume does not use up a fresh try', async t => {
+      const job = await prepare(null);
+      let summaries = 0;
+      provider(t, undefined, body => {
+        if (!body.includes('Transcript chunk')) return undefined;
+        summaries++;
+        return 'not a summary';
+      });
+      await saveUnusableSummary(job);
+      await f.db.platform.query(
+        `UPDATE ${f.table('tf_conversation_maintenance')} SET state='failed',error_code='compaction-invalid-summary' WHERE id=$1`,
+        [job.jobId],
+      );
+      await f.store.resumeMaintenance(w.id, w.userId, job.conversationId, { commandId: randomUUID() });
+      const activities = createConversationMaintenanceActivities(f.runtime, { publish });
+      assert.equal(await activities.processConversationMaintenance(job), 'blocked');
+      assert.equal(summaries, 3);
+    });
     for (const outcome of ['transport-error', 'http-error-with-usage']) {
       await t.test(`${outcome} without a returned answer remains generation-unconfirmed`, async t => {
         const job = await prepare(null);
