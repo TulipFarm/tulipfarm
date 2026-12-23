@@ -22,6 +22,7 @@ use tulipfarm_gateway::http::{
 use tulipfarm_gateway::preview::{
     PreviewGateway, PreviewGatewayDependencies, PreviewObjects, PreviewStore,
 };
+use tulipfarm_gateway::private_api::PrivateApi;
 use uuid::Uuid;
 
 const KEY: &str = "abcdefghijklmnopqrstuvwxyz";
@@ -362,5 +363,203 @@ async fn gateway_routes_previews_and_liveness_and_rate_limits()
         serde_json::from_str::<serde_json::Value>(&lim_body)?,
         serde_json::json!({ "error": "rate-limit-exceeded" })
     );
+    Ok(())
+}
+
+struct ApiCall {
+    line: String,
+    headers: http::HeaderMap,
+    body: Vec<u8>,
+}
+
+async fn spawn_api() -> Result<(String, Arc<Mutex<Vec<ApiCall>>>), Box<dyn std::error::Error>> {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let origin = format!("http://{}", listener.local_addr()?);
+    let seen = calls.clone();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let seen = seen.clone();
+            let service = hyper::service::service_fn(move |req: Request<hyper::body::Incoming>| {
+                let seen = seen.clone();
+                async move {
+                    let (parts, body) = req.into_parts();
+                    let body = body.collect().await?.to_bytes().to_vec();
+                    seen.lock().await.push(ApiCall {
+                        line: format!("{} {}", parts.method, parts.uri),
+                        headers: parts.headers,
+                        body,
+                    });
+                    let response = http::Response::builder()
+                        .status(StatusCode::CREATED)
+                        .header("content-type", "application/json")
+                        .header("retry-after", "7")
+                        .header("set-cookie", "leak=1")
+                        .header("x-internal", "secret")
+                        .body(full_body(r#"{"ok":true}"#))
+                        .unwrap_or_else(|_| http::Response::new(empty_body()));
+                    Ok::<_, hyper::Error>(response)
+                }
+            });
+            tokio::spawn(async move {
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
+                    .await;
+            });
+        }
+    });
+    Ok((origin, calls))
+}
+
+fn api_request(method: Method, uri: &str, body: &str) -> Result<Request<GatewayBody>, http::Error> {
+    Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::HOST, HOST)
+        .header(header::COOKIE, "__Host-tf_preview=token-1")
+        .header(header::ORIGIN, format!("http://{HOST}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, "Bearer app-supplied")
+        .header("idempotency-key", "row-1")
+        .header("tulipfarm-private-app-viewer", "forged")
+        .body(full_body(body.to_owned()))
+}
+
+#[tokio::test]
+async fn private_api_requests_reach_the_api_as_the_signed_in_viewer()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (origin, calls) = spawn_api().await?;
+    let (_state, mut deps) = make_deps();
+    deps.private_api = Some(PrivateApi::new(&origin, "viewer-secret")?);
+    let gw = PreviewGateway::new(deps);
+
+    let req = api_request(
+        Method::POST,
+        "/_tulipfarm/v1/tables/t%31/rows?limit=2&after=a%2Fb",
+        r#"{"rows":[]}"#,
+    )?;
+    let (status, headers, body) = read_body(gw.handle(req, client()).await).await?;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(body, r#"{"ok":true}"#);
+    assert_eq!(header_str(&headers, "retry-after"), Some("7"));
+    assert_eq!(header_str(&headers, "cache-control"), Some("no-store"));
+    assert_eq!(
+        header_str(&headers, "x-content-type-options"),
+        Some("nosniff")
+    );
+    assert!(header_str(&headers, "set-cookie").is_none());
+    assert!(header_str(&headers, "x-internal").is_none());
+
+    let calls = calls.lock().await;
+    let call = calls.first().ok_or("the API was not called")?;
+    assert_eq!(
+        call.line,
+        "POST /v1/private-app-api/tables/t%31/rows?limit=2&after=a%2Fb"
+    );
+    assert_eq!(call.body, br#"{"rows":[]}"#);
+    assert_eq!(header_str(&call.headers, "idempotency-key"), Some("row-1"));
+    assert_eq!(
+        header_str(&call.headers, "content-type"),
+        Some("application/json")
+    );
+    assert!(header_str(&call.headers, "cookie").is_none());
+    assert!(header_str(&call.headers, "authorization").is_none());
+    let claims: Vec<_> = call
+        .headers
+        .get_all("tulipfarm-private-app-viewer")
+        .iter()
+        .collect();
+    assert_eq!(claims.len(), 1);
+    let (payload, _) = claims[0]
+        .to_str()?
+        .split_once('.')
+        .ok_or("unsigned claim")?;
+    let claim: serde_json::Value = serde_json::from_slice(&base64::Engine::decode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        payload,
+    )?)?;
+    assert_eq!(claim["workspaceId"], Uuid::from_u128(1).to_string());
+    assert_eq!(claim["appId"], Uuid::from_u128(2).to_string());
+    assert_eq!(claim["membershipId"], Uuid::from_u128(3).to_string());
+    assert_eq!(claim["mode"], "draft");
+    Ok(())
+}
+
+#[tokio::test]
+async fn private_api_refuses_what_an_app_may_not_do() -> Result<(), Box<dyn std::error::Error>> {
+    let (origin, calls) = spawn_api().await?;
+    let (state, mut deps) = make_deps();
+    deps.private_api = Some(PrivateApi::new(&origin, "viewer-secret")?);
+    let gw = PreviewGateway::new(deps);
+
+    for (method, uri) in [
+        (Method::GET, "/_tulipfarm/v1/billing"),
+        (Method::GET, "/_tulipfarm/v1/me/x"),
+        (Method::DELETE, "/_tulipfarm/v1/workflows/w"),
+        (
+            Method::GET,
+            "/_tulipfarm/v1/tables/%2e%2e/%2e%2e/workspaces",
+        ),
+        (Method::GET, "/_tulipfarm/v1/tables/..%2f..%2fworkspaces"),
+        (Method::GET, "/_tulipfarm/v1/tables//rows"),
+        (Method::GET, "/_tulipfarm/v1"),
+    ] {
+        let (status, _, body) =
+            read_body(gw.handle(api_request(method, uri, "")?, client()).await).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+        assert_eq!(
+            body, r#"{"error":"private-app-capability-denied"}"#,
+            "{uri}"
+        );
+    }
+
+    let mut cross_site = api_request(Method::POST, "/_tulipfarm/v1/tables/t/rows", "{}")?;
+    cross_site
+        .headers_mut()
+        .insert(header::ORIGIN, "https://evil.test".parse()?);
+    assert_eq!(
+        gw.handle(cross_site, client()).await.status(),
+        StatusCode::FORBIDDEN
+    );
+
+    let mut signed_out = api_request(Method::GET, "/_tulipfarm/v1/me", "")?;
+    signed_out.headers_mut().remove(header::COOKIE);
+    assert_eq!(
+        gw.handle(signed_out, client()).await.status(),
+        StatusCode::NOT_FOUND
+    );
+
+    let large = "x".repeat(10 * 1024 * 1024 + 1);
+    let too_large = api_request(Method::POST, "/_tulipfarm/v1/files", &large)?;
+    assert_eq!(
+        gw.handle(too_large, client()).await.status(),
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+
+    *state.role.lock().await = "use".to_owned();
+    assert_eq!(
+        gw.handle(api_request(Method::GET, "/_tulipfarm/v1/me", "")?, client())
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert!(calls.lock().await.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn private_api_says_when_it_is_unavailable() -> Result<(), Box<dyn std::error::Error>> {
+    let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let origin = format!("http://{}", closed.local_addr()?);
+    drop(closed);
+    for private_api in [None, Some(PrivateApi::new(&origin, "viewer-secret")?)] {
+        let (_state, mut deps) = make_deps();
+        deps.private_api = private_api;
+        let gw = PreviewGateway::new(deps);
+        let req = api_request(Method::GET, "/_tulipfarm/v1/tables", "")?;
+        let (status, _, body) = read_body(gw.handle(req, client()).await).await?;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body, r#"{"error":"private-app-api-unavailable"}"#);
+    }
     Ok(())
 }

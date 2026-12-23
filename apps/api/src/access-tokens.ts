@@ -32,13 +32,13 @@ export const accessTokenSchema = z.object({
 });
 export type AccessTokenView = z.infer<typeof accessTokenSchema>;
 
-export type TokenPrincipal = {
-  tokenId: string;
+export type ExternalPrincipal = {
   workspaceId: string;
   userId: string;
   scopes: ReadonlySet<AccessTokenScope>;
   tableIds: ReadonlySet<string> | null;
 };
+export type TokenPrincipal = ExternalPrincipal & { tokenId: string };
 
 export class AccessTokenError extends Error {
   readonly code: 'external-access-disabled' | 'not-found' | 'feature-unavailable';
