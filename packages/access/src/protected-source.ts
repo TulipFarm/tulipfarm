@@ -180,7 +180,7 @@ export async function chatReviewClosure(
   return closure;
 }
 
-const checkedSources = new WeakMap<object, Map<string, Promise<void>>>();
+const checkedSources = new WeakMap<object, Map<string, Promise<unknown>>>();
 
 export async function withCheckedSources<T>(tx: AuthorizationTransaction, operation: () => Promise<T>): Promise<T> {
   if (checkedSources.has(tx.client)) return operation();
@@ -192,6 +192,19 @@ export async function withCheckedSources<T>(tx: AuthorizationTransaction, operat
   }
 }
 
+export async function checkOnce<T>(
+  tx: AuthorizationTransaction,
+  key: readonly unknown[],
+  check: () => Promise<T>,
+): Promise<T> {
+  const checked = checkedSources.get(tx.client);
+  if (!checked) return check();
+  const id = JSON.stringify(key);
+  const result = (checked.get(id) as Promise<T> | undefined) ?? check();
+  checked.set(id, result);
+  return result;
+}
+
 export async function requireProtectedSource(
   tx: AuthorizationTransaction,
   actor: HumanActor,
@@ -200,12 +213,11 @@ export async function requireProtectedSource(
   publicOnly = false,
   readOnly = false,
 ) {
-  const checked = checkedSources.get(tx.client);
-  if (!checked) return checkProtectedSource(tx, actor, source, runId, publicOnly, readOnly);
-  const key = JSON.stringify([actor.membershipId, source, runId ?? null, publicOnly, readOnly || !!tx.readOnly]);
-  const result = checked.get(key) ?? checkProtectedSource(tx, actor, source, runId, publicOnly, readOnly);
-  checked.set(key, result);
-  return result;
+  return checkOnce(
+    tx,
+    ['protected', actor.membershipId, source, runId ?? null, publicOnly, readOnly || !!tx.readOnly],
+    () => checkProtectedSource(tx, actor, source, runId, publicOnly, readOnly),
+  );
 }
 
 async function checkProtectedSource(
