@@ -3,6 +3,7 @@ import type { ConversationRuntime, ReplyFence } from '@tulipfarm/conversations/r
 import { AccessDenied } from '@tulipfarm/access';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 export {
+  findCandidateModel,
   isUnusablePlan,
   memberPlans,
   planCredentialsFromEnvironment,

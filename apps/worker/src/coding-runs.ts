@@ -4,23 +4,27 @@ import { GitHubReadError } from '@tulipfarm/github/read-contracts';
 import { z } from 'zod';
 import { repositoryGrants } from '@tulipfarm/agents/repository-grants';
 import { Client, Connection } from '@temporalio/client';
-import type { PlanProvider } from '@tulipfarm/config';
+import { isByokProvider, loadModelCatalog, planModelOfFamily, type PlanProvider } from '@tulipfarm/config';
 import { temporalConnectionOptions } from '@tulipfarm/config/temporal';
 import { createFileOutput, type FileOutputStore } from '@tulipfarm/conversations/file-outputs';
 import type { ConversationRuntime, ResumeCodingRun } from '@tulipfarm/conversations/runtime';
 import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
 import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
+import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { errorAttributes, log } from '@tulipfarm/observability';
 import {
   codingRunLimitMs,
   createCodingRuns,
   missingPullRequest,
   planRequiredMessage,
+  resolveCodingChoice,
   resolveCodingPlan,
   runCodingJob,
   truncateCodingMessage,
   type CodingJobOutcome,
   type CodingRunCall,
+  type ResolvedCodingRunCall,
+  type CodingPlanModel,
   type CodingRunServices,
   type CodingRuns,
 } from '@tulipfarm/agents/coding-runs';
@@ -29,8 +33,11 @@ import {
   findReadyWarmSnapshot,
   sweepExpiredWarmSnapshots,
 } from '@tulipfarm/agents/coding-warm-snapshots';
-import type { TaskCodingRunResult } from '@tulipfarm/agents/coding-run-contracts';
-import { settleTaskCodingRun } from '@tulipfarm/agents';
+import { loadCodingPreferences } from '@tulipfarm/agents/coding-settings';
+import { modelFamilyEnabled } from '@tulipfarm/agents/model-availability';
+import { resolvePiModel } from '@tulipfarm/agents/pi-model';
+import { codingAgents, type TaskCodingRunResult } from '@tulipfarm/agents/coding-run-contracts';
+import { settleTaskCodingRun, type TaskCodingRuns } from '@tulipfarm/agents';
 import {
   interruptCodingRun,
   proposeCodingRun,
@@ -39,10 +46,11 @@ import {
   readCodingObjective,
   settleCodingObjective,
 } from '@tulipfarm/agents/coding-run-store';
-import type { Subscriptions } from '@tulipfarm/integrations/subscriptions';
+import type { SubscriptionCandidate, Subscriptions } from '@tulipfarm/integrations/subscriptions';
 import { githubChatReads } from './github-composition.ts';
 import { reviewSubscribedPull } from './subscribed-review.ts';
 import {
+  findCandidateModel,
   isUnusablePlan,
   planCredentialsFromEnvironment,
   subscriptionsFromEnvironment,
@@ -69,7 +77,7 @@ export type TaskCodingRunWorkflowInput = {
   runId: string;
   callId: string;
   actor: { kind: 'human'; userId: string; membershipId: string };
-  call: CodingRunCall;
+  call: ResolvedCodingRunCall;
 };
 
 type TaskPullCheckpoint = {
@@ -209,28 +217,105 @@ export function codingRunServices(
   const credentials = (provider: PlanProvider) =>
     (cached[provider] ??= options.credentials?.(provider) ?? planCredentialsFromEnvironment(runtime, provider));
   let reads: ReturnType<typeof githubChatReads> | undefined;
+  async function candidates(
+    workspaceId: string,
+    membershipId: string,
+    provider: PlanProvider,
+    preferredConnectionId?: string | null,
+    model?: CodingPlanModel | null,
+  ) {
+    const eligible = await subscriptions.eligible(
+      workspaceId,
+      provider,
+      membershipId,
+      'coding',
+      preferredConnectionId ?? null,
+    );
+    if (!model) return eligible;
+    return eligible.filter(
+      candidate =>
+        (!model.connectionPrefix ||
+          candidate.connectionId.replaceAll('-', '').toLowerCase().startsWith(model.connectionPrefix)) &&
+        !candidate.disabled.some(slug => slug.toLowerCase() === model.slug.toLowerCase()) &&
+        (!candidate.models.length || findCandidateModel(candidate, model.slug) !== null),
+    );
+  }
+  async function credentialFor(workspaceId: string, provider: PlanProvider, candidate: SubscriptionCandidate) {
+    try {
+      const access = credentials(provider);
+      const credential = access.accessCredential
+        ? await access.accessCredential(workspaceId, candidate.connectionId)
+        : { token: await access.accessToken(workspaceId, candidate.connectionId), endpoint: null };
+      await subscriptions.markUsed(workspaceId, candidate.connectionId).catch(() => undefined);
+      return credential;
+    } catch (error) {
+      if (!isUnusablePlan(error)) throw error;
+      return null;
+    }
+  }
   return {
     async hasPlan(workspaceId, membershipId, provider) {
       return (await subscriptions.eligible(workspaceId, provider, membershipId, 'coding')).length > 0;
     },
-    async plan(workspaceId, membershipId, provider, preferredConnectionId) {
-      for (const candidate of await subscriptions.eligible(
-        workspaceId,
-        provider,
-        membershipId,
-        'coding',
-        preferredConnectionId ?? null,
-      )) {
-        try {
-          const token = await credentials(provider).accessToken(workspaceId, candidate.connectionId);
-          await subscriptions.markUsed(workspaceId, candidate.connectionId).catch(() => undefined);
-          return { connectionId: candidate.connectionId, ownerMembershipId: candidate.ownerMembershipId, token };
-        } catch (error) {
-          if (!isUnusablePlan(error)) throw error;
-        }
+    async plan(workspaceId, membershipId, provider, preferredConnectionId, model) {
+      for (const candidate of await candidates(workspaceId, membershipId, provider, preferredConnectionId, model)) {
+        const credential = await credentialFor(workspaceId, provider, candidate);
+        if (credential)
+          return {
+            connectionId: candidate.connectionId,
+            ownerMembershipId: candidate.ownerMembershipId,
+            token: credential.token,
+          };
       }
       return null;
     },
+    async piPlan(workspaceId, membershipId, model, preferredConnectionId) {
+      const family = planModelOfFamily(model);
+      const served = family ? null : loadModelCatalog().model(model);
+      if (!family && !served) return 'unknown-model';
+      if (family && !isByokProvider(family.provider)) return 'unavailable';
+      if (
+        served?.paused ||
+        !(await runtime.transaction(workspaceId, commonCompatibility, tx => modelFamilyEnabled(tx, model)))
+      )
+        return 'unavailable';
+      if (!family) {
+        const resolved = resolvePiModel(model);
+        return resolved?.status === 'ready'
+          ? {
+              connectionId: 'built-in-pi',
+              ownerMembershipId: membershipId,
+              token: resolved.token,
+              piRoute: resolved.route,
+            }
+          : 'unavailable';
+      }
+      for (const candidate of await candidates(workspaceId, membershipId, family.provider, preferredConnectionId, {
+        slug: family.model,
+        connectionPrefix: family.connectionPrefix,
+      })) {
+        const credential = await credentialFor(workspaceId, family.provider, candidate);
+        if (!credential) continue;
+        const details = findCandidateModel(candidate, family.model);
+        const resolved = resolvePiModel(model, {
+          token: credential.token,
+          endpoint: credential.endpoint,
+          model: details?.slug ?? family.model,
+          maxInputTokens: details?.maxInputTokens,
+          maxOutputTokens: details?.maxOutputTokens,
+          imageInput: details?.imageInput,
+        });
+        if (resolved?.status === 'ready')
+          return {
+            connectionId: candidate.connectionId,
+            ownerMembershipId: candidate.ownerMembershipId,
+            token: resolved.token,
+            piRoute: resolved.route,
+          };
+      }
+      return 'unavailable';
+    },
+    preferences: (workspaceId, membershipId) => loadCodingPreferences(runtime, workspaceId, membershipId),
     builtInPiToken: () => process.env.ANTHROPIC_API_KEY?.trim() || null,
     github:
       options.github ??
@@ -269,6 +354,34 @@ export function codingRunServices(
       loadWorkspaceMachineSizes(runtime, workspaceId).then(settings => settings.codingMemoryMiB),
     resolveCpuMillis: workspaceId =>
       loadWorkspaceMachineSizes(runtime, workspaceId).then(settings => settings.codingCpuMillis),
+  };
+}
+
+export function taskCodingRunsFor(
+  runtime: ConversationRuntime,
+  backend: ExecutionBackend,
+  start: (input: TaskCodingRunWorkflowInput) => Promise<void>,
+): TaskCodingRuns {
+  const services = codingRunServices(runtime);
+  const { templates = [] } = backend.descriptor;
+  const agents = codingAgents.filter(agent => templates.includes(agent));
+  return {
+    async run(input) {
+      const { agent, model, plan } = await resolveCodingChoice(services, {
+        workspaceId: input.workspaceId,
+        membershipId: input.actor.membershipId,
+        agents,
+        agent: input.call.agent,
+        model: input.call.model,
+      });
+      if (!plan) return { status: 'plan-required', message: planRequiredMessage(agent, model) };
+      await start({
+        ...input,
+        actor: input.actor as TaskCodingRunWorkflowInput['actor'],
+        call: { ...input.call, agent, ...(model ? { model } : {}) },
+      });
+      return { kind: 'waiting' };
+    },
   };
 }
 
@@ -548,8 +661,8 @@ export function createCodingRunActivities(
             ...checkpoint,
             blocked: `Verify the pull request branch and repository before repairing ${pullRequest.url}.`,
           };
-        const plan = await resolveCodingPlan(services, workspaceId, actor.membershipId, call.agent);
-        if (!plan) return { ...checkpoint, blocked: planRequiredMessage(call.agent) };
+        const plan = await resolveCodingPlan(services, workspaceId, actor.membershipId, call.agent, null, call.model);
+        if (!plan) return { ...checkpoint, blocked: planRequiredMessage(call.agent, call.model) };
         const sizes = await loadWorkspaceMachineSizes(runtime, workspaceId);
         if (!(await allowed()) || !(await claim()))
           return {
@@ -570,6 +683,7 @@ export function createCodingRunActivities(
             agent: call.agent,
             model: call.model ?? null,
             planToken: plan.token,
+            piRoute: plan.piRoute,
             githubToken: account.token,
             repair: { branch, headSha },
             memoryMiB: sizes.codingMemoryMiB,
@@ -606,11 +720,18 @@ export function createCodingRunActivities(
           });
           return;
         }
-        const plan = await resolveCodingPlan(services, input.workspaceId, input.actor.membershipId, input.call.agent);
+        const plan = await resolveCodingPlan(
+          services,
+          input.workspaceId,
+          input.actor.membershipId,
+          input.call.agent,
+          null,
+          input.call.model,
+        );
         if (!plan) {
           await settleTask(input, {
             status: 'plan-required',
-            message: planRequiredMessage(input.call.agent),
+            message: planRequiredMessage(input.call.agent, input.call.model),
           });
           return;
         }
@@ -662,12 +783,13 @@ export function createCodingRunActivities(
                   workspaceId: input.workspaceId,
                   areaId: input.taskId,
                   repository: review.call.repository,
-                  agent: review.call.agent,
-                  model: review.call.model ?? null,
+                  agent: input.call.agent,
+                  model: input.call.model ?? null,
                   branch: null,
                   memoryMiB: sizes.codingMemoryMiB,
                   cpuMillis: sizes.codingCpuMillis,
                   planToken: plan.token,
+                  piRoute: plan.piRoute,
                   githubToken: account.token,
                 },
                 context.cancellationSignal,
@@ -732,6 +854,7 @@ export function createCodingRunActivities(
             agent: input.call.agent,
             model: input.call.model ?? null,
             planToken: plan.token,
+            piRoute: plan.piRoute,
             githubToken: account.token,
             ...(branch
               ? {

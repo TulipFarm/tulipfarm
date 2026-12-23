@@ -8,7 +8,7 @@ import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execut
 import {
   codingAgents,
   missingPullRequest,
-  resolveCodingPlan,
+  resolveCodingChoice,
   runCodingJob,
   truncateCodingMessage,
   type CodingJobOutcome,
@@ -409,7 +409,14 @@ export function createWorkflowCodingActivities(
     const { job } = found;
     if (!agents.includes(job.agent))
       return { kind: 'failed', error: 'unavailable', message: '' } satisfies CodingStepResult;
-    const plan = await resolveCodingPlan(services, workspaceId, found.membershipId, job.agent, job.planConnectionId);
+    const { plan, model } = await resolveCodingChoice(services, {
+      workspaceId,
+      membershipId: found.membershipId,
+      agents,
+      agent: job.agent,
+      model: job.model,
+      preferredConnectionId: job.planConnectionId,
+    });
     if (!plan) return { kind: 'failed', error: 'plan-required', message: '' } satisfies CodingStepResult;
     const account = await resolveAccount(workspaceId, found);
     if (!account) return { kind: 'failed', error: 'github-account-required', message: '' } satisfies CodingStepResult;
@@ -442,8 +449,9 @@ export function createWorkflowCodingActivities(
         memoryMiB: machineSizes.codingMemoryMiB,
         cpuMillis: machineSizes.codingCpuMillis,
         agent: job.agent,
-        model: job.model,
+        model,
         planToken: plan.token,
+        piRoute: plan.piRoute,
         githubToken: account.token,
         ...(branch
           ? {
