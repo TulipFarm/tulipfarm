@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { AccessDenied } from '@tulipfarm/access';
+import { AccessDenied, remoteSourceCheckLimits } from '@tulipfarm/access';
 import { createAuthoringDrafts } from '@tulipfarm/agents/drafts';
 import { parseToolCall, discoverTools } from '@tulipfarm/agents/tools';
 import { requireDraftSources } from '../../../packages/agents/src/draft-sources.ts';
@@ -261,4 +261,40 @@ test('the chat lists the selected account repositories and explains a withheld s
   assert.match(reply, /source-access-revoked/);
   assert.match(reply, /repository\.list/);
   assert.equal(reply.includes('octocat/elsewhere'), false);
+});
+
+test('a reply keeps reading GitHub when its source checks expire during a call', async t => {
+  const f = await githubChatFixture();
+  t.after(() => f.close());
+  const accountId = await f.connect(),
+    chatId = await f.chat();
+  await f.reads.select(f.one.id, f.member.userId, chatId, { accountId, expectedVersion: 0 });
+  const reuse = remoteSourceCheckLimits.reuseMilliseconds;
+  t.after(() => {
+    remoteSourceCheckLimits.reuseMilliseconds = reuse;
+  });
+  remoteSourceCheckLimits.reuseMilliseconds = 500;
+  const now = Date.now.bind(Date);
+  let elapsed = 0;
+  t.mock.method(Date, 'now', () => now() + elapsed);
+  f.setProvider(async () => {
+    elapsed += 501;
+    return Response.json({ name: 'private-repository', description: 'Private account content' });
+  });
+  f.decide([call, call, call]);
+  const sent = await f.send(chatId);
+  assert.equal(sent.status, 'completed');
+  const history = await f.store.history(f.one.id, f.member.userId, chatId);
+  assert.deepEqual(
+    history.messages[0].tools.map(({ tool, status }) => [tool, status]),
+    Array.from({ length: 3 }, () => ['github.personal.read', 'completed']),
+  );
+  const outputs = (
+    await f.db.platform.query(
+      `SELECT s.output FROM ${f.table('tf_conversation_tool_calls')} c JOIN ${f.table('tf_conversation_execution_steps')} s ON s.call_id=c.id WHERE c.conversation_id=$1`,
+      [chatId],
+    )
+  ).rows;
+  assert.equal(outputs.length, 3);
+  for (const { output } of outputs) assert.match(JSON.stringify(output), /Private account content/);
 });
