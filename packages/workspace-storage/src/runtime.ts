@@ -270,7 +270,8 @@ export function createWorkspaceRuntime(
     entries.delete(`${entry.workspaceId}:${entry.generation}`);
     const end = entry.pool.end();
     closing.add(end);
-    void end.finally(() => closing.delete(end));
+    const settled = () => closing.delete(end);
+    void end.then(settled, settled);
     return end;
   }
 
