@@ -39,7 +39,7 @@ Commands:
   auth            Re-run credential discovery and update AI providers
   ollama-setup <model>  Create a separate local model for chat (uses more memory)
   promote         Promote local single-user setup to small-team HTTPS mode
-  upgrade         Pull latest images and restart
+  upgrade         Pull latest images, restart, and upgrade workspace databases
   doctor          Check Docker, permissions, and health
   reset           Stop and delete all local data and volumes (requires --confirm)
 

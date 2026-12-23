@@ -774,3 +774,32 @@ async fn upgrade_succeeds_only_after_the_api_is_healthy() -> Result<(), std::io:
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn upgrade_rolls_out_workspace_databases_once_healthy() -> Result<(), std::io::Error> {
+    const ROLLOUT: &str = "run --rm -T --entrypoint node setup --env-file=/setup/storage-worker.env apps/database/src/cli.ts workspace-rollout --env local";
+    let mut stack = Stack::new()?;
+    assert_eq!(stack.run(&["web", "--yes", "--no-open"]).await.0, 0);
+
+    stack.healthy.store(false, Ordering::SeqCst);
+    let (_, _, calls) = stack.run(&["upgrade"]).await;
+    assert_eq!(position(&calls, "workspace-rollout"), None);
+
+    stack.healthy.store(true, Ordering::SeqCst);
+    stack.fail_when(Some("workspace-rollout"));
+    let (code, output, calls) = stack.run(&["upgrade"]).await;
+    assert_eq!(code, 7, "{output}");
+    assert!(position(&calls, "GET ") < position(&calls, ROLLOUT));
+    assert!(output.contains("workspace databases"));
+    assert!(output.contains("Run `tulipfarm upgrade` again"));
+    assert!(!output.contains("successfully"));
+
+    stack.fail_when(None);
+    for _ in 0..2 {
+        let (code, output, calls) = stack.run(&["upgrade"]).await;
+        assert_eq!(code, 0, "{output}");
+        assert!(position(&calls, ROLLOUT).is_some());
+        assert!(output.contains("upgraded successfully"));
+    }
+    Ok(())
+}

@@ -16,6 +16,20 @@ use crate::types::{
     LauncherConfig,
 };
 
+const WORKSPACE_ROLLOUT: [&str; 11] = [
+    "run",
+    "--rm",
+    "-T",
+    "--entrypoint",
+    "node",
+    "setup",
+    "--env-file=/setup/storage-worker.env",
+    "apps/database/src/cli.ts",
+    "workspace-rollout",
+    "--env",
+    "local",
+];
+
 fn public_url_for(config: &LauncherConfig) -> String {
     if config.mode == CliMode::Team
         && let Some(domain) = &config.domain
@@ -765,6 +779,22 @@ pub async fn run_upgrade_command(runtime: &CliRuntime) -> i32 {
 
     if !wait_until_healthy(runtime, &public_url_for(&config)).await {
         return 1;
+    }
+
+    runtime.output.out("Upgrading workspace databases...");
+    let rollout_args = build_compose_args(&tulipfarm_home, &config, &WORKSPACE_ROLLOUT);
+    let rollout = runtime
+        .exec
+        .exec("docker", &rollout_args, ExecStdio::Inherit)
+        .await;
+    if rollout.code != 0 {
+        if !rollout.stderr.is_empty() {
+            runtime.output.err(&rollout.stderr);
+        }
+        runtime.output.err(
+            "TulipFarm is running the new version, but upgrading the workspace databases failed. Fix the error above. Run `tulipfarm upgrade` again to retry; it is safe to repeat.",
+        );
+        return rollout.code;
     }
 
     runtime.output.out("TulipFarm upgraded successfully.");

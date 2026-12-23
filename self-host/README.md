@@ -369,9 +369,12 @@ tulipfarm upgrade
 tulipfarm status   # Health: healthy (200)
 ```
 
-`upgrade` keeps your data volumes and settings. With `--build-from-source` it
-rebuilds from your checkout instead of downloading. It does not run the
-workspace rollout above.
+`upgrade` keeps your data volumes and settings. An install started with
+`--build-from-source` is rebuilt from your checkout instead of downloaded. After
+the API is healthy, `upgrade` runs the workspace rollout above, so you do not run
+it yourself. If the API does not become healthy or the rollout fails, `upgrade`
+exits with an error. Fix the cause and run `tulipfarm upgrade` again; repeating
+it is safe.
 
 ## Email transport
 
