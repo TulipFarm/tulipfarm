@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import {
   AccessDenied,
+  TurnSuperseded,
   SourceAuthorizationUnavailable,
   currentMember,
   deferRemoteSourceChecks,
@@ -86,7 +87,10 @@ import {
   failedStages,
   fenceSchema,
   filesLeaseRenewMs,
+  finishTurn,
   head,
+  replyCancelled,
+  saveStatusReply,
   loadRootConversation,
   modelFailureSchema,
   needsGeneratedTitle,
@@ -1085,6 +1089,34 @@ export function createConversationExecutor(
     return result;
   }
 
+  async function endSuperseded(fence: ReplyFence, onTitle?: TitleListener): Promise<'completed' | 'stale'> {
+    let titleRevision: number | undefined;
+    const result = await finalTransaction(fence, async tx => {
+      titleRevision = undefined;
+      const chat = await root(tx, fence);
+      if (!chat) return 'stale';
+      const turn = await head(tx, fence.conversationId);
+      if (
+        !turn ||
+        turn.id !== fence.turnId ||
+        turn.generation !== fence.generation ||
+        turn.attempt_epoch !== fence.epoch ||
+        turn.status !== 'processing' ||
+        !turn.lease_live
+      )
+        return 'stale';
+      const plan = await planning?.finish?.(tx, fence);
+      if (plan?.kind === 'continue') throw new Error('superseded-plan-continued');
+      const text = plan?.text ?? 'This reply stopped because you sent a newer message.';
+      await finishTurn(tx, fence, await saveStatusReply(tx, fence, chat.next_message_sequence, text));
+      await recordConversationActivity(tx, fence.conversationId);
+      if (turn.accepted_sequence === 1 && needsGeneratedTitle(chat)) titleRevision = chat.title_revision;
+      return 'completed';
+    });
+    if (titleRevision !== undefined) onTitle?.(titleRevision);
+    return result;
+  }
+
   async function noteCancelled(fence: ReplyFence | null, result: string) {
     if (!fence || result !== 'stale' || !chatReplyMeasured()) return;
     await transaction(fence.workspaceId, tx => noteReplyTiming(tx, fence.turnId, ['cancelled'])).catch(() => undefined);
@@ -1408,29 +1440,12 @@ export function createConversationExecutor(
                           await changed(tx, work, true);
                           return 'retry';
                         }
-                        const id = randomUUID();
                         const confirmed =
                           action.status === 'sent'
                             ? 'Slack confirmed the requested action.'
                             : `Slack action ${action.status}. No automatic resend will occur.`;
                         const text = nextPlan?.text ? `${confirmed}\n\n${nextPlan.text}` : confirmed;
-                        await tx.client.query(
-                          `INSERT INTO ${table(tx, 'tf_conversation_messages')} (id,conversation_id,sequence,author_kind) VALUES ($1,$2,$3,'assistant')`,
-                          [id, work.conversationId, chat.next_message_sequence],
-                        );
-                        await tx.client.query(
-                          `INSERT INTO ${table(tx, 'tf_conversation_parts')} (conversation_id,message_id,ordinal,kind,text) VALUES ($1,$2,0,'text',$3)`,
-                          [work.conversationId, id, text],
-                        );
-                        await tx.client.query(
-                          `INSERT INTO ${table(tx, 'tf_conversation_results')} (conversation_id,turn_id,message_id,sources) VALUES ($1,$2,$3,$4)`,
-                          [
-                            work.conversationId,
-                            work.turnId,
-                            id,
-                            JSON.stringify([{ kind: 'private-conversation', conversationId: work.conversationId }]),
-                          ],
-                        );
+                        const id = await saveStatusReply(tx, work, chat.next_message_sequence, text);
                         await tx.client.query(
                           `UPDATE ${table(tx, 'tf_conversation_turns')} SET status='completed',response_message_id=$2,error_code=NULL WHERE id=$1`,
                           [work.turnId, id],
@@ -1469,38 +1484,55 @@ export function createConversationExecutor(
                 typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined,
               ) ?? (error instanceof Error ? modelErrorClass(error.message) : undefined);
             const origin = errorAttributes(error)['error.origin'];
-            log('error', 'activity', 'call_failed', {
-              operation: 'conversation.reply',
-              'error.type': errorType(error),
-              ...(code ? { 'error.code': code } : {}),
-              ...(origin ? { 'error.origin': origin } : {}),
-              'error.stage':
-                (typeof error === 'object' && error !== null ? failedStages.get(error) : undefined) ?? stage,
-              ...(error instanceof z.ZodError
-                ? { 'error.issues': error.issues.map(issue => `${issue.path.join('.')}:${issue.code}`) }
-                : {}),
-            });
-            if (code) noteChatReplyCause(code);
+            const report = (level: 'info' | 'warn' | 'error', endedCode?: string) => {
+              const reported = endedCode ?? code;
+              log(level, 'activity', endedCode ? 'call_completed' : 'call_failed', {
+                operation: 'conversation.reply',
+                ...(endedCode ? { outcome: 'stopped' } : {}),
+                'error.type': errorType(error),
+                ...(reported ? { 'error.code': reported } : {}),
+                ...(origin ? { 'error.origin': origin } : {}),
+                'error.stage':
+                  (typeof error === 'object' && error !== null ? failedStages.get(error) : undefined) ?? stage,
+                ...(error instanceof z.ZodError
+                  ? { 'error.issues': error.issues.map(issue => `${issue.path.join('.')}:${issue.code}`) }
+                  : {}),
+              });
+              if (reported) noteChatReplyCause(reported);
+            };
+            if (!fence) {
+              report('error');
+              throw new Error('conversation-reply-unavailable');
+            }
+            const ended = fence;
             const modelFailure = modelFailureSchema.safeParse(error instanceof Error ? error.message : null);
             const denied = error instanceof AccessDenied && !(error instanceof SourceAuthorizationUnavailable);
-            if (fence) {
-              try {
-                const result = await fail(
-                  fence,
-                  error instanceof CreditsExhausted,
-                  modelFailure.success ? modelFailure.data : undefined,
-                  denied,
-                  planning?.failure?.(error)?.code,
-                  replyFailureCause(error),
-                  onTitle,
-                );
-                await noteCancelled(fence, result);
-                return result;
-              } catch {
-                throw new Error('conversation-reply-unavailable');
-              }
+            let result: 'completed' | 'retry' | 'failed' | 'stale';
+            try {
+              result =
+                error instanceof TurnSuperseded
+                  ? await endSuperseded(ended, onTitle)
+                  : await fail(
+                      ended,
+                      error instanceof CreditsExhausted,
+                      modelFailure.success ? modelFailure.data : undefined,
+                      denied,
+                      planning?.failure?.(error)?.code,
+                      replyFailureCause(error),
+                      onTitle,
+                    );
+            } catch {
+              report('error');
+              throw new Error('conversation-reply-unavailable');
             }
-            throw new Error('conversation-reply-unavailable');
+            const stopped =
+              result === 'stale' &&
+              (await transaction(ended.workspaceId, tx => replyCancelled(tx, ended.turnId)).catch(() => false));
+            if (result === 'completed') report('info', 'turn-superseded');
+            else if (stopped) report('info', 'reply-stopped');
+            else report(result === 'stale' ? 'warn' : 'error');
+            await noteCancelled(ended, result);
+            return result;
           } finally {
             if (fence) await settleUnfinished(fence);
           }
