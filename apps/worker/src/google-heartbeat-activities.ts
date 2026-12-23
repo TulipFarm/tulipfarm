@@ -3,10 +3,10 @@ import { createGmailHeartbeat, type HeartbeatProcessor } from '@tulipfarm/google
 import type { HeartbeatWork } from '@tulipfarm/google-workspace/heartbeat-contracts';
 import { createGoogleWorkspaceService } from '@tulipfarm/google-workspace';
 import { integrationCredentialKeyring } from '@tulipfarm/integrations';
-import { inferText, inferenceRouteSchema } from '@tulipfarm/agents/inference';
+import { inferText, inferenceRouteSchema, pricedUsage } from '@tulipfarm/agents/inference';
 import { heartbeatMatches } from '@tulipfarm/agents/decisions';
 import { modelAvailability } from '@tulipfarm/agents/model-policy';
-import { calculateUsageCost, reserveModelCost, usageTokenCounts } from '@tulipfarm/config';
+import { reserveModelCost, usageTokenCounts } from '@tulipfarm/config';
 import { recordUsage } from '@tulipfarm/extensions';
 import {
   CreditsExhausted,
@@ -56,6 +56,7 @@ export function heartbeatProcessor(
       maxOutputTokens,
       date: new Date().toISOString().slice(0, 10),
     };
+    const reserved = reserveModelCost(quote);
     const id = `gmail:${input.itemId}:${input.epoch}`;
     let lastDisabledRevision: number | null = null;
     try {
@@ -81,7 +82,7 @@ export function heartbeatProcessor(
           modelId: price.modelId,
           agentId: null,
           activity: 'other',
-          providerPicoUsd: reserveModelCost(quote),
+          providerPicoUsd: reserved,
           pricingRevision: quote.pricingRevision,
         }),
       );
@@ -100,7 +101,7 @@ export function heartbeatProcessor(
             return;
           }
           const { kind, ...tokens } = usage;
-          const cost = calculateUsageCost({ ...quote, usage: { kind, tokens } });
+          const cost = pricedUsage({ ...quote, usage: { kind, tokens } }, BigInt(reserved), validated.data);
           if (cost.kind !== 'known') return;
           await runtime.transaction(input.work.workspaceId, commonCompatibility, tx =>
             settleCredits(tx, id, cost.providerPicoUsd),

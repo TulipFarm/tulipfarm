@@ -3,8 +3,8 @@ import { databasePools } from '@tulipfarm/config/database-connections';
 import { createBackgroundJob } from '@tulipfarm/observability';
 import { z } from 'zod';
 import { AccessDenied, lockAuthorization, type HumanActor } from '@tulipfarm/access';
-import { calculateUsageCost, reserveModelCost } from '@tulipfarm/config';
-import { inferWithSystem } from '@tulipfarm/agents/inference';
+import { reserveModelCost } from '@tulipfarm/config';
+import { inferWithSystem, pricedUsage } from '@tulipfarm/agents/inference';
 import { shouldGenerateRecommendations } from '@tulipfarm/agents/decisions';
 import { budPersona } from '@tulipfarm/conversations/bud-contracts';
 import { modelEnvironment } from '@tulipfarm/agents/model-environment';
@@ -480,15 +480,14 @@ export function createRecommendationComposition(
               [{ role: 'user', text: JSON.stringify(payload) }],
               async attempt => {
                 if (attempt.inputBytes > config.inputBytes) throw new Error('recommendation-input-limit');
-                const maximum = reserveModelCost({ ...price, maxInputTokens: attempt.inputBytes });
+                const quote = { ...price, maxInputTokens: attempt.inputBytes };
+                const maximum = reserveModelCost(quote);
                 if (BigInt(maximum) > BigInt(config.maximumPicoUsd)) throw new Error('recommendation-run-limit');
                 const settle = await meter(maximum);
                 return async usage => {
+                  if (usage.kind !== 'known') return settle(null);
                   const { kind, ...tokens } = usage;
-                  const cost = calculateUsageCost({
-                    ...price,
-                    usage: kind === 'known' ? { kind: 'known', tokens } : { kind: 'unknown', reason: 'missing' },
-                  });
+                  const cost = pricedUsage({ ...quote, usage: { kind, tokens } }, BigInt(maximum), route);
                   await settle(cost.kind === 'known' ? cost.providerPicoUsd : null);
                 };
               },
