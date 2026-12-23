@@ -32,7 +32,7 @@ test('a new chat is ready to type in, and / returns to the composer', { timeout:
     assert.equal((await composer.innerText()).trim(), 'Plan my week', 'the shortcut types nothing');
 
     await leaveComposer();
-    await page.getByRole('button', { name: 'Search ⌘K' }).click();
+    await page.getByRole('button', { name: /^Search (⌘|Ctrl )K$/ }).click();
     const dialog = page.getByRole('dialog');
     await dialog.waitFor();
     await leaveComposer();
