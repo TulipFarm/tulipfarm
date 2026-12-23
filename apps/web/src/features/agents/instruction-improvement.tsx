@@ -97,7 +97,7 @@ export function InstructionImprovement({
       {suggestion && (
         <div className="grid gap-3 border-t pt-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-medium">Luna's suggestion</h3>
+            <h3 className="text-sm font-medium">Suggested instructions</h3>
             <p className="text-xs text-muted-foreground">{suggestion.suggestion.length.toLocaleString()} characters</p>
           </div>
           <Disclosure title="Read suggested instructions" defaultOpen>
