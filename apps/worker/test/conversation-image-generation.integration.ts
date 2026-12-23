@@ -564,18 +564,12 @@ test('an unavailable image model names a family that can generate, and a turned-
 test('a turn makes at most 8 images and bad calls fail before any provider call or charge', async t => {
   const f = await setup(t);
   f.state.draw = async () => openAiImage(await signedPng());
-  for (const [input, expected] of [
-    [{ prompt: 'More tulips', count: 5 }, 'invalid-request'],
-    [{ prompt: 'Tulips', aspect: 'square', preset: 'instagram-feed' }, 'invalid-request'],
-    [{ prompt: 'Tulips', folderId: randomUUID() }, 'destination-required'],
-  ] as const) {
-    const refused = await f.turn(await f.chat(), [[input], 'Done.']);
-    assert.equal(refused.results[0].error, expected);
-    assert.equal(f.state.images.length, 0);
-    assert.deepEqual(await f.imageUsage(), []);
-  }
-  const { results } = await f.turn(await f.chat(), [
+  const chatId = await f.chat();
+  const { results } = await f.turn(chatId, [
     [{ prompt: 'Tulips', count: 3 }],
+    [{ prompt: 'More tulips', count: 5 }],
+    [{ prompt: 'Tulips', aspect: 'square', preset: 'instagram-feed' }],
+    [{ prompt: 'Tulips', folderId: randomUUID() }],
     [{ prompt: 'Tulips', count: 3, name: 'Second' }],
     [{ prompt: 'Tulips', count: 3, quality: 'high', name: 'Third' }],
     [{ prompt: 'Tulips', count: 2, name: 'Fourth' }],
@@ -584,11 +578,20 @@ test('a turn makes at most 8 images and bad calls fail before any provider call 
   ]);
   assert.deepEqual(
     results.map(result => result.error ?? result.images.map(image => image.state).join(',')),
-    ['saved,saved,saved', 'saved,saved,saved', 'image-limit-exceeded', 'saved,saved', 'image-limit-exceeded'],
+    [
+      'saved,saved,saved',
+      'invalid-request',
+      'invalid-request',
+      'destination-required',
+      'saved,saved,saved',
+      'image-limit-exceeded',
+      'saved,saved',
+      'image-limit-exceeded',
+    ],
   );
-  assert.equal(results[2].remaining, 2);
-  assert.equal(results[4].remaining, 0);
-  assert.match(results[4].instruction, /already generated 8 images/);
+  assert.equal(results[5].remaining, 2);
+  assert.equal(results[7].remaining, 0);
+  assert.match(results[7].instruction, /already generated 8 images/);
   assert.equal(f.state.images.length, 8);
   assert.equal((await f.imageUsage()).length, 8, 'refused calls hold no credits');
   assert.equal((await f.rows(`SELECT id FROM ${f.table('tf_files')} WHERE kind='file'`)).length, 8);

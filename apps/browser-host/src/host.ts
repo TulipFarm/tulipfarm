@@ -69,7 +69,6 @@ export type HostOptions = {
 };
 
 type Waiter = {
-  hardDeadline: number | undefined;
   sessionId: string;
   allowedSites: readonly string[] | undefined;
   requests: number;
@@ -115,8 +114,6 @@ class Session {
   readonly logins = new Map<string, BrowserLoadedLogin>();
   loads = 0;
   lastUsed: number;
-  hardDeadline: number | undefined;
-  expiry: NodeJS.Timeout | undefined;
   notice: string | undefined;
   title = '';
   readonly downloads = new Map<
@@ -233,8 +230,7 @@ class Session {
       logins: [...this.logins.values()],
       openedAt: new Date(this.openedAt).toISOString(),
       activeAt: new Date(this.lastUsed).toISOString(),
-      closesAt: new Date(Math.min(this.lastUsed + this.idleLimit, this.hardDeadline ?? Infinity)).toISOString(),
-      ...(this.hardDeadline === undefined ? {} : { hardDeadline: this.hardDeadline }),
+      closesAt: new Date(this.lastUsed + this.idleLimit).toISOString(),
     };
   }
 
@@ -312,7 +308,6 @@ class Session {
   }
 
   async close() {
-    clearTimeout(this.expiry);
     this.listeners.clear();
     this.downloads.clear();
     await this.context.close().catch(() => undefined);
@@ -563,19 +558,8 @@ export async function createBrowserHost(options: HostOptions) {
     return publicOnly;
   }
 
-  function expire(session: Session) {
-    if (sessions.get(session.id) !== session) return;
-    sessions.delete(session.id);
-    if (session.workspaceId) admitNext(session.workspaceId);
-    void session.close();
-  }
-
   function get(sessionId: string): Session {
     const session = sessions.get(sessionId);
-    if (session?.hardDeadline !== undefined && now() >= session.hardDeadline) {
-      expire(session);
-      throw new HostError('session-not-found', 'The browser session ended.', 404);
-    }
     if (!session) throw new HostError('session-not-found', 'No browser session has this ID. Open one first.', 404);
     session.lastUsed = now();
     return session;
@@ -832,28 +816,9 @@ export async function createBrowserHost(options: HostOptions) {
     return count;
   }
 
-  function invalidDeadline() {
-    return new HostError('invalid-request', 'The browser lifetime is invalid or has expired.', 400);
-  }
-
-  function start(
-    sessionId: string,
-    workspaceId: string | undefined,
-    allowedSites: readonly string[] | undefined,
-    hardDeadline?: number,
-  ) {
-    if (hardDeadline !== undefined && hardDeadline <= now()) return Promise.reject(invalidDeadline());
+  function start(sessionId: string, workspaceId: string | undefined, allowedSites: readonly string[] | undefined) {
     const session = create(sessionId, workspaceId, allowedSites).then(
       created => {
-        if (hardDeadline !== undefined) {
-          const remaining = hardDeadline - now();
-          if (remaining <= 0) {
-            void created.close();
-            throw invalidDeadline();
-          }
-          created.hardDeadline = hardDeadline;
-          created.expiry = setTimeout(() => expire(created), remaining).unref();
-        }
         sessions.set(sessionId, created);
         return created;
       },
@@ -875,7 +840,7 @@ export async function createBrowserHost(options: HostOptions) {
     const queue = queues.get(workspaceId);
     while (queue?.length && inUse(workspaceId) < perWorkspace) {
       const waiter = queue.shift()!;
-      waiter.admit(start(waiter.sessionId, workspaceId, waiter.allowedSites, waiter.hardDeadline));
+      waiter.admit(start(waiter.sessionId, workspaceId, waiter.allowedSites));
     }
     if (!queue?.length) queues.delete(workspaceId);
   }
@@ -885,7 +850,6 @@ export async function createBrowserHost(options: HostOptions) {
     workspaceId: string,
     allowedSites: readonly string[] | undefined,
     signal: AbortSignal | undefined,
-    hardDeadline: number | undefined,
   ): Promise<Session> {
     const queue = queues.get(workspaceId) ?? [];
     queues.set(workspaceId, queue);
@@ -897,7 +861,7 @@ export async function createBrowserHost(options: HostOptions) {
         admit = session => resolve({ session });
         fail = reject;
       });
-      waiter = { sessionId, allowedSites, hardDeadline, requests: 0, admitted, admit, fail };
+      waiter = { sessionId, allowedSites, requests: 0, admitted, admit, fail };
       queue.push(waiter);
     }
     const entry = waiter;
@@ -950,27 +914,20 @@ export async function createBrowserHost(options: HostOptions) {
     allowedSites?: readonly string[],
     workspaceId?: string,
     signal?: AbortSignal,
-    hardDeadline?: number,
   ): Promise<BrowserSessionState> {
-    if (
-      hardDeadline !== undefined &&
-      (!Number.isSafeInteger(hardDeadline) || hardDeadline <= now() || hardDeadline - now() > 2147483647)
-    )
-      throw invalidDeadline();
-    const checked = (session: Session) => {
-      if (hardDeadline !== session.hardDeadline) throw invalidDeadline();
-      return get(sessionId).state();
-    };
     const existing = sessions.get(sessionId);
-    if (existing) return checked(existing);
+    if (existing) {
+      existing.lastUsed = now();
+      return existing.state();
+    }
     const pending = opening.get(sessionId)?.session;
-    if (pending) return checked(await pending);
-    if (!workspaceId) return checked(await start(sessionId, undefined, allowedSites, hardDeadline));
+    if (pending) return (await pending).state();
+    if (!workspaceId) return (await start(sessionId, undefined, allowedSites)).state();
     const free = !queues.get(workspaceId)?.length && inUse(workspaceId) < perWorkspace;
     const session = free
-      ? await start(sessionId, workspaceId, allowedSites, hardDeadline)
-      : await queued(sessionId, workspaceId, allowedSites, signal, hardDeadline);
-    return checked(session);
+      ? await start(sessionId, workspaceId, allowedSites)
+      : await queued(sessionId, workspaceId, allowedSites, signal);
+    return session.state();
   }
 
   async function result(session: Session): Promise<BrowserActionResult> {
@@ -1508,7 +1465,7 @@ export async function createBrowserHost(options: HostOptions) {
     forgetFrames();
     for (const [id, session] of sessions) {
       expireDownloads(session);
-      if (now() - session.lastUsed >= session.idleLimit || now() >= (session.hardDeadline ?? Infinity)) {
+      if (now() - session.lastUsed >= session.idleLimit) {
         sessions.delete(id);
         if (session.workspaceId) admitNext(session.workspaceId);
         await session.close();

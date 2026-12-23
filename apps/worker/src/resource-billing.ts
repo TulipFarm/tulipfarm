@@ -133,29 +133,29 @@ export function createResourceBilling(options: {
       )
       .digest('hex');
     const startedAt = new Date();
-    const timeout = info.startToCloseTimeoutMs;
-    if (!Number.isSafeInteger(timeout) || timeout <= 0) throw new Error('compute-timeout-required');
-    const deadline = new Date(startedAt.getTime() + timeout);
-    const governed = await transact(workspaceId, async tx => {
-      if (refused) {
-        const available = await creditGate().available(tx);
-        if (available !== null && available <= 0n) return null;
-      }
-      return startComputeStep(
-        tx,
-        { id, kind, subjectId, startedAt, deadline },
-        { hourly: meter!.pricing.runPicoUsdPerHour, rate: creditRates().compute },
-      );
-    });
-    if (governed === null) return refused!();
+    const deadline = new Date(startedAt.getTime() + (info.startToCloseTimeoutMs || 5 * 60_000));
+    let started = false;
     try {
-      if (Date.now() >= deadline.getTime()) throw new Error('compute-timeout-expired');
+      const blocked = await transact(workspaceId, async tx => {
+        if (refused) {
+          const available = await creditGate().available(tx);
+          if (available !== null && available <= 0n) return true;
+        }
+        await startComputeStep(tx, { id, kind, subjectId, startedAt, deadline });
+        return false;
+      });
+      if (blocked) return refused!();
+      started = true;
+    } catch (error) {
+      logger().error('Run compute could not be recorded', { workspaceId, kind, ...errorAttributes(error) });
+    }
+    try {
       return await run();
     } finally {
-      const endedAt = new Date();
-      await transact(workspaceId, tx => finishComputeStep(tx, id, endedAt, governed)).catch(error =>
-        logger().error('Run compute end could not be recorded', { workspaceId, kind, ...errorAttributes(error) }),
-      );
+      if (started)
+        await transact(workspaceId, tx => finishComputeStep(tx, id, new Date())).catch(error =>
+          logger().error('Run compute end could not be recorded', { workspaceId, kind, ...errorAttributes(error) }),
+        );
     }
   }
 

@@ -127,9 +127,7 @@ export async function saveBrowserDownload(
 }
 
 export type BrowserMeter = {
-  admit(
-    existing?: BrowserSessionState,
-  ): Promise<'out-of-credits' | 'allowance-used' | { hardDeadline: number } | undefined>;
+  admit(): Promise<'out-of-credits' | 'allowance-used' | undefined>;
   record(state: BrowserSessionState): Promise<void>;
   end(): Promise<void>;
 };
@@ -328,8 +326,6 @@ async function upload(
   const state = await browser.client.state(sessionId);
   if (!state)
     return refusal('no-page', 'Open the page with the upload form with browser.act and take a snapshot first.');
-  const denied = await checkExisting(browser, state);
-  if (denied) return denied;
   const read = await files.read(call.file);
   if ('error' in read)
     return refusal(read.error, (browser.mode === 'task' ? taskUploadRefusals : uploadRefusals)[read.error]);
@@ -376,8 +372,6 @@ async function signIn(
     return refusal('secrets-unavailable', 'Secrets are not available here. Hand off so a person signs in.');
   const state = await browser.client.state(sessionId);
   if (!state) return refusal('no-page', 'Open the sign-in page with browser.act and take a snapshot first.');
-  const denied = await checkExisting(browser, state);
-  if (denied) return denied;
   const secrets = browser.secrets();
   let secret: Awaited<ReturnType<BrowserSecrets['resolve']>>;
   try {
@@ -472,43 +466,28 @@ export async function invokeBrowser(
   };
 }
 
-async function checkExisting(browser: BrowserSessionContext, state: BrowserSessionState) {
-  if (browser.mode !== 'task') return;
-  const admission = await browser.meter?.admit(state);
-  if (typeof admission === 'string') return admissionRefusal(admission, browser.mode);
-  if (admission && (state.hardDeadline !== admission.hardDeadline || admission.hardDeadline <= Date.now()))
-    return admissionRefusal('allowance-used', browser.mode);
-}
-
 export async function runBrowserCall(browser: BrowserSessionContext, call: BrowserCall): Promise<Step> {
   const { client, sessionId, meter } = browser;
   const open = async (check = browser.opened !== undefined || meter !== undefined): Promise<Step | undefined> => {
     if (check) {
       const state = await client.state(sessionId);
       if (state) {
-        const denied = await checkExisting(browser, state);
-        if (denied) return denied;
         await meter?.record(state);
         return undefined;
       }
     }
+    const refused = await meter?.admit();
+    if (refused) return admissionRefusal(refused, browser.mode);
     const [memoryMiB, cpuMillis] = await Promise.all([
       browser.memoryMiB !== undefined ? Promise.resolve(browser.memoryMiB) : browser.resolveMemoryMiB?.(),
       browser.cpuMillis !== undefined ? Promise.resolve(browser.cpuMillis) : browser.resolveCpuMillis?.(),
     ]);
-    const admission = await meter?.admit();
-    if (typeof admission === 'string') return admissionRefusal(admission, browser.mode);
     const state = await client.open(sessionId, {
-      ...admission,
       allowedSites: browser.allowedSites,
       workspaceId: browser.workspaceId,
       ...(memoryMiB !== undefined ? { memoryMiB } : {}),
       ...(cpuMillis !== undefined ? { cpuMillis } : {}),
     });
-    if (admission && (state.hardDeadline !== admission.hardDeadline || admission.hardDeadline <= Date.now())) {
-      await client.close(sessionId);
-      return admissionRefusal('allowance-used', browser.mode);
-    }
     await meter?.record(state);
     await browser.opened?.();
     return undefined;

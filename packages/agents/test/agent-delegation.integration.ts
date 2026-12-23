@@ -57,10 +57,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     ['agents.task.start', 'rows.list', 'rows.update'],
   );
   const assetId = randomUUID();
-  await db.platform.query(
-    `INSERT INTO ${table('tf_table_catalog')} (id,owning_team_id,physical_table,display_name,target_revision,applied_revision) VALUES ($1,$2,'delegation_source','Delegation source','fixture','fixture')`,
-    [assetId, parent.teamId],
-  );
   const parentScope = [{ assetId, permissions: ['table.row.read'] }];
   const childScope = [{ assetId, permissions: ['table.row.read', 'table.row.update'] }];
   for (const [agent, scope] of [
@@ -322,24 +318,12 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   const grandchildRun = await approvals.bindRun(w.id, user, grandchild.id, { generation: 0 });
   const greatGrandchild = await tasks.delegate(w.id, user, grandchild.id, grandchildRun.runId, randomUUID(), {
     agentId: childAgent.agentId,
-    text: 'Continue within inherited scope.',
+    text: 'One last bounded handoff.',
   });
   assert.equal((await tasks.read(w.id, user, greatGrandchild.id)).delegationDepth, 3);
-  let descendant = greatGrandchild;
-  for (let depth = 4; depth <= 10; depth++) {
-    const run = await approvals.bindRun(w.id, user, descendant.id, { generation: 0 });
-    descendant = await tasks.delegate(w.id, user, descendant.id, run.runId, randomUUID(), {
-      agentId: childAgent.agentId,
-      text: `Continue at depth ${depth}.`,
-    });
-    const summary = await tasks.read(w.id, user, descendant.id);
-    assert.equal(summary.delegationDepth, depth);
-    assert.equal(summary.flowId, childSummary.flowId);
-    assert.deepEqual(summary.scope, parentScope);
-  }
-  const finalRun = await approvals.bindRun(w.id, user, descendant.id, { generation: 0 });
+  const greatGrandchildRun = await approvals.bindRun(w.id, user, greatGrandchild.id, { generation: 0 });
   await assert.rejects(
-    tasks.delegate(w.id, user, descendant.id, finalRun.runId, randomUUID(), {
+    tasks.delegate(w.id, user, greatGrandchild.id, greatGrandchildRun.runId, randomUUID(), {
       agentId: childAgent.agentId,
       text: 'Exceed the maximum depth.',
     }),
