@@ -155,7 +155,12 @@ function ResourceField({
   }
   return (
     <div ref={container} className="space-y-2">
-      <Field label={detail.label} required helper={choosing ? undefined : providerFieldHelp[detail.field]} error={error}>
+      <Field
+        label={detail.label}
+        required
+        helper={choosing ? undefined : providerFieldHelp[detail.field]}
+        error={error}
+      >
         {list && choosing ? (
           <ChoicePicker choices={list.choices} value={value} onChange={onChange} />
         ) : (
