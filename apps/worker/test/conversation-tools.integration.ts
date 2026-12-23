@@ -194,6 +194,56 @@ test('a guarded external turn linked to a person saves files.create output to th
   }
 });
 
+test('a Slack reply is not offered personal GitHub tools that only work in a web chat', async t => {
+  const f = await conversationFixture();
+  const previous = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = 'synthetic-test-key';
+  t.after(() => {
+    if (previous === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = previous;
+  });
+  t.after(useModelCatalog());
+  try {
+    let requests = [];
+    t.mock.method(globalThis, 'fetch', async (_url, options) => {
+      const body = JSON.parse(options.body);
+      if (isCompletionRequest(body)) return Response.json(completionReply('anthropic'));
+      if (isTitleRequest(body)) return Response.json(anthropicText('Pull requests'));
+      requests.push(body);
+      return Response.json(anthropicChat({ kind: 'answer', text: 'Which repository?' }));
+    });
+    const w = f.workspace;
+    async function offered(options) {
+      const chatId = randomUUID();
+      await f.store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+      const sent = await f.store.send(w.id, w.userId, chatId, {
+        messageId: randomUUID(),
+        commandId: randomUUID(),
+        model: 'claude-sonnet',
+        parts: [{ kind: 'text', text: 'Check my open GitHub pull requests.' }],
+      });
+      requests = [];
+      assert.equal(
+        await createConversationExecutor(f.runtime, meteredReply(f.runtime, options)).process({
+          workspaceId: w.id,
+          conversationId: chatId,
+          turnId: sent.turnId,
+          generation: 0,
+        }),
+        'completed',
+      );
+      return JSON.stringify([requests[0].tools, requests[0].system]);
+    }
+    assert.match(await offered({ mcp: null }), /github_personal_read/);
+    assert.doesNotMatch(
+      await offered({ externalContext: async () => {}, mcp: null }),
+      /github_(?:personal|investigation)_/,
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 test('a sender removed after the turn started fails it visibly before any model request, instead of answering without their tools', async t => {
   const f = await conversationFixture();
   const previous = process.env.ANTHROPIC_API_KEY;

@@ -596,9 +596,10 @@ export function nativeChatTools(
   apps?: AppKind,
   browser = false,
   workspaceApps?: 'all' | 'private',
+  personalGitHub = true,
 ): ChatCatalog {
   const full = nativeTools(
-    { kind: 'chat', mcp, earlierMessages, chatFiles, codingRuns, apps, workspaceApps, browser },
+    { kind: 'chat', mcp, earlierMessages, chatFiles, codingRuns, apps, workspaceApps, browser, personalGitHub },
     chatCallSchema,
   );
   if (!full.tools.length) throw new Error('tool-catalog-empty');
@@ -729,8 +730,12 @@ export function chatToolSizes(
   codingRuns = false,
   apps?: AppKind,
   browser = false,
+  personalGitHub = true,
 ): { deferred: { name: string; bytes: number }[]; coreBytes: number } {
-  const full = nativeTools({ kind: 'chat', earlierMessages, chatFiles, codingRuns, apps, browser }, chatCallSchema);
+  const full = nativeTools(
+    { kind: 'chat', earlierMessages, chatFiles, codingRuns, apps, browser, personalGitHub },
+    chatCallSchema,
+  );
   const deferred = full.tools.filter(tool => !coreChatTools.has(tool.name) && !tool.name.startsWith('mcp_'));
   return {
     deferred: deferred.map(tool => ({ name: tool.name, bytes: schemaBytes(tool) })),

@@ -24,6 +24,8 @@ const codes = new Set<string>([
   'access-denied',
   'mcp-egress-denied',
   'investigation-boundary-denied',
+  'turn-superseded',
+  'github-chat-unsupported',
   'unauthorized',
   'forbidden',
   'not-found',

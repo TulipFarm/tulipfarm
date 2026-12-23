@@ -1,5 +1,11 @@
 import { escapeIdentifier } from 'pg';
-import { AccessDenied, currentMember, type AuthorizationTransaction, type HumanActor } from './index.ts';
+import {
+  AccessDenied,
+  GitHubChatUnsupported,
+  currentMember,
+  type AuthorizationTransaction,
+  type HumanActor,
+} from './index.ts';
 import type { SourceDependency } from './source-dependencies.ts';
 import { requireGitHubTask } from './github-task.ts';
 
@@ -15,13 +21,14 @@ export async function requireOrdinaryGitHubChat(
 ) {
   await currentMember(tx, actor);
   const allowed = await tx.client.query(
-    `SELECT c.id FROM ${table(tx, 'tf_conversations')} c WHERE c.id=$1 AND c.kind='private' AND c.owner_user_id=$2 AND c.owner_membership_id=$3
-    AND c.deleted_at IS NULL AND (c.project_id IS NULL OR EXISTS (SELECT 1 FROM ${table(tx, 'tf_projects')} p JOIN ${table(tx, 'tf_project_members')} m ON m.project_id=p.id WHERE p.id=c.project_id AND p.archived_at IS NULL AND m.membership_id=$3 AND m.removed_at IS NULL))
-    AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_slack_dm_roots')} s WHERE s.conversation_id=c.id)
-    AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_slack_default_turns')} s WHERE s.conversation_id=c.id)${lock(tx, 'FOR UPDATE')}`,
+    `SELECT EXISTS (SELECT 1 FROM ${table(tx, 'tf_slack_dm_roots')} s WHERE s.conversation_id=c.id)
+    OR EXISTS (SELECT 1 FROM ${table(tx, 'tf_slack_default_turns')} s WHERE s.conversation_id=c.id) AS slack
+    FROM ${table(tx, 'tf_conversations')} c WHERE c.id=$1 AND c.kind='private' AND c.owner_user_id=$2 AND c.owner_membership_id=$3
+    AND c.deleted_at IS NULL AND (c.project_id IS NULL OR EXISTS (SELECT 1 FROM ${table(tx, 'tf_projects')} p JOIN ${table(tx, 'tf_project_members')} m ON m.project_id=p.id WHERE p.id=c.project_id AND p.archived_at IS NULL AND m.membership_id=$3 AND m.removed_at IS NULL))${lock(tx, 'FOR UPDATE')}`,
     [conversationId, actor.userId, actor.membershipId],
   );
   if (!allowed.rowCount) throw new AccessDenied();
+  if (allowed.rows[0].slack) throw new GitHubChatUnsupported();
 }
 export async function requirePersonalGitHubSelection(
   tx: AuthorizationTransaction,

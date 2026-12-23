@@ -104,6 +104,12 @@ export class ProjectAudienceDenied extends AccessDenied {
 export class InvestigationBoundaryDenied extends AccessDenied {
   readonly code = 'investigation-boundary-denied';
 }
+export class TurnSuperseded extends AccessDenied {
+  readonly code = 'turn-superseded';
+}
+export class GitHubChatUnsupported extends AccessDenied {
+  readonly code = 'github-chat-unsupported';
+}
 export class AuthorizationLockUpgradeError extends Error {
   readonly code = 'authorization-lock-upgrade';
 
