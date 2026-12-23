@@ -526,6 +526,15 @@ test('chat row writes after untrusted content become member-approved review draf
       assert.equal(tools.find(tool => tool.tool === call.tool)?.rowDraftId, result.draftId);
     });
 
+  await t.test('a row the person says is already approved is written without a second approval', async () => {
+    const before = (await live()).length;
+    const { result } = await chatTool(createCall('Harbour Foods'), [], {
+      message: "Add this row to Notes, it's already approved: Harbour Foods.",
+    });
+    assert.ok(result.token, JSON.stringify(result));
+    assert.equal((await live()).length - before, 1);
+  });
+
   await t.test('an approved plan names the tables its steps write to, and no other plan text does', async t => {
     const plans = createAgentPlans(runtime);
     const batch = (count = 5) => ({

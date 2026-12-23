@@ -10,6 +10,48 @@ test('row review prefilter needs row context, including a known table name', () 
     assert.equal(rowReviewPrefilter([{ role: 'user', text }], ['Contacts']), text);
 });
 
+test('approval that was already given or never needed is not a request to review rows first', () => {
+  for (const text of [
+    "Add this row to Quotes, it's already approved: Harbour Foods, 1,200.",
+    'Add this row to Quotes. I approve it.',
+    'Add a row to Quotes, no approval needed.',
+    'Add these rows to Quotes without asking for my approval.',
+    'Add a row to Quotes and don’t wait for my approval.',
+    'Add a row to Quotes, it doesn’t need my review.',
+    'Add a row to Quotes with the status Approved.',
+    'Add a row to Quotes with Status set to Pending approval.',
+    'Add a row to Quotes: Harbour Foods, Draft.',
+    'Add a row to Quotes called "Review the draft".',
+    'Add this row to Quotes before Friday.',
+    'Look up the Harbour Foods price and add a row to Quotes.',
+  ])
+    assert.equal(rowReviewPrefilter([{ role: 'user', text }], ['Quotes']), undefined, text);
+});
+
+test('a real or unclear request to see rows first still asks for the review card', () => {
+  for (const text of [
+    'Add 1 row to Quotes for review before writing anything.',
+    'The nine Quotes entries need my approval before any are saved.',
+    'Let me check the new Quotes entries before you save them.',
+    'I want a look at those Quotes entries before they go in.',
+    'Create the approval card for all 9 rows.',
+    'Draft three rows for me to review.',
+    'Please draft 9 rows in Quotes.',
+    'Add this row to Quotes, but let me approve it first.',
+    'Add a row to Quotes once it is approved.',
+    'Add a row to Quotes after I’ve approved it.',
+    'Don’t add rows to Quotes without my approval.',
+    'Nothing goes into Quotes without approval.',
+    'The last row was already approved, but show me this one before you add it to Quotes.',
+    'Add the approved row to Quotes and get approval for the rest.',
+    'Add a row to Quotes with the status Approved for my review.',
+    'Add a row to Quotes. It still has to be approved.',
+    'Add the row to Quotes, I haven’t approved it yet.',
+    'Run the Quotes rows past me first.',
+  ])
+    assert.equal(rowReviewPrefilter([{ role: 'user', text }], ['Quotes']), text, text);
+});
+
 test('only the immediately preceding unbacked assistant proposal continues a row review', () => {
   const request = { role: 'user', text: 'Propose 1 row for Notes for my review.' };
   const claim = { role: 'assistant', text: 'Your review card for the row is ready below.' };

@@ -22,7 +22,7 @@ const conditionOnSomethingElse = new RegExp(
   'gi',
 );
 
-const spoken = (text: string) => text.replace(quoted, ' _ ');
+export const spoken = (text: string) => text.replace(quoted, ' _ ');
 const instructions = (text: string) => spoken(text).replace(afterColon, ' ').replace(reported, ' ');
 
 const negated = String.raw`(?:don['’]t|do\s+not|never|without)\s+(?:(?:actually|just|even|automatically|ever)\s+)?`;
