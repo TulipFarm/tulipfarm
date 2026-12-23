@@ -382,6 +382,26 @@ export function createChatTools(
           .parse(rows.rows),
       };
     });
+  async function archivedMatch(workspaceId: string, actor: HumanActor, search: string) {
+    const name = search.trim().toLowerCase();
+    const archivedTables = (await tableService.definitions(workspaceId, actor, { search, archived: true })).tables
+      .filter(table => table.definition.label.trim().toLowerCase() === name)
+      .map(({ id, revision, definition, status, recordCount }) => ({
+        id,
+        name: definition.label,
+        revision,
+        status,
+        recordCount,
+      }));
+    return archivedTables.length
+      ? {
+          archivedTables,
+          instruction:
+            'The named table is archived, not missing: say so, with the row count from archivedTables if the person asks about its rows. Its rows are kept. Explain that it must be restored before reading or writing rows. Do not substitute another table or dismiss earlier results.',
+        }
+      : {};
+  }
+
   async function invoke(
     context: {
       workspaceId: string;
@@ -549,15 +569,7 @@ export function createChatTools(
           ...(call.after ? { after: call.after } : {}),
         });
         if (page.tables.length || call.archived || call.after || !call.name || page.nextCursor) return page;
-        const name = call.name.trim().toLowerCase();
-        const archived = await tableService.definitions(workspaceId, actor, { search: call.name, archived: true });
-        if (!archived.tables.some(table => table.definition.label.trim().toLowerCase() === name)) return page;
-        return {
-          ...page,
-          archivedMatch: true,
-          instruction:
-            'The named table is archived. Explain that it must be restored before writing. Do not substitute another table or dismiss earlier results.',
-        };
+        return { ...page, ...(await archivedMatch(workspaceId, actor, call.name)) };
       }
       case 'rows.page':
         return tableService.list(workspaceId, actor, {
@@ -987,8 +999,15 @@ export function createChatTools(
       case 'google.status':
       case 'google.execute':
         return invokeGoogleTool(runtime, google, context, call, outputs?.files);
-      case 'tables.list':
-        return resources.list(workspaceId, actor, { after: call.after, limit: call.limit, name: call.name });
+      case 'tables.list': {
+        const page = await resources.list(workspaceId, actor, {
+          after: call.after,
+          limit: call.limit,
+          name: call.name,
+        });
+        if (page.tables.length || call.after || !call.name) return page;
+        return { ...page, ...(await archivedMatch(workspaceId, actor, call.name)) };
+      }
       case 'schema.context':
         return { ...(await resources.authoringContext(workspaceId, actor, call.tableId)), newIds: freshIds() };
       case 'rows.get':
