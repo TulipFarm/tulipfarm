@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { currentMember, lockAuthorization, sourceDependenciesSchema, type HumanActor } from '@tulipfarm/access';
 import { requireDraftSources } from '@tulipfarm/agents/draft-sources';
-import { calculateUsageCost, estimateInputTokens, reserveModelCost, usageTokenCounts } from '@tulipfarm/config';
+import { estimateInputTokens, reserveModelCost, usageTokenCounts } from '@tulipfarm/config';
 import { recordUsage } from '@tulipfarm/extensions';
 import { CreditAttemptAlreadyDispatched, reserveCredits, settleCredits } from '@tulipfarm/workspace-storage/credits';
 import type { ConversationRuntime } from '@tulipfarm/conversations/runtime';
@@ -10,7 +10,7 @@ import { createSkillObjects, skillPackageCompatibility } from '@tulipfarm/agents
 import { createSkillImports } from '@tulipfarm/agents/skill-imports';
 import { skillSafetyReportSchema } from '@tulipfarm/agents/skill-import-contracts';
 import { skillSafetySystem, type SkillSafetyReviewer } from '@tulipfarm/agents/skill-package-review';
-import { inferWithSystem } from '@tulipfarm/agents/inference';
+import { inferWithSystem, pricedUsage } from '@tulipfarm/agents/inference';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { roleModel } from './conversation-model.ts';
 
@@ -37,6 +37,7 @@ export function meteredSkillReviewer(
           maxOutputTokens,
           date: new Date().toISOString().slice(0, 10),
         };
+        const reserved = reserveModelCost(quote);
         if (estimateInputTokens(inputBytes) + 4096 > price.maxInputTokens)
           throw new Error('skill-review-context-limit');
         const attempt = `skill-review:${importId}:${input.id}`;
@@ -55,7 +56,7 @@ export function meteredSkillReviewer(
             modelId: price.modelId,
             agentId: null,
             activity: 'other',
-            providerPicoUsd: reserveModelCost(quote),
+            providerPicoUsd: reserved,
             pricingRevision: quote.pricingRevision,
           });
         });
@@ -66,7 +67,7 @@ export function meteredSkillReviewer(
             return;
           }
           const { kind, ...tokens } = usage;
-          const cost = calculateUsageCost({ ...quote, usage: { kind, tokens } });
+          const cost = pricedUsage({ ...quote, usage: { kind, tokens } }, BigInt(reserved), route);
           if (cost.kind !== 'known') return;
           await runtime.transaction(workspaceId, skillPackageCompatibility, tx =>
             settleCredits(tx, attempt, cost.providerPicoUsd),

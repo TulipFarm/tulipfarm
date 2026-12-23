@@ -21,7 +21,6 @@ import {
   surfaceMessageSchema,
   surfaceText,
   type A2uiComponent,
-  type Surface,
   type SurfaceError,
   type SurfaceMessage,
 } from '@tulipfarm/sprout/a2ui/catalog';
@@ -448,52 +447,3 @@ export function layoutText(layout: Layout): string {
 }
 
 export const layoutPromptSnippet = () => layoutCatalogs.map(catalog => promptSnippet(catalog)).join('\n\n');
-
-export const appsCatalogId = 'tulipfarm/apps@1';
-export const appEmbedReferenceSchema = z.discriminatedUnion('kind', [workspaceFileEmbed, workflowEmbed]);
-export type AppEmbedReference = z.infer<typeof appEmbedReferenceSchema>;
-const { openUrl: _openUrl, ...appBasicFunctions } = sproutCatalog.functions;
-
-export const appsCatalog = defineCatalog({
-  id: appsCatalogId,
-  title: 'TulipFarm apps',
-  description: 'Sprout components, workspace file and workflow cards, and workspace lookups for app pages.',
-  instructions: `${sproutCatalog.instructions ?? ''}
-A Button's action.event.name is the ID of an action the page declares, and its context sends exactly the values that action binds. Pages read their sources at /sources/<source ID> and their row at /params/row.`,
-  components: {
-    ...sproutCatalog.components,
-    Embed: defineComponent({
-      description: 'A workspace file or workflow card by the ID of its record.',
-      props: z.strictObject({ ref: appEmbedReferenceSchema }),
-      text: ({ ref }) => `[${ref.kind}]`,
-    }),
-  },
-  functions: { ...appBasicFunctions, ...lookupFunctions },
-});
-
-export const appAllowUrl = (_url: string, _kind: 'link' | 'image') => false;
-
-export const appSurfaceSchema = z.array(surfaceMessageSchema).min(1).max(64);
-
-export type AppSurfaceCheck = { ok: true; surface: Surface } | { ok: false; errors: SurfaceError[] };
-
-export function checkAppSurface(messages: readonly SurfaceMessage[], surfaceId: string): AppSurfaceCheck {
-  const errors: SurfaceError[] = [];
-  messages.forEach((message, index) => {
-    if (index === 0 ? !('createSurface' in message) : !('updateComponents' in message))
-      errors.push({
-        code: 'VALIDATION_FAILED',
-        surfaceId,
-        path: `/${index}`,
-        message: index === 0 ? 'The first message must be createSurface' : 'Later messages must be updateComponents',
-      });
-  });
-  if (errors.length) return { ok: false, errors };
-  const checked = checkSurface(messages, { catalogs: [appsCatalog], limits: layoutLimits, allowUrl: appAllowUrl });
-  if (!checked.ok) return checked;
-  const report = (message: string) =>
-    errors.push({ code: 'VALIDATION_FAILED', surfaceId, path: '/0/createSurface', message });
-  if (checked.surface.catalogId !== appsCatalogId) report(`The surface must use catalog ${appsCatalogId}`);
-  if (checked.surface.surfaceId !== surfaceId) report(`The surface ID must be ${surfaceId}`);
-  return errors.length ? { ok: false, errors } : checked;
-}

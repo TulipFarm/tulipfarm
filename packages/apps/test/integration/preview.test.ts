@@ -131,7 +131,11 @@ test('only current editors preview, and losing edit blocks the next read', { tim
   assert.equal((await admitPreview(tx, randomUUID(), workspace.userId)).failure.code, 'not-found');
 
   const session = { workspaceId: workspace.id, appId: app.id, membershipId: workspace.membershipId };
-  assert.deepEqual(await readPreviewTarget(tx, session), { ok: true, target: { kind: 'files', build: null } });
+  assert.deepEqual(await readPreviewTarget(tx, session), {
+    ok: true,
+    mode: 'draft',
+    target: { kind: 'files', build: null },
+  });
 
   const commit = 'c'.repeat(40);
   await db.platform.query(`UPDATE "${tx.schema}".tf_app_drafts SET head_commit = $2 WHERE app_id = $1`, [
@@ -150,6 +154,7 @@ test('only current editors preview, and losing edit blocks the next read', { tim
   await setPreviewBuild(tx, queued.id);
   assert.deepEqual(await readPreviewTarget(tx, session), {
     ok: true,
+    mode: 'draft',
     target: { kind: 'files', build: { buildId: queued.id, manifestKey } },
   });
 
@@ -163,6 +168,7 @@ test('only current editors preview, and losing edit blocks the next read', { tim
   });
   assert.deepEqual(await readPreviewTarget(tx, session), {
     ok: true,
+    mode: 'draft',
     target: { kind: 'server', host: { state: 'stopped' } },
   });
 

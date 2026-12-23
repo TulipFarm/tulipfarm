@@ -5,8 +5,9 @@ import {
   inferWithContent,
   type ContentInferenceResult,
   type ToolModelMeter,
+  pricedUsage,
 } from '@tulipfarm/agents/inference';
-import { calculateUsageCost, loadModelCatalog, reserveModelCost, usageTokenCounts } from '@tulipfarm/config';
+import { loadModelCatalog, reserveModelCost, usageTokenCounts } from '@tulipfarm/config';
 import type { ConversationRuntime } from '@tulipfarm/conversations/runtime';
 import type { KnowledgeRecognitionAvailability, KnowledgeRecognitionPort } from '@tulipfarm/knowledge';
 import { recordUsage } from '@tulipfarm/extensions';
@@ -239,7 +240,7 @@ function recognitionMeter(
   let attempt: string | undefined;
   const outcome = (value: Parameters<typeof recordKnowledgeCreditOutcome>[1]) =>
     runtime.transaction(scope.workspaceId, commonCompatibility, tx => recordKnowledgeCreditOutcome(tx, value));
-  const meter: ToolModelMeter = async ({ maxOutputTokens }) => {
+  const meter: ToolModelMeter = async ({ maxOutputTokens, provider, model: providerModel }) => {
     const priced = model.price;
     const quote = {
       modelId: priced.modelId,
@@ -279,7 +280,10 @@ function recognitionMeter(
         return;
       }
       const { kind, ...tokens } = usage;
-      const cost = calculateUsageCost({ ...quote, maxInputTokens: priced.maxInputTokens, usage: { kind, tokens } });
+      const cost = pricedUsage({ ...quote, usage: { kind, tokens } }, BigInt(reserved), {
+        provider,
+        model: providerModel,
+      });
       if (cost.kind !== 'known') {
         await outcome({ kind: 'unknown', attemptId: id });
         return;

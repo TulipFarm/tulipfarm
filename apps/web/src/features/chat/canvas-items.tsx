@@ -32,9 +32,9 @@ import { workspaceRoute } from '@/router';
 import { ActivityResultDetails } from './activity-result-card';
 import { LiveBrowserCanvas } from '@/features/browser/live-browser';
 import { LiveTerminalCanvas } from '@/features/code-sessions/LiveTerminalCanvas';
-import { appApi } from '@/features/apps/api';
+import { publishableBuild, usePublishApp } from '@/features/apps/publish';
 import { AppWorkspaceSidebar } from '@/features/apps/app-workspace-sidebar';
-import { useApp } from '@/features/apps/queries';
+import { useWatchedApp } from '@/features/apps/queries';
 
 import { lazyCard } from '@/components/lazy-card';
 
@@ -440,9 +440,8 @@ function AppWorkspaceCanvas({
   running: boolean;
   buildPassed: boolean;
 }) {
-  const detail = useApp(workspaceId, appId);
-  const [publishing, setPublishing] = useState(false);
-  const [publishError, setPublishError] = useState<string | null>(null);
+  const detail = useWatchedApp(workspaceId, appId);
+  const { publish, publishing, error: publishError } = usePublishApp(workspaceId, appId);
   const app = detail.state.kind === 'ready' ? detail.state.data : null;
   const isRunning = running || app?.draft.state === 'building' || app?.draft.state === 'editing';
   const isBuilt =
@@ -451,32 +450,12 @@ function AppWorkspaceCanvas({
     app?.draft.state === 'preview-ready' ||
     app?.draft.state === 'live' ||
     Boolean(app?.draft.previewBuildId);
-  const publishableBuildId =
-    // oxlint-disable-next-line tulipfarm/product-copy -- A draft state identifier, not user-facing copy.
-    app?.draft.state === 'preview-ready' || app?.draft.state === 'live'
-      ? app.draft.buildId
-      : (app?.draft.previewBuildId ?? null);
+  const publishableBuildId = app ? publishableBuild(app) : null;
 
-  const handlePublish = async () => {
-    if (!app || publishing) return;
-    setPublishing(true);
-    setPublishError(null);
-    try {
-      const api = appApi(workspaceId);
-      if (publishableBuildId) {
-        await api.publish(appId, publishableBuildId);
-      } else {
-        await api.publishDraft(appId, app.draft.revision);
-      }
-      await detail.refresh();
-    } catch (error) {
-      setPublishError(error instanceof Error ? error.message : 'Could not publish this app.');
-    } finally {
-      setPublishing(false);
-    }
-  };
+  useEffect(() => {
+    if (buildPassed) void detail.refresh();
+  }, [buildPassed]);
 
-  const canPublish = Boolean(app && (app.role === 'edit' || app.role === null));
   return (
     <div className="flex h-full min-h-0 flex-col">
       {publishError && (
@@ -497,7 +476,7 @@ function AppWorkspaceCanvas({
           buildPassed={isBuilt}
           activity={[]}
           files={[]}
-          onPublish={canPublish ? () => void handlePublish() : undefined}
+          onPublish={publishableBuildId ? () => void publish(publishableBuildId) : undefined}
           publishing={publishing}
         />
       </div>

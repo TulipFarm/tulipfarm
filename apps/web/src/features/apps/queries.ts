@@ -37,7 +37,7 @@ export function useWatchedApp(workspaceId: string, appId: string) {
   return useFeatureRead({
     key: appKeys.detail(appId),
     load: signal => api.read(appId, signal),
-    pollWhile: () => true,
+    pollWhile: app => app.draft.state === 'building' || app.draft.state === 'editing',
     interval: 3000,
     maxChecks: 2400,
   });

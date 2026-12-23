@@ -12,6 +12,7 @@ pub const PRIVATE_APP_VIEWER_HEADER: &str = "tulipfarm-private-app-viewer";
 #[serde(rename_all = "lowercase")]
 pub enum PrivateAppMode {
     Draft,
+    Live,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

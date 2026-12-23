@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { listCost, planFee, pricedUsage } from '../src/reply-session.ts';
+import { pricedUsage } from '@tulipfarm/agents/inference';
+import { listCost, planFee } from '../src/reply-session.ts';
 
 const quote = {
   modelId: 'copilot-claude-sonnet-5',

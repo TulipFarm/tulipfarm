@@ -104,13 +104,13 @@ test(
         })
       ).rows;
       const [privateApp] = (
-        await insertApp('private', 'orders', { live_version_id: randomUUID(), preview_key: 'k'.repeat(26) })
+        await insertApp('private', 'orders', { live_release_id: release, preview_key: 'k'.repeat(26) })
       ).rows;
       assert.deepEqual(
         (await runtime.query(`SELECT slug, kind, public_name, live_release_id FROM ${table('tf_apps')} ORDER BY slug`))
           .rows,
         [
-          { slug: 'orders', kind: 'private', public_name: null, live_release_id: null },
+          { slug: 'orders', kind: 'private', public_name: null, live_release_id: release },
           { slug: 'storefront', kind: 'public', public_name: 'acme-store', live_release_id: release },
         ],
       );

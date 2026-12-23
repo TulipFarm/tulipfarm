@@ -6,9 +6,7 @@ import {
   edgeStatus,
   operationIdSchema,
   releaseIdSchema,
-  versionIdSchema,
   type AppApproval,
-  type AppDefinitionIssue,
   type AppFailure,
   type AppFailureCode,
 } from '@tulipfarm/apps';
@@ -22,7 +20,6 @@ import {
   type AppRecord,
   type AppRelease,
   type AppRole,
-  type AppVersion,
 } from '@tulipfarm/apps/store';
 import type { DataViewEntry } from '@tulipfarm/tables/data-view-store';
 import { dataViewDraftSchema } from '@tulipfarm/tables/data-views';
@@ -55,13 +52,8 @@ export const updateBody = z
 export const dataViewBody = dataViewDraftSchema.omit({ appId: true }).extend({ requestId });
 export const grantBody = z.strictObject({ role: z.enum(['use', 'edit']) });
 export const filesQuery = z.strictObject({ path: appFilePathSchema.optional() });
-const generation = z.int().min(0).optional();
-export const publicPublishBody = z.strictObject({ requestId, buildId: buildIdSchema });
-export const privatePublishBody = z.strictObject({ requestId, revision: z.int().min(0), generation });
-export const publishBody = z.union([publicPublishBody, privatePublishBody]);
-export const publicRollbackBody = z.strictObject({ requestId, releaseId: releaseIdSchema });
-export const privateRollbackBody = z.strictObject({ requestId, releaseId: versionIdSchema, generation });
-export const rollbackBody = z.union([publicRollbackBody, privateRollbackBody]);
+export const publishBody = z.strictObject({ requestId, buildId: buildIdSchema });
+export const rollbackBody = z.strictObject({ requestId, releaseId: releaseIdSchema });
 export const nameBody = z.strictObject({ requestId, name: z.string().max(80) });
 export const approvalBody = z.strictObject({
   requestId,
@@ -82,10 +74,12 @@ export function parseGrantee(key: string): AppGrantee | null {
   return null;
 }
 
+type AppRouteIssue = { readonly path: string; readonly message: string };
+
 export class AppRouteFailure extends Error {
   readonly failure: Pick<AppFailure, 'code' | 'message'>;
-  readonly issues: AppDefinitionIssue[];
-  constructor(failure: Pick<AppFailure, 'code' | 'message'>, issues: AppDefinitionIssue[] = []) {
+  readonly issues: AppRouteIssue[];
+  constructor(failure: Pick<AppFailure, 'code' | 'message'>, issues: AppRouteIssue[] = []) {
     super(failure.message);
     this.failure = failure;
     this.issues = issues;
@@ -169,16 +163,6 @@ export const buildView = (build: AppBuild) => ({
   recipe: build.recipe,
   builder: build.builder,
   ...build.status,
-});
-
-export const versionView = (version: AppVersion) => ({
-  id: version.id,
-  number: version.number,
-  digest: version.digest,
-  publishedBy: version.publishedBy,
-  staged: true,
-  live: version.live,
-  createdAt: version.publishedAt,
 });
 
 export const dataViewView = ({ appId: _appId, createdAt, sharedAt, approvedAt, ...view }: DataViewEntry) => ({
