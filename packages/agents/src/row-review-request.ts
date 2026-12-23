@@ -1,6 +1,6 @@
 /* oxlint-disable tulipfarm/product-copy -- Patterns that match what people type, not application copy. */
 import { z } from 'zod';
-import { asksForPreview, spoken } from './hold-phrases.ts';
+import { asksForPreview, spoken, withoutBuiltBehavior } from './hold-phrases.ts';
 
 const rowChange = /\b(?:rows?|items?|records?|entr(?:y|ies)|lines?)\b/i;
 const card = /\bcards?\b/i;
@@ -13,24 +13,59 @@ export type RowReviewTurn = {
 export const tableCreationRequest =
   /\bnew\s+tables?\b|\b(?:create|make|build|set up)\s+(?:(?:a|an|the|new)\s+)*(?:[\w-]+\s+)?tables?\b/i;
 
-export function rowReviewPrefilter(turns: readonly RowReviewTurn[], tables: readonly string[] = []) {
+function latestRequest(turns: readonly RowReviewTurn[]) {
   const recent = [...turns].reverse();
   const index = recent.findIndex(turn => turn.role === 'user');
-  const latest = recent[index]?.text ?? '';
   const previous = recent[index + 1];
-  const human = recent.slice(index + 1).find(turn => turn.role === 'user')?.text;
+  return {
+    latest: recent[index]?.text ?? '',
+    human: recent.slice(index + 1).find(turn => turn.role === 'user')?.text,
+    claim: previous?.role === 'assistant' && reviewClaim(previous.text) ? previous : undefined,
+  };
+}
+
+export function rowReviewPrefilter(turns: readonly RowReviewTurn[], tables: readonly string[] = []) {
+  const { latest, human, claim } = latestRequest(turns);
   const rowContext = (text: string) =>
     rowChange.test(text) || insert.test(text) || tables.some(table => mentionsTable(text, table));
   if (
     human &&
     rowContext(human) &&
-    previous?.role === 'assistant' &&
-    reviewClaim(previous.text) &&
-    !previous.rowReviews?.some(receipt => rowReviewMatches(human, receipt.input, receipt.table))
+    claim &&
+    !claim.rowReviews?.some(receipt => rowReviewMatches(human, receipt.input, receipt.table))
   )
     return `${human}\n${latest}`;
   return rowContext(latest) && asksToSeeRowsFirst(latest, tables) ? latest : undefined;
 }
+
+const rowWord = '(?:rows?|items?|records?|entr(?:y|ies)|lines?)';
+const change = '(?:add|insert|append|put|create|prepare|draft|propose)';
+const built = '(?:agent|workflow|automation|app|skill|bot|assistant|routine)s?';
+const buildRequest = new RegExp(
+  String.raw`\b(?:build|create|make|set\s+up|design|write|draft|update|change|edit)\s+(?:(?!(?:tables?|in|into|to|for|\d+|${rowWord})\b)[\w'’-]+\s+){0,5}?${built}\b(?!\s+(?:(?!(?:to|that|which|and)\b)\w+\s+){0,2}?(?:tables?|status|field|column|${rowWord})\b)(?!\s+(?:in|into)\s+[^.!?\n]*\btable\b)`,
+  'i',
+);
+const severalRows = String.raw`(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[2-9]|\d{2,}|this|these|those|the\s+following)\s+(?:[\w-]+\s+){0,2}?${rowWord}\b`;
+const separateRows = new RegExp(
+  [
+    String.raw`\b(?:also|separately|as\s+well|in\s+addition|plus)\b[^.!?\n]*\b${change}\b(?!\s+(?:an?\s+|the\s+|another\s+)?(?:\w+\s+)?(?:step|trigger|field|input|button|page|tool)s?\b)`,
+    String.raw`\b${change}\s+(?:me\s+)?${severalRows}`,
+    String.raw`\b${rowWord}\b[^.!?\n]*\b(?:for\s+(?:my|our)\s+(?:review|approval)|for\s+me\s+to\s+(?:review|check|approve)|let\s+me\s+(?:review|check|see|approve)|show\s+me)\b`,
+    String.raw`\b(?:let\s+me\s+(?:review|check|see|approve)|show\s+me)\b[^.!?\n]*\b${rowWord}\b`,
+  ].join('|'),
+  'i',
+);
+const builtDetail = new RegExp(
+  String.raw`\b${built}\s+(?:that|which|to)\b(?:(?!\balso\b|\b${change}\s+(?:me\s+)?${severalRows})[^.!?\n])*`,
+  'gi',
+);
+
+export const asksToBuild = (turns: readonly RowReviewTurn[]) => {
+  const { latest, human, claim } = latestRequest(turns);
+  const text = spoken(claim && human ? `${human}\n${latest}` : latest);
+  if (!buildRequest.test(text)) return undefined;
+  return separateRows.test(withoutBuiltBehavior(text).replace(builtDetail, ' ')) ? 'with-rows' : 'only';
+};
 
 const reviewNoun = String.raw`(?:approvals?|reviews?|confirmation|permission|sign[\s-]?off|ok|go[\s-]?ahead)`;
 const reviewVerb = '(?:approve|review|confirm|check|sign[\\s-]?off)';

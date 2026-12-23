@@ -29,7 +29,7 @@ const negated = String.raw`(?:don['’]t|do\s+not|never|without)\s+(?:(?:actuall
 const clauseEnd = String.raw`(?=\s*(?:[.,;!?)]|$)|\s+(?:yet|until|till|before|unless|without|but|and|or|for\s+now|right\s+now|just|to|on|in)\b)`;
 const pronoun = String.raw`(?:it|this|that|them|these|those|anything)`;
 
-const withoutBuiltBehavior = (text: string) => (builtKind.test(text) ? text.replace(builtBehavior, ' ') : text);
+export const withoutBuiltBehavior = (text: string) => (builtKind.test(text) ? text.replace(builtBehavior, ' ') : text);
 const beforeActing = String.raw`(?:first(?=\s*(?:[.,;:!?)]|$)|\s+(?:and|then|before|so|please)\b)|before(?=\s*(?:[.,;:!?)]|$)|\s+(?:you|it|that|this|they|we|any\w*|\w+ing)\b))`;
 
 const waitForPerson = new RegExp(

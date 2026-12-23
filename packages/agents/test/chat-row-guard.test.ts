@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { earlierRowWrites, namesTable, waitingCardChange } from '../src/chat-row-guard.ts';
-import { rowReviewPrefilter } from '../src/row-review-request.ts';
+import { asksToBuild, rowReviewPrefilter } from '../src/row-review-request.ts';
 
 test('row review prefilter needs row context, including a known table name', () => {
   for (const text of ['Review my quarterly plan.', 'Draft an email.', 'Look up the weather.', 'Check my calendar.'])
@@ -50,6 +50,35 @@ test('a real or unclear request to see rows first still asks for the review card
     'Run the Quotes rows past me first.',
   ])
     assert.equal(rowReviewPrefilter([{ role: 'user', text }], ['Quotes']), text, text);
+});
+
+test('building something that changes rows later is told apart from asking for rows now', () => {
+  const kind = text => asksToBuild([{ role: 'user', text }]);
+  for (const text of [
+    'Build a workflow that adds a row to Quotes and asks for my approval.',
+    'Create an agent. It should draft three rows in Quotes for my review.',
+    'Make me an app to review rows in Quotes.',
+    'Set up an automation. Ask me to confirm, then add a row to Quotes.',
+    'Build a workflow and also add a step that creates a row.',
+    'Build a workflow called "Draft three rows for my review".',
+  ])
+    assert.equal(kind(text), 'only', text);
+  for (const text of [
+    'Build a workflow and draft three rows in Quotes for my review.',
+    'Draft three rows in Quotes for me to review, then build a workflow.',
+    'Create an agent that answers quotes. Also add Harbour Foods to Quotes, but let me approve it first.',
+    'Build a workflow that emails me and add these rows to Quotes for review.',
+    'Create an agent. Add a row to Quotes for my review.',
+  ])
+    assert.equal(kind(text), 'with-rows', text);
+  for (const text of [
+    'Draft three rows for me to review.',
+    'Create a row in the Apps table for my review.',
+    'Create 3 apps in the Apps table for my review.',
+    'Draft a workflow entry in Quotes.',
+    'Update the app status in Quotes and show me first.',
+  ])
+    assert.equal(kind(text), undefined, text);
 });
 
 test('only the immediately preceding unbacked assistant proposal continues a row review', () => {

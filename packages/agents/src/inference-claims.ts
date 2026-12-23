@@ -1040,6 +1040,8 @@ export const rowRequest =
   /\b(?:add|insert|append|put|include|create|prepare|draft|propose|generate|change|update|edit|set|delete|remove)\b[^.?!]*\b(?:rows?|items?|records?|entr(?:y|ies)|lines?)\b/i;
 export const rowReviewStoppedReply =
   "I couldn't prepare the review card, so no rows were changed. Ask me to try again.";
+export const otherCardKept = 'The other card in this chat is not affected.';
+export const rowReviewStoppedBesideCard = `I couldn't prepare the review card for the rows, so no rows were changed. Ask me to try again. ${otherCardKept}`;
 
 export function rowReviewReceipt(result: ToolResult, items: readonly LoopItem[]) {
   if (!madeCard(result)) return false;

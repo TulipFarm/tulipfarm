@@ -1840,6 +1840,98 @@ test('a reply that keeps claiming a card no tool made ends with a plain account 
   assert.deepEqual(outcomes, ['continue', 'continue', 'continue', 'exhausted']);
 });
 
+const buildRequest =
+  'Build a workflow called Request a quote. I start it by hand and enter a shipment, a carrier, and the number of pallets. Ask me to confirm, then add the request to the Quotes table with Status set to Requested. Don’t activate it yet.';
+const workflowReply = 'The workflow is ready for you to review.';
+
+async function buildWithRowCheck(t, messages, replies, writes) {
+  const requests = [];
+  let workflowCards = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (isCompletionRequest(body))
+      return Response.json(selectReply('azure', { ...verdict(), rowReviewRequested: true }));
+    requests.push(body);
+    return Response.json(nativeReply('azure', replies.shift() ?? { text: 'All set.' }));
+  });
+  const result = await inferWithTools(
+    nativeRoutes.azure,
+    messages,
+    async call => {
+      if (call.tool !== 'workflows.draft') return writes ?? assert.fail(`Unexpected ${call.tool}`);
+      workflowCards++;
+      return { draftId: 'workflow-draft', digest: 'digest', status: 'review-required' };
+    },
+    undefined,
+    false,
+    null,
+    {
+      preloadedTools: ['workflows.draft', 'schema.inspect', 'rows.create.batch'],
+      reviewCards: async refs =>
+        refs.map(reference => ({ reference, status: 'pending', summary: 'A row card is ready.' })),
+    },
+  );
+  assert.equal(workflowCards, 1);
+  return { text: result.text, requests };
+}
+
+const draftWorkflow = { calls: [use('workflows.draft', { definition: '{}', activate: false })] };
+
+test('a workflow build that adds rows when it runs ends with its workflow card, not a missing row card', async t => {
+  const built = await buildWithRowCheck(
+    t,
+    [{ role: 'user', text: buildRequest }],
+    [draftWorkflow, { text: workflowReply }],
+  );
+  assert.equal(built.text, workflowReply);
+  assert.doesNotMatch(JSON.stringify(built.requests), /row-review receipt/);
+});
+
+test('a retried workflow build is not treated as a retried row review', async t => {
+  const built = await buildWithRowCheck(
+    t,
+    [
+      { role: 'user', text: `${buildRequest} It adds one row for each request.` },
+      { role: 'assistant', text: 'The workflow review card is ready.' },
+      { role: 'user', text: 'I don’t see it. Try again.' },
+    ],
+    [draftWorkflow, { text: workflowReply }],
+  );
+  assert.equal(built.text, workflowReply);
+});
+
+test('a request for a workflow and rows still needs the row card and never denies the workflow card', async t => {
+  const both = `${buildRequest} Also draft three rows in Quotes for me to review.`;
+  const attempts = [{ text: 'All set.' }, { text: 'All set.' }, { text: 'All set.' }];
+  const missing = await buildWithRowCheck(t, [{ role: 'user', text: both }], [draftWorkflow, ...attempts]);
+  assert.match(JSON.stringify(missing.requests), /row-review receipt/);
+  assert.equal(
+    missing.text,
+    "I couldn't prepare the review card for the rows, so no rows were changed. Ask me to try again. The other card in this chat is not affected.",
+  );
+  t.mock.restoreAll();
+
+  const tableId = '00000000-0000-4000-8000-000000000001';
+  const fieldId = '00000000-0000-4000-8000-000000000002';
+  const values = { [fieldId]: { kind: 'text', value: 'Harbour Foods' } };
+  const written = await buildWithRowCheck(
+    t,
+    [{ role: 'user', text: both }],
+    [
+      draftWorkflow,
+      {
+        calls: [use('rows.create.batch', { tableId, expectedAppliedRevision: 'a'.repeat(40), rows: [{ values }] })],
+      },
+      ...attempts,
+    ],
+    { records: [{ id: 'written', values }] },
+  );
+  assert.equal(
+    written.text,
+    'Harbour Foods was added to the table. That change has no review card. The other card in this chat is not affected.',
+  );
+});
+
 for (const model of ['grok-4.3', 'Kimi-K2.6'])
   for (const sse of [false, true])
     test(`${model} ${sse ? 'SSE' : 'JSON'} keeps the page answer beside the receipt-based row outcome`, async t => {

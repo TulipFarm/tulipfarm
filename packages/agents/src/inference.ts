@@ -47,6 +47,7 @@ import { reviewCardReference, type ReviewCardReference, type ReviewCardState } f
 import {
   mentionsTable,
   rowReviewMatches,
+  asksToBuild,
   rowReviewPrefilter,
   tableCreationRequest as tableRequest,
 } from './row-review-request.ts';
@@ -226,6 +227,8 @@ import {
   cardsForRequest,
   waitingCardMisdescribed,
   rowRequest,
+  otherCardKept,
+  rowReviewStoppedBesideCard,
   rowReviewStoppedReply,
   rowReviewReceipt,
   rowReviewClarification,
@@ -375,8 +378,10 @@ export async function inferWithTools(
   const items: LoopItem[] = messages.map(turn => ({ kind: 'turn', turn }));
   const latest = [...messages].reverse().find(turn => turn.role === 'user');
   const latestSource = [...sourceMessages].reverse().find(turn => turn.role === 'user');
+  const buildRequested = asksToBuild(sourceMessages.map(textTurn));
   const rowReviewAllowed =
-    tools?.permissionMode !== 'auto' || asksForPreview(latestSource ? textTurn(latestSource).text : '');
+    buildRequested !== 'only' &&
+    (tools?.permissionMode !== 'auto' || asksForPreview(latestSource ? textTurn(latestSource).text : ''));
   let rowReviewCandidate = rowReviewAllowed ? rowReviewPrefilter(sourceMessages.map(textTurn)) : undefined;
   let request = rowReviewCandidate ?? (latest ? textTurn(latest).text : '');
   let rowReviewRequested = false;
@@ -694,12 +699,17 @@ export async function inferWithTools(
     if (rowReviewRequested && !rowReviewMade() && !rowReviewClarification(text, items)) {
       const written = writtenRows(items);
       const held = heldBackWrites(items)[0];
+      const otherCard = cardInReply(items);
       return completeReply(
         held
           ? [written, heldBackReply(held, request)].filter(Boolean).join(' ')
           : written
-            ? `${written} ${noCardReply((await tools?.waitingCards?.()) ?? 0)}`
-            : rowReviewStoppedReply,
+            ? otherCard
+              ? `${written} That change has no review card. ${otherCardKept}`
+              : `${written} ${noCardReply((await tools?.waitingCards?.()) ?? 0)}`
+            : otherCard && buildRequested
+              ? rowReviewStoppedBesideCard
+              : rowReviewStoppedReply,
         true,
       );
     }
