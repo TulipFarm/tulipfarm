@@ -98,7 +98,7 @@ export const toolLabels: Record<ReturnType<typeof toolNameSchema.parse>, string>
   'workflows.read': 'Read a workflow',
   'workflows.runs': 'List workflow runs',
   'workflows.run': 'Read a workflow run',
-  'workflows.providers': 'List workflow providers',
+  'workflows.providers': 'List workflow sources',
   'workflows.retry': 'Retry a workflow run',
   'workflows.start': 'Start a workflow',
   'workflows.cancel': 'Cancel a workflow run',
