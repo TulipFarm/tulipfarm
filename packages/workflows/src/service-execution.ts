@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { AccessDenied, type AuthorizationTransaction } from '@tulipfarm/access';
-import { hasGrant, workflowDeclinedRunsCommonVersion } from './authorization.ts';
+import { hasGrant, recordsDeclines } from './authorization.ts';
 import { log } from '@tulipfarm/observability';
 import {
   isTableStep,
@@ -304,7 +304,7 @@ export function createWorkflowExecution(deps: {
         if (!next) {
           const [status, error] = !declined
             ? ['completed', null]
-            : tx.commonVersion >= workflowDeclinedRunsCommonVersion
+            : recordsDeclines(tx)
               ? ['declined', null]
               : ['cancelled', 'request-declined'];
           await tx.client.query(

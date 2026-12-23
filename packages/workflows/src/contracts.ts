@@ -476,6 +476,10 @@ function chosenGates(steps: Step[], outputs: Map<string, z.infer<typeof payloadS
   }
   return chosen;
 }
+function oppositeGate(gate: string) {
+  const [step, branch] = gate.split(':');
+  return `${step}:${branch === 'ifMet' ? 'otherwise' : 'ifMet'}`;
+}
 const declinedOutputSchema = z.object({ approved: z.literal(false) });
 function readsDecision(
   steps: Map<string, Step>,
@@ -511,7 +515,7 @@ export function declinedStep(steps: Step[], outputs: Map<string, z.infer<typeof 
         !steps.some(
           step =>
             step.kind === 'condition' &&
-            [...(gates.get(step.id) ?? [])].every(gate => chosen.has(gate)) &&
+            ![...(gates.get(step.id) ?? [])].some(gate => chosen.has(oppositeGate(gate))) &&
             stepValues(step).some(value => readsDecision(byId, value, request.id)),
         ),
     ) ?? null

@@ -112,7 +112,18 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       note('always'),
     ]);
     const unreached = await answer(skipped, declined);
-    assert.deepEqual([unreached.status, steps(unreached)], ['declined', ['confirm']]);
+    assert.deepEqual([unreached.status, steps(unreached)], ['declined', ['confirm', 'gate']]);
+  });
+
+  await t.test('a condition inside an undecided branch still handles the decline', async () => {
+    const id = await create([
+      ask,
+      { ...choose('gate', literal(true)), ifMet: ['decide'], otherwise: [] },
+      choose('decide', from('confirm', 'approved')),
+      ...branches,
+    ]);
+    const no = await answer(id, declined);
+    assert.deepEqual([no.status, steps(no)], ['completed', ['confirm', 'gate', 'decide', 'skip_row']]);
   });
 
   await t.test('a decline is a normal ending, so it breaks a streak of failures', async () => {

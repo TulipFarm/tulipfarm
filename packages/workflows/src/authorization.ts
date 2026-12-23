@@ -17,7 +17,8 @@ import { recordRecommendationChange, recommendationsInstalled } from '@tulipfarm
 export type WorkflowTransaction = AuthorizationTransaction & { commonVersion: number };
 export const workflowTriggersCommonVersion = 48;
 export const workflowActiveSponsorshipCommonVersion = 61;
-export const workflowDeclinedRunsCommonVersion = 179;
+const workflowDeclinedRunsCommonVersion = 179;
+export const recordsDeclines = (tx: WorkflowTransaction) => tx.commonVersion >= workflowDeclinedRunsCommonVersion;
 export const workflowCompatibility = Object.freeze({
   minimum: workflowTriggersCommonVersion,
   maximum: commonCompatibility.maximum,

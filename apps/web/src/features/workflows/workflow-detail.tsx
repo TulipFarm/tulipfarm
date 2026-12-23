@@ -19,7 +19,7 @@ import { workflowRequest } from './api';
 import { useWorkflowDefinition, useWorkflowRun } from './queries';
 import { NamedWorkflowViewer } from './named-viewer';
 import { runStepProgress, workflowRunStates } from './run-projection';
-import { inputErrorNote, runErrorNote, runNote, stepNote, stepStatusLabel } from './run-notes';
+import { declinedReceipt, inputErrorNote, runErrorNote, runNote, stepNote, stepStatusLabel } from './run-notes';
 import { extractStepFailureMessage } from './failure-guidance';
 import { startedByPerson } from './triggers';
 import { formatWorkflowTime } from './format-time';
@@ -387,7 +387,7 @@ function WorkflowRunSteps({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-medium text-foreground">{step.stepId.replaceAll('_', ' ')}</p>
               <span className="text-xs text-muted-foreground">
-                {stepStatusLabel(run.status, step.status, step === run.steps.at(-1))}
+                {stepStatusLabel(run.status, step.status, step === declinedReceipt(run))}
               </span>
             </div>
             {stepNote(step.output) && <p className="text-xs text-muted-foreground">{stepNote(step.output)}</p>}

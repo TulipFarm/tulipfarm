@@ -14,7 +14,7 @@ import {
   readableWorkflow,
   requireGrant,
   requireSponsor,
-  workflowDeclinedRunsCommonVersion,
+  recordsDeclines,
 } from './authorization.ts';
 import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import {
@@ -643,7 +643,7 @@ export function createWorkflowQueries(deps: {
   async function runReceipts(tx: WorkflowTransaction, actor: HumanActor, runId: string) {
     const rows = (
       await tx.client.query(
-        `SELECT s.step_id AS "stepId",s.ordinal,s.status,s.output,s.prompt,${tx.commonVersion >= workflowDeclinedRunsCommonVersion ? `(SELECT jsonb_build_object('id',p.id,'userId',p.user_id,'name','Workspace member') FROM ${table(tx, 'tf_memberships')} p WHERE p.id=s.responded_by)` : 'NULL'} AS "respondedBy",(SELECT e->>'kind' FROM jsonb_array_elements(d.definition->'steps') e WHERE e->>'id'=s.step_id LIMIT 1) AS kind,CASE WHEN EXISTS (SELECT 1 FROM jsonb_array_elements(d.definition->'steps') e WHERE e->>'id'=s.step_id AND e->>'kind' IN ('delay','wait-until')) THEN ${utcInstant('s.due_at')} END AS "dueAt" FROM ${table(tx, 'tf_workflow_steps')} s JOIN ${table(tx, 'tf_workflow_runs')} r ON r.id=s.run_id JOIN ${table(tx, 'tf_workflow_revisions')} d ON d.workflow_id=r.workflow_id AND d.id=r.revision WHERE s.run_id=$1 ORDER BY s.ordinal`,
+        `SELECT s.step_id AS "stepId",s.ordinal,s.status,s.output,s.prompt,${recordsDeclines(tx) ? `(SELECT jsonb_build_object('id',p.id,'userId',p.user_id,'name','Workspace member') FROM ${table(tx, 'tf_memberships')} p WHERE p.id=s.responded_by)` : 'NULL'} AS "respondedBy",(SELECT e->>'kind' FROM jsonb_array_elements(d.definition->'steps') e WHERE e->>'id'=s.step_id LIMIT 1) AS kind,CASE WHEN EXISTS (SELECT 1 FROM jsonb_array_elements(d.definition->'steps') e WHERE e->>'id'=s.step_id AND e->>'kind' IN ('delay','wait-until')) THEN ${utcInstant('s.due_at')} END AS "dueAt" FROM ${table(tx, 'tf_workflow_steps')} s JOIN ${table(tx, 'tf_workflow_runs')} r ON r.id=s.run_id JOIN ${table(tx, 'tf_workflow_revisions')} d ON d.workflow_id=r.workflow_id AND d.id=r.revision WHERE s.run_id=$1 ORDER BY s.ordinal`,
         [runId],
       )
     ).rows;

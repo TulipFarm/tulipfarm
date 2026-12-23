@@ -177,6 +177,12 @@ test('a declined run names who declined it and where it stopped', () => {
     runNote({ ...run, steps: [{ ...step, output: { withheld: 'source-access' }, respondedBy: null }] }),
     'The request was declined at confirm row. No later steps ran.',
   );
+  const kept = { ...step, stepId: 'add_row', ordinal: 1, output: { note: 'kept' }, prompt: null, respondedBy: null };
+  assert.equal(
+    runNote({ ...run, steps: [step, kept] }),
+    'Mia Member declined the request at confirm row. No later steps ran.',
+    'a resumed run can keep later steps from the run it continues',
+  );
   assert.equal(stepStatusLabel('declined', 'completed', true), 'Declined');
   assert.equal(stepStatusLabel('declined', 'completed', false), 'Completed');
 });

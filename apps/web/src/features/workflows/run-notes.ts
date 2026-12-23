@@ -38,12 +38,23 @@ const when = (iso: string) =>
     timeZoneName: 'short',
   });
 
+type Receipt = z.infer<typeof receiptSchema>;
+const declinedOutput = z.object({ approved: z.literal(false) });
+
+export function declinedReceipt(run: Pick<z.infer<typeof runSchema>, 'status'> & { steps?: Receipt[] }) {
+  if (run.status !== 'declined') return undefined;
+  return (
+    run.steps?.filter(step => step.respondedBy && declinedOutput.safeParse(step.output).success).at(-1) ??
+    run.steps?.at(-1)
+  );
+}
+
 export function runNote(
   run: Pick<z.infer<typeof runSchema>, 'source' | 'status' | 'input' | 'error'> & {
-    steps?: z.infer<typeof receiptSchema>[];
+    steps?: Receipt[];
   },
 ) {
-  const declined = run.status === 'declined' ? run.steps?.at(-1) : undefined;
+  const declined = declinedReceipt(run);
   if (declined) {
     const step = declined.stepId.replaceAll('_', ' ');
     return `${declined.respondedBy ? `${declined.respondedBy.name} declined the request` : 'The request was declined'} at ${step}. No later steps ran.`;
@@ -206,8 +217,8 @@ type RunStatus = z.infer<typeof runSchema>['status'];
 
 export const runIsLive = (status: RunStatus) => unfinishedStatuses.some(live => live === status);
 
-export function stepStatusLabel(runStatus: RunStatus, stepStatus: 'waiting' | 'completed', last = false) {
-  if (stepStatus === 'completed') return runStatus === 'declined' && last ? 'Declined' : 'Completed';
+export function stepStatusLabel(runStatus: RunStatus, stepStatus: 'waiting' | 'completed', declined = false) {
+  if (stepStatus === 'completed') return declined ? 'Declined' : 'Completed';
   if (runIsLive(runStatus)) return 'Waiting';
   return runStatus === 'failed' ? 'Failed' : runStatus === 'cancelled' ? 'Cancelled' : 'Stopped';
 }
