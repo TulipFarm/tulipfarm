@@ -587,19 +587,6 @@ export async function runAppHarnessTurn(
   const baseProfile = input.configuration
     ? resolveExecutionProfileForMemory(input.configuration, { memoryMiB: input.memoryMiB, cpuMillis: input.cpuMillis })
     : (backend.descriptor.profiles[0] ?? { id: 'default', resources: { kind: 'shared' as const } });
-  if (backend.descriptor.templates && !backend.descriptor.templates.includes(input.harness)) {
-    const error = `${appHarnessLabels[input.harness]} is not available in this deployment's coding sandboxes (missing template "${input.harness}").`;
-    return {
-      status: 'failed',
-      harness: input.harness,
-      summary: error,
-      changedFiles: [],
-      commitSha: null,
-      buildPassed: false,
-      usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 },
-      error,
-    };
-  }
   const profile = { ...baseProfile, template: input.harness };
   const controller = new AbortController();
   const op = { signal: controller.signal };
@@ -612,6 +599,20 @@ export async function runAppHarnessTurn(
       'harness.stage': stage,
       ...attributes,
     });
+  if (backend.descriptor.templates && !backend.descriptor.templates.includes(input.harness)) {
+    const error = `${appHarnessLabels[input.harness]} is not available in this deployment's coding sandboxes (missing template "${input.harness}").`;
+    report('failed');
+    return {
+      status: 'failed',
+      harness: input.harness,
+      summary: error,
+      changedFiles: [],
+      commitSha: null,
+      buildPassed: false,
+      usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 },
+      error,
+    };
+  }
 
   let totalUsage: AppHarnessUsage = {
     inputTokens: 0,
@@ -662,6 +663,7 @@ export async function runAppHarnessTurn(
     controller.abort();
   }, timeoutMs);
   const onAbort = () => {
+    if (timedOut) return;
     cancelled = true;
     if (running) void backend.stopJob(job, { signal: new AbortController().signal }).catch(() => undefined);
     else controller.abort();
@@ -702,6 +704,7 @@ export async function runAppHarnessTurn(
         },
         op,
       );
+      controller.signal.throwIfAborted();
     }
     stage = 'start';
     await backend.startJob(
@@ -737,6 +740,7 @@ export async function runAppHarnessTurn(
       if (current.state !== 'running') break;
       await new Promise(resolve => setTimeout(resolve, 150));
     }
+    running = false;
     if (lineBuffer.trim()) {
       await processLine(lineBuffer);
     }
