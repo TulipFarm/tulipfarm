@@ -126,6 +126,22 @@ for (const { name, operationId, url, register, body } of largeReads)
     assert.deepEqual(compiled, []);
   });
 
+test('an agent chat turn that called a tool outside the task call list is readable with its input', async t => {
+  const chat = largeReads.find(read => read.operationId === 'getAgentChatTurnV1');
+  const call = { tool: 'memory.read', path: '/profile.md' };
+  const app = Fastify({ schemaController: { compilersFactory: { buildSerializer: lazySerializers() } } });
+  app.addHook('onRoute', route => {
+    if (route.schema?.operationId === chat.operationId)
+      route.handler = async () => ({ ...chat.body, status: 'tool', text: null, call });
+  });
+  chat.register(app);
+  t.after(() => app.close());
+
+  const response = await app.inject(chat.url);
+  assert.equal(response.statusCode, 200, response.body);
+  assert.deepEqual(response.json().call, call);
+});
+
 test('an agent chat turn its schema cannot describe is a server failure, not an invalid request', async t => {
   const chat = largeReads.find(read => read.operationId === 'getAgentChatTurnV1');
   const app = Fastify({ schemaController: { compilersFactory: { buildSerializer: lazySerializers() } } });
