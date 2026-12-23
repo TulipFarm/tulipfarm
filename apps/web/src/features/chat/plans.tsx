@@ -1177,6 +1177,7 @@ function PlanControls({
         | 'contentRevision'
         | 'approval'
         | 'awaitingApproval'
+        | 'autoReview'
         | 'changesSinceApproval'
         | 'planning'
         | 'tasks'
@@ -1199,7 +1200,7 @@ function PlanControls({
     !!current &&
     budget.toolCalls === current.toolCalls &&
     budget.activeMilliseconds === current.activeMilliseconds;
-  const unapproved = !!revision && view.approval?.revision !== revision;
+  const unapproved = !view.autoReview && !!revision && view.approval?.revision !== revision;
   const approve = () =>
     revision &&
     void run({

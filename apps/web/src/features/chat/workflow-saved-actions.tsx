@@ -25,6 +25,9 @@ export function WorkflowSavedActions({
     null,
   );
   const active = !!workflow?.enabled && workflow.activeRevision === outcome.revision;
+  const settled = workflow
+    ? active || (workflow.enabled && workflow.activeRevision === workflow.revision)
+    : outcome.activation === 'activated';
   const reason = !workflow
     ? read.state.kind === 'loading'
       ? 'Loading workflow...'
@@ -75,7 +78,7 @@ export function WorkflowSavedActions({
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-2">
-        {!active && (
+        {!settled && (
           <Button
             pendingLabel="Activating workflow..."
             state={busy ? { kind: 'busy' } : reason ? { kind: 'blocked', reason } : { kind: 'ready' }}

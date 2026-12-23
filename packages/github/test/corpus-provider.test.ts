@@ -407,6 +407,28 @@ test('access reports the reader own current repository access without throwing f
   );
 });
 
+test('an empty repository and one the reader cannot open are normal answers, not logged failures', async t => {
+  const lines = [];
+  t.mock.method(process.stdout, 'write', line => {
+    lines.push(JSON.parse(line));
+    return true;
+  });
+  const { provider, binding, repo, github } = setup();
+  repo.files.clear();
+  await listAll(provider, binding, '7001', { ...selection, kinds: ['docs'] });
+  repo.readers.delete(101);
+  assert.equal((await provider.access(workspaceId, 'reader', binding, '7001')).readable, false);
+  assert.deepEqual(lines, []);
+  repo.readers.add(101);
+  github.state.failure = (_user, path) =>
+    path.includes('/commits/') ? new Response('PRIVATE PROVIDER BODY', { status: 404 }) : null;
+  await listAll(provider, binding, '7001', { ...selection, kinds: ['docs'] });
+  assert.deepEqual(
+    lines.map(line => [line['dependency.endpoint'], line['http.response.status_code']]),
+    [['github-head', 404]],
+  );
+});
+
 test('GitHub corpus failures log exact HTTP status and a fixed endpoint class without private request data', async t => {
   const lines = [];
   t.mock.method(process.stdout, 'write', line => {
@@ -414,10 +436,10 @@ test('GitHub corpus failures log exact HTTP status and a fixed endpoint class wi
     return true;
   });
   const { provider, binding, github } = setup();
-  github.state.failure = () => new Response('PRIVATE PROVIDER BODY', { status: 404 });
+  github.state.failure = () => new Response('PRIVATE PROVIDER BODY', { status: 403 });
   assert.equal((await provider.access(workspaceId, 'reader', binding, '7001')).readable, false);
   const [failure] = lines.filter(line => line.category === 'dependency');
-  assert.equal(failure['http.response.status_code'], 404);
+  assert.equal(failure['http.response.status_code'], 403);
   assert.equal(failure['dependency.endpoint'], 'github-repository');
   assert.equal(failure.operation, 'request');
   assert.equal(failure.status_class, '4xx');

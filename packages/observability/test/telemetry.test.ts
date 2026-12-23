@@ -694,6 +694,9 @@ test('HTTP, nested work and inference export counts, seconds, status and correla
       notFound,
     );
     assert.equal(notFound.bodyUsed, false);
+    await observeFetch('atlassian', 'request', async () => new Response(null, { status: 409 }), {
+      expectedStatuses: [409],
+    })(privateUrl, init);
     const sent = { id: 'PRIVATE_EMAIL_ID' };
     assert.equal(await observeDependency('email', 'send', async () => sent), sent);
     epoch += 20000;
@@ -1043,6 +1046,7 @@ test('HTTP, nested work and inference export counts, seconds, status and correla
         ['github', 'request', 'none', 'error', 1],
         ['slack', 'request', 'none', 'error', 1],
         ['github', 'request', '4xx', 'error', 1],
+        ['atlassian', 'request', '4xx', 'success', 1],
         ['email', 'send', 'none', 'success', 1],
       ],
     );

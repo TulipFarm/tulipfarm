@@ -3,6 +3,7 @@ import { derivedId } from './agent-trigger-workflows.ts';
 import { relation, type AgentTransaction, type AgentStorage } from './store.ts';
 import { createWorkspaceSkills } from './workspace-skills.ts';
 import { boundRuntime } from './task-approval-gate.ts';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 
 type Evidence = { user_id: string; membership_id: string; endpoint: string };
@@ -93,7 +94,8 @@ export async function saveProcedure(
   draft: Awaited<ReturnType<typeof repeatedProcedures>>[number],
 ) {
   await runtime.transaction(workspaceId, commonCompatibility, async tx => {
-    await createWorkspaceSkills(boundRuntime(tx, workspaceId)).save(workspaceId, draft.actor, draft.id, {
+    const skills = createWorkspaceSkills(boundRuntime(tx, workspaceId));
+    const saved = await skills.save(workspaceId, draft.actor, draft.id, {
       requestId: derivedId('learned-save', draft.id),
       expectedVersion: 0,
       definition: draft.definition,
@@ -102,6 +104,12 @@ export async function saveProcedure(
       `INSERT INTO ${relation(tx, 'tf_learned_skills')} (skill_id,endpoint) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
       [draft.id, draft.endpoint],
     );
+    if (await isAutoMode(tx))
+      await skills.review(workspaceId, draft.actor, draft.id, {
+        requestId: derivedId('learned-review', draft.id),
+        expectedVersion: saved.version,
+        revision: saved.savedRevision,
+      });
   });
 }
 

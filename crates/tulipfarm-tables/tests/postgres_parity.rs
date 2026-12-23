@@ -12,7 +12,7 @@ use tulipfarm_access::{
     require_table_permission, require_table_sources,
 };
 use tulipfarm_tables::definition::{TableDefinition, TableValues};
-use tulipfarm_tables::proposal_data::destination_audience;
+use tulipfarm_tables::proposal_data::{destination_audience, effective_proposal_sources};
 use tulipfarm_tables::store::{
     active_generation, lock_catalogs, lock_identities, persist_mutation, read_record, read_records,
     stage_transform_history,
@@ -572,6 +572,47 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
                     .await?
                     .is_none()
             );
+            let empty_digest = table_proposal_digest(&json!([]))?;
+            for (kind, auto) in [("archive", false), ("archive", true), ("restore", true)] {
+                let proposal_id = seed_proposal(
+                    &mut platform,
+                    schema,
+                    names.uuid,
+                    &admin_actor,
+                    vec![json!({
+                        "input": {"kind": kind, "tableId": table_id, "dependsOn": [], "expectedRevision": revision},
+                        "before": definition, "after": definition, "effectCount": 0, "effectsDigest": empty_digest,
+                        "freshnessDigest": empty_digest, "importSources": [],
+                    })],
+                    false,
+                )
+                .await?;
+                let policy = qualified(schema, "tf_action_review");
+                if !auto {
+                    platform
+                        .batch_execute(&format!("UPDATE {policy} SET mode='legacy' WHERE id=1"))
+                        .await?;
+                }
+                let mut outcome = AdvanceOutcome::More;
+                for _ in 0..10 {
+                    outcome = advance_table_proposal(
+                        &migration_url,
+                        &setup_workspace,
+                        proposal_id,
+                        &config,
+                    )
+                    .await?;
+                    if outcome != AdvanceOutcome::More {
+                        break;
+                    }
+                }
+                platform
+                    .batch_execute(&format!("UPDATE {policy} SET mode='auto' WHERE id=1"))
+                    .await?;
+                assert_eq!(outcome == AdvanceOutcome::Completed, auto, "{kind} {auto}");
+            }
+            earlier_chat_steps_advance_pins(&mut platform, schema, names.uuid, &admin_actor)
+                .await?;
         }
         for actor in [&admin_actor, &member] {
             let [suppliers, shipments] = ["Suppliers", "Shipments"].map(|label| {
@@ -1221,12 +1262,8 @@ async fn seed_creation(
     definitions: &[&TableDefinition],
     approved: bool,
 ) -> TestResult<Uuid> {
-    let proposal_id = Uuid::new_v4();
-    let conversation_id = Uuid::new_v4();
-    let turn_id = Uuid::new_v4();
-    let message_id = Uuid::new_v4();
     let empty_digest = table_proposal_digest(&json!([]))?;
-    let plans: Vec<Value> = definitions
+    let plans = definitions
         .iter()
         .map(|definition| {
             json!({
@@ -1237,6 +1274,77 @@ async fn seed_creation(
             })
         })
         .collect();
+    seed_proposal(client, schema, workspace_id, actor, plans, approved).await
+}
+
+async fn earlier_chat_steps_advance_pins(
+    platform: &mut Client,
+    schema: &str,
+    workspace_id: Uuid,
+    actor: &HumanActor,
+) -> TestResult {
+    let table_id = Uuid::new_v4();
+    let change = |from: &str| {
+        vec![json!({"input": {"kind": "schema", "tableId": table_id, "expectedRevision": from}})]
+    };
+    let first = seed_proposal(platform, schema, workspace_id, actor, change("r1"), true).await?;
+    let second = seed_proposal(platform, schema, workspace_id, actor, change("r2"), true).await?;
+    let own = seed_proposal(platform, schema, workspace_id, actor, change("r1"), true).await?;
+    let tx = platform.transaction().await?;
+    for (proposal_id, phase, revision) in [(first, "completed", "r2"), (second, "copying", "r3")] {
+        tx.execute(
+            &format!(
+                "INSERT INTO {}(proposal_id,table_id,id,phase,publication_id,revision) VALUES($1,$2,$3,$4,$5,$6)",
+                qualified(schema, "tf_table_executions")
+            ),
+            &[&proposal_id, &table_id, &Uuid::new_v4(), &phase, &Uuid::new_v4(), &revision],
+        )
+        .await?;
+    }
+    let sources = ["table-schema", "table-rows"]
+        .map(|kind| json!({"kind": kind, "tableId": table_id, "revision": "r1"}));
+    let plans = change("r1");
+    let pins = |resolved: Vec<Value>| {
+        resolved
+            .iter()
+            .map(|source| source["revision"].as_str().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        pins(effective_proposal_sources(&tx, schema, own, &plans, &sources).await?),
+        ["r1", "r1"],
+        "another chat's change still blocks"
+    );
+    let proposals = qualified(schema, "tf_table_proposals");
+    tx.execute(
+        &format!(
+            "UPDATE {proposals} p SET conversation_id=own.conversation_id,turn_id=own.turn_id \
+             FROM {proposals} own WHERE own.id=$1 AND p.id=ANY($2)"
+        ),
+        &[&own, &vec![first, second]],
+    )
+    .await?;
+    assert_eq!(
+        pins(effective_proposal_sources(&tx, schema, own, &plans, &sources).await?),
+        ["r3", "r2"],
+        "rows wait for a completed change"
+    );
+    tx.rollback().await?;
+    Ok(())
+}
+
+async fn seed_proposal(
+    client: &mut Client,
+    schema: &str,
+    workspace_id: Uuid,
+    actor: &HumanActor,
+    plans: Vec<Value>,
+    approved: bool,
+) -> TestResult<Uuid> {
+    let proposal_id = Uuid::new_v4();
+    let conversation_id = Uuid::new_v4();
+    let turn_id = Uuid::new_v4();
+    let message_id = Uuid::new_v4();
     let manifest = json!({
         "formatVersion": 1, "id": proposal_id, "workspaceId": workspace_id,
         "requester": {"kind": "human", "userId": actor.user_id, "membershipId": actor.membership_id},

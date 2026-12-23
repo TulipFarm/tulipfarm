@@ -1712,12 +1712,16 @@ export function createBackgroundJob(job: BackgroundJob, intervalSeconds: number)
 
 export type DependencyProvider = 'google' | 'github' | 'slack' | 'atlassian' | 'social' | 'mcp' | 'email' | 'turnstile';
 export type DependencyOperation = 'request' | 'oauth' | 'rpc' | 'send' | 'verify' | 'download';
+export type DependencyDiagnostics = {
+  endpoint?: DependencyEndpoint;
+  expectedStatuses?: readonly number[] | undefined;
+};
 export async function observeDependency<T>(
   provider: DependencyProvider,
   operation: DependencyOperation,
   call: () => Promise<T>,
   statusOf: (result: T) => number | undefined = () => undefined,
-  diagnostics: { endpoint?: DependencyEndpoint } = {},
+  diagnostics: DependencyDiagnostics = {},
 ): Promise<T> {
   const attributes = {
     provider,
@@ -1741,7 +1745,10 @@ export async function observeDependency<T>(
         if (typeof status === 'number' && safeDiagnosticNumber('http.response.status_code', status)) {
           statusCode = status;
         }
-        outcome = status !== undefined && status >= 400 ? 'error' : 'success';
+        outcome =
+          status !== undefined && status >= 400 && !diagnostics.expectedStatuses?.includes(status)
+            ? 'error'
+            : 'success';
         return result;
       } finally {
         const seconds = (performance.now() - start) / 1000;
@@ -1770,7 +1777,7 @@ export function observeFetch(
   provider: DependencyProvider,
   operation: DependencyOperation,
   fetcher: typeof fetch = globalThis.fetch,
-  diagnostics: { endpoint?: DependencyEndpoint } = {},
+  diagnostics: DependencyDiagnostics = {},
 ): typeof fetch {
   return (input, init) =>
     dependencyFetchContext.getStore()

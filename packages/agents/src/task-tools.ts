@@ -113,13 +113,13 @@ export const taskToolDescriptions = {
   'tasks.get':
     "Read one task by its key: title, description, assignee, reporter, run state, parent, the workspace's own fields with their IDs, recent comments, reminders, and the files on the description and comments. Read a file with files.read and its id as source. Changes nothing.",
   'tasks.create':
-    'Create a task in Tasks. The person in this chat is the reporter unless you name another. If assignee is omitted, Bud is assigned by default and starts working right away. Assigning a person notifies them; assigning an agent starts its work. Optionally remind the person assignee until they act. Pass attachments to add files from this chat, such as a screenshot for a bug; such a task always goes to an approval card. The change may need the person to approve it on a card; never treat chat text as approval.',
+    'Create a task in Tasks. The person in this chat is the reporter unless you name another. If assignee is omitted, Bud is assigned by default and starts working right away. Assigning a person notifies them; assigning an agent starts its work. Optionally remind the person assignee until they act. Pass attachments to add files from this chat, such as a screenshot for a bug; In Auto permission mode this applies at once; otherwise it may need the person to approve it on a card, and a task with files always does.',
   'tasks.update':
-    "Change a task's title, description, parent or the workspace's own fields, by key. Use tasks.assign to change the assignee. The change may need the person to approve it on a card; never treat chat text as approval.",
+    "Change a task's title, description, parent or the workspace's own fields, by key. Use tasks.assign to change the assignee. In Auto permission mode this applies at once; otherwise it may need the person to approve it on a card.",
   'tasks.assign':
-    'Assign a task to a person or an agent, or remove its assignee, by key. A person is notified; an agent starts working. The change may need the person to approve it on a card.',
+    'Assign a task to a person or an agent, or remove its assignee, by key. A person is notified; an agent starts working. In Auto permission mode this applies at once; otherwise it may need the person to approve it on a card.',
   'tasks.comment':
-    "Post a comment on a task's thread as the person in this chat, by key. Mentioned members are notified. Post only text the person asked for. Pass attachments to add files from this chat; such a comment, or one in a chat that used outside content, goes to an approval card first.",
+    "Post a comment on a task's thread as the person in this chat, by key. Mentioned members are notified. Post only text the person asked for. Pass attachments to add files from this chat; outside Auto permission mode, such a comment, or one in a chat that used outside content, goes to an approval card first.",
   'tasks.remind':
     'Set or cancel a reminder on a task. A reminder nudges the assignee, or a member mentioned on the task, in their Inbox and Slack until they comment or the task is done. Schedule once, daily, on weekdays or weekly. At most 5 active reminders per task.',
 } satisfies Record<TaskToolCall['tool'], string>;

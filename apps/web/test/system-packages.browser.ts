@@ -10,7 +10,7 @@ import { captureBrowserFailure, startBuiltApp } from './built-app.fixture.ts';
 import { createWorkspaceFixture, workspaceShellReads, serveWorkspaceShellEvent } from './workspace.fixture.ts';
 import { clearEditor } from './browser-controls.ts';
 
-async function packageFixture(browser, { legacy = false, adminWithoutTeams = false } = {}) {
+async function packageFixture(browser, { legacy = false, adminWithoutTeams = false, autoReview = false } = {}) {
   const { workspace, session } = createWorkspaceFixture({ slug: 'packages-qa', name: 'Packages QA' });
   const teamId = randomUUID();
   const membershipId = randomUUID();
@@ -158,6 +158,19 @@ async function packageFixture(browser, { legacy = false, adminWithoutTeams = fal
     if (path === '/v1/user/visit') return route.fulfill({ json: { firstSession: false } });
     if (path === '/v1/workspaces') return route.fulfill({ json: [workspace] });
     if (path === `/v1/workspaces/${workspace.slug}`) return route.fulfill({ json: workspace });
+    if (path.endsWith('/settings/action-review'))
+      return route.fulfill({
+        json: autoReview
+          ? { mode: 'auto', revision: 1, rule: null, interpretation: null, actions: [], canManage: true }
+          : {
+              mode: 'ask',
+              revision: 1,
+              rule: 'Ask before every change',
+              interpretation: 'Every change is reviewed.',
+              actions: ['create-row'],
+              canManage: true,
+            },
+      });
     if (path.endsWith('/model-catalog'))
       return route.fulfill({ status: 503, json: { error: 'model-catalog-unavailable' } });
     if (path.endsWith('/projects')) return route.fulfill({ json: [] });
@@ -593,3 +606,38 @@ test(
     }
   },
 );
+
+test('Auto permission mode installs after the last answer without an approval step', { timeout: 60000 }, async () => {
+  const server = await startBuiltApp();
+  const browser = await chromium.launch();
+  let fixture;
+  try {
+    fixture = await packageFixture(browser, { adminWithoutTeams: true, autoReview: true });
+    const { page, workspace, pkg, installation, state } = fixture;
+    await page.goto(`${server.origin}/${workspace.slug}/packages`);
+    await page
+      .getByRole('link', { name: new RegExp(pkg.package.title) })
+      .first()
+      .click();
+    await page.getByRole('link', { name: 'Install', exact: true }).click();
+    const offer = page.getByRole('region', { name: 'Package offer', exact: true });
+    await offer.getByRole('button', { name: 'Continue', exact: true }).click();
+    await offer.getByText('Question 1 of 1', { exact: true }).waitFor();
+    assert.equal(await offer.getByRole('combobox', { name: 'Owning team' }).count(), 0);
+    await offer.getByRole('combobox', { name: 'Importing person (skill manager)' }).click();
+    await page.getByRole('option', { name: 'You (installation owner)', exact: true }).click();
+    await offer.getByRole('button', { name: 'Continue', exact: true }).click();
+    await page.getByRole('button', { name: 'Retry same operation', exact: true }).waitFor();
+    assert.equal(await page.getByText('Ready for your approval', { exact: true }).count(), 0);
+    assert.equal(state.imports.length, 1, 'the install was submitted without a click');
+    assert.deepEqual(state.validations, [{ package: pkg, bindings: installation.bindings }]);
+    assert.deepEqual(state.unexpected, []);
+    assert.deepEqual(state.errors, []);
+  } catch (error) {
+    await captureBrowserFailure(fixture?.page, 'system-packages-auto');
+    throw error;
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+});

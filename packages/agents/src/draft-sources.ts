@@ -5,6 +5,7 @@ import {
   canAccessTable,
   chatReviewClosure,
   currentMember,
+  currentTableRevisions,
   lockAuthorization,
   protectedSourceClosure,
   requirePersonalMemorySource,
@@ -35,10 +36,12 @@ export async function requireDraftSources(
   readOnly = false,
   savedDefinition = false,
   archivedTargets?: ReadonlySet<string>,
+  latestTables = false,
 ): Promise<void> {
   await currentMember(tx, actor);
   await lockAuthorization(tx);
-  const closure = chatReview ? await chatReviewClosure(tx, actor, sources) : await protectedSourceClosure(tx, sources);
+  const expanded = chatReview ? await chatReviewClosure(tx, actor, sources) : await protectedSourceClosure(tx, sources);
+  const closure = latestTables ? await currentTableRevisions(tx, expanded) : expanded;
   for (const source of savedDefinition ? await savedDefinitionSources(tx, closure) : closure) {
     const key = canonicalJson(source);
     if (visited.has(key)) continue;

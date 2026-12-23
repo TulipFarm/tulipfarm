@@ -48,10 +48,11 @@ installer, not a model-authored write endpoint.
    installation only after those checks pass.
    A successful `packages.inspect` result is not a successful preflight.
 3. Only the person starts installation with the surface's **Install package**
-   button. This approves the exact package, selected inputs and requested
+   button. In Auto permission mode, installation starts as soon as the last answer
+   passes the checks. Either way this covers the exact package, selected inputs and requested
    activation states together. Do not call installation HTTP endpoints, approve for the person,
    or use table, row, file, agent or workflow tools as an alternate installer.
-4. After that approval, the installer creates all resources without asking for
+4. After that, the installer creates all resources without asking for
    individual approvals. Current permissions, compatibility and safe-retry
    checks still apply. A failure stops the installation; never bypass it.
    Requested `active` or `enabled` states are not evidence that a resource is active.
