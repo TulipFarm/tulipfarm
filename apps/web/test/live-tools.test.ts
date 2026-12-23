@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   newestTools,
   outcomeSaved,
+  proposedTable,
   reconcileLiveTools,
   succeeded,
   unclaimedToolTurns,
@@ -115,4 +116,14 @@ test('a completion for a turn not yet in the history has no saved outcome, so it
   assert.equal(tool?.status, 'completed');
   assert.equal(succeeded(tool!), false);
   assert.equal(outcomeSaved(tool!), false);
+});
+
+test('a table review waits for the saved result and skips calls that stored no proposal', () => {
+  const event: StreamTool = { ...update, tool: 'tables.propose', status: 'completed' };
+  const saved = { id: event.id, tool: event.tool, status: 'completed' as const };
+  assert.equal(proposedTable(reconcile(message, event).tools[0]!), false);
+  assert.equal(proposedTable(reconcile({ ...message, tools: [saved] }, event).tools[0]!), true);
+  assert.equal(proposedTable({ ...saved, tableNotProposed: true }), false);
+  assert.equal(proposedTable({ ...saved, status: 'blocked' }), false);
+  assert.equal(proposedTable({ ...saved, tool: 'schema.status' }), false);
 });
