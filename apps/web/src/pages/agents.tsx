@@ -604,7 +604,7 @@ function AgentChatHome({
                 title: 'Execution is turned off',
                 description: 'Turn execution on before starting a new conversation with this agent.',
                 action: editable
-                  ? { label: 'Turn on execution', tab: 'access' as const, target: 'agent-policy' }
+                  ? { label: 'Turn on execution', tab: 'execution' as const, target: 'agent-enable-execution' }
                   : undefined,
               }
             : null;
@@ -850,6 +850,8 @@ function AgentEditWorkspace({
     );
   };
 
+  const policy = useAgentPolicy(api, id, ready && can('manage'));
+  const policyLoaded = policy.state.kind === 'ready';
   useEffect(() => {
     if (!ready || !window.location.hash) return;
     const target = window.location.hash.slice(1);
@@ -858,9 +860,8 @@ function AgentEditWorkspace({
       if (document.getElementById(target)) jumpTo(target);
     });
     return () => cancelAnimationFrame(frame);
-  }, [ready, active]);
+  }, [ready, active, policyLoaded]);
 
-  const policy = useAgentPolicy(api, id, ready && can('manage'));
   const execution: ExecutionCheck = !can('manage')
     ? 'hidden'
     : policy.state.kind === 'ready'
