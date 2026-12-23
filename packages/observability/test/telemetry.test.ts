@@ -425,7 +425,7 @@ test('HTTP, nested work and inference export counts, seconds, status and correla
           span.setAttribute('temporalWorkflowId', 'PRIVATE ID');
           span.setAttribute('dependency.endpoint', 'PRIVATE URL');
           span.setAttribute('error.stage', 'PRIVATE STAGE');
-          span.setAttribute('catalog.page_bytes', 'PRIVATE BODY');
+          span.setAttribute('http.response.body_bytes', 'PRIVATE BODY');
           span.setAttribute('http.response.status_code', 'PRIVATE STATUS');
           span.recordException(new Error('PRIVATE EXCEPTION'));
           return 'PRIVATE COMPLETION';
@@ -661,16 +661,9 @@ test('HTTP, nested work and inference export counts, seconds, status and correla
       42,
     );
     const syncFailure = Object.assign(new Error('PRIVATE URL'), {
-      code: 'catalog-timeout',
-      stage: 'catalog-read',
-      catalogDiagnostics: {
-        httpStatus: 200,
-        pageBytes: 1024,
-        receivedBytes: 2048,
-        completedPages: 1,
-        attempts: 2,
-        body: 'PRIVATE BODY',
-      },
+      code: 'catalog-http',
+      stage: 'cleanup',
+      body: 'PRIVATE BODY',
     });
     assert.throws(
       () =>
@@ -1063,7 +1056,7 @@ test('HTTP, nested work and inference export counts, seconds, status and correla
         assert.equal(p.attributes.entryPoint, undefined);
         assert.equal(p.attributes['dependency.endpoint'], undefined);
         assert.equal(p.attributes['http.response.status_code'], undefined);
-        assert.equal(p.attributes['catalog.page_bytes'], undefined);
+        assert.equal(p.attributes['http.response.body_bytes'], undefined);
       }
     }
     const jobSpans = finished.filter(span => span.name === 'job.object-cleanup');
@@ -1077,7 +1070,7 @@ test('HTTP, nested work and inference export counts, seconds, status and correla
     assert.equal(jobSpans[1].attributes['error.stage'], 'metadata');
     assert.equal(
       finished.find(span => span.name === 'job.invitation-expiry' && span.status.code === 2).attributes['error.code'],
-      'catalog-timeout',
+      'catalog-http',
     );
     const dependency = finished.find(span => span.name === 'dependency.google.request');
     assert.equal(dependency.attributes['http.response.status_code'], 503);
@@ -1106,17 +1099,12 @@ test('HTTP, nested work and inference export counts, seconds, status and correla
       'successful async and synchronous sweeps must not emit per-tick logs',
     );
     assert.equal(sweepRecords[0].attributes['error.code'], '42501');
-    assert.equal(sweepRecords[1].attributes['error.code'], 'catalog-timeout');
+    assert.equal(sweepRecords[1].attributes['error.code'], 'catalog-http');
     for (const attributes of [
       sweepRecords[1].attributes,
       finished.find(span => span.name === 'job.invitation-expiry' && span.status.code === 2).attributes,
     ]) {
-      assert.equal(attributes['error.stage'], 'catalog-read');
-      assert.equal(attributes['catalog.http_status'], 200);
-      assert.equal(attributes['catalog.page_bytes'], 1024);
-      assert.equal(attributes['catalog.received_bytes'], 2048);
-      assert.equal(attributes['catalog.completed_pages'], 1);
-      assert.equal(attributes['catalog.attempts'], 2);
+      assert.equal(attributes['error.stage'], 'cleanup');
     }
     assert.ok(
       jobRecords.every(
@@ -1310,23 +1298,6 @@ test('safe diagnostics traverse bounded causes and aggregates without leaking ra
     );
   });
 
-  test('catalog diagnostics accept only finite bounded numeric metadata', () => {
-    const failure = Object.assign(new Error('PRIVATE'), {
-      catalogDiagnostics: {
-        httpStatus: 'PRIVATE',
-        pageBytes: -1,
-        receivedBytes: Infinity,
-        completedPages: 1.5,
-        attempts: Number.MAX_SAFE_INTEGER + 1,
-      },
-    });
-    assert.deepEqual(errorAttributes(failure), { 'error.type': 'Error' });
-    for (const status of [99, 600, NaN]) {
-      failure.catalogDiagnostics = { httpStatus: status };
-      assert.equal(errorAttributes(failure)['catalog.http_status'], undefined);
-    }
-  });
-
   test('log boundary rejects private endpoint, phase and nonnumeric diagnostic values', t => {
     const lines = [];
     t.mock.method(process.stdout, 'write', line => {
@@ -1337,27 +1308,13 @@ test('safe diagnostics traverse bounded causes and aggregates without leaking ra
       'dependency.endpoint': 'PRIVATE URL',
       'error.stage': 'PRIVATE PHASE',
       'http.response.status_code': 600,
-      'catalog.http_status': 'PRIVATE STATUS',
-      'catalog.page_bytes': -1,
-      'catalog.received_bytes': NaN,
-      'catalog.attempts': Infinity,
-      'catalog.completed_pages': 0.5,
     });
-    for (const key of [
-      'dependency.endpoint',
-      'error.stage',
-      'http.response.status_code',
-      'catalog.http_status',
-      'catalog.page_bytes',
-      'catalog.received_bytes',
-      'catalog.attempts',
-      'catalog.completed_pages',
-    ])
+    for (const key of ['dependency.endpoint', 'error.stage', 'http.response.status_code'])
       assert.equal(lines[0][key], undefined);
     assert.doesNotMatch(JSON.stringify(lines), /PRIVATE/);
   });
 
-  test('log boundary keeps chat reply stages and catalog phases', t => {
+  test('log boundary keeps chat reply stages', t => {
     const lines = [];
     t.mock.method(process.stdout, 'write', line => {
       lines.push(JSON.parse(line));
@@ -1378,24 +1335,14 @@ test('safe diagnostics traverse bounded causes and aggregates without leaking ra
     'pool_capacity',
     'stale_credential',
     'incompatible_version',
-    'catalog-timeout',
     'catalog-http',
     'catalog-response',
-    'catalog-page-limit',
     'catalog-byte-limit',
-    'catalog-invalid-json',
     'catalog-invalid-schema',
-    'catalog-invalid-timestamp',
-    'catalog-cursor-loop',
   ]) {
     assert.equal(errorAttributes(Object.assign(new Error('PRIVATE'), { code }))['error.code'], code);
   }
   assert.equal(errorAttributes(new Error('timeout exceeded when trying to connect'))['error.code'], 'wait_timeout');
-  assert.deepEqual(errorAttributes(Object.assign(new Error('PRIVATE'), { code: 'catalog-entry-limit' })), {
-    'error.type': 'Error',
-    'error.code': 'catalog-entry-limit',
-    'error.reason': 'Registry catalog entry limit reached',
-  });
   assert.deepEqual(errorAttributes(Object.assign(new Error('PRIVATE'), { code: 'response-limit' })), {
     'error.type': 'Error',
     'error.code': 'response-limit',

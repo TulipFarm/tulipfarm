@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { boundedJson } from '@tulipfarm/provider-mcp';
-import { McpNetworkError, normalizeEndpoint, type McpNetworkErrorCode } from './policy.ts';
+import { McpNetworkError, normalizeEndpoint } from './policy.ts';
 import { publicHttpsFetch } from './public-https.ts';
 
 const maximumRemotes = 64;
@@ -59,9 +59,6 @@ const pageSchema = z.object({
   metadata: z.object({ nextCursor: z.string().max(4096).nullish(), count: z.number().int().nonnegative().optional() }),
 });
 const maximumPageBytes = 2 * 1024 * 1024;
-const maximumSnapshotBytes = 64 * 1024 * 1024 - 1024;
-const maximumEntries = 100000;
-const maximumRequests = 2000;
 
 export type RegistryPackage = {
   registry: 'npm' | 'pypi';
@@ -82,32 +79,6 @@ export type RegistryEntry = {
   compatibility: 'unverified' | 'template-required';
   authentication: 'unknown' | 'headers-required';
 };
-export type RegistryFailureStage =
-  | 'catalog-fetch'
-  | 'catalog-read'
-  | 'catalog-parse'
-  | 'catalog-validate'
-  | 'catalog-page';
-export type RegistryFailureDiagnostics = {
-  httpStatus?: number;
-  pageBytes: number;
-  receivedBytes: number;
-  completedPages: number;
-  attempts: number;
-};
-export type RegistrySnapshot = {
-  entries: readonly RegistryEntry[];
-  syncedAt: string | null;
-  stale: boolean;
-  refreshFailed: boolean;
-  failureCode?: McpNetworkErrorCode;
-  failureStage?: RegistryFailureStage;
-  failureDiagnostics?: RegistryFailureDiagnostics;
-  refreshInProgress: boolean;
-  completedPages: number;
-  skippedRecords: number;
-};
-
 function remoteEntries(record: z.infer<typeof serverSchema>): RegistryEntry[] {
   const official = record._meta['io.modelcontextprotocol.registry/official'];
   if (official.status === 'deleted') return [];
@@ -186,8 +157,10 @@ export async function searchRegistry(
   query: string,
   { fetcher = publicHttpsFetch, signal }: { fetcher?: typeof fetch; signal?: AbortSignal } = {},
 ): Promise<RegistryEntry[]> {
+  const search = query.trim().replace(/\s+/g, '-').slice(0, 100);
+  if (search.length < 3) return [];
   const url = new URL('https://registry.modelcontextprotocol.io/v0.1/servers');
-  url.searchParams.set('search', query.trim().slice(0, 100));
+  url.searchParams.set('search', search);
   url.searchParams.set('version', 'latest');
   url.searchParams.set('limit', '30');
   const response = await fetcher(url, {
@@ -224,208 +197,6 @@ export async function searchRegistry(
     throw new McpNetworkError('catalog-invalid-schema');
   }
   return page.servers.flatMap(record => registryEntries(record) ?? []);
-}
-
-export function createRegistryCatalog({
-  fetcher = publicHttpsFetch,
-  now = () => new Date(),
-  elapsedNow = () => performance.now(),
-}: { fetcher?: typeof fetch; now?: () => Date; elapsedNow?: () => number } = {}) {
-  let entries = new Map<string, RegistryEntry>();
-  let syncedAt: string | null = null;
-  let skippedRecords = 0;
-  let refreshFailed = false;
-  let failureCode: McpNetworkErrorCode | undefined;
-  let failureStage: RegistryFailureStage | undefined;
-  let failureDiagnostics: RegistryFailureDiagnostics | undefined;
-  let pending: Promise<RegistrySnapshot> | null = null;
-  let scan: {
-    startedAt: string;
-    next: Map<string, RegistryEntry>;
-    versions: Map<string, string>;
-    cursors: Set<string>;
-    cursor: string | undefined;
-    bytes: number;
-    nextBytes: number;
-    attempts: number;
-    pages: number;
-    skipped: number;
-  } | null = null;
-
-  function isStale() {
-    return !syncedAt || now().getTime() - Date.parse(syncedAt) >= 21600000 || refreshFailed;
-  }
-  function snapshot(): RegistrySnapshot {
-    return {
-      entries: [...entries.values()],
-      syncedAt,
-      stale: isStale(),
-      refreshFailed,
-      ...(failureCode ? { failureCode } : {}),
-      refreshInProgress: scan !== null,
-      ...(failureStage ? { failureStage } : {}),
-      ...(failureDiagnostics ? { failureDiagnostics: { ...failureDiagnostics } } : {}),
-      completedPages: scan?.pages ?? 0,
-      skippedRecords,
-    };
-  }
-  function search(query: string) {
-    const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    return snapshot().entries.filter(entry =>
-      words.every(word => `${entry.name} ${entry.title} ${entry.description}`.toLowerCase().includes(word)),
-    );
-  }
-  async function sync(): Promise<RegistrySnapshot> {
-    if (!scan) {
-      scan = {
-        startedAt: now().toISOString(),
-        next: new Map(),
-        versions: new Map(),
-        cursors: new Set(),
-        cursor: undefined,
-        bytes: 0,
-        nextBytes: 2,
-        attempts: 0,
-        pages: 0,
-        skipped: 0,
-      };
-    }
-    const current = scan;
-    const chunkStarted = elapsedNow();
-    let chunkPages = 0;
-    let stage: McpNetworkErrorCode = 'network-failed';
-    let phase: RegistryFailureStage = 'catalog-page';
-    let httpStatus: number | undefined;
-    let pageBytes = 0;
-    const signal = AbortSignal.timeout(60000);
-    try {
-      do {
-        phase = 'catalog-page';
-        httpStatus = undefined;
-        pageBytes = 0;
-        if (++current.attempts > maximumRequests) throw new McpNetworkError('catalog-page-limit');
-        const url = new URL('https://registry.modelcontextprotocol.io/v0.1/servers');
-        url.searchParams.set('limit', '100');
-        url.searchParams.set('version', 'latest');
-        if (current.cursor) url.searchParams.set('cursor', current.cursor);
-        stage = 'network-failed';
-        phase = 'catalog-fetch';
-        const response = await fetcher(url, { signal, redirect: 'error', headers: { accept: 'application/json' } });
-        httpStatus = response.status;
-        if (!response.ok) {
-          await response.body?.cancel();
-          throw new McpNetworkError('catalog-http');
-        }
-        if (!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '') || !response.body) {
-          await response.body?.cancel();
-          throw new McpNetworkError('catalog-response');
-        }
-        const reader = response.body.getReader();
-        const chunks: Uint8Array[] = [];
-        phase = 'catalog-read';
-        try {
-          while (true) {
-            const chunk = await reader.read();
-            if (chunk.done) break;
-            current.bytes += chunk.value.length;
-            pageBytes += chunk.value.length;
-            if (pageBytes > maximumPageBytes) throw new McpNetworkError('catalog-byte-limit');
-            chunks.push(chunk.value);
-          }
-        } finally {
-          await reader.cancel().catch(() => undefined);
-        }
-        stage = 'catalog-invalid-json';
-        phase = 'catalog-parse';
-        const parsed = boundedJson(JSON.parse(Buffer.concat(chunks).toString('utf8')), maximumPageBytes);
-        stage = 'catalog-invalid-schema';
-        phase = 'catalog-validate';
-        const page = pageSchema.parse(parsed);
-        const cursor = page.metadata.nextCursor ?? undefined;
-        if (cursor !== undefined && (!cursor || current.cursors.has(cursor)))
-          throw new McpNetworkError('catalog-cursor-loop');
-        for (const record of page.servers) {
-          const official = record._meta['io.modelcontextprotocol.registry/official'];
-          if (
-            !Number.isFinite(Date.parse(official.updatedAt)) ||
-            (official.publishedAt !== undefined && !Number.isFinite(Date.parse(official.publishedAt)))
-          ) {
-            throw new McpNetworkError('catalog-invalid-timestamp');
-          }
-        }
-        const next = current.next;
-        phase = 'catalog-page';
-        for (const record of page.servers) {
-          const previousVersion = current.versions.get(record.server.name);
-          if (previousVersion !== undefined && previousVersion !== record.server.version) {
-            throw new McpNetworkError('catalog-invalid-schema');
-          }
-          if (previousVersion === undefined && current.versions.size >= maximumEntries)
-            throw new McpNetworkError('catalog-entry-limit');
-          current.versions.set(record.server.name, record.server.version);
-          const prefix = `${record.server.name}@${record.server.version}:`;
-          const ids = [
-            ...Array.from({ length: maximumRemotes }, (_, index) => `${prefix}${index}`),
-            ...Array.from({ length: maximumPackages }, (_, index) => `${prefix}package:${index}`),
-          ];
-          for (const id of ids) {
-            const previous = next.get(id);
-            if (!previous) continue;
-            current.nextBytes -= Buffer.byteLength(JSON.stringify(previous)) + (next.size > 1 ? 1 : 0);
-            next.delete(id);
-          }
-          const recordEntries = registryEntries(record);
-          if (!recordEntries) {
-            current.skipped++;
-            continue;
-          }
-          for (const entry of recordEntries) {
-            if (next.size >= maximumEntries) throw new McpNetworkError('catalog-entry-limit');
-            const bytes = Buffer.byteLength(JSON.stringify(entry)) + (next.size ? 1 : 0);
-            if (current.nextBytes + bytes > maximumSnapshotBytes) throw new McpNetworkError('catalog-byte-limit');
-            next.set(entry.id, Object.freeze(entry));
-            current.nextBytes += bytes;
-          }
-        }
-        current.cursor = cursor;
-        current.pages++;
-        if (cursor !== undefined) current.cursors.add(cursor);
-        refreshFailed = false;
-        failureCode = undefined;
-        failureStage = undefined;
-        failureDiagnostics = undefined;
-        if (cursor && (++chunkPages >= 25 || elapsedNow() - chunkStarted >= 45000)) return snapshot();
-      } while (current.cursor);
-      entries = current.next;
-      syncedAt = current.startedAt;
-      skippedRecords = current.skipped;
-      scan = null;
-    } catch (error) {
-      refreshFailed = true;
-      failureCode = signal.aborted ? 'catalog-timeout' : error instanceof McpNetworkError ? error.code : stage;
-      failureStage = phase;
-      failureDiagnostics = {
-        ...(httpStatus === undefined ? {} : { httpStatus }),
-        pageBytes,
-        receivedBytes: current.bytes,
-        completedPages: current.pages,
-        attempts: current.attempts,
-      };
-      if (!['catalog-timeout', 'network-failed', 'catalog-http'].includes(failureCode)) scan = null;
-    }
-    return snapshot();
-  }
-  function refresh(): Promise<RegistrySnapshot> {
-    if (pending) return pending;
-    pending = sync().finally(() => {
-      pending = null;
-    });
-    return pending;
-  }
-  async function refreshIfDue() {
-    return scan || isStale() ? refresh() : snapshot();
-  }
-  return { snapshot, search, refresh, refreshIfDue };
 }
 
 export function resolveRegistryEndpoint(template: string, values: Readonly<Record<string, string>>): string {
