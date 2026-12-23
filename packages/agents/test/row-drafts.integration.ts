@@ -693,6 +693,53 @@ test('chat row writes after untrusted content become member-approved review draf
     assert.deepEqual(await live(), [...before, next.result.id].sort());
   });
 
+  await t.test('table lookups report an archived table with its status and row count', async () => {
+    const supplier = textField('Supplier');
+    const old = await createTableWithRows({
+      db: f.db,
+      workspace: w,
+      runtime: f.runtime,
+      definition: tableDefinition({ owningTeamId: team, label: 'Old suppliers', fields: [supplier] }),
+      records: Array.from({ length: 3 }, (_, index) => ({ values: { [supplier.id]: text(`Supplier ${index}`) } })),
+    });
+    await f.db.platform.query(
+      `INSERT INTO ${f.table('tf_grants')} (team_id,asset_id,permission) VALUES ($1,$2,'table.row.read')`,
+      [team, old.tableId],
+    );
+    const lookup = async call => (await chatTool(call, [], { message: 'Is Old suppliers archived?' })).result;
+    const active = await lookup({ tool: 'tables.definitions', name: 'Old suppliers' });
+    assert.deepEqual(
+      active.tables.map(table => [table.id, table.status, table.recordCount]),
+      [[old.tableId, 'active', '3']],
+    );
+    await f.db.platform.query(`UPDATE ${f.table('tf_table_catalog')} SET archived_at=clock_timestamp() WHERE id=$1`, [
+      old.tableId,
+    ]);
+    const archived = [
+      { id: old.tableId, name: 'Old suppliers', revision: old.revision, status: 'archived', recordCount: '3' },
+    ];
+    for (const tool of ['tables.definitions', 'tables.list']) {
+      const found = await lookup({ tool, name: 'old suppliers' });
+      assert.deepEqual(found.tables, [], tool);
+      assert.deepEqual(found.archivedTables, archived, tool);
+      assert.match(found.instruction, /archived/, tool);
+      assert.deepEqual((await lookup({ tool, name: 'Old supplier' })).archivedTables, archived, tool);
+      const missing = await lookup({ tool, name: 'Never created' });
+      assert.equal(missing.archivedTables, undefined, tool);
+    }
+    const listed = await lookup({ tool: 'tables.definitions', archived: true });
+    assert.deepEqual(
+      listed.tables.filter(table => table.id === old.tableId).map(table => [table.status, table.recordCount]),
+      [['archived', '3']],
+    );
+    await f.db.platform.query(`DELETE FROM ${f.table('tf_grants')} WHERE team_id=$1 AND asset_id=$2`, [
+      team,
+      old.tableId,
+    ]);
+    for (const tool of ['tables.definitions', 'tables.list'])
+      assert.doesNotMatch(JSON.stringify(await lookup({ tool, name: 'Old suppliers' })), new RegExp(old.tableId), tool);
+  });
+
   await t.test('archived row reviews retain only currently readable table labels and remain unapprovable', async () => {
     const email = textField('Contact email');
     const archived = await createTableWithRows({

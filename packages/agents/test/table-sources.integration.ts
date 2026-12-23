@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { AccessDenied } from '@tulipfarm/access';
 import { fixture, connect, denied } from '../../workspace-storage/test/integration/fixture.ts';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import {
@@ -21,6 +22,7 @@ import {
   createLocalKnowledge,
   withKnowledgeSourceAuthorization,
 } from '@tulipfarm/knowledge';
+import { withFileSources } from '../../conversations/src/file-references.ts';
 import { conversationFixture } from '../../conversations/test/fixture.ts';
 
 test('table execution source bridge exposes authority, not conversations, file metadata, or provider credentials', async t => {
@@ -297,9 +299,10 @@ test(
       });
     const local = createLocalKnowledge({ runtime: f.runtime, files });
     const chatAccess = { requireSources: requireTableSources };
-    const proposals = createTableProposals({ runtime, ...chatAccess, data: generationProposalData });
+    const chatRuntime = withFileSources(runtime);
+    const proposals = createTableProposals({ runtime: chatRuntime, ...chatAccess, data: generationProposalData });
     const decisions = createTableProposalDecisions({
-      runtime,
+      runtime: chatRuntime,
       ...chatAccess,
       data: generationProposalData,
       resolveConfirmationCredential: async () => f.db.login(w, 'confirmation'),
@@ -418,6 +421,27 @@ test(
     await t.test('a readable note applies', async () => {
       const proposal = await approved('Contacts', (await note('Supplier contacts')).sources);
       assert.equal(await finish(proposal), 'completed');
+    });
+
+    const lookedUpFile = async () => {
+      const id = randomUUID();
+      await f.db.platform.query(
+        `INSERT INTO ${s}.tf_files(id,kind,name,creator_membership_id,ready,object_key,size,media_type,sha256) VALUES($1,'file','Suppliers.csv',$2,true,$3,1,'text/csv',$4)`,
+        [id, w.membershipId, randomUUID(), 'c'.repeat(64)],
+      );
+      return { kind: 'library-file', fileId: id, membershipId: w.membershipId, read: null };
+    };
+
+    await t.test('a table created after looking up a file is published', async () => {
+      const proposal = await approved('Suppliers', [await lookedUpFile()]);
+      assert.equal(await publish(w.id, proposal.id), 'ready');
+    });
+
+    await t.test('a file removed after approval is denied', async () => {
+      const source = await lookedUpFile();
+      const proposal = await approved('Old suppliers', [source]);
+      await f.db.platform.query(`UPDATE ${s}.tf_files SET trashed_at=now() WHERE id=$1`, [source.fileId]);
+      await assert.rejects(publish(w.id, proposal.id), AccessDenied);
     });
 
     await t.test('a note removed after approval is denied', async () => {

@@ -26,6 +26,7 @@ import {
   waitingRowChanges,
   writtenRows,
 } from '../src/inference.ts';
+import { buildTool } from '../src/inference-claims.ts';
 import { completionEvaluation, evaluationMessages } from './completion-evaluation-fixture.ts';
 import { readSkill } from '../src/skills.ts';
 import {
@@ -957,7 +958,7 @@ test('repeated plans end with a stated blocker after two corrections and never r
   );
   assert.equal(
     result.text,
-    "I couldn't finish this request. I ran out of steps before I had a complete answer. Nothing was changed. Ask me again and I'll continue from here.",
+    "I couldn't finish this request. I couldn't confirm the result. Nothing was changed. Ask me again and I'll continue from here.",
   );
   assert.equal(requests, 6);
   assert.deepEqual(outcomes, ['continue', 'continue', 'continue', 'exhausted']);
@@ -2048,6 +2049,89 @@ for (const model of ['grok-4.3', 'Kimi-K2.6'])
         }
     });
 
+const savingChange = '00000000-0000-4000-8000-000000000011';
+const petsTable = '00000000-0000-4000-8000-000000000012';
+const stillPending = 'The deletion is still pending. Check again later.';
+const deletionDone = 'I deleted the microchip_id field from Pets.';
+
+for (const [label, settlesOn, status, replies, expected] of [
+  ['before the reply', 2, 'completed', [stillPending, deletionDone], deletionDone],
+  ['before the reply', 2, 'failed', [stillPending, 'The deletion failed.'], 'The deletion failed.'],
+  [
+    'during the last check',
+    3,
+    'completed',
+    [stillPending],
+    `${stillPending}\n\nUpdate: the table change has now finished.`,
+  ],
+  [
+    'during the last check',
+    3,
+    'failed',
+    [stillPending],
+    `${stillPending}\n\nUpdate: the table change did not finish. Check its card for details.`,
+  ],
+  ['never', Infinity, 'completed', [stillPending], stillPending],
+])
+  test(`a table change that is ${status} ${label} is reported from its current state`, async t => {
+    const rounds = [
+      { calls: [use('tables.propose', { input: JSON.stringify({ plans: [] }) })] },
+      ...replies.map(text => ({ text })),
+    ];
+    const notes = [];
+    let reads = 0;
+    t.mock.method(globalThis, 'fetch', async (_url, init) => {
+      const body = JSON.parse(init.body);
+      if (isCompletionRequest(body)) return Response.json(selectReply('azure', verdict()));
+      notes.push(body.messages.filter(message => message.content?.startsWith?.('A table change saved')).length);
+      const reply = rounds.shift();
+      assert.ok(reply, 'no model round beyond the one that corrects the status');
+      return Response.json(nativeReply('azure', reply));
+    });
+    const result = await inferWithTools(
+      nativeRoutes.azure,
+      [{ role: 'user', text: 'Delete the microchip_id field from Pets.' }],
+      async () => ({ id: savingChange, digest: 'a'.repeat(64), tableId: petsTable, status: 'saving' }),
+      undefined,
+      false,
+      null,
+      {
+        preloadedTools: ['tables.propose'],
+        reviewCards: async references => {
+          assert.deepEqual(references, [{ kind: 'table', id: savingChange }]);
+          return references.map(reference => ({ reference, status: ++reads >= settlesOn ? status : 'running' }));
+        },
+      },
+    );
+    assert.equal(result.text, expected);
+    assert.equal(rounds.length, 0);
+    assert.equal(notes.at(-1), replies.length - 1);
+  });
+
+test('a table change that finishes before the next model round needs no extra round', async t => {
+  const rounds = [{ calls: [use('tables.propose', { input: JSON.stringify({ plans: [] }) })] }, { text: deletionDone }];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (isCompletionRequest(body)) return Response.json(selectReply('azure', verdict()));
+    if (rounds.length === 1)
+      assert.ok(body.messages.some(message => message.content?.startsWith?.('A table change saved')));
+    return Response.json(nativeReply('azure', rounds.shift()));
+  });
+  const result = await inferWithTools(
+    nativeRoutes.azure,
+    [{ role: 'user', text: 'Delete the microchip_id field from Pets.' }],
+    async () => ({ id: savingChange, digest: 'a'.repeat(64), tableId: petsTable, status: 'saving' }),
+    undefined,
+    false,
+    null,
+    {
+      preloadedTools: ['tables.propose'],
+      reviewCards: async references => references.map(reference => ({ reference, status: 'completed' })),
+    },
+  );
+  assert.equal(result.text, deletionDone);
+});
+
 test('a refused batch without a read receipt ends with its row outcome, not a nonexistent card', async t => {
   const refusal =
     'No rows were added. Because this chat used outside content, each new row needs its own approval. Ask me to add one row at a time, or add the rows in the table yourself.';
@@ -2506,6 +2590,65 @@ test('a reply with a real tool call still runs the check, and continue starts an
   assert.deepEqual(outcomes, ['continue', 'done']);
 });
 
+test('a spent tool limit is the only reason a reply says it ran out of steps', async t => {
+  let round = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, init) =>
+    Response.json(
+      isCompletionRequest(JSON.parse(init.body))
+        ? selectReply('azure', verdict('continue'))
+        : nativeReply('azure', {
+            calls: [round++ ? use('tables.definitions') : use('plans.create', { tasks: [] })],
+          }),
+    ),
+  );
+  const result = await inferWithTools(
+    nativeRoutes.azure,
+    [{ role: 'user', text: 'Save a plan for the release.' }],
+    async () => ({ tables: [] }),
+    undefined,
+    false,
+    null,
+    { builtinSkills: ['planning'], toolCallLimit: 1 },
+  );
+  assert.equal(
+    result.text,
+    "I couldn't finish this request. I ran out of steps before I had a complete answer. Nothing was changed. Ask me again and I'll continue from here.",
+  );
+});
+
+test('an app build that fails is named when the reply cannot be confirmed', async t => {
+  let round = 0;
+  const steps = [use('apps.files.write', { path: 'app.json', content: '{}' }), use(buildTool)];
+  t.mock.method(globalThis, 'fetch', async (_url, init) =>
+    Response.json(
+      isCompletionRequest(JSON.parse(init.body))
+        ? selectReply('azure', verdict('continue'))
+        : nativeReply('azure', steps[round] ? { calls: [steps[round++]] } : { text: promise }),
+    ),
+  );
+  const buildId = '10000000-0000-4000-8000-000000000001';
+  const result = await inferWithTools(
+    nativeRoutes.azure,
+    [{ role: 'user', text: 'Add a contact form to the app.' }],
+    async call =>
+      call.tool === buildTool
+        ? {
+            buildId,
+            status: 'failed',
+            failure: { code: 'build-failed', message: 'app.json is not valid', retryable: false },
+          }
+        : { path: 'app.json', saved: true },
+    undefined,
+    false,
+    null,
+    { apps: 'public' },
+  );
+  assert.equal(
+    result.text,
+    "I couldn't finish this request. Building the app failed. Some changes were saved before I stopped. Ask me again and I'll continue from here.",
+  );
+});
+
 test('continue results after real tool work end the reply instead of failing after two corrections', async t => {
   const outcomes = checkOutcomes(t);
   let requests = 0;
@@ -2523,7 +2666,7 @@ test('continue results after real tool work end the reply instead of failing aft
   }));
   assert.equal(
     result.text,
-    "I couldn't finish this request. I ran out of steps before I had a complete answer. Nothing was changed. Ask me again and I'll continue from here.",
+    "I couldn't finish this request. I couldn't confirm the result. Nothing was changed. Ask me again and I'll continue from here.",
   );
   assert.equal(requests, 7);
   assert.deepEqual(outcomes, ['continue', 'continue', 'continue', 'exhausted']);

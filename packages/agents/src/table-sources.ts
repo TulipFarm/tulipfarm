@@ -137,6 +137,10 @@ export function bindTableSourceAuthorization<X extends AgentTransaction & { work
         closure.filter(item => item.kind !== 'knowledge-document'),
       );
     },
+    async requireTulipFarmFile(actor, reference) {
+      if (actor.membershipId !== requester.membershipId || actor.userId !== requester.userId) throw new AccessDenied();
+      await requireTableFiles(tx, actor, [reference.fileId]);
+    },
     async requireWorkflowSource(actor, source) {
       if (actor.membershipId !== requester.membershipId || actor.userId !== requester.userId) throw new AccessDenied();
       const row = (

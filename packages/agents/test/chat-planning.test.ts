@@ -344,7 +344,7 @@ for (const text of [
     );
     assert.equal(
       result.text,
-      "I couldn't finish this request. I ran out of steps before I had a complete answer. Nothing was changed. Ask me again and I'll continue from here.",
+      "I couldn't finish this request. The plan wasn't saved. Nothing was changed. Ask me again and I'll continue from here.",
     );
     assert.equal(round, 3, 'no explanation is requested after validation retries are exhausted');
   });

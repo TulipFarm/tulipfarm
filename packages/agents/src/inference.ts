@@ -635,6 +635,33 @@ export async function inferWithTools(
     const next = [...pending.keys()].some(key => key.startsWith('table:')) ? setupAfterTable() : undefined;
     return next ? `${receipt}\n\n${next}` : receipt;
   };
+  const savingTables = new Map<string, ReviewCardReference>();
+  const trackSavingTable = (tool: string, value: unknown) => {
+    const saving = z.object({ id: z.string().min(1), status: z.literal('saving') }).safeParse(value);
+    if (tool === 'tables.propose' && saving.success)
+      savingTables.set(saving.data.id, { kind: 'table', id: saving.data.id });
+  };
+  for (const { call, output } of tools?.priorToolResults ?? []) {
+    const prior = z.object({ tool: z.string() }).safeParse(call);
+    const saved = z.object({ result: z.unknown() }).safeParse(output);
+    if (prior.success) trackSavingTable(prior.data.tool, saved.success ? saved.data.result : output);
+  }
+  const settledTables = async () => {
+    if (!savingTables.size || !tools?.reviewCards) return [];
+    const settled = (await tools.reviewCards([...savingTables.values()])).filter(state =>
+      ['completed', 'failed', 'cancelled', 'expired'].includes(state.status),
+    );
+    for (const state of settled) savingTables.delete(state.reference.id);
+    return settled;
+  };
+  const noteSettledTables = (settled: readonly ReviewCardState[]) =>
+    items.push({
+      kind: 'turn',
+      turn: {
+        role: 'user',
+        text: `A table change saved earlier is no longer in progress. These server-verified states replace every earlier state in this chat: ${JSON.stringify(settled)}. Never say a completed change is still pending, saving or being applied. If a change did not complete, say so. Do not repeat the change.`,
+      },
+    });
   const setupAfterTable = () => {
     const drafted = (name: string) =>
       items.some(item => item.kind === 'results' && item.results.some(entry => entry.name === name && madeCard(entry)));
@@ -757,7 +784,17 @@ export async function inferWithTools(
       }
       return completeReply('The request was submitted. The agent card shows the latest status.', true);
     }
-    return completeReply(reviewReply ?? text, checked || Boolean(reviewReply), reviewReply ? undefined : layout);
+    const settled = reviewReply || layout ? [] : await settledTables();
+    const update = settled.length
+      ? settled.every(state => state.status === 'completed')
+        ? 'Update: the table change has now finished.'
+        : 'Update: the table change did not finish. Check its card for details.'
+      : undefined;
+    return completeReply(
+      reviewReply ?? (update ? `${text}\n\n${update}` : text),
+      checked || Boolean(reviewReply),
+      reviewReply ? undefined : layout,
+    );
   };
   const listFiles = async (query: string) => {
     const pageSchema = z.object({
@@ -1505,6 +1542,9 @@ export async function inferWithTools(
   };
   if (!guard.apiStoppingReply && tools?.priorReviewCards?.length && tools.reviewCards) {
     await tableReviewReply();
+    for (const { reference, status } of reviewStates)
+      if (reference.kind === 'table' && ['approved', 'running', 'partial'].includes(status))
+        savingTables.set(reference.id, reference);
     items.push({
       kind: 'turn',
       turn: {
@@ -1556,19 +1596,19 @@ export async function inferWithTools(
     rowWriteRetried = false;
     return true;
   };
+  const limitReached = () => calls >= toolCallLimit || fileJob.remainingCalls === 0;
+  const unfinished = (reason: 'unconfirmed' | 'plan-not-saved' | 'file-not-saved') =>
+    unfinishedReplyFor(items, limitReached() ? 'limit' : reason);
   for (let step = 0; ; step++) {
     if (apiStopped || guard.apiStoppingReply) {
       toolBudgetSpent(guard.apiLimitReached ? 'tool-limit' : 'tool-rejections');
       return completeReply(apiStopped ? apiRefusedReply : guard.apiStoppingReply!, true);
     }
     if (fileJob.stopped && !fileJob.saved) return finish(fileJob.reply()!, true);
+    const settledBefore = await settledTables();
+    if (settledBefore.length) noteSettledTables(settledBefore);
     const finalizing =
-      calls >= toolCallLimit ||
-      fileJob.remainingCalls === 0 ||
-      fileJob.stopped ||
-      guard.stalled ||
-      guard.writeFailuresSpent ||
-      rejectionsSpent;
+      limitReached() || fileJob.stopped || guard.stalled || guard.writeFailuresSpent || rejectionsSpent;
     if (fileJob.needsListing && !fileJob.saved && !finalizing) {
       const call = { tool: 'files.list' as const };
       calls++;
@@ -1617,7 +1657,7 @@ export async function inferWithTools(
           : guard.stalled || guard.writeFailuresSpent
             ? toolLoopReply
             : toolLimitReply;
-    if (finalizing && planCreationAttempted && !planCreated) return finish(unfinishedReplyFor(items), true);
+    if (finalizing && planCreationAttempted && !planCreated) return finish(unfinished('plan-not-saved'), true);
     const lastResults = [...items].reverse().find(item => item.kind === 'results');
     const readBlocked =
       lastResults?.kind === 'results' &&
@@ -2252,6 +2292,13 @@ export async function inferWithTools(
           ? finish(rendered.input.summary, true, { layout: rendered.input })
           : finish(selected.text, true);
       };
+      const settledSince = finalizing ? [] : await settledTables();
+      if (settledSince.length) {
+        preview('');
+        items.push({ kind: 'turn', turn: { role: 'assistant', text: candidate } });
+        noteSettledTables(settledSince);
+        continue;
+      }
       const awaitingLayoutInput = Boolean(rendered && layoutAwaitsInput(rendered.input.messages));
       if (
         activeBuiltinSkills.has('agent-authoring') &&
@@ -2569,7 +2616,7 @@ export async function inferWithTools(
             const failureReply = fileJob.checkerFailedReply(candidate);
             if (failureReply) return finish(failureReply, true);
           }
-          if (planCreationAttempted && !planCreated) return finish(unfinishedReplyFor(items), true);
+          if (planCreationAttempted && !planCreated) return finish(unfinished('plan-not-saved'), true);
           const safeUnchecked =
             !directoryLeak &&
             (!rowReviewCheckNeeded || !localCorrection) &&
@@ -2597,7 +2644,7 @@ export async function inferWithTools(
           !fileJob.attempted &&
           (checked.status === 'completed' || checked.status === 'continue')
         ) {
-          if (finalizing || completionCorrections++ >= 2) return finish(unfinishedReplyFor(items), true);
+          if (finalizing || completionCorrections++ >= 2) return finish(unfinished('file-not-saved'), true);
           forceTool = nativeToolName('files.create');
           for (const name of activeCatalog.load([forceTool])) lastUsed.set(name, step);
           items.push(
@@ -2795,7 +2842,7 @@ export async function inferWithTools(
       }
       if (completionCorrections++ >= 2) {
         recordChatCompletionCheck('exhausted');
-        if (planCreationAttempted && !planCreated) return finish(unfinishedReplyFor(items), true);
+        if (planCreationAttempted && !planCreated) return finish(unfinished('plan-not-saved'), true);
         if (rowReviewMissing) return finish(rowReviewStoppedReply, true);
         const heldWrite = heldBackWrites(items)[0];
         const held =
@@ -2827,7 +2874,7 @@ export async function inferWithTools(
           const ran = appToolsRan(items);
           return finish(
             ran.has('apps.files.write') || ran.has('apps.files.delete') || ran.has(buildTool)
-              ? unfinishedReplyFor(items)
+              ? unfinished('unconfirmed')
               : appUnchangedReply,
             true,
           );
@@ -2842,7 +2889,7 @@ export async function inferWithTools(
           !promisesWork(answer) &&
           (workToolUsed || !claimsActionOutcome(answer));
         if (!calls) return finish(grounded ? `${answer}\n\n${unfinishedNoToolsReply}` : unfinishedNoToolsReply, true);
-        return finish(grounded ? `${answer}\n\n${unfinishedNote}` : unfinishedReplyFor(items), true);
+        return finish(grounded ? `${answer}\n\n${unfinishedNote}` : unfinished('unconfirmed'), true);
       }
       if (appUnbacked && !forceTool) {
         const ran = appToolsRan(items);
@@ -3029,6 +3076,7 @@ export async function inferWithTools(
         }
       }
       const reviewCard = reviewCardReference(call.tool, value);
+      trackSavingTable(call.tool, value);
       return {
         ...result(native, toolOutput(call, value), false),
         readOnly: readOnlyCall(call),
