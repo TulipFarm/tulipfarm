@@ -574,6 +574,8 @@ export function logStoppedTurn(code: string, stage: ReplyStage) {
   noteChatReplyCause(known);
 }
 
+export type EndedReply = 'turn-superseded' | 'plan-budget';
+
 export type ConversationPlanning = {
   readOnlyCall?: (call: { tool: string; method?: unknown }) => boolean;
   allowsResearch(name: string, call: unknown): boolean;
@@ -583,6 +585,7 @@ export type ConversationPlanning = {
   finish?: (
     tx: RuntimeTransaction,
     fence: ReplyFence,
+    ended?: EndedReply,
   ) => Promise<{ kind: 'continue' } | { kind: 'complete'; text?: string }>;
   failure?: (error: unknown) => { code: 'plan-budget'; instruction: string } | null;
 };

@@ -8,6 +8,7 @@ import { integrationCredentialKeyring } from '@tulipfarm/integrations';
 import { createCodeSessionInTx } from '@tulipfarm/agents/code-session-store';
 import { createConversations } from '@tulipfarm/conversations';
 import { createAttachments } from '@tulipfarm/conversations/attachments';
+import { createConversationErasure } from '@tulipfarm/conversations/erasure';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { createRowAttachments } from '@tulipfarm/agents/row-attachments';
 import { pinTurnImageModels, recognitionAvailability } from '@tulipfarm/agents/image-settings';
@@ -187,6 +188,7 @@ export function registerStorageSweeps(
     temporal,
     attachments: services.attachments,
     rowAttachments: services.rowAttachments,
+    erasure: createConversationErasure(runtime, services.chatObjects ?? null),
     replies: services.replies,
     fireFollowUps: workspaceId => services.followUps.due(workspaceId, services.conversations.send),
     expireApprovals: async workspaceId => {

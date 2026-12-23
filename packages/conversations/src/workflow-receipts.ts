@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { AccessDenied, hasWorkflowGrant, type AuthorizationTransaction, type HumanActor } from '@tulipfarm/access';
+import {
+  AccessDenied,
+  checkOnce,
+  hasWorkflowGrant,
+  type AuthorizationTransaction,
+  type HumanActor,
+} from '@tulipfarm/access';
 import { requireWorkflowSources } from './source-access.ts';
 import { workflowReferenceSchema } from './contracts.ts';
 
@@ -39,6 +45,11 @@ export async function readableWorkflows(
 ) {
   const readable: { id: string; name: string }[] = [];
   for (const workflow of workflows ?? [])
-    if (await hasWorkflowGrant(tx, actor.membershipId, workflow.id, 'read')) readable.push(workflow);
+    if (
+      await checkOnce(tx, ['workflow-grant', actor.membershipId, workflow.id], () =>
+        hasWorkflowGrant(tx, actor.membershipId, workflow.id, 'read'),
+      )
+    )
+      readable.push(workflow);
   return readable;
 }
