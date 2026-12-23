@@ -18,7 +18,10 @@ Sales Assistant finds an overdue lead and drafts a follow-up about pricing for 2
 
 [Try Sales Assistant locally](self-host/README.md#try-sales-assistant) · [Download the 54-second demo (MP4)](https://github.com/TulipFarm/tulipfarm/releases/download/cli-v0.1.5/tulipfarm-sales-assistant.mp4)
 
-![Sales Assistant finds an overdue lead, drafts a follow-up about pricing for 25 seats and saves it to Leads after approval, without sending an email.](.github/readme/tour.gif)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset=".github/readme/review.png">
+  <img src=".github/readme/tour.gif" alt="Sales Assistant finds an overdue lead, drafts a follow-up about pricing for 25 seats and saves it to Leads after approval, without sending an email.">
+</picture>
 
 <details>
 <summary>Read the demo without images</summary>
