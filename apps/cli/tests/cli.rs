@@ -1074,3 +1074,82 @@ async fn public_web_profile_connects_agents_to_its_services() -> Result<(), std:
     assert_eq!(endpoints(&stack), bundled);
     Ok(())
 }
+
+#[tokio::test]
+async fn upgrade_stops_when_images_cannot_be_pulled() -> Result<(), std::io::Error> {
+    let mut stack = Stack::new()?;
+    assert_eq!(stack.run(&["web", "--yes", "--no-open"]).await.0, 0);
+    let env = stack.env();
+    let config = fs::read_to_string(stack.dir.join("config.json"))?;
+
+    stack.fail_when(Some(".env --profile temporal pull"));
+    let (code, output, calls) = stack.run(&["upgrade"]).await;
+    assert_eq!(code, 7, "{output}");
+    assert!(!output.contains("successfully"));
+    assert!(position(&calls, " pull").is_some());
+    for forbidden in [" up ", " down", " rm ", " -v", "workspace-rollout"] {
+        assert_eq!(position(&calls, forbidden), None, "{forbidden}");
+    }
+    assert_eq!(stack.env(), env);
+    assert_eq!(fs::read_to_string(stack.dir.join("config.json"))?, config);
+    Ok(())
+}
+
+#[tokio::test]
+async fn doctor_and_web_name_the_missing_docker_prerequisite() -> Result<(), std::io::Error> {
+    for (failing, message, other) in [
+        (
+            "info --format",
+            "Docker daemon is not running",
+            "Compose v2 plugin",
+        ),
+        (
+            "compose version",
+            "Docker Compose v2 plugin is required",
+            "daemon is not running",
+        ),
+    ] {
+        let mut stack = Stack::new()?;
+        stack.fail_when(Some(failing));
+        for command in [&["doctor"][..], &["web", "--yes", "--no-open"]] {
+            let (code, output, calls) = stack.run(command).await;
+            assert_eq!(code, 1, "{output}");
+            assert!(output.contains(message), "{output}");
+            assert!(!output.contains(other), "{output}");
+            assert_eq!(position(&calls, " up "), None);
+            assert!(!stack.dir.exists());
+        }
+    }
+
+    let mut stack = Stack::new()?;
+    stack.runtime.exec = Arc::new(FnExecutor {
+        f: |_, _, _| ExecResult {
+            code: 1,
+            stdout: String::new(),
+            stderr: "No such file or directory (os error 2)".into(),
+        },
+    });
+    let (code, output, _) = stack.run(&["doctor"]).await;
+    assert_eq!(code, 1);
+    assert!(output.contains("Docker is not installed or not on PATH"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn web_startup_timeout_keeps_the_stack_and_points_to_logs() -> Result<(), std::io::Error> {
+    let mut stack = Stack::new()?;
+    stack.healthy.store(false, Ordering::SeqCst);
+    let (code, output, calls) = stack
+        .run(&["web", "--yes", "--no-open", "--port", "3099"])
+        .await;
+    assert_eq!(code, 1, "{output}");
+    assert!(position(&calls, " up -d") < position(&calls, "GET http://127.0.0.1:3099/v1/health"));
+    assert!(output.contains("Timed out waiting for http://127.0.0.1:3099/v1/health"));
+    assert!(output.contains("tulipfarm logs api"));
+    assert!(!output.contains("is ready"));
+    for forbidden in [" down", " stop", " rm ", " -v"] {
+        assert_eq!(position(&calls, forbidden), None, "{forbidden}");
+    }
+    assert!(stack.env().contains_key("POSTGRES_PASSWORD"));
+    Ok(())
+}
