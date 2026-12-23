@@ -8,6 +8,7 @@ import {
   protectedSourceClosure,
   mcpSourceClosure,
   withMcpSourceContext,
+  mcpSourceContext,
   denyMcpEgress,
   requireProtectedSource,
   requireNoMcpDerived,
@@ -184,6 +185,9 @@ test('a catalog read of an MCP integration needs access but is not MCP data', as
     }),
     'catalog-ok',
   );
+  const afterTransaction = await mcpSourceContext(tx, [integration, memory]);
+  denyMcpEgress();
+  await afterTransaction(async () => assert.throws(() => denyMcpEgress(), McpEgressDenied));
   assert.equal(await hasMcpDerivedSources(tx, [integration]), true);
   await assert.rejects(requireProtectedSource(tx, actor, catalog), AccessDenied);
 });

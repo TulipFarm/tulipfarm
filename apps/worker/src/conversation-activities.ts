@@ -68,7 +68,7 @@ import {
   type ConversationModel,
 } from './conversation-model.ts';
 import { pausedFamilyReplacement } from '@tulipfarm/agents/model-policy';
-import { hasMcpDerivedSources, withMcpSourceContext } from '@tulipfarm/access';
+import { hasMcpDerivedSources, mcpSourceContext } from '@tulipfarm/access';
 import { withKnowledgeSourceAuthorization } from '@tulipfarm/knowledge';
 import type { ChatFiles, KnowledgeToolsFactory } from '@tulipfarm/agents/tools';
 import { createKnowledgeTools } from './knowledge-tools-composition.ts';
@@ -82,7 +82,6 @@ import { workspaceMcpFromEnvironment } from './workspace-mcp-composition.ts';
 import type { McpExecutionFactory } from '@tulipfarm/agents/mcp-runtime';
 import { isMcpCall, mcpCallSchema } from '@tulipfarm/agents/mcp-contracts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { conversationCompactor, projectReminder } from './conversation-compactor.ts';
 import type { ConversationCompactor } from '@tulipfarm/conversations/compaction';
 import { compactionDefaults } from '@tulipfarm/config/compaction';
@@ -695,9 +694,7 @@ export function meteredReply(
                   call,
                 );
               const withSources = await context.runtime.transaction(fence.workspaceId, commonCompatibility, tx =>
-                withMcpSourceContext(tx, [...context.origin.sources, ...sources], async () =>
-                  AsyncLocalStorage.snapshot(),
-                ),
+                mcpSourceContext(tx, [...context.origin.sources, ...sources]),
               );
               return { ...(await withSources(invoke)), receiptId: context.callId };
             },
