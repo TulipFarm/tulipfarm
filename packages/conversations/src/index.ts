@@ -473,8 +473,9 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
     workspaceId: string,
     userId: string,
     operation: (tx: AuthorizationTransaction & { commonVersion: number }, actor: HumanActor) => Promise<T>,
+    options: { cancelWithCaller?: boolean } = {},
   ) {
-    return runtime.transaction(workspaceId, commonCompatibility, async tx => {
+    return runtime.transaction(workspaceId, { ...commonCompatibility, ...options }, async tx => {
       const actor = await observeChatDetail('actor', async () => {
         return lockAndResolveHuman(tx, userId);
       });
@@ -488,10 +489,15 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
     phase?: ReturnType<typeof historyTiming>,
   ) {
     const attempt = () =>
-      human(workspaceId, userId, (tx, actor) => {
-        tx.readOnly = true;
-        return operation(tx, actor);
-      });
+      human(
+        workspaceId,
+        userId,
+        (tx, actor) => {
+          tx.readOnly = true;
+          return operation(tx, actor);
+        },
+        { cancelWithCaller: true },
+      );
     if (!phase) return deferRemoteSourceChecks(attempt);
     try {
       return await deferRemoteSourceChecks(async () => {
