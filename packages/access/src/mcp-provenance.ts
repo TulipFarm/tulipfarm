@@ -517,7 +517,7 @@ async function sourceClosure(
   return [...retained.values()];
 }
 
-export async function mcpSourceContext(tx: AuthorizationTransaction, sources: unknown) {
+export async function mcpSourceRunner(tx: AuthorizationTransaction, sources: unknown) {
   const { mcp } = await mcpClosure(tx, sources);
   const inherited = [...(context.getStore() ?? []), ...mcp];
   return <T>(operation: () => Promise<T>): Promise<T> => context.run(inherited, operation);
@@ -528,7 +528,7 @@ export async function withMcpSourceContext<T>(
   sources: unknown,
   operation: () => Promise<T>,
 ): Promise<T> {
-  return (await mcpSourceContext(tx, sources))(operation);
+  return (await mcpSourceRunner(tx, sources))(operation);
 }
 
 export function denyMcpEgress() {

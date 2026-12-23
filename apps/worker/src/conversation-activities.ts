@@ -68,7 +68,7 @@ import {
   type ConversationModel,
 } from './conversation-model.ts';
 import { pausedFamilyReplacement } from '@tulipfarm/agents/model-policy';
-import { hasMcpDerivedSources, mcpSourceContext } from '@tulipfarm/access';
+import { hasMcpDerivedSources, mcpSourceRunner } from '@tulipfarm/access';
 import { withKnowledgeSourceAuthorization } from '@tulipfarm/knowledge';
 import type { ChatFiles, KnowledgeToolsFactory } from '@tulipfarm/agents/tools';
 import { createKnowledgeTools } from './knowledge-tools-composition.ts';
@@ -694,7 +694,7 @@ export function meteredReply(
                   call,
                 );
               const withSources = await context.runtime.transaction(fence.workspaceId, commonCompatibility, tx =>
-                mcpSourceContext(tx, [...context.origin.sources, ...sources]),
+                mcpSourceRunner(tx, [...context.origin.sources, ...sources]),
               );
               return { ...(await withSources(invoke)), receiptId: context.callId };
             },
