@@ -72,7 +72,7 @@ test('task commands normalize identifiers and reject execution authority, new bu
     requestId,
     agentId,
     text: 'Work',
-    limits: { toolCalls: 200, activeMilliseconds: 7200000, credits: 200 },
+    limits: { toolCalls: 200, activeMilliseconds: 7200000 },
     sources: [],
   });
 
@@ -160,7 +160,7 @@ test('delegated task inputs are bounded and reject caller-supplied ownership or 
   assert.deepEqual(delegatedTaskInputSchema.parse({ agentId, text: '  Review this  ' }), {
     agentId,
     text: 'Review this',
-    limits: { toolCalls: 200, activeMilliseconds: 7200000, credits: 200 },
+    limits: { toolCalls: 200, activeMilliseconds: 7200000 },
   });
   for (const field of ['ownerUserId', 'parentTaskId', 'flowId', 'delegationDepth']) {
     assert.throws(() => delegatedTaskInputSchema.parse({ agentId, text: 'Review this', [field]: randomUUID() }));

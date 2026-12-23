@@ -79,7 +79,7 @@ export type PlanSource = () => {
 type Hold = { id: string; held: bigint; calls: Call[] };
 type ListedModel = NonNullable<ReturnType<typeof planListModel>>;
 type Worst = { cost: bigint; units: bigint; fee: bigint };
-type Plan = { attemptId: string; remainingUnits: bigint; remainingMilliseconds: number };
+type Plan = { attemptId: string; remainingMilliseconds: number };
 
 const leaseRenewalMilliseconds = 30_000;
 const replyLeaseMilliseconds = 60_000;
@@ -421,9 +421,7 @@ export async function beginReplySession(input: {
   }
 
   async function openHold(tx: Tx, step: number, model: ConversationModel, need: Worst, bytes: number) {
-    const nextPlan = await coordinatorReplyBudget(tx, fence, need.cost);
-    let wanted = preferred(bytes);
-    if (nextPlan && nextPlan.remainingUnits < wanted) wanted = nextPlan.remainingUnits;
+    const nextPlan = await coordinatorReplyBudget(tx, fence);
     const id = hold && !hold.calls.length && hold.id === chatId(step) ? `${chatId(step)}:${holds}` : chatId(step);
     const held = await holdReplyCredits(tx, {
       id,
@@ -432,7 +430,7 @@ export async function beginReplySession(input: {
       activity: 'chat',
       pricingRevision: model.price.pricingRevision,
       minimum: need.units,
-      preferred: wanted,
+      preferred: preferred(bytes),
       planAttemptId: nextPlan?.attemptId ?? null,
     });
     if (held === null) throw new CreditAttemptAlreadyDispatched();
@@ -546,8 +544,7 @@ export async function beginReplySession(input: {
     const worst = worstCase(model, maxInputTokens, attempt.maxOutputTokens);
     const needCost = worst.cost;
     const need = worst.units;
-    const overPlan =
-      plan !== null && (plan.remainingUnits < consumed() + need || plan.remainingMilliseconds <= unflushed());
+    const overPlan = plan !== null && plan.remainingMilliseconds <= unflushed();
     const short = need > 0n && hold !== undefined && hold.held - consumed() < need + 1n;
     if (!hold || short || overPlan) await topUp(attempt.step, model, worst, inputBound);
     const stepId = chatId(attempt.step);

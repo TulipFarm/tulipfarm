@@ -6,7 +6,7 @@ import {
   type PlanDocumentSections,
   type PlanDocumentSectionsUpdate,
 } from '@tulipfarm/plan-documents';
-import { configurableMaximumTaskLimits } from '@tulipfarm/workflows/contracts';
+import { configurableMaximumTaskLimits, taskCreditCeilingSchema } from '@tulipfarm/workflows/contracts';
 
 export const planLimits = {
   tasks: 100,
@@ -303,7 +303,7 @@ export type PlanMutation = z.infer<typeof planMutationSchema>;
 export const planBudgetSchema = z.strictObject({
   toolCalls: z.number().int().min(1).max(configurableMaximumTaskLimits.toolCalls).default(600),
   activeMilliseconds: z.number().int().min(1000).max(configurableMaximumTaskLimits.activeMilliseconds).default(3600000),
-  credits: z.number().int().min(1).max(configurableMaximumTaskLimits.credits).default(600),
+  credits: taskCreditCeilingSchema,
 });
 export type PlanBudget = z.infer<typeof planBudgetSchema>;
 
@@ -325,7 +325,7 @@ export const createPlanSchema = z.strictObject({
     .optional(),
   tasks: z.array(planTaskInputSchema).min(1).max(planLimits.tasks),
   specialists: z.array(specialistInputSchema).max(planLimits.specialists).default([]),
-  budget: planBudgetSchema.default({ toolCalls: 600, activeMilliseconds: 3600000, credits: 600 }),
+  budget: planBudgetSchema.default({ toolCalls: 600, activeMilliseconds: 3600000 }),
   document: planDocumentSchema.optional(),
 });
 export const updatePlanSchema = z

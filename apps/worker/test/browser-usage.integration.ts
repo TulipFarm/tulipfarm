@@ -60,7 +60,7 @@ test(
       agentId: agent.agentId,
       scope: [],
       text: 'Download the latest bill.',
-      limits: { toolCalls: 10, credits: 1, activeMilliseconds: 120000 },
+      limits: { toolCalls: 10, activeMilliseconds: 120000 },
     });
     const { flow_id: flowId } = (
       await db.platform.query(`SELECT flow_id::text FROM ${table('tf_agent_tasks')} WHERE id=$1`, [task.id])
@@ -113,6 +113,10 @@ test(
       `INSERT INTO ${table('tf_credit_usage')} (id,flow_id,model_id,activity,reserved,charged,pricing_revision) VALUES ($1,$2,'model','agent',$3,$3,'test')`,
       [randomUUID(), flowId, '1000000000000'],
     );
+    assert.equal(await run.admit(), undefined);
+    await db.platform.query(`UPDATE ${table('tf_agent_tasks')} SET limits=limits||'{"credits":1}' WHERE id=$1`, [
+      task.id,
+    ]);
     assert.equal(await run.admit(), 'allowance-used');
     assert.equal(await chat.admit(), undefined);
     await db.platform.query(`UPDATE ${table('tf_credit_account')} SET available=0`);

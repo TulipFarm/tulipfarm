@@ -324,19 +324,19 @@ try {
   await region.getByText('4 of 5 files left.', { exact: true }).waitFor();
   const limitsToggle = region.getByRole('button', { name: 'Task limits', exact: true });
   await limitsToggle.click();
-  const credits = region.getByRole('spinbutton', { name: 'Credit limit', exact: true });
-  assert.equal(await credits.getAttribute('aria-required'), 'true');
-  await credits.fill('0');
+  const callLimit = region.getByRole('spinbutton', { name: 'Tool call limit', exact: true });
+  assert.equal(await callLimit.getAttribute('aria-required'), 'true');
+  await callLimit.fill('0');
   await limitsToggle.click();
-  await credits.waitFor({ state: 'hidden' });
+  await callLimit.waitFor({ state: 'hidden' });
   await start.click();
-  await region.getByText('Use 1 to 20,000 credits.', { exact: true }).waitFor();
+  await region.getByText('Use 1 to 2,000 tool calls.', { exact: true }).waitFor();
   assert.equal(await limitsToggle.getAttribute('aria-expanded'), 'true', 'a limit error opens Task limits');
-  await page.waitForFunction(() => document.activeElement?.id === 'task-credits');
-  assert.equal(await credits.getAttribute('aria-invalid'), 'true');
+  await page.waitForFunction(() => document.activeElement?.id === 'task-toolCalls');
+  assert.equal(await callLimit.getAttribute('aria-invalid'), 'true');
   assert.equal(commands.length, 0);
 
-  await credits.fill('250');
+  await callLimit.fill('250');
   await start.dblclick();
   const sending = region.getByRole('button', { name: 'Sending…', exact: true });
   await sending.waitFor();
@@ -351,7 +351,7 @@ try {
     text: 'Review customers needing follow-up this week.',
     sources: [{ kind: 'file', fileId }],
     scope,
-    limits: { toolCalls: 200, activeMilliseconds: 7200000, credits: 250 },
+    limits: { toolCalls: 250, activeMilliseconds: 7200000 },
   });
 
   const followUp = page.getByRole('textbox', { name: 'Follow up on this task', exact: true });
@@ -382,7 +382,7 @@ try {
     await delay(100);
   }
   assert.equal(commands[1].path, `/${pausedId}/continue`);
-  assert.deepEqual(commands[1].body.limits, { toolCalls: 150, activeMilliseconds: 300000, credits: 100 });
+  assert.deepEqual(commands[1].body.limits, { toolCalls: 150, activeMilliseconds: 300000 });
   assert.equal(commands[1].body.expectedSequence, 1);
 
   await openTaskStart(page, idleId);
@@ -506,9 +506,9 @@ try {
     await startRegion.getByRole('textbox', { name: 'What should this agent do?', exact: true }).waitFor();
     await shoot(startRegion, 'start');
     await startRegion.getByRole('button', { name: 'Task limits', exact: true }).click();
-    await startRegion.getByRole('spinbutton', { name: 'Credit limit', exact: true }).fill('0');
+    await startRegion.getByRole('spinbutton', { name: 'Tool call limit', exact: true }).fill('0');
     await startRegion.getByRole('button', { name: 'Start task', exact: true }).click();
-    await startRegion.getByText('Use 1 to 20,000 credits.', { exact: true }).waitFor();
+    await startRegion.getByText('Use 1 to 2,000 tool calls.', { exact: true }).waitFor();
     await shoot(startRegion, 'start-errors');
     await view.getByRole('tab', { name: 'Slack', exact: true }).click();
     const slack = view.getByRole('region', { name: 'Slack channel attachment', exact: true });

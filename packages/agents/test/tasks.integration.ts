@@ -496,10 +496,10 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     await assert.rejects(tasks.read(other.id, other.userId, first.id), AccessDenied);
   });
   await t.test('agent task maxima clamp starts and continuations', async () => {
-    const taskLimits = { toolCalls: 2, credits: 25, activeMilliseconds: 60000 };
+    const taskLimits = { toolCalls: 2, activeMilliseconds: 60000 };
     await db.platform.query(
       `INSERT INTO ${table('tf_agent_limits')} (agent_id,scope,task_limits) VALUES ($1,'[]',$2) ON CONFLICT (agent_id) DO UPDATE SET task_limits=EXCLUDED.task_limits`,
-      [agent.agentId, JSON.stringify(taskLimits)],
+      [agent.agentId, JSON.stringify({ ...taskLimits, credits: 25 })],
     );
     try {
       capped = await tasks.start(w.id, user, {

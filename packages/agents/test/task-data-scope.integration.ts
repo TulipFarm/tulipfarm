@@ -97,7 +97,7 @@ test('replacement preserves each activation scope and a workflow pin stays narro
   const workflow = createWorkflows(f.runtime, { agentTasks: f.tasks });
   const workflowId = randomUUID(),
     revision = randomUUID();
-  const limits = { toolCalls: 12, activeMilliseconds: 6000, credits: 4 };
+  const limits = { toolCalls: 12, activeMilliseconds: 6000 };
   await workflow.save(f.w.id, f.user, workflowId, {
     revision,
     expectedRevision: null,

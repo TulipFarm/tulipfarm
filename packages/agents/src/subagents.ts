@@ -43,11 +43,6 @@ export function helperToolGrant(requested: readonly string[], offered: ReadonlyS
   );
 }
 
-export function childCreditBudget(requested: number | undefined, remaining: number | null) {
-  const wanted = requested ?? subagentLimits.savedAgentCredits;
-  return remaining === null ? wanted : Math.max(0, Math.min(wanted, Math.floor(remaining)));
-}
-
 export type DelegationRefusal = {
   error: 'delegation-limit' | 'delegation-depth' | 'delegation-tools';
   instruction: string;

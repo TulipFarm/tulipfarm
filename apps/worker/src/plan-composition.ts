@@ -133,7 +133,7 @@ export function createPlanComposition(options: {
               autonomous: true,
               ledger: runtime,
               choose: tx => pinnedImageChoice(tx, imageModels, env, catalog),
-              run: { runId: assignment.attemptId, allowanceCredits: String(assignment.allowance.credits) },
+              run: { runId: assignment.attemptId },
             },
           }
         : {}),
@@ -363,20 +363,16 @@ export function createPlanComposition(options: {
         };
         const id = `plan:${assignment.attemptId}:${step}`;
         const reservation = reserveModelCost(quote);
-        const admitted = await plans.admitSpecialistStep(
-          assignment.workspaceId,
-          assignment.attemptId,
-          BigInt(reservation),
-          tx =>
-            reserveCredits(tx, {
-              id,
-              flowId: assignment.attemptId,
-              modelId: price.modelId,
-              agentId: null,
-              activity: 'agent',
-              providerPicoUsd: reservation,
-              pricingRevision: quote.pricingRevision,
-            }),
+        const admitted = await plans.admitSpecialistStep(assignment.workspaceId, assignment.attemptId, tx =>
+          reserveCredits(tx, {
+            id,
+            flowId: assignment.attemptId,
+            modelId: price.modelId,
+            agentId: null,
+            activity: 'agent',
+            providerPicoUsd: reservation,
+            pricingRevision: quote.pricingRevision,
+          }),
         );
         if (!admitted) throw new Error('step-not-admitted');
         return async usage => {

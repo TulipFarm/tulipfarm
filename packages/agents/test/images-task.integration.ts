@@ -410,6 +410,9 @@ test('concurrent images of one call never spend past the task allowance', { time
     call: { tool: 'images.generate', prompt: 'Four tulip posters', count: 4, folderId: f.folder.id },
   });
   const task = await f.start('Make four posters.');
+  await f.db.platform.query(`UPDATE ${f.table('tf_agent_tasks')} SET limits=limits||'{"credits":100}' WHERE id=$1`, [
+    task.id,
+  ]);
   await f.run(task.id);
   const result = (
     await f.db.platform.query(`SELECT result FROM ${f.table('tf_agent_tool_calls')} ORDER BY sequence LIMIT 1`)
@@ -457,6 +460,9 @@ test('knowledge spend in the task flow counts against the image allowance', { ti
     call: { tool: 'images.generate', prompt: 'Two tulip posters', count: 2, folderId: f.folder.id },
   });
   const task = await f.start('Make two posters.');
+  await f.db.platform.query(`UPDATE ${f.table('tf_agent_tasks')} SET limits=limits||'{"credits":100}' WHERE id=$1`, [
+    task.id,
+  ]);
   await f.run(task.id);
   const result = (
     await f.db.platform.query(`SELECT result FROM ${f.table('tf_agent_tool_calls')} ORDER BY sequence LIMIT 1`)

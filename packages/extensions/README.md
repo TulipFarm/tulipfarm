@@ -187,7 +187,8 @@ slots.creditPricing({
 `creditUnitsForProviderCost(picoUsd)` returns `round(picoUsd × unitsPerPicoUsd)`.
 Converting units back to provider cost, as when a call whose usage stayed
 unknown settles at its reservation, also uses `unitsPerPicoUsd`.
-Task budgets (`limits.credits`) and the credit gate count the same units.
+The internal ceiling on runs under a daily cap (`limits.credits`) and the credit
+gate count the same units.
 
 **Plan fee.** A chat call paid by a member's ChatGPT, Claude or GitHub Copilot
 plan costs no provider credits. With a `planUnitsPerPicoUsd` above 0 it is
@@ -258,11 +259,12 @@ already priced; an extension can convert its provider cost with
 - **Browser sessions**: the worker records when each chat's or agent task's
   browser session opens, is used and closes, and charges each session's open
   time, rounded up to whole minutes, at `browserPicoUsdPerHour`, in the chat's
-  or task's own flow, so it counts against a task's credit allowance. A session
+  or task's own flow, so it counts against the credit ceiling of a run under
+  a daily cap. A session
   waiting for a person is open time too. A session whose close was never
   recorded is charged up to when the browser host closes it unused. A new
-  browser does not open while `available()` is zero or less, or once a task has
-  used its credit allowance.
+  browser does not open while `available()` is zero or less, or once such a
+  run has used its ceiling.
 - **Sandboxes**: `computeUsage` reports each workspace's sandbox compute for a
   closed hour, already priced in credit units. The worker asks for each hour
   once it is two hours old, and retries missed hours for up to a day.

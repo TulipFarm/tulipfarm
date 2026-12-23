@@ -11,7 +11,6 @@ import { fixture, loadPlatformBaseline } from '../../workspace-storage/test/inte
 import { createInboxSlackNotifier } from '../src/inbox-slack.ts';
 import { invokeAgentChatTool } from '../src/agent-chat-tools.ts';
 import { heldReasons } from '../src/assignment-evidence.ts';
-import { defaultTaskLimits } from '../src/contracts.ts';
 import { createRowAssignments, deliverComment, deliverRowFiles } from '../src/row-assignments.ts';
 import { createRowWork } from '../src/row-work.ts';
 import { changeRowAttachments } from '../src/row-attachments.ts';
@@ -316,6 +315,7 @@ test(
     assert.equal(started.length, 1, 'The agent limit of 1 admits one row');
     assert.equal(started[0].agentId, agentId);
     assert.equal(started[0].userId, workspace.userId, 'The run acts for the person who assigned it');
+    assert.equal(started[0].limits.credits, undefined, 'Without a daily cap, a run has no credit ceiling');
     assert.match(started[0].text, /Call the logistics partner/);
     assert.equal(woken.length, 1);
     assert.equal(await runState(first.id), 'working');
@@ -368,9 +368,9 @@ test(
   async t => {
     const { workspace: ws, s, query, agentId, create, assignment, started, engine } = await harness(t);
     await query(`UPDATE ${s}.tf_agent_assignment_limits SET concurrent=5 WHERE agent_id=$1`, [agentId]);
-    const budget = defaultTaskLimits.credits;
+    const budget = 200;
     const unit = budget / 10;
-    assert.ok(Number.isInteger(unit), 'The fixture scales with the default run budget');
+    assert.ok(Number.isInteger(unit), 'The fixture scales with the capped run budget');
     const cap = 15 * unit;
     await query(
       `INSERT INTO ${s}.tf_workspace_assignment_limits(concurrent,time_zone,daily_credits) VALUES(10,'Pacific/Kiritimati',$1)`,
@@ -385,7 +385,7 @@ test(
 
     const earlier = await create('Earlier row');
     await engine.step(ws.id);
-    assert.equal(started[0].limits.credits, budget, 'Without a cap reached, a run gets the default budget');
+    assert.equal(started[0].limits.credits, budget, 'With the cap not reached, a run gets the whole capped run budget');
     const { current_task_id: earlierTask } = await assignment(earlier.id);
     const [{ flow }] = await query(`SELECT flow_id::text AS flow FROM ${s}.tf_agent_tasks WHERE id=$1`, [earlierTask]);
     await query(`UPDATE ${s}.tf_agent_tasks SET status='completed' WHERE id=$1`, [earlierTask]);

@@ -249,8 +249,7 @@
       ],
       "taskLimits": {
         "toolCalls": 20,
-        "activeMilliseconds": 60000,
-        "credits": 20
+        "activeMilliseconds": 60000
       },
       "policy": {
         "grants": [
@@ -323,8 +322,7 @@
           },
           "limits": {
             "toolCalls": 20,
-            "activeMilliseconds": 60000,
-            "credits": 20
+            "activeMilliseconds": 60000
           }
         },
         {

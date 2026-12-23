@@ -100,7 +100,7 @@ const base = {
     },
     { key: 'photos', title: 'Spring photography is ready', status: 'unknown' },
   ],
-  budget: { toolCalls: 400, activeMinutes: 90, credits: 350 },
+  budget: { toolCalls: 400, activeMinutes: 90 },
   sections: {
     summary:
       'We will research our likeliest buyers and competitor prices, build a priced catalogue of the 48 spring varieties, and email it to every buyer before **1 March**. The plan ends once first-week orders are tracked.',
