@@ -1,9 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
-import { AccessDenied } from '@tulipfarm/access';
-import { SystemPackageError, type createSystemPackages } from '@tulipfarm/agents/system-packages';
+import type { createSystemPackages } from '@tulipfarm/agents/system-packages';
 import { errorAttributes } from '@tulipfarm/observability';
 import { backgroundSweep, readyWorkspaces, sweepIntervals } from './background-sweep.ts';
+import { runInstallation } from './system-package-runner.ts';
 
 export function registerSystemPackageSweep(
   app: FastifyInstance,
@@ -20,20 +20,12 @@ export function registerSystemPackageSweep(
         try {
           for (const installation of await service.pending(workspace.workspace_id)) {
             if (stopped()) return;
-            try {
-              await service.resume(workspace.workspace_id, installation.user_id, installation.id, {
-                expectedVersion: installation.version,
-              });
-            } catch (error) {
-              if (
-                !(error instanceof AccessDenied) &&
-                !(error instanceof SystemPackageError && error.code === 'installation-version-conflict')
-              )
-                app.log.error(
-                  { workspaceId: workspace.workspace_id, ...errorAttributes(error) },
-                  'Package installation will retry',
-                );
-            }
+            await runInstallation(
+              service,
+              app.log,
+              { workspaceId: workspace.workspace_id, user: installation.user_id, id: installation.id },
+              stopped,
+            );
           }
         } catch (error) {
           app.log.error(
