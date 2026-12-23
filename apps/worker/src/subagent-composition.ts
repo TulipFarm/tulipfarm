@@ -3,13 +3,7 @@ import { AccessDenied, type SourceDependency } from '@tulipfarm/access';
 import { inferSpecialist, type InferenceRoute, type ToolModelMeter } from '@tulipfarm/agents/inference';
 import { createAgentTasks } from '@tulipfarm/agents/tasks';
 import type { createChatTools, SubagentDelegation, SubagentToolContext } from '@tulipfarm/agents/tools';
-import {
-  childCreditBudget,
-  helperToolGrant,
-  runSubagents,
-  type SubagentPool,
-  type SubagentRunner,
-} from '@tulipfarm/agents/subagents';
+import { helperToolGrant, runSubagents, type SubagentPool, type SubagentRunner } from '@tulipfarm/agents/subagents';
 import { delegatedRequestId, type SubagentSpec } from '@tulipfarm/agents/subagent-contracts';
 import type { SubagentCard } from '@tulipfarm/conversations/events';
 import { mergeSources } from '@tulipfarm/conversations/results';
@@ -207,8 +201,6 @@ export function createSubagentDelegation(options: SubagentDelegationOptions): Su
         limits: {
           toolCalls: budgets.taskToolCalls,
           activeMilliseconds: Math.min(seconds * 1000, budgets.taskActiveMilliseconds),
-          credits:
-            spec.credits === undefined ? budgets.taskCredits : childCreditBudget(spec.credits, budgets.taskCredits),
         },
         text: spec.task,
       },

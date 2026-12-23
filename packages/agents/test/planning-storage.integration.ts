@@ -279,22 +279,7 @@ test(
       `UPDATE ${table('tf_conversation_turns')} SET status='waiting',error_code='plan-worker-waiting',plan_id=$2 WHERE id=$1`,
       [other.turnId, delegated.id],
     );
-    let reservations = 0;
-    assert.equal(
-      await scheduler.admitSpecialistStep(w.id, work.specialists[0], 2_000_000_000_000n, async () => {
-        reservations++;
-        return true;
-      }),
-      true,
-    );
-    assert.equal(
-      await scheduler.admitSpecialistStep(w.id, work.specialists[0], 2_000_000_000_001n, async () => {
-        reservations++;
-        return true;
-      }),
-      false,
-    );
-    assert.equal(reservations, 1, 'specialists use the same rounded credit units before reservation');
+    assert.equal(await scheduler.admitSpecialistStep(w.id, work.specialists[0], async () => true), true);
     await scheduler.settleSpecialist(
       w.id,
       work.specialists[0],

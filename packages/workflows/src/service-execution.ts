@@ -77,7 +77,7 @@ type AgentWork = {
         agentId: string;
         activationId?: string;
         text: string;
-        limits: { toolCalls: number; activeMilliseconds: number; credits: number };
+        limits: { toolCalls: number; activeMilliseconds: number; credits?: number | undefined };
       }
     | undefined;
 };

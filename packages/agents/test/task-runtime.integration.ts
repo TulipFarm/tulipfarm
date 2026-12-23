@@ -681,7 +681,10 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.equal((await service.read(w.id, user, paused.id)).status, 'paused');
   });
   await t.test('credit reservation pauses before dispatch and cannot reset prior held cost', async () => {
-    const next = await start({ toolCalls: 10, credits: 1, activeMilliseconds: 600000 });
+    const next = await start({ toolCalls: 10, activeMilliseconds: 600000 });
+    await db.platform.query(`UPDATE ${table('tf_agent_tasks')} SET limits=limits||'{"credits":1}' WHERE id=$1`, [
+      next.id,
+    ]);
     let called = 0;
     const bounded = createTaskRuntime(runtime, {
       ...model,
@@ -695,12 +698,11 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.equal(called, 0);
     assert.equal((await service.read(w.id, user, next.id)).status, 'paused');
     const history = await service.history(w.id, user, next.id);
-    await service.continueTask(w.id, user, next.id, {
+    await createAgentTasks(runtime, undefined, { ownerTyped: true }).continueTask(w.id, user, next.id, {
       requestId: randomUUID(),
       expectedGeneration: 0,
       expectedSequence: history.messages.at(-1).sequence,
       text: 'Allow more.',
-      limits: { toolCalls: 10, credits: 100, activeMilliseconds: 600000 },
     });
     await bounded.process(w.id, next.id);
     assert.equal(called, 1);

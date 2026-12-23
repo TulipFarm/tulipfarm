@@ -1,13 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AccessDenied } from '@tulipfarm/access';
-import {
-  boundSubagentResult,
-  childCreditBudget,
-  createSubagentPool,
-  helperToolGrant,
-  runSubagents,
-} from '../src/subagents.ts';
+import { boundSubagentResult, createSubagentPool, helperToolGrant, runSubagents } from '../src/subagents.ts';
 import { delegateCallSchema, delegatedRequestId, subagentLimits } from '../src/subagent-contracts.ts';
 import { createChatTools, discoverToolNames } from '../src/tools.ts';
 
@@ -262,13 +256,6 @@ test('helper cards name the chat model family, and saved agent cards name the ag
     );
   const unnamed = await runSubagents(input().value);
   assert.ok(!('family' in unnamed.agents[0]));
-});
-
-test('a saved agent child never gets more credits than the chat has left', () => {
-  assert.equal(childCreditBudget(undefined, null), subagentLimits.savedAgentCredits);
-  assert.equal(childCreditBudget(40, null), 40);
-  assert.equal(childCreditBudget(40, 12.7), 12);
-  assert.equal(childCreditBudget(undefined, 0), 0);
 });
 
 test('delegated task request IDs are stable, UUID-shaped, and bounded by the child limit', () => {

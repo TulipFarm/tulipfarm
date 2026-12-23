@@ -143,7 +143,7 @@ export function AgentSetupReview({
         <p>The creator keeps manager access on a new agent. Slack channel access does not grant settings access.</p>
         <p>
           Each task: {setup.taskLimits.toolCalls} tool calls, {setup.taskLimits.activeMilliseconds / 1000} active
-          seconds, {setup.taskLimits.credits} credits.
+          seconds.
         </p>
         {!!setup.definition.mcp?.length && (
           <p>
@@ -189,8 +189,7 @@ export function AgentSetupReview({
               <p className="font-medium">Task</p>
               <p className="whitespace-pre-wrap wrap-anywhere">{setup.prompt}</p>
               <p className="text-muted-foreground">
-                {limits.toolCalls} tool calls, {limits.activeMilliseconds / 1000} active seconds, {limits.credits}{' '}
-                credits per run.
+                {limits.toolCalls} tool calls, {limits.activeMilliseconds / 1000} active seconds per run.
               </p>
             </div>
           )}

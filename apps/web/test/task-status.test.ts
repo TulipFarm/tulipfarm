@@ -49,7 +49,7 @@ test('credit admission explains the pause even below the cap and distinguishes w
     cost: { chargedCreditUnits: '99000000000000', heldCreditUnits: '0' },
   };
   assert.equal(taskStatusLabel(creditPause), 'Paused at the task credit limit');
-  assert.match(taskNextStep(creditPause), /Raise the credit limit/);
+  assert.match(taskNextStep(creditPause), /Reply to continue/);
   assert.match(taskNextStep({ ...task, pauseReason: 'limit.workspaceCredits' }), /admin to add credits/);
 });
 

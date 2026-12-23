@@ -85,7 +85,7 @@ test(
       randomUUID(),
       {
         title: 'Verified agent setup',
-        budget: { toolCalls: 600, activeMilliseconds: 3600000, credits: 300 },
+        budget: { toolCalls: 600, activeMilliseconds: 3600000 },
         planning: {
           requirements: [{ key: 'active', description: 'An active agent', tasks: ['setup'] }],
           prerequisites: [],
@@ -124,17 +124,9 @@ test(
       AccessDenied,
     );
     const fence = { workspaceId: w.id, conversationId: chatId, turnId, generation: 0, epoch: 1 };
-    const admission = reserve =>
-      runtime.transaction(w.id, coordinator.compatibility, tx => coordinatorAdmission(tx, fence, { reserve }));
     assert.equal(
-      await admission(2_000_000_000_000n),
+      await runtime.transaction(w.id, coordinator.compatibility, tx => coordinatorAdmission(tx, fence)),
       claimed.attemptId,
-      '300 credits exactly fits the configured coordinator allowance',
-    );
-    await assert.rejects(
-      admission(2_000_000_000_001n),
-      /planning-budget/,
-      'one provider unit above rounds to 301 credits',
     );
     const modelUsage = step => ({
       id: `chat:${turnId}:0:1:${step}`,
@@ -686,7 +678,7 @@ test(
       randomUUID(),
       {
         title: 'Grafana alerts',
-        budget: { toolCalls: 2, activeMilliseconds: 60000, credits: 10 },
+        budget: { toolCalls: 2, activeMilliseconds: 60000 },
         planning: {
           requirements: [{ key: 'route', description: 'Route Grafana alerts to Slack.', tasks: ['configure'] }],
           prerequisites: [],
@@ -724,7 +716,7 @@ test(
       action: 'approve',
       contentRevision: paused.contentRevision,
       timeZone: 'Asia/Kolkata',
-      budget: { toolCalls: 20, activeMilliseconds: 120000, credits: 50 },
+      budget: { toolCalls: 20, activeMilliseconds: 120000 },
     });
     const resumed = await plans.read(w.id, w.userId, created.id);
     assert.equal(paused.approval, null);

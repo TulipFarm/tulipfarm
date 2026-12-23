@@ -1850,7 +1850,6 @@
                     "maximum": 86400000
                   },
                   "credits": {
-                    "default": 200,
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 200000
@@ -2244,7 +2243,6 @@
                               "maximum": 86400000
                             },
                             "credits": {
-                              "default": 200,
                               "type": "integer",
                               "minimum": 1,
                               "maximum": 200000
@@ -4783,7 +4781,6 @@
                               "maximum": 86400000
                             },
                             "credits": {
-                              "default": 200,
                               "type": "integer",
                               "minimum": 1,
                               "maximum": 200000

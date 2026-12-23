@@ -329,7 +329,6 @@ ${diagram.caption ? `<figcaption>${escapeHtml(diagram.caption)}</figcaption>` : 
   const stats = [
     [number(model.budget.toolCalls), 'Tool calls'],
     [duration(model.budget.activeMinutes), 'Active time'],
-    ...(model.budget.credits === null ? [] : [[number(model.budget.credits), 'Credits']]),
   ];
   parts.push(
     section(

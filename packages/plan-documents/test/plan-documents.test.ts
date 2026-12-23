@@ -32,7 +32,7 @@ const snapshot = (extra = {}) => ({
     task('code', { parent: 'build', title: 'Write code', criteria: ['Tests pass'] }),
     task('ship', { title: 'Ship it', dependsOn: ['build'], assignee: { kind: 'specialist', name: 'Ops' } }),
   ],
-  budget: { toolCalls: 300, activeMinutes: 30, credits: 300 },
+  budget: { toolCalls: 300, activeMinutes: 30 },
   sections,
   ...extra,
 });
@@ -221,7 +221,6 @@ test('changeList describes task, requirement, prerequisite, budget and section c
       'Removed requirement “Site is live”',
       'Prerequisite “DNS access” is now checked',
       'Changed the tool calls budget from 300 to 400',
-      'Removed the credits budget',
       'Updated the summary',
       'Added risk “Late”',
     ],

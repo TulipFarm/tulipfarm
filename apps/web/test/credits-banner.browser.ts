@@ -64,27 +64,27 @@ test('Usage limits preserve the latest daily cap while editing task limits', asy
     const limits = page.getByRole('button', { name: 'Limits', exact: true });
     assert.equal(await limits.getAttribute('aria-expanded'), 'false');
     await limits.click();
-    const spend = page.getByLabel('Spend limit per run ($)', { exact: true });
-    assert.equal(await spend.inputValue(), '200');
-    const advanced = page.getByRole('button', { name: 'Advanced', exact: true });
-    assert.equal(await advanced.getAttribute('aria-expanded'), 'false');
-    await advanced.click();
     for (const label of ['Default tool calls per run', 'Active time per run (minutes)', 'Tool calls per plan slice']) {
       const field = page.getByLabel(label, { exact: true });
       await field.waitFor();
       assert.ok(await field.isEditable(), label);
     }
-    await advanced.click();
-    await spend.fill('2000.01');
+    const toolCalls = page.getByLabel('Default tool calls per run', { exact: true });
+    await toolCalls.fill('20001');
     const save = page.getByRole('button', { name: 'Save budgets' });
     assert.ok(await save.isDisabled());
-    await spend.fill('12.50');
+    await toolCalls.fill('1250');
     await page.route('**/settings/execution-budgets', route =>
       route.fulfill({ json: { ...route.request().postDataJSON(), revision: 1, canManage: true } }),
     );
     const budgetRequest = page.waitForRequest('**/settings/execution-budgets');
     await save.click();
-    assert.equal((await budgetRequest).postDataJSON().taskCredits, 1250);
+    assert.deepEqual((await budgetRequest).postDataJSON(), {
+      expectedRevision: 0,
+      taskToolCalls: 1250,
+      taskActiveMilliseconds: 7200000,
+      planSliceToolCalls: 32,
+    });
     await page.getByText('Execution budgets saved.').waitFor();
     await page.getByLabel('Agents working at once').fill('7');
     await limits.click();

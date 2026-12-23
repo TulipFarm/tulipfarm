@@ -96,7 +96,7 @@ export type AgentTaskClient = {
       agentId: string;
       activationId?: string;
       text: string;
-      limits: { toolCalls: number; activeMilliseconds: number; credits: number };
+      limits: { toolCalls: number; activeMilliseconds: number; credits?: number | undefined };
     },
   ): Promise<{ id: string }>;
   result(

@@ -106,11 +106,11 @@ if (import.meta.env.DEV && /^\/agent-builder-mock(?:\/|$)/.test(window.location.
           enrollment: [peopleTeam.id],
           scope: [],
           limits: [],
-          taskLimits: { toolCalls: 25, activeMilliseconds: 60000, credits: 20 },
+          taskLimits: { toolCalls: 25, activeMilliseconds: 60000 },
           slackSender: 'app',
           slackChannels: [],
           prompt: 'Summarise the pull request activity for the team.',
-          runLimits: { toolCalls: 10, activeMilliseconds: 60000, credits: 10 },
+          runLimits: { toolCalls: 10, activeMilliseconds: 60000 },
           triggers: [
             {
               id: '9a9a9a9a-9a9a-49a9-89a9-9a9a9a9a9a9a',

@@ -114,14 +114,14 @@ export async function seedAgentBuilder(context: SeedContext, options: Options) {
           enrollment: [],
           scope: [],
           limits: [],
-          taskLimits: { toolCalls: 100, activeMilliseconds: 300000, credits: 100 },
+          taskLimits: { toolCalls: 100, activeMilliseconds: 300000 },
           slackSender: 'user',
           slackChannels: [],
           ...(active
             ? { triggers: [] }
             : {
                 prompt: 'Prepare the weekly People Ops update. List questions that need a human decision.',
-                runLimits: { toolCalls: 20, activeMilliseconds: 120000, credits: 20 },
+                runLimits: { toolCalls: 20, activeMilliseconds: 120000 },
                 triggers: [
                   {
                     id: stableId(id, 'weekly'),

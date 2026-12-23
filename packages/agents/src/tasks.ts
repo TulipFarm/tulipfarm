@@ -390,7 +390,6 @@ export function createAgentTasks(
     return {
       toolCalls: Math.min(limits.toolCalls, configured.toolCalls),
       activeMilliseconds: Math.min(limits.activeMilliseconds, configured.activeMilliseconds),
-      credits: Math.min(limits.credits, configured.credits),
     };
   }
   async function insert(
@@ -510,7 +509,10 @@ export function createAgentTasks(
           journey: assignmentTable ? { tableId: assignmentTable } : input.journey,
           typed: options.ownerTyped === true && !knowledgeOrigin,
           scope,
-          limits: await clampLimits(tx, input.agentId, input.limits),
+          limits: {
+            ...(await clampLimits(tx, input.agentId, input.limits)),
+            ...(assignmentTable ? { credits: input.limits.credits } : {}),
+          },
           sources,
           ...(subagent
             ? {
@@ -651,27 +653,27 @@ export function createAgentTasks(
       }
       const scope = scopeSchema.parse(permittedScope);
       const limits = await clampLimits(tx, input.agentId, input.limits);
-      const spent = z
-        .object({ amount: z.string() })
-        .parse(
-          (
-            await tx.client.query(
-              `SELECT COALESCE(sum(COALESCE(charged,reserved)),0)::text AS amount FROM ${relation(tx, 'tf_credit_usage')} WHERE flow_id=$1`,
-              [parent.flowId],
-            )
-          ).rows[0],
-        );
-      const knowledge = await knowledgeTaskUsage(tx, parent.flowId);
-      const spentPico = BigInt(spent.amount) + BigInt(knowledge.known) + BigInt(knowledge.held);
-      const creditUnit = 1000000000000n;
-      const availableCredits = Number((BigInt(parent.limits.credits) * creditUnit - spentPico) / creditUnit);
-      const childCreditBudget = Math.min(limits.credits, availableCredits);
-      if (childCreditBudget < 1) throw new AgentTaskError('task-limit');
-      const cumulativeCreditLimit = Math.min(parent.limits.credits, Number(spentPico / creditUnit) + childCreditBudget);
+      const ceiling = parent.limits.credits;
+      if (ceiling !== undefined) {
+        const spent = z
+          .object({ amount: z.string() })
+          .parse(
+            (
+              await tx.client.query(
+                `SELECT COALESCE(sum(COALESCE(charged,reserved)),0)::text AS amount FROM ${relation(tx, 'tf_credit_usage')} WHERE flow_id=$1`,
+                [parent.flowId],
+              )
+            ).rows[0],
+          );
+        const knowledge = await knowledgeTaskUsage(tx, parent.flowId);
+        const spentPico = BigInt(spent.amount) + BigInt(knowledge.known) + BigInt(knowledge.held);
+        const creditUnit = 1000000000000n;
+        if (BigInt(ceiling) * creditUnit - spentPico < creditUnit) throw new AgentTaskError('task-limit');
+      }
       const task = await insert(tx, actor, activation, {
         agentId: input.agentId,
         scope,
-        limits: { ...limits, credits: cumulativeCreditLimit },
+        limits: { ...limits, credits: ceiling },
         text: input.text,
         sources: [
           {
@@ -749,7 +751,10 @@ export function createAgentTasks(
       if (task.status !== 'completed') throw new AgentTaskError('task-not-completed');
       await requireCapacity(tx, actor);
       await eligible(tx, actor, task.agentId, task.activationId);
-      const limits = await clampLimits(tx, task.agentId, task.limits);
+      const limits = {
+        ...(await clampLimits(tx, task.agentId, task.limits)),
+        ...(options.ownerTyped === true ? {} : { credits: task.limits.credits }),
+      };
       const last = z
         .number()
         .parse(
@@ -880,11 +885,15 @@ export function createAgentTasks(
       if (
         input.limits &&
         (input.limits.toolCalls < task.limits.toolCalls ||
-          input.limits.activeMilliseconds < task.limits.activeMilliseconds ||
-          input.limits.credits < task.limits.credits)
+          input.limits.activeMilliseconds < task.limits.activeMilliseconds)
       )
         throw new AgentTaskError('continuation-conflict');
-      const limits = await clampLimits(tx, task.agentId, input.limits ?? task.limits);
+      const limits = {
+        ...(await clampLimits(tx, task.agentId, input.limits ?? task.limits)),
+        ...(options.ownerTyped === true && task.status !== 'waiting-clarification'
+          ? {}
+          : { credits: task.limits.credits }),
+      };
       const changed = await tx.client.query(
         `UPDATE ${relation(tx, 'tf_agent_tasks')} SET status='pending',limits=$2 WHERE id=$1 AND status IS DISTINCT FROM 'pending'`,
         [id, limits],

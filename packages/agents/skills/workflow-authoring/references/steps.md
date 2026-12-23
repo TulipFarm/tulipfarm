@@ -20,11 +20,11 @@ Code steps need a configured execution backend. A human step asks for input; it 
 
 ## Agent step
 
-`{"id","kind":"agent","agentId","prompt":value,"limits"?:{"toolCalls","activeMilliseconds","credits"}}` starts a task for an existing saved agent and waits for its result. The prompt must resolve to a nonempty string of at most 8000 characters; values cannot be joined into it without a code step. When the agent only needs the trigger's data, use the agent's own trigger instead. Its output is `{"taskId","result":text}`.
+`{"id","kind":"agent","agentId","prompt":value,"limits"?:{"toolCalls","activeMilliseconds"}}` starts a task for an existing saved agent and waits for its result. The prompt must resolve to a nonempty string of at most 8000 characters; values cannot be joined into it without a code step. When the agent only needs the trigger's data, use the agent's own trigger instead. Its output is `{"taskId","result":text}`.
 
 Use `agents.list` and `agents.read` to inspect a saved agent before selecting its exact ID. The person starting the run, or the person who turned on an unattended run, and the workflow history audience must have permission to invoke it. The agent still needs its own active configuration, scope, tools, integrations, and credits. A workflow or skill grants none of these.
 
-Limits default to 100 tool calls, 3600000 active milliseconds, and 100 credits. Their allowed ranges are 1 to 1000 tool calls, 1000 to 14400000 active milliseconds, and 1 to 10000 credits.
+Limits default to 200 tool calls and 7200000 active milliseconds. Their allowed ranges are 1 to 20000 tool calls and 1000 to 86400000 active milliseconds.
 
 An agent step is not a native provider action. It can use only the agent's permitted tools and their provider approval rules. Do not promise unattended Slack messages just because an agent has a Slack tool. If no eligible agent exists, explain what must be set up; do not invent an agent ID or send a one-off message instead.
 

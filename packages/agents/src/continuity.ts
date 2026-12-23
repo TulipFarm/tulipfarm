@@ -361,7 +361,7 @@ export async function claimAttempt(
   workspaceId: string,
   generation: Generation,
   input: Input,
-  task?: { flowId: string; credits: number; timeoutMs: number },
+  task?: { flowId: string; credits?: number | undefined; timeoutMs: number },
 ) {
   if (['failed', 'committed'].includes(generation.status)) return null;
   const now = z.date().parse((await tx.client.query('SELECT clock_timestamp() AS now')).rows[0].now);
@@ -434,7 +434,7 @@ export async function claimAttempt(
     return null;
   }
   const id = randomUUID();
-  if (task) {
+  if (task?.credits !== undefined) {
     const spent = amount.parse(
       (
         await tx.client.query(

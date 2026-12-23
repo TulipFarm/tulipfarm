@@ -17,7 +17,6 @@ export function shellRead(method, path, workspace) {
         canManage: true,
         taskToolCalls: 2000,
         taskActiveMilliseconds: 7200000,
-        taskCredits: 20000,
         planSliceToolCalls: 32,
       },
     };

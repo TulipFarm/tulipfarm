@@ -163,7 +163,10 @@ test('pause reasons survive runtime, storage and task reads and clear on recover
     }
   });
   await t.test('credit admission below the task cap records the credit reason', async () => {
-    const task = await start({ credits: 1 });
+    const task = await start();
+    await db.platform.query(`UPDATE ${table('tf_agent_tasks')} SET limits=limits||'{"credits":1}' WHERE id=$1`, [
+      task.id,
+    ]);
     const engine = createTaskRuntime(runtime, model);
     await engine.process(w.id, task.id);
     await engine.process(w.id, task.id);

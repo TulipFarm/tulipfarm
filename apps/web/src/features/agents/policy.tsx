@@ -460,7 +460,7 @@ function PolicyForm({
                 checked={enabled}
                 onCheckedChange={setEnabled}
               />
-              <div className="grid gap-4 sm:grid-cols-3">
+              <div className="grid gap-4 sm:grid-cols-2">
                 {taskLimitFields.map(field => (
                   <Field
                     key={field.key}

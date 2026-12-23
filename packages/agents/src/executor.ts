@@ -837,7 +837,10 @@ export function createAgentExecutor(options: Options) {
                     );
                     const task = binding
                       ? z
-                          .object({ flow_id: z.uuid(), limits: z.object({ credits: z.number().int().nonnegative() }) })
+                          .object({
+                            flow_id: z.uuid(),
+                            limits: z.object({ credits: z.number().int().nonnegative().optional() }),
+                          })
                           .parse(
                             (
                               await transaction.client.query(
@@ -857,7 +860,7 @@ export function createAgentExecutor(options: Options) {
                       images: {
                         agentId: run.agent_id,
                         flowId: task?.flow_id ?? ids.runId,
-                        allowanceCredits: task ? String(task.limits.credits) : undefined,
+                        allowanceCredits: task?.limits.credits === undefined ? undefined : String(task.limits.credits),
                       },
                     };
                   }
@@ -974,7 +977,10 @@ export function createAgentExecutor(options: Options) {
                     )
                       return 'waiting';
                     const task = z
-                      .object({ flow_id: z.uuid(), limits: z.object({ credits: z.number().int().nonnegative() }) })
+                      .object({
+                        flow_id: z.uuid(),
+                        limits: z.object({ credits: z.number().int().nonnegative().optional() }),
+                      })
                       .parse(
                         (
                           await transaction.client.query(
@@ -983,20 +989,22 @@ export function createAgentExecutor(options: Options) {
                           )
                         ).rows[0],
                       );
-                    const charged = z
-                      .object({ spent: z.string() })
-                      .parse(
-                        (
-                          await transaction.client.query(
-                            `SELECT COALESCE(sum(COALESCE(charged,reserved)),0)::text AS spent FROM ${relation(transaction, 'tf_credit_usage')} WHERE flow_id=$1`,
-                            [task.flow_id],
-                          )
-                        ).rows[0],
-                      );
-                    const exhausted =
-                      knowledgeCallUsesQuery(row.call) &&
-                      BigInt(charged.spent) + (await knowledgeTaskSpend(transaction, task.flow_id)) >=
+                    let exhausted = false;
+                    if (task.limits.credits !== undefined && knowledgeCallUsesQuery(row.call)) {
+                      const { spent } = z
+                        .object({ spent: z.string() })
+                        .parse(
+                          (
+                            await transaction.client.query(
+                              `SELECT COALESCE(sum(COALESCE(charged,reserved)),0)::text AS spent FROM ${relation(transaction, 'tf_credit_usage')} WHERE flow_id=$1`,
+                              [task.flow_id],
+                            )
+                          ).rows[0],
+                        );
+                      exhausted =
+                        BigInt(spent) + (await knowledgeTaskSpend(transaction, task.flow_id)) >=
                         BigInt(task.limits.credits) * 1000000000000n;
+                    }
                     await transaction.client.query(
                       `UPDATE ${relation(transaction, 'tf_agent_tool_calls')} SET status='waiting' WHERE id=$1`,
                       [ids.callId],
