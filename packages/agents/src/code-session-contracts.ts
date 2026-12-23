@@ -375,6 +375,7 @@ export const codeModeAvailabilitySchema = z.strictObject({
     }),
   ),
   settings: memberCodeSettingsSchema,
+  workspaceDefaultAgent: z.enum(codingAgents).optional(),
 });
 export type CodeModeAvailability = z.infer<typeof codeModeAvailabilitySchema>;
 

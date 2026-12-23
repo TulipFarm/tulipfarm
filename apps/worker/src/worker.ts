@@ -84,7 +84,12 @@ import { createSkillExecutionFactory } from '@tulipfarm/agents/skill-execution';
 import { startOfficialSkillsCachePoller } from '@tulipfarm/agents/official-skills-store';
 import { createChatExecution, type ChatExecution } from '@tulipfarm/agents/chat-execution';
 import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
-import { codingRunsFactory, createCodingRunActivities, createCodingRunDispatcher } from './coding-runs.ts';
+import {
+  codingRunsFactory,
+  createCodingRunActivities,
+  createCodingRunDispatcher,
+  taskCodingRunsFor,
+} from './coding-runs.ts';
 import { createPullWaits } from '@tulipfarm/workflows/github-triggers';
 import { createCodeSessionActivities } from './code-sessions.ts';
 import { createWorkflowCodingActivities, createWorkflowCodingDispatcher } from './workflow-coding-steps.ts';
@@ -435,13 +440,8 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
           undefined,
           modelBundles?.store,
           undefined,
-          codingDispatch
-            ? {
-                run: async input => {
-                  await codingDispatch!.startTask(input);
-                  return { kind: 'waiting' as const };
-                },
-              }
+          codingDispatch && coding
+            ? taskCodingRunsFor(coreResources.runtime, coding.backend, codingDispatch.startTask)
             : undefined,
           skillClient,
         )

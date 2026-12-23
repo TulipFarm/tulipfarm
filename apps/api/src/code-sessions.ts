@@ -1,3 +1,7 @@
+import { isByokProvider, planModelOfFamily } from '@tulipfarm/config';
+import { workspaceCodingModel } from '@tulipfarm/agents/coding-settings';
+import { codingAgentOfModel } from '@tulipfarm/agents/coding-settings-contracts';
+import { resolvePiModel } from '@tulipfarm/agents/pi-model';
 import { PassThrough } from 'node:stream';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -153,7 +157,13 @@ export function createCodeSessionService(options: {
         copilot: 'copilot',
         pi: null,
       } as const;
-      const hasBuiltInPi = Boolean(process.env.ANTHROPIC_API_KEY?.trim()) || devSessionsAllowed();
+      const workspaceModel = await runtime.transaction(workspaceId, commonCompatibility, workspaceCodingModel);
+      const workspacePlan = workspaceModel ? planModelOfFamily(workspaceModel) : null;
+      const hasPiDefault = workspacePlan
+        ? isByokProvider(workspacePlan.provider) &&
+          (await subscriptions.eligible(workspaceId, workspacePlan.provider, actor.membershipId, 'coding')).length > 0
+        : workspaceModel !== null && resolvePiModel(workspaceModel)?.status === 'ready';
+      const hasBuiltInPi = Boolean(process.env.ANTHROPIC_API_KEY?.trim()) || devSessionsAllowed() || hasPiDefault;
 
       const agents = await Promise.all(
         codingAgents.map(async agent => {
@@ -191,6 +201,7 @@ export function createCodeSessionService(options: {
         githubConnected: githubAccounts.length > 0,
         githubAccounts,
         settings,
+        ...(workspaceModel ? { workspaceDefaultAgent: codingAgentOfModel(workspaceModel) } : {}),
       };
     },
 
