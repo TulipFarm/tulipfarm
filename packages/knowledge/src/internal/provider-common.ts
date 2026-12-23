@@ -21,7 +21,10 @@ export const knowledgeTable = (tx: AuthorizationTransaction, name: string) =>
 export const unlinkedFailures = ['not-linked', 'reconnect-required'];
 
 export const failureRetryMs = (previous: string | null, failure: string, retryAfterMs?: number | null) =>
-  Math.max(unlinkedFailures.includes(previous ?? '') && unlinkedFailures.includes(failure) ? 600000 : 30000, retryAfterMs ?? 0);
+  Math.max(
+    unlinkedFailures.includes(previous ?? '') && unlinkedFailures.includes(failure) ? 600000 : 30000,
+    retryAfterMs ?? 0,
+  );
 
 export const sha256Digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
 
