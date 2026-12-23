@@ -52,8 +52,8 @@ export function AddToKnowledgeDialog({
   onClose: () => void;
 }) {
   const api = useMemo(() => knowledgeApi(workspaceId), [workspaceId]);
-  const files = useMemo(() => items.filter(item => item.kind === 'file'), [items]);
-  const folders = items.length - files.length;
+  const [files] = useState(() => items.filter(item => item.kind === 'file'));
+  const folders = items.filter(item => item.kind !== 'file').length;
   const ids = useRef(
     new Map(files.map(file => [file.id, { documentId: crypto.randomUUID(), commandId: crypto.randomUUID() }])),
   );
