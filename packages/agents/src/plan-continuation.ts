@@ -87,7 +87,7 @@ async function unresolvedChecks(tx: Transaction, planId: string) {
   ].join('\n\n');
 }
 
-export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = async (tx, fence) => {
+export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = async (tx, fence, ended) => {
   const plan = await activePlan(tx, fence, true);
   if (!plan || plan.lifecycle === 'draft' || plan.lifecycle === 'completed') return { kind: 'complete' };
   if (plan.lifecycle !== 'active') {
@@ -130,7 +130,9 @@ export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = 
         )
       ).rows[0],
     );
-  if (state.ready && !state.newer && !state.incomplete && state.calls > state.previous && state.slices < 100) {
+  const budgetSpent = ended === 'plan-budget';
+  const mayContinue = !budgetSpent && !state.newer && !state.incomplete;
+  if (mayContinue && state.ready && state.calls > state.previous && state.slices < 100) {
     await tx.client.query(
       `UPDATE ${relation(tx, 'tf_conversation_turns')} SET status='queued',generation=generation+1,
       attempts=0,lease_until=NULL,retry_at=NULL,planning_slices=planning_slices+1,planning_sequence=$2 WHERE id=$1`,
@@ -143,14 +145,14 @@ export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = 
     );
     return { kind: 'continue' };
   }
-  if (state.workers && !state.ready && !state.newer && !state.incomplete) {
+  if (mayContinue && state.workers && !state.ready) {
     await tx.client.query(
       `UPDATE ${relation(tx, 'tf_conversation_turns')} SET status='waiting',lease_until=NULL,error_code='plan-worker-waiting',attempts=0 WHERE id=$1`,
       [fence.turnId],
     );
     return { kind: 'continue' };
   }
-  if (state.waitingApproval && !state.ready && !state.newer && !state.incomplete) return { kind: 'complete' };
+  if (mayContinue && state.waitingApproval && !state.ready) return { kind: 'complete' };
   const version = plan.version + 1;
   const before = (await loadTasks(tx, plan.id)).map(toNode),
     nodes = before.map(node => ({ ...node }));
@@ -163,9 +165,20 @@ export const continueCoordinator: NonNullable<ConversationPlanning['finish']> = 
   await tx.client.query(
     `INSERT INTO ${relation(tx, 'tf_agent_plan_events')} (plan_id,version,actor,kind,changes)
     VALUES ($1,$2,'coordinator','advanced',$3)`,
-    [plan.id, version, JSON.stringify([...changes, { op: 'lifecycle', to: 'paused', reason: 'progress' }])],
+    [
+      plan.id,
+      version,
+      JSON.stringify([...changes, { op: 'lifecycle', to: 'paused', reason: budgetSpent ? 'budget' : 'progress' }]),
+    ],
   );
   await notifyPlanChange(tx, fence.workspaceId, { id: plan.id, chatId: fence.conversationId });
+  if (budgetSpent)
+    return {
+      kind: 'complete',
+      text: state.incomplete
+        ? 'The plan is paused because it reached its budget, and an action has no confirmed result. Check that action before you raise the budget and resume the plan.'
+        : 'The plan is paused because it reached its budget. Completed actions were kept. Raise the budget on the plan to continue.',
+    };
   const open = await unresolvedChecks(tx, plan.id);
   return {
     kind: 'complete',
