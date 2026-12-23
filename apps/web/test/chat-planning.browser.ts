@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
 import { planViewSchema } from '../../../packages/agents/src/plan-contracts.ts';
-import { startBuiltApp } from './built-app.fixture.ts';
+import { captureBuilderScreenshot, startBuiltApp } from './built-app.fixture.ts';
 import { chatCatalog } from './chat-catalog.fixture.ts';
 import { createWorkspaceFixture } from './workspace.fixture.ts';
 

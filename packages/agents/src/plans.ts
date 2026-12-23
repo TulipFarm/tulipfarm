@@ -796,72 +796,71 @@ export function createAgentPlans(
   }
 
   async function load(workspaceId: string, user: string, planId: string, hideUnreadable: boolean) {
-      let approverUserId: string | undefined;
-      const projection = await deferRemoteSourceChecks(() =>
-        transaction(workspaceId, user, async (tx, actor) => {
-          const plan = await loadPlan(tx, actor, planId, false);
-          const readable = async (evidence: z.infer<typeof planReportSchema>['checks'][number]['evidence']) => {
-            try {
-              await requirePlanEvidence(tx, actor, plan, evidence, false);
-              return true;
-            } catch (error) {
-              if (hideUnreadable && evidenceUnreadable(error)) return false;
-              throw error;
-            }
-          };
-          const hiddenChecks = new Set<string>();
-          for (const check of plan.planning?.prerequisites ?? [])
-            if (!(await readable(check.evidence))) hiddenChecks.add(check.key);
-          const reports = z.array(z.object({ key: planKeySchema, report: planReportSchema })).parse(
-            (
-              await tx.client.query(
-                `SELECT DISTINCT ON (task_key) task_key AS key,report FROM ${relation(tx, 'tf_agent_plan_attempts')}
-          WHERE plan_id=$1 AND coordinator AND report IS NOT NULL ORDER BY task_key,generation DESC`,
-                [plan.id],
-              )
-            ).rows,
-          );
-          const hiddenReports = new Set<string>();
-          for (const { key, report } of reports)
-            if (!(await readable([...report.checks, ...report.requirements].flatMap(check => check.evidence))))
-              hiddenReports.add(key);
-          const shown = withoutHiddenEvidence(plan, await loadTasks(tx, plan.id), hiddenChecks, hiddenReports);
-          const projection = view(
-            shown.plan,
-            shown.tasks,
-            await loadSpecialists(tx, plan.id),
-            actor,
-            await pauseReason(tx, plan),
-            await waitingTasks(tx, plan, actor),
-            await approvalState(tx, plan),
-            await documentRenderState(tx, plan.id),
-          );
-          projection.hiddenChecks = [...hiddenChecks];
-          const byKey = new Map(reports.map(item => [item.key, item.report]));
-          for (const task of projection.tasks) {
-            task.reportHidden = hiddenReports.has(task.key);
-            task.report = task.reportHidden ? null : (byKey.get(task.key) ?? null);
+    let approverUserId: string | undefined;
+    const projection = await deferRemoteSourceChecks(() =>
+      transaction(workspaceId, user, async (tx, actor) => {
+        const plan = await loadPlan(tx, actor, planId, false);
+        const readable = async (evidence: z.infer<typeof planReportSchema>['checks'][number]['evidence']) => {
+          try {
+            await requirePlanEvidence(tx, actor, plan, evidence, false);
+            return true;
+          } catch (error) {
+            if (hideUnreadable && evidenceUnreadable(error)) return false;
+            throw error;
           }
-          if (projection.approval && options.names)
-            approverUserId = z
-              .object({ userId: z.string() })
-              .optional()
-              .parse(
-                (
-                  await tx.client.query(
-                    `SELECT user_id AS "userId" FROM ${relation(tx, 'tf_memberships')} WHERE id=$1`,
-                    [projection.approval.approvedByMembershipId],
-                  )
-                ).rows[0],
-              )?.userId;
-          return projection;
-        }),
-      );
-      if (projection.approval && approverUserId && options.names)
-        projection.approval.approvedBy =
-          (await options.names([approverUserId]).catch(() => undefined))?.get(approverUserId) ?? null;
-      return projection;
-    }
+        };
+        const hiddenChecks = new Set<string>();
+        for (const check of plan.planning?.prerequisites ?? [])
+          if (!(await readable(check.evidence))) hiddenChecks.add(check.key);
+        const reports = z.array(z.object({ key: planKeySchema, report: planReportSchema })).parse(
+          (
+            await tx.client.query(
+              `SELECT DISTINCT ON (task_key) task_key AS key,report FROM ${relation(tx, 'tf_agent_plan_attempts')}
+          WHERE plan_id=$1 AND coordinator AND report IS NOT NULL ORDER BY task_key,generation DESC`,
+              [plan.id],
+            )
+          ).rows,
+        );
+        const hiddenReports = new Set<string>();
+        for (const { key, report } of reports)
+          if (!(await readable([...report.checks, ...report.requirements].flatMap(check => check.evidence))))
+            hiddenReports.add(key);
+        const shown = withoutHiddenEvidence(plan, await loadTasks(tx, plan.id), hiddenChecks, hiddenReports);
+        const projection = view(
+          shown.plan,
+          shown.tasks,
+          await loadSpecialists(tx, plan.id),
+          actor,
+          await pauseReason(tx, plan),
+          await waitingTasks(tx, plan, actor),
+          await approvalState(tx, plan),
+          await documentRenderState(tx, plan.id),
+        );
+        projection.hiddenChecks = [...hiddenChecks];
+        const byKey = new Map(reports.map(item => [item.key, item.report]));
+        for (const task of projection.tasks) {
+          task.reportHidden = hiddenReports.has(task.key);
+          task.report = task.reportHidden ? null : (byKey.get(task.key) ?? null);
+        }
+        if (projection.approval && options.names)
+          approverUserId = z
+            .object({ userId: z.string() })
+            .optional()
+            .parse(
+              (
+                await tx.client.query(`SELECT user_id AS "userId" FROM ${relation(tx, 'tf_memberships')} WHERE id=$1`, [
+                  projection.approval.approvedByMembershipId,
+                ])
+              ).rows[0],
+            )?.userId;
+        return projection;
+      }),
+    );
+    if (projection.approval && approverUserId && options.names)
+      projection.approval.approvedBy =
+        (await options.names([approverUserId]).catch(() => undefined))?.get(approverUserId) ?? null;
+    return projection;
+  }
 
   return {
     async create(

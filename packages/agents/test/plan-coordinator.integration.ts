@@ -344,10 +344,12 @@ test(
           JSON.stringify(sources),
         ]);
       const setReason = (key, state, reason) =>
-        db.platform.query(
-          `UPDATE ${table('tf_agent_plan_tasks')} SET state=$3,reason=$4 WHERE plan_id=$1 AND key=$2`,
-          [created.id, key, state, reason],
-        );
+        db.platform.query(`UPDATE ${table('tf_agent_plan_tasks')} SET state=$3,reason=$4 WHERE plan_id=$1 AND key=$2`, [
+          created.id,
+          key,
+          state,
+          reason,
+        ]);
       await setSources([{ kind: 'table', tableId: randomUUID() }]);
       await setReason('setup', 'failed', 'Agent is active.');
       await setReason('verify', 'blocked', 'Waiting on "Setup", which failed: Agent is active.');
