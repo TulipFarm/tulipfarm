@@ -4,6 +4,7 @@ import {
   AccessDenied,
   canAccessAsset,
   canAccessTable,
+  chatErased,
   currentMember,
   PersonalMemoryDenied,
   SkillUnavailable,
@@ -53,7 +54,8 @@ export async function requireTulipFarmFileReference(
     WHERE p.conversation_id=$1 AND p.kind='file' AND p.file_id=$2 AND m.author_kind='human' AND m.membership_id=$3`,
         [reference.conversationId, reference.fileId, actor.membershipId],
       )
-    ).rowCount
+    ).rowCount &&
+    !(await chatErased(tx, reference.conversationId, { membershipId: actor.membershipId }))
   )
     throw new AccessDenied();
   await tx.requireTulipFarmFile(actor, reference);
@@ -84,7 +86,8 @@ export async function requireGoogleFileReference(
           reference.generation,
         ],
       )
-    ).rowCount
+    ).rowCount &&
+    !(await chatErased(tx, reference.conversationId, { membershipId: actor.membershipId, personal: true }))
   )
     throw new AccessDenied();
   await requireGoogleDriveBinding(tx, actor, reference);
