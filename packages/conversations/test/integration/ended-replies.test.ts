@@ -7,7 +7,7 @@ import { observeTool } from '@tulipfarm/observability';
 import { chatSkills } from '../../../agents/src/chat-skills.ts';
 import { coordinatorReplyBudget } from '../../../agents/src/plan-runtime.ts';
 import { createAgentPlans } from '../../../agents/src/plans.ts';
-import { conversationPlanning } from '../../../agents/src/tools.ts';
+import { conversationPlanning, createChatTools, frameworkCallSchema } from '../../../agents/src/tools.ts';
 import { createConversations } from '../../src/index.ts';
 import { createConversationExecutor, type ConversationReply } from '../../src/runtime.ts';
 import { conversationFixture } from '../fixture.ts';
@@ -114,6 +114,65 @@ test('a plan reply overtaken by a newer message ends cleanly and lets the newer 
     assert.equal((await c.turn(next)).text, 'Here is the answer.');
     const history = await c.store.history(c.w.id, c.w.userId, c.chatId);
     assert.equal(new Set(history.messages.map(message => message.sequence)).size, 4);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a plan reply out of working time pauses the plan and lets the next message run', async t => {
+  const f = await conversationFixture();
+  try {
+    const c = await chat(f);
+    const plans = createAgentPlans(f.runtime);
+    const logged = captureLogs(t);
+    let planId = '';
+    const exhausted = c.executor(async input => {
+      const invoke = async (call: { tool: string } & Record<string, unknown>) =>
+        (
+          await input.executeTool(
+            call.tool,
+            false,
+            context => createChatTools(context.runtime).invokeWithSources(context, frameworkCallSchema.parse(call)),
+            [],
+            call,
+          )
+        ).result as { planId: string; version: number };
+      const created = await invoke({ tool: 'plans.create', ...plan });
+      planId = created.planId;
+      await invoke({ tool: 'plans.claim', planId, task: 'inspect', expectedVersion: created.version });
+      await f.db.platform.query(
+        `UPDATE ${f.table('tf_agent_plan_attempts')} SET active_milliseconds=(allowance->>'activeMilliseconds')::bigint WHERE plan_id=$1`,
+        [planId],
+      );
+      await f.runtime.transaction(c.w.id, { minimum: 1, maximum: Number.MAX_SAFE_INTEGER }, tx =>
+        coordinatorReplyBudget(tx, input.fence),
+      );
+      return { text: 'Not reached.', sources: [] };
+    });
+    assert.equal(await exhausted.process(c.work), 'completed');
+    const ended = await c.turn();
+    assert.equal(ended.status, 'completed');
+    assert.equal(ended.error_code, null);
+    assert.match(ended.text, /reached its budget/);
+    const paused = await plans.read(c.w.id, c.w.userId, planId);
+    assert.equal(paused.lifecycle, 'paused');
+    assert.equal(paused.pause, 'budget');
+    assert.deepEqual(logged('conversation.reply'), [['info', 'stopped', 'plan-budget']]);
+
+    const next = (await c.send('What did you find?')).turnId;
+    const answering = c.executor(async () => ({ text: 'Here is what I found.', sources: [] }));
+    assert.equal(await answering.process({ ...c.work, turnId: next }), 'completed');
+    assert.equal((await c.turn(next)).text, 'Here is what I found.');
+    assert.equal((await plans.read(c.w.id, c.w.userId, planId)).pause, 'budget');
+
+    const budget = { ...paused.budget, activeMilliseconds: paused.budget.activeMilliseconds * 2 };
+    await plans.control(c.w.id, c.w.userId, planId, {
+      requestId: randomUUID(),
+      action: 'resume',
+      expectedVersion: paused.version,
+      budget,
+    });
+    assert.equal((await plans.read(c.w.id, c.w.userId, planId)).lifecycle, 'active');
   } finally {
     await f.close();
   }

@@ -855,6 +855,9 @@ reads like a chat message, redesign it.
   visible full chat when no result is selected. Initial history, returning lists,
   hidden/compact chats, and later progress must not reopen it or replace a chosen
   result. Phones retain chat and expose **Open plan**.
+- A finished plan (completed, stopped, or failed) shrinks to one line in chat:
+  its title, outcome, and **Open plan**, which opens the full plan. Draft,
+  running, and paused plans keep their task list and controls.
 - Keep composer text, attachments, skill selection, caret, and result inspection
   state through view changes. An open mobile result exposes a return-to-chat
   control when input/review is needed; it never redirects automatically.

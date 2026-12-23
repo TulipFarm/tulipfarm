@@ -1074,7 +1074,9 @@ function PlanReference({
         presentation: tool.presentation ?? toolPresentation(tool.tool, undefined, tool.activity),
       })),
   );
-  if (viewingInCanvas) {
+  const finished = !open(current);
+  const showPlan = () => canvas.show(planCanvasItem(workspaceId, chatId, current));
+  if (viewingInCanvas || finished) {
     const toneVariant =
       tone === 'done'
         ? 'success'
@@ -1086,24 +1088,37 @@ function PlanReference({
               ? 'warning'
               : 'secondary';
     return (
-      <div className="flex items-center gap-3 rounded-xl border border-border bg-card px-3.5 py-2.5">
+      <section
+        aria-label={`Plan: ${current.title}`}
+        className="flex items-center gap-3 rounded-xl border border-border bg-card px-3.5 py-2.5"
+      >
         <span className="shrink-0 text-muted-foreground">
           {tone === 'active' ? <Spinner aria-hidden="true" /> : <TasksIcon size="md" aria-hidden="true" />}
         </span>
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className={finished ? 'flex items-center gap-2' : 'flex flex-wrap items-center gap-2'}>
             <p className="truncate text-sm font-medium text-foreground">{current.title}</p>
-            <Badge variant={toneVariant}>{status}</Badge>
+            <span role="status" className="shrink-0">
+              <Badge variant={toneVariant}>{status}</Badge>
+            </span>
           </div>
-          <p className="mt-0.5 truncate text-xs text-muted-foreground tabular-nums">
-            {activeTask ? `Working on: ${activeTask.title}` : planProgress(current.counts)}
-          </p>
+          {!finished && (
+            <p className="mt-0.5 truncate text-xs text-muted-foreground tabular-nums">
+              {activeTask ? `Working on: ${activeTask.title}` : planProgress(current.counts)}
+            </p>
+          )}
         </div>
-        <span className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground sm:inline-flex">
-          <SidebarRightIcon size="sm" aria-hidden="true" />
-          Open in canvas
-        </span>
-      </div>
+        {viewingInCanvas ? (
+          <span className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground sm:inline-flex">
+            <SidebarRightIcon size="sm" aria-hidden="true" />
+            Open in canvas
+          </span>
+        ) : (
+          <Button variant="outline" size="sm" onClick={showPlan}>
+            Open plan
+          </Button>
+        )}
+      </section>
     );
   }
   return (
@@ -1114,7 +1129,7 @@ function PlanReference({
       icon={<TasksIcon size="lg" />}
       status={status}
       state={tone === 'done' ? 'success' : tone === 'failed' ? 'error' : tone === 'active' ? 'running' : 'default'}
-      action={{ label: 'Open plan', onClick: () => canvas.show(planCanvasItem(workspaceId, chatId, current)) }}
+      action={{ label: 'Open plan', onClick: showPlan }}
     >
       {latest?.tasks.length ? (
         <TaskTree tasks={planTree(latest)} summary={planProgress(latest.counts)} />
