@@ -111,3 +111,49 @@ export const asksForPreview = (text: string) =>
 export const asksToHoldSend = (text: string) => waitsForPerson(text) || holdSend.test(instructions(text));
 
 export const asksToKeepInactive = (text: string) => inactive.test(instructions(text));
+
+const wordEdge = String.raw`(?<![\p{L}\p{N}_])`;
+const nameLead = String.raw`(?:(?:the|my|our|this)\s+)?["'“‘]?`;
+const nameEnd = String.raw`["'”’]?(?:\s+agent)?(?![\p{L}\p{N}_])`;
+const thisAgent = 'this agent';
+const otherAgent = '\uE000';
+
+export function withAgentNames(text: string, names: readonly string[], others: readonly string[] = []) {
+  const own = new Set(names.map(name => name.trim().toLowerCase()).filter(Boolean));
+  const known = [...new Set([...own, ...others.map(name => name.trim().toLowerCase()).filter(Boolean)])].sort(
+    (left, right) => right.length - left.length,
+  );
+  if (!known.length) return text;
+  const pattern = known.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')).join('|');
+  return text.replace(new RegExp(`${wordEdge}${nameLead}(${pattern})${nameEnd}`, 'giu'), (_match, name: string) =>
+    own.has(name.toLowerCase().replace(/\s+/g, ' ')) ? thisAgent : otherAgent,
+  );
+}
+
+const activationTarget = String.raw`(?:both\s+)?(?:(?:it|this|(?:this|the)\s+agent|${otherAgent})(?:\s*(?:,\s*(?:and\s+)?|and\s+|&\s*))?)+?`;
+const activationRequest = new RegExp(
+  String.raw`^(.*?)\b(?:(?:activate|enable|(?:turn|switch)\s+on)\s+(${activationTarget})|(?:turn|switch)\s+(${activationTarget})\s+on|make\s+(${activationTarget})\s+active)(?:\s*,?\s*(?:please|now|right\s+away|for\s+me|too|as\s+well|thanks|thank\s+you))*\s*$`,
+  'i',
+);
+const politeLead =
+  /^(?:(?:yes|yeah|yep|ok(?:ay)?|sure|great|perfect|good|looks\s+good|lgtm|thanks|hi|hey|bud|now|please|just|also|and|then|so|go\s+ahead\s+and|you\s+can|(?:can|could|would|will)\s+you|let['’]?s|I(?:['’]d\s+like|\s+want|\s+need)\s+you\s+to)[\s,]*)*$/i;
+const joinedLead = /(?:,|;|\band|\bthen)\s*(?:please\s+)?$/i;
+const uncertainLead =
+  /\b(?:not|never|no|without|unless|if|or|maybe|instead|when|once|until|till|before|after|can|could|should|must|will|would|may|might|says?|tells?|asks?|ask|people|users?|they)\b|n['’]t\b/i;
+const withdrawn = /\b(?:not\s+(?:yet|now)|hold\s+off|wait|never\s*mind|cancel)\b/i;
+
+export function asksToActivateAgent(text: string, names: readonly string[], others: readonly string[]) {
+  const named = withAgentNames(text, names, others);
+  if (asksToKeepInactive(named) || asksForPreview(named) || withdrawn.test(spoken(named))) return false;
+  const mentionsOther = named.includes(otherAgent);
+  return [...instructions(named).matchAll(/([^.!?\n]+)([.!?\n]|$)/g)].some(([, sentence = '', end]) => {
+    const match = activationRequest.exec(sentence.trim());
+    if (!match) return false;
+    const lead = match[1] ?? '';
+    const target = match[2] ?? match[3] ?? match[4] ?? '';
+    if (!/\b(?:it|this|the\s+agent)\b/i.test(target)) return false;
+    if (mentionsOther && !target.toLowerCase().includes(thisAgent)) return false;
+    if (politeLead.test(lead.trim())) return end !== '?' || /\byou\b/i.test(lead);
+    return end !== '?' && joinedLead.test(lead) && !uncertainLead.test(lead);
+  });
+}

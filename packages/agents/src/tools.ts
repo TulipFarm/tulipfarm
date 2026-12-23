@@ -124,7 +124,7 @@ import { createFileDrafts } from './file-drafts.ts';
 import { createProjectDrafts } from './project-drafts.ts';
 import { createDefinitionLifecycleDrafts } from './definition-lifecycle-drafts.ts';
 import { findMembers } from './members.ts';
-import { automaticAgentSaveSchema, type FilesProposal } from './draft-contracts.ts';
+import { automaticAgentSaveSchema, inactiveAgentReply, type FilesProposal } from './draft-contracts.ts';
 import { createKnowledgeDrafts } from './knowledge-drafts.ts';
 import { supportedAgentToolRuntimes, toolNameSchema } from './tool-capabilities.ts';
 import { createAgentSetup, type AgentSetupOptions } from './setup.ts';
@@ -1234,18 +1234,37 @@ export function createChatTools(
                 { kind: 'agent', receipt, ...(setupReceipt && { setupReceipt }) },
               ],
             );
+            const active =
+              publishDecision === 'activate' ||
+              !!(
+                await tx.client.query(
+                  `SELECT 1 FROM ${relation(tx, 'tf_agent_activations')} a WHERE a.agent_id=$1 AND a.revoked_at IS NULL AND ${currentActivation(tx)}`,
+                  [proposal.targetId],
+                )
+              ).rowCount;
+            const inactiveReason = active
+              ? undefined
+              : !activate
+                ? ('not-requested' as const)
+                : setup
+                  ? ('not-allowed' as const)
+                  : ('setup-missing' as const);
             return automaticAgentSaveSchema.parse({
               agentId: proposal.targetId,
+              ...(inactiveReason && { inactiveReason }),
               receipt,
               ...(setupReceipt ? { setupReceipt } : {}),
               url,
               status: 'saving',
               decision: 'workspace-policy',
-              instruction:
-                'Link to the agent. Check agents.status with the setup command and setup=true when present, otherwise the definition command. Do not repeat the save. Report activation only when setup is active. A blocked setup can still have a saved definition.',
+              instruction: `Link to the agent. Check agents.status with the setup command and setup=true when present, otherwise the definition command. Do not repeat the save. Report activation only when setup is active. A blocked setup can still have a saved definition.${inactiveReason ? ` Tell the human the agent is ${inactiveAgentReply(inactiveReason)}` : ''}`,
             });
           },
-          { update: updating, keepInactive: updating && !input.expectedActivationIds?.length },
+          {
+            update: updating,
+            keepInactive: updating && !input.expectedActivationIds?.length,
+            ...(updating && { agent: { id: proposal.targetId, name: input.definition.name } }),
+          },
         );
         if (applied && 'result' in applied) return applied.result;
         return createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, origin, proposal);

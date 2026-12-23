@@ -5,7 +5,14 @@ import { withHuman } from './saved-policy.ts';
 import { planApprovalVersion } from './plans.ts';
 import { digestJson } from '@tulipfarm/tables/canonical';
 import { log } from '@tulipfarm/observability';
-import { asksForPreview, asksToHoldSend, asksToKeepInactive, conditionalApprovalPhrase } from './hold-phrases.ts';
+import {
+  asksForPreview,
+  asksToActivateAgent,
+  asksToHoldSend,
+  asksToKeepInactive,
+  conditionalApprovalPhrase,
+  withAgentNames,
+} from './hold-phrases.ts';
 
 type Context = {
   workspaceId: string;
@@ -384,18 +391,32 @@ const teamQuestion = /^(?:which|what)\s+team\b[^?.!]*\?(?: Choose one: .+)?$/i;
 const unsafeAgentIntent =
   /["'`“”‘’>?\n]|\b(?:not|never|no|without|unless|if|or|maybe|instead|except|inactive|disabled|deactivate|draft|later|before|example|quote|say|says|another|second|agents)\b/i;
 
+type AgentNames = { names: string[]; others: string[] };
+
+async function agentNames(tx: AgentTransaction, agent: { id: string; name: string }): Promise<AgentNames> {
+  const { rows } = await tx.client.query<{ id: string; name: string }>(
+    `SELECT id,display_name AS name FROM ${relation(tx, 'tf_agents')} WHERE deleted_at IS NULL OR id=$1`,
+    [agent.id],
+  );
+  return {
+    names: [agent.name, ...rows.filter(row => row.id === agent.id).map(row => row.name)],
+    others: rows.filter(row => row.id !== agent.id).map(row => row.name),
+  };
+}
+
 async function agentIntent(
   tx: AgentTransaction,
   conversationId: string,
   actor: HumanActor,
   turn: { text: string; sequence: number },
-  updating: boolean,
+  updating: AgentNames | undefined,
 ) {
   const none = { activate: false, choice: '' };
   const current = turn.text.trim().replace(/^(use .+? team) for the agent['’]s table access[.!]?$/i, '$1');
   if (/^(?:please\s+)?(?:(?:create|save)\s+and\s+)?activate\s+(?:it|this agent|the agent)[.!]?$/i.test(current))
     return { activate: chatDraftConfirmation(current, 'activate'), choice: '' };
-  if (updating || unsafeAgentIntent.test(current)) return none;
+  if (updating) return { activate: asksToActivateAgent(turn.text, updating.names, updating.others), choice: '' };
+  if (unsafeAgentIntent.test(current)) return none;
   let request = current;
   let answer = '';
   const schedule = scheduleAnswer.test(current);
@@ -512,7 +533,7 @@ export async function policyWrite(
     activate: boolean,
     choice: string,
   ) => Promise<Record<string, unknown> | null>,
-  options?: { update?: boolean; keepInactive?: boolean },
+  options?: { update?: boolean; keepInactive?: boolean; agent?: { id: string; name: string } },
 ): Promise<{ result: Record<string, unknown> } | { review: true } | { eligible: true } | null> {
   const { actor, origin, workspaceId, callId } = context;
   if (!privateBud || !origin) return null;
@@ -557,19 +578,26 @@ export async function policyWrite(
     }
     if (!write) return { eligible: true };
     const bound = boundStorage(tx, workspaceId);
+    const named = options?.agent && (await agentNames(tx, options.agent));
     const intent =
       action === 'create-agent'
-        ? await agentIntent(tx, origin.conversationId, actor, turn, options?.update === true)
+        ? await agentIntent(tx, origin.conversationId, actor, turn, named)
         : { activate: false, choice: turn.text };
     const activate =
       intent.activate ||
       ((action === 'create-agent' || action === 'create-workflow') &&
         policy.mode === 'auto' &&
         !options?.keepInactive &&
-        !(await stillDeclined(tx, origin.conversationId, actor, turn, asksToKeepInactive, [
-          explicitActivateVerb,
-          newAutomationRequest,
-        ])));
+        !(await stillDeclined(
+          tx,
+          origin.conversationId,
+          actor,
+          turn,
+          text =>
+            asksToKeepInactive(text) ||
+            (!!named && asksToKeepInactive(withAgentNames(text, named.names, named.others))),
+          [explicitActivateVerb, newAutomationRequest],
+        )));
     const result = await write(bound, tx, policy.revision, activate, intent.choice);
     if (!result) {
       logPolicyFallback(action, 'write-declined');

@@ -19,7 +19,7 @@ import {
   type WorkspaceDirectory,
 } from './workspace-directory.ts';
 import { z } from 'zod';
-import { automaticAgentSaveSchema } from './draft-contracts.ts';
+import { automaticAgentSaveSchema, inactiveAgentReply } from './draft-contracts.ts';
 import { agentSetupReceiptSchema } from './setup-contracts.ts';
 import { agentCommandStatusSchema } from './saved-contracts.ts';
 import { estimateInputTokens } from '@tulipfarm/config';
@@ -759,9 +759,10 @@ export async function inferWithTools(
         if (!current || current.commandId !== command.commandId || current.agentId !== save.agentId) break;
         if (current.status === 'preparing') continue;
         const link = save.url ? `[View agent](${save.url})` : '';
+        const inactive = save.inactiveReason && `It is ${inactiveAgentReply(save.inactiveReason)}`;
         if (current.status === 'active') return completeReply(`The agent is saved and active. ${link}`.trim(), true);
         if (current.status === 'saved' || current.status === 'accepted')
-          return completeReply(`The agent definition was saved. ${link}`.trim(), true);
+          return completeReply(['The agent definition was saved.', inactive, link].filter(Boolean).join(' '), true);
         if (current.savedRevision && ['blocked', 'failed', 'conflict'].includes(current.status)) {
           const failure = z
             .object({ setupError: z.string().nullish(), error: z.string().nullish() })
