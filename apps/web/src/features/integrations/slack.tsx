@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { useSlackIntegration, useIntegrationAdministration } from './queries';
+import { useSlackIntegration, useIntegrationAdministration, useIntegrationChanges } from './queries';
 import { useFeatureRead } from '@/lib/query';
 import { IntegrationRequestError } from '@/lib/integrations';
 import { Link } from '@tanstack/react-router';
@@ -13,6 +13,7 @@ import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { Form, FormFooter } from '@tulipfarm/sprout/form';
 import { apiOrigin } from '@/lib/auth';
 import { jsonResponse, readJson, requestSignal } from '@/lib/http';
+import { useConfirmation } from '@/features/access/confirm';
 import { SlackKnowledgeSources } from './slack-knowledge';
 import { slackConnectionState } from './connection-state';
 import type { SlackStatus } from './slack-status';
@@ -31,6 +32,13 @@ export async function slackInstallUrl(workspaceId: string) {
 export async function startSlackInstall(workspaceId: string) {
   window.location.assign(await slackInstallUrl(workspaceId));
 }
+async function revokeSlack(workspaceId: string, action: 'disconnect' | 'unlink') {
+  const response = await jsonResponse(`${apiOrigin}/v1/workspaces/${workspaceId}/slack/${action}`, {
+    method: 'POST',
+    signal: requestSignal(),
+  });
+  if (!response.ok) throw new IntegrationRequestError(response.status);
+}
 type State =
   | { kind: 'loading' }
   | { kind: 'error' }
@@ -41,6 +49,9 @@ type State =
 export function SlackIntegration({ workspaceId }: { workspaceId: string }) {
   const read = useSlackIntegration(workspaceId);
   const [command, setCommand] = useState<'opening' | 'error' | null>(null);
+  const [disconnected, setDisconnected] = useState(false);
+  const changes = useIntegrationChanges();
+  const confirm = useConfirmation();
   const state: State = command
     ? { kind: command }
     : read.state.kind === 'ready'
@@ -61,8 +72,40 @@ export function SlackIntegration({ workspaceId }: { workspaceId: string }) {
       setCommand('error');
     }
   }
+  function disconnect() {
+    confirm.open({
+      title: 'Disconnect Slack?',
+      description: 'This affects everyone in the workspace. These stop working:',
+      body: (
+        <ul className="list-disc space-y-1 pl-5 text-sm">
+          <li>Agents in Slack channels</li>
+          <li>Workflows that start from Slack</li>
+          <li>Slack messages sent by agents and workflows</li>
+        </ul>
+      ),
+      action: 'Disconnect Slack',
+      run: async () => {
+        try {
+          await revokeSlack(workspaceId, 'disconnect');
+        } catch {
+          return 'Could not confirm that Slack was disconnected. Try again.';
+        }
+        setDisconnected(true);
+        await changes.authority('slack');
+        return null;
+      },
+    });
+  }
   return (
     <section className="space-y-3" aria-label="Slack integration">
+      {confirm.element}
+      {disconnected && state.kind === 'ready' && state.value.state === 'revoked' && (
+        <Alert>
+          <AlertDescription>
+            Slack is disconnected. To finish, open your Slack workspace’s app settings and remove TulipFarm there too.
+          </AlertDescription>
+        </Alert>
+      )}
       {state.kind === 'loading' || state.kind === 'opening' ? (
         <StatePanel
           kind="loading"
@@ -134,7 +177,15 @@ export function SlackIntegration({ workspaceId }: { workspaceId: string }) {
         </StatePanel>
       )}
       {state.kind === 'ready' && state.value.canManage && (state.value.state === 'active' || needsRepair) && (
-        <SlackGrants workspaceId={workspaceId} />
+        <>
+          <SlackGrants workspaceId={workspaceId} />
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border px-3 py-2">
+            <p className="min-w-0 flex-1 text-sm text-muted-foreground">Stop using Slack in this workspace.</p>
+            <Button variant="outline" onClick={disconnect}>
+              Disconnect Slack
+            </Button>
+          </div>
+        </>
       )}
     </section>
   );
@@ -142,6 +193,8 @@ export function SlackIntegration({ workspaceId }: { workspaceId: string }) {
 
 export function SlackAccount({ workspaceId, knowledge = true }: { workspaceId: string; knowledge?: boolean }) {
   const read = useSlackIntegration(workspaceId);
+  const changes = useIntegrationChanges();
+  const confirm = useConfirmation();
   if (read.state.kind === 'loading')
     return (
       <StatePanel
@@ -179,8 +232,26 @@ export function SlackAccount({ workspaceId, knowledge = true }: { workspaceId: s
         description="Connect Slack above, or ask a workspace admin to connect it."
       />
     );
+  function unlink() {
+    confirm.open({
+      title: 'Unlink your Slack account?',
+      description:
+        'TulipFarm will no longer know who you are in Slack, so agents there can’t act for you. Nobody else is affected. You can link it again at any time.',
+      action: 'Unlink',
+      run: async () => {
+        try {
+          await revokeSlack(workspaceId, 'unlink');
+        } catch {
+          return 'Could not confirm that your Slack account was unlinked. Try again.';
+        }
+        await changes.authority('slack');
+        return null;
+      },
+    });
+  }
   return (
     <section className="space-y-3" aria-label="Your Slack account">
+      {confirm.element}
       {read.state.error && (
         <p role="alert">Slack status could not refresh. Check your Slack access before reconnecting.</p>
       )}
@@ -205,6 +276,11 @@ export function SlackAccount({ workspaceId, knowledge = true }: { workspaceId: s
               </>
             )}
           </p>
+          {value.linked && (
+            <Button variant="outline" size="sm" aria-label="Unlink your Slack account" onClick={unlink}>
+              Unlink
+            </Button>
+          )}
         </div>
       )}
       {value.state === 'active' && knowledge && <SlackKnowledgeSources workspaceId={workspaceId} />}
@@ -316,8 +392,8 @@ function SlackGrants({ workspaceId }: { workspaceId: string }) {
       <div className="space-y-1">
         <h3 className="text-sm font-medium">Sharing</h3>
         <p className="text-sm text-muted-foreground">
-          Use lets people link their Slack account. Manage lets them reconnect Slack and change sharing. Keep at least
-          one manager.
+          Use lets people link their Slack account. Manage lets them reconnect or disconnect Slack and change sharing.
+          Keep at least one manager.
         </p>
       </div>
       <Form disabled={disabled} onSubmit={() => void save()}>
