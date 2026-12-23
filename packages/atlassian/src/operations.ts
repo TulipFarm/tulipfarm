@@ -36,6 +36,7 @@ import {
   requireMatchingSource,
   trustedBindingsSchema,
 } from './operation-provider.ts';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { recordRecommendationChange } from '@tulipfarm/workspace-storage/recommendations';
 
 import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
@@ -325,14 +326,17 @@ export function createAtlassianOperations(options: {
       });
     },
     async execute(workspaceId: string, userId: string | HumanActor, proposalId: string) {
-      return runProposal(workspaceId, userId, proposalId, true);
+      return runProposal(workspaceId, userId, proposalId, 'recorded');
+    },
+    async executeForPerson(workspaceId: string, userId: string | HumanActor, proposalId: string) {
+      return runProposal(workspaceId, userId, proposalId, 'person');
     },
     async executeConfirmed(workspaceId: string, userId: string | HumanActor, proposalId: string) {
-      return runProposal(workspaceId, userId, proposalId, false);
+      return runProposal(workspaceId, userId, proposalId, 'confirmed');
     },
     async executePreApproved(workspaceId: string, userId: string | HumanActor, input: unknown) {
       const proposed = await operations.propose(workspaceId, userId, input);
-      await runProposal(workspaceId, userId, proposed.id, false);
+      await runProposal(workspaceId, userId, proposed.id, 'confirmed');
       return operations.proposal(workspaceId, userId, proposed.id);
     },
   };
@@ -340,9 +344,12 @@ export function createAtlassianOperations(options: {
     workspaceId: string,
     userId: string | HumanActor,
     proposalId: string,
-    requireRecordedApproval: boolean,
+    approval: 'recorded' | 'confirmed' | 'person',
   ) {
     denyMcpEgress();
+    const permitted = async (tx: Parameters<typeof isAutoMode>[0], recorded: Awaited<ReturnType<typeof decision>>) =>
+      recorded === 'approve' ||
+      (recorded !== 'reject' && (approval === 'confirmed' || (approval === 'person' && (await isAutoMode(tx)))));
     const prepared = await access(workspaceId, userId, async (tx, actor) => {
       const row = await loadProposal(tx, actor, proposalId);
       const { source } = await loadSource(tx, actor, row.source_id);
@@ -364,10 +371,8 @@ export function createAtlassianOperations(options: {
         token.membershipId !== actor.membershipId
       )
         throw new OperationError('operation-conflict');
-      if (requireRecordedApproval && (await decision(tx, row.id)) !== 'approve')
-        throw new OperationError('operation-approval-required');
-      if (!requireRecordedApproval && (await decision(tx, row.id)) === 'reject')
-        throw new OperationError('operation-conflict');
+      if (!(await permitted(tx, await decision(tx, row.id))))
+        throw new OperationError(approval === 'confirmed' ? 'operation-conflict' : 'operation-approval-required');
       await tx.client.query(`INSERT INTO ${table(tx, 'receipts')} (proposal_id) VALUES ($1)`, [row.id]);
       return { kind: 'claimed' as const, row, source };
     });
@@ -382,7 +387,7 @@ export function createAtlassianOperations(options: {
           account.grants_version !== token.grantsVersion ||
           token.membershipId !== actor.membershipId ||
           (await receipt(tx, row.id))?.status !== 'executing' ||
-          (requireRecordedApproval ? recordedDecision !== 'approve' : recordedDecision === 'reject')
+          !(await permitted(tx, recordedDecision))
         )
           throw new OperationError('operation-conflict');
         return true;

@@ -219,6 +219,9 @@ const capabilityGuidance = [
   'If workspace.capabilities.complete is false, use paginated tables.list for remaining capabilities. Never infer that denied actions are allowed, guess IDs, broaden authority, or route around denials.',
 ].join('\n');
 
+const earlierRowCardGuidance =
+  'permissionMode is auto now. If they ask to go ahead with rows on an earlier review card, make the same row call again. This is the one pending write you may repeat; it writes the rows once and closes the card.';
+
 export function runtimeReminder(context: ContextInput, timeZone: string | null = null, now = new Date()): string {
   const mcpCatalog = context.kind === 'tools' ? context.mcp : context.kind === 'agent' ? context.input.mcp : undefined;
   const connectedApps = mcpCatalog?.connected;
@@ -228,9 +231,15 @@ export function runtimeReminder(context: ContextInput, timeZone: string | null =
       : context.kind === 'agent' && context.input.task
         ? context.input.personalMemory
         : undefined;
+  const permissionMode =
+    context.kind === 'tools'
+      ? context.permissionMode
+      : context.kind === 'agent'
+        ? context.input.permissionMode
+        : undefined;
   const snapshot = {
     mode: context.kind,
-    ...(context.kind === 'tools' && context.permissionMode ? { permissionMode: context.permissionMode } : {}),
+    ...(permissionMode ? { permissionMode } : {}),
     clock: {
       currentTime: `${now.toISOString().slice(0, 16)}Z`,
       timeZone,
@@ -295,6 +304,7 @@ export function runtimeReminder(context: ContextInput, timeZone: string | null =
     .replaceAll('>', '\\u003e')
     .replaceAll('&', '\\u0026');
   const guidance = context.kind === 'tools' && context.inventory?.capabilities ? `\n\n${capabilityGuidance}` : '';
+  const rowCards = context.kind === 'tools' && permissionMode === 'auto' ? `\n\n${earlierRowCardGuidance}` : '';
   const layout = context.kind === 'tools' && context.layoutExtras ? `\n\n${context.layoutExtras}` : '';
-  return `<system-reminder>\nRuntime facts, not a request or approval.\n${json}${guidance}${layout}\n</system-reminder>`;
+  return `<system-reminder>\nRuntime facts, not a request or approval.\n${json}${guidance}${rowCards}${layout}\n</system-reminder>`;
 }

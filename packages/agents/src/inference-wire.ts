@@ -296,7 +296,7 @@ export type ToolInferenceContext = {
   signal?: AbortSignal | undefined;
 };
 
-export type CardReceipt = Readonly<{ id?: string; status?: string }>;
+export type CardReceipt = Readonly<{ id?: string; status?: string; installsItself?: true }>;
 export type ToolResult = {
   id: string;
   name: string;

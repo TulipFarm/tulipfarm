@@ -16,13 +16,15 @@ export function isGoogleFileSave(operation: Operation) {
   );
 }
 
-export function googleExecutionLabel(operation: Operation, pending = false) {
-  if (isGoogleFileSave(operation)) return pending ? 'Saving approved action…' : 'Save approved action to Google';
+export function googleExecutionLabel(operation: Operation, pending = false, approved = true) {
+  const which = approved ? 'approved ' : '';
+  if (isGoogleFileSave(operation))
+    return pending ? `Saving ${which}action…` : `Save ${which}${approved ? 'action ' : ''}to Google`;
   return pending
     ? operation.kind === 'gmail.messages.send' || operation.kind === 'gmail.drafts.send'
-      ? 'Sending approved email…'
-      : 'Running approved action…'
-    : 'Run approved Google action';
+      ? `Sending ${which}email…`
+      : `Running ${which}action…`
+    : `Run ${which}Google action`;
 }
 
 export function googleDestination(operation: Operation | Pick<Operation, 'kind'>) {
@@ -76,7 +78,7 @@ export function googleActionTitle(operation: Operation | Pick<Operation, 'kind'>
   return `${verbs[action ?? ''] ?? 'Review'} ${objects[object ?? ''] ?? service ?? 'Google action'}`;
 }
 
-export function googleActionState(proposal: GoogleProposal, mutation: GoogleMutation = { kind: 'idle' }) {
+export function googleActionState(proposal: GoogleProposal, mutation: GoogleMutation = { kind: 'idle' }, auto = false) {
   const fileSave = isGoogleFileSave(proposal.operation);
   const running = fileSave
     ? 'Saving'
@@ -128,7 +130,7 @@ export function googleActionState(proposal: GoogleProposal, mutation: GoogleMuta
         label: fileSave ? 'Approved · Not saved yet' : 'Approved · Not yet run',
         tone: 'info',
       } as const)
-    : ({ kind: 'review', label: 'Waiting for review', tone: 'warning' } as const);
+    : ({ kind: 'review', label: auto ? 'Not run yet' : 'Waiting for review', tone: 'warning' } as const);
 }
 
 export function googleReceiptFile(

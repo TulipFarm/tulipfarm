@@ -1,3 +1,4 @@
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Button, type ButtonState } from '@tulipfarm/sprout/button';
@@ -907,6 +908,7 @@ function AgentDefaultsSection({
   disabled: boolean;
   onChange: (patch: Partial<DefinitionDraft>) => void;
 }) {
+  const { auto } = useAutoReview(workspaceId);
   const [teamConnections, setTeamConnections] = useState<Array<{ id: string; name: string }>>([]);
   const [googleAccounts, setGoogleAccounts] = useState<GoogleAccountSummary[]>([]);
   const [googleLoaded, setGoogleLoaded] = useState(false);
@@ -1113,9 +1115,13 @@ function AgentDefaultsSection({
       {draft.defaultGoogleIntegrationId && (
         <div className="space-y-4 rounded-lg border border-border p-3">
           <fieldset disabled={disabled} className="space-y-2">
-            <legend className="text-sm font-medium">Autonomous Google actions (no approval prompt)</legend>
+            <legend className="text-sm font-medium">
+              {auto ? 'Google actions without approval' : 'Autonomous Google actions (no approval prompt)'}
+            </legend>
             <p className="text-xs text-muted-foreground">
-              Checked actions run automatically on this account. Unchecked write actions still ask for approval.
+              {auto
+                ? 'This workspace uses Auto, so agents do not ask before any allowed action. These choices apply if the workspace switches to Ask.'
+                : 'Checked actions run automatically on this account. Unchecked write actions still ask for approval.'}
             </p>
             <div className="grid gap-2 sm:grid-cols-2">
               {googleAutonomousWriteKinds.map(op => (

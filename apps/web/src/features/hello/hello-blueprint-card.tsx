@@ -3,7 +3,7 @@ import { PlugIcon } from '@tulipfarm/icons';
 import { BrandIcon, type Brand } from '@tulipfarm/sprout/brand-icon';
 import { integrations } from '@/features/integrations/catalog';
 
-const defaultApprovalNote = 'External changes wait for your approval first.';
+const defaultApprovalNote = 'Agents act without asking in Auto. Switch to Ask to approve changes first.';
 
 const aliasBrands: Record<string, Brand> = {
   calendar: 'google-calendar',

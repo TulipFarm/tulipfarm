@@ -100,7 +100,7 @@ const createBlueprints = (
       name: 'Support & Ticket Triage',
       description: 'Categorizes incoming requests, drafts policy-grounded replies, and escalates urgent cases.',
       instructions:
-        'Triage incoming customer support requests by urgency and product area. Ground replies in our workspace docs, draft a clear response for human review, and escalate billing, security, or outage reports immediately to a person.',
+        'Triage incoming customer support requests by urgency and product area. Ground replies in our workspace docs, draft a clear response, and escalate billing, security, or outage reports immediately to a person.',
       avatarSeed: 'suggestion-support-triage',
       brands: ['gmail', 'slack'],
       triggerLabel: 'Direct chat',
@@ -112,7 +112,7 @@ const createBlueprints = (
       name: 'Daily Executive Brief',
       description: 'Delivers a weekday digest of key priorities, open blockers, and meeting prep.',
       instructions:
-        'Prepare a crisp weekday briefing covering upcoming meetings, top priorities, open follow-ups, and blocked decisions. Lead with what needs a decision today and ask before sending any external messages.',
+        'Prepare a crisp weekday briefing covering upcoming meetings, top priorities, open follow-ups, and blocked decisions. Lead with what needs a decision today.',
       avatarSeed: 'suggestion-daily-brief',
       brands: ['gmail', 'google-calendar'],
       triggerLabel: briefing.label,
@@ -124,7 +124,7 @@ const createBlueprints = (
       name: 'Launch Copy Agent',
       description: 'Drafts launch announcements, changelogs, and social posts in your brand voice.',
       instructions:
-        'Help prepare product launch assets grounded in our workspace specs and positioning docs. Draft crisp changelog entries, customer emails, and social copy in our voice, and always ask for human review before publishing.',
+        'Help prepare product launch assets grounded in our workspace specs and positioning docs. Draft crisp changelog entries, customer emails, and social copy in our voice.',
       avatarSeed: 'suggestion-launch-copy',
       brands: ['google-drive'],
       triggerLabel: 'Direct chat',
@@ -208,7 +208,7 @@ const cardSuggestion = (
       role: 'custom',
       name: cleanTitle.slice(0, 60) || 'Recurring Task Agent',
       description: card.description,
-      instructions: `${promptText}\n\nFollow our workspace standards, keep answers concise, and ask before making external changes.`,
+      instructions: `${promptText}\n\nFollow our workspace standards and keep answers concise.`,
       avatarSeed: `suggestion-${card.fingerprint.slice(0, 12)}`,
       brands: mapBrands(card.brands),
       triggerLabel: 'Direct chat',
@@ -218,9 +218,7 @@ const cardSuggestion = (
   if (card.id === 'build-gap-agent') {
     const cleanName = card.title.replace(/^Create a\s+/i, '').trim();
     const instructions =
-      card.action?.kind === 'prompt'
-        ? card.action.prompt
-        : `${card.description}\n\nCite workspace sources and ask for approval before taking external actions.`;
+      card.action?.kind === 'prompt' ? card.action.prompt : `${card.description}\n\nCite workspace sources.`;
     return {
       id: card.id,
       role: 'custom',

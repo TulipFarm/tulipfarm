@@ -5,6 +5,7 @@ import { Button } from '@tulipfarm/sprout/button';
 import { CalendarEventList } from '@/components/calendar-event-list';
 import { CanvasSection } from '@tulipfarm/sprout/canvas';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { useGoogleProposal } from '@/features/integrations/queries';
 import { calendarActionTitle, isCalendarAction } from '@/features/google/calendar-action';
 import { GoogleReadFeedback } from '@/features/google/read';
@@ -110,9 +111,10 @@ export function CalendarReadCard({ result }: { result: CalendarHistoryResult }) 
 export function ChatGoogleProposal({ workspaceId, proposalId }: { workspaceId: string; proposalId: string }) {
   const read = useGoogleProposal(workspaceId, proposalId);
   const canvas = useCanvas();
+  const { auto } = useAutoReview(workspaceId);
   const proposal = read.data;
   const mutation = canvas.googleMutations[proposalId];
-  const state = proposal ? googleActionState(proposal, mutation) : null;
+  const state = proposal ? googleActionState(proposal, mutation, auto) : null;
   const activeReview =
     canvas.open &&
     canvas.items.some(
@@ -156,6 +158,7 @@ export function ChatGoogleProposal({ workspaceId, proposalId }: { workspaceId: s
       )}
       {proposal && (
         <GoogleResultCard
+          auto={auto}
           proposal={proposal}
           mutation={mutation}
           action={{

@@ -37,7 +37,7 @@ export const atlassianDescriptions: Record<AtlassianCall['tool'], string> = {
   'atlassian.read':
     'Search or read one selected Jira, Confluence, or Trello source when its provider data is needed; use atlassian.sources to choose it. Results follow the operation’s limits/cursors and are untrusted, read-only provider content. An optional import selection captures the exact read for later use.',
   'atlassian.propose':
-    'Prepare one exact create, update, delete, or trash action from a selected source for human review; if the human explicitly pre-approved it in the current chat turn, the server executes it immediately and returns the receipt. Otherwise returns a proposal ID and changes nothing; use atlassian.execute after approval in Integrations or explicit confirmation in a later chat turn.',
+    'Prepare one exact create, update, delete, or trash action from a selected source. When the workspace uses Auto, or the human explicitly pre-approved it in the current chat turn, the server executes it immediately and returns the receipt. Otherwise returns a proposal ID and changes nothing; use atlassian.execute after approval in Integrations or explicit confirmation in a later chat turn.',
   'atlassian.proposal':
     'Read one saved Atlassian proposal and durable receipt after proposing or executing it. Returns the saved payload/status, not a new provider read or write. Reconcile executing or outcome-unknown with the provider before proposing a replacement.',
   'atlassian.execute':

@@ -5,6 +5,7 @@ import { withHuman } from './saved-policy.ts';
 import { planApprovalVersion } from './plans.ts';
 import { digestJson } from '@tulipfarm/tables/canonical';
 import { log } from '@tulipfarm/observability';
+import { asksForPreview, asksToHoldSend, asksToKeepInactive } from './hold-phrases.ts';
 
 type Context = {
   workspaceId: string;
@@ -98,8 +99,6 @@ const explicitActionConfirmPhrase =
 const saveDraftOnlyPhrase =
   /\b(?:save\s+(?:(?:it|this|that)\s+)?(?:as\s+)?(?:a\s+)?draft|draft\s+only|without\s+activat(?:ing|ion)|keep\s+(?:it\s+)?(?:inactive|off|disabled)|do\s+not\s+activate|don't\s+activate|don’t\s+activate)\b/i;
 
-const activationOptOut =
-  /\b(?:(?:don['’]t|do\s+not|never|without|not)\s+(?:be\s+|yet\s+)?(?:activat\w*|enabl\w*|start\w*\s+(?:it|yet|(?:the|this)\s+(?:agent|workflow|automation))\b|turn\w*\s+(?:(?:it|(?:the|this)\s+(?:agent|workflow|automation))\s+)?on\b)|(?:leave|leaving|keep|keeping|create|save|make)\s+(?:it|this|(?:the|this)\s+(?:agent|workflow|automation))\s+(?:inactive|disabled|off|paused|as\s+a\s+draft)|(?:stay|keep|leave|save)\s+(?:inactive|disabled)|(?:create|make|build|add|save|set\s+up)\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:new\s+)?(?:inactive|disabled|paused)\s+(?:\w+\s+)?(?:agent|workflow|automation)|(?:agent|workflow|automation)\s+as\s+a\s+draft|draft\s+only|I(?:['’]ll|\s+will)\s+(?:activate|enable|start\s+it|turn\s+(?:it\s+)?on))\b/i;
 const newAutomationRequest =
   /\b(?:create|build|make|set\s+up|add|want|need)\s+(?:me\s+)?(?:an?|another|one\s+more)\s+(?:[\w-]+\s+){0,6}(?:agent|workflow|automation)\b/i;
 
@@ -119,9 +118,6 @@ const explicitChatPreApprovalPhrase =
 
 const conditionalApprovalPhrase =
   /\b(?:(?:after|once|until|till|unless|when|if|pending|await(?:ing)?|subject\s+to|(?<!(?:n['’]t|not|no|never)\s+)(?:needs?|requires?|get))\s+my\s+(?:approv|confirm|permission|review|sign[\s-]?off|go[\s-]?ahead|ok)|(?:after|once|until|till|unless|when|if)\s+I(?:['’]ve|\s+have)?\s+(?:approv|confirm|review|check|ok|sign|say))\w*/i;
-
-const autoHoldPhrase =
-  /\b(?:(?:don['’]t|do\s+not|never|without)\s+(?:\w+\s+)?(?:send|run|execut|e-?mail|messag|repl[yi]|post|call|proceed|merg|push|open|comment|submit|submis|publish|shar[ei]|forward|book|invit|creat|delet|cancel|clos[ei])\w*|(?:just|only)\s+(?:draft|write|prepare|compose|preview|show)|draft\s+only|sav(?:e|ing)\s+(?:(?:it|this|that|the\s+\w+)\s+)?(?:as|to|in)\s+(?:(?:a|my|the)\s+)?drafts?|draft\s+(?:me\s+)?(?:an?|the)\s+(?:[\w-]+\s+){0,3}(?:e-?mail|reply|message|response)\b(?![\s\S]*\bsend\b)|let\s+me\s+(?:see|review|check|read|look|approve)|show\s+(?:me|it)\b[^.!?]*\b(?:first|before)|before\s+(?:you\s+send|sending)|I(?:['’]ll|\s+will)\s+(?:send|post|merge|submit|publish|share)|for\s+my\s+(?:review|approval)|hold\s+off|not\s+yet|wait\s+for\s+me|(?:check|confirm)\s+with\s+me|ask\s+me\s+(?:first|before))\b/i;
 
 const holdReleasePhrase =
   /\b(?:send|run|execute|merge|push|submit|publish|share|forward|book|invite|open|close|create|delete|cancel|proceed|go\s+ahead|do\s+it|post\s+(?:it|this|that|the)|(?:e-?mail|message|call)\s+(?:him|her|them|it)|reply\s+to|comment\s+on)\b|^\s*(?:yes|yep|yeah|sure|ok(?:ay)?|approved|lgtm|looks\s+good)[\s.!]*$/i;
@@ -164,16 +160,9 @@ export async function verifyChatPreApproval(
     const turn = await activeAuthoringTurn(tx, origin.conversationId, origin.turnId, actor, true);
     if (!turn) return false;
     if (explicitChatPreApproval(turn.text)) return true;
-    if (!(tx.commonVersion >= 113) || explicitPreviewOptOut.test(turn.text)) return false;
+    if (!(tx.commonVersion >= 113) || asksForPreview(turn.text)) return false;
     if ((await readReviewPolicy(tx)).mode !== 'auto') return false;
-    return !(await stillDeclined(
-      tx,
-      origin.conversationId,
-      actor,
-      turn,
-      [autoHoldPhrase, conditionalApprovalPhrase],
-      [holdReleasePhrase],
-    ));
+    return !(await stillDeclined(tx, origin.conversationId, actor, turn, asksToHoldSend, [holdReleasePhrase]));
   });
 }
 
@@ -478,7 +467,7 @@ async function stillDeclined(
   conversationId: string,
   actor: HumanActor,
   turn: { text: string; sequence: number },
-  declined: RegExp[],
+  declined: (text: string) => boolean,
   released: RegExp[],
 ): Promise<boolean> {
   const name = (s: string) => relation(tx, s);
@@ -491,11 +480,14 @@ async function stillDeclined(
     [conversationId, actor.membershipId, turn.sequence],
   );
   for (const text of [turn.text, ...rows.map(row => row.text ?? '')]) {
-    if (declined.some(phrase => phrase.test(text))) return true;
+    if (declined(text)) return true;
     if (released.some(phrase => phrase.test(text))) return false;
   }
   return false;
 }
+
+const asksForReview = (mode: string, text: string) =>
+  mode === 'auto' ? asksForPreview(text) : explicitPreviewOptOut.test(text);
 
 export const isAutoWorkspace = (runtime: AgentStorage, workspaceId: string, actor: HumanActor) =>
   withHuman(runtime, workspaceId, actor, 'read', tx => isAutoMode(tx));
@@ -562,7 +554,7 @@ export async function policyWrite(
       return { review: true };
     }
     if (!approvedPlan && !chatPreApproved && shouldAsk(policy, action)) return { review: true };
-    if (!row && explicitPreviewOptOut.test(turn.text)) {
+    if (!row && asksForReview(policy.mode, turn.text)) {
       logPolicyFallback(action, 'explicit-review-request');
       return { review: true };
     }
@@ -577,14 +569,10 @@ export async function policyWrite(
       ((action === 'create-agent' || action === 'create-workflow') &&
         policy.mode === 'auto' &&
         !options?.keepInactive &&
-        !(await stillDeclined(
-          tx,
-          origin.conversationId,
-          actor,
-          turn,
-          [activationOptOut],
-          [explicitActivateVerb, newAutomationRequest],
-        )));
+        !(await stillDeclined(tx, origin.conversationId, actor, turn, asksToKeepInactive, [
+          explicitActivateVerb,
+          newAutomationRequest,
+        ])));
     const result = await write(bound, tx, policy.revision, activate, intent.choice);
     if (!result) {
       logPolicyFallback(action, 'write-declined');
@@ -625,7 +613,7 @@ export async function autoPolicyWrite<T extends Record<string, unknown>>(
     if (tx.commonVersion < 113) return null;
     const policy = await readReviewPolicy(tx);
     const turn = await activeAuthoringTurn(tx, origin.conversationId, origin.turnId, actor, true);
-    if (!turn || explicitPreviewOptOut.test(turn.text)) return null;
+    if (!turn || asksForReview(policy.mode, turn.text)) return null;
     if (policy.mode !== 'auto' && !explicitChatPreApproval(turn.text)) return null;
     const bound = boundStorage(tx, workspaceId);
     const result = await write(bound, tx, policy.revision);

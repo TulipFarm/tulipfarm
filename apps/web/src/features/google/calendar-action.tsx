@@ -22,14 +22,15 @@ export function isCalendarAction(operation: Operation): operation is CalendarAct
 export function calendarActionTitle(operation: CalendarAction) {
   return `${operation.kind === 'calendar.events.create' ? 'Create' : operation.kind === 'calendar.events.update' ? 'Update' : 'Delete'} calendar event`;
 }
-export function calendarActionStatus(proposal: GoogleProposal) {
+export function calendarActionStatus(proposal: GoogleProposal, auto = false) {
   if (proposal.receipt)
     return { succeeded: 'Completed', failed: 'Failed', executing: 'In progress', 'outcome-unknown': 'Outcome unknown' }[
       proposal.receipt.status
     ];
   if (proposal.decision === 'reject') return 'Rejected';
   if (Date.parse(proposal.expiresAt) <= Date.now()) return 'Expired';
-  return proposal.decision === 'approve' ? 'Approved · Not yet executed' : 'Needs your approval · Nothing changed';
+  if (proposal.decision === 'approve') return 'Approved · Not yet executed';
+  return auto ? 'Not run yet · Nothing changed' : 'Needs your approval · Nothing changed';
 }
 export function CalendarActionSummary({ operation }: { operation: CalendarAction }) {
   const event = operation.kind !== 'calendar.events.delete' ? operation.event : null;
