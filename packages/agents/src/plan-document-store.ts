@@ -71,7 +71,6 @@ const snapshotSchema = z.object({
         key: z.string(),
         title: z.string(),
         status: z.enum(['verified', 'blocked', 'unknown']).catch('unknown'),
-        reason: z.string().nullable().catch(null),
       }),
     )
     .catch([]),
