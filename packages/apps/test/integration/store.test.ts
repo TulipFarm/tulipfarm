@@ -30,6 +30,7 @@ import {
   readStagedChanges,
   requestBuild,
   saveDraft,
+  saveHarnessBundle,
   setPreviewBuild,
   stageDraftChange,
   switchRelease,
@@ -942,3 +943,44 @@ test(
     });
   },
 );
+
+test('a coding run that changes nothing keeps the saved draft as it is', { timeout: 60000 }, async t => {
+  const { transact, repositories, admin, publicApp, conversation, workspace } = await setup(t);
+  const app = await publicApp();
+  const chat = await conversation(admin);
+  const staged = await transact(tx =>
+    stageDraftChange(
+      tx,
+      {
+        appId: app.id,
+        conversationId: chat,
+        membershipId: admin,
+        path: 'index.html',
+        content: text('<h1>Orders</h1>'),
+      },
+      new Map(),
+    ),
+  );
+  const { commit: head } = await saveDraft(transact, repositories, {
+    workspaceId: workspace.id,
+    appId: app.id,
+    leaseId: staged.leaseId,
+    expectedRevision: staged.revision,
+    coAuthor,
+    endLease: true,
+  });
+  const before = await transact(tx => readDraft(tx, app.id));
+  const bundles = await transact(tx => readSourceBundles(tx, app.id));
+  const repository = await repositories.open(workspace.id, app.id, head, bundles);
+  const bundle = await repositories.exportBundle(repository, head);
+  assert.deepEqual(
+    await saveHarnessBundle(transact, repositories, { workspaceId: workspace.id, appId: app.id, bundle }),
+    {
+      ok: true,
+      commit: head,
+      revision: before.revision,
+    },
+  );
+  assert.deepEqual(await transact(tx => readSourceBundles(tx, app.id)), bundles);
+  assert.deepEqual(await transact(tx => readDraft(tx, app.id)), before);
+});

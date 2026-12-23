@@ -864,7 +864,7 @@ const descriptions: Record<ToolName, string> = {
   'workflows.cancel':
     'Cancel 1–20 unfinished (queued, running, or waiting) runs of one workflow. In Auto permission mode, this applies immediately; only a pending card requires human approval.',
   'workflows.providers':
-    'List enabled, authorized workflow trigger sources you may use for provider triggers and HTTP credentials. Returns safe source configuration, never credentials. Only Sheets supports updated events; all support created events. Also returns githubRepositories: the connected GitHub repositories a github trigger may name. List their repositoryId values in repositories, or use {organizationId: ownerId, includeFuture: true} for every repository of that account. It does not list chat connections: an empty result never means Slack or GitHub is disconnected, and Slack message steps resolve their channel with slack.resolve instead. Missing trigger sources must be set up outside chat.',
+    'List enabled, authorized workflow trigger sources you may use for provider triggers and HTTP credentials. Returns safe source configuration, never credentials. Only Sheets supports updated events; all support created events. Also returns githubRepositories: the connected GitHub repositories a github trigger may name. List their repositoryId values in repositories, or use {organizationId: ownerId, includeFuture: true} for every repository of that account. It does not list chat connections: an empty result never means Slack or GitHub is disconnected, and Slack message steps resolve their channel with slack.resolve instead. A missing trigger source cannot be added in chat: tell the human to open Integrations, choose Workflow sources and add it there, or to ask a teammate to share theirs.',
   'workflows.draft':
     'Create, update, enable, or disable a workflow; first read skills.read(workflow-authoring). Omit workflowId and revision to create a new workflow; pass them only when the human clearly asks to change that existing workflow. Reuse an ID and revision from the workflows the runtime context matched; call workflows.list when the workflow is not listed there, missing summary details, or a stale response. In Auto permission mode, a workspace-policy result saves and activates (when activate is true) immediately; link to it and do not ask the person to save or activate it again. Only a pending review card requires approval. A stale/error response requires rereading; do not treat an uncertain draft as an active workflow.',
   'workflows.archive':
@@ -960,6 +960,7 @@ export type ToolAccess = (
       apps?: AppKind | undefined;
       workspaceApps?: 'all' | 'private' | undefined;
       slack?: boolean;
+      personalGitHub?: boolean;
     }
   | {
       kind: 'agent';
@@ -988,8 +989,10 @@ const appToolNames = new Set<string>(appToolCallSchemas.map(schema => schema.sha
 function admittedToolSchemas(access: ToolAccess) {
   if (access.kind === 'agent') access = { ...access, tools: withKnowledgeRetrieveGrant(access.tools) };
   const slack = access.kind === 'chat' ? (access.slack ?? slackOutboundEnabled()) : true;
+  const personalGitHub = access.kind !== 'chat' || access.personalGitHub !== false;
   return frameworkCallSchema.options
     .filter(schema => slack || !schema.shape.tool.value.startsWith('slack.'))
+    .filter(schema => personalGitHub || !/^github\.(?:personal|investigation)\./.test(schema.shape.tool.value))
     .filter(
       schema =>
         !schema.shape.tool.value.startsWith('secrets.') ||

@@ -32,14 +32,7 @@ import {
   type ModelErrorClass,
 } from '@tulipfarm/observability';
 import { isPlanProvider, type ServedModelCatalog } from '@tulipfarm/config';
-import {
-  CreditLimit,
-  CreditsExhausted,
-  governedModelRun,
-  requireCredits,
-  reserveCredits,
-  settleCredits,
-} from '@tulipfarm/workspace-storage/credits';
+import { CreditsExhausted, requireCredits, reserveCredits, settleCredits } from '@tulipfarm/workspace-storage/credits';
 import { knowledgeTaskSpend } from '@tulipfarm/workspace-storage/knowledge-credits';
 import { recordModelUsage } from '@tulipfarm/workspace-storage/model-usage';
 import { modelCallTimeoutMs } from '@tulipfarm/config/timeouts';
@@ -155,7 +148,7 @@ export async function admitGeneration(
   generation: number,
 ) {
   try {
-    if (!(await governedModelRun(tx, runId))) await requireCredits(tx);
+    await requireCredits(tx);
   } catch (error) {
     if (error instanceof CreditsExhausted) throw new AgentError('credits-exhausted', 409);
     throw error;
@@ -250,15 +243,6 @@ export async function admitGeneration(
 }
 
 export async function latestGeneration(tx: AgentTransaction, runId: string) {
-  if ('commonVersion' in tx && Number(tx.commonVersion) >= 178)
-    await tx.client.query(
-      `WITH resumed AS (
-      UPDATE ${relation(tx, 'tf_model_generations')} g SET deadline=g.deadline+(statement_timestamp()-q.paused_at)
-      FROM ${relation(tx, 'tf_credit_waits')} q WHERE q.run_id=$1 AND g.run_id=q.run_id AND g.generation=q.generation AND g.status IN ('pending','running')
-      RETURNING g.run_id,g.generation
-    ) UPDATE ${relation(tx, 'tf_credit_waits')} q SET paused_at=statement_timestamp() FROM resumed r WHERE q.run_id=r.run_id AND q.generation=r.generation`,
-      [runId],
-    );
   return generationSchema
     .nullable()
     .parse(
@@ -377,7 +361,7 @@ export async function claimAttempt(
   workspaceId: string,
   generation: Generation,
   input: Input,
-  task?: { taskId: string; flowId: string; credits: number; timeoutMs: number },
+  task?: { flowId: string; credits?: number | undefined; timeoutMs: number },
 ) {
   if (['failed', 'committed'].includes(generation.status)) return null;
   const now = z.date().parse((await tx.client.query('SELECT clock_timestamp() AS now')).rows[0].now);
@@ -450,7 +434,7 @@ export async function claimAttempt(
     return null;
   }
   const id = randomUUID();
-  if (task) {
+  if (task?.credits !== undefined) {
     const spent = amount.parse(
       (
         await tx.client.query(
@@ -482,8 +466,6 @@ export async function claimAttempt(
     await reserveCredits(tx, {
       id,
       flowId: task?.flowId ?? generation.run_id,
-      modelRun: { id: generation.run_id, generation: generation.generation },
-      ...(task ? { taskId: task.taskId } : {}),
       modelId: resolution.modelId,
       agentId,
       activity: 'agent',
@@ -491,34 +473,11 @@ export async function claimAttempt(
       pricingRevision: resolution.pricingRevision,
     });
   } catch (error) {
-    if (error instanceof CreditLimit) {
-      const values = [generation.run_id, generation.generation];
-      const changed = error.temporary
-        ? await tx.client.query(
-            `INSERT INTO ${relation(tx, 'tf_credit_waits')} AS q(run_id,generation,task_id,scope)
-        VALUES($1,$2,$3,$4) ON CONFLICT (run_id,generation) DO UPDATE SET scope=excluded.scope WHERE q.scope<>excluded.scope`,
-            [...values, task?.taskId ?? null, error.scope],
-          )
-        : null;
-      if (!changed || changed.rowCount)
-        await tx.client.query(
-          `INSERT INTO ${relation(tx, 'tf_credit_decisions')}(run_id,generation,operation,reason,queued) VALUES($1,$2,$3,$4,$5)`,
-          [...values, id, error.scope, error.temporary],
-        );
-      if (!error.temporary) await failGeneration(tx, generation, `credit-${error.scope.split(':')[0]}`);
-      await config.health.finish(resolution, id, null, null);
-      return null;
-    }
     if (!(error instanceof CreditsExhausted)) throw error;
     await failGeneration(tx, generation, 'credits-exhausted');
     await config.health.finish(resolution, id, null, null);
     return null;
   }
-  if ('commonVersion' in tx && Number(tx.commonVersion) >= 178)
-    await tx.client.query(`DELETE FROM ${relation(tx, 'tf_credit_waits')} WHERE run_id=$1 AND generation=$2`, [
-      generation.run_id,
-      generation.generation,
-    ]);
   const result = await tx.client.query(
     `INSERT INTO ${relation(tx, 'tf_model_attempts')} (id,run_id,generation,ordinal,role,resolution,reserved_pico_usd,lease_until) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
     [id, generation.run_id, generation.generation, ordinal, role, resolution, reserved, lease],

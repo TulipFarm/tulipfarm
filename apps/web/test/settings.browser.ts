@@ -147,7 +147,6 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
             revision: 0,
             taskToolCalls: 2000,
             taskActiveMilliseconds: 7200000,
-            taskCredits: 20000,
             planSliceToolCalls: 32,
           });
         if (path === '/v1/auth/options') return send({ turnstileSiteKey: null, google: true, magicLink: true });

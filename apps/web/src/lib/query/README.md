@@ -228,7 +228,7 @@ sharing, app releases and grants, GitHub and MCP integration details, MCP agent
 permissions, chat plans, file details, versions and sharing, and agent workflow
 links. Task context and plan documents keep 5, since they can be large. It also
 keeps account sign-in methods, Models page plan subscriptions, archived
-workflows, workflow providers and agent sharing candidates. File bytes, model
+workflows, workflow sources and agent sharing candidates. File bytes, model
 policy editors, later pages, filters and searches stay memory-only. The
 sidebar's chat and project Recents reuse the chat list and project list reads,
 so they need no copy of their own. Each definition matches keys with a zod

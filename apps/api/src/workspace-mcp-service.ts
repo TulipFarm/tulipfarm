@@ -318,9 +318,9 @@ export function createWorkspaceMcpApi(options: Options) {
         };
       });
     },
-    async catalog(workspaceId: string, userId: string, input: { search: string; cursor?: string | undefined }) {
+    async catalog(workspaceId: string, userId: string, input: { search: string }) {
       await authorized(workspaceId, userId, async () => undefined);
-      return options.catalog.search(input.search, input.cursor);
+      return options.catalog.search(input.search);
     },
     async integrations(workspaceId: string, userId: string) {
       return freshRead(async () => ({

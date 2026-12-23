@@ -1,15 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import {
-  chargeCredits,
-  lockCredits,
-  reserveResourceCredits,
-  settleResourceCredits,
-  CreditLimit,
-  creditDispatchAllowed,
-  creditPolicy,
-} from './credits.ts';
-import { knowledgeTaskSpend } from './knowledge-credits.ts';
+import { chargeCredits, lockCredits } from './credits.ts';
 import { commonCompatibility } from './runtime.ts';
 import { qualified } from './names.ts';
 import type { SqlClient } from './transactions.ts';
@@ -82,117 +73,18 @@ export async function chargeStorageDay(
   return true;
 }
 
-const hasResources = (tx: Transaction) => (tx.commonVersion ?? 0) >= 178;
-const resources = (tx: Transaction) => qualified(tx.schema, 'tf_credit_resources');
-const roundedMinutes = (ms: bigint) => (ms > 0n ? ((ms + 59999n) / 60000n) * 60000n : 60000n);
-type Price = { hourly: bigint; rate: bigint };
-
-async function governedTask(tx: Transaction, taskId: string) {
-  if (!hasResources(tx)) return;
-  await lockCredits(tx);
-  const { rows } = await tx.client.query(
-    `SELECT policy FROM ${qualified(tx.schema, 'tf_credit_policies')} ORDER BY version DESC LIMIT 1`,
-  );
-  if (!rows.length || !creditPolicy.parse(rows[0].policy).enabled) return;
-  const task = (
-    await tx.client.query(
-      `SELECT flow_id,agent_id,limits,active_milliseconds::text FROM ${qualified(tx.schema, 'tf_agent_tasks')} WHERE id=$1`,
-      [taskId],
-    )
-  ).rows[0];
-  if (!task) throw new CreditLimit('authority');
-  return {
-    taskId,
-    flowId: z.uuid().parse(task.flow_id),
-    agentId: z.uuid().parse(task.agent_id),
-    remaining: z.int().parse(task.limits.activeMilliseconds) - Number(task.active_milliseconds),
-    allowance: BigInt(z.int().parse(task.limits.credits)) * 1000000000000n,
-  };
-}
-
-async function holdResource(
-  tx: Transaction,
-  task: NonNullable<Awaited<ReturnType<typeof governedTask>>>,
-  input: Price & { id: string; sessionId?: string; startedAt: Date; deadline: Date },
-) {
-  const { id, sessionId, startedAt, deadline, hourly, rate } = input;
-  const duration = BigInt(deadline.getTime() - startedAt.getTime());
-  if (duration <= 0n) throw new CreditLimit('duration');
-  const amount = runUnits(sessionId ? roundedMinutes(duration) : duration, hourly, rate);
-  const spent = (
-    await tx.client.query(
-      `SELECT coalesce(sum(coalesce(charged,reserved)),0)::text spent FROM ${qualified(tx.schema, 'tf_credit_usage')} WHERE flow_id=$1`,
-      [task.flowId],
-    )
-  ).rows[0];
-  if (amount > 0n && BigInt(spent.spent) + (await knowledgeTaskSpend(tx, task.flowId)) + amount > task.allowance)
-    throw new CreditLimit('allowance');
-  if (
-    !(await reserveResourceCredits(
-      tx,
-      {
-        id,
-        taskId: task.taskId,
-        flowId: task.flowId,
-        agentId: task.agentId,
-        modelId: sessionId ? 'compute-browser' : 'compute-runs',
-      },
-      amount,
-    ))
-  )
-    throw new CreditLimit('duplicate');
-  await tx.client.query(
-    `INSERT INTO ${resources(tx)}(id,task_id,session_id,started_at,deadline,hourly,rate) VALUES($1,$2,$3,$4,$5,$6,$7)`,
-    [id, task.taskId, sessionId ?? null, startedAt, deadline, hourly.toString(), rate.toString()],
-  );
-}
-
-async function settleResources(tx: Transaction, at: Date, filter: string, values: (string | null)[]) {
-  await lockCredits(tx);
-  const { rows } = await tx.client.query(
-    `UPDATE ${resources(tx)}
-    SET ended_at=greatest(coalesce(opened_at,started_at),least(deadline,closes_at,$1::timestamptz))
-    WHERE ended_at IS NULL AND ${filter}
-    RETURNING id,session_id,hourly::text,rate::text,
-    floor(extract(epoch FROM (ended_at-coalesce(opened_at,started_at)))*1000)::bigint::text ms`,
-    [at, ...values],
-  );
-  let total = 0n;
-  for (const row of rows) {
-    const ms = BigInt(row.ms);
-    const units = runUnits(row.session_id ? roundedMinutes(ms) : ms, BigInt(row.hourly), BigInt(row.rate));
-    if (!(await settleResourceCredits(tx, row.id, units, BigInt(row.rate)))) throw new Error('resource-hold-missing');
-    total += units;
-  }
-  return total;
-}
-
 export async function startComputeStep(
   tx: Transaction,
   input: { id: string; kind: 'agent-task' | 'workflow'; subjectId: string; startedAt: Date; deadline: Date },
-  price?: Price,
 ) {
-  if (input.kind === 'agent-task') {
-    const task = await governedTask(tx, input.subjectId);
-    if (task) {
-      if (!price) throw new CreditLimit('pricing');
-      await holdResource(tx, task, { ...input, ...price, id: `compute:runs:${input.id}` });
-      return true;
-    }
-  }
   await tx.client.query(
     `INSERT INTO ${qualified(tx.schema, 'tf_compute_steps')} (id, kind, subject_id, started_at, deadline)
      VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
     [input.id, input.kind, input.subjectId, input.startedAt, input.deadline],
   );
-  return false;
 }
 
-export async function finishComputeStep(tx: Transaction, id: string, endedAt: Date, governed = false) {
-  if (governed) {
-    await settleResources(tx, endedAt, 'id=$2 AND session_id IS NULL', [`compute:runs:${id}`]);
-    return;
-  }
+export async function finishComputeStep(tx: Transaction, id: string, endedAt: Date) {
   await tx.client.query(
     `UPDATE ${qualified(tx.schema, 'tf_compute_steps')} SET ended_at = GREATEST(started_at, LEAST(deadline, $2))
      WHERE id = $1 AND ended_at IS NULL`,
@@ -246,83 +138,11 @@ const lacksBrowserUsage = (tx: Transaction) => (tx.commonVersion ?? browserUsage
 const lockBrowserSession = (tx: Transaction, sessionId: string) =>
   tx.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 761041))', [`${tx.schema}:browser:${sessionId}`]);
 
-export async function admitTaskBrowser(
-  tx: Transaction,
-  input: Price & {
-    taskId: string;
-    sessionId: string;
-    existing?: { hardDeadline?: number | undefined; openedAt?: string | undefined } | undefined;
-  },
-) {
-  const task = await governedTask(tx, input.taskId);
-  const { sessionId, existing } = input;
-  if (!task) {
-    if (existing?.hardDeadline !== undefined) throw new CreditLimit('authority');
-    return;
-  }
-  if (task.remaining <= 0) throw new CreditLimit('duration');
-  await lockBrowserSession(tx, sessionId);
-  const active = (
-    await tx.client.query(
-      `SELECT id,opened_at,deadline,closes_at FROM ${resources(tx)}
-    WHERE session_id=$1 AND task_id=$2 AND ended_at IS NULL AND deadline>$3 ORDER BY deadline DESC LIMIT 1`,
-      [sessionId, input.taskId, new Date()],
-    )
-  ).rows[0];
-  if (existing || active) {
-    if (
-      !active ||
-      !existing?.hardDeadline ||
-      active.deadline.getTime() !== existing.hardDeadline ||
-      !existing.openedAt ||
-      active.opened_at?.getTime() !== Date.parse(existing.openedAt) ||
-      active.closes_at <= new Date() ||
-      !(await creditDispatchAllowed(tx, { ...task, id: active.id }))
-    )
-      throw new CreditLimit('authority');
-    return { hardDeadline: existing.hardDeadline };
-  }
-  const startedAt = new Date();
-  const deadline = new Date(startedAt.getTime() + task.remaining);
-  await holdResource(tx, task, { ...input, id: `browser:${sessionId}:${deadline.getTime()}`, startedAt, deadline });
-  return { hardDeadline: deadline.getTime() };
-}
-
 export async function recordBrowserUsage(
   tx: Transaction,
-  input: {
-    sessionId: string;
-    openedAt: Date;
-    closesAt: Date;
-    at: Date;
-    flowId?: string | undefined;
-    taskId?: string | undefined;
-    hardDeadline?: number | undefined;
-  },
+  input: { sessionId: string; openedAt: Date; closesAt: Date; at: Date; flowId?: string | undefined },
 ) {
   if (lacksBrowserUsage(tx)) return;
-  if (hasResources(tx) && (input.taskId || !input.flowId || input.hardDeadline !== undefined)) {
-    await lockCredits(tx);
-    if (input.hardDeadline !== undefined || !input.flowId) {
-      const updated = await tx.client.query(
-        `UPDATE ${resources(tx)} SET opened_at=$3,active_at=$4,closes_at=least(deadline,$5)
-        WHERE session_id=$1 AND ($2::uuid IS NULL OR task_id=$2) AND ended_at IS NULL
-        AND (deadline=$6 OR ($6::timestamptz IS NULL AND opened_at=$3))
-        AND (opened_at IS NULL OR opened_at=$3) AND (active_at IS NULL OR active_at<=$4)
-        AND $3>=started_at AND $3<deadline AND $4>=$3 AND $5>=$4`,
-        [
-          input.sessionId,
-          input.taskId ?? null,
-          input.openedAt,
-          input.at,
-          input.closesAt,
-          input.hardDeadline === undefined ? null : new Date(input.hardDeadline),
-        ],
-      );
-      if (updated.rowCount || input.hardDeadline !== undefined) return;
-    }
-    if (input.taskId && (await governedTask(tx, input.taskId))) return;
-  }
   await lockBrowserSession(tx, input.sessionId);
   const usage = qualified(tx.schema, 'tf_browser_usage');
   const updated = await tx.client.query(
@@ -352,13 +172,8 @@ export async function recordBrowserUsage(
   );
 }
 
-export async function endBrowserUsage(tx: Transaction, sessionId: string, at: Date, taskId?: string) {
+export async function endBrowserUsage(tx: Transaction, sessionId: string, at: Date) {
   if (lacksBrowserUsage(tx)) return;
-  if (hasResources(tx))
-    await settleResources(tx, at, 'session_id=$2 AND opened_at<=$1 AND ($3::uuid IS NULL OR task_id=$3)', [
-      sessionId,
-      taskId ?? null,
-    ]);
   await lockBrowserSession(tx, sessionId);
   await closeBrowserOpenings(tx, sessionId, at, '<=');
 }
@@ -391,7 +206,7 @@ export async function chargeBrowserUsage(tx: Transaction, now: Date, unitsFor: (
     started: z.string(),
     minutes: z.string(),
   });
-  let total = hasResources(tx) ? await settleResources(tx, now, 'session_id IS NOT NULL AND closes_at<=$1', []) : 0n;
+  let total = 0n;
   for (const row of rows.map(value => stretch.parse(value))) {
     const minutes = BigInt(row.minutes) > 0n ? BigInt(row.minutes) : 1n;
     const units = unitsFor(minutes * 60_000n);

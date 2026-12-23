@@ -253,11 +253,6 @@ const spanAttributes = new Set([
   'entryPoint',
   'run_id',
   'dependency.endpoint',
-  'catalog.http_status',
-  'catalog.page_bytes',
-  'catalog.received_bytes',
-  'catalog.completed_pages',
-  'catalog.attempts',
   'parser.elapsedMs',
   'parser.exitCode',
   'parser.signalNumber',
@@ -327,6 +322,9 @@ const logOnlyAttributes = new Set([
   'table.generation_xmin',
   'table.catalog_xmin',
   'table.current_xid',
+  'harness.name',
+  'harness.stage',
+  'harness.exit_code',
 ]);
 const errorSitePattern = /^[\w$.<>-]{1,80}@[\w.-]{1,80}:\d{1,6}( < [\w$.<>-]{1,80}@[\w.-]{1,80}:\d{1,6}){0,7}$/;
 const rowIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -389,6 +387,8 @@ function safeAttribute(key: string, value: unknown, logLine = false): boolean {
     if (key.startsWith('github.')) return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
     if (key === 'completion.reason') return typeof value === 'string' && value.length > 0 && value.length <= 240;
     if (key === 'layout.reason') return typeof value === 'string' && value.length > 0 && value.length <= 240;
+    if (key === 'harness.name' || key === 'harness.stage') return safeFailureCode(value);
+    if (key === 'harness.exit_code') return typeof value === 'number' && Number.isSafeInteger(value);
     if (key === 'error.site') return typeof value === 'string' && errorSitePattern.test(value);
     if (key === 'table') return typeof value === 'string' && /^(tf_[a-z0-9_]{1,60}|custom|other)$/.test(value);
     if (key === 'workspace.version') return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -436,7 +436,7 @@ function safeAttribute(key: string, value: unknown, logLine = false): boolean {
   if (key === 'authorization_lock.outcome') return (authorizationLockOutcomes as readonly unknown[]).includes(value);
   if (key.startsWith('authorization_lock.'))
     return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-  if (key === 'http.response.status_code' || key.startsWith('catalog.')) return safeDiagnosticNumber(key, value);
+  if (key === 'http.response.status_code') return safeDiagnosticNumber(key, value);
   if (key.startsWith('media.')) return safeMediaAttribute(key, value);
   return true;
 }
@@ -1567,7 +1567,6 @@ export const backgroundJobs = [
   'workspace-provisioning-dispatch',
   'onboarding-expiry',
   'abuse-expiry',
-  'mcp-catalog-refresh',
   'official-skills-sync',
   'mcp-hosted-sweep',
   'conversation-stream-expiry',
@@ -2734,7 +2733,14 @@ export async function observeMedia<T>(
 
 export type ToolRuntime = 'chat' | 'task' | 'slack' | 'agent';
 export type ToolOutcome = 'success' | 'error' | 'result_error' | 'waiting' | 'blocked';
-export type ToolObservation = { outcome: ToolOutcome; errorCode?: unknown; errorType?: string; issues?: unknown };
+export type ToolObservation = {
+  outcome: ToolOutcome;
+  errorCode?: unknown;
+  errorType?: string;
+  issues?: unknown;
+  reason?: string;
+  expected?: boolean;
+};
 
 const loggedToolFailures = new WeakSet<object>();
 export function toolFailureLogged(error: unknown) {
@@ -2771,6 +2777,8 @@ export async function observeTool<T>(
       let failure: string | undefined;
       let errorCode: string | undefined;
       let issues: string[] | undefined;
+      let reason: string | undefined;
+      let expected = false;
       let details: Partial<ReturnType<typeof errorAttributes>> = {};
       let lockUpgradeRetry = false;
       try {
@@ -2780,6 +2788,8 @@ export async function observeTool<T>(
         if (typeof observation !== 'string') {
           errorCode = telemetryErrorCode(observation.errorCode);
           if (outcome === 'result_error') issues = issueList(observation.issues);
+          reason = observation.reason;
+          expected = outcome === 'result_error' && observation.expected === true;
           if (observation.errorType !== undefined)
             failure = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(observation.errorType) ? observation.errorType : 'Error';
         }
@@ -2819,7 +2829,7 @@ export async function observeTool<T>(
           }
           span.setAttribute('outcome', outcome);
           callMetrics('tool', tool, outcome, seconds, { tool, runtime });
-          log(failed ? 'error' : 'info', 'tool', failed ? 'call_failed' : 'call_completed', {
+          log(failed ? (expected ? 'warn' : 'error') : 'info', 'tool', failed ? 'call_failed' : 'call_completed', {
             ...attributes,
             ...details,
             outcome,
@@ -2827,6 +2837,7 @@ export async function observeTool<T>(
             ...(failed ? { 'error.code': errorCode } : {}),
             ...(failure ? { 'error.type': failure } : {}),
             ...(issues ? { 'error.issues': issues } : {}),
+            ...(failed && reason ? { 'error.reason': reason } : {}),
           });
           span.end();
         }

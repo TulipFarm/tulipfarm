@@ -250,10 +250,14 @@ for (const boundary of ['credits', 'mcp'])
         agentId: f.agent.agentId,
         text: 'Read a retained anchor without sending a query.',
         sources,
-        limits: { toolCalls: 20, activeMilliseconds: 120000, credits: boundary === 'credits' ? 1 : 10 },
+        limits: { toolCalls: 20, activeMilliseconds: 120000 },
       });
       const run = await f.approvals.bindRun(f.w.id, f.w.userId, task.id, { generation: 0 });
       if (boundary === 'credits') {
+        await f.f.db.platform.query(
+          `UPDATE ${f.f.table('tf_agent_tasks')} SET limits=limits||'{"credits":1}' WHERE id=$1`,
+          [task.id],
+        );
         await f.f.db.platform.query(
           `UPDATE ${f.f.table('tf_credit_account')} SET available=1000000000000000,granted=1000000000000000`,
         );

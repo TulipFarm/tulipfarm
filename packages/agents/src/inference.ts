@@ -183,6 +183,8 @@ import {
   writeHeld,
   completionCheckSchema,
   completionCheckSchemaBytes,
+  completionDecision,
+  completionDecisionReminder,
   rowReadAnswerSchema,
   rowReadAnswerPrompt,
   completionCheckPrompt,
@@ -266,6 +268,7 @@ export {
   type InferenceUsage,
   modelUsageQuote,
   pricedInferenceUsage,
+  pricedUsage,
   type InferenceFailure,
   type PlanFailure,
   planFailure,
@@ -1232,6 +1235,7 @@ export async function inferWithTools(
               tools.codingRuns ?? false,
               tools.apps,
               tools.browser ?? false,
+              tools.personalGitHub,
             ),
             signal,
           })
@@ -1444,6 +1448,7 @@ export async function inferWithTools(
         tools?.apps,
         tools?.browser ?? false,
         tools?.workspaceApps,
+        tools?.personalGitHub,
       );
       chatToolNameMention = toolNamePattern(catalog.tools);
       previousCatalog = catalogKey(mcp);
@@ -1769,6 +1774,7 @@ export async function inferWithTools(
               tools?.apps,
               tools?.browser ?? false,
               tools?.workspaceApps,
+              tools?.personalGitHub,
             ),
           );
           chatToolNameMention = toolNamePattern(catalog.tools);
@@ -2457,7 +2463,7 @@ export async function inferWithTools(
       if (!checked || wordingCheck) {
         report('finishing');
         try {
-          checked = await withChatModelRequest('completion', () => {
+          checked = await withChatModelRequest('completion', async () => {
             const route = inferenceRouteSchema.parse(tools?.completionCheck ?? config);
             const window = tools?.completionCheckWindow ?? limits?.window;
             const tableFacts = tableCheckNeeded ? JSON.stringify(tableInventory) : '';
@@ -2496,28 +2502,39 @@ export async function inferWithTools(
               'completion-evidence': Buffer.byteLength(evidence),
               candidate: Buffer.byteLength(candidate),
             });
-            return send(
-              observeChatDetailSync('serialize', () =>
-                chatRequest(
-                  route,
-                  [{ role: 'user', text: directoryEvidence }],
-                  completionCheckPrompt + (directoryCheckNeeded ? directoryCheckPrompt : ''),
-                  z.toJSONSchema(completionCheckSchema),
+            const ask = (written?: string) =>
+              send(
+                observeChatDetailSync('serialize', () =>
+                  chatRequest(
+                    route,
+                    [
+                      { role: 'user', text: directoryEvidence },
+                      ...(written === undefined
+                        ? []
+                        : [
+                            { role: 'assistant' as const, text: written },
+                            { role: 'user' as const, text: completionDecisionReminder },
+                          ]),
+                    ],
+                    completionCheckPrompt + (directoryCheckNeeded ? directoryCheckPrompt : ''),
+                    z.toJSONSchema(completionCheckSchema),
+                  ),
                 ),
-              ),
-              body => {
-                const selected = decision(route, body);
-                const parsed =
-                  selected.kind === 'decision' ? completionCheckSchema.safeParse(unwrapDecision(selected.value)) : null;
-                if (!parsed?.success)
-                  throw new ModelCallError(selected.kind === 'failure' ? selected.reason : 'invalid-decision', {
-                    outputStarted: false,
-                  });
-                return { value: parsed.data.decision, failed: false };
-              },
-              undefined,
-              route,
-            );
+                body => {
+                  const selected = completionDecision(route, body);
+                  if (selected.kind === 'failure' || (selected.kind === 'text' && written !== undefined))
+                    throw new ModelCallError(selected.kind === 'failure' ? selected.reason : 'invalid-decision', {
+                      outputStarted: false,
+                    });
+                  return { value: selected, failed: false };
+                },
+                undefined,
+                route,
+              );
+            const first = await ask();
+            const answered = first.kind === 'text' ? await ask(first.text) : first;
+            if (answered.kind !== 'decision') throw new ModelCallError('invalid-decision', { outputStarted: false });
+            return answered.decision;
           });
           if (wordingCheck) checked = { ...checked, status: 'continue', reason: wordingCheck.reason };
           intentChecked = true;
@@ -2902,6 +2919,7 @@ export async function inferWithTools(
             chatFiles: tools?.chatFiles ?? false,
             codingRuns: tools?.codingRuns ?? false,
             browser: tools?.browser ?? false,
+            personalGitHub: tools?.personalGitHub ?? true,
           }),
         );
         if (instruction && value && typeof value === 'object') value = { ...value, instruction };

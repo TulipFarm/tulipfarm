@@ -14,7 +14,7 @@ import { type AgentStorage } from './store.ts';
 import { taskToolNames, tasksTableRefusal, type TaskToolCall } from './task-tools.ts';
 import { type AtlassianTools } from './atlassian-tools.ts';
 import { apiCallSources, providerSources, resultSources } from './tool-sources.ts';
-import { requireDraftSources, requireOwnDefinitionSources } from './draft-sources.ts';
+import { agentListSources, requireDraftSources, requireOwnDefinitionSources } from './draft-sources.ts';
 import { personalDefinitionSources } from './personal-definition-sources.ts';
 import { GitHubReadError } from '@tulipfarm/github/read-contracts';
 import {
@@ -438,6 +438,8 @@ export function createInvokeWithSources(deps: {
         source => source.kind === 'personal-memory' && source.membershipId === context.actor.membershipId,
       );
       try {
+        if (call.tool === 'agents.list')
+          return { result, sources: await agentListSources(tx, context.actor, sources, ownMemory) };
         if (telemetryRuntime === 'slack') await requireOwnDefinitionSources(tx, context.actor, sources, ownMemory);
         else await requireDraftSources(tx, context.actor, sources, undefined, undefined, false, ownMemory);
       } catch (error) {

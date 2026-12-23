@@ -1,13 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { AccessDenied, type HumanActor, lockAndResolveHuman, requireTablePermission } from '@tulipfarm/access';
-import {
-  calculateUsageCost,
-  loadModelCatalog,
-  reserveModelCost,
-  usageTokenCounts,
-  type ResolvedModel,
-} from '@tulipfarm/config';
+import { loadModelCatalog, reserveModelCost, usageTokenCounts, type ResolvedModel } from '@tulipfarm/config';
 import { recordUsage } from '@tulipfarm/extensions';
 import {
   CreditsExhausted,
@@ -36,7 +30,13 @@ import {
   type TableQueryTranslationStatus,
   type TranslationErrorCode,
 } from '@tulipfarm/tables/translation-contracts';
-import { inferWithSystem, type ChatTextTurn, type InferenceRoute, type InferenceUsage } from './inference.ts';
+import {
+  inferWithSystem,
+  pricedUsage,
+  type ChatTextTurn,
+  type InferenceRoute,
+  type InferenceUsage,
+} from './inference.ts';
 import { filterTableQueryFields } from './decisions.ts';
 import { modelEnvironment } from './model-environment.ts';
 
@@ -566,7 +566,7 @@ export type TranslationProvider = {
   modelId: string;
   pricingRevision: string;
   reserve(maxInputTokens: number, maxOutputTokens: number): string;
-  cost(usage: InferenceUsage): string | null;
+  cost(usage: InferenceUsage, maxInputTokens: number, maxOutputTokens: number, reserved: string): string | null;
   infer(
     system: string,
     messages: readonly ChatTextTurn[],
@@ -626,13 +626,14 @@ export function modelTranslationProvider(
     modelId: resolution.modelId,
     pricingRevision,
     reserve: (maxInputTokens, maxOutputTokens) => reserveModelCost(quote(maxInputTokens, maxOutputTokens)),
-    cost(usage) {
+    cost(usage, maxInputTokens, maxOutputTokens, reserved) {
       if (usage.kind !== 'known') return null;
       const { kind, ...tokens } = usage;
-      const cost = calculateUsageCost({
-        ...quote(translatorLimits.inputTokens, translatorLimits.outputTokens),
-        usage: { kind, tokens },
-      });
+      const cost = pricedUsage(
+        { ...quote(maxInputTokens, maxOutputTokens), usage: { kind, tokens } },
+        BigInt(reserved),
+        route,
+      );
       return cost.kind === 'known' ? cost.providerPicoUsd : null;
     },
     infer: (system, messages, _context, meter) => inferWithSystem(limited, system, messages, meter),
@@ -1007,7 +1008,7 @@ export function createTableQueryTranslations(options: {
       attempt.membershipId = member;
       return async usage => {
         attempt.responded = true;
-        const cost = provider.cost(usage);
+        const cost = provider.cost(usage, inputBytes, maxOutputTokens, reserve);
         if (cost === null) return;
         const settled = await runtime.transaction(workspaceId, compatibility, async tx => {
           const settlement = await settleCredits(tx, attemptId(member), cost);

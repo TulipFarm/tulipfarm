@@ -1,7 +1,18 @@
 use percent_encoding::percent_decode_str;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 pub const SHARED_PREVIEW_PREFIX: &str = "pv-";
+
+const PREVIEW_KEY_ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+
+pub fn live_preview_key_of(preview_key: &str) -> String {
+    Sha256::digest(format!("live:{preview_key}"))
+        .iter()
+        .take(26)
+        .map(|byte| char::from(PREVIEW_KEY_ALPHABET[usize::from(byte % 32)]))
+        .collect()
+}
 
 pub const RESERVED_APP_NAMES: &[&str] = &[
     "www",

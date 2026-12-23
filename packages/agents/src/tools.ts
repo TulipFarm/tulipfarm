@@ -246,7 +246,7 @@ export type ChatImages = {
     tx: AuthorizationTransaction,
     originId: string,
   ): Promise<{ model: ImageModelChoice; generate: ImageGenerator }>;
-  run?: { runId: string; allowanceCredits: string } | undefined;
+  run?: { runId: string } | undefined;
 };
 export type ChatFiles = {
   files?: FileContent | undefined;
@@ -2608,7 +2608,7 @@ export function createChatTools(
             generate,
             credits:
               origin.kind === 'run'
-                ? { flowId: origin.runId, activity: 'agent', agentId: null, allowanceCredits: run!.allowanceCredits }
+                ? { flowId: origin.runId, activity: 'agent', agentId: null }
                 : { flowId: origin.conversationId, activity: 'chat', agentId: null },
             signal: context.signal,
           },

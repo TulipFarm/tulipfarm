@@ -4,6 +4,8 @@ use std::error::Error;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio_postgres::{Client, Config, NoTls, config::Host};
 use tulipfarm_access::{
     AccessError, AgentPermission, HumanActor, require_agent_grant, require_table_creation,
@@ -16,7 +18,8 @@ use tulipfarm_tables::store::{
     stage_transform_history,
 };
 use tulipfarm_tables::{
-    AdvanceOutcome, TableError, TableExecutionConfig, advance_table_proposal, table_proposal_digest,
+    AdvanceOutcome, TableError, TableExecutionConfig, advance_table_proposal,
+    run_table_cleanup_batch, table_proposal_digest,
 };
 use tulipfarm_workspace_storage::{
     NoopProvisionHooks, ProvisionPasswords, WorkspaceStorageError, embedded_common_migrations,
@@ -163,6 +166,7 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
             .user(&names.migration)
             .password(&passwords.migration);
         let mut migration = connect(&migration_config).await?;
+        let lock_config = platform_config.clone();
         let mut runtime_config = platform_config;
         runtime_config
             .user(&names.runtime)
@@ -644,6 +648,25 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
             team_id,
         )
         .await?;
+        cleanup_lock_contention(
+            &mut platform,
+            &lock_config,
+            schema,
+            &migration_url,
+            &setup_workspace,
+        )
+        .await?;
+        advance_timeout_recovery(
+            &mut platform,
+            &mut runtime,
+            &lock_config,
+            schema,
+            &migration_url,
+            names.uuid,
+            &admin_actor,
+            team_id,
+        )
+        .await?;
         database_diagnostics(&mut platform, schema).await?;
         Ok::<(), Box<dyn Error + Send + Sync>>(())
     });
@@ -1027,6 +1050,205 @@ async fn agent_grant_edges(
         ));
     }
     tx.commit().await?;
+    Ok(())
+}
+
+async fn hold_authorization(client: &Client, schema: &str) -> TestResult {
+    client.batch_execute("BEGIN").await?;
+    client
+        .execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1, 518204))",
+            &[&schema],
+        )
+        .await?;
+    Ok(())
+}
+
+async fn cleanup_lock_contention(
+    platform: &mut Client,
+    lock_config: &Config,
+    schema: &str,
+    migration_url: &str,
+    workspace_id: &str,
+) -> TestResult {
+    let imports = qualified(schema, "tf_table_import_objects");
+    let object_key = format!(
+        "{workspace_id}/resource-imports/{}/{}/result-{}.json",
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4()
+    );
+    platform
+        .execute(
+            &format!(
+                "INSERT INTO {imports}(object_key,membership_id,conversation_id,turn_id,kind,reference_id,last_used_at) \
+                 VALUES($1,$2,$2,$2,'integration',$2,clock_timestamp()-interval '31 days')"
+            ),
+            &[&object_key, &Uuid::new_v4()],
+        )
+        .await?;
+    let pending =
+        format!("SELECT cleanup_pending_at IS NOT NULL FROM {imports} WHERE object_key=$1");
+    let holder = connect(lock_config).await?;
+
+    hold_authorization(&holder, schema).await?;
+    let deferred = run_table_cleanup_batch(migration_url, workspace_id, 10).await?;
+    assert_eq!(deferred.as_str(), "deferred");
+    let marked: bool = platform.query_one(&pending, &[&object_key]).await?.get(0);
+    assert!(!marked);
+    holder.batch_execute("ROLLBACK").await?;
+
+    hold_authorization(&holder, schema).await?;
+    let (released, cleaned) = tokio::join!(
+        async {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            holder.batch_execute("ROLLBACK").await
+        },
+        run_table_cleanup_batch(migration_url, workspace_id, 10),
+    );
+    released?;
+    assert_eq!(cleaned?.as_str(), "more");
+    let marked: bool = platform.query_one(&pending, &[&object_key]).await?.get(0);
+    assert!(marked);
+    Ok(())
+}
+
+async fn drop_first_connection(
+    upstream: String,
+    connect_delay: Duration,
+    silence: Option<Duration>,
+) -> TestResult<u16> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    tokio::spawn(async move {
+        let mut first = true;
+        while let Ok((mut client, _)) = listener.accept().await {
+            let limited = std::mem::take(&mut first);
+            if limited {
+                tokio::time::sleep(connect_delay).await;
+            }
+            let Ok(mut server) = TcpStream::connect(&upstream).await else {
+                return;
+            };
+            tokio::spawn(async move {
+                if !limited {
+                    let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+                    return;
+                }
+                let _ = tokio::time::timeout(
+                    Duration::from_millis(1000),
+                    tokio::io::copy_bidirectional(&mut client, &mut server),
+                )
+                .await;
+                if let Some(silence) = silence {
+                    tokio::time::sleep(silence).await;
+                    let mut discarded = [0u8; 4096];
+                    let _ = server.read(&mut discarded).await;
+                }
+                let _ = client.shutdown().await;
+            });
+        }
+    });
+    Ok(port)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn advance_timeout_recovery(
+    platform: &mut Client,
+    runtime: &mut Client,
+    lock_config: &Config,
+    schema: &str,
+    migration_url: &str,
+    workspace_id: Uuid,
+    actor: &HumanActor,
+    team_id: Uuid,
+) -> TestResult {
+    let definition: TableDefinition = serde_json::from_value(json!({
+        "formatVersion": 2, "id": Uuid::new_v4(), "owningTeamId": team_id, "label": "Slow table",
+        "fields": [{"id": Uuid::new_v4(), "label": "Title", "kind": "text", "required": false, "maxLength": 1000}],
+        "uniqueKeys": [],
+    }))?;
+    let workspace = workspace_id.hyphenated().to_string();
+    let config = TableExecutionConfig {
+        batch_rows: 8,
+        cutover_rows: 1,
+    };
+    let proposal_id =
+        seed_creation(platform, schema, workspace_id, actor, &[&definition], true).await?;
+    assert_eq!(
+        advance_table_proposal(migration_url, &workspace, proposal_id, &config).await?,
+        AdvanceOutcome::Publish,
+    );
+    publish(runtime, schema, proposal_id, &definition, &"f".repeat(40)).await?;
+    let executions = qualified(schema, "tf_table_executions");
+    let slow = qualified(schema, "test_slow_execution");
+    platform
+        .batch_execute(&format!(
+            "CREATE FUNCTION {slow}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+               IF current_setting('statement_timeout')='1500ms' THEN PERFORM pg_sleep(5); END IF; \
+               RETURN NULL; END $$; \
+             GRANT EXECUTE ON FUNCTION {slow}() TO PUBLIC; \
+             CREATE TRIGGER test_slow_execution BEFORE UPDATE ON {executions} \
+               FOR EACH STATEMENT EXECUTE FUNCTION {slow}()"
+        ))
+        .await?;
+    let failures = format!("SELECT timeout_failures FROM {executions} WHERE proposal_id=$1");
+
+    let holder = connect(lock_config).await?;
+    let (held, outcome) = tokio::join!(
+        async {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            hold_authorization(&holder, schema).await
+        },
+        advance_table_proposal(migration_url, &workspace, proposal_id, &config),
+    );
+    held?;
+    assert_eq!(outcome?, AdvanceOutcome::Wait);
+    holder.batch_execute("ROLLBACK").await?;
+    let recorded: i32 = platform.query_one(&failures, &[&proposal_id]).await?.get(0);
+    assert_eq!(recorded, 0);
+
+    let upstream: Config = migration_url.parse()?;
+    let Host::Tcp(host) = &upstream.get_hosts()[0] else {
+        return Err("Expected a TCP host".into());
+    };
+    let upstream_port = upstream.get_ports()[0];
+    let upstream_address = format!("{host}:{upstream_port}");
+    let through =
+        |port: u16| migration_url.replacen(&format!(":{upstream_port}/"), &format!(":{port}/"), 1);
+
+    let early =
+        drop_first_connection(upstream_address.clone(), Duration::from_millis(1500), None).await?;
+    let dropped = advance_table_proposal(&through(early), &workspace, proposal_id, &config).await;
+    assert!(
+        matches!(&dropped, Err(err) if err.pg_error().is_some_and(tokio_postgres::Error::is_closed)),
+        "{dropped:?}"
+    );
+    let recorded: i32 = platform.query_one(&failures, &[&proposal_id]).await?.get(0);
+    assert_eq!(recorded, 0);
+    platform
+        .batch_execute(&format!(
+            "BEGIN; LOCK TABLE {executions} IN EXCLUSIVE MODE; COMMIT"
+        ))
+        .await?;
+
+    let at_limit = drop_first_connection(
+        upstream_address,
+        Duration::ZERO,
+        Some(Duration::from_millis(1700)),
+    )
+    .await?;
+    assert_eq!(
+        advance_table_proposal(&through(at_limit), &workspace, proposal_id, &config).await?,
+        AdvanceOutcome::More,
+    );
+    let recorded: i32 = platform.query_one(&failures, &[&proposal_id]).await?.get(0);
+    assert_eq!(recorded, 1);
+    platform
+        .batch_execute(&format!(
+            "DROP TRIGGER test_slow_execution ON {executions}; DROP FUNCTION {slow}()"
+        ))
+        .await?;
     Ok(())
 }
 

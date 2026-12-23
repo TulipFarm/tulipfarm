@@ -57,7 +57,6 @@ import { timeAgo } from '@/features/chat/plan-usage';
 import { useMemberDirectory } from '@/features/secrets/queries';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@tulipfarm/sprout/collapsible';
 import { ExecutionBudgetsSettings } from '@/features/settings/execution-budgets';
-import { CreditLimits } from './credit-limits.tsx';
 import { AssignmentLimitsForm, limitsApi, type AssignmentLimits } from '@/features/tables/assignment-limits';
 import { usageSearchSchema, type UsageSearch } from './search.ts';
 import { useUsageReport } from './queries.ts';
@@ -221,7 +220,6 @@ function Explorer({
     <div className="space-y-6" aria-busy={updating}>
       <SourceSummary
         workspaceId={workspaceId}
-        members={members}
         context={context}
         rows={rows}
         headerActions={
@@ -371,13 +369,11 @@ function Explorer({
 
 function SourceSummary({
   workspaceId,
-  members,
   context,
   rows,
   headerActions,
 }: {
   workspaceId: string;
-  members: ReadonlyMap<string, Member>;
   context: Context;
   rows: PivotRow[];
   headerActions: ReactNode;
@@ -681,8 +677,7 @@ function SourceSummary({
                   Loading agent task limits…
                 </p>
               )}
-              <ExecutionBudgetsSettings workspaceId={workspaceId} creditsPerUsd={creditsPerUsd} />
-              <CreditLimits key={workspaceId} workspaceId={workspaceId} members={members} />
+              <ExecutionBudgetsSettings workspaceId={workspaceId} />
             </div>
           </CollapsibleContent>
         )}

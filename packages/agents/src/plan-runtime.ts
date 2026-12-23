@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   AccessDenied,
+  TurnSuperseded,
   deferRemoteSourceChecks,
   lockAuthorization,
   withRemoteSourceCheckBudget,
@@ -17,8 +18,7 @@ import { createConversations } from '@tulipfarm/conversations';
 import { ConversationConflict } from '@tulipfarm/conversations/contracts';
 import { turnRequester } from '@tulipfarm/conversations/turn-requester';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
-import { knowledgeTaskSpend } from '@tulipfarm/workspace-storage/knowledge-credits';
-import { creditUnitsForProviderCost, reserveCredits } from '@tulipfarm/workspace-storage/credits';
+import { reserveCredits } from '@tulipfarm/workspace-storage/credits';
 import { readExecutionBudgetSettings } from '@tulipfarm/workspace-storage/execution-budgets';
 import {
   advancePlan,
@@ -60,18 +60,17 @@ import { taskTransition } from './task-telemetry.ts';
 import type { ReplyFence } from '@tulipfarm/conversations/runtime';
 import { requireDraftSources } from './draft-sources.ts';
 
-const creditUnit = 1000000000000n;
 class AttemptClosed extends Error {}
 export const specialistLeaseMilliseconds = 120000;
 export const specialistAttemptLimits = { toolCalls: 32, activeMilliseconds: 1200000 } as const;
 export const planTaskAttempts = 3;
 export const sourceCheckBackoff = { minimumSeconds: 30, maximumSeconds: 1800, pauseSeconds: 3600 } as const;
-const minimumAllowance = { toolCalls: 1, activeMilliseconds: 1000, credits: 1 } as const;
+const minimumAllowance = { toolCalls: 1, activeMilliseconds: 1000 } as const;
 
 const allowanceSchema = z.strictObject({
   toolCalls: z.number().int().nonnegative(),
   activeMilliseconds: z.number().int().nonnegative(),
-  credits: z.number().int().nonnegative(),
+  credits: z.number().int().nonnegative().optional(),
 });
 export type PlanAllowance = z.infer<typeof allowanceSchema>;
 const planSchema = z.object({
@@ -167,21 +166,16 @@ function share(total: number, parts: number) {
 export async function coordinatorAdmission(
   tx: AgentTransaction & { commonVersion: number },
   fence: ReplyFence,
-  input: { tool?: string; reserve?: bigint } = {},
+  input: { tool?: string } = {},
 ) {
   return (await admitCoordinator(tx, fence, input))?.id ?? null;
 }
 
-export async function coordinatorReplyBudget(
-  tx: AgentTransaction & { commonVersion: number },
-  fence: ReplyFence,
-  reserve: bigint,
-) {
-  const admitted = await admitCoordinator(tx, fence, { reserve });
+export async function coordinatorReplyBudget(tx: AgentTransaction & { commonVersion: number }, fence: ReplyFence) {
+  const admitted = await admitCoordinator(tx, fence, {});
   if (!admitted) return null;
   return {
     attemptId: admitted.id,
-    remainingUnits: BigInt(admitted.allowance.credits) * creditUnit - BigInt(admitted.spent),
     remainingMilliseconds: admitted.allowance.activeMilliseconds - admitted.activeMilliseconds,
   };
 }
@@ -197,7 +191,7 @@ export async function recordCoordinatorReplyTime(tx: AgentTransaction, attemptId
 async function admitCoordinator(
   tx: AgentTransaction & { commonVersion: number },
   fence: ReplyFence,
-  input: { tool?: string; reserve?: bigint },
+  input: { tool?: string },
 ) {
   if (tx.commonVersion < planCompatibility.minimum) return null;
   const binding = z
@@ -219,7 +213,8 @@ async function admitCoordinator(
         )
       ).rows[0],
     );
-  if (!binding || (binding.newer && (binding.linked || input.tool?.startsWith('plans.')))) throw new AccessDenied();
+  if (!binding) throw new AccessDenied();
+  if (binding.newer && (binding.linked || input.tool?.startsWith('plans.'))) throw new TurnSuperseded();
   if (
     binding.linked &&
     binding.lifecycle !== 'active' &&
@@ -239,7 +234,6 @@ async function admitCoordinator(
       allowance: allowanceSchema,
       toolCalls: z.number().int(),
       activeMilliseconds: z.coerce.number(),
-      spent: z.string(),
     })
     .optional()
     .parse(
@@ -249,8 +243,7 @@ async function admitCoordinator(
     a.settled_at IS NULL AS open,a.status,a.allowance,
     (SELECT count(*)::integer FROM ${relation(tx, 'tf_conversation_tool_calls')} c
       WHERE c.turn_id=a.turn_id AND c.sequence>a.claim_sequence AND c.tool NOT LIKE 'plans.%') AS "toolCalls",
-    a.active_milliseconds AS "activeMilliseconds",
-    (SELECT COALESCE(sum(COALESCE(charged,reserved)),0)::text FROM ${relation(tx, 'tf_credit_usage')} WHERE plan_attempt_id=a.id) AS spent
+    a.active_milliseconds AS "activeMilliseconds"
     FROM ${relation(tx, 'tf_agent_plan_attempts')} a JOIN ${relation(tx, 'tf_agent_plans')} p ON p.id=a.plan_id
     WHERE a.turn_id=$1 AND a.coordinator ORDER BY a.created_at DESC,a.id DESC LIMIT 1 FOR UPDATE OF p,a`,
           [fence.turnId],
@@ -283,8 +276,7 @@ async function admitCoordinator(
   if (
     !input.tool?.startsWith('plans.') &&
     ((input.tool !== undefined && row.toolCalls > row.allowance.toolCalls) ||
-      row.activeMilliseconds >= row.allowance.activeMilliseconds ||
-      BigInt(row.spent) + creditUnitsForProviderCost(input.reserve ?? 0n) > BigInt(row.allowance.credits) * creditUnit)
+      row.activeMilliseconds >= row.allowance.activeMilliseconds)
   ) {
     throw new PlanGraphError('planning-budget');
   }
@@ -296,7 +288,7 @@ export async function reserveCoordinatorModel(
   fence: ReplyFence,
   input: Omit<Parameters<typeof reserveCredits>[1], 'flowId'>,
 ) {
-  const attemptId = await coordinatorAdmission(tx, fence, { reserve: BigInt(input.providerPicoUsd) });
+  const attemptId = await coordinatorAdmission(tx, fence);
   const admitted = await reserveCredits(tx, { ...input, flowId: fence.conversationId });
   if (admitted && attemptId)
     await tx.client.query(`UPDATE ${relation(tx, 'tf_credit_usage')} SET plan_attempt_id=$2 WHERE id=$1`, [
@@ -380,62 +372,15 @@ export function createPlanRuntime(
       throw error;
     }
   }
-  async function flowSpend(tx: AgentTransaction, flowId: string) {
-    const row = z
-      .object({ amount: z.string() })
-      .parse(
-        (
-          await tx.client.query(
-            `SELECT COALESCE(sum(COALESCE(charged,reserved)),0)::text AS amount FROM ${relation(tx, 'tf_credit_usage')} WHERE flow_id=$1`,
-            [flowId],
-          )
-        ).rows[0],
-      );
-    return BigInt(row.amount) + (await knowledgeTaskSpend(tx, flowId));
-  }
-  async function attemptFlow(tx: AgentTransaction, attempt: Attempt) {
-    if (attempt.specialist) return attempt.id;
-    if (!attempt.agentTaskId) return null;
-    return z
-      .string()
-      .parse(
-        (
-          await tx.client.query(`SELECT flow_id FROM ${relation(tx, 'tf_agent_tasks')} WHERE id=$1`, [
-            attempt.agentTaskId,
-          ])
-        ).rows[0]?.flow_id,
-      );
-  }
   async function committed(tx: AgentTransaction, attempts: readonly Attempt[]) {
-    let credits = 0n,
-      toolCalls = 0,
+    let toolCalls = 0,
       activeMilliseconds = 0;
     for (const attempt of attempts) {
-      const flow = await attemptFlow(tx, attempt);
-      const spent = attempt.coordinator
-        ? BigInt(
-            z.string().parse(
-              (
-                await tx.client.query(
-                  `SELECT COALESCE(sum(COALESCE(charged,reserved)),0)::text AS spent
-          FROM ${relation(tx, 'tf_credit_usage')} WHERE plan_attempt_id=$1`,
-                  [attempt.id],
-                )
-              ).rows[0]?.spent,
-            ),
-          )
-        : flow
-          ? await flowSpend(tx, flow)
-          : 0n;
-      const allowance = attempt.open
-        ? (attempt.allowance ?? { toolCalls: 0, activeMilliseconds: 0, credits: 0 })
-        : { toolCalls: 0, activeMilliseconds: 0, credits: 0 };
-      const held = BigInt(allowance.credits) * creditUnit;
-      credits += spent > held ? spent : held;
+      const allowance = (attempt.open ? attempt.allowance : null) ?? { toolCalls: 0, activeMilliseconds: 0 };
       toolCalls += Math.max(allowance.toolCalls, attempt.toolCalls);
       activeMilliseconds += Math.max(allowance.activeMilliseconds, attempt.activeMilliseconds);
     }
-    return { credits, toolCalls, activeMilliseconds };
+    return { toolCalls, activeMilliseconds };
   }
   async function settle(
     tx: AgentTransaction,
@@ -702,7 +647,6 @@ export function createPlanRuntime(
         const headroom = {
           toolCalls: plan.budget.toolCalls - used.toolCalls,
           activeMilliseconds: plan.budget.activeMilliseconds - used.activeMilliseconds,
-          credits: Number((BigInt(plan.budget.credits) * creditUnit - used.credits) / creditUnit),
         };
         const slots = planLimits.workers - open.filter(attempt => attempt.status === 'running').length;
         const ready = [...nodes.values()].filter(
@@ -727,12 +671,10 @@ export function createPlanRuntime(
                 ? specialistAttemptLimits.activeMilliseconds
                 : workspaceBudgets.taskActiveMilliseconds,
             ),
-            credits: Math.min(share(headroom.credits, parts), workspaceBudgets.taskCredits),
           };
           if (
             allowance.toolCalls < minimumAllowance.toolCalls ||
-            allowance.activeMilliseconds < minimumAllowance.activeMilliseconds ||
-            allowance.credits < minimumAllowance.credits
+            allowance.activeMilliseconds < minimumAllowance.activeMilliseconds
           )
             break;
           const generation = z
@@ -782,7 +724,6 @@ export function createPlanRuntime(
           }
           headroom.toolCalls -= allowance.toolCalls;
           headroom.activeMilliseconds -= allowance.activeMilliseconds;
-          headroom.credits -= allowance.credits;
           setState(node.key, 'running', null);
           claimed += 1;
         }
@@ -1145,10 +1086,8 @@ export function createPlanRuntime(
         const allowance = {
           toolCalls: Math.max(0, plan.budget.toolCalls - used.toolCalls),
           activeMilliseconds: Math.max(0, plan.budget.activeMilliseconds - used.activeMilliseconds),
-          credits: Math.max(0, Number((BigInt(plan.budget.credits) * creditUnit - used.credits) / creditUnit)),
         };
-        if (!allowance.toolCalls || allowance.activeMilliseconds < 1000 || !allowance.credits)
-          throw new PlanGraphError('planning-budget');
+        if (!allowance.toolCalls || allowance.activeMilliseconds < 1000) throw new PlanGraphError('planning-budget');
         const sequence = z
           .number()
           .int()
@@ -1352,7 +1291,6 @@ export function createPlanRuntime(
                 limits: {
                   toolCalls: work.allowance.toolCalls,
                   activeMilliseconds: Math.max(work.allowance.activeMilliseconds, 1000),
-                  credits: work.allowance.credits,
                 },
               },
               work.sources,
@@ -1486,17 +1424,16 @@ export function createPlanRuntime(
     async admitSpecialistStep(
       workspaceId: string,
       attemptId: string,
-      reservationPicoUsd: bigint,
       reserve: (tx: AgentTransaction) => Promise<boolean>,
     ) {
       return system(workspaceId, async tx => {
         const row = z
-          .object({ planId: uuidSchema, allowance: allowanceSchema })
+          .object({ planId: uuidSchema })
           .optional()
           .parse(
             (
               await tx.client.query(
-                `SELECT plan_id AS "planId", allowance FROM ${relation(tx, 'tf_agent_plan_attempts')}
+                `SELECT plan_id AS "planId" FROM ${relation(tx, 'tf_agent_plan_attempts')}
           WHERE id=$1 AND status='running' AND settled_at IS NULL AND lease_until > clock_timestamp() FOR UPDATE`,
                 [uuidSchema.parse(attemptId)],
               )
@@ -1505,11 +1442,6 @@ export function createPlanRuntime(
         if (!row) return false;
         const plan = await loadPlan(tx, row.planId, false);
         if (!plan || plan.lifecycle !== 'active' || !(await starter(tx, plan))) return false;
-        if (
-          (await flowSpend(tx, attemptId)) + creditUnitsForProviderCost(reservationPicoUsd) >
-          BigInt(row.allowance.credits) * creditUnit
-        )
-          return false;
         await tx.client.query(
           `UPDATE ${relation(tx, 'tf_agent_plan_attempts')} SET lease_until=clock_timestamp()+make_interval(secs => $2) WHERE id=$1`,
           [attemptId, specialistLeaseMilliseconds / 1000],

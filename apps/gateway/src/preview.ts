@@ -21,6 +21,7 @@ import {
   type AppResult,
   type DraftServer,
   type PreviewBuild,
+  type PreviewMode,
   type PreviewSession,
   type PreviewTarget,
 } from '@tulipfarm/apps/store';
@@ -39,10 +40,12 @@ const expiredMessage = 'preview-expired';
 
 export type PrivateAppProxyRequest = {
   readonly session: PreviewSession;
+  readonly mode: PreviewMode;
   readonly method: string;
   readonly subpath: string;
   readonly query: string;
   readonly contentType: string | undefined;
+  readonly idempotencyKey: string | undefined;
   readonly body: Buffer | undefined;
 };
 
@@ -58,7 +61,9 @@ export type PreviewGatewayDependencies = {
   readonly shellOrigin: string;
   readonly redeem: (previewKey: string, ticket: string) => Promise<{ readonly token: string } | null>;
   readonly session: (previewKey: string, token: string) => Promise<PreviewSession | null>;
-  readonly target: (session: PreviewSession) => Promise<AppResult<{ readonly target: PreviewTarget }>>;
+  readonly target: (
+    session: PreviewSession,
+  ) => Promise<AppResult<{ readonly target: PreviewTarget; readonly mode: PreviewMode }>>;
   readonly object: (key: string) => Promise<Readable | null>;
   readonly connectHost: NonNullable<AppHost['connectHost']>;
   readonly privateApi?: (input: PrivateAppProxyRequest) => Promise<PrivateAppProxyResponse>;
@@ -135,29 +140,31 @@ function page(
 const notify = (shellOrigin: string, type: string) =>
   `if (window.parent !== window) window.parent.postMessage({ type: ${JSON.stringify(type)} }, ${JSON.stringify(shellOrigin)});`;
 
+type Viewer = { readonly session: PreviewSession; readonly mode: PreviewMode };
+
 type Access =
   | { readonly kind: 'denied'; readonly status: number; readonly title: string; readonly expired?: boolean }
-  | { readonly kind: 'files'; readonly session: PreviewSession; readonly build: PreviewBuild | null }
-  | { readonly kind: 'server'; readonly session: PreviewSession; readonly appId: string; readonly host: DraftServer };
+  | (Viewer & { readonly kind: 'files'; readonly build: PreviewBuild | null })
+  | (Viewer & { readonly kind: 'server'; readonly appId: string; readonly host: DraftServer });
 
 const ended: Access = {
   kind: 'denied',
   status: 404,
-  title: 'There is no draft at this address',
+  title: 'There is no app at this address',
   expired: true,
 };
-const notEditor: Access = { kind: 'denied', status: 403, title: 'You can no longer edit this app' };
-const nothing: Access = { kind: 'denied', status: 404, title: 'There is no draft at this address' };
+const noAccess: Access = { kind: 'denied', status: 403, title: 'You can no longer open this app' };
+const nothing: Access = { kind: 'denied', status: 404, title: 'There is no app at this address' };
 const startingRefreshS = 5;
 
 function notReady(host: Exclude<DraftServer, { state: 'ready' }>) {
   switch (host.state) {
     case 'starting':
-      return "This draft's server is starting. This page will refresh in a few seconds.";
+      return "This app's server is starting. This page will refresh in a few seconds.";
     case 'failed':
-      return `This draft's server could not start. ${host.failure.message}`;
+      return `This app's server could not start. ${host.failure.message}`;
     case 'stopped':
-      return "This draft's server is stopped. Reload the draft in TulipFarm to start it.";
+      return "This app's server is stopped. Reload the app in TulipFarm to start it.";
   }
 }
 const policyClose = Buffer.from([0x88, 0x02, 0x03, 0xf0]);
@@ -225,10 +232,10 @@ export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, se
     const session = await sessionOf(headers);
     if (!session) return ended;
     const found = await dependencies.target(session);
-    if (!found.ok) return found.failure.code === 'forbidden' ? notEditor : nothing;
+    if (!found.ok) return found.failure.code === 'forbidden' ? noAccess : nothing;
     return found.target.kind === 'server'
-      ? { ...found.target, session, appId: session.appId }
-      : { ...found.target, session };
+      ? { ...found.target, session, mode: found.mode, appId: session.appId }
+      : { ...found.target, session, mode: found.mode };
   }
 
   function watch(headers: IncomingHttpHeaders, hostRef: string, end: () => void) {
@@ -283,11 +290,11 @@ export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, se
       .header('X-Content-Type-Options', 'nosniff')
       .header('Referrer-Policy', 'no-referrer');
     if (!previewKeyOf(request.headers.host, domain, prefix))
-      return page(reply, shellOrigin, 404, 'There is no draft at this address');
+      return page(reply, shellOrigin, 404, 'There is no app at this address');
     if (request.headers['sec-fetch-dest'] === 'document')
-      return page(reply, shellOrigin, 404, 'There is no draft at this address');
+      return page(reply, shellOrigin, 404, 'There is no app at this address');
     if (request.headers['service-worker'] === 'script')
-      return page(reply, shellOrigin, 403, 'Drafts cannot install service workers');
+      return page(reply, shellOrigin, 403, 'Apps cannot install service workers');
   });
 
   gateway.register(async routes => {
@@ -301,14 +308,14 @@ export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, se
       const ticket = request.body instanceof URLSearchParams ? request.body.get('ticket') : null;
       const redeemed = ticket ? await dependencies.redeem(keyOf(request), ticket) : null;
       if (!redeemed)
-        return page(reply, shellOrigin, 404, 'There is no draft at this address', {
+        return page(reply, shellOrigin, 404, 'There is no app at this address', {
           script: notify(shellOrigin, expiredMessage),
         });
       reply.header(
         'Set-Cookie',
         `${previewCookie}=${redeemed.token}; Path=/; Max-Age=${previewSessionSeconds}; Secure; HttpOnly; SameSite=None; Partitioned`,
       );
-      return page(reply, shellOrigin, 200, 'Opening draft…', {
+      return page(reply, shellOrigin, 200, 'Opening app…', {
         script: `fetch(${JSON.stringify(previewCheckPath)}, { credentials: 'same-origin' })
     .then(response => { if (!response.ok) throw new Error('blocked'); window.location.replace('/'); })
     .catch(() => { ${notify(shellOrigin, blockedMessage)} });`,
@@ -332,7 +339,7 @@ export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, se
       async handler(request, reply) {
         const client = clientOf(request.raw, serverOptions.trustProxy);
         if (!safeMethods.has(request.method) && request.headers.origin !== `${client.protocol}://${client.host}`)
-          return page(reply, shellOrigin, 403, 'This draft cannot accept requests from other sites');
+          return page(reply, shellOrigin, 403, 'This app cannot accept requests from other sites');
         const found = await access(request.headers);
         if (found.kind === 'denied')
           return page(
@@ -363,18 +370,22 @@ export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, se
           }
           const proxied = await dependencies.privateApi({
             session: found.session,
+            mode: found.mode,
             method: request.method,
             subpath,
             query: parsedUrl.search,
-            contentType:
-              typeof request.headers['content-type'] === 'string' ? request.headers['content-type'] : undefined,
+            contentType: request.headers['content-type'],
+            idempotencyKey: request.headers['idempotency-key']?.toString(),
             body,
           });
           reply.code(proxied.status);
           for (const [headerName, headerValue] of Object.entries(proxied.headers ?? {})) {
             const lower = headerName.toLowerCase();
-            if (lower === 'set-cookie' || lower === 'content-security-policy') continue;
-            reply.header(headerName, headerValue);
+            if (lower === 'set-cookie') continue;
+            reply.header(
+              headerName,
+              lower === 'content-security-policy' ? [headerValue, `frame-ancestors ${shellOrigin}`] : headerValue,
+            );
           }
           return reply.send(proxied.body);
         }
@@ -407,14 +418,14 @@ export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, se
           return reply.send(response);
         }
         if (request.method !== 'GET' && request.method !== 'HEAD')
-          return page(reply, shellOrigin, 404, 'There is no draft at this address');
-        if (!found.build) return page(reply, shellOrigin, 404, 'This draft has not been built yet');
+          return page(reply, shellOrigin, 404, 'There is no app at this address');
+        if (!found.build) return page(reply, shellOrigin, 404, 'This app has not been built yet');
         const files = await manifest(found.build);
         const path = previewFilePath(new URL(request.url, 'http://draft').pathname);
         const file = path === null ? undefined : files?.get(path);
-        if (!file) return page(reply, shellOrigin, 404, 'This file is not in the draft');
+        if (!file) return page(reply, shellOrigin, 404, 'This file is not in the app');
         const body = await dependencies.object(`blobs/${file.sha256}`);
-        if (!body) return page(reply, shellOrigin, 404, 'This file is not in the draft');
+        if (!body) return page(reply, shellOrigin, 404, 'This file is not in the app');
         reply.type(file.contentType).header('Content-Length', file.bytes);
         if (request.method === 'HEAD') {
           body.destroy();
@@ -425,11 +436,11 @@ export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, se
     });
   });
 
-  gateway.setNotFoundHandler((_request, reply) => page(reply, shellOrigin, 404, 'There is no draft at this address'));
+  gateway.setNotFoundHandler((_request, reply) => page(reply, shellOrigin, 404, 'There is no app at this address'));
   gateway.setErrorHandler((error, request, reply) => {
     if (requestBoundaryError(error, reply)) return;
     if (!(error instanceof AppHostUnavailableError)) request.log.error({ err: error }, 'Draft request failed');
-    return page(reply, shellOrigin, 503, 'The draft could not be loaded. Reload it to try again.');
+    return page(reply, shellOrigin, 503, 'The app could not be loaded. Reload it to try again.');
   });
 
   async function upgrade(request: IncomingMessage, socket: Duplex, head: Buffer, client: Client) {

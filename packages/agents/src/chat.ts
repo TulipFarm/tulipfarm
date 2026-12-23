@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { imageGenerationOffered } from './image-generation.ts';
 import { storedToolPresentation, storedToolStatus } from '@tulipfarm/conversations/tool-activity-history';
-import { creditDispatchAllowed, settleCredits } from '@tulipfarm/workspace-storage/credits';
+import { settleCredits } from '@tulipfarm/workspace-storage/credits';
 import { AccessDenied, canAccessAsset, currentMember, lockAndResolveHuman, lockAuthorization } from '@tulipfarm/access';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { createAgentExecutor } from './executor.ts';
@@ -497,17 +497,6 @@ export function createAgentChat(
           try {
             await authorize(tx, selected.row, workspaceId, externalGuard);
             await requireExternalRun(tx, workspaceId, id, externalGuard);
-            if (
-              !(await creditDispatchAllowed(tx, {
-                id: selected.attempt.id,
-                flowId: id,
-                agentId: selected.row.agent_id,
-              }))
-            ) {
-              await settleCredits(tx, selected.attempt.id, '0');
-              await failGeneration(tx, generation, 'authority-revoked');
-              return null;
-            }
           } catch (error) {
             if (!(error instanceof AccessDenied)) throw error;
             await failGeneration(tx, generation, 'authority-revoked');

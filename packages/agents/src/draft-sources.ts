@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   AccessDenied,
+  SourceAuthorizationUnavailable,
   canAccessTable,
   chatReviewClosure,
   currentMember,
@@ -88,6 +89,37 @@ export async function requireOwnDefinitionSources(
   );
   if (definitions.length)
     await requireDraftSources(tx, actor, definitions, visited, undefined, publicOnly, !publicOnly);
+}
+
+export async function agentListSources(
+  tx: AgentTransaction,
+  actor: HumanActor,
+  sources: readonly SourceDependency[],
+  ownMemory = false,
+) {
+  const hidesPrivateChat = async (checked: readonly SourceDependency[]) => {
+    let hidden = false;
+    await requireDraftSources(tx, actor, checked, new Set(), undefined, false, ownMemory, undefined, async source => {
+      try {
+        await requireProtectedSource(tx, actor, source);
+      } catch (error) {
+        if (!(error instanceof AccessDenied) || error instanceof SourceAuthorizationUnavailable) throw error;
+        hidden = true;
+      }
+    });
+    return hidden;
+  };
+  if (!(await hidesPrivateChat(sources))) return [...sources];
+  const retained: SourceDependency[] = [];
+  for (const source of sources) {
+    if (!(await hidesPrivateChat([source]))) {
+      retained.push(source);
+      continue;
+    }
+    for (const input of await protectedSourceClosure(tx, [source]))
+      if (input.kind !== 'agent-definition' && !(await hidesPrivateChat([input]))) retained.push(input);
+  }
+  return retained;
 }
 
 export async function requireTaskDefinitionSources(

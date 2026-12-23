@@ -525,7 +525,10 @@ export function registerAgents(
     const turn = agent.extend({ turnId: z.uuid() });
     routes.get(
       `${base}/:agentId/chat/:turnId`,
-      { schema: schema('getAgentChatTurnV1', turn, chatStatusSchema) },
+      {
+        serializerCompiler: validation.serializerCompiler,
+        schema: schema('getAgentChatTurnV1', turn, chatStatusSchema),
+      },
       request => {
         const p = turn.parse(request.params);
         return chat.read(p.workspaceId, user(request), p.agentId, p.turnId);

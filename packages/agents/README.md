@@ -160,7 +160,7 @@ for the budget. It also pauses when its starter loses membership or chat access.
   status as the starter. Lost access fails the task. A task the starter can no longer invoke is blocked.
 - **Specialists** are plan-scoped definitions that hold only read-only chat tools. They act as the starter and run
   through `inferSpecialist` in the worker's `runPlanSpecialist` activity. Each model step renews a 120-second lease
-  and reserves credits on the attempt's own flow, within its allowance. A lost lease fails the attempt. The task
+  and reserves credits on the attempt's own flow. A lost lease fails the attempt. The task
   retries with a new attempt, up to three in total. A stale attempt cannot settle.
 
 The `agentPlanStep` workflow carries only IDs. It runs specialists beside its loop and steps again when one finishes.
@@ -203,8 +203,7 @@ helper tools, and the tools the chat is offered; a saved child's delegation tool
 chat is offered. Helpers cannot delegate again, and saved children start at depth one of the existing limit of three. The reply waits for every sub-agent. Each has a time limit (default 180 seconds, at most
 300); one that reaches it ends as timed out, one stopped by the user or by stopping the reply ends as stopped, and both
 return their partial output. The tool result holds every report, bounded by the reply's 10% tool-result cap. Helpers
-charge the reply's credit hold; a saved child spends from its own task allowance (25 credits unless the call asks for
-up to 100), and its spending is counted in the call's total. The worker publishes live cards as `subagents` stream events, and the chat shows them with Sprout's `AgentFanout`. A helper's card names the chat's model family, shown with its maker's logo; a saved agent's card names its `agentId`, shown with its `MonsterAvatar`.
+charge the reply's credit hold; a saved child spends in its own task, and its spending is counted in the call's total. The worker publishes live cards as `subagents` stream events, and the chat shows them with Sprout's `AgentFanout`. A helper's card names the chat's model family, shown with its maker's logo; a saved agent's card names its `agentId`, shown with its `MonsterAvatar`.
 Saved agents and Slack cannot use the tool. Telemetry records kind, outcome, duration, and credits only.
 
 Planning plans use `0046_planning.sql`: original requirements, receipt-backed
@@ -276,8 +275,7 @@ Current limits: delegated child tasks share their parent's credit flow but their
 tool calls are not counted against the plan. Claimed coordinator model work uses
 the existing chat billing identity and flow, with separate plan-attempt attribution;
 prerequisite research before the claim retains ordinary chat billing.
-The ledger's provider-cost conversion and whole-credit rounding also bound plan
-admission. Model and business-tool elapsed time are recorded once per durable
+Plans have no credit budget; they pause on tool calls and active time. Model and business-tool elapsed time are recorded once per durable
 receipt, including a known result that arrives after a pause.
 Usage of a specialist cancelled by a pause counts its credits but not its tool calls.
 

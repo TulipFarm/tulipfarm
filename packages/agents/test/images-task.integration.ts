@@ -42,7 +42,7 @@ process.env.MODEL_CATALOG = JSON.stringify({
   ],
 });
 
-const { createWorkspaceRuntime, commonCompatibility } = await import('@tulipfarm/workspace-storage/runtime');
+const { createWorkspaceRuntime } = await import('@tulipfarm/workspace-storage/runtime');
 const { workspaceTableMigrations } = await import('@tulipfarm/workspaces/table-migrations');
 const { fixture } = await import('../../workspace-storage/test/integration/fixture.ts');
 const { createFiles } = await import('../../files/dist/index.js');
@@ -54,7 +54,7 @@ const { createAgentExecutor } = await import('../src/executor.ts');
 const { modelEnvironment } = await import('../src/model-environment.ts');
 const { modelNativeTools } = await import('../src/model.ts');
 const { runImageChoice } = await import('../src/image-generation.ts');
-const { creditUnitsForProviderCost, saveCreditPolicy } = await import('@tulipfarm/workspace-storage/credits');
+const { creditUnitsForProviderCost } = await import('@tulipfarm/workspace-storage/credits');
 
 async function signedPng() {
   const image = Buffer.from(await png(8, 6));
@@ -317,89 +317,6 @@ test(
   },
 );
 
-async function governedImages(t, action = 100) {
-  const f = await setup(t);
-  const projectId = randomUUID();
-  await f.db.platform.query(
-    `INSERT INTO ${f.table('tf_projects')}(id,name,creator_membership_id) VALUES($1,'Posters',$2)`,
-    [projectId, f.member],
-  );
-  await f.db.platform.query(
-    `INSERT INTO ${f.table('tf_project_members')}(project_id,membership_id,role) VALUES($1,$2,'manager') ON CONFLICT DO NOTHING`,
-    [projectId, f.member],
-  );
-  await f.runtime.transaction(f.w.id, commonCompatibility, async tx => {
-    assert.equal(
-      await saveCreditPolicy(tx, f.w.membershipId, {
-        enabled: true,
-        workspace: 100,
-        sponsor: 100,
-        team: 100,
-        project: 100,
-        agent: 100,
-        run: 100,
-        action,
-        bindings: [{ agentId: f.agent.agentId, teamId: f.agent.teamId, projectId, sponsorId: f.member }],
-      }),
-      true,
-    );
-  });
-  f.decisions.push({
-    kind: 'tool',
-    text: 'Draw a poster',
-    call: { tool: 'images.generate', prompt: 'Tulips', folderId: f.folder.id },
-  });
-  return f;
-}
-
-test('an image action over its envelope returns a typed failure without a debit', async t => {
-  const f = await governedImages(t, 20);
-  Object.assign(f.decisions[0].call, { quality: 'high', aspect: 'portrait' });
-  const task = await f.start('Draw a poster.');
-  await f.run(task.id);
-  const { rows } = await f.db.platform.query(`SELECT result FROM ${f.table('tf_agent_tool_calls')}`);
-  assert.equal(rows[0].result.images[0].failure, 'credits-exhausted');
-  assert.equal(f.providerCalls.length, 0);
-  assert.deepEqual(await f.imageCredits(), []);
-});
-
-test('an image admission invalidated before dispatch releases the unused reservation', async t => {
-  const f = await governedImages(t);
-  await f.db.platform.query(`
-    CREATE FUNCTION ${f.table('invalidate_image')}() RETURNS trigger LANGUAGE plpgsql AS $$
-    BEGIN
-      NEW.lineage := ARRAY[]::uuid[];
-      RETURN NEW;
-    END; $$;
-    CREATE TRIGGER invalidate_image BEFORE INSERT ON ${f.table('tf_credit_admissions')}
-      FOR EACH ROW WHEN (NEW.id LIKE 'image:%') EXECUTE FUNCTION ${f.table('invalidate_image')}()`);
-  const task = await f.start('Draw a poster.');
-  await f.run(task.id);
-  assert.equal(f.providerCalls.length, 0);
-  assert.deepEqual(
-    (await f.imageCredits()).map(row => row.charged),
-    ['0'],
-  );
-  const { rows } = await f.db.platform.query(`SELECT result FROM ${f.table('tf_agent_tool_calls')}`);
-  assert.equal(rows[0].result.images[0].failure, 'credits-exhausted');
-});
-
-test('an ambiguous image dispatch retains its task hold and cannot be dispatched again', async t => {
-  const f = await governedImages(t);
-  f.decisions.push(structuredClone(f.decisions[0]));
-  f.state.draw = async () => {
-    throw new Error('connection lost');
-  };
-  const task = await f.start('Draw a poster.');
-  await f.run(task.id);
-  assert.equal(f.providerCalls.length, 1);
-  const { rows } = await f.db.platform.query(
-    `SELECT a.root_id,a.lineage,u.charged FROM ${f.table('tf_credit_admissions')} a
-      JOIN ${f.table('tf_credit_usage')} u USING(id) WHERE a.id LIKE 'image:%'`,
-  );
-  assert.deepEqual(rows, [{ root_id: task.id, lineage: [task.id], charged: null }]);
-});
-
 const hang = (signal, answer, aborted, lateMs = 8000) =>
   new Promise((resolve, reject) => {
     const late = setTimeout(() => resolve(answer()), lateMs);
@@ -493,6 +410,9 @@ test('concurrent images of one call never spend past the task allowance', { time
     call: { tool: 'images.generate', prompt: 'Four tulip posters', count: 4, folderId: f.folder.id },
   });
   const task = await f.start('Make four posters.');
+  await f.db.platform.query(`UPDATE ${f.table('tf_agent_tasks')} SET limits=limits||'{"credits":100}' WHERE id=$1`, [
+    task.id,
+  ]);
   await f.run(task.id);
   const result = (
     await f.db.platform.query(`SELECT result FROM ${f.table('tf_agent_tool_calls')} ORDER BY sequence LIMIT 1`)
@@ -540,6 +460,9 @@ test('knowledge spend in the task flow counts against the image allowance', { ti
     call: { tool: 'images.generate', prompt: 'Two tulip posters', count: 2, folderId: f.folder.id },
   });
   const task = await f.start('Make two posters.');
+  await f.db.platform.query(`UPDATE ${f.table('tf_agent_tasks')} SET limits=limits||'{"credits":100}' WHERE id=$1`, [
+    task.id,
+  ]);
   await f.run(task.id);
   const result = (
     await f.db.platform.query(`SELECT result FROM ${f.table('tf_agent_tool_calls')} ORDER BY sequence LIMIT 1`)

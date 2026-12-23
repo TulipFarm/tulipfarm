@@ -410,7 +410,12 @@ export function workflowGraph(
         { label: 'Action', value: sourceText(step, labels, timezone) },
         { label: 'Acts as', value: actor },
         ...(step.kind === 'agent'
-          ? [{ label: 'Limits', value: `${step.limits.toolCalls} tool calls / ${step.limits.credits} credits` }]
+          ? [
+              {
+                label: 'Limits',
+                value: `${step.limits.toolCalls} tool calls / ${workflowDuration(step.limits.activeMilliseconds / 1000)}`,
+              },
+            ]
           : []),
         ...(step.kind === 'human' ? [{ label: 'Respond within', value: workflowDuration(step.timeoutSeconds) }] : []),
         ...stepFacts(step, labels),

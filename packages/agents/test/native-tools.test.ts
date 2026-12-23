@@ -567,6 +567,26 @@ test('github discovery prioritizes github_personal_read over github_investigatio
   assert.equal(investigationSearch[0], 'github_investigation_account');
 });
 
+test('a chat without GitHub neither offers, loads nor names personal GitHub tools', () => {
+  const catalog = nativeChatTools(undefined, false, new Set(), false, false, undefined, false, undefined, false);
+  const chatOnly = /github_(?:personal|investigation)_/;
+  assert.doesNotMatch(catalog.discovery, chatOnly);
+  assert.deepEqual(catalog.load(['github.personal.read']), []);
+  assert.deepEqual(
+    catalog.search('github repo').filter(name => chatOnly.test(name)),
+    [],
+  );
+  const every = nativeChatTools(undefined, true, undefined, true, true, 'public', true, 'all', false).tools;
+  assert.deepEqual(
+    every.map(tool => tool.name).filter(name => chatOnly.test(name)),
+    [],
+  );
+  assert.ok(
+    every.some(tool => tool.name === 'github_issue_read'),
+    'workspace GitHub sources stay available',
+  );
+});
+
 test('repeated catalogs reuse tool schemas without sharing mutations or going stale', () => {
   const first = nativeChatTools(undefined, false, new Set());
   const snapshot = JSON.stringify(first.tools);

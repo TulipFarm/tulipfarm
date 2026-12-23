@@ -7,19 +7,13 @@ import { AccessDenied, lockAuthorization, resolveHuman, sourceDependencySchema }
 import { createPlanRuntime, type SpecialistAssignment, type SpecialistOutcome } from '@tulipfarm/agents/plan-runtime';
 import { parsePlanWorkerReport } from '@tulipfarm/agents/plan-contracts';
 import { createAgentTasks } from '@tulipfarm/agents/tasks';
-import { inferSpecialist, inferenceRouteSchema } from '@tulipfarm/agents/inference';
+import { inferSpecialist, inferenceRouteSchema, pricedUsage } from '@tulipfarm/agents/inference';
 import { createChatTools, frameworkCallSchema, type KnowledgeToolsFactory } from '@tulipfarm/agents/tools';
 import { imageGenerationOffered, pinnedImageChoice } from '@tulipfarm/agents/image-generation';
 import { pinTurnImageModels } from '@tulipfarm/agents/image-settings';
 import { stepFamilyAvailable } from '@tulipfarm/agents/model-availability';
 import { recoverImageHolds, type ImageOutputStore } from '@tulipfarm/conversations/image-outputs';
-import {
-  calculateUsageCost,
-  estimateInputTokens,
-  loadModelCatalog,
-  reserveModelCost,
-  usageTokenCounts,
-} from '@tulipfarm/config';
+import { estimateInputTokens, loadModelCatalog, reserveModelCost, usageTokenCounts } from '@tulipfarm/config';
 import { recordUsage } from '@tulipfarm/extensions';
 import { mergeSources, type SourceDependency } from '@tulipfarm/conversations/results';
 import { errorAttributes, log, retryError } from '@tulipfarm/observability';
@@ -139,7 +133,7 @@ export function createPlanComposition(options: {
               autonomous: true,
               ledger: runtime,
               choose: tx => pinnedImageChoice(tx, imageModels, env, catalog),
-              run: { runId: assignment.attemptId, allowanceCredits: String(assignment.allowance.credits) },
+              run: { runId: assignment.attemptId },
             },
           }
         : {}),
@@ -369,20 +363,16 @@ export function createPlanComposition(options: {
         };
         const id = `plan:${assignment.attemptId}:${step}`;
         const reservation = reserveModelCost(quote);
-        const admitted = await plans.admitSpecialistStep(
-          assignment.workspaceId,
-          assignment.attemptId,
-          BigInt(reservation),
-          tx =>
-            reserveCredits(tx, {
-              id,
-              flowId: assignment.attemptId,
-              modelId: price.modelId,
-              agentId: null,
-              activity: 'agent',
-              providerPicoUsd: reservation,
-              pricingRevision: quote.pricingRevision,
-            }),
+        const admitted = await plans.admitSpecialistStep(assignment.workspaceId, assignment.attemptId, tx =>
+          reserveCredits(tx, {
+            id,
+            flowId: assignment.attemptId,
+            modelId: price.modelId,
+            agentId: null,
+            activity: 'agent',
+            providerPicoUsd: reservation,
+            pricingRevision: quote.pricingRevision,
+          }),
         );
         if (!admitted) throw new Error('step-not-admitted');
         return async usage => {
@@ -391,7 +381,7 @@ export function createPlanComposition(options: {
             return;
           }
           const { kind, ...tokens } = usage;
-          const cost = calculateUsageCost({ ...quote, usage: { kind, tokens } });
+          const cost = pricedUsage({ ...quote, usage: { kind, tokens } }, BigInt(reservation), { provider, model });
           if (cost.kind !== 'known') return;
           await runtime.transaction(assignment.workspaceId, commonCompatibility, tx =>
             settleCredits(tx, id, cost.providerPicoUsd),

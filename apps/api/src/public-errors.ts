@@ -7,6 +7,7 @@ import { TableValidationError } from '@tulipfarm/tables/definition';
 import { TableError } from '@tulipfarm/tables/service-contracts';
 import { GenerationError } from '@tulipfarm/tables/store';
 import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
+import { WorkflowConflict } from '@tulipfarm/workflows';
 import { fileErrorStatus } from './files.ts';
 import { requestBoundaryError } from './security.ts';
 
@@ -21,7 +22,7 @@ export class ExternalApiError extends Error {
 }
 
 const guidance: Record<string, string> = {
-  'not-found': 'Nothing with this id exists, or this token cannot see it.',
+  'not-found': 'Nothing with this id exists, or you do not have access to it.',
   'table-not-found': 'No table with this id, or it was archived. List tables to find current ids.',
   'stale-record':
     'The row changed or was deleted since you read it. Read it again for its current token, decide whether your ' +
@@ -32,6 +33,7 @@ const guidance: Record<string, string> = {
   'invalid-values': 'A value does not match its field. Check the field kinds with describe table.',
   'invalid-json': 'The body is not valid JSON.',
   'request-too-large': 'The body is too large: JSON bodies are limited to 1 MiB and file uploads to 10 MiB.',
+  'run-input-too-large': 'The workflow input is too large: it is limited to 32 KiB.',
   'unsupported-media-type': 'Send application/json, or application/octet-stream for a file upload.',
   'file-size': 'Files must be between 1 byte and 10 MiB.',
   'file-conflict': 'A different file was already uploaded with this Idempotency-Key. Use a new key for a new file.',
@@ -71,6 +73,8 @@ export function publicError(error: unknown): Mapped | null {
       status: error.status,
       body: problem(error.code, error.message === error.code ? undefined : error.message),
     };
+  if (error instanceof z.ZodError && error.issues.some(issue => issue.message === 'Payload exceeds 32 KiB'))
+    return { status: 413, body: problem('run-input-too-large') };
   if (error instanceof z.ZodError)
     return {
       status: 400,
@@ -99,6 +103,7 @@ export function publicError(error: unknown): Mapped | null {
     return { status: error.code === 'not-found' ? 404 : 409, body: problem(error.code) };
   if (error instanceof TableError) return { status: error.status, body: problem(error.code) };
   if (error instanceof FileError) return { status: fileErrorStatus[error.code], body: problem(`file-${error.code}`) };
+  if (error instanceof WorkflowConflict) return { status: 409, body: problem(error.message) };
   if (error instanceof AgentTaskError) return { status: 409, body: problem(error.code) };
   if (error instanceof StorageUnavailableError && error.code === 'disabled')
     return { status: 404, body: problem('not-found') };

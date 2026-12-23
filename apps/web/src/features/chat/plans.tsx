@@ -652,7 +652,7 @@ function PlanNotice({ view }: { view: PlanView }) {
         : view.pause === 'budget'
           ? {
               title: 'Paused at its budget',
-              body: `The plan used its budget of ${view.budget.credits.toLocaleString()} credits. Nothing new starts until ${view.canControl ? 'you add budget and resume it' : 'the person who started it resumes it'}.`,
+              body: `The plan used its budget of ${budgetText(view.budget)}. Nothing new starts until ${view.canControl ? 'you add budget and resume it' : 'the person who started it resumes it'}.`,
             }
           : view.pause === 'starter-access'
             ? {
@@ -1141,11 +1141,14 @@ function PlanReference({
   );
 }
 
+function budgetText(budget: PlanView['budget']) {
+  return `${budget.toolCalls.toLocaleString()} tool calls and ${Math.ceil(budget.activeMilliseconds / 60000).toLocaleString()} active minutes`;
+}
+
 function raised(budget: PlanView['budget']): PlanView['budget'] {
   return {
     toolCalls: Math.min(budget.toolCalls * 2, maximumTaskLimits.toolCalls),
     activeMilliseconds: Math.min(budget.activeMilliseconds * 2, maximumTaskLimits.activeMilliseconds),
-    credits: Math.min(budget.credits * 2, maximumTaskLimits.credits),
   };
 }
 
@@ -1195,7 +1198,6 @@ function PlanControls({
   const atMaximum =
     !!budget &&
     !!current &&
-    budget.credits === current.credits &&
     budget.toolCalls === current.toolCalls &&
     budget.activeMilliseconds === current.activeMilliseconds;
   const unapproved = !view.autoReview && !!revision && view.approval?.revision !== revision;
@@ -1234,7 +1236,7 @@ function PlanControls({
         <p className="text-xs text-muted-foreground">
           {atMaximum
             ? 'This plan already has the largest budget allowed.'
-            : `Resuming raises the budget to ${budget.credits.toLocaleString()} credits.`}
+            : `Resuming raises the budget to ${budgetText(budget)}.`}
         </p>
       )}
       {view.approval && (

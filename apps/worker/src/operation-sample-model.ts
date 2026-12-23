@@ -5,6 +5,7 @@ import {
   isPlanRoute,
   modelUsageQuote,
   type InferenceUsage,
+  pricedUsage,
 } from '@tulipfarm/agents/inference';
 import {
   memberPlans,
@@ -16,13 +17,7 @@ import { lockAndResolveHuman } from '@tulipfarm/access';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import type { WorkspaceRuntime } from '@tulipfarm/workspaces/storage';
 import { modelEnvironment } from '@tulipfarm/agents/model-environment';
-import {
-  calculateUsageCost,
-  estimateInputTokens,
-  planModelFamilyId,
-  reserveModelCost,
-  usageTokenCounts,
-} from '@tulipfarm/config';
+import { estimateInputTokens, planModelFamilyId, reserveModelCost, usageTokenCounts } from '@tulipfarm/config';
 import { catalogEligibility } from '@tulipfarm/evals/workspace';
 import { creditUnitsForProviderCost } from '@tulipfarm/extensions';
 import {
@@ -185,11 +180,15 @@ export async function sampleModel(
   const cost = (usage: InferenceUsage) => {
     if (usage.kind !== 'known') return null;
     const { kind, ...tokens } = usage;
-    const calculated = calculateUsageCost({
-      ...price,
-      maxInputTokens: resolution.route.maxInputTokens,
-      usage: { kind, tokens },
-    });
+    const calculated = pricedUsage(
+      {
+        ...price,
+        maxInputTokens: resolution.route.maxInputTokens,
+        usage: { kind, tokens },
+      },
+      BigInt(maximumCost),
+      route,
+    );
     return calculated.kind === 'known' ? calculated.providerPicoUsd : null;
   };
   const expected = cost({

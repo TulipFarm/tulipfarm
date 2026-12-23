@@ -7,6 +7,8 @@ use sha2::{Digest, Sha256};
 use tulipfarm_db::{DbError, WorkspaceTx};
 use uuid::Uuid;
 
+use crate::names::live_preview_key_of;
+use crate::private_api::PrivateAppMode;
 use crate::request_handles::RequestHandleKey;
 
 pub const PREVIEW_SESSION_SECONDS: u64 = 12 * 60 * 60;
@@ -17,6 +19,7 @@ pub struct PreviewSession {
     pub workspace_id: Uuid,
     pub app_id: Uuid,
     pub membership_id: Uuid,
+    pub preview_key: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -48,7 +51,10 @@ pub enum PreviewTarget {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreviewAccessResult {
-    Ok(PreviewTarget),
+    Ok {
+        mode: PrivateAppMode,
+        target: PreviewTarget,
+    },
     Forbidden,
     NotFound,
 }
@@ -145,6 +151,7 @@ pub async fn read_preview_session(
             workspace_id: r.try_get("workspace_id")?,
             app_id: r.try_get("app_id")?,
             membership_id: r.try_get("membership_id")?,
+            preview_key: preview_key.to_owned(),
         })),
         None => Ok(None),
     }
@@ -175,18 +182,100 @@ pub async fn app_role(
     }
 }
 
+fn budget_paused_server() -> DraftServer {
+    DraftServer::Failed {
+        failure: AppFailure {
+            code: "budget-exhausted".to_owned(),
+            message: "This app is paused until it has credits to run.".to_owned(),
+            retryable: false,
+        },
+    }
+}
+
+async fn live_preview_target(
+    tx: &WorkspaceTx<'_>,
+    app_id: Uuid,
+    release_id: Option<Uuid>,
+    budget_paused: bool,
+) -> Result<PreviewTarget, DbError> {
+    let releases = tx.table("tf_app_releases");
+    let builds = tx.table("tf_app_builds");
+    let runtimes = tx.table("tf_app_runtimes");
+    let sql = format!(
+        "SELECT b.id, b.manifest_key, b.recipe->>'kind' AS recipe_kind, r.host_ref \
+         FROM {releases} l \
+         JOIN {builds} b ON b.id = l.build_id AND b.status = 'succeeded' \
+         LEFT JOIN {runtimes} r ON r.app_id = l.app_id AND r.live_release_id = l.id \
+         WHERE l.id = $1 AND l.app_id = $2"
+    );
+    let Some(row) = tx.tx.query_opt(&sql, &[&release_id, &app_id]).await? else {
+        return Ok(PreviewTarget::Files { build: None });
+    };
+    let recipe_kind: Option<String> = row.try_get("recipe_kind")?;
+    if recipe_kind.as_deref() == Some("server") {
+        let host_ref: Option<String> = row.try_get("host_ref")?;
+        let host = match host_ref {
+            _ if budget_paused => budget_paused_server(),
+            Some(host_ref) => DraftServer::Ready { host_ref },
+            None => DraftServer::Stopped,
+        };
+        return Ok(PreviewTarget::Server { host });
+    }
+    let build_id: String = row.try_get("id")?;
+    let manifest_key: Option<String> = row.try_get("manifest_key")?;
+    Ok(PreviewTarget::Files {
+        build: manifest_key.map(|manifest_key| PreviewBuild {
+            build_id,
+            manifest_key,
+        }),
+    })
+}
+
 pub async fn read_preview_target(
     tx: &WorkspaceTx<'_>,
     session: &PreviewSession,
 ) -> Result<PreviewAccessResult, DbError> {
-    if app_role(tx, session.app_id, session.membership_id)
+    let role = app_role(tx, session.app_id, session.membership_id).await?;
+    let apps = tx.table("tf_apps");
+    let Some(app) = tx
+        .tx
+        .query_opt(
+            &format!(
+                "SELECT kind, preview_key, live_release_id, editor_paused_at IS NOT NULL AS editor_paused, \
+                 budget_paused_at IS NOT NULL AS budget_paused \
+                 FROM {apps} WHERE id = $1 AND archived_at IS NULL AND disabled_at IS NULL"
+            ),
+            &[&session.app_id],
+        )
         .await?
-        .as_deref()
-        != Some("edit")
-    {
+    else {
+        return Ok(PreviewAccessResult::NotFound);
+    };
+    let budget_paused: bool = app.try_get("budget_paused")?;
+    let preview_key: Option<String> = app.try_get("preview_key")?;
+    if preview_key.is_some_and(|key| live_preview_key_of(&key) == session.preview_key) {
+        let kind: String = app.try_get("kind")?;
+        if kind != "private" || app.try_get("editor_paused")? {
+            return Ok(PreviewAccessResult::NotFound);
+        }
+        if role.is_none() {
+            return Ok(PreviewAccessResult::Forbidden);
+        }
+        let target = live_preview_target(
+            tx,
+            session.app_id,
+            app.try_get("live_release_id")?,
+            budget_paused,
+        )
+        .await?;
+        return Ok(PreviewAccessResult::Ok {
+            mode: PrivateAppMode::Live,
+            target,
+        });
+    }
+    if role.as_deref() != Some("edit") {
         return Ok(PreviewAccessResult::Forbidden);
     }
-    let apps = tx.table("tf_apps");
     let drafts = tx.table("tf_app_drafts");
     let builds = tx.table("tf_app_builds");
     let runtimes = tx.table("tf_app_runtimes");
@@ -194,7 +283,6 @@ pub async fn read_preview_target(
     let draft_hosts = tx.table("tf_app_draft_hosts");
     let sql = format!(
         "SELECT b.id, b.manifest_key, head.recipe->>'kind' AS head_kind, \
-           a.budget_paused_at IS NOT NULL AS budget_paused, \
            (SELECT r.host_ref FROM {runtimes} r \
              JOIN {releases} l ON l.id = r.live_release_id \
              WHERE r.app_id = a.id AND r.live_release_id = a.live_release_id AND l.build_id = head.id) AS live_host_ref, \
@@ -213,19 +301,12 @@ pub async fn read_preview_target(
     };
     let head_kind: Option<String> = row.try_get("head_kind")?;
     if head_kind.as_deref() == Some("server") {
-        let budget_paused: bool = row.try_get("budget_paused")?;
         let live_host_ref: Option<String> = row.try_get("live_host_ref")?;
         let state: Option<String> = row.try_get("state")?;
         let host_ref: Option<String> = row.try_get("host_ref")?;
         let failure_json: Option<serde_json::Value> = row.try_get("failure")?;
         let host = if budget_paused {
-            DraftServer::Failed {
-                failure: AppFailure {
-                    code: "budget-exhausted".to_owned(),
-                    message: "This app is paused until it has credits to run.".to_owned(),
-                    retryable: false,
-                },
-            }
+            budget_paused_server()
         } else if let Some(host_ref) = live_host_ref {
             DraftServer::Ready { host_ref }
         } else {
@@ -249,7 +330,10 @@ pub async fn read_preview_target(
                 _ => DraftServer::Stopped,
             }
         };
-        return Ok(PreviewAccessResult::Ok(PreviewTarget::Server { host }));
+        return Ok(PreviewAccessResult::Ok {
+            mode: PrivateAppMode::Draft,
+            target: PreviewTarget::Server { host },
+        });
     }
     let build_id: Option<String> = row.try_get("id")?;
     let manifest_key: Option<String> = row.try_get("manifest_key")?;
@@ -260,7 +344,10 @@ pub async fn read_preview_target(
         }),
         _ => None,
     };
-    Ok(PreviewAccessResult::Ok(PreviewTarget::Files { build }))
+    Ok(PreviewAccessResult::Ok {
+        mode: PrivateAppMode::Draft,
+        target: PreviewTarget::Files { build },
+    })
 }
 
 pub async fn read_current_app_route(

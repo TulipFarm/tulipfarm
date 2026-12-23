@@ -19,9 +19,7 @@ import {
   type ImageChannel,
 } from '@tulipfarm/media';
 import {
-  CreditLimit,
   CreditsExhausted,
-  creditDispatchAllowed,
   creditUnitsForProviderCost,
   lockCredits,
   reserveCredits,
@@ -84,7 +82,6 @@ export type ImageOutputContext = {
   generate: ImageGenerator;
   credits: {
     flowId: string;
-    taskId?: string | undefined;
     activity: 'chat' | 'agent';
     agentId: string | null;
     allowanceCredits?: string | undefined;
@@ -252,34 +249,25 @@ const limitReached = (origin: ImageOrigin, remaining: number) =>
     { remaining },
   );
 
-function openImageAdmission(tx: AuthorizationTransaction & { commonVersion?: number }) {
-  return (tx.commonVersion ?? 0) >= 178
-    ? `EXISTS (SELECT 1 FROM ${qualified(tx.schema, 'tf_credit_admissions')} a WHERE a.id=g.usage_id AND a.settled_at IS NULL)`
-    : 'FALSE';
-}
-
 export async function recoverImageHolds(tx: AuthorizationTransaction, ids?: readonly string[]) {
   if ((await tx.client.query(`SELECT to_regclass($1) AS present`, [generationsTable(tx)])).rows[0]?.present === null)
     return 0;
-  const stale = z
-    .array(z.object({ id: z.uuid(), usage_id: z.string().nullable(), saved: z.boolean(), governed: z.boolean() }))
-    .parse(
-      (
-        await tx.client.query(
-          `SELECT g.id,g.usage_id,${openImageAdmission(tx)} AS governed,
-          EXISTS (SELECT 1 FROM ${qualified(tx.schema, 'tf_files')} f WHERE f.id=g.id) AS saved
+  const stale = z.array(z.object({ id: z.uuid(), usage_id: z.string().nullable(), saved: z.boolean() })).parse(
+    (
+      await tx.client.query(
+        `SELECT g.id,g.usage_id,EXISTS (SELECT 1 FROM ${qualified(tx.schema, 'tf_files')} f WHERE f.id=g.id) AS saved
           FROM ${generationsTable(tx)} g
           WHERE g.state='pending' AND g.updated_at < clock_timestamp() - make_interval(secs => $1)
             AND ($2::uuid[] IS NULL OR g.id=ANY($2::uuid[]))
           ORDER BY g.updated_at LIMIT 32 FOR UPDATE OF g SKIP LOCKED`,
-          [staleClaimMs / 1000, ids ?? null],
-        )
-      ).rows,
-    );
+        [staleClaimMs / 1000, ids ?? null],
+      )
+    ).rows,
+  );
   for (const row of stale) {
     if (row.usage_id)
       if (row.saved) await settleCreditsAtReservation(tx, row.usage_id);
-      else if (!row.governed) await settleCredits(tx, row.usage_id, '0');
+      else await settleCredits(tx, row.usage_id, '0');
     await tx.client.query(
       `UPDATE ${generationsTable(tx)} SET state=$2,failure=$3,updated_at=clock_timestamp() WHERE id=$1`,
       [row.id, row.saved ? 'saved' : 'failed', row.saved ? null : 'generation-failed'],
@@ -384,9 +372,8 @@ export async function generateImageOutputs(
       if (inserted.rowCount) mine.add(id);
     }
     const claimed = await tx.client.query(
-      `UPDATE ${generationsTable(tx)} g SET state='pending',failure=NULL,image_model_id=$3,catalog_revision=$4,updated_at=clock_timestamp()
-      WHERE id=ANY($1::uuid[]) AND NOT (id=ANY($6::uuid[])) AND NOT ${openImageAdmission(tx)}
-        AND creator_membership_id=$2 AND (state IN ('failed','cancelled')
+      `UPDATE ${generationsTable(tx)} SET state='pending',failure=NULL,image_model_id=$3,catalog_revision=$4,updated_at=clock_timestamp()
+      WHERE id=ANY($1::uuid[]) AND NOT (id=ANY($6::uuid[])) AND creator_membership_id=$2 AND (state IN ('failed','cancelled')
         OR (state='pending' AND updated_at < clock_timestamp() - make_interval(secs => $5)))
       RETURNING id`,
       [ids, context.actor.membershipId, model.id, catalogRevision, staleClaimMs / 1000, [...mine]],
@@ -443,12 +430,6 @@ export async function generateImageOutputs(
       if (!row.claimed) return;
       if (context.signal?.aborted) return finish(index, 'cancelled');
       const usageId = `image:${row.id}:${randomUUID()}`;
-      const billing = {
-        id: usageId,
-        flowId: context.credits.flowId,
-        agentId: context.credits.agentId,
-        ...(context.credits.taskId ? { taskId: context.credits.taskId } : {}),
-      };
       const held = await deps.transaction(async tx => {
         await lockCredits(tx);
         if (context.credits.allowanceCredits !== undefined) {
@@ -469,27 +450,27 @@ export async function generateImageOutputs(
             return 'task-credits' as const;
         }
         try {
-          const reserved = await reserveCredits(tx, {
-            ...billing,
+          await reserveCredits(tx, {
+            id: usageId,
+            flowId: context.credits.flowId,
             modelId: model.id,
+            agentId: context.credits.agentId,
             activity: context.credits.activity,
             providerPicoUsd: hold,
             pricingRevision,
           });
-          if (!reserved) return 'in-progress' as const;
           await tx.client.query(`UPDATE ${generationsTable(tx)} SET usage_id=$2 WHERE id=$1`, [row.id, usageId]);
           return 'held' as const;
         } catch (error) {
-          if (error instanceof CreditsExhausted || error instanceof CreditLimit) return 'credits-exhausted' as const;
+          if (error instanceof CreditsExhausted) return 'credits-exhausted' as const;
           throw error;
         }
       });
       if (held !== 'held') return finish(index, 'failed', { failure: held });
       const settle = (cost: string) => deps.ledger(tx => settleCredits(tx, usageId, cost));
-      let governed = false;
-      let request: Promise<Awaited<ReturnType<ImageGenerator>> | null> | undefined;
-      const generate = async () =>
-        context.generate(
+      let outcome: Awaited<ReturnType<ImageGenerator>>;
+      try {
+        outcome = await context.generate(
           {
             prompt: call.prompt,
             size: model.aspects[shape],
@@ -499,42 +480,13 @@ export async function generateImageOutputs(
           },
           context.signal,
         );
-      const dispatch = () => {
-        request ??= generate().catch(() => null);
-      };
-      try {
-        if (context.credits.activity === 'agent') {
-          await deps.transaction(async tx => {
-            if (request) return;
-            const claim = await tx.client.query(
-              `SELECT ${openImageAdmission(tx)} AS governed FROM ${generationsTable(tx)} g
-                WHERE g.id=$1 AND g.usage_id=$2 AND g.state='pending' FOR UPDATE`,
-              [row.id, usageId],
-            );
-            if (!claim.rowCount) return;
-            governed = claim.rows[0]?.governed === true;
-            await lockCredits(tx);
-            if ((await creditDispatchAllowed(tx, billing)) && !context.signal?.aborted) dispatch();
-          });
-        } else dispatch();
       } catch (error) {
-        if (!request) await settle('0');
-        throw error;
-      }
-      if (!request) {
         await settle('0');
         if (context.signal?.aborted) return finish(index, 'cancelled');
-        return finish(index, 'failed', { failure: 'credits-exhausted' });
-      }
-      const outcome = await request;
-      if (!outcome) {
-        if (!governed) await settle('0');
-        if (context.signal?.aborted) return finish(index, 'cancelled');
+        void error;
         return finish(index, 'failed', { failure: 'generation-failed' });
       }
       if (outcome.kind === 'refused') {
-        if (governed && outcome.usage.kind === 'unknown')
-          return finish(index, 'refused', { failure: 'content-refused' });
         await settle(
           Array.isArray(model.pricing) &&
             outcome.usage.kind === 'known' &&

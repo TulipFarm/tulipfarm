@@ -273,8 +273,7 @@ function describeStep(step: Step, sources: TableStepSources, workspaceId: string
         ),
         detail: (
           <p>
-            Limits: {step.limits.toolCalls} tool calls, {step.limits.activeMilliseconds / 1000} seconds,{' '}
-            {step.limits.credits} Credits.
+            Limits: {step.limits.toolCalls} tool calls, {step.limits.activeMilliseconds / 1000} seconds.
           </p>
         ),
       };

@@ -91,7 +91,6 @@ const snapshotSchema = z.object({
   budget: z.object({
     toolCalls: z.number(),
     activeMilliseconds: z.number(),
-    credits: z.number().nullable().optional(),
   }),
   document: z.record(z.string(), z.unknown()).nullable().catch(null),
 });
@@ -124,7 +123,6 @@ function documentInput(
     budget: {
       toolCalls: snapshot.budget.toolCalls,
       activeMinutes: Math.ceil(snapshot.budget.activeMilliseconds / 60000),
-      credits: snapshot.budget.credits ?? null,
     },
     sections: sections.success ? sections.data : { summary: snapshot.brief.trim() || snapshot.title },
   };

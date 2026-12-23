@@ -221,9 +221,10 @@ export const comparisonSchema = z.discriminatedUnion('op', [
   z.strictObject({ left: valueSchema, op: z.enum(['is-empty', 'not-empty']) }),
 ]);
 export type Comparison = z.infer<typeof comparisonSchema>;
-export const defaultTaskLimits = { toolCalls: 200, activeMilliseconds: 7200000, credits: 200 };
-export const maximumTaskLimits = { toolCalls: 2000, activeMilliseconds: 28800000, credits: 20000 };
-export const configurableMaximumTaskLimits = { toolCalls: 20000, activeMilliseconds: 86400000, credits: 200000 };
+export const defaultTaskLimits = { toolCalls: 200, activeMilliseconds: 7200000 };
+export const maximumTaskLimits = { toolCalls: 2000, activeMilliseconds: 28800000 };
+export const configurableMaximumTaskLimits = { toolCalls: 20000, activeMilliseconds: 86400000 };
+export const taskCreditCeilingSchema = z.number().int().min(1).max(200000).optional();
 export const agentTaskLimitsSchema = z.strictObject({
   toolCalls: z.number().int().min(1).max(configurableMaximumTaskLimits.toolCalls).default(defaultTaskLimits.toolCalls),
   activeMilliseconds: z
@@ -232,7 +233,7 @@ export const agentTaskLimitsSchema = z.strictObject({
     .min(1000)
     .max(configurableMaximumTaskLimits.activeMilliseconds)
     .default(defaultTaskLimits.activeMilliseconds),
-  credits: z.number().int().min(1).max(configurableMaximumTaskLimits.credits).default(defaultTaskLimits.credits),
+  credits: taskCreditCeilingSchema,
 });
 export const workflowCodingAgents = ['claude-code', 'codex', 'copilot', 'pi'] as const;
 export const workflowRepositorySchema = z

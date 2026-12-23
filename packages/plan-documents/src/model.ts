@@ -36,7 +36,7 @@ export type PlanDocumentInput = {
       }[]
     | undefined;
   tasks: readonly PlanDocumentTaskInput[];
-  budget: { toolCalls: number; activeMinutes: number; credits?: number | null | undefined };
+  budget: { toolCalls: number; activeMinutes: number };
   sections: PlanDocumentSectionsInput;
   approval?: { approverName: string; approvedAt: string | Date; revision: number } | null | undefined;
   changes?: readonly PlanDocumentChange[] | undefined;
@@ -70,7 +70,7 @@ export type PlanDocumentModel = {
     resolution: string | null;
   }[];
   tasks: PlanDocumentTask[];
-  budget: { toolCalls: number; activeMinutes: number; credits: number | null };
+  budget: { toolCalls: number; activeMinutes: number };
   sections: PlanDocumentSections;
   changes: PlanDocumentChange[];
 };
@@ -129,7 +129,6 @@ export function planDocumentModel(input: PlanDocumentInput): PlanDocumentModel {
     budget: {
       toolCalls: input.budget.toolCalls,
       activeMinutes: input.budget.activeMinutes,
-      credits: input.budget.credits ?? null,
     },
     sections: planDocumentSectionsSchema.parse(input.sections),
     changes: (input.changes ?? []).map(change => ({ origin: change.origin, text: text(change.text) })),
@@ -241,17 +240,9 @@ export function changeList(
   const budget = [
     ['tool calls', previous.budget.toolCalls, current.budget.toolCalls],
     ['active minutes', previous.budget.activeMinutes, current.budget.activeMinutes],
-    ['credits', previous.budget.credits, current.budget.credits],
   ] as const;
   for (const [label, before, after] of budget)
-    if (before !== after)
-      lines.push(
-        after === null
-          ? `Removed the ${label} budget`
-          : before === null
-            ? `Set the ${label} budget to ${after}`
-            : `Changed the ${label} budget from ${before} to ${after}`,
-      );
+    if (before !== after) lines.push(`Changed the ${label} budget from ${before} to ${after}`);
 
   lines.push(...sectionChanges(previous.sections, current.sections));
   return lines.map(line => ({ origin, text: line }));

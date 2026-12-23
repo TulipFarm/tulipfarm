@@ -1091,11 +1091,7 @@ export function createAgentPlans(
             ]);
           if ((command.action === 'resume' || command.action === 'approve') && command.budget) {
             const budget = command.budget;
-            if (
-              budget.toolCalls < plan.budget.toolCalls ||
-              budget.activeMilliseconds < plan.budget.activeMilliseconds ||
-              budget.credits < plan.budget.credits
-            )
+            if (budget.toolCalls < plan.budget.toolCalls || budget.activeMilliseconds < plan.budget.activeMilliseconds)
               throw new AgentPlanError('budget-lowered');
             if (canonicalJson(budget) !== canonicalJson(plan.budget)) {
               await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_plans')} SET budget=$2 WHERE id=$1`, [

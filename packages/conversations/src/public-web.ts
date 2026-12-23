@@ -24,12 +24,24 @@ export const webSourceSchema = z.object({
   description: z.string().max(2000),
   publishedAt: z.string().max(100).nullable(),
 });
+export const webPageFailures = [
+  'not-public',
+  'dns',
+  'upstream-4xx',
+  'upstream-5xx',
+  'empty',
+  'timeout',
+  'load-failed',
+  'scraper-error',
+] as const;
+export type WebPageFailure = (typeof webPageFailures)[number];
 export const webPageSchema = z.discriminatedUnion('status', [
   webSourceSchema.extend({ status: z.literal('read'), text: z.string() }),
   z.object({
     status: z.literal('failed'),
     url: publicWebUrlSchema,
     error: z.literal('Page unavailable. Retry or paste the text.'),
+    reason: z.enum(webPageFailures).optional(),
   }),
 ]);
 export const publicWebResultSchema = z.object({

@@ -150,7 +150,7 @@ export function createGoogleResultsMock(scenario: string) {
       failed: 0,
       cancelled: 0,
     },
-    budget: { toolCalls: 100, activeMilliseconds: 600000, credits: 100 },
+    budget: { toolCalls: 100, activeMilliseconds: 600000 },
     specialists: [],
     tasks,
   });

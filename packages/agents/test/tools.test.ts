@@ -225,7 +225,7 @@ test('chat and saved agents can start bounded saved-agent tasks and read their r
     tool: 'agents.task.start',
     agentId,
     text: 'Do bounded work.',
-    limits: { toolCalls: 200, activeMilliseconds: 7200000, credits: 200 },
+    limits: { toolCalls: 200, activeMilliseconds: 7200000 },
   });
   assert.deepEqual(parseToolCall({ tool: 'agents.task.read', taskId }, { kind: 'agent', tools }), {
     tool: 'agents.task.read',
@@ -337,6 +337,20 @@ test('tool outcomes include returned failures and waiting without using payload 
     const output = { result, sources: ['PRIVATE SOURCE'] };
     assert.equal(toolOutcome(output.result, 'mcp.call'), expected);
   }
+});
+
+test('a rejected plan report is an expected failure that names its rule', () => {
+  const rejected = { error: 'planning-evidence', reason: 'criterion-unproven', instruction: 'PRIVATE' };
+  assert.deepEqual(toolObservation(rejected, 'plans.report'), {
+    outcome: 'result_error',
+    errorCode: 'planning-evidence',
+    reason: 'plan-criterion-unproven',
+    expected: true,
+  });
+  assert.deepEqual(toolObservation({ error: 'planning-budget' }, 'plans.report'), {
+    outcome: 'result_error',
+    errorCode: 'planning-budget',
+  });
 });
 
 test('returned tool failures the chat shows as failed are result_error with a bounded code', () => {

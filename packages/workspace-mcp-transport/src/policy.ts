@@ -13,17 +13,10 @@ export type McpNetworkErrorCode =
   | 'oauth-registration-failed'
   | 'oauth-registration-rejected'
   | 'oauth-token-failed'
-  | 'catalog-failed'
-  | 'catalog-timeout'
   | 'catalog-http'
   | 'catalog-response'
-  | 'catalog-page-limit'
   | 'catalog-byte-limit'
-  | 'catalog-entry-limit'
-  | 'catalog-invalid-json'
-  | 'catalog-invalid-schema'
-  | 'catalog-invalid-timestamp'
-  | 'catalog-cursor-loop';
+  | 'catalog-invalid-schema';
 export type McpNetworkErrorDetail =
   | 'dns-failed'
   | 'timeout'

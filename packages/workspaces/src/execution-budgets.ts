@@ -63,16 +63,8 @@ export function createExecutionBudgetsService(store: WorkspaceStore) {
         if (revision !== command.expectedRevision)
           throw new WorkspaceSettingsError('workspace-settings-revision-conflict');
         const result = await tx.client.query<{ saved: boolean }>(
-          `SELECT ${qualified(tx.schema, 'tf_set_execution_budgets')}($1, $2, $3, $4, $5, $6, $7) AS saved`,
-          [
-            userId,
-            member,
-            revision,
-            command.taskToolCalls,
-            command.taskActiveMilliseconds,
-            command.taskCredits,
-            command.planSliceToolCalls,
-          ],
+          `SELECT ${qualified(tx.schema, 'tf_set_execution_budgets')}($1, $2, $3, $4, $5, (SELECT task_credits FROM ${qualified(tx.schema, 'tf_execution_budgets')} WHERE id = 1), $6) AS saved`,
+          [userId, member, revision, command.taskToolCalls, command.taskActiveMilliseconds, command.planSliceToolCalls],
         );
         if (result.rows[0]?.saved !== true) throw new WorkspaceSettingsError('workspace-settings-revision-conflict');
         await tx.client.query(

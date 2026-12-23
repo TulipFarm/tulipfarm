@@ -416,7 +416,7 @@ test(
         [
           ['Build a waitlist', 'pause', undefined],
           ['Build a waitlist', 'stop', undefined],
-          ['Research competitor pricing', 'approve', { toolCalls: 600, activeMilliseconds: 3600000, credits: 600 }],
+          ['Research competitor pricing', 'approve', { toolCalls: 600, activeMilliseconds: 3600000 }],
         ],
       );
       assert.equal(new Set(controls.map(control => control.requestId)).size, 3);

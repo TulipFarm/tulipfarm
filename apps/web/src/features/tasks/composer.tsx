@@ -408,7 +408,7 @@ export function TaskComposer({
         {(mode.kind === 'start' || paused) && (
           <Disclosure title="Task limits" open={limitsOpen ?? paused} onOpenChange={setLimitsOpen}>
             <p className="text-sm text-muted-foreground">Limits add up across the task and never reset.</p>
-            <div className="grid gap-4 sm:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-2">
               {taskLimitFields.map(field => {
                 const range = limitRange(field, mode);
                 return (

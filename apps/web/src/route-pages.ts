@@ -29,6 +29,7 @@ export const files = () => import('@/pages/files');
 export const file = () => import('@/pages/file');
 export const googleFile = () => import('@/pages/google-file');
 export const integrations = () => import('@/pages/integrations');
+export const workflowSources = () => import('@/pages/workflow-sources');
 export const integrationDetail = () => import('@/pages/integration-detail');
 export const models = () => import('@/pages/models');
 export const settings = () => import('@/pages/settings');

@@ -92,5 +92,4 @@ export const appLimits = Object.freeze({
   artifactFiles: 5_000,
   buildSeconds: 600,
   retainedReleases: 20,
-  retainedVersions: 50,
 });
