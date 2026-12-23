@@ -10,12 +10,9 @@ import type { createTemporalClient } from './temporal.ts';
 import { createWorkspaceMcpTransport, MCP_OAUTH_CLIENT_METADATA } from '@tulipfarm/workspace-mcp-transport';
 import { authorizeMcpOrigin, authorizeMcpSources, authorizeMcpSelection } from '@tulipfarm/agents/mcp-authority';
 import type { WorkspaceRuntime } from '@tulipfarm/workspaces/storage';
-import { workspaceMcpCatalog, registerWorkspaceMcpCatalogRefresh } from './workspace-mcp-catalog.ts';
+import { workspaceMcpCatalog } from './workspace-mcp-catalog.ts';
 import { createWorkspaceMcpApi } from './workspace-mcp-service.ts';
 import { workspaceMcpPermissions } from './workspace-mcp-permissions.ts';
-import { workspaceMcpCatalogCache } from './workspace-mcp-catalog-cache.ts';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 
 export function registerWorkspaceMcpClientMetadata(app: FastifyInstance) {
   app.get(
@@ -95,11 +92,7 @@ export function workspaceMcpApi(
     admissionEnabled,
     dispatchEnabled,
   });
-  const catalog = workspaceMcpCatalog(
-    undefined,
-    workspaceMcpCatalogCache(join(tmpdir(), 'tulipfarm-mcp-public-catalog')),
-  );
-  registerWorkspaceMcpCatalogRefresh(app, catalog);
+  const catalog = workspaceMcpCatalog();
   const permissions = workspaceMcpPermissions(runtime, service);
   app.addHook('onClose', async () => {
     permissions.close();

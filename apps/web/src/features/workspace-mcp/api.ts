@@ -81,15 +81,8 @@ export function mcpApi(workspaceId: string, accessLost: (status: number) => void
     workspaceId,
     capabilities: async (signal: AbortSignal) =>
       capabilitiesSchema.parse(await request('/capabilities', 'GET', undefined, signal)),
-    catalog: async (search: string, cursor: string, signal: AbortSignal) =>
-      catalogSchema.parse(
-        await request(
-          `/catalog?${new URLSearchParams({ search, ...(cursor ? { cursor } : {}) })}`,
-          'GET',
-          undefined,
-          signal,
-        ),
-      ),
+    catalog: async (search: string, signal: AbortSignal) =>
+      catalogSchema.parse(await request(`/catalog?${new URLSearchParams({ search })}`, 'GET', undefined, signal)),
     integrations: async (signal: AbortSignal) =>
       z
         .object({ integrations: z.array(integrationSchema) })

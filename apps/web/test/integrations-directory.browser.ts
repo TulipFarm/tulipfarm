@@ -88,9 +88,6 @@ test('the integrations directory lists every app with one action per row', { tim
       catalogSearches.push(url.searchParams.get('search'));
       json = {
         source: 'Official MCP Registry',
-        snapshotVersion: '1',
-        syncedAt: null,
-        stale: false,
         entries: [
           {
             id: 'ledger',
@@ -104,7 +101,6 @@ test('the integrations directory lists every app with one action per row', { tim
             authentication: 'oauth',
           },
         ],
-        nextCursor: null,
       };
     } else if (path.endsWith('/integrations')) json = { integrations: [] };
     else if (shell.has(path)) json = shell.get(path);
