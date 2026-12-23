@@ -152,9 +152,9 @@ test('opening a chat takes the same number of queries however many tool steps it
             tools.map((_, index) => (index % 2 ? [] : ['shared'])),
           ),
       },
-      'apps.preview.build': {
+      'apps.code.run': {
         step: index => ({
-          tool: 'apps.preview.build',
+          tool: 'apps.code.run',
           result: {
             appId: index % 3 ? shared : shared.toUpperCase(),
             slug: 'old',
