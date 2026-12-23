@@ -11,6 +11,7 @@ import { workspaceTableMigrations } from '../../../workspaces/src/table-migratio
 import { createFiles } from '../../../files/src/index.ts';
 import { createConversationErasure } from '../../src/erasure.ts';
 import { createAttachments } from '../../src/attachments.ts';
+import { projectFileIds } from '../../src/project-file-sources.ts';
 import { createConversations } from '../../src/index.ts';
 
 const escapeLiteral = (value: string) => `'${value.replaceAll("'", "''")}'`;
@@ -99,7 +100,7 @@ async function setup(t) {
         ...[plain, saved, row].map(attachmentId => ({ kind: 'attachment', attachmentId })),
       ],
     });
-    await files.publishAttachment(w.id, w.userId, saved);
+    for (const attachmentId of [plain, saved, row]) await files.publishAttachment(w.id, w.userId, attachmentId);
     const [turn] = await query(`SELECT id FROM ${table('tf_conversation_turns')} WHERE conversation_id=$1`, [id]);
     const turnId = turn.id;
     const [source] = await query(
@@ -557,6 +558,19 @@ async function setup(t) {
       revision,
     };
   }
+  async function sentFile() {
+    const id = randomUUID();
+    await store.create(w.id, w.userId, { chatId: id, commandId: randomUUID() });
+    const fileId = await attach(id, `${secret} ${id}`);
+    await store.send(w.id, w.userId, id, {
+      messageId: randomUUID(),
+      commandId: randomUUID(),
+      parts: [{ kind: 'attachment', attachmentId: fileId }],
+    });
+    await files.publishAttachment(w.id, w.userId, fileId);
+    return { id, fileId };
+  }
+
   async function remove(id: string, days: number) {
     await store.remove(w.id, w.userId, id, { commandId: randomUUID() });
     await query(`UPDATE ${table('tf_conversations')} SET deleted_at=now()-make_interval(hours=>$2) WHERE id=$1`, [
@@ -600,6 +614,9 @@ async function setup(t) {
     files,
     store,
     chat,
+    insert,
+    insertUnlinked,
+    sentFile,
     remove,
     textLeft,
     count,
@@ -608,7 +625,7 @@ async function setup(t) {
   };
 }
 
-test('a chat deleted over 30 days ago loses its content and keeps only records and saved files', async t => {
+test('a chat deleted over 30 days ago loses its content and keeps only records and used files', async t => {
   const f = await setup(t);
   const chat = await f.chat();
   await f.remove(chat.id, 31);
@@ -625,7 +642,9 @@ test('a chat deleted over 30 days ago loses its content and keeps only records a
     'tf_execution_areas',
   ])
     assert.equal(await f.count(name, chat.id), 0, name);
-  assert.deepEqual(await f.textLeft(), ['tf_files'], 'only the saved file keeps its own name');
+  assert.deepEqual(await f.files.sweepDeletions(f.w.id), { attempted: 2, failed: 0 });
+  assert.deepEqual(await f.query(`SELECT id FROM ${f.table('tf_files')}`), [{ id: chat.saved }]);
+  assert.deepEqual(await f.textLeft(), ['tf_files'], 'only the used file keeps its own name');
 
   const [shell] = await f.query(`SELECT * FROM ${f.table('tf_conversations')} WHERE id=$1`, [chat.id]);
   assert.equal(shell.owner_membership_id, f.w.membershipId);
@@ -673,6 +692,171 @@ test('a chat deleted over 30 days ago loses its content and keeps only records a
     [...f.objects.values()].filter(body => body.length).length,
     1,
     'the saved file can still be deleted later',
+  );
+});
+
+test('a sent file leaves Files with its chat unless someone used it elsewhere', async t => {
+  const f = await setup(t);
+  const { w } = f;
+  const later = randomUUID();
+  await f.store.create(w.id, w.userId, { chatId: later, commandId: randomUUID() });
+  const generated = async (type: string, value: (id: string) => unknown, id: string) => {
+    const name = `g_${randomUUID().replaceAll('-', '')}`;
+    await f.db.databaseAdmin.query(
+      `CREATE TABLE ${f.table(name)} (id uuid PRIMARY KEY,token uuid NOT NULL,f_file ${type},f_other uuid[])`,
+    );
+    await f.db.databaseAdmin.query(`INSERT INTO ${f.table(name)} VALUES ($1,$1,$2,NULL)`, [randomUUID(), value(id)]);
+    await f.db.databaseAdmin.query(`ALTER TABLE ${f.table(name)} OWNER TO ${w.names.customOwner}`);
+    await f.insertUnlinked('tf_table_generations', {
+      id: randomUUID(),
+      table_id: randomUUID(),
+      revision: 'r1',
+      definition: { formatVersion: 2 },
+      physical_table: name,
+      state: 'active',
+    });
+  };
+  const history = (id: string, until: string) =>
+    f.insertUnlinked('tf_table_row_history_data', {
+      id: randomUUID(),
+      table_id: randomUUID(),
+      row_id: randomUUID(),
+      generation_id: randomUUID(),
+      token: randomUUID(),
+      actor: {},
+      operation: 'delete',
+      field_ids: '{}',
+      before_values: { field: { kind: 'file', fileIds: [id] } },
+      recoverable_until: until,
+    });
+  const task = (id: string) =>
+    f.insertUnlinked('tf_agent_task_messages', {
+      task_id: randomUUID(),
+      sequence: 0,
+      generation: 0,
+      role: 'owner',
+      text: 'Read this',
+      sources: [{ kind: 'file', fileId: id }],
+    });
+  const project = async (id: string, removed: boolean) => {
+    const projectId = randomUUID();
+    const { knowledgeId, revisionId } = projectFileIds(projectId, id, randomUUID());
+    await f.insertUnlinked('tf_project_knowledge', {
+      id: knowledgeId,
+      project_id: projectId,
+      title: 'Notes',
+      current_revision: revisionId,
+      ...(removed ? { removed_at: '2026-01-01' } : {}),
+    });
+  };
+  const changedAt = (id: string, value: string) =>
+    f.db.databaseAdmin.query(
+      `BEGIN;SET LOCAL session_replication_role=replica;UPDATE ${f.table('tf_files')} SET modified_at=${value} WHERE id='${id}';COMMIT`,
+    );
+  const erased: Record<string, (id: string) => Promise<unknown>> = {
+    untouched: async () => {},
+    opened: id => f.files.recordRecentUse(w.id, w.userId, id),
+    'listed a moment after it was made': id => changedAt(id, `created_at + interval '40 microseconds'`),
+    'listed before change times were kept': id => changedAt(id, 'NULL'),
+    trashed: id => f.files.trash(w.id, w.userId, id, true),
+    'in a row that can no longer be restored': id => history(id, '2026-01-01'),
+    'taken out of a project': id => project(id, true),
+  };
+  const kept: Record<string, (id: string) => Promise<unknown>> = {
+    renamed: id => f.files.rename(w.id, w.userId, id, 'Plan.txt'),
+    'renamed before change times were kept': async id => {
+      await f.files.rename(w.id, w.userId, id, 'Plan.txt');
+      await changedAt(id, 'NULL');
+    },
+    'renamed and renamed back': async id => {
+      await f.files.rename(w.id, w.userId, id, 'Plan.txt');
+      await f.files.rename(w.id, w.userId, id, `${secret}.txt`);
+      await changedAt(id, `created_at + interval '1 minute'`);
+    },
+    moved: async id => {
+      const folder = randomUUID();
+      await f.files.createFolder(w.id, w.userId, folder, { name: 'Plans', parentId: null });
+      const { fingerprint } = await f.files.previewMove(w.id, w.userId, id, folder);
+      await f.files.move(w.id, w.userId, id, folder, fingerprint);
+    },
+    shared: id =>
+      f.insert('tf_file_grants', { item_id: id, subject_kind: 'individual', subject_id: randomUUID(), role: 'viewer' }),
+    edited: id =>
+      f.files.addVersion(
+        w.id,
+        { kind: 'user', userId: w.userId },
+        id,
+        {
+          mediaType: 'text/plain',
+          content: Buffer.from('second version'),
+        },
+        'upload',
+      ),
+    'picked in another chat': id =>
+      f.insertUnlinked('tf_conversation_parts', {
+        conversation_id: later,
+        message_id: randomUUID(),
+        ordinal: 0,
+        kind: 'file',
+        file_id: id,
+      }),
+    'read in another chat': id =>
+      f.insertUnlinked('tf_conversation_model_sources', {
+        turn_id: randomUUID(),
+        epoch: 0,
+        step: 0,
+        sources: [{ kind: 'library-file', fileId: id }],
+      }),
+    'given to a task': task,
+    'added to Knowledge': id =>
+      f.insertUnlinked('tf_knowledge_revisions', {
+        id: randomUUID(),
+        document_id: randomUUID(),
+        source_revision: 'r1',
+        title: 'Notes',
+        original: { kind: 'file', fileId: id },
+        original_bytes: 1,
+        parser_profile: {},
+        sources: [],
+        fingerprint: hash(id),
+      }),
+    'added to a project': id => project(id, false),
+    'in a social post': id =>
+      f.insertUnlinked('tf_social_revisions', {
+        post_id: randomUUID(),
+        number: 1,
+        content_digest: hash(id),
+        payload: { variants: [{ media: [{ fileId: id }] }] },
+        sources: [],
+        mcp_derived: false,
+        private_task_derived: false,
+        expires_at: '2030-01-01',
+      }),
+    'in a table column for one file': id => generated('uuid', value => value, id),
+    'in a table column for many files': id => generated('uuid[]', value => [randomUUID(), value], id),
+    'in a deleted row that can be restored': id => history(id, '2099-01-01'),
+  };
+  const cases: { name: string; keep: boolean; id: string; fileId: string }[] = [];
+  for (const [keep, uses] of [
+    [false, erased],
+    [true, kept],
+  ] as const)
+    for (const [name, use] of Object.entries(uses)) {
+      const sent = await f.sentFile();
+      await use(sent.fileId);
+      await f.remove(sent.id, 31);
+      cases.push({ name, keep, ...sent });
+    }
+  let total = 0;
+  for (let pass = 0; pass <= cases.length / 5; pass++) total += await f.erasure.sweep(w.id);
+  assert.equal(total, cases.length);
+  assert.equal((await f.files.sweepDeletions(w.id)).failed, 0);
+
+  const left = new Set((await f.query(`SELECT id FROM ${f.table('tf_files')}`)).map(row => row.id));
+  const stored = [...f.objects.values()].map(body => body.toString());
+  assert.deepEqual(
+    cases.map(({ name, id, fileId }) => [name, left.has(fileId), stored.includes(`${secret} ${id}`)]),
+    cases.map(({ name, keep }) => [name, keep, keep]),
   );
 });
 
@@ -731,6 +915,7 @@ test('two replicas can erase the same chat', async t => {
   await f.remove(chat.id, 31);
   await Promise.all([f.erasure.sweep(f.w.id), createConversationErasure(f.runtime, f.bytes).sweep(f.w.id)]);
   assert.equal(await f.count('tf_conversation_messages', chat.id), 0);
+  await f.files.sweepDeletions(f.w.id);
   assert.deepEqual(await f.textLeft(), ['tf_files']);
   const [row] = await f.query(`SELECT object_key FROM ${f.table('tf_row_attachments')} WHERE id=$1`, [
     chat.rowAttachment,

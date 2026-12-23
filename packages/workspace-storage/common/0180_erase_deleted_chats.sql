@@ -187,6 +187,61 @@ END
 $$;
 REVOKE ALL ON FUNCTION {{schema}}.tf_lock_erasable_conversation(uuid) FROM PUBLIC;
 
+-- Sending a file also lists it in Files. These are the listed files of a chat that nobody has changed or used since.
+-- Opening one is not a use. A record that names a file in a way this does not know must be added here.
+CREATE FUNCTION {{schema}}.tf_unused_conversation_files(target uuid) RETURNS uuid[]
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog AS $$
+DECLARE
+  unused uuid[];
+  used uuid[];
+  place record;
+BEGIN
+  SELECT COALESCE(array_agg(f.id), '{}') INTO unused
+  FROM {{schema}}.tf_files f JOIN {{schema}}.tf_conversation_attachments a ON a.id = f.id
+  WHERE a.conversation_id = target AND f.deleting_at IS NULL AND f.object_owner = 'attachment'
+    AND f.object_key = a.object_key AND f.parent_id IS NULL AND f.name = btrim(a.filename)
+    AND COALESCE(f.modified_at < f.created_at + interval '1 second', true)
+    AND NOT EXISTS (SELECT 1 FROM {{schema}}.tf_file_versions v WHERE v.file_id = f.id AND v.version > 1)
+    AND NOT EXISTS (SELECT 1 FROM {{schema}}.tf_file_grants g WHERE g.item_id = f.id)
+    AND NOT EXISTS (SELECT 1 FROM {{schema}}.tf_conversation_parts p WHERE p.file_id = f.id)
+    AND NOT EXISTS (SELECT 1 FROM {{schema}}.tf_table_execution_files e WHERE e.file_id = f.id)
+    AND NOT EXISTS (SELECT 1 FROM {{schema}}.tf_project_knowledge k
+      WHERE k.removed_at IS NULL AND ('x' || replace(k.id::text, '-', ''))::bit(128) =
+        ('x' || replace(f.id::text, '-', ''))::bit(128) # (
+          ('x' || left(encode(sha256(convert_to('tulipfarm-project-file:' || k.project_id, 'UTF8')), 'hex'), 32))::bit(128)
+          & X'ffffffffffff0fff3fffffffffffffff'));
+  FOR place IN
+    SELECT format('SELECT jsonb_path_query(%I, ''$.**.fileId'') #>> ''{}'' AS id FROM {{schema}}.%I', a.attname, c.relname)
+      AS listing
+    FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+    WHERE c.relnamespace = (SELECT relnamespace FROM pg_class WHERE oid = '{{schema}}.tf_files'::regclass)
+      AND c.relkind = 'r' AND NOT a.attisdropped AND a.atttypid = 'jsonb'::regtype
+      AND (a.attname = 'sources' OR (c.relname, a.attname) IN (
+        ('tf_social_revisions', 'payload'), ('tf_knowledge_revisions', 'original')))
+    UNION ALL
+    SELECT format('SELECT unnest(%s)::text AS id FROM {{schema}}.%I',
+      string_agg(CASE WHEN a.atttypid = 'uuid'::regtype THEN format('ARRAY[%I]', a.attname)
+        ELSE format('COALESCE(%I, ''{}'')', a.attname) END, ' || '), c.relname)
+    FROM {{schema}}.tf_table_generations g
+    JOIN pg_class c ON c.relname = g.physical_table AND c.relkind = 'r'
+      AND c.relnamespace = (SELECT relnamespace FROM pg_class WHERE oid = '{{schema}}.tf_files'::regclass)
+    JOIN pg_attribute a ON a.attrelid = c.oid AND NOT a.attisdropped
+      AND a.atttypid IN ('uuid'::regtype, 'uuid[]'::regtype)
+    GROUP BY c.relname
+    UNION ALL
+    SELECT 'SELECT jsonb_path_query(jsonb_build_array(before_values, values), ''$.** ? (@.type() == "string")'') #>> ''{}'' AS id
+      FROM {{schema}}.tf_table_row_history_data WHERE recoverable_until > clock_timestamp()'
+  LOOP
+    EXIT WHEN unused = '{}';
+    EXECUTE format('SELECT COALESCE(array_agg(DISTINCT u), ''{}'') FROM unnest($1) u JOIN (%s) named ON named.id = u::text',
+      place.listing) INTO used USING unused;
+    SELECT COALESCE(array_agg(u), '{}') INTO unused FROM unnest(unused) u WHERE u <> ALL(used);
+  END LOOP;
+  RETURN unused;
+END
+$$;
+REVOKE ALL ON FUNCTION {{schema}}.tf_unused_conversation_files(uuid) FROM PUBLIC;
+
 -- `copied` names the table-row attachments whose bytes were already copied out of the chat.
 CREATE FUNCTION {{schema}}.tf_erase_conversation_files(target uuid, copied uuid[]) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
@@ -201,6 +256,8 @@ BEGIN
     JOIN {{schema}}.tf_conversation_attachments a ON a.id = r.chat_attachment_id WHERE a.conversation_id = target) THEN
     RAISE EXCEPTION 'a table row still uses a file of this chat' USING ERRCODE = '55000';
   END IF;
+  UPDATE {{schema}}.tf_files SET deleting_at = clock_timestamp()
+  WHERE id = ANY({{schema}}.tf_unused_conversation_files(target));
   UPDATE {{schema}}.tf_conversation_attachments SET state = 'abandoned', message_id = NULL
   WHERE conversation_id = target AND state <> 'abandoned';
   RETURN jsonb_build_object(
