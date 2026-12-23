@@ -128,7 +128,7 @@ function maintenanceSteps(runtime: ConversationRuntime, fence: MaintenanceFence,
             step,
           ]);
           for (const { familyId } of saved) {
-            const rejection = { family: familyId, resumeCommandId: job.resume_command_id };
+            const rejection = { family: familyId, resumeCommandId: null };
             await insertRejection(tx, rejected, rejection);
             rejected.push(rejection);
           }
@@ -193,14 +193,15 @@ export function conversationCompactor(
       const exhausted = () =>
         rejected.filter(item => item.resumeCommandId === progress?.resumeCommandId).length >= maxRejectedAnswers;
       if (exhausted()) throw new Error('compaction-invalid-summary');
-      const queue = [...families];
+      const rejections = (family: string) => steps?.familyRejections(rejected, family) ?? 0;
+      const queue = [...families].sort((left, right) => rejections(left) - rejections(right));
       for (const family of queue) {
         const resolved = resolve(family);
         if (!resolved) continue;
         const { route, price } = resolved;
-        const rejections = steps?.familyRejections(rejected, family) ?? 0;
+        const attempt = rejections(family);
         const id = maintenance
-          ? `compact-maintenance:${maintenance.jobId}:${purpose}:${step}:${family}${rejections ? `:${rejections}` : ''}`
+          ? `compact-maintenance:${maintenance.jobId}:${purpose}:${step}:${family}${attempt ? `:${attempt}` : ''}`
           : `compact:${'turnId' in fence ? fence.turnId : ''}:${fence.generation}:${fence.epoch}:${purpose}:${step}:${family}`;
         let text: string;
         try {

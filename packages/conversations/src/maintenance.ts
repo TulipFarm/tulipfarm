@@ -667,7 +667,6 @@ export function createConversationMaintenance(runtime: ConversationRuntime) {
       const credits = error instanceof CreditsExhausted;
       const invalid = error instanceof Error && error.message === 'compaction-invalid-summary';
       const blocked = denied || error instanceof CreditAttemptAlreadyDispatched || capacity || memoryFailure || invalid;
-      const state = stale ? 'stale' : blocked ? 'blocked' : credits ? 'queued' : 'failed';
       const code = denied
         ? 'access-denied'
         : unavailable
@@ -704,11 +703,12 @@ export function createConversationMaintenance(runtime: ConversationRuntime) {
           next_attempt_at=clock_timestamp()+CASE WHEN $3='queued' THEN 1800 ELSE LEAST(1800,30*power(2,LEAST(attempts,6))) END*interval '1 second',
           updated_at=clock_timestamp()
           WHERE id=$1 AND epoch=$2 AND state IN ('running','publishing')`,
-          [work.jobId, fence.epoch, state, code, repin],
+          [work.jobId, fence.epoch, credits ? 'queued' : stale ? 'stale' : blocked ? 'blocked' : 'failed', code, repin],
         );
         await notifyConversationChange(tx, { workspaceId: work.workspaceId, conversationId: work.conversationId });
       });
-      return state;
+      if (error instanceof CreditsExhausted) return 'queued';
+      return stale ? 'stale' : blocked ? 'blocked' : 'failed';
     }
   }
   return { sweep, dispatch, process };
