@@ -1,9 +1,10 @@
 import { useFeatureRead } from '@/lib/query';
 import { actionReviewApi } from './action-review-api';
 
-export function useAutoReview(workspaceId: string) {
+export function useAutoReview(workspaceId: string, enabled = true) {
   const read = useFeatureRead({
     key: ['settings', 'action-review', workspaceId],
+    enabled,
     load: signal => actionReviewApi(workspaceId).read(signal),
   });
   return {

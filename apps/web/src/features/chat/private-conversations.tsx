@@ -227,7 +227,7 @@ function ConversationWorkspace({ api }: { api: ConversationApi }) {
     version: searchIntent.skillVersion,
   };
   const intent = skillIntent.intent;
-  const review = useAutoReview(workspace.id);
+  const review = useAutoReview(workspace.id, reviewWordedIntents.has(intent));
   const tableHandoff = useTableHandoff(
     workspace.id,
     intent === 'edit-table' || intent === 'add-rows' || intent === 'add-status' ? intent : null,
