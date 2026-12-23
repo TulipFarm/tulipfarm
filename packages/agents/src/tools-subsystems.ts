@@ -543,6 +543,7 @@ export function createChatToolSubsystems(deps: {
             error: error.code,
             ...(error.key ? { key: error.key } : {}),
             ...(error.path ? { path: error.path } : {}),
+            ...(error.reason ? { reason: error.reason } : {}),
             instruction: `Nothing changed. ${error.instruction}`,
           },
           sources: chat,

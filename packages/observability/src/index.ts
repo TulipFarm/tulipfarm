@@ -2728,7 +2728,14 @@ export async function observeMedia<T>(
 
 export type ToolRuntime = 'chat' | 'task' | 'slack' | 'agent';
 export type ToolOutcome = 'success' | 'error' | 'result_error' | 'waiting' | 'blocked';
-export type ToolObservation = { outcome: ToolOutcome; errorCode?: unknown; errorType?: string; issues?: unknown };
+export type ToolObservation = {
+  outcome: ToolOutcome;
+  errorCode?: unknown;
+  errorType?: string;
+  issues?: unknown;
+  reason?: string;
+  expected?: boolean;
+};
 
 const loggedToolFailures = new WeakSet<object>();
 export function toolFailureLogged(error: unknown) {
@@ -2765,6 +2772,8 @@ export async function observeTool<T>(
       let failure: string | undefined;
       let errorCode: string | undefined;
       let issues: string[] | undefined;
+      let reason: string | undefined;
+      let expected = false;
       let details: Partial<ReturnType<typeof errorAttributes>> = {};
       let lockUpgradeRetry = false;
       try {
@@ -2774,6 +2783,8 @@ export async function observeTool<T>(
         if (typeof observation !== 'string') {
           errorCode = telemetryErrorCode(observation.errorCode);
           if (outcome === 'result_error') issues = issueList(observation.issues);
+          reason = observation.reason;
+          expected = outcome === 'result_error' && observation.expected === true;
           if (observation.errorType !== undefined)
             failure = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(observation.errorType) ? observation.errorType : 'Error';
         }
@@ -2813,7 +2824,7 @@ export async function observeTool<T>(
           }
           span.setAttribute('outcome', outcome);
           callMetrics('tool', tool, outcome, seconds, { tool, runtime });
-          log(failed ? 'error' : 'info', 'tool', failed ? 'call_failed' : 'call_completed', {
+          log(failed ? (expected ? 'warn' : 'error') : 'info', 'tool', failed ? 'call_failed' : 'call_completed', {
             ...attributes,
             ...details,
             outcome,
@@ -2821,6 +2832,7 @@ export async function observeTool<T>(
             ...(failed ? { 'error.code': errorCode } : {}),
             ...(failure ? { 'error.type': failure } : {}),
             ...(issues ? { 'error.issues': issues } : {}),
+            ...(failed && reason ? { 'error.reason': reason } : {}),
           });
           span.end();
         }

@@ -339,6 +339,20 @@ test('tool outcomes include returned failures and waiting without using payload 
   }
 });
 
+test('a rejected plan report is an expected failure that names its rule', () => {
+  const rejected = { error: 'planning-evidence', reason: 'criterion-unproven', instruction: 'PRIVATE' };
+  assert.deepEqual(toolObservation(rejected, 'plans.report'), {
+    outcome: 'result_error',
+    errorCode: 'planning-evidence',
+    reason: 'plan-criterion-unproven',
+    expected: true,
+  });
+  assert.deepEqual(toolObservation({ error: 'planning-budget' }, 'plans.report'), {
+    outcome: 'result_error',
+    errorCode: 'planning-budget',
+  });
+});
+
 test('returned tool failures the chat shows as failed are result_error with a bounded code', () => {
   assert.deepEqual(
     toolObservation({ provider: 'knowledge', error: 'knowledge-unavailable', reason: 'PRIVATE' }, 'knowledge.read'),

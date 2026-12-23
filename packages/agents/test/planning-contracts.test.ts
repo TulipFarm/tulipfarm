@@ -254,6 +254,26 @@ test('a successful report needs every criterion and supporting receipts', () => 
   );
 });
 
+test('a rejected report names the evidence rule it broke', () => {
+  const plan = input();
+  const { nodes } = buildInitialPlan(plan);
+  const complete = nodes.map(node => (node.key === 'agent' ? { ...node, state: 'completed' } : node));
+  const check = { criterion: 0, outcome: 'passed', evidence };
+  const report = (checks, requirements = []) =>
+    planReportSchema.parse({ outcome: 'passed', summary: 'Checked.', checks, requirements });
+  for (const [node, input, reason] of [
+    [complete[0], report([check, check]), 'criterion-unknown'],
+    [complete[0], report([{ ...check, criterion: 5 }]), 'criterion-unknown'],
+    [complete[0], report([]), 'criterion-unproven'],
+    [complete[0], report([{ ...check, evidence: [] }]), 'criterion-unproven'],
+    [complete[1], report([check]), 'requirement-unproven'],
+  ])
+    assert.throws(() => validatePlanReport(node, plan.planning, input, complete), {
+      code: 'planning-evidence',
+      reason,
+    });
+});
+
 test('a limitation report is not success and final verification cannot skip unfinished work', () => {
   const plan = input();
   const { nodes } = buildInitialPlan(plan);
