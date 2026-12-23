@@ -258,6 +258,7 @@ export type ToolInferenceContext = {
   chatFiles?: boolean;
   codingRuns?: boolean;
   browser?: boolean;
+  personalGitHub?: boolean;
   apps?: AppKind | undefined;
   workspaceApps?: 'all' | 'private' | undefined;
   preloadedTools?: readonly string[];
