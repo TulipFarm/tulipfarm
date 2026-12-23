@@ -371,6 +371,18 @@ test('a private app reaches workspace data through the gateway as the person usi
     for (const path of ['/me', '/tables']) expect(await site.call(path), 403);
   });
 
+  await t.test('each person has their own request limit, not one shared by the gateway', async () => {
+    const busy = await openApp();
+    const statuses: number[] = [];
+    for (let sent = 0; sent < 610; sent += 10)
+      statuses.push(
+        ...(await Promise.all(Array.from({ length: 10 }, () => busy.call('/me')))).map(({ status }) => status),
+      );
+    assert.deepEqual([...new Set(statuses)], [200, 429]);
+    assert.equal(statuses.filter(status => status === 200).length, 600);
+    expect(await desk.call('/me'), 200);
+  });
+
   await t.test('losing access to the app ends its access to data', async () => {
     await db.platform.query(`DELETE FROM ${s}.tf_app_grants WHERE app_id = $1`, [desk.id]);
     expect(await desk.call('/tables'), 403);
