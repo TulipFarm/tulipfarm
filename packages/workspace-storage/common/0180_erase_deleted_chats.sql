@@ -182,7 +182,11 @@ BEGIN
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = '{{schema}}.tf_conversations'::regclass;
   PERFORM 1 FROM {{schema}}.tf_conversations
   WHERE id = target AND deleted_at < clock_timestamp() - interval '30 days' AND erased_at IS NULL FOR UPDATE;
-  RETURN FOUND;
+  -- A code session step that is still running writes its text when it ends, at most 8 hours after it started.
+  RETURN FOUND AND NOT EXISTS (SELECT 1 FROM {{schema}}.tf_code_sessions s
+    WHERE s.origin_conversation_id = target AND s.row_id IS NULL AND (s.updated_at > clock_timestamp() - interval '1 day'
+      OR EXISTS (SELECT 1 FROM {{schema}}.tf_code_session_requests r
+        WHERE r.session_id = s.id AND r.answered_at > clock_timestamp() - interval '1 day')));
 END
 $$;
 REVOKE ALL ON FUNCTION {{schema}}.tf_lock_erasable_conversation(uuid) FROM PUBLIC;
@@ -306,6 +310,7 @@ DECLARE
   internals uuid[];
   maintenance uuid[];
   drafts uuid[];
+  sessions uuid[];
   folded jsonb;
 BEGIN
   IF NOT {{schema}}.tf_lock_erasable_conversation(target) THEN
@@ -372,6 +377,14 @@ BEGIN
     redacted_url = regexp_replace(redacted_url, '[?#].*$', '') WHERE turn_id = ANY(turns);
   UPDATE {{schema}}.tf_coding_runs SET task = 'Deleted chat', result = CASE WHEN result IS NOT NULL THEN '{}'::jsonb END,
     pr_title = NULL, pull_checkpoint = NULL WHERE turn_id = ANY(turns);
+  sessions := ARRAY(SELECT id FROM {{schema}}.tf_code_sessions
+    WHERE origin_conversation_id = target AND row_id IS NULL ORDER BY id FOR UPDATE);
+  UPDATE {{schema}}.tf_code_sessions SET title = 'Deleted chat', request = 'Deleted chat', summary = NULL,
+    plan_markdown = NULL, error_message = NULL,
+    stage = CASE WHEN stage IN ('merged', 'failed') THEN stage ELSE 'stopped' END WHERE id = ANY(sessions);
+  DELETE FROM {{schema}}.tf_code_session_steps WHERE session_id = ANY(sessions);
+  DELETE FROM {{schema}}.tf_code_session_requests WHERE session_id = ANY(sessions);
+  DELETE FROM {{schema}}.tf_code_session_terminal_chunks WHERE session_id = ANY(sessions);
   UPDATE {{schema}}.tf_github_action_receipts r SET result = CASE WHEN r.result IS NOT NULL THEN '{}'::jsonb END,
     reconciliation = NULL
   FROM {{schema}}.tf_github_batches b WHERE b.id = r.batch_id AND b.conversation_id = target;

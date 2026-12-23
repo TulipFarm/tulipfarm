@@ -52,6 +52,44 @@ async function setup(t) {
       `BEGIN;SET LOCAL session_replication_role=replica;INSERT INTO ${table(name)} (${Object.keys(row).join(',')}) VALUES (${values.join(',')});COMMIT`,
     );
   };
+  const codeSession = async (chatId: string, stage: string, row: Record<string, unknown> = {}) => {
+    const id = randomUUID();
+    await insertUnlinked('tf_code_sessions', {
+      id,
+      owner_membership_id: w.membershipId,
+      origin_conversation_id: chatId,
+      title: secret,
+      request: secret,
+      agent: 'codex',
+      repository: 'example/repo',
+      base_branch: 'main',
+      session_branch: 'code/session',
+      pull_request_url: 'https://github.com/example/repo/pull/1',
+      stage,
+      summary: secret,
+      plan_markdown: secret,
+      error_message: secret,
+      updated_at: new Date(Date.now() - 2 * 86_400_000),
+      ...row,
+    });
+    await insert('tf_code_session_steps', {
+      id: randomUUID(),
+      session_id: id,
+      stage: 'code',
+      agent: 'codex',
+      outcome: 'done',
+      final_message: secret,
+    });
+    await insert('tf_code_session_requests', {
+      id: randomUUID(),
+      session_id: id,
+      kind: 'merge-approval',
+      payload: { kind: 'merge-approval', summary: secret },
+      decision_digest: hash(id),
+    });
+    await insert('tf_code_session_terminal_chunks', { session_id: id, stage: 'code', stream: 'prompt', chunk: secret });
+    return id;
+  };
   const objects = new Map<string, Buffer>();
   const bytes = {
     putIfAbsent: async (key: string, body: Uint8Array) => {
@@ -447,6 +485,7 @@ async function setup(t) {
       pull_request: true,
       pr_title: secret,
     });
+    const session = await codeSession(id, 'awaiting-merge-approval');
     const batch = randomUUID();
     await insertUnlinked('tf_github_batches', {
       id: batch,
@@ -545,6 +584,7 @@ async function setup(t) {
     );
     await query(`UPDATE ${table('tf_conversations')} SET title=$2 WHERE id=$1`, [id, secret]);
     return {
+      session,
       id,
       turnId,
       saved,
@@ -614,6 +654,7 @@ async function setup(t) {
     files,
     store,
     chat,
+    codeSession,
     insert,
     insertUnlinked,
     sentFile,
@@ -658,6 +699,11 @@ test('a chat deleted over 30 days ago loses its content and keeps only records a
   );
   const [run] = await f.query(`SELECT * FROM ${f.table('tf_coding_runs')} WHERE id=$1`, [chat.calls['coding.run']]);
   assert.deepEqual([run.repository, run.status, run.decision], ['example/repo', 'finished', 'approved']);
+  const [session] = await f.query(`SELECT * FROM ${f.table('tf_code_sessions')} WHERE id=$1`, [chat.session]);
+  assert.deepEqual(
+    [session.repository, session.session_branch, session.pull_request_url, session.stage, session.title],
+    ['example/repo', 'code/session', 'https://github.com/example/repo/pull/1', 'stopped', 'Deleted chat'],
+  );
   const [receipt] = await f.query(`SELECT * FROM ${f.table('tf_github_action_receipts')} WHERE batch_id=$1`, [
     chat.batch,
   ]);
@@ -952,6 +998,65 @@ test('a sent file leaves Files with its chat unless someone used it elsewhere', 
     cases.map(({ name, id, fileId }) => [name, left.has(fileId), stored.includes(`${secret} ${id}`)]),
     cases.map(({ name, keep }) => [name, keep, keep]),
   );
+});
+
+test('a code session keeps its outcome, and one on a table row keeps its text', async t => {
+  const f = await setup(t);
+  const chat = await f.sentFile();
+  const merged = await f.codeSession(chat.id, 'merged');
+  const failed = await f.codeSession(chat.id, 'failed');
+  const onRow = await f.codeSession(chat.id, 'awaiting-merge-approval', {
+    table_id: randomUUID(),
+    row_id: randomUUID(),
+  });
+  const read = async (id: string) => ({
+    session: (await f.query(`SELECT * FROM ${f.table('tf_code_sessions')} WHERE id=$1`, [id]))[0],
+    details: await Promise.all(
+      ['tf_code_session_steps', 'tf_code_session_requests', 'tf_code_session_terminal_chunks'].map(name =>
+        f.query(`SELECT * FROM ${f.table(name)} WHERE session_id=$1`, [id]),
+      ),
+    ),
+  });
+  const before = await read(onRow);
+  await f.remove(chat.id, 31);
+  assert.equal(await f.erasure.sweep(f.w.id), 1);
+
+  assert.deepEqual(await read(onRow), before);
+  for (const [id, stage] of [
+    [merged, 'merged'],
+    [failed, 'failed'],
+  ] as const) {
+    const { session, details } = await read(id);
+    assert.deepEqual([session.stage, session.title, session.summary], [stage, 'Deleted chat', null]);
+    assert.deepEqual(details, [[], [], []]);
+  }
+});
+
+test('a chat waits while its code session is still working', async t => {
+  const f = await setup(t);
+  const chat = await f.sentFile();
+  const session = await f.codeSession(chat.id, 'code', { updated_at: new Date(Date.now() - 8 * 3_600_000) });
+  const title = async () =>
+    (await f.query(`SELECT title FROM ${f.table('tf_code_sessions')} WHERE id=$1`, [session]))[0].title;
+  await f.remove(chat.id, 31);
+  assert.equal(await f.erasure.sweep(f.w.id), 0);
+  assert.equal(await title(), secret);
+
+  await f.query(`UPDATE ${f.table('tf_code_sessions')} SET updated_at=now()-interval '25 hours' WHERE id=$1`, [
+    session,
+  ]);
+  const answered = (hours: number) =>
+    f.query(
+      `UPDATE ${f.table('tf_code_session_requests')} SET answered_at=now()-make_interval(hours => $2) WHERE session_id=$1`,
+      [session, hours],
+    );
+  await answered(8);
+  assert.equal(await f.erasure.sweep(f.w.id), 0, 'an answer sets the session working again');
+  assert.equal(await title(), secret);
+
+  await answered(25);
+  assert.equal(await f.erasure.sweep(f.w.id), 1);
+  assert.equal(await title(), 'Deleted chat');
 });
 
 test('live chats and chats deleted under 30 days ago are untouched', async t => {
