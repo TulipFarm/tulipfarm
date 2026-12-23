@@ -322,6 +322,9 @@ const logOnlyAttributes = new Set([
   'table.generation_xmin',
   'table.catalog_xmin',
   'table.current_xid',
+  'harness.name',
+  'harness.stage',
+  'harness.exit_code',
 ]);
 const errorSitePattern = /^[\w$.<>-]{1,80}@[\w.-]{1,80}:\d{1,6}( < [\w$.<>-]{1,80}@[\w.-]{1,80}:\d{1,6}){0,7}$/;
 const rowIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -384,6 +387,8 @@ function safeAttribute(key: string, value: unknown, logLine = false): boolean {
     if (key.startsWith('github.')) return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
     if (key === 'completion.reason') return typeof value === 'string' && value.length > 0 && value.length <= 240;
     if (key === 'layout.reason') return typeof value === 'string' && value.length > 0 && value.length <= 240;
+    if (key === 'harness.name' || key === 'harness.stage') return safeFailureCode(value);
+    if (key === 'harness.exit_code') return typeof value === 'number' && Number.isSafeInteger(value);
     if (key === 'error.site') return typeof value === 'string' && errorSitePattern.test(value);
     if (key === 'table') return typeof value === 'string' && /^(tf_[a-z0-9_]{1,60}|custom|other)$/.test(value);
     if (key === 'workspace.version') return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
