@@ -2,7 +2,8 @@
 import { z } from 'zod';
 import { asksForPreview, spoken, withoutBuiltBehavior } from './hold-phrases.ts';
 
-const rowChange = /\b(?:rows?|items?|records?|entr(?:y|ies)|lines?)\b/i;
+const rowWord = '(?:rows?|items?|records?|entr(?:y|ies)|lines?)';
+const rowMention = new RegExp(String.raw`\b${rowWord}\b`, 'i');
 const card = /\bcards?\b/i;
 const insert = /\b(?:add|insert|append)\b/i;
 export type RowReviewTurn = {
@@ -27,7 +28,7 @@ function latestRequest(turns: readonly RowReviewTurn[]) {
 export function rowReviewPrefilter(turns: readonly RowReviewTurn[], tables: readonly string[] = []) {
   const { latest, human, claim } = latestRequest(turns);
   const rowContext = (text: string) =>
-    rowChange.test(text) || insert.test(text) || tables.some(table => mentionsTable(text, table));
+    rowMention.test(text) || insert.test(text) || tables.some(table => mentionsTable(text, table));
   if (
     human &&
     rowContext(human) &&
@@ -38,33 +39,64 @@ export function rowReviewPrefilter(turns: readonly RowReviewTurn[], tables: read
   return rowContext(latest) && asksToSeeRowsFirst(latest, tables) ? latest : undefined;
 }
 
-const rowWord = '(?:rows?|items?|records?|entr(?:y|ies)|lines?)';
-const change = '(?:add|insert|append|put|create|prepare|draft|propose)';
-const built = '(?:agent|workflow|automation|app|skill|bot|assistant|routine)s?';
+const rowVerb = '(?:add|insert|append|put|create|prepare|draft|propose)';
+const buildKind = '(?:agent|workflow|automation|app|skill|bot|assistant|routine)s?';
 const buildRequest = new RegExp(
-  String.raw`\b(?:build|create|make|set\s+up|design|write|draft|update|change|edit)\s+(?:(?!(?:tables?|in|into|to|for|\d+|${rowWord})\b)[\w'’-]+\s+){0,5}?${built}\b(?!\s+(?:(?!(?:to|that|which|and)\b)\w+\s+){0,2}?(?:tables?|status|field|column|${rowWord})\b)(?!\s+(?:in|into)\s+[^.!?\n]*\btable\b)`,
+  String.raw`\b(?:build|create|make|set\s+up|design|write|draft|update|change|edit)\s+(?:(?!(?:tables?|in|into|to|for|\d+|${rowWord})\b)[\w'’-]+\s+){0,5}?${buildKind}\b(?!\s+(?:(?!(?:to|that|which|and)\b)\w+\s+){0,2}?(?:tables?|status|field|column|${rowWord})\b)(?!\s+(?:in|into)\s+[^.!?\n]*\btable\b)`,
   'i',
 );
 const severalRows = String.raw`(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[2-9]|\d{2,}|this|these|those|the\s+following)\s+(?:[\w-]+\s+){0,2}?${rowWord}\b`;
+const notBuildPart = String.raw`(?!\s+(?:an?\s+|the\s+|another\s+)?(?:\w+\s+)?(?:step|trigger|field|input|button|page|tool)s?\b)`;
 const separateRows = new RegExp(
   [
-    String.raw`\b(?:also|separately|as\s+well|in\s+addition|plus)\b[^.!?\n]*\b${change}\b(?!\s+(?:an?\s+|the\s+|another\s+)?(?:\w+\s+)?(?:step|trigger|field|input|button|page|tool)s?\b)`,
-    String.raw`\b${change}\s+(?:me\s+)?${severalRows}`,
+    String.raw`\b(?:also|separately|as\s+well|in\s+addition|plus)\b[^.!?\n]*\b${rowVerb}\b${notBuildPart}`,
+    String.raw`\b${rowVerb}\s+(?:me\s+)?${severalRows}`,
     String.raw`\b${rowWord}\b[^.!?\n]*\b(?:for\s+(?:my|our)\s+(?:review|approval)|for\s+me\s+to\s+(?:review|check|approve)|let\s+me\s+(?:review|check|see|approve)|show\s+me)\b`,
     String.raw`\b(?:let\s+me\s+(?:review|check|see|approve)|show\s+me)\b[^.!?\n]*\b${rowWord}\b`,
   ].join('|'),
   'i',
 );
+const joined = String.raw`(?:(?:[,;]\s*|\s)(?:and|then|but)\s+(?:(?:then|also|please)\s+)*)`;
+const whenItRuns = String.raw`\b(?:whenever|when\s+(?:it|an?|the|someone|new)|(?:each|every)\s+(?:time|run|hour|day|morning|evening|week|month|(?:mon|tues|wednes|thurs|fri|satur|sun)day))\b`;
+const rowRequest = String.raw`${rowVerb}\b${notBuildPart}(?=[^.!?\n]*\b(?:${rowWord}|to|in|into)\b)(?![^.!?\n]*${whenItRuns})`;
 const builtDetail = new RegExp(
-  String.raw`\b${built}\s+(?:that|which|to)\b(?:(?!\balso\b|\b${change}\s+(?:me\s+)?${severalRows})[^.!?\n])*`,
+  String.raw`\b${buildKind}\s+(?:(?:that|which)\b(?:(?!\balso\b|\b${rowVerb}\s+(?:me\s+)?${severalRows}|${joined}${rowRequest})[^.!?\n])*|to\b(?:(?!\balso\b|\b${rowVerb}\s+(?:me\s+)?${severalRows}|[,;]\s*(?:and|then)\s+(?:then\s+)?${rowRequest})[^.!?\n])*)`,
   'gi',
 );
+const joinedRowRequest = new RegExp(`${joined}${rowRequest}`, 'i');
+const repeatedRow = new RegExp(String.raw`${joined}${rowVerb}\b[^.!?\n]*${whenItRuns}[^.!?\n]*`, 'gi');
+const openingRowRequest = new RegExp(String.raw`^\s*(?:please\s+)?${rowRequest}`, 'i');
+const holdRow =
+  /\b(?:before\s+(?:you|it|this|that|they|saving|adding|writing|being|any\w*)|let\s+me|show\s+(?:me|it\s+to\s+me)|for\s+(?:my|our)\s+(?:review|approval|confirmation)|for\s+me\s+to|first|(?:wait\s+for|after|with|until|get)\s+my|(?:once|after|until|unless)\s+I|ask\s+me)\b|\b(?:don['’]t|do\s+not)\s+(?:save|add|write)\b/i;
+const buildMention = new RegExp(String.raw`\b${buildKind}\b`, 'i');
+
+function asksForOneRow(text: string) {
+  const sentences = text.split(/(?<=[.!?])\s+|\n+/);
+  return sentences.some((sentence, index) => {
+    const build = buildRequest.exec(sentence);
+    const opening = openingRowRequest.exec(sentence);
+    if (opening && !(build && build.index <= opening.index) && holdRow.test(sentence)) return true;
+    if (!build) return false;
+    const rest = sentence.slice(build.index + build[0].length);
+    const start = joinedRowRequest.exec(rest)?.index;
+    return (
+      start !== undefined &&
+      [rest.slice(start), ...sentences.slice(index + 1).filter(next => !buildMention.test(next))].some(part =>
+        holdRow.test(part),
+      )
+    );
+  });
+}
 
 export const asksToBuild = (turns: readonly RowReviewTurn[]) => {
   const { latest, human, claim } = latestRequest(turns);
   const text = spoken(claim && human ? `${human}\n${latest}` : latest);
   if (!buildRequest.test(text)) return undefined;
-  return separateRows.test(withoutBuiltBehavior(text).replace(builtDetail, ' ')) ? 'with-rows' : 'only';
+  const request = withoutBuiltBehavior(text.replace(repeatedRow, ' ')).replace(
+    builtDetail,
+    match => buildMention.exec(match)![0],
+  );
+  return separateRows.test(request) || asksForOneRow(request) ? 'with-rows' : 'only';
 };
 
 const reviewNoun = String.raw`(?:approvals?|reviews?|confirmation|permission|sign[\s-]?off|ok|go[\s-]?ahead)`;
@@ -72,12 +104,12 @@ const reviewVerb = '(?:approve|review|confirm|check|sign[\\s-]?off)';
 const waiver = new RegExp(
   [
     String.raw`(?<!\b(?:is|was|see|got|have|there)\s+|['’]s\s+)\bno\s+(?:approval|review)\s+cards?\b`,
-    String.raw`\bno\s+(?:(?:further|more|additional|extra)\s+)?${reviewNoun}\s+(?:is\s+)?(?:needed|required|necessary)\b`,
+    String.raw`\bno\s+(?:(?:further|more|additional|extra)\s+)?${reviewNoun}\s+(?:is\s+)?(?:needed|required|necessary)\b(?!\s*\?)`,
     String.raw`\bno\s+need\s+(?:for\s+me\s+)?(?:to\s+${reviewVerb}|(?:to\s+(?:ask|wait)\s+)?for\s+(?:my\s+|an?\s+)?${reviewNoun})\b`,
     String.raw`\bwithout\s+(?:(?:asking|waiting|needing|requiring|getting)\s+(?:me\s+)?(?:for\s+)?)?(?:(?:my|any|an?|the|further)\s+)?${reviewNoun}(?:\s+card)?\b`,
     String.raw`(?:\b(?:do|does)\s+not|\b(?:do|does|need)n['’]t|\bnever)\s+(?:wait|ask|need|require|have)\s+(?:for\s+)?(?:me\s+)?(?:(?:for|to)\s+)?(?:(?:my|any|an?|the|further)\s+)?(?:${reviewNoun}|${reviewVerb})(?:\s+card)?\b`,
     String.raw`\bskip\s+(?:(?:my|any|the)\s+)?${reviewNoun}(?:\s+card)?\b`,
-    String.raw`\bI\s+(?:already\s+|hereby\s+)?approve\b`,
+    String.raw`(?<=(?:^|[,;:]|\b(?:and|but|since|because|yes|yeah|ok))\s*)(?<!\b(?:for\s+(?:all|any|each|every)|always|usually|normally|generally)\b[^.!?\n]*)I\s+(?:already\s+|hereby\s+)?approve(?:\s+(?:it|them|(?:this|that|these|those|the)(?:\s+(?:new\s+)?(?:${rowWord}|change|request))?))?(?=\s*(?:[.,;!)]|$)|\s+(?:and|so)\b)(?![^.!?\n]*\?)`,
   ].join('|'),
   'gi',
 );
@@ -96,17 +128,18 @@ const seeRowsFirst = new RegExp(
   [
     String.raw`(?:^|[.,;:!?\n]\s*|\b(?:and|then|please|just|you|to|also|or)\s+)(?:draft|propose|preview)\s+[\w"'“]`,
     String.raw`\bas\s+(?:an?\s+)?(?:drafts?|proposals?|previews?)\b|\bdrafts?\s+of\b`,
-    String.raw`\b(?:draft|drafted|proposed)\s+(?:\w+\s+){0,2}(?:rows?|items?|records?|entr(?:y|ies)|lines?)\b`,
+    String.raw`\b(?:draft|drafted|proposed)\s+(?:\w+\s+){0,2}${rowWord}\b`,
     String.raw`\bfor\s+(?:(?:my|our|your|a|an)\s+)?${reviewNoun}\b(?!\s+of\b)|\bfor\s+(?:me|us)\s+to\s+${reviewVerb}\b`,
     String.raw`\b(?:my|our)\s+${reviewNoun}\b`,
     String.raw`\b(?:needs?|requires?|get|await|subject\s+to)\s+(?:an?\s+|the\s+)?${reviewNoun}\b|\b${reviewNoun}\s+(?:is\s+)?(?:needed|required|first)\b`,
     String.raw`\b(?:let\s+(?:me|us)|I(?:['’]d|\s+would)?\s+(?:want|like|need)|(?:can|could|may)\s+I|so\s+(?:that\s+)?I\s+can)\b(?!\s+you\b)[^.!?\n]*\b(?:${reviewVerb}|look(?!\s+up\b))\b`,
     String.raw`\b(?:ask|check\s+with|confirm\s+with|past)\s+(?:me|us)\b`,
     String.raw`(?:\b(?:not|never)|n['’]t)\s+(?:(?:yet|been)\s+)*(?:approved|reviewed|checked|confirmed|signed\s+off)\b`,
+    String.raw`\b(?:is|are|was|were|has|have)\s+(?:it|this|that|they|these|those|I|the\s+${rowWord})\b[^.!?\n]*\b(?:approved|reviewed|checked|confirmed)\b[^.!?\n]*\?`,
     String.raw`\b(?:review|approval)\s+cards?\b`,
     String.raw`\b(?:after|once|until|till|unless|when|if|before)\b[^.!?\n,;]*\b(?:review|approv|confirm|check|sign|ok)\w*`,
     String.raw`\b(?:to|must|should|has|have)\s+be\s+(?:approved|reviewed|checked|confirmed|signed\s+off)\b`,
-    String.raw`\b(?:before|until|till)\s+(?:you|it|this|that|these|those|they|we|I|my|any\w*|being|\w+ing|the\s+(?:new\s+)?(?:rows?|items?|records?|entr(?:y|ies)|lines?))\b`,
+    String.raw`\b(?:before|until|till)\s+(?:you|it|this|that|these|those|they|we|I|my|any\w*|being|\w+ing|the\s+(?:new\s+)?${rowWord})\b`,
     String.raw`\b${reviewVerb}\b[^.!?\n]*\bfirst\b`,
   ].join('|'),
   'i',
@@ -117,7 +150,7 @@ const rowContent =
   /\b(?:called|named|titled)\s+[^.!?\n,;]*|(?<!\b(?:note|important|reminder|please|also|first|wait|careful|thing))\s*:(?=\s)[^.!?\n]*/gi;
 
 function asksToSeeRowsFirst(text: string, tables: readonly string[]) {
-  const own = tables
+  const requestText = tables
     .reduce(
       (rest, table) =>
         rest.replace(
@@ -135,10 +168,10 @@ function asksToSeeRowsFirst(text: string, tables: readonly string[]) {
     )
     .join('\n');
   return (
-    asksForPreview(own) ||
-    seeRowsFirst.test(own) ||
-    (/\bfirst\b/i.test(own) && showFirst.test(own)) ||
-    possibleReview.test(own.replace(rowContent, ' '))
+    asksForPreview(requestText) ||
+    seeRowsFirst.test(requestText) ||
+    (/\bfirst\b/i.test(requestText) && showFirst.test(requestText)) ||
+    possibleReview.test(requestText.replace(rowContent, ' '))
   );
 }
 
@@ -153,7 +186,7 @@ function reviewClaim(text: string) {
           .some(
             clause =>
               /\b(?:review\w*|approv\w*|propos\w*|draft\w*)\b/i.test(clause) &&
-              (rowChange.test(clause) || card.test(clause)) &&
+              (rowMention.test(clause) || card.test(clause)) &&
               !/\b(?:no|not|never|nothing|cannot|unable|without)\b|n['’]t\b/i.test(clause),
           ),
     );

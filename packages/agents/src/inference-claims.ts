@@ -1061,6 +1061,13 @@ export function rowReviewReceipt(result: ToolResult, items: readonly LoopItem[])
   }
 }
 
+export const otherCardInReply = (items: readonly LoopItem[]) =>
+  items.some(
+    item =>
+      item.kind === 'results' &&
+      item.results.some(result => madeCard(result) && (result.reviewPending || !rowReviewReceipt(result, items))),
+  );
+
 export function rowReviewClarification(candidate: string, items: readonly LoopItem[]) {
   if (!asksAboutTable(candidate) || !/\bwhich\b/i.test(candidate) || tableIdQuestion(candidate)) return false;
   if (/\b(?:permission|allow|read|inspect|schema)\b/i.test(candidate)) return false;

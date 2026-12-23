@@ -1932,6 +1932,23 @@ test('a request for a workflow and rows still needs the row card and never denie
   );
 });
 
+test('a build the wording check does not recognise still never denies its workflow card', async t => {
+  const built = await buildWithRowCheck(
+    t,
+    [
+      {
+        role: 'user',
+        text: 'Set up an automated quote flow that asks me to confirm and adds a row to Quotes.',
+      },
+    ],
+    [draftWorkflow, { text: workflowReply }],
+  );
+  assert.equal(
+    built.text,
+    "I couldn't prepare the review card for the rows, so no rows were changed. Ask me to try again. The other card in this chat is not affected.",
+  );
+});
+
 for (const model of ['grok-4.3', 'Kimi-K2.6'])
   for (const sse of [false, true])
     test(`${model} ${sse ? 'SSE' : 'JSON'} keeps the page answer beside the receipt-based row outcome`, async t => {

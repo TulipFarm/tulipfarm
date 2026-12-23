@@ -14,6 +14,9 @@ test('approval that was already given or never needed is not a request to review
   for (const text of [
     "Add this row to Quotes, it's already approved: Harbour Foods, 1,200.",
     'Add this row to Quotes. I approve it.',
+    'Add this row to Quotes. I already approve.',
+    'I approve the row, add it to Quotes.',
+    'Add these rows to Quotes, I approve these.',
     'Add a row to Quotes, no approval needed.',
     'Add these rows to Quotes without asking for my approval.',
     'Add a row to Quotes and don’t wait for my approval.',
@@ -48,6 +51,15 @@ test('a real or unclear request to see rows first still asks for the review card
     'Add a row to Quotes. It still has to be approved.',
     'Add the row to Quotes, I haven’t approved it yet.',
     'Run the Quotes rows past me first.',
+    'Add a row to Quotes. Do I approve it first?',
+    'Should I approve the row before it goes into Quotes?',
+    'Add a row to Quotes. Should I approve it?',
+    'Add a row to Quotes. I approve it, right?',
+    'Add a row to Quotes. I approve all rows manually.',
+    'Add a row to Quotes. I approve these by hand.',
+    'Add a row to Quotes. For every row, I approve it.',
+    'Add a row to Quotes. Make sure I approve it.',
+    'Add a row to Quotes. Is it already approved?',
   ])
     assert.equal(rowReviewPrefilter([{ role: 'user', text }], ['Quotes']), text, text);
 });
@@ -61,6 +73,9 @@ test('building something that changes rows later is told apart from asking for r
     'Set up an automation. Ask me to confirm, then add a row to Quotes.',
     'Build a workflow and also add a step that creates a row.',
     'Build a workflow called "Draft three rows for my review".',
+    'Build a workflow called Request a quote. Ask me to confirm, then add the request to Quotes. Show me the workflow first.',
+    'Build a workflow and add a row to Quotes whenever it runs, then wait for my approval.',
+    'Build a workflow to read emails and add a row to Quotes for my approval.',
   ])
     assert.equal(kind(text), 'only', text);
   for (const text of [
@@ -69,6 +84,12 @@ test('building something that changes rows later is told apart from asking for r
     'Create an agent that answers quotes. Also add Harbour Foods to Quotes, but let me approve it first.',
     'Build a workflow that emails me and add these rows to Quotes for review.',
     'Create an agent. Add a row to Quotes for my review.',
+    'Build a workflow called Request a quote, and add a row to Quotes for Harbour Foods before you save it.',
+    'Build a workflow called Request a quote, then add a row to Quotes for Harbour Foods and show me first.',
+    'Create an agent and add Harbour Foods to Quotes, but let me approve it first.',
+    'Build a workflow that emails me, and add a row to Quotes for my review.',
+    'Build a workflow and add a row to Quotes for Harbour Foods. Let me review it first.',
+    'Add a row to Quotes for Harbour Foods before you save it, then build a workflow.',
   ])
     assert.equal(kind(text), 'with-rows', text);
   for (const text of [
