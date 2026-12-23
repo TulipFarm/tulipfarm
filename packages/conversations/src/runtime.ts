@@ -114,6 +114,7 @@ import {
   turnFilesDeadlineMs,
   type AnswerLayout,
   type ConversationPlanning,
+  type EndedReply,
   type ConversationReply,
   type ConversationReplyOutcome,
   type ConversationRuntime,
@@ -158,6 +159,11 @@ export {
   type ResumeExternalAction,
   type ResumeMcpAction,
 } from './runtime-helpers.ts';
+
+const endedReplyText: Record<EndedReply, string> = {
+  'turn-superseded': 'This reply stopped because you sent a newer message.',
+  'plan-budget': 'This reply stopped because the plan reached its budget.',
+};
 
 export function createConversationExecutor(
   runtime: ConversationRuntime,
@@ -1037,7 +1043,6 @@ export function createConversationExecutor(
     creditFailure = false,
     modelFailure?: ModelFailure,
     denied = false,
-    planningFailure?: 'plan-budget',
     cause?: string,
     onTitle?: TitleListener,
   ): Promise<'retry' | 'failed' | 'stale'> {
@@ -1061,7 +1066,6 @@ export function createConversationExecutor(
       const exhausted =
         creditFailure ||
         denied ||
-        planningFailure !== undefined ||
         (modelFailure !== undefined && terminalModelFailures.has(modelFailure)) ||
         (cause !== undefined && terminalReplyCauses.has(cause)) ||
         turn.attempts >= attemptLimit(modelFailure);
@@ -1070,15 +1074,14 @@ export function createConversationExecutor(
         [
           turn.id,
           exhausted ? 'failed' : 'queued',
-          planningFailure ??
-            (creditFailure
-              ? 'credits-exhausted'
-              : (modelFailure ??
-                (denied
-                  ? cause === 'source-changed' || cause === 'source-limit'
-                    ? cause
-                    : 'access-denied'
-                  : (cause ?? (exhausted ? 'attempts-exhausted' : 'transient-failure'))))),
+          creditFailure
+            ? 'credits-exhausted'
+            : (modelFailure ??
+              (denied
+                ? cause === 'source-changed' || cause === 'source-limit'
+                  ? cause
+                  : 'access-denied'
+                : (cause ?? (exhausted ? 'attempts-exhausted' : 'transient-failure')))),
           Math.min(30, 2 ** turn.attempts),
         ],
       );
@@ -1096,7 +1099,11 @@ export function createConversationExecutor(
     return result;
   }
 
-  async function endSuperseded(fence: ReplyFence, onTitle?: TitleListener): Promise<'completed' | 'stale'> {
+  async function endReply(
+    fence: ReplyFence,
+    ended: EndedReply,
+    onTitle?: TitleListener,
+  ): Promise<'completed' | 'stale'> {
     let titleRevision: number | undefined;
     const result = await finalTransaction(fence, async tx => {
       titleRevision = undefined;
@@ -1112,9 +1119,9 @@ export function createConversationExecutor(
         !turn.lease_live
       )
         return 'stale';
-      const plan = await planning?.finish?.(tx, fence);
-      if (plan?.kind === 'continue') throw new Error('superseded-plan-continued');
-      const text = plan?.text ?? 'This reply stopped because you sent a newer message.';
+      const plan = await planning?.finish?.(tx, fence, ended);
+      if (plan?.kind === 'continue') throw new Error('ended-plan-continued');
+      const text = plan?.text ?? endedReplyText[ended];
       await finishTurn(tx, fence, await saveStatusReply(tx, fence, chat.next_message_sequence, text));
       await recordConversationActivity(tx, fence.conversationId);
       if (turn.accepted_sequence === 1 && needsGeneratedTitle(chat)) titleRevision = chat.title_revision;
@@ -1491,7 +1498,7 @@ export function createConversationExecutor(
                 typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined,
               ) ?? (error instanceof Error ? modelErrorClass(error.message) : undefined);
             const origin = errorAttributes(error)['error.origin'];
-            const report = (level: 'info' | 'warn' | 'error', endedCode?: 'turn-superseded' | 'reply-stopped') => {
+            const report = (level: 'info' | 'warn' | 'error', endedCode?: EndedReply | 'reply-stopped') => {
               const reported = endedCode ?? code;
               log(level, 'activity', endedCode ? 'call_completed' : 'call_failed', {
                 operation: 'conversation.reply',
@@ -1514,17 +1521,18 @@ export function createConversationExecutor(
             const current = fence;
             const modelFailure = modelFailureSchema.safeParse(error instanceof Error ? error.message : null);
             const denied = error instanceof AccessDenied && !(error instanceof SourceAuthorizationUnavailable);
+            const ended: EndedReply | undefined =
+              error instanceof TurnSuperseded ? 'turn-superseded' : planning?.failure?.(error)?.code;
             let result: 'completed' | 'retry' | 'failed' | 'stale';
             try {
               result =
-                error instanceof TurnSuperseded
-                  ? await endSuperseded(current, onTitle)
+                ended !== undefined
+                  ? await endReply(current, ended, onTitle)
                   : await fail(
                       current,
                       error instanceof CreditsExhausted,
                       modelFailure.success ? modelFailure.data : undefined,
                       denied,
-                      planning?.failure?.(error)?.code,
                       replyFailureCause(error),
                       onTitle,
                     );
@@ -1535,7 +1543,7 @@ export function createConversationExecutor(
             const stopped =
               result === 'stale' &&
               (await transaction(current.workspaceId, tx => replyCancelled(tx, current.turnId)).catch(() => false));
-            if (result === 'completed') report('info', 'turn-superseded');
+            if (result === 'completed') report('info', ended);
             else if (stopped) report('info', 'reply-stopped');
             else report(result === 'stale' ? 'warn' : 'error');
             await noteCancelled(current, result);
