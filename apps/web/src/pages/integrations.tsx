@@ -543,13 +543,26 @@ function Registry({
   choose: (entry: CatalogEntry) => void;
   clear: () => void;
 }) {
-  const read = useMcpCatalog(api, search, '');
+  const read = useMcpCatalog(api, search);
   if (read.state.kind === 'loading')
     return (
       <div role="status" aria-label="Searching the MCP Registry" className="space-y-2">
         <Skeleton />
         <Skeleton />
       </div>
+    );
+  if (read.state.kind === 'error')
+    return (
+      <StatePanel
+        kind="error"
+        heading="h3"
+        title="Couldn’t search the MCP Registry"
+        description="Search again, or select “Add custom integration” to use the server’s URL."
+      >
+        <Button variant="outline" onClick={() => void read.refresh()}>
+          Search again
+        </Button>
+      </StatePanel>
     );
   if (read.state.kind !== 'ready') return null;
   const entries = read.state.data.entries
@@ -563,7 +576,7 @@ function Registry({
         heading="h3"
         icon={PlugIcon}
         title={`No apps match “${search}”`}
-        description="Try another name, or add the server by its URL below."
+        description="Try another name, or select “Add custom integration” to use the server’s URL."
       >
         <Button variant="outline" onClick={clear}>
           Clear search

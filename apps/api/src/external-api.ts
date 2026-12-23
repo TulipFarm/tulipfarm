@@ -9,7 +9,7 @@ import { createTableService } from '@tulipfarm/tables/service';
 import type { createFiles } from '@tulipfarm/files';
 import type { WorkspaceRuntime } from '@tulipfarm/workspaces/storage';
 import type { AccessTokenScope } from './access-token-secret.ts';
-import type { TokenPrincipal } from './access-tokens.ts';
+import type { ExternalPrincipal } from './access-tokens.ts';
 import { ExternalApiError, publicError } from './public-errors.ts';
 import { createRecordRequests } from './table-record-requests.ts';
 
@@ -69,13 +69,13 @@ export function createExternalApi(dependencies: {
   const agents = createSavedAgentService(runtime);
   const tasks = createAgentTasks(runtime, dependencies.claimMcpSelection);
 
-  const scope = (principal: TokenPrincipal, needed: AccessTokenScope) => {
+  const scope = (principal: ExternalPrincipal, needed: AccessTokenScope) => {
     if (!principal.scopes.has(needed))
       throw new ExternalApiError(403, 'insufficient-scope', `This token needs the ${needed} scope.`);
   };
-  const tableAllowed = (principal: TokenPrincipal, tableId: string) =>
+  const tableAllowed = (principal: ExternalPrincipal, tableId: string) =>
     principal.tableIds === null || principal.tableIds.has(tableId.toLowerCase());
-  const table = (principal: TokenPrincipal, tableId: string) => {
+  const table = (principal: ExternalPrincipal, tableId: string) => {
     if (!rowIdSchema.safeParse(tableId).success || !tableAllowed(principal, tableId))
       throw new ExternalApiError(404, 'not-found');
     return tableId.toLowerCase();
@@ -84,10 +84,10 @@ export function createExternalApi(dependencies: {
     if (!dependencies.files) throw new ExternalApiError(404, 'files-unavailable');
     return dependencies.files;
   };
-  const revision = async (principal: TokenPrincipal, tableId: string) =>
+  const revision = async (principal: ExternalPrincipal, tableId: string) =>
     (await tables.describe(principal.workspaceId, principal.userId, { tableId })).revision;
 
-  async function task(principal: TokenPrincipal, taskId: string, waitSeconds = 0, signal?: AbortSignal) {
+  async function task(principal: ExternalPrincipal, taskId: string, waitSeconds = 0, signal?: AbortSignal) {
     scope(principal, 'agents:run');
     const id = rowIdSchema.parse(taskId);
     const deadline = Date.now() + Math.min(Math.max(waitSeconds, 0), 60) * 1000;
@@ -121,7 +121,7 @@ export function createExternalApi(dependencies: {
     scope,
 
     async listTables(
-      principal: TokenPrincipal,
+      principal: ExternalPrincipal,
       input: { after?: string | undefined; search?: string | undefined; limit?: number | undefined },
     ) {
       scope(principal, 'tables:read');
@@ -143,7 +143,7 @@ export function createExternalApi(dependencies: {
       };
     },
 
-    async describeTable(principal: TokenPrincipal, tableId: string) {
+    async describeTable(principal: ExternalPrincipal, tableId: string) {
       scope(principal, 'tables:read');
       const described = await tables.describe(principal.workspaceId, principal.userId, {
         tableId: table(principal, tableId),
@@ -151,7 +151,7 @@ export function createExternalApi(dependencies: {
       return { id: described.id, revision: described.revision, definition: described.definition };
     },
 
-    async queryRows(principal: TokenPrincipal, tableId: string, query: unknown) {
+    async queryRows(principal: ExternalPrincipal, tableId: string, query: unknown) {
       scope(principal, 'tables:read');
       const id = table(principal, tableId);
       const parsed = queryRowsSchema.parse(query ?? {});
@@ -163,7 +163,7 @@ export function createExternalApi(dependencies: {
       return { rows: page.records, total: count(page.total), nextCursor: page.nextCursor };
     },
 
-    async getRow(principal: TokenPrincipal, tableId: string, rowId: string) {
+    async getRow(principal: ExternalPrincipal, tableId: string, rowId: string) {
       scope(principal, 'tables:read');
       const id = table(principal, tableId);
       const recordId = rowIdSchema.parse(rowId);
@@ -176,7 +176,7 @@ export function createExternalApi(dependencies: {
       return row;
     },
 
-    async createRows(principal: TokenPrincipal, tableId: string, key: string, input: unknown) {
+    async createRows(principal: ExternalPrincipal, tableId: string, key: string, input: unknown) {
       scope(principal, 'tables:write');
       const id = table(principal, tableId);
       const idempotencyKey = idempotencyKeySchema.parse(key);
@@ -206,7 +206,7 @@ export function createExternalApi(dependencies: {
       return { results };
     },
 
-    async updateRow(principal: TokenPrincipal, tableId: string, rowId: string, key: string, input: unknown) {
+    async updateRow(principal: ExternalPrincipal, tableId: string, rowId: string, key: string, input: unknown) {
       scope(principal, 'tables:write');
       const id = table(principal, tableId);
       const recordId = rowIdSchema.parse(rowId);
@@ -224,7 +224,7 @@ export function createExternalApi(dependencies: {
       });
     },
 
-    async deleteRow(principal: TokenPrincipal, tableId: string, rowId: string, key: string, input: unknown) {
+    async deleteRow(principal: ExternalPrincipal, tableId: string, rowId: string, key: string, input: unknown) {
       scope(principal, 'tables:write');
       const id = table(principal, tableId);
       const recordId = rowIdSchema.parse(rowId);
@@ -242,7 +242,7 @@ export function createExternalApi(dependencies: {
     },
 
     async requestStatus(
-      principal: TokenPrincipal,
+      principal: ExternalPrincipal,
       tableId: string,
       input: { key: string; kind: 'create' | 'update' | 'delete'; index?: number | undefined },
     ) {
@@ -254,7 +254,7 @@ export function createExternalApi(dependencies: {
     },
 
     async listFiles(
-      principal: TokenPrincipal,
+      principal: ExternalPrincipal,
       input: { parentId?: string | null | undefined; query?: string | undefined; after?: string | undefined },
     ) {
       scope(principal, 'files:read');
@@ -267,18 +267,18 @@ export function createExternalApi(dependencies: {
       return { ...page, nextCursor: next };
     },
 
-    async getFile(principal: TokenPrincipal, fileId: string) {
+    async getFile(principal: ExternalPrincipal, fileId: string) {
       scope(principal, 'files:read');
       return files().read(principal.workspaceId, principal.userId, rowIdSchema.parse(fileId));
     },
 
-    async downloadFile(principal: TokenPrincipal, fileId: string, signal: AbortSignal) {
+    async downloadFile(principal: ExternalPrincipal, fileId: string, signal: AbortSignal) {
       scope(principal, 'files:read');
       return files().download(principal.workspaceId, principal.userId, rowIdSchema.parse(fileId), signal);
     },
 
     async uploadFile(
-      principal: TokenPrincipal,
+      principal: ExternalPrincipal,
       key: string,
       input: { name: string; mediaType: string; parentId?: string | null | undefined },
       bytes: Buffer,
@@ -298,7 +298,7 @@ export function createExternalApi(dependencies: {
       );
     },
 
-    async listAgents(principal: TokenPrincipal, input: { after?: string | undefined; search?: string | undefined }) {
+    async listAgents(principal: ExternalPrincipal, input: { after?: string | undefined; search?: string | undefined }) {
       scope(principal, 'agents:run');
       const page = await agents.list(principal.workspaceId, principal.userId, {
         ...(input.after ? { after: input.after } : {}),
@@ -308,7 +308,7 @@ export function createExternalApi(dependencies: {
       return { agents: page.agents.map(agent => ({ id: agent.id, name: agent.name })), nextCursor: page.nextCursor };
     },
 
-    async runAgent(principal: TokenPrincipal, agentId: string, key: string, input: unknown) {
+    async runAgent(principal: ExternalPrincipal, agentId: string, key: string, input: unknown) {
       scope(principal, 'agents:run');
       const { text } = runAgentSchema.parse(input);
       const id = rowIdSchema.parse(agentId);

@@ -61,6 +61,7 @@ import {
   definitionViewSchema,
   operationsOverviewSchema,
   runDetailSchema,
+  type RunDetail,
   type workflowPersonSchema,
 } from '@tulipfarm/workflows/contracts';
 
@@ -154,15 +155,29 @@ export function registerWorkflows(
       return reply.code(500).send({ error: 'workflow-operation-failed' });
     });
     const service = dependencies.service;
-    async function nameActor<T extends { actor: z.infer<typeof workflowPersonSchema> | null }>(result: T): Promise<T> {
-      if (result.actor && dependencies.identity) {
-        const person = (
-          await dependencies.identity.query('SELECT name FROM app.users WHERE id=$1', [result.actor.userId])
-        ).rows[0];
-        result.actor.name = person ? z.string().parse(person.name) : 'Former workspace member';
+    async function namePeople<T>(
+      result: T,
+      candidates: (z.infer<typeof workflowPersonSchema> | null | undefined)[],
+    ): Promise<T> {
+      const people = candidates.filter(person => !!person);
+      if (people.length && dependencies.identity) {
+        const names = new Map(
+          z
+            .array(z.object({ id: z.string(), name: z.string() }))
+            .parse(
+              (
+                await dependencies.identity.query('SELECT id,name FROM app.users WHERE id=ANY($1)', [
+                  [...new Set(people.map(person => person.userId))],
+                ])
+              ).rows,
+            )
+            .map(person => [person.id, person.name]),
+        );
+        for (const person of people) person.name = names.get(person.userId) ?? 'Former workspace member';
       }
       return result;
     }
+    const responders = (run: Pick<RunDetail['run'], 'steps'>) => run.steps.map(step => step.respondedBy);
     const base = '/workspaces/:workspaceId/workflows';
     routes.get(
       `${base}/calendar`,
@@ -476,7 +491,8 @@ export function registerWorkflows(
       async (request, reply) => {
         reply.header('Cache-Control', 'no-store');
         const { workspaceId, workflowId } = workflow.parse(request.params);
-        return nameActor(await service.definition(workspaceId, user(request), workflowId, request.query));
+        const result = await service.definition(workspaceId, user(request), workflowId, request.query);
+        return namePeople(result, [result.actor]);
       },
     );
     routes.put(
@@ -612,9 +628,10 @@ export function registerWorkflows(
           querystring: json(runHistoryQuerySchema),
         },
       },
-      request => {
+      async request => {
         const { workspaceId, workflowId } = workflow.parse(request.params);
-        return service.history(workspaceId, user(request), workflowId, request.query);
+        const page = await service.history(workspaceId, user(request), workflowId, request.query);
+        return namePeople(page, page.runs.flatMap(responders));
       },
     );
     routes.get(
@@ -631,7 +648,8 @@ export function registerWorkflows(
       async (request, reply) => {
         reply.header('Cache-Control', 'no-store');
         const { workspaceId, workflowId, runId } = run.parse(request.params);
-        return nameActor(await service.runDetail(workspaceId, user(request), workflowId, runId));
+        const result = await service.runDetail(workspaceId, user(request), workflowId, runId);
+        return namePeople(result, [result.actor, ...responders(result.run)]);
       },
     );
     const response = z.strictObject({ stepId: z.string().max(48), responseId: idSchema, output: payloadSchema });

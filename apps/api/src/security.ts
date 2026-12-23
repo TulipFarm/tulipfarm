@@ -159,6 +159,7 @@ export function registerSecurity(app: FastifyInstance, webOrigin: string) {
       reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
       const operation = request.routeOptions.schema?.operationId;
       if (operation && unlimited.has(operation)) return;
+      if (request.routeOptions.url?.startsWith('/v1/private-app-api/')) return;
       const authority = admission;
       const peer = request.raw.socket.remoteAddress;
       const forwarded = request.headers['x-forwarded-for'];

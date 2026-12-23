@@ -137,10 +137,12 @@ export function buildAppAgentsMd(input: {
           '## TulipFarm Private App API',
           '- Call workspace capabilities on the same origin under `/_tulipfarm/v1/*`:',
           '  - `GET /_tulipfarm/v1/me` — current viewer identity and app role',
-          '  - `/_tulipfarm/v1/tables/*` — workspace tables and rows (scoped to the viewer)',
-          '  - `/_tulipfarm/v1/files/*` — workspace files (scoped to the viewer)',
-          '  - `GET|POST /_tulipfarm/v1/workflows/*` — read and trigger workflows',
-          '  - `GET|POST /_tulipfarm/v1/agents/*` — read and invoke workspace agents',
+          '  - `/tables` — list tables; read, add, change and delete rows',
+          '  - `/files` — list, download and upload files',
+          '  - `/workflows` — list workflows, start one and follow its runs',
+          '  - `/agents` — list agents, give one a task and read its reply',
+          '- Use only the endpoints and request bodies listed in section 3 of `.agents/skills/app-authoring/references/platform-and-recipes.md`. Any other path is refused.',
+          '- Send a new `Idempotency-Key` header with every write, and reuse it only to retry that same write.',
           '- Never store secrets or admin tokens in client code. All requests run as the signed-in viewer.',
         ].join('\n')
       : [

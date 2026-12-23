@@ -103,9 +103,6 @@ test('the public listener owns conversation reads and the history candidate matc
     TEMPORAL_ADDRESS: '127.0.0.1:1',
     WORKSPACE_CONFIRMATION_REGISTRY_DATABASE_URL: db.login(item, 'confirmation'),
   });
-  t.mock.module('../src/workspace-mcp-catalog.ts', {
-    namedExports: { workspaceMcpCatalog: () => undefined, registerWorkspaceMcpCatalogRefresh: () => {} },
-  });
   const { buildApp } = await import('../src/app.ts');
   app = buildApp({ agentModel: null });
   let hits = 0;

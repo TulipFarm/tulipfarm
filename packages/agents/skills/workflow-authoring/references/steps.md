@@ -8,7 +8,7 @@ A value is `{"kind":"literal","value"}`, `{"kind":"input","path":[]}`, or `{"kin
 
 ## Basic steps
 
-- `{"id","kind":"human","prompt","timeoutSeconds":60 to 2592000}` asks a person to respond.
+- `{"id","kind":"human","prompt","timeoutSeconds":60 to 2592000}` asks a person to approve, decline, or comment. Declining outputs `"approved":false` and ends the run as declined, so no later step runs. For "ask me first, then do it", put the action after this step and add no condition. To do something else on a decline, add a later `condition` that reads the step's `["approved"]` and list those steps in `otherwise`.
 - `{"id","kind":"delay","seconds"}`
 - `{"id","kind":"wait-until","at":value holding an ISO datetime}`
 - `{"id","kind":"transform","fields":{name:value}}`

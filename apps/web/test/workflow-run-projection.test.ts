@@ -71,6 +71,11 @@ test('a run status never invents active, failed or completed steps', () => {
     assert.equal(states.last, 'unknown', status);
     assert.equal(Object.values(states).includes('active'), false);
   }
+  assert.deepEqual(workflowRunStates(detail(steps, 'declined', [receipt('first')])), {
+    $trigger: 'completed',
+    first: 'completed',
+    last: 'skipped',
+  });
   const waiting = workflowRunStates(detail(steps, 'waiting', [receipt('first', {}, 'waiting')]));
   assert.equal(waiting.first, 'waiting');
   assert.equal(waiting.last, 'pending');

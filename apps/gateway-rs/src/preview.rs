@@ -16,7 +16,8 @@ use serde::Deserialize;
 use tokio::sync::{Mutex, oneshot};
 use tulipfarm_apps::{
     AppHost, AppHostError, DraftServer, HostEndpoint, HostMatch, PREVIEW_SESSION_SECONDS,
-    PreviewAccessResult, PreviewBuild, PreviewSession, PreviewTarget, preview_key_of,
+    PreviewAccessResult, PreviewBuild, PreviewSession, PreviewTarget, is_private_app_api_path,
+    preview_key_of,
 };
 use tulipfarm_db::DbError;
 use uuid::Uuid;
@@ -26,6 +27,7 @@ use crate::http::{
     Client, GatewayBody, GatewayResponse, RateLimiter, empty_body, full_body, header_str,
     request_boundary_error,
 };
+use crate::private_api::{PrivateApi, handle_private_api};
 use crate::relay::{
     Answer, CACHE_ENTRIES, DEFAULT_KEEPALIVE, Destination, GuardedBody, Relay, RelayRequest,
     RelayResult, UpgradeRelayResult, answer_response, raw_answer_response, raw_status_response,
@@ -76,6 +78,7 @@ pub struct PreviewGatewayDependencies {
     pub store: Arc<dyn PreviewStore>,
     pub objects: Arc<dyn PreviewObjects>,
     pub host: Arc<dyn AppHost>,
+    pub private_api: Option<PrivateApi>,
     pub wake_budget: Duration,
     pub recheck_interval: Duration,
 }
@@ -96,6 +99,7 @@ impl PreviewGatewayDependencies {
             store,
             objects,
             host,
+            private_api: None,
             wake_budget: Duration::from_secs(30),
             recheck_interval: Duration::from_secs(15),
         }
@@ -292,10 +296,11 @@ enum Access {
         title: &'static str,
     },
     Files {
+        session: PreviewSession,
         build: Option<PreviewBuild>,
     },
     Server {
-        app_id: Uuid,
+        session: PreviewSession,
         host: DraftServer,
     },
 }
@@ -340,6 +345,7 @@ pub struct PreviewGateway {
     store: Arc<dyn PreviewStore>,
     objects: Arc<dyn PreviewObjects>,
     host: Arc<dyn AppHost>,
+    private_api: Option<PrivateApi>,
     recheck_interval: Duration,
     check_timeout: Duration,
     manifests: Mutex<ManifestCache>,
@@ -357,6 +363,7 @@ impl PreviewGateway {
             store: deps.store,
             objects: deps.objects,
             host: deps.host,
+            private_api: deps.private_api,
             recheck_interval: deps.recheck_interval,
             check_timeout,
             manifests: Mutex::new(ManifestCache {
@@ -409,11 +416,12 @@ impl PreviewGateway {
                 status: StatusCode::NOT_FOUND,
                 title: "There is no draft at this address",
             }),
-            PreviewAccessResult::Ok(PreviewTarget::Files { build }) => Ok(Access::Files { build }),
-            PreviewAccessResult::Ok(PreviewTarget::Server { host }) => Ok(Access::Server {
-                app_id: session.app_id,
-                host,
-            }),
+            PreviewAccessResult::Ok(PreviewTarget::Files { build }) => {
+                Ok(Access::Files { session, build })
+            }
+            PreviewAccessResult::Ok(PreviewTarget::Server { host }) => {
+                Ok(Access::Server { session, host })
+            }
         }
     }
 
@@ -597,11 +605,19 @@ impl PreviewGateway {
             Err(err) => return self.error_response(&err),
         };
 
+        if is_private_app_api_path(&path)
+            && let Access::Files { session, .. } | Access::Server { session, .. } = &found
+        {
+            return handle_private_api(self.private_api.as_ref(), req, session, &self.shell_origin)
+                .await;
+        }
+
         match found {
             Access::Denied { status, title } => {
                 page_response(&self.shell_origin, status, title, None, None, &[])
             }
-            Access::Server { app_id, host } => {
+            Access::Server { session, host } => {
+                let app_id = session.app_id;
                 let host_ref = match host {
                     DraftServer::Ready { host_ref } => host_ref,
                     DraftServer::Starting => {
@@ -713,7 +729,7 @@ impl PreviewGateway {
                     }
                 }
             }
-            Access::Files { build } => {
+            Access::Files { build, .. } => {
                 if method != Method::GET && method != Method::HEAD {
                     return page_response(
                         &self.shell_origin,
@@ -922,17 +938,18 @@ impl PreviewGateway {
                 return raw_status_response(StatusCode::SERVICE_UNAVAILABLE, None);
             }
         };
-        let (app_id, host_ref) = match found {
+        let (session, host_ref) = match found {
             Access::Denied { status, .. } => return raw_status_response(status, None),
             Access::Files { .. } => return raw_status_response(StatusCode::NOT_FOUND, None),
             Access::Server {
-                app_id,
+                session,
                 host: DraftServer::Ready { host_ref },
-            } => (app_id, host_ref),
+            } => (session, host_ref),
             Access::Server { .. } => {
                 return raw_status_response(StatusCode::SERVICE_UNAVAILABLE, None);
             }
         };
+        let app_id = session.app_id;
 
         let dest = DraftDestination {
             app_id,

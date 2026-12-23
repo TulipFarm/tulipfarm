@@ -44,11 +44,13 @@ import { publicationSeed, recordParse } from './media.ts';
 import {
   createProviderKnowledgeCore,
   deterministicUuid as identity,
+  failureRetryMs,
   knowledgeTable as table,
   readMarkdownOriginal,
   sha256Digest as digest,
   type KnowledgeRuntime as Runtime,
   type KnowledgeTx as Tx,
+  unlinkedFailures,
 } from './provider-common.ts';
 
 const markSchema = z.strictObject({
@@ -213,6 +215,9 @@ const corpusKinds = Object.fromEntries(Object.entries(itemKinds).map(([kind, ite
 >;
 const deniedFailure = 'denied';
 
+const liveAccount =
+  "state='active' AND credential IS NOT NULL AND (expires_at IS NULL OR expires_at>clock_timestamp())";
+
 export function createGitHubKnowledge({
   runtime,
   provider,
@@ -315,7 +320,7 @@ export function createGitHubKnowledge({
       .parse(
         (
           await tx.client.query(
-            `SELECT id,generation,identity->>'login' AS login,(state='active' AND credential IS NOT NULL AND (expires_at IS NULL OR expires_at>clock_timestamp())) AS live
+            `SELECT id,generation,identity->>'login' AS login,(${liveAccount}) AS live
         FROM ${qualified(tx.schema, 'tf_github_accounts')} WHERE owner_membership_id=$1 AND identity->>'id'=$2 LIMIT 1`,
             [s.owner_membership_id, s.binding.githubUserId],
           )
@@ -1079,15 +1084,18 @@ export function createGitHubKnowledge({
                 AND NOT EXISTS (${ownerOf(tx, 'g.source_id', 'u.id')}))))`,
             [changes.all, ids],
           );
-        const rows = z
-          .array(z.object({ source_id: uuidSchema, generation: z.number() }))
-          .parse(
-            (
-              await tx.client.query(
-                `SELECT g.source_id,g.generation FROM ${table(tx, 'github_sources')} g JOIN ${table(tx, 'sources')} s ON s.id=g.source_id WHERE s.state='active' AND g.lease_token IS NULL AND g.next_attempt_at<=clock_timestamp() ORDER BY g.next_attempt_at,g.source_id LIMIT 20`,
-              )
-            ).rows,
-          );
+        const rows = z.array(z.object({ source_id: uuidSchema, generation: z.number() })).parse(
+          (
+            await tx.client.query(
+              `SELECT g.source_id,g.generation FROM ${table(tx, 'github_sources')} g JOIN ${table(tx, 'sources')} s ON s.id=g.source_id WHERE s.state='active' AND g.lease_token IS NULL AND g.next_attempt_at<=clock_timestamp()
+                AND (g.failure IS NULL OR g.failure<>ALL($1::text[]) OR (
+                  EXISTS (SELECT 1 FROM ${qualified(tx.schema, 'tf_memberships')} m WHERE m.id=s.owner_membership_id AND m.removed_at IS NULL)
+                  AND EXISTS (SELECT 1 FROM ${qualified(tx.schema, 'tf_github_accounts')} WHERE owner_membership_id=s.owner_membership_id AND identity->>'id'=g.binding->>'githubUserId' AND ${liveAccount})))
+                ORDER BY g.next_attempt_at,g.source_id LIMIT 20`,
+              [unlinkedFailures],
+            )
+          ).rows,
+        );
         return rows.map(row => ({ workspaceId, sourceId: row.source_id, generation: row.generation }));
       },
       'read',
@@ -2216,7 +2224,11 @@ export function createGitHubKnowledge({
             [
               work.sourceId,
               failure,
-              Math.max(30000, error instanceof GitHubCorpusError ? (error.retryAfterMs ?? 0) : 0),
+              failureRetryMs(
+                current.failure,
+                failure,
+                error instanceof GitHubCorpusError ? error.retryAfterMs : undefined,
+              ),
               invalidCursor,
               initialCursor({
                 ...(cursor.marks ? { marks: cursor.marks } : {}),

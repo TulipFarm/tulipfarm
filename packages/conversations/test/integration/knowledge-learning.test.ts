@@ -62,7 +62,7 @@ async function setup(t) {
   const files = createFiles(f.runtime, { read: unavailable, putIfAbsent: unavailable, remove: unavailable });
   const knowledge = createLocalKnowledge({ runtime: f.runtime, files });
   const learned = createLearnedKnowledge({ runtime: f.runtime, files });
-  async function chat(text) {
+  async function chat(text, extraSources = []) {
     const id = randomUUID();
     await f.store.create(w.id, w.userId, { chatId: id, commandId: randomUUID() });
     const sent = await f.store.send(w.id, w.userId, id, {
@@ -72,7 +72,7 @@ async function setup(t) {
     });
     const executor = createConversationExecutor(f.runtime, async () => ({
       text: 'Noted, the Enterprise plan costs 999 dollars.',
-      sources: [{ kind: 'private-conversation', conversationId: id }],
+      sources: [{ kind: 'private-conversation', conversationId: id }, ...extraSources],
     }));
     assert.equal(
       await executor.process({ workspaceId: w.id, conversationId: id, turnId: sent.turnId, generation: 0 }),
@@ -140,4 +140,20 @@ test('a closed chat saves the member’s business facts as Learned entries', { t
     after.map(item => [item.documentId, item.noteText, item.learned.sourceId]),
     [[items[0].documentId, 'The Pro plan costs 59 dollars per seat a month.', next]],
   );
+});
+
+test('nothing from a chat that used personal memory becomes learned Knowledge', { timeout: 60000 }, async t => {
+  const { w, knowledge, chat, close } = await setup(t);
+  const id = await chat('Our Pro plan costs 49 dollars per seat each month.', [
+    { kind: 'personal-memory', membershipId: w.membershipId },
+  ]);
+  const selected = model(() => [
+    { title: 'Pro plan pricing', text: 'The Pro plan costs 49 dollars per seat a month.', quote: 'Pro plan costs 49' },
+  ]);
+  assert.equal(await close(id, selected), 'ready');
+  assert.deepEqual(
+    selected.calls.map(call => call.purpose).filter(purpose => purpose !== 'memory'),
+    ['summary', 'handoff'],
+  );
+  assert.deepEqual((await knowledge.list(w.id, w.userId, { filter: 'learned' })).items, []);
 });

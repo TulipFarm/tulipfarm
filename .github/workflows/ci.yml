@@ -275,7 +275,7 @@ jobs:
         if: matrix.group == 'workspace'
         run: |
           sudo apt-get update && sudo apt-get install -y protobuf-compiler
-          cargo build --locked -p tulipfarm-api
+          cargo build --locked -p tulipfarm-api -p tulipfarm-gateway
       - name: Verify native conversation parity
         if: matrix.group == 'workspace'
         run: pnpm --filter @tulipfarm/api test:native-conversations
@@ -313,9 +313,11 @@ jobs:
           (
             set -euo pipefail
             pnpm --filter @tulipfarm/conversations exec node --test --test-concurrency=1 test/integration/api-calls.test.ts
+            pnpm --filter @tulipfarm/conversations exec node --test --test-concurrency=1 test/integration/maintenance.test.ts test/integration/knowledge-learning.test.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/api-calls-task.integration.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/table-approval.integration.ts
             pnpm --filter @tulipfarm/tables exec node --test --test-concurrency=1 test/integration/activation-retry.test.ts
+            pnpm --filter @tulipfarm/knowledge exec node --test --test-concurrency=1 test/github-access.integration.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/task-data-scope.integration.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-name-pattern='table enrollment' test/setup.integration.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/activation-replacement.integration.ts
@@ -344,6 +346,7 @@ jobs:
             set -euo pipefail
             pnpm --filter @tulipfarm/workspace-storage exec node --test --test-concurrency=1 test/integration/model-usage.test.ts test/integration/credit-alerts.test.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/plan-chat.integration.ts
+            pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/conversation-maintenance.integration.ts
             pnpm --filter @tulipfarm/workspace-storage exec node --test --test-concurrency=1 test/integration/resource-credits.test.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/browser-usage.integration.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/operation-samples.integration.ts

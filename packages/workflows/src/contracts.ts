@@ -469,12 +469,61 @@ export function stepGates(steps: Step[]) {
   }
   return gates;
 }
-export function nextStep(steps: Step[], outputs: Map<string, z.infer<typeof payloadSchema>>) {
+function chosenGates(steps: Step[], outputs: Map<string, z.infer<typeof payloadSchema>>) {
   const chosen = new Set<string>();
   for (const step of steps) {
     if (step.kind === 'condition' && outputs.has(step.id))
       chosen.add(`${step.id}:${conditionOutputSchema.parse(outputs.get(step.id)).matched ? 'ifMet' : 'otherwise'}`);
   }
+  return chosen;
+}
+function oppositeGate(gate: string) {
+  const [step, branch] = gate.split(':');
+  return `${step}:${branch === 'ifMet' ? 'otherwise' : 'ifMet'}`;
+}
+const declinedOutputSchema = z.object({ approved: z.literal(false) });
+function readsDecision(
+  steps: Map<string, Step>,
+  value: z.infer<typeof valueSchema>,
+  requestId: string,
+  acceptsWhole = false,
+): boolean {
+  if (value.kind !== 'step') return false;
+  const [head, ...rest] = value.path;
+  if (value.step === requestId) return head === undefined ? acceptsWhole : head === 'approved';
+  const source = steps.get(value.step);
+  if (source?.kind === 'code') return stepValues(source).some(inner => readsDecision(steps, inner, requestId, true));
+  if (source?.kind !== 'transform') return false;
+  if (head === undefined)
+    return (
+      acceptsWhole && Object.values(source.fields).some(field => readsDecision(steps, field, requestId, acceptsWhole))
+    );
+  const field = source.fields[head];
+  return (
+    field?.kind === 'step' &&
+    readsDecision(steps, { ...field, path: [...field.path, ...rest] }, requestId, acceptsWhole)
+  );
+}
+export function declinedStep(steps: Step[], outputs: Map<string, z.infer<typeof payloadSchema>>) {
+  const byId = new Map(steps.map(step => [step.id, step]));
+  const gates = stepGates(steps);
+  const chosen = chosenGates(steps, outputs);
+  return (
+    steps.find(
+      request =>
+        request.kind === 'human' &&
+        declinedOutputSchema.safeParse(outputs.get(request.id)).success &&
+        !steps.some(
+          step =>
+            step.kind === 'condition' &&
+            ![...(gates.get(step.id) ?? [])].some(gate => chosen.has(oppositeGate(gate))) &&
+            stepValues(step).some(value => readsDecision(byId, value, request.id)),
+        ),
+    ) ?? null
+  );
+}
+export function nextStep(steps: Step[], outputs: Map<string, z.infer<typeof payloadSchema>>) {
+  const chosen = chosenGates(steps, outputs);
   const gates = stepGates(steps);
   for (const [index, step] of steps.entries()) {
     if (outputs.has(step.id)) continue;
@@ -967,6 +1016,7 @@ export const statusSchema = z.enum([
   'running',
   'waiting',
   'completed',
+  'declined',
   'cancelled',
   'blocked',
   'failed',
@@ -1111,6 +1161,7 @@ export const receiptSchema = z.object({
   output: payloadSchema.nullable(),
   prompt: z.string().nullable(),
   dueAt: z.string().nullable().default(null),
+  respondedBy: workflowPersonSchema.nullable().default(null),
 });
 export const unfinishedStatuses = ['queued', 'running', 'waiting'] as const;
 export const runHistoryPageSize = 50;
