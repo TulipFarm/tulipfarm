@@ -16,7 +16,7 @@ import { TableError } from '@tulipfarm/tables/service-contracts';
 import { TableValidationError } from '@tulipfarm/tables/definition';
 import { GenerationError } from '@tulipfarm/tables/store';
 import { WorkspaceMemberError, type workspaceMemberErrorCodeSchema } from '@tulipfarm/tables/workspace-members';
-import { AgentPlanError, planEvidenceFailures } from './plan-contracts.ts';
+import { AgentPlanError, planEvidenceFailures, type PlanView } from './plan-contracts.ts';
 import { type DraftView, type FilesProposal, type KnowledgeProposal } from './draft-contracts.ts';
 import { createKnowledgeDrafts } from './knowledge-drafts.ts';
 
@@ -213,6 +213,17 @@ export const privateMemoryDefinition = {
   instruction:
     'Nothing was read. This workflow or skill was saved from a chat that used its author’s private memory, so only its author can read it. Do not retry. Tell the person it is private to whoever saved it and that only that person can open it.',
 };
+export function planStateInstruction(plan: Pick<PlanView, 'lifecycle' | 'awaitingApproval' | 'autoReview'>): string {
+  if (plan.awaitingApproval)
+    return 'The plan is paused. The person must approve its new revision before work continues; ask them to.';
+  if (plan.lifecycle === 'active')
+    return 'The plan is running. The plan itself needs no approval: never say it waits for approval or ask the person to start it.';
+  if (plan.lifecycle === 'draft')
+    return plan.autoReview
+      ? 'The plan is a saved draft and nothing has started. It needs no approval; start it when the person asks for the work.'
+      : 'The plan is a saved draft and nothing has started. Say it starts once the person approves it.';
+  return `The plan is ${plan.lifecycle}. Report that state; the plan itself is not waiting for approval.`;
+}
 export const planErrorInstructions: Record<AgentPlanError['code'], string> = {
   'idempotency-conflict': 'Nothing changed. Make a new call with the intended input.',
   'version-conflict':

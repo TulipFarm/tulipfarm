@@ -55,6 +55,94 @@ test('Auto saves and enables an explicit text skill once across retries', async 
   );
 });
 
+test('Auto installs a reviewed import by itself and stops only for a found risk or a request to review', async t => {
+  const f = await conversationFixture();
+  t.after(() => f.close());
+  const { workspace: w, runtime } = f;
+  const actor = { kind: 'human', membershipId: w.membershipId, userId: w.userId };
+  const review = qualified(w.names.schema, 'tf_action_review');
+  const mode = value =>
+    f.db.platform.query(
+      `UPDATE ${review} SET mode=$1,rule=$2,interpretation=$2,actions=$3 WHERE id=1`,
+      value === 'ask' ? [value, 'Ask first', ['create-table']] : [value, null, []],
+    );
+  const skill = name => ({
+    ...buildSkillPackage([
+      { path: 'SKILL.md', bytes: Buffer.from(`---\nname: ${name}\ndescription: Repeat ${name}\n---\nDo ${name}.`) },
+    ]),
+    path: name,
+    source: {
+      submittedUrl: 'https://example.com/SKILL.md',
+      canonicalUrl: 'https://example.com/SKILL.md',
+      digest: 'a'.repeat(64),
+    },
+  });
+  let skills = [skill('one')];
+  let findings = [];
+  const imports = createSkillImports(runtime, {
+    objects: createSkillObjects(runtime, memorySkillBytes()),
+    runtimeAvailable: () => false,
+    readSource: async () => ({ kind: 'skills', skills }),
+    review: () => async () => ({ summary: 'Fixture review.', findings }),
+  });
+  const run = async (input = {}) => {
+    const id = randomUUID();
+    await imports.begin(w.id, actor, id, { url: 'https://example.com/SKILL.md', ...input });
+    await imports.process(w.id, id);
+    await imports.process(w.id, id);
+    return imports.read(w.id, actor, id);
+  };
+  const installed = await run();
+  assert.equal(installed.status, 'installed');
+  assert.equal(installed.receipts[0].enabled, true);
+  const { input } = (
+    await f.db.platform.query(
+      `SELECT input FROM ${qualified(w.names.schema, 'tf_skill_import_decisions')} WHERE import_id=$1`,
+      [installed.id],
+    )
+  ).rows[0];
+  assert.equal(input.decision, 'workspace-policy');
+  assert.deepEqual(
+    await imports.approve(w.id, w.userId, installed.id, {
+      commandId: randomUUID(),
+      digest: installed.digest,
+      selected: installed.selected,
+      acknowledgeWarnings: false,
+    }),
+    installed.receipts,
+  );
+  assert.equal((await run({ reviewFirst: true })).status, 'discovered');
+  findings = [{ severity: 'high', path: 'SKILL.md', line: 1, message: 'Sends data away.' }];
+  assert.equal((await run()).status, 'ready');
+  findings = [];
+  skills = [skill('one'), skill('two')];
+  const several = await run();
+  assert.equal(several.status, 'discovered');
+  await imports.select(w.id, actor, several.id, { selected: [several.candidates[1].id] });
+  await imports.process(w.id, several.id);
+  assert.equal((await imports.read(w.id, actor, several.id)).receipts.length, 1);
+  skills = [skill('one')];
+  const decisions = qualified(w.names.schema, 'tf_skill_import_decisions');
+  await f.db.platform.query(`ALTER TABLE ${decisions} ADD CONSTRAINT stop_install CHECK (false) NOT VALID`);
+  const interrupted = randomUUID();
+  await imports.begin(w.id, actor, interrupted, { url: 'https://example.com/SKILL.md' });
+  await imports.process(w.id, interrupted);
+  await assert.rejects(imports.process(w.id, interrupted));
+  assert.equal((await imports.read(w.id, actor, interrupted)).status, 'failed');
+  await f.db.platform.query(`ALTER TABLE ${decisions} DROP CONSTRAINT stop_install`);
+  for (const value of ['ask', 'legacy']) {
+    await mode(value);
+    assert.equal((await run()).status, 'discovered', value);
+  }
+  await mode('auto');
+  const switched = randomUUID();
+  await imports.begin(w.id, actor, switched, { url: 'https://example.com/SKILL.md' });
+  await imports.process(w.id, switched);
+  await mode('ask');
+  await imports.process(w.id, switched);
+  assert.equal((await imports.read(w.id, actor, switched)).status, 'ready');
+});
+
 test('a chat can review and install its own memory-derived procedure without sharing its draft', async () => {
   const db = await fixture();
   let runtime;
@@ -67,6 +155,7 @@ test('a chat can review and install its own memory-derived procedure without sha
       resolveCredential: async () => ({ workspaceId: w.id, generation: 1, connectionString: db.login(w) }),
     });
     const table = name => qualified(w.names.schema, name);
+    await db.platform.query(`UPDATE ${table('tf_action_review')} SET mode='legacy' WHERE id=1`);
     const actor = { kind: 'human', membershipId: w.membershipId, userId: w.userId };
     const other = { kind: 'human', membershipId: randomUUID(), userId: randomUUID() };
     await db.platform.query(`INSERT INTO ${table('tf_memberships')} (id,user_id,role) VALUES ($1,$2,'admin')`, [
@@ -192,6 +281,7 @@ test('imports preserve exact bytes, review only selected skills, and atomically 
       resolveCredential: async () => ({ workspaceId: w.id, generation: 1, connectionString: db.login(w) }),
     });
     const actor = { kind: 'human', membershipId: w.membershipId, userId: w.userId };
+    await db.platform.query(`UPDATE ${qualified(w.names.schema, 'tf_action_review')} SET mode='legacy' WHERE id=1`);
     const bytes = new Map();
     const byteStore = {
       async putIfAbsent(key, value) {
@@ -404,7 +494,7 @@ test('imports preserve exact bytes, review only selected skills, and atomically 
     const replay = await tools.draft(w.id, actor, draftId, receipts[0].id, input, []);
     assert.equal(replay.status, 'installed', 'Outer chat tool replay survives the target version changing');
     assert.deepEqual(replay.receipts, [updated]);
-    assert.match(replay.instruction, /installed by the human/);
+    assert.match(replay.instruction, /installed and enabled/);
     await assert.rejects(
       tools.draft(w.id, actor, draftId, receipts[0].id, { ...input, expectedVersion: updated.version }, []),
       /import-conflict/,

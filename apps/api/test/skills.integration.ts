@@ -32,6 +32,7 @@ test(
         `INSERT INTO "${w.names.schema}".tf_memberships(id,user_id,role) VALUES ($1,$2,'member')`,
         [randomUUID(), reader.id],
       );
+      await db.platform.query(`UPDATE "${w.names.schema}".tf_action_review SET mode='legacy' WHERE id=1`);
       runtime = createWorkspaceRuntime({
         replicaCount: 1,
         reservedConnections: 2,

@@ -266,6 +266,7 @@ test('a channel reply that used web content drafts its row change with owner-onl
       },
   });
   try {
+    await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='legacy' WHERE id=1`);
     const { table, note } = await leadsTable(f, ['table.row.read', 'table.row.create']);
     call = {
       tool: 'rows.create',
@@ -332,6 +333,7 @@ test('dismissing a Slack row draft changes nothing', async () => {
       },
   });
   try {
+    await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='legacy' WHERE id=1`);
     const { table, note } = await leadsTable(f, ['table.row.read', 'table.row.create']);
     call = {
       tool: 'rows.create',

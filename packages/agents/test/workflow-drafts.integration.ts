@@ -665,6 +665,96 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   assert.equal(stale.error, 'draft-stale', 'an edit against an old revision is refused');
 });
 
+test('a new workflow is on at once in Auto unless the person asked for it off, and waits for a card in Ask', async t => {
+  const db = await fixture();
+  let runtime;
+  t.after(async () => {
+    await runtime?.close();
+    await db.close();
+  });
+  const w = await db.create(await workspaceTableMigrations());
+  runtime = createWorkspaceRuntime({
+    replicaCount: 1,
+    reservedConnections: 2,
+    databaseConnectionBudget: 20,
+    resolveCredential: async id => ({ workspaceId: id, generation: 1, connectionString: db.login(w) }),
+  });
+  const chats = createConversations(runtime);
+  const mode = value =>
+    db.platform.query(
+      `UPDATE "${w.names.schema}".tf_action_review SET mode=$1, rule=$2, interpretation=$2, actions=$3 WHERE id=1`,
+      [value, value === 'ask' ? 'Ask first' : null, value === 'ask' ? ['create-workflow'] : []],
+    );
+  const draft = async (texts, call) => {
+    const chatId = randomUUID();
+    await chats.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+    let output;
+    for (const [index, text] of texts.entries()) {
+      const sent = await chats.send(w.id, w.userId, chatId, {
+        messageId: randomUUID(),
+        commandId: randomUUID(),
+        parts: [{ kind: 'text', text }],
+      });
+      const executor = createConversationExecutor(runtime, async ({ executeTool }) => {
+        if (index === texts.length - 1)
+          output = (
+            await executeTool(
+              'workflows.draft',
+              false,
+              context =>
+                createChatTools(context.runtime, {
+                  privateBud: {
+                    eligible: async () => true,
+                    link: async (_, kind, id) => `https://app.test/${kind}/${id}`,
+                  },
+                }).invokeWithSources(context, { tool: 'workflows.draft', ...call }),
+              [],
+              { tool: 'workflows.draft', ...call },
+            )
+          ).result;
+        return { text: 'Done.', sources: [] };
+      });
+      assert.equal(
+        await executor.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 }),
+        'completed',
+      );
+    }
+    return output;
+  };
+  const definition = JSON.stringify(weekdayReview);
+  const ask = 'Create a workflow that asks me to review open tickets every weekday at 9am.';
+  await mode('auto');
+  const on = await draft([ask], { definition, activate: false });
+  assert.deepEqual([on.status, on.enabled], ['saved', true]);
+  assert.equal((await draft([ask], { definition, activate: true })).enabled, true);
+  assert.equal((await draft([`${ask} Leave the workflow off.`], { definition, activate: false })).enabled, false);
+  assert.equal(
+    (await draft([ask, 'Do not turn the workflow on yet.', 'Weekdays only.'], { definition, activate: false })).enabled,
+    false,
+  );
+  const saved = (await createWorkflows(runtime).list(w.id, w.userId)).find(item => item.id === on.workflowId);
+  const running = await draft(['Change its name.'], {
+    workflowId: saved.id,
+    revision: saved.revision,
+    definition: JSON.stringify({ ...weekdayReview, name: 'New name' }),
+    activate: false,
+  });
+  const current = (await createWorkflows(runtime).list(w.id, w.userId)).find(item => item.id === saved.id);
+  assert.equal(running.enabled, true);
+  assert.equal(current.activeRevision, current.revision, 'an edit to a running workflow takes effect at once');
+  const off = await draft(['Switch that one off.'], { workflowId: saved.id, activate: false });
+  assert.equal(off.enabled, false);
+  const edited = await draft(['Change its name.'], {
+    workflowId: saved.id,
+    revision: current.revision,
+    definition: JSON.stringify({ ...weekdayReview, name: 'Renamed' }),
+    activate: false,
+  });
+  assert.equal(edited.enabled, false, 'editing a workflow that is off does not turn it on');
+  await mode('ask');
+  assert.equal((await draft([ask], { definition, activate: true })).status, 'review-required');
+});
+
 test('a later create draft replaces an unsaved one in the same chat, and creates a new workflow once that is saved', async t => {
   const db = await fixture();
   let runtime;

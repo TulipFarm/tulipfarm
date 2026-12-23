@@ -18,6 +18,7 @@ import {
 test('chat writes at most five requested rows directly to a named table and sends other row writes to review', async t => {
   const f = await conversationFixture();
   t.after(() => f.close());
+  await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='legacy' WHERE id=1`);
   const w = f.workspace,
     team = randomUUID();
   await f.db.platform.query(`INSERT INTO ${f.table('tf_teams')}(id,name) VALUES($1,'Ops')`, [team]);

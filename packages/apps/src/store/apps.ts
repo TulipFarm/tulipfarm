@@ -54,7 +54,7 @@ function approvalOf(row: AppRow): AppApproval {
     case 'approved':
       return {
         state: 'approved',
-        approvedBy: by,
+        approvedBy: row.approval_by as MembershipId | null,
         at,
         monthlyLimitUnits: row.monthly_limit_units === null ? null : BigInt(row.monthly_limit_units),
       };
