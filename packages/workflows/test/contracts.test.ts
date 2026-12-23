@@ -20,6 +20,7 @@ import {
   workflowRepositorySchema,
 } from '../src/contracts.ts';
 import { githubWorkflowPayload } from '../src/github-triggers.ts';
+import { resolvePrompt } from '../src/service-helpers.ts';
 import { workflowInboxFailureSummary } from '../src/service.ts';
 
 test('a one-off trigger summary names the local date and time', () => {
@@ -267,6 +268,50 @@ test('a Slack message template fills each placeholder from run values and names 
     parse({ ...template, values: { who: { kind: 'step', step: 'later', path: [] } }, template: '{{who}}' }),
     false,
   );
+});
+
+test('a decision prompt shows run values as text, marks missing ones and keeps fixed text as it is', () => {
+  const from = path => ({ kind: 'input', path });
+  const ask = (template, values) => ({ kind: 'template', template, values });
+  const input = {
+    customer: 'Priya $& Nair',
+    amount: 1200,
+    urgent: false,
+    note: null,
+    blank: ' ',
+    typed: { kind: 'numeric', value: '42.50' },
+    status: { kind: 'single-select', optionId: null },
+    labels: { kind: 'multi-select', optionIds: ['new', 'vip'] },
+    lines: [{ sku: 'A1' }],
+  };
+  const show = path => resolvePrompt(ask('{{ value }}', { value: from(path) }), input, new Map());
+  assert.equal(
+    resolvePrompt(
+      ask('Approve a {{amount}} refund for {{who}}?', { amount: from(['amount']), who: from(['customer']) }),
+      input,
+      new Map(),
+    ),
+    'Approve a 1200 refund for Priya $& Nair?',
+  );
+  for (const path of [['note'], ['blank'], ['absent'], ['customer', 'name'], ['status']])
+    assert.equal(show(path), '(missing)', path.join('.'));
+  assert.equal(show(['urgent']), 'false');
+  assert.equal(show(['typed']), '42.50');
+  assert.equal(show(['labels']), 'new, vip');
+  assert.equal(show(['lines']), '[{"sku":"A1"}]');
+  assert.equal(resolvePrompt('Approve {{amount}}?', input, new Map()), 'Approve {{amount}}?');
+
+  const parse = prompt =>
+    definitionSchema.safeParse({
+      version: 1,
+      name: 'Refund',
+      triggers: [],
+      steps: [{ id: 'approve', kind: 'human', prompt, timeoutSeconds: 86400 }],
+    }).success;
+  assert.equal(parse('Approve?'), true);
+  assert.equal(parse(ask('Approve {{amount}}?', { amount: from(['amount']) })), true);
+  assert.equal(parse(ask('Approve {{amount}}?', { other: from(['amount']) })), false);
+  assert.equal(parse(ask('Approve {{amount}}?', { amount: { kind: 'step', step: 'later', path: [] } })), false);
 });
 
 test('Slack text from code or HTTP output is reviewed unless an agent reply flows into it', () => {

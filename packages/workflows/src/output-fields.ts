@@ -67,7 +67,9 @@ export function stepValueEntries(step: Step): { value: Value; path: (string | nu
       }
       return [];
     case 'human':
-      return [];
+      return typeof step.prompt === 'string'
+        ? []
+        : Object.entries(step.prompt.values).map(([key, value]) => ({ value, path: ['prompt', 'values', key] }));
   }
 }
 
