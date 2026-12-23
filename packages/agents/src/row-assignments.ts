@@ -1105,7 +1105,7 @@ export function createRowAssignments(options: {
             agentId: claimed.agentId,
             text: claimed.text,
             sources: claimed.sources,
-            limits: { ...defaultTaskLimits, credits: claimed.credits },
+            limits: { ...defaultTaskLimits, ...(claimed.credits === undefined ? {} : { credits: claimed.credits }) },
           },
           claimed.tableId,
         );

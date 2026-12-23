@@ -264,7 +264,7 @@ test('actual private chat and Google tools preserve owner, receipts, private lin
           sent.turnId,
         ])
       ).rows[0].sources,
-      [{ kind: 'private-conversation', conversationId: chatId }, { kind: 'unknown' }],
+      [{ kind: 'private-conversation', conversationId: chatId, snapshot: true }, { kind: 'unknown' }],
     );
     await assert.rejects(f.store.history(w, f.admin.userId, chatId), AccessDenied);
     assert.deepEqual(await tools.invoke(context, { tool: 'google.execute', proposalId: proposal.data.id }), {

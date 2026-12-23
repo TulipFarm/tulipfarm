@@ -45,12 +45,12 @@ import {
 import { chatToolCallLimit } from '@tulipfarm/conversations/contracts';
 import { reviewCardReference, type ReviewCardReference, type ReviewCardState } from '@tulipfarm/conversations/results';
 import {
+  draftFirstRequest,
   mentionsTable,
   rowReviewMatches,
   rowReviewPrefilter,
   tableCreationRequest as tableRequest,
 } from './row-review-request.ts';
-import { asksForPreview } from './hold-phrases.ts';
 import { createChatToolGuard } from './chat-tool-guard.ts';
 import { createFileJobGuard, fileListingEmpty, fileListingFailed, fileListingQuery } from './chat-file-jobs.ts';
 import { apiRefusedReply } from './api-call-guard.ts';
@@ -374,9 +374,7 @@ export async function inferWithTools(
   let outputProduced = false;
   const items: LoopItem[] = messages.map(turn => ({ kind: 'turn', turn }));
   const latest = [...messages].reverse().find(turn => turn.role === 'user');
-  const latestSource = [...sourceMessages].reverse().find(turn => turn.role === 'user');
-  const rowReviewAllowed =
-    tools?.permissionMode !== 'auto' || asksForPreview(latestSource ? textTurn(latestSource).text : '');
+  const rowReviewAllowed = tools?.permissionMode !== 'auto' || Boolean(draftFirstRequest(sourceMessages.map(textTurn)));
   let rowReviewCandidate = rowReviewAllowed ? rowReviewPrefilter(sourceMessages.map(textTurn)) : undefined;
   let request = rowReviewCandidate ?? (latest ? textTurn(latest).text : '');
   let rowReviewRequested = false;
@@ -2290,6 +2288,7 @@ export async function inferWithTools(
         if (intent === false) {
           rowReviewCandidate = undefined;
           rowReviewIntentChecked = true;
+          previousMemory = undefined;
         } else if (intent === true) {
           rowReviewRequested = true;
         }

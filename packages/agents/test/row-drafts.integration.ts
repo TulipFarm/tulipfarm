@@ -257,6 +257,42 @@ test('chat row writes after untrusted content become member-approved review draf
       const dismissed = await chatTool(createCall('auto review first'), [], { chatId, message: 'Tidy up Notes.' });
       assert.equal(dismissed.result.error, 'rows-already-added');
     });
+    const askDraftFirst = (reply: string) =>
+      chatTool({ tool: 'schema.inspect', tableId: table.tableId }, [], {
+        message: 'Add a row for the coffee order, and show me the draft first.',
+        reply,
+      });
+    await t.test('answering a question keeps the earlier request to see the draft first', async () => {
+      const before = await live();
+      const { chatId } = await askDraftFirst('Which table should it go in?');
+      await chatTool({ tool: 'schema.inspect', tableId: table.tableId }, [], {
+        chatId,
+        message: 'Notes',
+        reply: 'What should the note say?',
+      });
+      const { result } = await chatTool(createCall('auto kept draft'), [], { chatId, message: 'Two flat whites' });
+      assert.equal(result.status, 'review-required', JSON.stringify(result));
+      assert.deepEqual(await live(), before);
+      await decide(owner, chatId, result, 'dismiss');
+      const later = await chatTool(createCall('auto after draft'), [], { chatId, message: 'Add a tea row to Notes.' });
+      assert.ok(later.result.token, JSON.stringify(later.result));
+    });
+    await t.test('a person can drop the earlier request to see the draft first', async () => {
+      const { chatId } = await askDraftFirst('Which table should it go in?');
+      const { result } = await chatTool(createCall('auto dropped draft'), [], {
+        chatId,
+        message: 'Notes, and just add it, no need for a draft.',
+      });
+      assert.ok(result.token, JSON.stringify(result));
+    });
+    await t.test('an earlier draft request does not hold a later request that answers no question', async () => {
+      const { chatId } = await askDraftFirst('I could not find that table.');
+      const { result } = await chatTool(createCall('auto unrelated'), [], {
+        chatId,
+        message: 'Add a tea row to Notes.',
+      });
+      assert.ok(result.token, JSON.stringify(result));
+    });
     await t.test('adding the rows of a waiting card settles it so they cannot be added twice', async () => {
       const before = (await live()).length;
       const { chatId, result: card } = await chatTool(createCall('auto settled'), [], {

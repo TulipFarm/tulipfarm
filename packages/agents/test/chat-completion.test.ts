@@ -4420,6 +4420,9 @@ test('a requested row review picks its tools from any noun and from the change, 
   assert.deepEqual(forced('Show me the contact before adding it.'), create);
   assert.deepEqual(forced('Show me a draft before deleting the Rose contact.'), list);
   assert.deepEqual(forced('Let me see the draft before updating Rose.'), list);
+  assert.deepEqual(forced("Draft an update to Rose's phone, show me first."), list);
+  assert.deepEqual(forced('Prepare an edit to the Rose contact, but let me check it first.'), list);
+  assert.deepEqual(forced('Propose a change to the Rose contact first.'), list);
   assert.deepEqual(forced('Show me the new contacts first.'), ['schema.inspect']);
   assert.deepEqual(forced('Create a new table called Ledger, but show me first.'), []);
   assert.deepEqual(forcedRowTools('Add a contact for Rose.', offered), []);

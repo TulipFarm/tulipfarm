@@ -1312,6 +1312,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
                   ...(privateQuestion
                     ? { activityStatus: privateQuestion.status, activityDetail: privateQuestion.detail }
                     : {}),
+                  ...(row.google_proposal_id ? { googleProposalId: row.google_proposal_id } : {}),
                   ...(row.row_draft_id ? { rowDraftId: row.row_draft_id } : {}),
                 }),
               );

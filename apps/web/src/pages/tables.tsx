@@ -138,7 +138,8 @@ export function EditTablePage() {
 
 function SchemaInChat({ tableId }: { tableId?: string }) {
   const { workspace } = workspaceRoute.useRouteContext();
-  const { auto } = useAutoReview(workspace.id);
+  const review = useAutoReview(workspace.id);
+  const auto = review.loading || review.auto;
   return (
     <PageContent>
       <PageHeader

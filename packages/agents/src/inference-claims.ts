@@ -1165,9 +1165,10 @@ const rowVerbs = [
   },
 ];
 const draftNoun = /\b(?:an?|the|your|my)\s+(?:draft|change|update|edit)\b/gi;
+const draftOfUpdate = /\b(?:draft|prepare|propose)\s+an?\s+(?=(?:change|update|edit)\s+(?:to|of|for|in|on)\b)/gi;
 export function forcedRowTools(request: string, offered: readonly string[], reviewRequested = false) {
   if (!(reviewRequested || rowRequest.test(request)) || tableRequest.test(request)) return [];
-  const wording = request.replace(draftNoun, ' ');
+  const wording = request.replace(draftOfUpdate, '').replace(draftNoun, ' ');
   const first = rowVerbs
     .map(entry => ({ ...entry, at: wording.search(entry.verb) }))
     .filter(entry => entry.at >= 0)
