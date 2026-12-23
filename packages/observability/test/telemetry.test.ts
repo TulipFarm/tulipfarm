@@ -1247,6 +1247,12 @@ test('error codes accept reviewed values, not arbitrary short strings', () => {
     'stale-draft',
     'draft-busy',
     'name-taken',
+    'slack-not-linked',
+    'slack-reconnect-required',
+    'draft-unavailable',
+    'agent-not-found',
+    'task-not-found',
+    'untrusted-origin',
   ])
     assert.equal(telemetryErrorCode(value), value);
   for (const value of ['private-user-text', 'user@example.com', 'a'.repeat(1024), 401, { code: 'access-denied' }])
