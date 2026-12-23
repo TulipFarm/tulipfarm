@@ -134,16 +134,22 @@ test('the preview serves the draft build without caching and stops when edit acc
 });
 
 test('private-app API proxy enforces the curated capability allowlist and forwards viewer session', async t => {
-  const seen: { method: string; subpath: string; membershipId: string }[] = [];
+  const seen: Record<string, string | undefined>[] = [];
   const { dependencies } = fakes();
   const { http: gateway } = buildPreviewGateway(
     {
       ...dependencies,
       privateApi: async input => {
-        seen.push({ method: input.method, subpath: input.subpath, membershipId: input.session.membershipId });
+        seen.push({
+          method: input.method,
+          subpath: input.subpath,
+          query: input.query,
+          idempotencyKey: input.idempotencyKey,
+          membershipId: input.session.membershipId,
+        });
         return {
           status: 200,
-          headers: { 'content-type': 'application/json', 'set-cookie': 'evil=1' },
+          headers: { 'content-type': 'application/json', 'content-security-policy': 'sandbox', 'set-cookie': 'evil=1' },
           body: JSON.stringify({ ok: true, subpath: input.subpath }),
         };
       },
@@ -160,9 +166,30 @@ test('private-app API proxy enforces the curated capability allowlist and forwar
   const tables = await gateway.inject(asset('/_tulipfarm/v1/tables/t1/rows'));
   assert.equal(tables.statusCode, 200);
   assert.deepEqual(seen, [
-    { method: 'GET', subpath: '/me', membershipId: 'm' },
-    { method: 'GET', subpath: '/tables/t1/rows', membershipId: 'm' },
+    { method: 'GET', subpath: '/me', query: '', idempotencyKey: undefined, membershipId: 'm' },
+    { method: 'GET', subpath: '/tables/t1/rows', query: '', idempotencyKey: undefined, membershipId: 'm' },
   ]);
+
+  const write = await gateway.inject({
+    ...asset('/_tulipfarm/v1/tables/t1/rows?limit=1'),
+    method: 'POST',
+    headers: {
+      ...asset('/').headers,
+      origin: `http://${host}`,
+      'content-type': 'application/json',
+      'idempotency-key': 'add-1',
+    },
+    payload: '{}',
+  });
+  assert.equal(write.statusCode, 200);
+  assert.deepEqual(seen.at(-1), {
+    method: 'POST',
+    subpath: '/tables/t1/rows',
+    query: '?limit=1',
+    idempotencyKey: 'add-1',
+    membershipId: 'm',
+  });
+  assert.deepEqual(write.headers['content-security-policy'], ['sandbox', `frame-ancestors ${shellOrigin}`]);
 
   for (const forbidden of [
     '/_tulipfarm/v1/members',

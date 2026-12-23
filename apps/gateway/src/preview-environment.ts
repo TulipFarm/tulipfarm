@@ -37,9 +37,10 @@ export function previewGatewayFromEnvironment(
             mode: 'live',
             mintedAt: Math.floor(Date.now() / 1000),
           });
-          const url = `${apiOrigin}/v1/private-app-api${input.subpath}${input.query ? `?${input.query}` : ''}`;
+          const url = `${apiOrigin}/v1/private-app-api${input.subpath}${input.query}`;
           const headers = new Headers();
           if (input.contentType) headers.set('content-type', input.contentType);
+          if (input.idempotencyKey) headers.set('idempotency-key', input.idempotencyKey);
           headers.set(privateAppViewerHeader, token);
           const init: RequestInit = { method: input.method, headers, redirect: 'manual' };
           if (input.method !== 'GET' && input.method !== 'HEAD' && input.body) {
@@ -48,8 +49,10 @@ export function previewGatewayFromEnvironment(
           const response = await fetch(url, init);
           const body = Buffer.from(await response.arrayBuffer());
           const outHeaders: Record<string, string> = {};
-          const contentType = response.headers.get('content-type');
-          if (contentType) outHeaders['content-type'] = contentType;
+          for (const name of ['content-type', 'content-disposition', 'content-security-policy', 'retry-after']) {
+            const value = response.headers.get(name);
+            if (value) outHeaders[name] = value;
+          }
           return { status: response.status, headers: outHeaders, body };
         }
       : undefined;

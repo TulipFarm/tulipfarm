@@ -43,6 +43,7 @@ export type PrivateAppProxyRequest = {
   readonly subpath: string;
   readonly query: string;
   readonly contentType: string | undefined;
+  readonly idempotencyKey: string | undefined;
   readonly body: Buffer | undefined;
 };
 
@@ -366,15 +367,18 @@ export function buildPreviewGateway(dependencies: PreviewGatewayDependencies, se
             method: request.method,
             subpath,
             query: parsedUrl.search,
-            contentType:
-              typeof request.headers['content-type'] === 'string' ? request.headers['content-type'] : undefined,
+            contentType: request.headers['content-type'],
+            idempotencyKey: request.headers['idempotency-key']?.toString(),
             body,
           });
           reply.code(proxied.status);
           for (const [headerName, headerValue] of Object.entries(proxied.headers ?? {})) {
             const lower = headerName.toLowerCase();
-            if (lower === 'set-cookie' || lower === 'content-security-policy') continue;
-            reply.header(headerName, headerValue);
+            if (lower === 'set-cookie') continue;
+            reply.header(
+              headerName,
+              lower === 'content-security-policy' ? [headerValue, `frame-ancestors ${shellOrigin}`] : headerValue,
+            );
           }
           return reply.send(proxied.body);
         }
