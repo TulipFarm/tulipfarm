@@ -46,6 +46,7 @@ ${await migration('0009_github_workflow_trigger_subscriptions.sql')}`);
       });
       const fanOut = createGitHubWorkflowFanOut(db.platform, runtime);
       await db.platform.query(await migration('0028_event_waits.sql'));
+      await db.platform.query(await migration('0030_event_wait_routines.sql'));
       {
         const waits = createPullWaits(pool);
         const runs = [randomUUID(), randomUUID()];
