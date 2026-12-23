@@ -208,7 +208,13 @@ test('model input carries only schema metadata and escapes untrusted labels', as
       metered.inputBytes <= translatorLimits.inputTokens && metered.maxOutputTokens === translatorLimits.outputTokens,
     );
     assert.equal(usage.kind, 'known');
-    assert.ok(BigInt(provider.cost(usage)) > 0n);
+    const reserved = provider.reserve(metered.inputBytes, metered.maxOutputTokens);
+    assert.ok(BigInt(provider.cost(usage, metered.inputBytes, metered.maxOutputTokens, reserved)) > 0n);
+    const over = { ...usage, output: metered.maxOutputTokens + 100 };
+    assert.ok(
+      BigInt(provider.cost(over, metered.inputBytes, metered.maxOutputTokens, reserved)) <= BigInt(reserved),
+      'a finished search is charged within its reservation when the model reports more output than requested',
+    );
     assert.ok(
       BigInt(provider.reserve(translatorLimits.inputTokens, translatorLimits.outputTokens)) <=
         translatorLimits.maxProviderPicoUsd,

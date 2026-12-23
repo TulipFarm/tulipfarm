@@ -266,6 +266,7 @@ export {
   type InferenceUsage,
   modelUsageQuote,
   pricedInferenceUsage,
+  pricedUsage,
   type InferenceFailure,
   type PlanFailure,
   planFailure,

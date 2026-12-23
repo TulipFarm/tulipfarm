@@ -119,7 +119,7 @@ impl BackgroundSweeps {
                         && !err.is_schema_pending()
                     {
                         failures += 1;
-                        tracing::warn!(%workspace_id, error = %err, "table cleanup workspace failed");
+                        tracing::warn!(%workspace_id, pg_code = err.pg_code(), error = %err, "table cleanup workspace failed");
                     }
                 }
                 Err(err) => {

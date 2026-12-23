@@ -35,6 +35,7 @@ const GENERATION_DATA_TABLES: &[&str] = &[
 pub enum CleanupResult {
     Completed,
     More,
+    Deferred,
 }
 
 impl CleanupResult {
@@ -42,6 +43,7 @@ impl CleanupResult {
         match self {
             Self::Completed => "completed",
             Self::More => "more",
+            Self::Deferred => "deferred",
         }
     }
 }
@@ -52,38 +54,60 @@ pub async fn run_table_cleanup_batch(
     batch_rows: i64,
 ) -> Result<CleanupResult, TableError> {
     let limit = batch_rows.clamp(1, 1000);
-    let db_result = retry_authorization(|| {
+    let database = retry_authorization("database", workspace_id, || {
         run_database_cleanup_tx(migration_connection_string, workspace_id, limit)
     })
     .await?;
 
-    let queued = retry_authorization(|| {
+    let imports = retry_authorization("import-objects", workspace_id, || {
         run_import_objects_cleanup_tx(migration_connection_string, workspace_id, limit)
     })
     .await?;
 
-    if queued {
-        Ok(CleanupResult::More)
-    } else {
-        Ok(db_result)
-    }
+    Ok(match (database, imports) {
+        (Some(CleanupResult::More), _) | (_, Some(true)) => CleanupResult::More,
+        (None, _) | (_, None) => CleanupResult::Deferred,
+        (Some(result), Some(false)) => result,
+    })
 }
 
-async fn retry_authorization<F, Fut, T>(mut op: F) -> Result<T, TableError>
+async fn retry_authorization<F, Fut, T>(
+    stage: &'static str,
+    workspace_id: &str,
+    mut op: F,
+) -> Result<Option<T>, TableError>
 where
     F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = Result<(T, bool), (TableError, bool)>>,
+    Fut: std::future::Future<Output = Result<T, TableError>>,
 {
     for attempt in 0u64.. {
-        match op().await {
-            Ok((val, _)) => return Ok(val),
-            Err((err, auth_stage)) => {
-                if attempt >= 2 || !auth_stage || err.pg_code() != Some("55P03") {
-                    return Err(err);
-                }
-                tokio::time::sleep(Duration::from_millis(50 * (attempt + 1))).await;
+        let err = match op().await {
+            Ok(value) => return Ok(Some(value)),
+            Err(err) => err,
+        };
+        let pg_code = err.pg_code();
+        if pg_code != Some("55P03") {
+            if !err.is_schema_pending() {
+                tracing::warn!(
+                    operation = "table.cleanup",
+                    %workspace_id,
+                    stage,
+                    pg_code,
+                    "table-cleanup-stage-failed"
+                );
             }
+            return Err(err);
         }
+        if attempt >= 2 {
+            tracing::info!(
+                operation = "table.cleanup",
+                %workspace_id,
+                stage,
+                "table-cleanup-deferred"
+            );
+            return Ok(None);
+        }
+        tokio::time::sleep(Duration::from_millis(50 * (attempt + 1))).await;
     }
     unreachable!()
 }
@@ -92,9 +116,9 @@ async fn run_database_cleanup_tx(
     conn_str: &str,
     workspace_id: &str,
     limit: i64,
-) -> Result<(CleanupResult, bool), (TableError, bool)> {
+) -> Result<CleanupResult, TableError> {
     let ws_id = workspace_id.to_owned();
-    let res = with_maintenance_transaction(
+    with_maintenance_transaction(
         conn_str,
         workspace_id,
         MaintenanceCapability::Migration,
@@ -244,23 +268,16 @@ async fn run_database_cleanup_tx(
             })
         },
     )
-    .await;
-
-    match res {
-        Ok(val) => Ok((val, false)),
-        Err(err) => {
-            let is_auth = err.pg_code() == Some("55P03");
-            Err((TableError::WorkspaceStorage(err), is_auth))
-        }
-    }
+    .await
+    .map_err(TableError::from)
 }
 
 async fn run_import_objects_cleanup_tx(
     conn_str: &str,
     workspace_id: &str,
     limit: i64,
-) -> Result<(bool, bool), (TableError, bool)> {
-    let res = with_maintenance_transaction(
+) -> Result<bool, TableError> {
+    with_maintenance_transaction(
         conn_str,
         workspace_id,
         MaintenanceCapability::Migration,
@@ -291,7 +308,7 @@ async fn run_import_objects_cleanup_tx(
 
                 lock_authorization(tx, &schema, LockMode::Write, false)
                     .await
-                    .map_err(|e| WorkspaceStorageError::Lifecycle(e.to_string()))?;
+                    .map_err(|e| map_to_ws_err(e.into()))?;
 
                 let marked = tx
                     .execute(
@@ -315,15 +332,8 @@ async fn run_import_objects_cleanup_tx(
             })
         },
     )
-    .await;
-
-    match res {
-        Ok(val) => Ok((val, false)),
-        Err(err) => {
-            let is_auth = err.pg_code() == Some("55P03");
-            Err((TableError::WorkspaceStorage(err), is_auth))
-        }
-    }
+    .await
+    .map_err(TableError::from)
 }
 
 async fn has_cleanup_candidates(tx: &Transaction<'_>, schema: &str) -> Result<bool, TableError> {
