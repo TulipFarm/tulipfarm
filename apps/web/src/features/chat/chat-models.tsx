@@ -101,12 +101,12 @@ export function useChatModels(
     if (startDefault) defaultApplied.current = true;
   }, [workspaceId, state, families, saved, preferWorkspaceDefault]);
   useEffect(() => setAcknowledged(dismissedNotice(workspaceId)), [workspaceId]);
-  const terms = state.kind === 'ready' ? state.data : undefined;
+  const readyCatalog = state.kind === 'ready' ? state.data : undefined;
   const current = families.find(family => family.id === selected?.id);
-  const model = state.kind === 'unavailable' ? null : current ? composerModel(current, terms) : selected;
+  const model = state.kind === 'unavailable' ? null : current ? composerModel(current, readyCatalog) : selected;
   const ready = state.kind === 'ready';
   const choices = families
-    .map(family => composerModel(family, terms))
+    .map(family => composerModel(family, readyCatalog))
     .sort(
       (a, b) =>
         Number(!!a.disabled) - Number(!!b.disabled) ||
@@ -153,11 +153,11 @@ type ChatModels = ReturnType<typeof useChatModels>;
 
 export function useChatModelFor(models: ChatModels, chatModel: string | null, chatId: string): ChatModels {
   const [picked, setPicked] = useState<{ chatId: string; id: string; over: string | null } | null>(null);
-  const terms = models.state.kind === 'ready' ? models.state.data : undefined;
-  const families = terms?.families ?? [];
+  const readyCatalog = models.state.kind === 'ready' ? models.state.data : undefined;
+  const families = readyCatalog?.families ?? [];
   const id = picked?.chatId === chatId && picked.over === chatModel ? picked.id : chatModel;
   const family = id ? families.find(item => item.id === id && item.available) : undefined;
-  const model = useMemo(() => (family ? composerModel(family, terms) : null), [family, terms]);
+  const model = useMemo(() => (family ? composerModel(family, readyCatalog) : null), [family, readyCatalog]);
   const { select } = models;
   return useMemo(() => {
     const choose = (next: string) => {
