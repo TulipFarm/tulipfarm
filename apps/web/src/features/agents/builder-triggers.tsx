@@ -299,7 +299,7 @@ export function BuilderTriggers({
             const expanded = open === item.id;
             return (
               <li key={item.id} className="overflow-hidden rounded-lg border border-border bg-background/60">
-                <div className="grid gap-2 p-3">
+                <div className="grid grid-cols-1 gap-2 p-3">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
                       <span className="shrink-0">

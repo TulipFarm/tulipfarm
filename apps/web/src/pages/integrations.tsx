@@ -254,28 +254,34 @@ function IntegrationsContent({ workspaceId, slug }: { workspaceId: string; slug:
         <PageHeader
           title="Integrations"
           actions={
-            view === 'yours' || mcp.capabilities ? (
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                {mcp.capabilities && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    aria-label="Add custom integration"
-                    disabled={!mcp.capabilities.integrationsEnabled}
-                    onClick={() => setSetup({})}
-                  >
-                    <AddIcon aria-hidden="true" />
-                    <span className="hidden sm:inline">Add custom integration</span>
-                  </Button>
-                )}
-                {view === 'yours' && (
-                  <Button size="sm" aria-label="Connect integration" onClick={() => setView('browse')}>
-                    <span className="sm:hidden">Connect</span>
-                    <span className="hidden sm:inline">Connect integration</span>
-                  </Button>
-                )}
-              </div>
-            ) : undefined
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                nativeButton={false}
+                render={<Link to="/$workspaceSlug/integrations/workflow-sources" params={{ workspaceSlug: slug }} />}
+              >
+                Workflow sources
+              </Button>
+              {mcp.capabilities && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label="Add custom integration"
+                  disabled={!mcp.capabilities.integrationsEnabled}
+                  onClick={() => setSetup({})}
+                >
+                  <AddIcon aria-hidden="true" />
+                  <span className="hidden sm:inline">Add custom integration</span>
+                </Button>
+              )}
+              {view === 'yours' && (
+                <Button size="sm" aria-label="Connect integration" onClick={() => setView('browse')}>
+                  <span className="sm:hidden">Connect</span>
+                  <span className="hidden sm:inline">Connect integration</span>
+                </Button>
+              )}
+            </div>
           }
           back={
             returnChat

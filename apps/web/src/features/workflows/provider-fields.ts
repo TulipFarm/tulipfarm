@@ -55,6 +55,9 @@ const fieldErrors: Record<ProviderField, string> = {
   portalId: 'Portal IDs contain numbers only.',
 };
 
+export const tokenIssue = (token: string) =>
+  providerIntegrationInputSchema.shape.token.safeParse(token).success ? undefined : fieldErrors.token;
+
 const placeholderId = '00000000-0000-4000-8000-000000000000';
 
 export function providerIssues(draft: ProviderIntegrationDraft): Partial<Record<ProviderField, string>> {

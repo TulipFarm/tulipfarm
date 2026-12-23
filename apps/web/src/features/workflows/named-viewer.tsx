@@ -1,8 +1,6 @@
 import { useSyncExternalStore, type ComponentProps } from 'react';
 import { useQueries } from '@tanstack/react-query';
-import type { z } from 'zod';
-import type { Definition, providerSourceSchema } from '@tulipfarm/workflows/contracts';
-import type { Brand } from '@tulipfarm/sprout/brand-icon';
+import type { Definition } from '@tulipfarm/workflows/contracts';
 import { featureReadOptions, useFeatureRead } from '@/lib/query';
 import { useFeatureContext } from '@/lib/query/provider';
 import { readState } from '@/lib/query/policy';
@@ -12,18 +10,10 @@ import { tableApi } from '@/features/tables/api';
 import { tableQueries } from '@/features/tables/queries';
 import { WorkflowViewer } from './workflow-viewer';
 import { workflowQueries } from './queries';
+import { sourceApps } from './source-catalog';
 import { workflowSlackDestinationQuery } from './slack-step';
 import type { WorkflowLabels } from './diagram-model';
 
-const providerBrands: Record<z.infer<typeof providerSourceSchema>['provider'], Brand> = {
-  sheets: 'google-sheets',
-  slack: 'slack',
-  notion: 'notion',
-  gmail: 'gmail',
-  forms: 'google-forms',
-  jira: 'jira',
-  hubspot: 'hubspot',
-};
 export function useWorkflowLabels(workspaceId: string, definition: Definition) {
   const { runtime, scope, current } = useFeatureContext();
   useSyncExternalStore(runtime.subscribeAuthority, runtime.authoritySnapshot, runtime.authoritySnapshot);
@@ -92,7 +82,7 @@ export function useWorkflowLabels(workspaceId: string, definition: Definition) {
       );
       if (source) {
         labels.provider = source.name;
-        labels.providerBrand = providerBrands[source.source.provider];
+        labels.providerBrand = sourceApps[source.source.provider].brand;
       } else unavailable.push('Connected source');
     } else if (integrationId && providers.state.kind === 'unavailable') unavailable.push('Connected source');
   }
