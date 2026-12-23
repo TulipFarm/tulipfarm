@@ -101,6 +101,7 @@ export function runOrderReference(input: unknown, source: string) {
 }
 
 const runErrors: Record<string, string> = {
+  'request-declined': 'Someone declined the request, so no later steps ran.',
   'recovery-limit':
     'This run was skipped because too many runs were waiting, or it waited more than 7 days, while a service was not available.',
   'snippet-runner-unavailable':
