@@ -834,7 +834,7 @@ export function createAgentPlans(
           await pauseReason(tx, plan),
           await waitingTasks(tx, plan, actor),
           await approvalState(tx, plan),
-          await documentRenderState(tx, plan.id),
+          hiddenChecks.size ? null : await documentRenderState(tx, plan.id),
         );
         projection.hiddenChecks = [...hiddenChecks];
         const byKey = new Map(reports.map(item => [item.key, item.report]));
@@ -1347,7 +1347,7 @@ export function createAgentPlans(
       });
     },
     read: (workspaceId: string, user: string, planId: string) => load(workspaceId, user, planId, false),
-    open: (workspaceId: string, user: string, planId: string) => load(workspaceId, user, planId, true),
+    readRedacted: (workspaceId: string, user: string, planId: string) => load(workspaceId, user, planId, true),
     async results(workspaceId: string, user: string, planId: string) {
       return transaction(workspaceId, user, async (tx, actor) => {
         const plan = await loadPlan(tx, actor, planId, false);

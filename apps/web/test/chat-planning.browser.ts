@@ -270,6 +270,9 @@ test(
       await canvas.getByRole('button', { name: 'Requirements & checks' }).click();
       await canvas.getByText('This check uses sources you can’t open.').waitFor();
       await captureBuilderScreenshot(page, 'plan-hidden-sources');
+      await canvas.getByRole('tab', { name: 'Document' }).click();
+      await canvas.getByRole('heading', { name: 'Document unavailable' }).waitFor();
+      await canvas.getByRole('tab', { name: 'Outline' }).click();
 
       await page.setViewportSize({ width: 375, height: 812 });
       listed = [];

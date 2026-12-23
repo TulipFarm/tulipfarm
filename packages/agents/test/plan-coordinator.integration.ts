@@ -337,7 +337,7 @@ test(
       2,
     );
     await t.test('a plan opens without a report whose source the reader lost, and never shows its text', async () => {
-      assert.deepEqual(await plans.open(w.id, w.userId, created.id), view);
+      assert.deepEqual(await plans.readRedacted(w.id, w.userId, created.id), view);
       const setSources = sources =>
         db.platform.query(`UPDATE ${table('tf_conversation_execution_steps')} SET sources=$2 WHERE call_id=$1`, [
           checked.callId,
@@ -355,7 +355,7 @@ test(
       await setReason('verify', 'blocked', 'Waiting on "Setup", which failed: Agent is active.');
       try {
         await assert.rejects(plans.read(w.id, w.userId, created.id), AccessDenied);
-        const opened = await plans.open(w.id, w.userId, created.id);
+        const opened = await plans.readRedacted(w.id, w.userId, created.id);
         const setup = opened.tasks.find(task => task.key === 'setup');
         const verify = opened.tasks.find(task => task.key === 'verify');
         assert.equal(setup.report, null);
@@ -381,7 +381,7 @@ test(
             ),
         };
         await assert.rejects(
-          createAgentPlans(failing).open(w.id, w.userId, created.id),
+          createAgentPlans(failing).readRedacted(w.id, w.userId, created.id),
           error => error === unavailable,
           'an unfinished access check is not reported as hidden work',
         );

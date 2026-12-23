@@ -150,6 +150,16 @@ export function PlanDocument({
     </>
   );
 
+  if (view.hiddenChecks.length)
+    return (
+      <StatePanel
+        kind="unavailable"
+        heading="h3"
+        title="Document unavailable"
+        description="This plan’s document includes checks that use sources you can’t open."
+      />
+    );
+
   if (shown === null)
     return (
       <div className="flex flex-col gap-3">
