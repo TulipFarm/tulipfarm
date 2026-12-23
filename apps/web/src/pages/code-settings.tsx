@@ -24,7 +24,7 @@ import type { CodingAgent } from '@tulipfarm/agents/coding-run-contracts';
 import { codeSessionApi } from '@/features/code-sessions/api';
 import { defaultCodeSessionDraft, PiGlyph } from '@/features/code-sessions/CodeSessionSetup';
 import { useModelCatalog } from '@/features/models/use-model-catalog';
-import { ProviderPanel, providerDetails } from '@/features/models/provider-panel';
+import { ProviderDescription, ProviderPanel, providerDetails } from '@/features/models/provider-panel';
 import { useFlag } from '@/lib/feature-flags';
 import { workspaceRoute } from '@/router';
 
@@ -644,7 +644,9 @@ export function CodeSettingsPage() {
             <>
               <SheetHeader>
                 <SheetTitle>Manage {setup.label}</SheetTitle>
-                <SheetDescription>{providerDetails[setup.provider].description}</SheetDescription>
+                <SheetDescription>
+                  <ProviderDescription workspaceId={workspace.id} provider={setup.provider} />
+                </SheetDescription>
               </SheetHeader>
               <SheetBody>
                 <ProviderPanel workspaceId={workspace.id} provider={setup.provider} header={false} />

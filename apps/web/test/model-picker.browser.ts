@@ -208,6 +208,7 @@ try {
   });
   const first = '33333333-3333-4333-8333-333333333333';
   const second = '44444444-4444-4444-8444-444444444444';
+  let planFee = false;
   let subscriptions = [account(first, 'ada@example.com')];
   const project = {
     id: '55555555-5555-4555-8555-555555555555',
@@ -224,11 +225,12 @@ try {
     if (path.endsWith('/governance/me')) return route.fulfill({ json: membership });
     if (path.endsWith('/credits')) return route.fulfill({ json: credits });
     if (path.endsWith('/model-catalog'))
-      return route.fulfill({ json: { families: [planFamily, ...catalog], defaultChatFamilyId } });
+      return route.fulfill({
+        json: { families: [planFamily, ...catalog], defaultChatFamilyId, ...(planFee ? { planFee } : {}) },
+      });
     if (path.endsWith('/subscriptions')) return route.fulfill({ json: { subscriptions } });
     if (path.endsWith('/projects')) return route.fulfill({ json: [project] });
-    if (path.endsWith(`/projects/${project.id}`))
-      return route.fulfill({ json: { project, members: [], files: [] } });
+    if (path.endsWith(`/projects/${project.id}`)) return route.fulfill({ json: { project, members: [], files: [] } });
     if (request.method() === 'PUT' && /\/conversations\/[^/]+$/.test(path))
       return route.fulfill({ json: { id: path.split('/').at(-1) } });
     if (request.method() === 'PUT' && path.includes('/messages/')) {
@@ -251,6 +253,7 @@ try {
   await page.goto(`${origin}/acme`);
   await modelPicker(page, defaultModel).click();
   await modelOption(page, 'GPT-6 Astra').first().click();
+  await page.getByRole('menu').getByText('ChatGPT plan', { exact: true }).click();
   await modelPickerSaved(page, 'GPT-6 Astra');
   await page.goto(`${origin}/acme/projects/${project.id}`);
   await modelPicker(page, defaultModel).waitFor();
@@ -266,12 +269,25 @@ try {
   await planTrigger.click();
   await modelOption(page, 'GPT-6 Astra').first().waitFor();
   await page.getByRole('menu').getByText('ChatGPT plan', { exact: true }).waitFor();
+  await page.getByText('Billed to your connected account', { exact: true }).waitFor();
   assert.equal(
     await page.getByRole('menu').evaluate(el => el.getBoundingClientRect().height <= 420),
     true,
     'model selector menu height is capped',
   );
   assert.equal(await page.getByText('ChatGPT account', { exact: true }).count(), 0);
+  await page.keyboard.press('Escape');
+  await page.goto(`${origin}/acme/settings/models?tab=chatgpt`);
+  await page.getByText(/^Use your ChatGPT plan .*, instead of workspace credits\.$/).waitFor();
+  planFee = true;
+  await page.reload();
+  await page
+    .getByText(/^Use your ChatGPT plan .*\. Each chat reply also costs a small fee in workspace credits\.$/)
+    .waitFor();
+  assert.equal(await page.getByText(/instead of workspace credits|no workspace credits/).count(), 0);
+  await page.goto(`${origin}/acme`);
+  await modelPicker(page, 'GPT-6 Astra').click();
+  await page.getByText('Billed to your connected account, plus a small credit fee', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   subscriptions = [account(first, 'ada@example.com'), account(second, 'ada@work.example')];
   await page.reload();

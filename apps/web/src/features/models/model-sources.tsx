@@ -6,6 +6,7 @@ import { BrandIcon, type Brand } from '@tulipfarm/sprout/brand-icon';
 import { Button } from '@tulipfarm/sprout/button';
 import { ImageIcon, KeyIcon, MinimizeIcon } from '@tulipfarm/icons';
 import { isByokProvider } from './byok-plan-api';
+import { usePlanFee } from './use-model-catalog';
 import { useChatGptConnection, useTokenConnection } from './plan-connections';
 import type { TokenConnection } from './token-plan-api';
 import {
@@ -245,9 +246,15 @@ export function ModelSources({
   );
 }
 
+const planUsageNote = (planFee: boolean | undefined) => {
+  if (planFee === undefined) return '.';
+  return planFee ? '. Each chat reply also costs a small fee in workspace credits.' : ', not workspace credits.';
+};
+
 export function SharedPlanPane({ workspaceId, connectionId }: { workspaceId: string; connectionId: string }) {
   const { read } = useSubscriptions(workspaceId);
   const people = usePeople(workspaceId);
+  const planFee = usePlanFee(workspaceId);
   const [sharing, setSharing] = useState(false);
   if (read.state.kind !== 'ready') return null;
   const plan = read.state.data.find(item => item.connectionId === connectionId);
@@ -277,7 +284,7 @@ export function SharedPlanPane({ workspaceId, connectionId }: { workspaceId: str
       </header>
       <p className="text-sm text-muted-foreground">
         Use this {noun}’s models in your chats. Usage counts against {people.name(plan.ownerMembershipId)}’s {provider}
-        {isByokProvider(plan.provider) ? '' : ' plan'}, not workspace credits.
+        {isByokProvider(plan.provider) ? ', not workspace credits.' : ` plan${planUsageNote(planFee)}`}
       </p>
       <PlanModels workspaceId={workspaceId} subscription={plan} people={people} />
       {sharing && (
