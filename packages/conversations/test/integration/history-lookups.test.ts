@@ -100,6 +100,21 @@ test('opening a chat takes the same number of queries however many tool steps it
       );
     const workflowId = randomUUID();
     const revision = randomUUID();
+    const readable = { kind: 'workflow-definition', workflowId: randomUUID(), revision: randomUUID() };
+    await f.db.platform.query('BEGIN');
+    await f.db.platform.query(`INSERT INTO ${table('tf_workflows')} (id,revision) VALUES ($1,$2)`, [
+      readable.workflowId,
+      readable.revision,
+    ]);
+    await f.db.platform.query(
+      `INSERT INTO ${table('tf_workflow_revisions')} (workflow_id,id,definition,author_membership_id) VALUES ($1,$2,$3,$4)`,
+      [readable.workflowId, readable.revision, { version: 1, name: 'Digest', triggers: [], steps: [] }, member],
+    );
+    await f.db.platform.query('COMMIT');
+    await f.db.platform.query(
+      `INSERT INTO ${table('tf_workflow_grants')} (workflow_id,membership_id,permission) VALUES ($1,$2,'read')`,
+      [readable.workflowId, member],
+    );
     const catalog = Array.from({ length: many }, (_, index) => ({ handle: `h${index}`, name: `tool ${index}` }));
     const kinds: Record<string, { step: (index: number) => Step; check?: (tools: any[]) => void }> = {
       'mcp.describe': {
@@ -124,7 +139,12 @@ test('opening a chat takes the same number of queries however many tool steps it
       'apps.create': {
         step: index => ({
           tool: 'apps.create',
-          result: { id: index % 2 ? hidden : index % 4 ? shared.toUpperCase() : shared, slug: 'old', title: 'old', kind: 'public' },
+          result: {
+            id: index % 2 ? hidden : index % 4 ? shared.toUpperCase() : shared,
+            slug: 'old',
+            title: 'old',
+            kind: 'public',
+          },
         }),
         check: tools =>
           assert.deepEqual(
@@ -135,7 +155,13 @@ test('opening a chat takes the same number of queries however many tool steps it
       'apps.preview.build': {
         step: index => ({
           tool: 'apps.preview.build',
-          result: { appId: shared, slug: 'old', title: 'old', buildId: buildId(index), status: 'succeeded' },
+          result: {
+            appId: index % 3 ? shared : shared.toUpperCase(),
+            slug: 'old',
+            title: 'old',
+            buildId: buildId(index),
+            status: 'succeeded',
+          },
         }),
         check: tools =>
           assert.deepEqual(
@@ -146,6 +172,14 @@ test('opening a chat takes the same number of queries however many tool steps it
       'workflows.read': {
         step: () => ({ tool: 'workflows.read', result: { workflowId, revision, definition: { name: 'Sync' } } }),
         check: tools => assert.ok(tools.every(tool => tool.workflows.length === 0)),
+      },
+      'workflows.read with a growing source list': {
+        step: index => ({
+          tool: 'workflows.read',
+          result: { ...readable, definition: { name: 'Digest' } },
+          sources: Array.from({ length: index + 1 }, () => readable),
+        }),
+        check: tools => assert.ok(tools.every(tool => tool.workflows[0]?.name === 'Digest')),
       },
       'archive blocked by a workflow': {
         step: () => ({

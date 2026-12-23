@@ -260,10 +260,10 @@ export async function requireWorkflowSources(tx: AuthorizationTransaction, actor
     .array(sourceDependencySchema)
     .parse(sources)
     .filter(source => source.kind === 'workflow-definition' || source.kind === 'workflow-provider');
-  if (!workflows.length) return;
-  await checkOnce(tx, ['workflows', actor.membershipId, workflows], () =>
-    requireWorkflowDefinitionSources(tx, actor, workflows),
-  );
+  for (const source of workflows)
+    await checkOnce(tx, ['workflow', actor.membershipId, source], () =>
+      requireWorkflowDefinitionSources(tx, actor, [source]),
+    );
 }
 
 async function ownProjectChat(

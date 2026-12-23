@@ -104,6 +104,7 @@ export async function appReferences(saved: SavedToolRecords, row: { tool: string
   if (!candidate) return undefined;
   const current = (await saved.find(readableApps, candidate.appId)) as
     | {
+        key: string;
         slug: string;
         title: string;
         kind: 'public' | 'private';
@@ -117,7 +118,7 @@ export async function appReferences(saved: SavedToolRecords, row: { tool: string
     const build = (await saved.find(appBuilds, buildId)) as
       | { app_id: string; status: 'queued' | 'running' | 'succeeded' | 'failed' }
       | undefined;
-    if (build?.app_id === candidate.appId) buildStatus = build.status;
+    if (build?.app_id === current.key) buildStatus = build.status;
   }
   const sitesDomain = process.env.TULIPFARM_APP_SITES_DOMAIN?.trim().toLowerCase() || null;
   const published = current.live_release_id !== null || candidate.published === true;
