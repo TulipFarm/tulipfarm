@@ -33,6 +33,7 @@ import { AgentEditor } from '@/features/agents/editor';
 import { AgentPolicy } from '@/features/agents/policy';
 import { RepositoryAccess } from '@/features/agents/repository-access';
 import { AgentTriggerWorkflows } from '@/features/agents/agent-workflows';
+import { useAgentSetupDraft } from '@/features/agents/setup-draft';
 import { AgentTriggersBar } from '@/features/agents/agent-triggers-bar';
 import { AgentEvals } from '@/features/agents/evals';
 import { AgentLessons } from '@/features/agents/lessons';
@@ -1232,17 +1233,7 @@ function AgentEditWorkspace({
 }
 
 function ContinueAgentSetup({ api, id, slug }: { api: ReturnType<typeof agentApi>; id: string; slug: string }) {
-  const read = useFeatureRead({
-    key: ['agents', 'setup-draft', id],
-    load: async signal => {
-      try {
-        return await api.setupDraft(id, signal);
-      } catch (error) {
-        if (error instanceof TableRequestError && error.code === 'setup-draft-not-found') return null;
-        throw error;
-      }
-    },
-  });
+  const read = useAgentSetupDraft(api, id);
   return (
     <AgentRead state={read.state} refresh={read.refresh}>
       {draft =>
