@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 
 export const rowFilterOps = ['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'is-null', 'not-null'] as const;
 
@@ -22,14 +22,22 @@ export function rowTotal(total: string, filtered: boolean, noun: readonly [strin
 
 export function useUrlDraft(current: string, commit: (draft: string) => void) {
   const [draft, setDraft] = useState(current);
+  const inFlight = useRef<string[]>([]);
   useEffect(() => {
-    setDraft(current);
+    const own = inFlight.current.lastIndexOf(current);
+    inFlight.current = own < 0 ? [] : inFlight.current.slice(own + 1);
+    if (own < 0) setDraft(current);
   }, [current]);
+  const send = useEffectEvent(() => {
+    const next = draft.trim();
+    if (next === (inFlight.current.at(-1) ?? current).trim()) return;
+    inFlight.current.push(next);
+    commit(next);
+  });
   useEffect(() => {
-    if (draft === current) return;
     const pathname = window.location.pathname;
     const timer = setTimeout(() => {
-      if (window.location.pathname === pathname) commit(draft);
+      if (window.location.pathname === pathname) send();
     }, 250);
     return () => clearTimeout(timer);
   }, [draft]);
