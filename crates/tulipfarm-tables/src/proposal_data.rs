@@ -723,6 +723,34 @@ pub async fn effective_proposal_sources(
         )
         .await?;
 
+    let mut steps: Vec<(Uuid, String, String, bool)> = Vec::new();
+    for r in tx
+        .query(
+            &format!(
+                "SELECT e.table_id,plan->'input'->>'expectedRevision' AS old_revision,e.revision,e.phase='completed' AS completed \
+                 FROM {} own \
+                 JOIN {} earlier ON earlier.conversation_id=own.conversation_id \
+                   AND earlier.membership_id=own.membership_id AND earlier.id<>own.id \
+                 JOIN {} e ON e.proposal_id=earlier.id AND e.revision IS NOT NULL \
+                 CROSS JOIN jsonb_array_elements(earlier.manifest->'plans') AS plan \
+                 WHERE own.id=$1 AND plan->'input'->>'kind'='schema' AND plan->'input'->>'tableId'=e.table_id::text \
+                   AND plan->'input'->>'expectedRevision' IS NOT NULL",
+                qualified(schema, "tf_table_proposals"),
+                qualified(schema, "tf_table_proposals"),
+                qualified(schema, "tf_table_executions"),
+            ),
+            &[&proposal_id],
+        )
+        .await?
+    {
+        steps.push((
+            r.try_get("table_id")?,
+            r.try_get("old_revision")?,
+            r.try_get("revision")?,
+            r.try_get("completed")?,
+        ));
+    }
+
     let mut transitions: Vec<(String, Uuid, String, String)> = Vec::with_capacity(rows.len());
     for r in rows {
         transitions.push((
@@ -740,8 +768,18 @@ pub async fn effective_proposal_sources(
             && let Some(kind_str) = kind
             && let Some(table_id_str) = src.get("tableId").and_then(Value::as_str)
             && let Ok(table_id) = Uuid::parse_str(table_id_str)
-            && let Some(revision) = src.get("revision").and_then(Value::as_str)
+            && let Some(pinned) = src.get("revision").and_then(Value::as_str)
         {
+            let revision = steps.iter().fold(pinned, |current, _| {
+                steps
+                    .iter()
+                    .find(|(tid, old, _, completed)| {
+                        *tid == table_id
+                            && old == current
+                            && (*completed || kind_str == "table-schema")
+                    })
+                    .map_or(current, |(_, _, next, _)| next.as_str())
+            });
             let matching_plan = manifest_plans.iter().any(|p| {
                 p.get("input").is_some_and(|i| {
                     i.get("kind").and_then(Value::as_str) == Some("schema")
@@ -756,7 +794,8 @@ pub async fn effective_proposal_sources(
                     .map(|(_, _, _, next)| next.clone())
             } else {
                 None
-            };
+            }
+            .or_else(|| (revision != pinned).then(|| revision.to_owned()));
             if let Some(next) = next_rev
                 && let Some(mut obj) = src.as_object().cloned()
             {

@@ -15,6 +15,7 @@ import { notifyConversationChange } from '@tulipfarm/conversations/event-publish
 import { createConversations } from '@tulipfarm/conversations';
 import { boundRuntime } from './task-approval-gate.ts';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { taskTransition } from './task-telemetry.ts';
@@ -629,7 +630,8 @@ export function createAgentPlans(
     return revision;
   }
   async function approvalState(tx: PlanTransaction, plan: PlanRow) {
-    if (tx.commonVersion < planApprovalVersion) return { approval: null, changesSinceApproval: [] };
+    const autoReview = await isAutoMode(tx);
+    if (tx.commonVersion < planApprovalVersion) return { approval: null, changesSinceApproval: [], autoReview };
     const approval = z
       .object({
         revision: z.number().int().positive(),
@@ -647,7 +649,7 @@ export function createAgentPlans(
           )
         ).rows[0],
       );
-    if (!approval) return { approval: null, changesSinceApproval: [] };
+    if (!approval) return { approval: null, changesSinceApproval: [], autoReview };
     const changesSinceApproval = z
       .array(
         z.object({
@@ -665,7 +667,7 @@ export function createAgentPlans(
           )
         ).rows,
       );
-    return { approval: { ...approval, approvedBy: null }, changesSinceApproval };
+    return { approval: { ...approval, approvedBy: null }, changesSinceApproval, autoReview };
   }
   async function waitingTasks(tx: AgentTransaction, plan: PlanRow, actor: HumanActor) {
     if (plan.starterUserId !== actor.userId || plan.starterMembershipId !== actor.membershipId)
@@ -686,11 +688,16 @@ export function createAgentPlans(
     tasks: readonly TaskRow[],
     specialists: readonly Specialist[],
     actor: HumanActor,
-    pause: z.infer<typeof planPauseSchema> | null = null,
+    paused: z.infer<typeof planPauseSchema> | null = null,
     waiting: ReadonlyMap<string, string> = new Map(),
-    approval: Awaited<ReturnType<typeof approvalState>> = { approval: null, changesSinceApproval: [] },
+    approval: Awaited<ReturnType<typeof approvalState>> = {
+      approval: null,
+      changesSinceApproval: [],
+      autoReview: false,
+    },
     documentRender: PlanDocumentRender | null = null,
   ): PlanView {
+    const pause = approval.autoReview && paused === 'awaiting-approval' ? 'starter' : paused;
     const nodes = applyPlanningPrerequisites(tasks.map(toNode), plan.planning ?? undefined);
     const summary = summarizePlan(nodes, plan.planning ?? undefined);
     const names = new Map(specialists.map(item => [item.key, item.name]));
@@ -715,6 +722,7 @@ export function createAgentPlans(
       document: plan.document,
       approval: approval.approval,
       awaitingApproval: pause === 'awaiting-approval',
+      autoReview: approval.autoReview,
       changesSinceApproval: approval.changesSinceApproval,
       documentRender,
       specialists: specialists.map(({ key, name, role }) => ({ key, name, role })),
@@ -972,7 +980,8 @@ export function createAgentPlans(
                 `SELECT 1 FROM ${relation(tx, 'tf_agent_plan_approvals')} WHERE plan_id=$1 LIMIT 1`,
                 [plan.id],
               )
-            ).rowCount
+            ).rowCount &&
+            !(await isAutoMode(tx))
           ) {
             if (plan.lifecycle === 'active') {
               const paused = nodes.map(node => ({ ...node }));
@@ -1024,8 +1033,12 @@ export function createAgentPlans(
         if (plan.version !== command.expectedVersion) throw new AgentPlanError('version-conflict');
         const revisions = tx.commonVersion >= planApprovalVersion;
         const pause = await pauseReason(tx, plan);
+        const auto = await isAutoMode(tx);
         const continues =
-          command.action === 'start' && Boolean(sourceTurnId) && plan.lifecycle === 'paused' && pause === 'progress';
+          command.action === 'start' &&
+          Boolean(sourceTurnId) &&
+          plan.lifecycle === 'paused' &&
+          (pause === 'progress' || (auto && pause === 'awaiting-approval'));
         const action = continues
           ? 'resume'
           : command.action !== 'approve'
@@ -1040,8 +1053,9 @@ export function createAgentPlans(
           if (command.contentRevision !== plan.contentRevision) throw new AgentPlanError('revision-conflict');
           if (command.budget && plan.lifecycle !== 'paused') throw new PlanGraphError('invalid-transition');
         } else if (
-          (command.action === 'start' && revisions && !continues) ||
-          (command.action === 'resume' && pause === 'awaiting-approval')
+          !auto &&
+          ((command.action === 'start' && revisions && !continues) ||
+            (command.action === 'resume' && pause === 'awaiting-approval'))
         )
           throw new AgentPlanError('approval-required');
         if ((action === 'start') !== (plan.lifecycle === 'draft') && action !== 'stop')

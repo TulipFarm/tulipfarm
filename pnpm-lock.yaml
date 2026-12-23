@@ -1015,6 +1015,9 @@ importers:
       '@tulipfarm/tables':
         specifier: workspace:*
         version: link:../tables
+      '@tulipfarm/workspace-storage':
+        specifier: workspace:*
+        version: link:../workspace-storage
       pg:
         specifier: 8.23.0
         version: 8.23.0

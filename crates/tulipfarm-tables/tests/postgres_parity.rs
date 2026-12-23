@@ -568,6 +568,45 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
                     .await?
                     .is_none()
             );
+            let empty_digest = table_proposal_digest(&json!([]))?;
+            for (kind, auto) in [("archive", false), ("archive", true), ("restore", true)] {
+                let proposal_id = seed_proposal(
+                    &mut platform,
+                    schema,
+                    names.uuid,
+                    &admin_actor,
+                    vec![json!({
+                        "input": {"kind": kind, "tableId": table_id, "dependsOn": [], "expectedRevision": revision},
+                        "before": definition, "after": definition, "effectCount": 0, "effectsDigest": empty_digest,
+                        "freshnessDigest": empty_digest, "importSources": [],
+                    })],
+                    false,
+                )
+                .await?;
+                let policy = qualified(schema, "tf_action_review");
+                if !auto {
+                    platform
+                        .batch_execute(&format!("UPDATE {policy} SET mode='legacy' WHERE id=1"))
+                        .await?;
+                }
+                let mut outcome = AdvanceOutcome::More;
+                for _ in 0..10 {
+                    outcome = advance_table_proposal(
+                        &migration_url,
+                        &setup_workspace,
+                        proposal_id,
+                        &config,
+                    )
+                    .await?;
+                    if outcome != AdvanceOutcome::More {
+                        break;
+                    }
+                }
+                platform
+                    .batch_execute(&format!("UPDATE {policy} SET mode='auto' WHERE id=1"))
+                    .await?;
+                assert_eq!(outcome == AdvanceOutcome::Completed, auto, "{kind} {auto}");
+            }
         }
         for actor in [&admin_actor, &member] {
             let [suppliers, shipments] = ["Suppliers", "Shipments"].map(|label| {
@@ -999,12 +1038,8 @@ async fn seed_creation(
     definitions: &[&TableDefinition],
     approved: bool,
 ) -> TestResult<Uuid> {
-    let proposal_id = Uuid::new_v4();
-    let conversation_id = Uuid::new_v4();
-    let turn_id = Uuid::new_v4();
-    let message_id = Uuid::new_v4();
     let empty_digest = table_proposal_digest(&json!([]))?;
-    let plans: Vec<Value> = definitions
+    let plans = definitions
         .iter()
         .map(|definition| {
             json!({
@@ -1015,6 +1050,21 @@ async fn seed_creation(
             })
         })
         .collect();
+    seed_proposal(client, schema, workspace_id, actor, plans, approved).await
+}
+
+async fn seed_proposal(
+    client: &mut Client,
+    schema: &str,
+    workspace_id: Uuid,
+    actor: &HumanActor,
+    plans: Vec<Value>,
+    approved: bool,
+) -> TestResult<Uuid> {
+    let proposal_id = Uuid::new_v4();
+    let conversation_id = Uuid::new_v4();
+    let turn_id = Uuid::new_v4();
+    let message_id = Uuid::new_v4();
     let manifest = json!({
         "formatVersion": 1, "id": proposal_id, "workspaceId": workspace_id,
         "requester": {"kind": "human", "userId": actor.user_id, "membershipId": actor.membership_id},

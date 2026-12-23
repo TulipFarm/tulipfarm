@@ -21,7 +21,7 @@ const approvalSchema = z.discriminatedUnion('state', [
   z.object({ state: z.literal('requested'), requestedBy: z.string(), at: z.string() }),
   z.object({
     state: z.literal('approved'),
-    approvedBy: z.string(),
+    approvedBy: z.string().nullable(),
     at: z.string(),
     monthlyLimitUnits: z.string().nullable(),
   }),

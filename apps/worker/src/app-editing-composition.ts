@@ -7,6 +7,7 @@ import { resolveAppHarness, runAppHarnessTurn, type AppHarnessKind } from '@tuli
 import { createAppEditing, type AppEditing, type AppTurnOutcome } from '@tulipfarm/agents/app-tools';
 import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
 import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { codingRunServices } from './coding-runs.ts';
 import {
   appBuildWorkflowId,
@@ -232,7 +233,10 @@ export function workerAppEditing(
             if (!publicName && options.platform)
               publicName = await ensurePublicName(options.platform, transact, workspaceId, appId, current.slug);
             const admitted = await transact(workspaceId, async tx => {
-              if (current.approval.state === 'not-requested' || current.approval.state === 'requested') {
+              if (
+                (current.approval.state === 'not-requested' || current.approval.state === 'requested') &&
+                !(await isAutoMode(tx))
+              ) {
                 await tx.client.query(
                   `UPDATE ${qualified(tx.schema, 'tf_apps')}
                    SET approval_state = 'approved',

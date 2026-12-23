@@ -25,6 +25,7 @@ import {
 import { GitHubAccountError } from '@tulipfarm/github';
 import { requireInvestigationToolBoundary } from './investigation-boundary.ts';
 import { chatTableDefinitions, guessedChatTable, tableMissScope } from './chat-table-lookup.ts';
+import { waitForTableChange } from './table-proposals.ts';
 import { createTableService } from '@tulipfarm/tables/service';
 import { TableError } from '@tulipfarm/tables/service-contracts';
 import { createTableImports } from '@tulipfarm/tables/imports';
@@ -317,6 +318,13 @@ export function createInvokeWithSources(deps: {
     }
     if (call.tool.startsWith('atlassian.') && !atlassian) return { result: await invoke(context, call), sources: [] };
     if (context.origin && tableIdTools.has(call.tool) && 'tableId' in call && typeof call.tableId === 'string') {
+      await waitForTableChange(
+        runtime,
+        context.workspaceId,
+        context.origin.conversationId,
+        call.tableId,
+        context.signal,
+      );
       const guessed = await guessedChatTable(
         runtime,
         resources,

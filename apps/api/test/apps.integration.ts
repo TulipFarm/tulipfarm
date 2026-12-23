@@ -68,6 +68,7 @@ test('app routes answer members by role and repeat safely', { timeout: 60000 }, 
     databaseConnectionBudget: 30,
   });
   cleanup.push(() => runtime.close());
+  const setReviewMode = mode => db.platform.query(`UPDATE ${schema}.tf_action_review SET mode=$1 WHERE id=1`, [mode]);
   const started = [];
   const removed = [];
   let holdPromotion = null;
@@ -283,6 +284,7 @@ test('app routes answer members by role and repeat safely', { timeout: 60000 }, 
   assert.equal(shown.body.builder, 'copy');
 
   const publish = { requestId: '33333333-3333-4333-8333-333333333333', buildId: build.id };
+  await setReviewMode('legacy');
   const unapproved = await http(editor, 'POST', `/${appId}/publish`, publish);
   assert.equal(unapproved.status, 409);
   assert.equal(unapproved.body.failure.code, 'approval-required');

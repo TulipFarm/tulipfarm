@@ -5,6 +5,7 @@ import type { HumanActor } from '@tulipfarm/access';
 import { temporalConnectionOptions } from '@tulipfarm/config/temporal';
 import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
 import type { ConversationRuntime } from '@tulipfarm/conversations/runtime';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
 import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
 import {
@@ -787,6 +788,8 @@ export function createCodeSessionActivities(
       return { verdicts, approved: allApproved, activeMs };
     },
 
+    codeSessionAutoReview: workspaceId => runtime.transaction(workspaceId, commonCompatibility, tx => isAutoMode(tx)),
+
     async mergeCodeSessionPullRequest(workspaceId, sessionId, approval) {
       const session = await readCodeSessionSystem(runtime, workspaceId, sessionId);
       if (!approval || session.stage !== 'merging' || !session.pullRequestNumber) {
@@ -815,9 +818,17 @@ export function createCodeSessionActivities(
                 : undefined
           : undefined;
       const head = await readSessionPullHead(github.token, session);
-      const state = await readCodeSessionRequestForWorker(runtime, workspaceId, sessionId, approval.requestId);
-      const approved = approvedSessionHead(approval, state.request, session.pullRequestNumber);
-      if (state.stage !== 'merging' || !approved || head !== approved) {
+      let approved: string | null;
+      if (approval === 'auto') {
+        const auto = await runtime.transaction(workspaceId, commonCompatibility, tx => isAutoMode(tx));
+        const current = await readCodeSessionSystem(runtime, workspaceId, sessionId);
+        approved = auto && current.stage === 'merging' ? head : null;
+      } else {
+        const state = await readCodeSessionRequestForWorker(runtime, workspaceId, sessionId, approval.requestId);
+        approved =
+          state.stage === 'merging' ? approvedSessionHead(approval, state.request, session.pullRequestNumber) : null;
+      }
+      if (!approved || head !== approved) {
         return { status: 'blocked', message: 'The pull request or approval changed. Review it again before merging.' };
       }
       const merged = await mergeSessionPull(github.token, session, approved, mergeMethod);

@@ -1,3 +1,4 @@
+import { autoModeSql } from '@tulipfarm/workspace-storage/action-review';
 import { AccessDenied, lockAuthorization } from '@tulipfarm/access';
 import { matchedInventorySources, readWorkspaceInventory } from '@tulipfarm/agents/tools';
 import type { McpExecutionFactory, McpExecutionPort } from '@tulipfarm/agents/mcp-runtime';
@@ -474,6 +475,8 @@ export async function beginReplySession(input: {
       });
       return undefined;
     });
+    const policy = await tx.client.query<{ auto: boolean }>(`SELECT ${autoModeSql(tx)} AS auto`);
+    const permissionMode = policy.rows[0]?.auto ? ('auto' as const) : ('ask' as const);
     const matchedSources = resolveInventorySources(read);
     const sources = mergeSources([...(mcp?.sources ?? []), ...matchedSources]);
     const authorized = await observeChatDetail('authorize', () =>
@@ -484,9 +487,11 @@ export async function beginReplySession(input: {
     await recoverImageHolds(tx);
     const bytes =
       input.contextBytes +
-      Buffer.byteLength(JSON.stringify([destinations, read?.inventory ?? null, mcp?.model ?? null]));
+      Buffer.byteLength(
+        JSON.stringify([destinations, read?.inventory ?? null, mcp?.model ?? null, { permissionMode }]),
+      );
     const opened = await openHold(tx, 0, chat, minimum, bytes);
-    return { destinations, read, matchedSources, mcp, authorized, recorded, opened };
+    return { destinations, read, matchedSources, mcp, authorized, recorded, opened, permissionMode };
   });
   inventoryRead = started.read;
   inventory = started.read?.inventory;
@@ -620,6 +625,7 @@ export async function beginReplySession(input: {
     },
     leaseSignal: lease.signal,
     whileLeased: <T>(reply: Promise<T>) => lease.guard(reply),
+    permissionMode: started.permissionMode,
     readWorkspaceInventory: input.inventory ? async () => inventory : undefined,
     catalog: withCatalog && requester ? async () => catalog : undefined,
     toolRan(tool: string) {

@@ -9,6 +9,25 @@ export async function effectiveProposalSources(
   sources: readonly SourceDependency[],
 ) {
   if (!sources.some(source => source.kind === 'table-rows' || source.kind === 'table-schema')) return sources;
+  const steps = z
+    .array(z.object({ table_id: z.uuid(), old_revision: z.string(), revision: z.string(), completed: z.boolean() }))
+    .parse(
+      (
+        await tx.client.query(
+          `
+    SELECT e.table_id,plan->'input'->>'expectedRevision' AS old_revision,e.revision,e.phase='completed' AS completed
+    FROM ${table(tx, 'tf_table_proposals')} own
+    JOIN ${table(tx, 'tf_table_proposals')} earlier ON earlier.conversation_id=own.conversation_id
+      AND earlier.membership_id=own.membership_id AND earlier.id<>own.id
+    JOIN ${table(tx, 'tf_table_executions')} e ON e.proposal_id=earlier.id AND e.revision IS NOT NULL
+    CROSS JOIN jsonb_array_elements(earlier.manifest->'plans') AS plan
+    WHERE own.id=$1 AND plan->'input'->>'kind'='schema' AND plan->'input'->>'tableId'=e.table_id::text
+      AND plan->'input'->>'expectedRevision' IS NOT NULL
+  `,
+          [manifest.id],
+        )
+      ).rows,
+    );
   const transitions = z
     .array(
       z.object({
@@ -45,8 +64,17 @@ export async function effectiveProposalSources(
         )
       ).rows,
     );
-  return sources.map(source => {
-    if (source.kind !== 'table-rows' && source.kind !== 'table-schema') return source;
+  return sources.map(original => {
+    if (original.kind !== 'table-rows' && original.kind !== 'table-schema') return original;
+    const source = steps.reduce(current => {
+      const step = steps.find(
+        row =>
+          row.table_id === current.tableId &&
+          row.old_revision === current.revision &&
+          (row.completed || current.kind === 'table-schema'),
+      );
+      return step ? { ...current, revision: step.revision } : current;
+    }, original);
     const plan = manifest.plans.find(
       plan =>
         plan.input.kind === 'schema' &&

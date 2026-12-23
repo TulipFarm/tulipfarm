@@ -183,6 +183,7 @@ test(
     view = await plans.read(w.id, w.userId, created.id);
     assert.equal(view.tasks.find(task => task.key === 'agent').state, 'ready');
     assert.equal(view.contentRevision, 2, 'verifying a prerequisite is a new content revision of a draft');
+    await db.platform.query(`UPDATE ${table('tf_action_review')} SET mode='legacy' WHERE id=1`);
     await assert.rejects(
       plans.control(w.id, w.userId, created.id, { requestId: randomUUID(), expectedVersion: 1, action: 'start' }),
       /approval-required/,

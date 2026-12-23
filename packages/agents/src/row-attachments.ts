@@ -317,8 +317,16 @@ export async function attachChatFiles(
   target: { tableId: string; rowId: string },
   chatAttachmentIds: readonly string[],
 ) {
-  if (!chatAttachmentIds.length) return;
-  const borrowed = await borrowChatAttachments(tx, actor, conversationId, target.tableId, chatAttachmentIds);
+  const attached = (
+    await tx.client.query<{ id: string }>(
+      `SELECT chat_attachment_id AS id FROM ${relation(tx, 'tf_row_attachments')}
+       WHERE table_id=$1 AND row_id=$2 AND thread_item_id IS NULL AND chat_attachment_id=ANY($3::uuid[])`,
+      [target.tableId, target.rowId, chatAttachmentIds],
+    )
+  ).rows.map(row => row.id);
+  const missing = chatAttachmentIds.filter(id => !attached.includes(id));
+  if (!missing.length) return;
+  const borrowed = await borrowChatAttachments(tx, actor, conversationId, target.tableId, missing);
   const { added } = await changeRowAttachments(tx, actor.membershipId, { ...target, itemId: null }, { add: borrowed });
   await deliverRowFiles(tx, target.tableId, target.rowId, actor.membershipId, added);
 }

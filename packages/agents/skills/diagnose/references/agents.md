@@ -18,6 +18,6 @@
 
 - **Missing tool grant or scope denial**: Tool call failed with access denied or tool unavailable. Compare the failed tool call against `agents.read` scope/tools and `agents.context`. Load `agent-authoring` to draft a permission update for review.
 - **Paused / waiting on approval or browser handoff**: Report the exact `pauseReason` or waiting tool call (`waiting-approval`) and guide the user to resolve the pending approval.
-- **Inactive agent or revoked activation**: Check `enabled` and `agents.context` activations. Load `agent-authoring` to prepare a reviewable fix.
+- **Inactive agent or revoked activation**: Check `enabled` and `agents.context` activations. Load `agent-authoring` to prepare the fix.
 - **Slack trigger not firing**: Check channel attachment status in `agents.context` and linked Workflow runs.
 - **Limit exceeded (tool-call cap or active-time budget)**: Check `toolCalls` and `activeMilliseconds` against limits in `agents.read`. Offer options via `present.choice` (tighten instructions vs. raise limits) before loading `agent-authoring`.

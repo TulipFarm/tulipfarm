@@ -1274,16 +1274,21 @@ fn table_policy_receipt_sql(schema: &str, common_version: i32) -> String {
     if common_version < 113 {
         return "false".to_owned();
     }
+    let plans = auto_applied_plans_sql(common_version);
+    let plans = if common_version < 175 {
+        plans.to_owned()
+    } else {
+        format!("(policy.mode='auto' OR {plans})")
+    };
     let workspace_policy = format!(
         "EXISTS (SELECT 1 FROM {} receipt \
          JOIN {} policy ON policy.id=1 AND policy.revision=receipt.revision \
            AND (policy.mode='auto' OR (policy.mode='ask' AND NOT ('create-table'=ANY(policy.actions)))) \
          WHERE receipt.call_id=p.id AND receipt.conversation_id=p.conversation_id AND receipt.turn_id=p.turn_id \
            AND receipt.action='create-table' AND receipt.result->>'digest'=p.digest \
-           AND {})",
+           AND {plans})",
         qualified(schema, "tf_action_review_receipts"),
         qualified(schema, "tf_action_review"),
-        auto_applied_plans_sql(common_version),
     );
     if common_version < 149 {
         return workspace_policy;

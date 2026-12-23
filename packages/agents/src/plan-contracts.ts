@@ -1180,6 +1180,7 @@ export const planViewSchema = z.object({
     .nullable()
     .default(null),
   awaitingApproval: z.boolean().default(false),
+  autoReview: z.boolean().default(false),
   changesSinceApproval: z
     .array(
       z.object({

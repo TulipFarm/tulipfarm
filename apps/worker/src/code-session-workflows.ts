@@ -71,10 +71,11 @@ export type CodeSessionActivities = {
     workspaceId: string,
     sessionId: string,
   ): Promise<{ verdicts: CodeSessionReviewVerdict[]; approved: boolean; activeMs: number }>;
+  codeSessionAutoReview(workspaceId: string): Promise<boolean>;
   mergeCodeSessionPullRequest(
     workspaceId: string,
     sessionId: string,
-    approval?: SessionMergeApproval,
+    approval?: SessionMergeApproval | 'auto',
   ): Promise<{ status: 'merged' | 'conflict' | 'blocked'; message: string }>;
 };
 
@@ -87,6 +88,7 @@ const mergeActs = proxyActivities<Pick<CodeSessionActivities, 'mergeCodeSessionP
 
 const MAX_FIX_ATTEMPTS = 20;
 const MAX_REVIEW_ROUNDS = 20;
+const MAX_AUTO_MERGE_CONFLICTS = 3;
 
 const acts = proxyActivities<CodeSessionActivities>({
   startToCloseTimeout: '4 hours',
@@ -182,6 +184,9 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
     await acts.advanceCodeSession(workspaceId, sessionId, { stage: current.stage, usageLimitUntil: null });
     return true;
   }
+
+  const autoReview = async () =>
+    patched('code-session-auto-mode-v1') && (await acts.codeSessionAutoReview(workspaceId));
 
   const qaHistory: string[] = [];
   let guidance: string | undefined;
@@ -282,6 +287,11 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
         session = await acts.advanceCodeSession(workspaceId, sessionId, {
           stage: 'awaiting-plan-approval',
         });
+        if (await autoReview()) {
+          await acts.advanceCodeSession(workspaceId, sessionId, { stage: 'code' });
+          planApproved = true;
+          break;
+        }
         const req = await acts.openCodeSessionInboxRequest(workspaceId, sessionId, {
           kind: 'plan-approval',
           planTitle,
@@ -338,7 +348,8 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
     }> = [];
     let lastScreenshots: string[] = [];
     let lastReviews: CodeSessionReviewVerdict[] = [];
-    let approval: SessionMergeApproval | undefined;
+    let approval: SessionMergeApproval | 'auto' | undefined;
+    let autoMergeConflicts = 0;
 
     while (!stopped) {
       let session = await acts.loadCodeSession(workspaceId, sessionId);
@@ -455,7 +466,9 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
         let draft = session.openAsDraft;
         const nextStage = patched('skip-automated-code-review') ? 'awaiting-merge-approval' : 'review';
         if (!session.pullRequestNumber) {
-          if (!session.openPullRequests) {
+          const auto = await autoReview();
+          if (auto) draft = false;
+          if (!auto && !session.openPullRequests) {
             const req = await acts.openCodeSessionInboxRequest(workspaceId, sessionId, {
               kind: 'pr-approval',
               repository: session.repository,
@@ -538,6 +551,11 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
       }
 
       if (session.stage === 'awaiting-merge-approval') {
+        if (await autoReview()) {
+          approval = 'auto';
+          await acts.advanceCodeSession(workspaceId, sessionId, { stage: 'merging' });
+          continue;
+        }
         const req = await acts.openCodeSessionInboxRequest(workspaceId, sessionId, {
           kind: 'merge-approval',
           pullRequestNumber: session.pullRequestNumber ?? 0,
@@ -573,8 +591,11 @@ export async function codeSession(input: { workspaceId: string; sessionId: strin
         const merged = guarded
           ? await mergeActs.mergeCodeSessionPullRequest(workspaceId, sessionId, approval)
           : await acts.mergeCodeSessionPullRequest(workspaceId, sessionId);
+        if (approval === 'auto' && merged.status === 'conflict') autoMergeConflicts += 1;
+        const refused = merged.status === 'conflict' && autoMergeConflicts >= MAX_AUTO_MERGE_CONFLICTS;
         approval = undefined;
-        if (merged.status === 'blocked') {
+        if (merged.status === 'blocked' || refused) {
+          autoMergeConflicts = 0;
           const req = await acts.openCodeSessionInboxRequest(workspaceId, sessionId, {
             kind: 'stuck',
             reason: 'agent-blocked',

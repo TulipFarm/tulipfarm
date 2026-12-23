@@ -656,15 +656,16 @@ export function meteredReply(
               const invoke = () =>
                 createChatTools(context.runtime, {
                   ...chatToolOptions(context.runtime, call.tool),
-                  privateBud: appChat
-                    ? {
-                        eligible: request => catalogEligibility(modelEnvironment())(request),
-                        link: async (workspaceId, kind, id) => {
-                          const slug = await workspaceSlug?.(workspaceId);
-                          return slug ? `/${encodeURIComponent(slug)}/${kind}/${encodeURIComponent(id)}` : undefined;
-                        },
-                      }
-                    : undefined,
+                  privateBud: {
+                    eligible: request => catalogEligibility(modelEnvironment())(request),
+                    link: async (workspaceId, kind, id) => {
+                      const slug = await workspaceSlug?.(workspaceId);
+                      if (!slug) return undefined;
+                      const path = `/${encodeURIComponent(slug)}/${kind}/${encodeURIComponent(id)}`;
+                      if (!externalContext) return path;
+                      return webOrigin ? new URL(path, webOrigin).href : undefined;
+                    },
+                  },
                   subagents:
                     call.tool === 'agents.delegate'
                       ? createSubagentDelegation({
@@ -768,6 +769,7 @@ export function meteredReply(
                   }
                 : {}),
               readPersonalMemory: personalMemory ?? readPersonalMemory,
+              permissionMode: session.permissionMode,
               readWorkspaceInventory: session.readWorkspaceInventory,
               projectInstructions: project?.instructions,
               agentDefinition: agent,
@@ -816,6 +818,7 @@ export function meteredReply(
                   }
                 : {}),
               readPersonalMemory: externalContext ? undefined : (personalMemory ?? readPersonalMemory),
+              permissionMode: session.permissionMode,
               readWorkspaceInventory: session.readWorkspaceInventory,
               projectInstructions: project?.instructions,
               agentDefinition: agent,
