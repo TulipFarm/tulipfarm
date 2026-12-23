@@ -258,7 +258,7 @@ function ProjectCatalog({
   useEffect(() => {
     listSearches.set(workspace.slug, { q: query || undefined, archived: archived || undefined });
   }, [workspace.slug, query, archived]);
-  const [draft, setDraft] = useUrlDraft(query, next => filter({ q: next.trim() || undefined }));
+  const [draft, setDraft] = useUrlDraft(query, next => filter({ q: next || undefined }));
   const named = (project: Project) => project.name.toLocaleLowerCase().includes(query.toLocaleLowerCase());
   const shelf = projects.filter(project => project.archived === archived),
     matches = shelf.filter(named);

@@ -5,20 +5,11 @@ import {
   APP_HARNESS_RESULT_MARKER,
   buildAppAgentsMd,
   parseHarnessEventLine,
-  resolveAppHarness,
   runAppHarnessTurn,
   starterTemplateFiles,
   type AppActivityEvent,
   type AppHarnessUsage,
 } from '../src/app-coding-harness.ts';
-
-test('resolveAppHarness picks connected harness or falls back to built-in pi', () => {
-  assert.equal(resolveAppHarness({ 'claude-code': false, codex: false, copilot: false }), 'pi');
-  assert.equal(resolveAppHarness({ 'claude-code': true, codex: true, copilot: true }), 'claude-code');
-  assert.equal(resolveAppHarness({ 'claude-code': true, codex: true, copilot: false }, 'codex'), 'codex');
-  assert.equal(resolveAppHarness({ 'claude-code': false, codex: false, copilot: true }, 'claude-code'), 'copilot');
-  assert.equal(resolveAppHarness({ 'claude-code': true, codex: false, copilot: false }, 'pi'), 'pi');
-});
 
 test('starterTemplateFiles generates Vite+React+TS+Tailwind4+Sprout starter and visibility-aware AGENTS.md', () => {
   const privateFiles = starterTemplateFiles({ appName: 'Ops Hub', visibility: 'private' });

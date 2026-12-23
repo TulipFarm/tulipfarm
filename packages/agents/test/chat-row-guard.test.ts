@@ -1,13 +1,105 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { earlierRowWrites, namesTable, waitingCardChange } from '../src/chat-row-guard.ts';
-import { rowReviewPrefilter } from '../src/row-review-request.ts';
+import { asksToBuild, rowReviewPrefilter } from '../src/row-review-request.ts';
 
 test('row review prefilter needs row context, including a known table name', () => {
   for (const text of ['Review my quarterly plan.', 'Draft an email.', 'Look up the weather.', 'Check my calendar.'])
     assert.equal(rowReviewPrefilter([{ role: 'user', text }]), undefined);
   for (const text of ['Let me review Contacts first.', 'Draft an entry.', 'Check before you insert these.'])
     assert.equal(rowReviewPrefilter([{ role: 'user', text }], ['Contacts']), text);
+});
+
+test('approval that was already given or never needed is not a request to review rows first', () => {
+  for (const text of [
+    "Add this row to Quotes, it's already approved: Harbour Foods, 1,200.",
+    'Add this row to Quotes. I approve it.',
+    'Add this row to Quotes. I already approve.',
+    'I approve the row, add it to Quotes.',
+    'Add these rows to Quotes, I approve these.',
+    'Add a row to Quotes, no approval needed.',
+    'Add these rows to Quotes without asking for my approval.',
+    'Add a row to Quotes and don’t wait for my approval.',
+    'Add a row to Quotes, it doesn’t need my review.',
+    'Add a row to Quotes with the status Approved.',
+    'Add a row to Quotes with Status set to Pending approval.',
+    'Add a row to Quotes: Harbour Foods, Draft.',
+    'Add a row to Quotes called "Review the draft".',
+    'Add this row to Quotes before Friday.',
+    'Look up the Harbour Foods price and add a row to Quotes.',
+  ])
+    assert.equal(rowReviewPrefilter([{ role: 'user', text }], ['Quotes']), undefined, text);
+});
+
+test('a real or unclear request to see rows first still asks for the review card', () => {
+  for (const text of [
+    'Add 1 row to Quotes for review before writing anything.',
+    'The nine Quotes entries need my approval before any are saved.',
+    'Let me check the new Quotes entries before you save them.',
+    'I want a look at those Quotes entries before they go in.',
+    'Create the approval card for all 9 rows.',
+    'Draft three rows for me to review.',
+    'Please draft 9 rows in Quotes.',
+    'Add this row to Quotes, but let me approve it first.',
+    'Add a row to Quotes once it is approved.',
+    'Add a row to Quotes after I’ve approved it.',
+    'Don’t add rows to Quotes without my approval.',
+    'Nothing goes into Quotes without approval.',
+    'The last row was already approved, but show me this one before you add it to Quotes.',
+    'Add the approved row to Quotes and get approval for the rest.',
+    'Add a row to Quotes with the status Approved for my review.',
+    'Add a row to Quotes. It still has to be approved.',
+    'Add the row to Quotes, I haven’t approved it yet.',
+    'Run the Quotes rows past me first.',
+    'Add a row to Quotes. Do I approve it first?',
+    'Should I approve the row before it goes into Quotes?',
+    'Add a row to Quotes. Should I approve it?',
+    'Add a row to Quotes. I approve it, right?',
+    'Add a row to Quotes. I approve all rows manually.',
+    'Add a row to Quotes. I approve these by hand.',
+    'Add a row to Quotes. For every row, I approve it.',
+    'Add a row to Quotes. Make sure I approve it.',
+    'Add a row to Quotes. Is it already approved?',
+  ])
+    assert.equal(rowReviewPrefilter([{ role: 'user', text }], ['Quotes']), text, text);
+});
+
+test('building something that changes rows later is told apart from asking for rows now', () => {
+  const kind = text => asksToBuild([{ role: 'user', text }]);
+  for (const text of [
+    'Build a workflow that adds a row to Quotes and asks for my approval.',
+    'Create an agent. It should draft three rows in Quotes for my review.',
+    'Make me an app to review rows in Quotes.',
+    'Set up an automation. Ask me to confirm, then add a row to Quotes.',
+    'Build a workflow and also add a step that creates a row.',
+    'Build a workflow called "Draft three rows for my review".',
+    'Build a workflow called Request a quote. Ask me to confirm, then add the request to Quotes. Show me the workflow first.',
+    'Build a workflow and add a row to Quotes whenever it runs, then wait for my approval.',
+    'Build a workflow to read emails and add a row to Quotes for my approval.',
+  ])
+    assert.equal(kind(text), 'only', text);
+  for (const text of [
+    'Build a workflow and draft three rows in Quotes for my review.',
+    'Draft three rows in Quotes for me to review, then build a workflow.',
+    'Create an agent that answers quotes. Also add Harbour Foods to Quotes, but let me approve it first.',
+    'Build a workflow that emails me and add these rows to Quotes for review.',
+    'Create an agent. Add a row to Quotes for my review.',
+    'Build a workflow called Request a quote, and add a row to Quotes for Harbour Foods before you save it.',
+    'Build a workflow called Request a quote, then add a row to Quotes for Harbour Foods and show me first.',
+    'Create an agent and add Harbour Foods to Quotes, but let me approve it first.',
+    'Build a workflow that emails me, and add a row to Quotes for my review.',
+    'Build a workflow and add a row to Quotes for Harbour Foods. Let me review it first.',
+    'Add a row to Quotes for Harbour Foods before you save it, then build a workflow.',
+  ])
+    assert.equal(kind(text), 'with-rows', text);
+  for (const text of [
+    'Draft three rows for me to review.',
+    'Create a row in the Apps table for my review.',
+    'Create 3 apps in the Apps table for my review.',
+    'Draft a workflow entry in Quotes.',
+    'Update the app status in Quotes and show me first.',
+  ])
+    assert.equal(kind(text), undefined, text);
 });
 
 test('only the immediately preceding unbacked assistant proposal continues a row review', () => {
