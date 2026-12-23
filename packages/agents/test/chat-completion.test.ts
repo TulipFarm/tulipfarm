@@ -1073,6 +1073,69 @@ test('a malformed completion check delivers the answer instead of failing the tu
   assert.deepEqual(outcomes, ['error']);
 });
 
+const autoToolRoute = { ...nativeRoutes.azure, capabilities: { toolChoice: 'auto' } };
+const checkedByAutoRoute = async (t, checks) => {
+  const outcomes = checkOutcomes(t);
+  const requests = [];
+  const metered = [];
+  const replies = [
+    nativeReply('azure', { text: 'The last import had 12 rows.' }),
+    ...checks,
+    nativeReply('azure', { text: 'The import finished.' }),
+    selectReply('azure', verdict()),
+  ];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    requests.push(JSON.parse(init.body));
+    return Response.json(replies.shift());
+  });
+  const result = await inferWithTools(
+    nativeRoutes.azure,
+    messages,
+    () => assert.fail(),
+    async attempt => {
+      metered.push(attempt.step);
+      return async () => {};
+    },
+    false,
+    null,
+    { ...resumed, completionCheck: autoToolRoute },
+  );
+  return { result, outcomes, requests, metered };
+};
+const continueText = JSON.stringify({ decision: verdict('continue') });
+
+for (const [label, text] of [
+  ['bare JSON', continueText],
+  ['fenced JSON', `\`\`\`json\n${continueText}\n\`\`\``],
+  ['the decision without its wrapper', JSON.stringify(verdict('continue'))],
+])
+  test(`a completion decision written as ${label} is used without another request`, async t => {
+    const { result, outcomes, requests } = await checkedByAutoRoute(t, [nativeReply('azure', { text })]);
+    assert.equal(result.text, 'The import finished.');
+    assert.equal(requests.length, 4);
+    assert.deepEqual(outcomes, ['continue', 'done']);
+  });
+
+test('a completion check answered in prose is asked once more for its decision', async t => {
+  const { result, outcomes, requests, metered } = await checkedByAutoRoute(t, [
+    nativeReply('azure', { text: 'The reply does not finish the request.' }),
+    selectReply('azure', verdict('continue')),
+  ]);
+  assert.equal(result.text, 'The import finished.');
+  assert.deepEqual(outcomes, ['continue', 'done']);
+  assert.ok(isCompletionRequest(requests[2]));
+  assert.match(requests[2].messages.at(-1).content, /select_action/);
+  assert.equal(new Set(metered).size, requests.length, 'every request holds credits under its own step');
+});
+
+test('a completion check that stays in prose keeps the answer after one retry', async t => {
+  const prose = nativeReply('azure', { text: 'Looks finished to me.' });
+  const { result, outcomes, requests } = await checkedByAutoRoute(t, [prose, prose]);
+  assert.equal(result.text, 'The last import had 12 rows.');
+  assert.equal(requests.length, 3);
+  assert.deepEqual(outcomes, ['error']);
+});
+
 test('completion check provider failures are metered and keep the answer', async t => {
   const outcomes = checkOutcomes(t);
   const previews = [],
