@@ -184,14 +184,26 @@ test('held events stop at 1,000 and at 7 days with a recorded skip', async () =>
   assert.equal((await recovery(id)).outcome, 'stopped');
 });
 
-test('an unreachable sandbox is retried for 30 seconds; accepted code that never finishes is the step fault', async () => {
+test('an unreachable sandbox is retried while a new machine can start; accepted code that never finishes is the step fault', async () => {
   const { id } = await create();
   sandbox = 'unreachable';
   const lost = await signal(id);
   assert.equal(await finish(lost), 'wait');
-  await sql(`UPDATE @tf_workflow_steps SET due_at=clock_timestamp()+interval '269 seconds' WHERE run_id=$1`, [lost]);
+  await sql(`UPDATE @tf_workflow_steps SET due_at=clock_timestamp()+interval '180 seconds' WHERE run_id=$1`, [lost]);
+  assert.equal(await finish(lost), 'wait');
+  await sql(`UPDATE @tf_workflow_steps SET due_at=clock_timestamp()+interval '59 seconds' WHERE run_id=$1`, [lost]);
   assert.equal(await finish(lost), 'done');
   assert.equal((await run(lost)).error, 'snippet-runner-unavailable');
+  assert.equal((await recovery(id)).ended_at, null);
+  const late = await create();
+  const started = await signal(late.id);
+  assert.equal(await finish(started), 'wait');
+  await sql(`UPDATE @tf_workflow_steps SET due_at=clock_timestamp()+interval '100 seconds' WHERE run_id=$1`, [started]);
+  sandbox = 'ok';
+  assert.equal(await finish(started), 'done');
+  assert.equal((await run(started)).status, 'completed');
+  assert.equal(await recovery(late.id), undefined);
+  await off(late.id);
   await off(id);
   const slow = await create();
   sandbox = 'pending';
