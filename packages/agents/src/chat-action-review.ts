@@ -1,5 +1,5 @@
 import { AccessDenied, type HumanActor, type SourceDependency } from '@tulipfarm/access';
-import { readReviewPolicy, shouldAsk, type ReviewAction } from '@tulipfarm/workspace-storage/action-review';
+import { isAutoMode, readReviewPolicy, shouldAsk, type ReviewAction } from '@tulipfarm/workspace-storage/action-review';
 import { relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { withHuman } from './saved-policy.ts';
 import { planApprovalVersion } from './plans.ts';
@@ -22,7 +22,7 @@ export type PrivateBudReview = {
   link(workspaceId: string, kind: string, id: string): Promise<string | undefined>;
 };
 
-const explicitPreviewOptOut =
+export const explicitPreviewOptOut =
   /\b(?:preview(?:\s+(?:it|this|first|only|before))?|dry[\s-]run|would\s+look\s+like|(?:don't|don’t|do\s+not|without)\s+(?:sav(?:e|ing)|creat(?:e|ing)|activat(?:e|ing)|publish(?:ing)?|apply(?:ing)?|commit(?:ting)?|persist(?:ing)?)|(?:just|only)\s+(?:a\s+)?(?:preview|review\s+card)|for\s+(?:my|our)\s+(?:review|approval|confirmation)|(?:wait\s+for\s+me\s+to|ask\s+me\s+before)\s+(?:sav|creat|activat|publish|apply|approv)|(?:review|approve|confirm)\s+(?:it|this|that)\s+(?:first|before)|before\s+(?:creating|saving|activating|publishing|applying))\b|\bfor\s+(?:review|approval|confirmation)(?:\s+first\b|\s*[.,!]|$)/i;
 
 const previewOnlyPhrase =
@@ -99,9 +99,9 @@ const saveDraftOnlyPhrase =
   /\b(?:save\s+(?:(?:it|this|that)\s+)?(?:as\s+)?(?:a\s+)?draft|draft\s+only|without\s+activat(?:ing|ion)|keep\s+(?:it\s+)?(?:inactive|off|disabled)|do\s+not\s+activate|don't\s+activate|don’t\s+activate)\b/i;
 
 const activationOptOut =
-  /\b(?:(?:don['’]t|do\s+not|never|without|not)\s+(?:be\s+|yet\s+)?(?:activat\w*|enabl\w*|start\w*\s+(?:it|yet|(?:the|this)\s+agent)\b|turn\w*\s+(?:(?:it|(?:the|this)\s+agent)\s+)?on\b)|(?:leave|leaving|keep|keeping|create|save|make)\s+(?:it|this|(?:the|this)\s+agent)\s+(?:inactive|disabled|off|paused|as\s+a\s+draft)|(?:stay|keep|leave|save)\s+(?:inactive|disabled)|(?:create|make|build|add|save|set\s+up)\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:new\s+)?(?:inactive|disabled|paused)\s+(?:\w+\s+)?agent|agent\s+as\s+a\s+draft|draft\s+only|I(?:['’]ll|\s+will)\s+(?:activate|enable|start\s+it|turn\s+(?:it\s+)?on))\b/i;
-const newAgentRequest =
-  /\b(?:create|build|make|set\s+up|add|want|need)\s+(?:me\s+)?(?:an?|another|one\s+more)\s+(?:[\w-]+\s+){0,6}agent\b/i;
+  /\b(?:(?:don['’]t|do\s+not|never|without|not)\s+(?:be\s+|yet\s+)?(?:activat\w*|enabl\w*|start\w*\s+(?:it|yet|(?:the|this)\s+(?:agent|workflow|automation))\b|turn\w*\s+(?:(?:it|(?:the|this)\s+(?:agent|workflow|automation))\s+)?on\b)|(?:leave|leaving|keep|keeping|create|save|make)\s+(?:it|this|(?:the|this)\s+(?:agent|workflow|automation))\s+(?:inactive|disabled|off|paused|as\s+a\s+draft)|(?:stay|keep|leave|save)\s+(?:inactive|disabled)|(?:create|make|build|add|save|set\s+up)\s+(?:me\s+)?(?:an?\s+|the\s+)?(?:new\s+)?(?:inactive|disabled|paused)\s+(?:\w+\s+)?(?:agent|workflow|automation)|(?:agent|workflow|automation)\s+as\s+a\s+draft|draft\s+only|I(?:['’]ll|\s+will)\s+(?:activate|enable|start\s+it|turn\s+(?:it\s+)?on))\b/i;
+const newAutomationRequest =
+  /\b(?:create|build|make|set\s+up|add|want|need)\s+(?:me\s+)?(?:an?|another|one\s+more)\s+(?:[\w-]+\s+){0,6}(?:agent|workflow|automation)\b/i;
 
 const explicitSaveVerb = /\bsave\b/i;
 const explicitActivateVerb = /\b(?:activate|enable|turn\s+(?:it\s+)?on|publish)\b/i;
@@ -162,7 +162,7 @@ export async function verifyChatPreApproval(
   if (!origin || typeof runtime.transaction !== 'function') return false;
   return withHuman(runtime, workspaceId, actor, 'read', async tx => {
     const turn = await activeAuthoringTurn(tx, origin.conversationId, origin.turnId, actor, true);
-    if (!turn?.text) return false;
+    if (!turn) return false;
     if (explicitChatPreApproval(turn.text)) return true;
     if (!(tx.commonVersion >= 113) || explicitPreviewOptOut.test(turn.text)) return false;
     if ((await readReviewPolicy(tx)).mode !== 'auto') return false;
@@ -289,14 +289,15 @@ async function activeAuthoringTurn(
   allowProjectChat: boolean,
 ) {
   const name = (s: string) => relation(tx, s);
+  const everyChat = await isAutoMode(tx);
   return (
     await tx.client.query<{ text: string; sequence: number; createdAt: string }>(
-      `SELECT string_agg(p.text,' ' ORDER BY p.ordinal) AS text, m.sequence,
+      `SELECT COALESCE(string_agg(p.text,' ' ORDER BY p.ordinal),'') AS text, m.sequence,
       to_char(m.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt"
       FROM ${name('tf_conversations')} c JOIN ${name('tf_conversation_turns')} t ON t.conversation_id=c.id
       JOIN ${name('tf_conversation_messages')} m ON m.id=t.source_message_id AND m.conversation_id=c.id AND m.sequence=t.accepted_sequence
-      JOIN ${name('tf_conversation_parts')} p ON p.message_id=m.id AND p.kind='text'
-      WHERE c.id=$1 AND c.app_id IS NULL AND c.deleted_at IS NULL
+      LEFT JOIN ${name('tf_conversation_parts')} p ON p.message_id=m.id AND p.kind='text'
+      WHERE c.id=$1 AND ($6 OR c.app_id IS NULL) AND c.deleted_at IS NULL
       AND (
         (c.kind='private' AND c.project_id IS NULL AND c.owner_membership_id=$3 AND c.owner_user_id=$4)
         OR ($5 AND c.project_id IS NOT NULL AND EXISTS (
@@ -306,10 +307,11 @@ async function activeAuthoringTurn(
         ))
       )
       AND t.id=$2 AND t.status NOT IN ('completed','blocked','cancelled','failed') AND NOT COALESCE((to_jsonb(t)->>'planning_mode')::boolean,false)
-      AND m.author_kind='human' AND m.membership_id=$3 AND NOT EXISTS (SELECT 1 FROM ${name('tf_slack_dm_roots')} WHERE conversation_id=c.id)
-      AND NOT EXISTS (SELECT 1 FROM ${name('tf_slack_default_turns')} WHERE conversation_id=c.id)
+      AND m.author_kind='human' AND m.membership_id=$3
+      AND ($6 OR (NOT EXISTS (SELECT 1 FROM ${name('tf_slack_dm_roots')} WHERE conversation_id=c.id)
+        AND NOT EXISTS (SELECT 1 FROM ${name('tf_slack_default_turns')} WHERE conversation_id=c.id)))
       GROUP BY t.id, m.sequence, m.created_at`,
-      [conversationId, turnId, actor.membershipId, actor.userId, allowProjectChat],
+      [conversationId, turnId, actor.membershipId, actor.userId, allowProjectChat, everyChat],
     )
   ).rows[0];
 }
@@ -495,6 +497,19 @@ async function stillDeclined(
   return false;
 }
 
+export const isAutoWorkspace = (runtime: AgentStorage, workspaceId: string, actor: HumanActor) =>
+  withHuman(runtime, workspaceId, actor, 'read', tx => isAutoMode(tx));
+
+export function boundStorage(tx: AgentTransaction & { commonVersion: number }, workspaceId: string): AgentStorage {
+  return {
+    transaction: async (ws, range, fn) => {
+      if (ws !== workspaceId || tx.commonVersion < range.minimum || tx.commonVersion > range.maximum)
+        throw new AccessDenied();
+      return fn({ ...tx, workspaceId });
+    },
+  };
+}
+
 export async function policyWrite(
   runtime: AgentStorage,
   privateBud: PrivateBudReview | undefined,
@@ -521,7 +536,7 @@ export async function policyWrite(
     const name = (s: string) => relation(tx, s);
     const allowProjectChat = action !== 'create-table' || tx.commonVersion >= 145;
     const turn = await activeAuthoringTurn(tx, origin.conversationId, origin.turnId, actor, allowProjectChat);
-    if (!turn?.text) return null;
+    if (!turn || (!turn.text && policy.mode !== 'auto')) return null;
     const chatPreApproved = explicitChatPreApproval(turn.text);
     if (!approvedPlan && !chatPreApproved && policy.mode === 'legacy') return null;
     const unlimited = tx.commonVersion >= unlimitedAutoAuthoringVersion;
@@ -552,20 +567,14 @@ export async function policyWrite(
       return { review: true };
     }
     if (!write) return { eligible: true };
-    const bound: AgentStorage = {
-      transaction: async (ws, range, fn) => {
-        if (ws !== workspaceId || tx.commonVersion < range.minimum || tx.commonVersion > range.maximum)
-          throw new AccessDenied();
-        return fn({ ...tx, workspaceId });
-      },
-    };
+    const bound = boundStorage(tx, workspaceId);
     const intent =
       action === 'create-agent'
         ? await agentIntent(tx, origin.conversationId, actor, turn, options?.update === true)
         : { activate: false, choice: turn.text };
     const activate =
       intent.activate ||
-      (action === 'create-agent' &&
+      ((action === 'create-agent' || action === 'create-workflow') &&
         policy.mode === 'auto' &&
         !options?.keepInactive &&
         !(await stillDeclined(
@@ -574,7 +583,7 @@ export async function policyWrite(
           actor,
           turn,
           [activationOptOut],
-          [explicitActivateVerb, newAgentRequest],
+          [explicitActivateVerb, newAutomationRequest],
         )));
     const result = await write(bound, tx, policy.revision, activate, intent.choice);
     if (!result) {
@@ -616,15 +625,9 @@ export async function autoPolicyWrite<T extends Record<string, unknown>>(
     if (tx.commonVersion < 113) return null;
     const policy = await readReviewPolicy(tx);
     const turn = await activeAuthoringTurn(tx, origin.conversationId, origin.turnId, actor, true);
-    if (!turn?.text || explicitPreviewOptOut.test(turn.text)) return null;
+    if (!turn || explicitPreviewOptOut.test(turn.text)) return null;
     if (policy.mode !== 'auto' && !explicitChatPreApproval(turn.text)) return null;
-    const bound: AgentStorage = {
-      transaction: async (ws, range, fn) => {
-        if (ws !== workspaceId || tx.commonVersion < range.minimum || tx.commonVersion > range.maximum)
-          throw new AccessDenied();
-        return fn({ ...tx, workspaceId });
-      },
-    };
+    const bound = boundStorage(tx, workspaceId);
     const result = await write(bound, tx, policy.revision);
     if (!result) {
       logPolicyFallback('auto', 'write-declined');

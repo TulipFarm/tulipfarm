@@ -1,7 +1,7 @@
 ---
 name: google-slides
 title: Create and edit Google Slides
-description: Create a styled Google Slides presentation in the person's Drive from a JSON spec, or change an existing one, with owner approval. Use it whenever someone wants slides or a presentation in Google Slides or Drive, even if they only say "deck".
+description: Create a styled Google Slides presentation in the person's Drive from a JSON spec, or change an existing one. Use it whenever someone wants slides or a presentation in Google Slides or Drive, even if they only say "deck".
 ---
 
 # Create and edit Google Slides
@@ -14,7 +14,7 @@ TulipFarm makes a new Google Slides presentation from the same JSON spec as the 
 
 1. Read `powerpoint-deck` with `skills.read` (pass `skillId: "powerpoint-deck"`), and its `references/spec.md` resource. Follow its planning and spec steps.
 2. Call `google.propose` with `document: {name, format: "pptx", content}` and no `operation`. `content` is the spec as a JSON string. Set `folderId` only for a Drive folder the person named and you found with `google.read`.
-3. The proposal is a review card, not a saved file. Ask the person to approve it on the card. Never approve it yourself, and never ask for its ID.
+3. In Auto permission mode the proposal runs at once: share the file link from the result and stop here. Otherwise it is a review card, not a saved file. Ask the person to approve it on the card. Never approve it yourself, and never ask for its ID.
 4. When they say to proceed, check it with `google.status`, then run it with `google.execute`. Share the file link from the result.
 
 If `google.propose` is not in your tools, or it returns `integration-required`, Google is not connected. Offer to save the same file to TulipFarm Files with `files.create` and `format: "pptx"` instead.
@@ -29,13 +29,13 @@ Use `cellLocation` for table-cell insert, delete, or text-style edits. Styles su
 
 For a large redesign, edit the original in reviewed batches and read it again after each batch. If the tools cannot make a required change, explain that limit and ask before creating a replacement.
 
-Every change is a `google.propose` call with an `operation`, then approval on its review card, then `google.execute`. Read the file with `google.read` first, so that the change uses current content.
+Every change is a `google.propose` call with an `operation`. In Auto permission mode it runs at once. Otherwise it needs approval on its review card, then `google.execute`. Read the file with `google.read` first, so that the change uses current content.
 
 ## When a call fails
 
 - `invalid-operation`: nothing was proposed. The message names the problem. Fix it and propose again once.
 - `operation-unguarded-update`: the original cannot be changed safely through this operation. Explain the limit; offer a copy only with the person's agreement.
-- `operation-revision-required` or `operation-target-stale`: the file changed or the revision is missing. Read it again with `google.read`, then propose the change again for fresh approval.
+- `operation-revision-required` or `operation-target-stale`: the file changed or the revision is missing. Read it again with `google.read`, then propose the change again.
 - `result-too-large` or `response-too-large`: use outline, page, element, cell, or text-range reads to narrow the result. A full provider response still must fit within 2 MiB. Report an unresolved read limit instead of creating a replacement.
 - `integration-required` or `reconnect-required`: Google is not usable. Say so, and offer Files instead.
 - `tool-failed`: the cause is unconfirmed. Do not say a permission is missing.

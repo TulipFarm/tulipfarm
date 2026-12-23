@@ -46,6 +46,7 @@ export type ConnectionServices = {
         availability(): { configured: boolean };
         status(workspaceId: string, userId: string): Promise<GoogleStatus>;
         list?(workspaceId: string, userId: string): Promise<GoogleAccountSummary[]>;
+        disconnect?(workspaceId: string, userId: string, integrationId?: string): Promise<unknown>;
       }
     | undefined;
   github?:
@@ -57,6 +58,7 @@ export type ConnectionServices = {
           configured: boolean;
           accounts: { id: string; state: AccountState; identity: { login: string } | null }[];
         }>;
+        disconnect?(workspaceId: string, userId: string, accountId: string): Promise<unknown>;
       }
     | undefined;
   atlassian?:
@@ -76,6 +78,7 @@ export type ConnectionServices = {
           }[];
           providers: { protocol: string; configured: boolean }[];
         }>;
+        disconnect?(workspaceId: string, userId: string, accountId: string): Promise<unknown>;
       }
     | undefined;
 };
@@ -204,4 +207,22 @@ export async function listConnections(services: ConnectionServices, workspaceId:
       .filter(configured)
       .map(app => ({ app, name: connectableApps[app].name, connected: connected(app) })),
   };
+}
+
+export async function disconnectConnection(
+  services: ConnectionServices,
+  workspaceId: string,
+  userId: string,
+  connectionId: ConnectionId,
+): Promise<boolean> {
+  const [provider, accountId] = connectionId.split(':');
+  if (provider === 'google') {
+    if (!services.google?.disconnect) return false;
+    await services.google.disconnect(workspaceId, userId, accountId);
+    return true;
+  }
+  const service = provider === 'github' ? services.github : services.atlassian;
+  if (!service?.disconnect || !accountId) return false;
+  await service.disconnect(workspaceId, userId, accountId);
+  return true;
 }

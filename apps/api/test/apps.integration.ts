@@ -68,6 +68,7 @@ test('app routes answer members by role and repeat safely', { timeout: 60000 }, 
     databaseConnectionBudget: 30,
   });
   cleanup.push(() => runtime.close());
+  const setReviewMode = mode => db.platform.query(`UPDATE ${schema}.tf_action_review SET mode=$1 WHERE id=1`, [mode]);
   const started = [];
   const removed = [];
   let holdPromotion = null;
@@ -275,10 +276,22 @@ test('app routes answer members by role and repeat safely', { timeout: 60000 }, 
   assert.equal(shown.body.builder, 'copy');
 
   const publish = { requestId: '33333333-3333-4333-8333-333333333333', buildId: build.id };
+  await setReviewMode('legacy');
   const unapproved = await http(editor, 'POST', `/${appId}/publish`, publish);
   assert.equal(unapproved.status, 409);
   assert.equal(unapproved.body.failure.code, 'approval-required');
   assert.equal((await http(reader, 'POST', `/${appId}/publish`, publish)).status, 403);
+
+  const rejected = await http(admin, 'POST', `/${appId}/approval`, { requestId: randomUUID(), decision: 'reject' });
+  assert.equal(rejected.body.approval.state, 'rejected');
+  await setReviewMode('auto');
+  assert.equal(
+    (await http(editor, 'POST', `/${appId}/approval-request`, { requestId: randomUUID() })).status,
+    403,
+    'asking again in Auto does not clear a rejection',
+  );
+  assert.equal((await http(editor, 'POST', `/${appId}/publish`, publish)).body.failure.code, 'approval-required');
+  await setReviewMode('legacy');
 
   const asked = await http(editor, 'POST', `/${appId}/approval-request`, {
     requestId: '44444444-4444-4444-8444-444444444444',

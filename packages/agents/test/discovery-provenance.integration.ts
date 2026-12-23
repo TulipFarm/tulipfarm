@@ -34,6 +34,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       const stream = await workspaceTableMigrations(),
         w = await db.create(stream);
       const table = name => `"${w.names.schema}".${name}`;
+      await db.platform.query(`UPDATE ${table('tf_action_review')} SET mode='legacy' WHERE id=1`);
       runtime = createWorkspaceRuntime({
         replicaCount: 1,
         reservedConnections: 2,

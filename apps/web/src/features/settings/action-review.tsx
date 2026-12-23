@@ -83,7 +83,7 @@ export function ActionReviewSettings({ workspaceId, admin }: { workspaceId: stri
   const active =
     saved?.mode === 'legacy' ? 'No choice saved yet' : saved?.mode === 'ask' ? 'Ask for permissions' : 'Auto';
   return (
-    <SettingsGroup title="Review in private Bud chats" titleId="action-review-heading">
+    <SettingsGroup title="Permissions" titleId="action-review-heading">
       {saved ? (
         <>
           <SettingsRow

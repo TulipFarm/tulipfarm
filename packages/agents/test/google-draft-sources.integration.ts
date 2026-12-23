@@ -22,6 +22,7 @@ for (const variant of ['read', 'propose', 'status', 'execute'])
   test(`Google ${variant} retains the exact integration for derived drafts`, async t => {
     const f = await googleFixture();
     t.after(() => f.close());
+    await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='legacy' WHERE id=1`);
     const connected = await f.connect();
     const factory = runtime =>
       createGoogleOperations({

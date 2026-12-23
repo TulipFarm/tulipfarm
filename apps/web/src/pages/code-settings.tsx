@@ -526,7 +526,10 @@ export function CodeSettingsPage() {
               />
             </div>
           </SettingsRow>
-          <SettingsRow label="Pull requests" description="After verification passes">
+          <SettingsRow
+            label="Pull requests"
+            description="After verification passes. In Auto permission mode, Bud opens and merges pull requests without asking."
+          >
             <div className="w-full sm:w-60">
               <Select
                 value={pullRequestModeOf(settings)}
