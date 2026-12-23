@@ -463,6 +463,7 @@ test('a private app opens, publishes and reaches workspace data as the person us
         [appId, viewerMembership, memberMembership],
       );
       expect(await request(viewer, 'POST', `/${appId}/publish`, { requestId: randomUUID(), buildId: first }), 403);
+      expect(await (await enter(appId, viewer, 'live')).call('/me'), 403);
       await publish(first);
       const live = await enter(appId, viewer, 'live');
       const shown = await live.page();
@@ -482,6 +483,25 @@ test('a private app opens, publishes and reaches workspace data as the person us
       assert.notEqual(draft.host, live.host);
       await publish(second);
       assert.equal((await live.page()).text, '<h1>Second</h1>');
+
+      const change = async (kind: 'pause' | 'resume') =>
+        expect(await request(member, 'POST', `/${appId}/${kind}`, { requestId: randomUUID() }), 200);
+      await change('pause');
+      expect(await live.page(), 404);
+      expect(await live.call('/me'), 404);
+      expect(await draft.page(), 200);
+      expect(await draft.call('/me'), 200);
+      await change('resume');
+      expect(await live.page(), 200);
+      expect(await live.call('/me'), 200);
+      const disable = (at: string) =>
+        db.platform.query(`UPDATE ${s}.tf_apps SET disabled_at = ${at} WHERE id = $1`, [appId]);
+      await disable('now()');
+      for (const page of [live, draft]) {
+        expect(await page.page(), 404);
+        expect(await page.call('/me'), 404);
+      }
+      await disable('NULL');
 
       const listed = await request(member, 'GET', `/${appId}/releases`);
       expect(listed, 200);

@@ -241,7 +241,8 @@ pub async fn read_preview_target(
         .tx
         .query_opt(
             &format!(
-                "SELECT kind, preview_key, live_release_id, budget_paused_at IS NOT NULL AS budget_paused \
+                "SELECT kind, preview_key, live_release_id, editor_paused_at IS NOT NULL AS editor_paused, \
+                 budget_paused_at IS NOT NULL AS budget_paused \
                  FROM {apps} WHERE id = $1 AND archived_at IS NULL AND disabled_at IS NULL"
             ),
             &[&session.app_id],
@@ -254,7 +255,7 @@ pub async fn read_preview_target(
     let preview_key: Option<String> = app.try_get("preview_key")?;
     if preview_key.is_some_and(|key| live_preview_key_of(&key) == session.preview_key) {
         let kind: String = app.try_get("kind")?;
-        if kind != "private" {
+        if kind != "private" || app.try_get("editor_paused")? {
             return Ok(PreviewAccessResult::NotFound);
         }
         if role.is_none() {

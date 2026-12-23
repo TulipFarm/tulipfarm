@@ -429,6 +429,20 @@ test('app routes answer members by role and repeat safely', { timeout: 60000 }, 
       readerMembership,
       team,
     ]);
+    assert.equal(await privateViewer(workspace.membershipId, id), null, 'nothing is live before the first publish');
+    const build = 'e'.repeat(64);
+    const release = randomUUID();
+    await db.platform.query(
+      `INSERT INTO ${schema}.tf_app_builds(id,app_id,commit,recipe,builder,status,manifest_digest,requested_by)
+       VALUES($1,$2,$3,'{}','test','succeeded',$4,$5)`,
+      [build, id, 'c'.repeat(40), 'd'.repeat(64), editorMembership],
+    );
+    await db.platform.query(
+      `INSERT INTO ${schema}.tf_app_releases(id,app_id,number,build_id,commit,manifest_digest,published_by)
+       VALUES($1,$2,1,$3,$4,$5,$6)`,
+      [release, id, build, 'c'.repeat(40), 'd'.repeat(64), editorMembership],
+    );
+    await db.platform.query(`UPDATE ${schema}.tf_apps SET live_release_id=$2 WHERE id=$1`, [id, release]);
     assert.equal((await privateViewer(workspace.membershipId, id))?.appRole, 'edit');
     assert.equal((await privateViewer(editorMembership, id))?.appRole, 'edit');
     assert.equal(await privateViewer(readerMembership, id), null);

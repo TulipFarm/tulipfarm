@@ -138,6 +138,8 @@ const workflowIds = {
   edge: (app: AppRecord) => `app-edge-${app.id}-${app.edgeVersion}`,
 };
 
+const privateReleasesVersion = 180;
+
 export function registerApps(app: FastifyInstance, dependencies: AppRouteDependencies) {
   const { runtime, platform, start } = dependencies;
   const summary = (found: AppRecord, role: AppRole | null) => appSummaryView(found, role, dependencies.sitesDomain);
@@ -582,7 +584,9 @@ export function registerApps(app: FastifyInstance, dependencies: AppRouteDepende
       }),
     );
 
-    const requirePublisher = (app: AppRecord) => {
+    const requirePublishable = (tx: { readonly commonVersion: number }, app: AppRecord) => {
+      if (app.kind === 'private' && tx.commonVersion < privateReleasesVersion)
+        throw failure('publisher-unavailable', 'This workspace is still updating. Try again in a few minutes.');
       if (app.kind === 'public' && !dependencies.publisher())
         throw failure('publisher-unavailable', 'This server has no app site domain to publish to');
     };
@@ -596,7 +600,7 @@ export function registerApps(app: FastifyInstance, dependencies: AppRouteDepende
         const operation = await transaction(workspaceId, async tx => {
           const member = await memberOf(tx, userId);
           const { app: found } = await access(tx, member, params.appId, 'edit');
-          requirePublisher(found);
+          requirePublishable(tx, found);
           return admitted(
             await admitPublish(tx, {
               appId: params.appId,
@@ -621,7 +625,7 @@ export function registerApps(app: FastifyInstance, dependencies: AppRouteDepende
         const operation = await transaction(workspaceId, async tx => {
           const member = await memberOf(tx, userId);
           const { app: found } = await access(tx, member, params.appId, 'edit');
-          requirePublisher(found);
+          requirePublishable(tx, found);
           return admitted(
             await admitRollback(tx, {
               appId: params.appId,

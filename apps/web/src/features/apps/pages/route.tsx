@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Button } from '@tulipfarm/sprout/button';
 import { PageContent } from '@tulipfarm/sprout/page-content';
@@ -10,7 +9,7 @@ import { AppGate } from '../app-page';
 import { AppPreviewFrame } from '../app-preview-frame';
 import { AppOverview } from '../overview';
 
-export function LivePage({ app, missing }: { app: AppDetail; slug?: string | undefined; missing?: ReactNode }) {
+function LivePage({ app }: { app: AppDetail }) {
   const { workspace } = workspaceRoute.useRouteContext();
   if (app.kind !== 'private')
     return (
@@ -32,9 +31,7 @@ export function LivePage({ app, missing }: { app: AppDetail; slug?: string | und
         </Button>
       </StatePanel>
     );
-  if (!app.liveRelease) {
-    return missing ? <>{missing}</> : <AppOverview app={app} />;
-  }
+  if (!app.liveRelease) return <AppOverview app={app} />;
   return (
     <div className="h-screen w-full">
       <AppPreviewFrame workspaceId={workspace.id} appId={app.id} title={app.title} mode="live" />

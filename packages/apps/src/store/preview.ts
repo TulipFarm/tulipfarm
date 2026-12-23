@@ -151,6 +151,15 @@ export type PreviewTarget =
   | { readonly kind: 'files'; readonly build: PreviewBuild | null }
   | { readonly kind: 'server'; readonly host: DraftServer };
 
+const budgetPausedServer: DraftServer = {
+  state: 'failed',
+  failure: {
+    code: 'budget-exhausted',
+    message: 'This app is paused until it has credits to run.',
+    retryable: false,
+  },
+};
+
 export async function readPreviewTarget(
   tx: AppTransaction,
   session: PreviewSession,
@@ -160,10 +169,12 @@ export async function readPreviewTarget(
     kind: 'private' | 'public';
     preview_key: string | null;
     live_release_id: string | null;
+    editor_paused: boolean;
     budget_paused: boolean;
   }>(
     tx,
-    `SELECT kind, preview_key, live_release_id, budget_paused_at IS NOT NULL AS budget_paused
+    `SELECT kind, preview_key, live_release_id, editor_paused_at IS NOT NULL AS editor_paused,
+            budget_paused_at IS NOT NULL AS budget_paused
      FROM ${table(tx, 'tf_apps')}
      WHERE id = $1 AND archived_at IS NULL AND disabled_at IS NULL`,
     [session.appId],
@@ -174,7 +185,7 @@ export async function readPreviewTarget(
     appRow.preview_key !== null &&
     session.previewKey === livePreviewKeyOf(appRow.preview_key);
   if (isLive) {
-    if (appRow.kind !== 'private') return failed('not-found', 'App not found');
+    if (appRow.kind !== 'private' || appRow.editor_paused) return failed('not-found', 'App not found');
     if (role !== 'edit' && role !== 'use') return failed('forbidden', 'You do not have access to this app');
     if (!appRow.live_release_id) return { ok: true, mode: 'live', target: { kind: 'files', build: null } };
     const [live] = await rows<{
@@ -194,14 +205,7 @@ export async function readPreviewTarget(
     if (!live) return { ok: true, mode: 'live', target: { kind: 'files', build: null } };
     if (live.recipe_kind === 'server') {
       const host: DraftServer = appRow.budget_paused
-        ? {
-            state: 'failed',
-            failure: {
-              code: 'budget-exhausted',
-              message: 'This app is paused until it has credits to run.',
-              retryable: false,
-            },
-          }
+        ? budgetPausedServer
         : live.host_ref !== null
           ? { state: 'ready', hostRef: live.host_ref }
           : { state: 'stopped' };
@@ -247,14 +251,7 @@ export async function readPreviewTarget(
   if (!row) return failed('not-found', 'App not found');
   if (row.head_kind === 'server') {
     const host: DraftServer = row.budget_paused
-      ? {
-          state: 'failed',
-          failure: {
-            code: 'budget-exhausted',
-            message: 'This app is paused until it has credits to run.',
-            retryable: false,
-          },
-        }
+      ? budgetPausedServer
       : row.live_host_ref !== null
         ? { state: 'ready', hostRef: row.live_host_ref }
         : row.state === null
