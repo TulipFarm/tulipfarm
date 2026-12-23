@@ -1544,6 +1544,42 @@ test('observeTool rethrows authorization-lock-upgrade without logging a tool fai
   );
 });
 
+test('observeTool records a stopped or superseded reply as stopped, not as a tool failure', async t => {
+  const lines = [];
+  t.mock.method(process.stdout, 'write', line => {
+    lines.push(JSON.parse(line));
+    return true;
+  });
+  const denied = code => Object.assign(new Error('Access denied'), { name: 'AccessDenied', ...(code ? { code } : {}) });
+  const aborted = cause => Object.assign(new DOMException('This operation was aborted', 'AbortError'), { cause });
+  const thrown = [
+    denied('reply-stopped'),
+    denied('turn-superseded'),
+    aborted(denied('reply-stopped')),
+    aborted(denied()),
+    denied(),
+  ];
+  for (const error of thrown)
+    await assert.rejects(
+      observeTool('web.fetch', 'chat', async () => {
+        throw error;
+      }),
+      e => e === error,
+    );
+  t.mock.restoreAll();
+  assert.deepEqual(
+    lines.map(line => [line.level, line.event, line.outcome]),
+    [
+      ['info', 'call_completed', 'stopped'],
+      ['info', 'call_completed', 'stopped'],
+      ['info', 'call_completed', 'stopped'],
+      ['error', 'call_failed', 'error'],
+      ['error', 'call_failed', 'error'],
+    ],
+  );
+  assert.ok(thrown.every(toolFailureLogged));
+});
+
 test('a service name override replaces tulipfarm-<app> and must stay a bounded tulipfarm label', () => {
   const build = { app: 'worker', version: '2026.10.2.7', commit: 'b'.repeat(40) };
   assert.equal(telemetryIdentity(build, true).attributes['service.name'], 'tulipfarm-worker');

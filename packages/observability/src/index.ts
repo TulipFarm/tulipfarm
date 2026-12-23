@@ -2732,7 +2732,8 @@ export async function observeMedia<T>(
 }
 
 export type ToolRuntime = 'chat' | 'task' | 'slack' | 'agent';
-export type ToolOutcome = 'success' | 'error' | 'result_error' | 'waiting' | 'blocked';
+export type ToolOutcome = 'success' | 'error' | 'result_error' | 'waiting' | 'blocked' | 'stopped';
+const endedReplyCodes: ReadonlySet<string | undefined> = new Set(['reply-stopped', 'turn-superseded']);
 export type ToolObservation = {
   outcome: ToolOutcome;
   errorCode?: unknown;
@@ -2808,6 +2809,7 @@ export async function observeTool<T>(
         issues = issueCodes(error);
         if (typeof error === 'object' && error !== null) loggedToolFailures.add(error);
         errorCode = details['error.code'];
+        if (endedReplyCodes.has(errorCode)) outcome = 'stopped';
         span.setAttributes(details);
         throw error;
       } finally {

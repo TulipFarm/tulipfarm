@@ -12,6 +12,7 @@ import {
   AccessDenied,
   ProjectAudienceDenied,
   SourceAuthorizationUnavailable,
+  TurnSuperseded,
   currentMember,
   deferRemoteSourceChecks,
   flushDeferredRemoteSourceChecks,
@@ -53,6 +54,7 @@ import {
   conversationToolNameAllowed,
   failureFallbacks,
   head,
+  inactiveReplyDenial,
   mcpWaitSchema,
   ownerTeamChoices,
   requireProjectAudience,
@@ -254,7 +256,7 @@ export function createTurnToolExecutor(deps: {
           turn.status !== 'processing' ||
           !turn.lease_live
         )
-          throw new AccessDenied();
+          throw await inactiveReplyDenial(tx, fence.turnId);
         if (chat.slack) await requireResultSources(tx, chat.requester, fence.conversationId, currentSources);
         await requireGitHubSources(tx, chat.requester, [...inheritedSources, ...currentSources]);
         await requireGoogleSources(tx, chat.requester, [...inheritedSources, ...currentSources]);
@@ -921,12 +923,13 @@ export function createTurnToolExecutor(deps: {
           'error.issues': error.issues.map(issue => `${issue.path.join('.')}:${issue.code}`),
         });
       const explained = explainedDenial(error);
+      const superseded = error instanceof TurnSuperseded;
       if (!toolFailureLogged(error))
-        log('error', 'tool', 'call_failed', {
+        log(superseded ? 'info' : 'error', 'tool', superseded ? 'call_completed' : 'call_failed', {
           tool: name,
           runtime: 'chat',
           operation: name,
-          outcome: status === 'blocked' ? 'blocked' : 'error',
+          outcome: superseded ? 'stopped' : status === 'blocked' ? 'blocked' : 'error',
           'error.type': errorType(error),
           ...(explained ? { 'error.code': explained.error } : {}),
           ...(authoringFailure.success ? { 'error.code': authoringFailure.data.code } : {}),
