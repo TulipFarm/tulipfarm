@@ -144,7 +144,7 @@ test('the integrations directory lists every app with one action per row', { tim
         await page.getByRole('button', { name: 'Add custom integration', exact: true }).waitFor();
         await page.getByRole('button', { name: 'Connect integration', exact: true }).click();
         await page.waitForURL(/\?view=browse$/);
-        assert.equal(await tab(/^Browse /).getAttribute('aria-selected'), 'true');
+        await page.getByRole('tab', { name: /^Browse /, selected: true }).waitFor();
         const connectable = page
           .getByRole('list', { name: 'Integrations you can connect', exact: true })
           .getByRole('listitem');
