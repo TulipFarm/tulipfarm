@@ -160,7 +160,7 @@ const ownerTeams = async (runtime: AgentStorage, workspaceId: string, actor: Hum
 
 type Definitions = {
   tables: { id: string; definition: { label: string; owningTeamId: string } }[];
-  archivedTables?: unknown;
+  archivedTables?: readonly unknown[];
 };
 
 export async function chatTableDefinitions<T extends Definitions>(
@@ -178,7 +178,7 @@ export async function chatTableDefinitions<T extends Definitions>(
   const rule = 'Never show the person a table ID or ask them for one.';
   if (!name) return { ...result, tables };
   if (!tables.length) {
-    if (result.archivedTables) return { ...result, tables };
+    if (result.archivedTables?.length) return { ...result, tables };
     const catalog = await withHuman(runtime, workspaceId, actor, 'read', catalogTables);
     const close = await closeVisibleTables(records, workspaceId, actor, catalog, name);
     sources.push(...tableSources(close));

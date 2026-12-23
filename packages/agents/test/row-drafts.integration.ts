@@ -623,6 +623,7 @@ test('chat row writes after untrusted content become member-approved review draf
       assert.deepEqual(found.tables, [], tool);
       assert.deepEqual(found.archivedTables, archived, tool);
       assert.match(found.instruction, /archived/, tool);
+      assert.deepEqual((await lookup({ tool, name: 'Old supplier' })).archivedTables, archived, tool);
       const missing = await lookup({ tool, name: 'Never created' });
       assert.equal(missing.archivedTables, undefined, tool);
     }

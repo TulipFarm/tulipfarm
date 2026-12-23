@@ -384,20 +384,20 @@ export function createChatTools(
     });
   async function archivedMatch(workspaceId: string, actor: HumanActor, search: string) {
     const name = search.trim().toLowerCase();
-    const archivedTables = (await tableService.definitions(workspaceId, actor, { search, archived: true })).tables
-      .filter(table => table.definition.label.trim().toLowerCase() === name)
-      .map(({ id, revision, definition, status, recordCount }) => ({
-        id,
-        name: definition.label,
-        revision,
-        status,
-        recordCount,
-      }));
+    const { tables } = await tableService.definitions(workspaceId, actor, { search, archived: true, limit: 5 });
+    const exact = tables.filter(table => table.definition.label.trim().toLowerCase() === name);
+    const archivedTables = (exact.length ? exact : tables).map(({ id, revision, definition, status, recordCount }) => ({
+      id,
+      name: definition.label,
+      revision,
+      status,
+      recordCount,
+    }));
     return archivedTables.length
       ? {
           archivedTables,
           instruction:
-            'The named table is archived, not missing: say so, with the row count from archivedTables if the person asks about its rows. Its rows are kept. Explain that it must be restored before reading or writing rows. Do not substitute another table or dismiss earlier results.',
+            'No active table matches this name, but the archived tables in archivedTables do. If one is the table the person means, say it is archived, not missing, with its recordCount if they ask about its rows. Its rows are kept. Explain that it must be restored before reading or writing rows. Do not substitute another table or dismiss earlier results.',
         }
       : {};
   }
