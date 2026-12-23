@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./worker-health": {
+      "types": "./dist/worker-health.d.ts",
+      "default": "./dist/worker-health.js"
+    },
     "./execution": {
       "types": "./dist/execution.d.ts",
       "default": "./dist/execution.js"

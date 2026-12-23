@@ -1,11 +1,9 @@
 import { z } from 'zod';
-import type { AuthorizationTransaction, HumanActor } from '@tulipfarm/access';
-import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { appReferenceSchema } from './contracts.ts';
+import type { SavedToolLookup, SavedToolRecords } from './saved-tool-records.ts';
 
 // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
 const buildTool = 'apps.preview.build';
-const table = (tx: AuthorizationTransaction, name: string) => qualified(tx.schema, name);
 
 const createdSchema = z.object({
   id: z.uuid(),
@@ -27,11 +25,47 @@ const builtSchema = z.object({
   liveUrl: z.string().nullable().optional(),
 });
 
-export async function appReferences(
-  tx: AuthorizationTransaction,
-  actor: HumanActor,
-  row: { tool: string; status: string; output?: unknown },
-) {
+const savedApp = (row: { tool: string; output?: unknown }) => {
+  const output = z.object({ result: z.unknown() }).safeParse(row.output);
+  if (row.tool === 'apps.create') return { appId: createdSchema.safeParse(output.data?.result).data?.id };
+  if (row.tool !== buildTool && row.tool !== 'apps.code.run') return {};
+  return builtSchema.safeParse(output.data?.result).data ?? {};
+};
+
+const readableApps: SavedToolLookup = {
+  relation: 'tf_apps',
+  keys: row => {
+    const { appId } = savedApp(row);
+    return appId ? [appId] : [];
+  },
+  read: (table, keys, actor) => ({
+    text: `SELECT a.id AS key, a.slug, a.title, a.kind, a.public_name, a.live_release_id FROM ${table('tf_apps')} a
+      WHERE a.id = ANY($1::uuid[]) AND a.archived_at IS NULL AND EXISTS (
+        SELECT 1 FROM ${table('tf_app_grants')} g
+        JOIN ${table('tf_memberships')} m ON m.id = $2 AND m.removed_at IS NULL
+        WHERE g.app_id = a.id AND (
+          g.grantee = 'workspace'
+          OR g.membership_id = m.id
+          OR g.team_id IN (SELECT team_id FROM ${table('tf_member_teams')} WHERE membership_id = m.id)
+        )
+      )`,
+    values: [keys, actor?.membershipId],
+  }),
+};
+
+const appBuilds: SavedToolLookup = {
+  relation: 'tf_app_builds',
+  keys: row => {
+    const app = savedApp(row);
+    return 'buildId' in app && app.buildId ? [app.buildId] : [];
+  },
+  read: (table, keys) => ({
+    text: `SELECT id AS key, app_id, status FROM ${table('tf_app_builds')} WHERE id = ANY($1::text[])`,
+    values: [keys],
+  }),
+};
+
+export async function appReferences(saved: SavedToolRecords, row: { tool: string; status: string; output?: unknown }) {
   if (
     row.status !== 'completed' ||
     (row.tool !== 'apps.create' && row.tool !== buildTool && row.tool !== 'apps.code.run')
@@ -68,20 +102,9 @@ export async function appReferences(
           };
         })();
   if (!candidate) return undefined;
-  const found = await tx.client.query(
-    `SELECT a.slug, a.title, a.kind, a.public_name, a.live_release_id FROM ${table(tx, 'tf_apps')} a
-     JOIN ${table(tx, 'tf_app_grants')} g ON g.app_id = a.id
-     JOIN ${table(tx, 'tf_memberships')} m ON m.id = $2 AND m.removed_at IS NULL
-     WHERE a.id = $1 AND a.archived_at IS NULL AND (
-       g.grantee = 'workspace'
-       OR g.membership_id = m.id
-       OR g.team_id IN (SELECT team_id FROM ${table(tx, 'tf_member_teams')} WHERE membership_id = m.id)
-     )
-     LIMIT 1`,
-    [candidate.appId, actor.membershipId],
-  );
-  const current = found.rows[0] as
+  const current = (await saved.find(readableApps, candidate.appId)) as
     | {
+        key: string;
         slug: string;
         title: string;
         kind: 'public' | 'private';
@@ -92,12 +115,10 @@ export async function appReferences(
   if (!current) return [];
   let buildStatus = candidate.buildStatus;
   if (buildId) {
-    const build = await tx.client.query(
-      `SELECT status FROM ${table(tx, 'tf_app_builds')} WHERE id = $1 AND app_id = $2 LIMIT 1`,
-      [buildId, candidate.appId],
-    );
-    const liveStatus = (build.rows[0] as { status: 'queued' | 'running' | 'succeeded' | 'failed' } | undefined)?.status;
-    if (liveStatus) buildStatus = liveStatus;
+    const build = (await saved.find(appBuilds, buildId)) as
+      | { app_id: string; status: 'queued' | 'running' | 'succeeded' | 'failed' }
+      | undefined;
+    if (build?.app_id === current.key) buildStatus = build.status;
   }
   const sitesDomain = process.env.TULIPFARM_APP_SITES_DOMAIN?.trim().toLowerCase() || null;
   const published = current.live_release_id !== null || candidate.published === true;

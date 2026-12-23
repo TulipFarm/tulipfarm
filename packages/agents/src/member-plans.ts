@@ -72,7 +72,7 @@ export function subscriptionsFromEnvironment(runtime: ConversationRuntime) {
   return createSubscriptions({ runtime });
 }
 
-function findCandidateModel(candidate: SubscriptionCandidate, targetModel: string): SubscriptionModel | null {
+export function findCandidateModel(candidate: SubscriptionCandidate, targetModel: string): SubscriptionModel | null {
   const targetLower = targetModel.toLowerCase();
   if (candidate.modelDetails?.length) {
     const exact = candidate.modelDetails.find(item => item.slug === targetModel);

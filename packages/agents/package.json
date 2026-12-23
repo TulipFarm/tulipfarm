@@ -307,9 +307,21 @@
       "types": "./dist/image-settings.d.ts",
       "default": "./dist/image-settings.js"
     },
+    "./pi-model": {
+      "types": "./dist/pi-model.d.ts",
+      "default": "./dist/pi-model.js"
+    },
     "./image-settings-contracts": {
       "types": "./dist/image-settings-contracts.d.ts",
       "default": "./dist/image-settings-contracts.js"
+    },
+    "./coding-settings": {
+      "types": "./dist/coding-settings.d.ts",
+      "default": "./dist/coding-settings.js"
+    },
+    "./coding-settings-contracts": {
+      "types": "./dist/coding-settings-contracts.d.ts",
+      "default": "./dist/coding-settings-contracts.js"
     },
     "./compaction-policy": {
       "types": "./dist/compaction-policy.d.ts",

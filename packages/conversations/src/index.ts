@@ -33,6 +33,7 @@ import { publicWebReceiptForHistory } from './public-web-history.ts';
 import { knowledgeActivityForHistory } from './knowledge-activity-history.ts';
 import { rowChangeForReceipt, rowViewForReceipt } from './row-view.ts';
 import { appReferences } from './app-receipts.ts';
+import { savedToolRecords } from './saved-tool-records.ts';
 import { readableWorkflows, workflowReferences } from './workflow-receipts.ts';
 import { mergeSources, sourceDependenciesSchema } from './results.ts';
 import { requireCredits, CreditsExhausted } from '@tulipfarm/workspace-storage/credits';
@@ -1292,6 +1293,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
           : [],
       );
       phase?.('tool_receipts');
+      const saved = savedToolRecords(tx, actor, toolRows);
       for (const message of messages)
         if (message.turn) {
           const rows = toolsByTurn.get(message.turn.id) ?? [];
@@ -1348,7 +1350,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
               }
             }
             const workflows = hidden.size ? undefined : await workflowReferences(tx, actor, row);
-            const apps = hidden.size ? undefined : await appReferences(tx, actor, row);
+            const apps = hidden.size ? undefined : await appReferences(saved, row);
             const subagents =
               !hidden.size && row.tool === 'agents.delegate'
                 ? subagentResultSchema.safeParse(row.output?.result).data
@@ -1361,7 +1363,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
                 workflows,
                 apps,
                 subagents,
-                ...(await storedToolActivity(tx, hidden.size ? { ...row, call: undefined } : row, viewer).then(
+                ...(await storedToolActivity(tx, hidden.size ? { ...row, call: undefined } : row, viewer, saved).then(
                   async ({ status, detail, proposal, workflows }) => {
                     const blockingWorkflows = hidden.size ? [] : await readableWorkflows(tx, actor, workflows);
                     return {
@@ -1375,7 +1377,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
                 narration: hidden.size ? null : (row.narration ?? null),
                 presentation: hidden.size
                   ? toolPresentation(row.tool)
-                  : await storedToolPresentation(tx, actor, row.tool, row.call, row.stored_activity, row.id),
+                  : await storedToolPresentation(tx, actor, row.tool, row.call, row.stored_activity, row.id, saved),
                 activity:
                   hidden.size || row.tool.startsWith('web.') || row.tool === 'api.request'
                     ? null
@@ -1414,12 +1416,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
                     }),
                 ...(!hidden.size && row.tool === 'images.generate'
                   ? {
-                      images: await imageReceipt(
-                        tx,
-                        { kind: 'turn', conversationId: chatId, turnId: message.turn.id },
-                        row.call,
-                        row.status === 'running',
-                      ),
+                      images: await imageReceipt(saved, message.turn.id, row.call, row.status === 'running'),
                     }
                   : {}),
                 ...(!hidden.size && row.google_proposal_id ? { googleProposalId: row.google_proposal_id } : {}),

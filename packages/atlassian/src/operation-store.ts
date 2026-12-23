@@ -99,7 +99,7 @@ export async function loadProposal(tx: AuthorizationTransaction, actor: HumanAct
     .parse(
       (
         await tx.client.query(
-          `SELECT *,expires_at<=clock_timestamp() AS expired FROM ${table(tx, 'proposals')} WHERE id=$1 AND membership_id=$2`,
+          `SELECT *,expires_at<=clock_timestamp() AS expired FROM ${table(tx, 'proposals')} WHERE id=$1 AND membership_id=$2 AND NOT operation ? 'erased'`,
           [z.uuid().parse(id), actor.membershipId],
         )
       ).rows[0],

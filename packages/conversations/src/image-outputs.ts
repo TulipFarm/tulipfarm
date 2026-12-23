@@ -42,6 +42,7 @@ import {
 
 export { generateImagesCallSchema, imagesPerOrigin };
 import type { FileOutputStore } from './file-outputs.ts';
+import type { SavedToolLookup, SavedToolRecords } from './saved-tool-records.ts';
 import type { AttachmentReader } from './turn-files.ts';
 
 const staleClaimMs = 10 * 60 * 1000;
@@ -137,7 +138,11 @@ export function imageCallHash(call: z.output<typeof generateImagesCallSchema>) {
     .digest('hex');
 }
 
-export function imageOutputId(origin: ImageOrigin, callHash: string, index: number) {
+export function imageOutputId(
+  origin: { kind: 'turn'; turnId: string } | { kind: 'run'; runId: string },
+  callHash: string,
+  index: number,
+) {
   const hash = createHash('sha256')
     .update(
       JSON.stringify([
@@ -691,31 +696,36 @@ export async function imageGenerationDetails(
   };
 }
 
+const receiptImageIds = (turnId: string, storedCall: unknown) => {
+  const parsed = generateImagesCallSchema.safeParse(storedCall);
+  if (!parsed.success) return undefined;
+  const hash = imageCallHash(parsed.data);
+  return Array.from({ length: parsed.data.count }, (_, index) => imageOutputId({ kind: 'turn', turnId }, hash, index));
+};
+
+const savedImages: SavedToolLookup = {
+  relation: 'tf_image_generations',
+  keys: row => (row.tool === 'images.generate' && row.turn_id ? (receiptImageIds(row.turn_id, row.call) ?? []) : []),
+  read: (table, keys) => ({
+    text: `SELECT id AS key,id,state,origin_id FROM ${table('tf_image_generations')} WHERE id=ANY($1::uuid[]) AND origin_kind='turn'`,
+    values: [keys],
+  }),
+};
+const savedImage = z.object({ state: z.enum(['pending', 'saved', 'refused', 'failed', 'cancelled']) });
+
 export async function imageReceipt(
-  tx: AuthorizationTransaction,
-  origin: Extract<ImageOrigin, { kind: 'turn' }>,
+  saved: SavedToolRecords,
+  turnId: string,
   storedCall: unknown,
   running: boolean,
 ): Promise<ImageReceipt | undefined> {
-  const parsed = generateImagesCallSchema.safeParse(storedCall);
-  if (!parsed.success) return undefined;
-  if ((await tx.client.query(`SELECT to_regclass($1) AS present`, [generationsTable(tx)])).rows[0]?.present === null)
-    return undefined;
-  const hash = imageCallHash(parsed.data);
-  const ids = Array.from({ length: parsed.data.count }, (_, index) => imageOutputId(origin, hash, index));
-  const stored = new Map(
-    z
-      .array(z.object({ id: z.uuid(), state: z.enum(['pending', 'saved', 'refused', 'failed', 'cancelled']) }))
-      .parse(
-        (
-          await tx.client.query(
-            `SELECT id,state FROM ${generationsTable(tx)} WHERE id=ANY($1::uuid[]) AND origin_kind='turn' AND origin_id=$2`,
-            [ids, origin.turnId],
-          )
-        ).rows,
-      )
-      .map(row => [row.id, row.state]),
-  );
+  const ids = receiptImageIds(turnId, storedCall);
+  if (!ids) return undefined;
+  const stored = new Map<string, z.infer<typeof savedImage>['state']>();
+  for (const id of ids) {
+    const row = await saved.find(savedImages, id);
+    if (row?.origin_id === turnId) stored.set(id, savedImage.parse(row).state);
+  }
   const images = ids.flatMap((id, index) => {
     const state = stored.get(id) ?? (running ? 'pending' : undefined);
     return state ? [{ index, id, state }] : [];

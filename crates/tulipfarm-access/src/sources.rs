@@ -72,6 +72,27 @@ async fn relation_installed(
     Ok(present)
 }
 
+pub async fn chat_erased(
+    tx: &Transaction<'_>,
+    schema: &str,
+    conversation_id: Uuid,
+    membership_id: Uuid,
+    personal: bool,
+) -> Result<bool, AccessError> {
+    let conversations = qualified(schema, "tf_conversations");
+    let row = tx
+        .query_opt(
+            &format!(
+                "SELECT 1 FROM {conversations} c \
+                 WHERE c.id = $1 AND to_jsonb(c)->>'erased_at' IS NOT NULL \
+                   AND c.owner_membership_id = $2 AND (NOT $3 OR c.project_id IS NULL)"
+            ),
+            &[&conversation_id, &membership_id, &personal],
+        )
+        .await?;
+    Ok(row.is_some())
+}
+
 async fn require_table_file_allowed(
     tx: &Transaction<'_>,
     schema: &str,
@@ -267,7 +288,9 @@ pub async fn require_table_sources(
                         &[&conversation_id, &file_id, &actor.membership_id],
                     )
                     .await?;
-                if row.is_none() {
+                if row.is_none()
+                    && !chat_erased(tx, schema, conversation_id, actor.membership_id, false).await?
+                {
                     return Err(AccessError::Denied);
                 }
                 require_table_file_allowed(tx, schema, actor, file_id).await?;
@@ -316,7 +339,9 @@ pub async fn require_table_sources(
                         ],
                     )
                     .await?;
-                if part_row.is_none() {
+                if part_row.is_none()
+                    && !chat_erased(tx, schema, conversation_id, actor.membership_id, true).await?
+                {
                     return Err(AccessError::Denied);
                 }
                 let gi = qualified(schema, "tf_google_integrations");

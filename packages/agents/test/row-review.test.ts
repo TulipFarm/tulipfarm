@@ -292,7 +292,10 @@ test('an unrelated saved card is not a receipt for the requested row review', as
     null,
     { ...context, preloadedTools: [...context.preloadedTools, 'integrations.mcp.connect'] },
   );
-  assert.equal(result.text, stopped);
+  assert.equal(
+    result.text,
+    "I couldn't prepare the review card for the rows, so no rows were changed. Ask me to try again. The other card in this chat is not affected.",
+  );
 });
 
 test('repeated schema-permission questions end truthfully, not as permission requests', async t => {

@@ -1,6 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use regex::Regex;
@@ -649,4 +650,511 @@ async fn help_version_invalid_port_and_unknown_command() {
             .any(|l| l.contains("Invalid --port value \"0\"."))
     );
     assert!(logs.iter().any(|l| l.contains("Unknown command \"nope\".")));
+}
+
+struct Stack {
+    _home: TempDir,
+    dir: PathBuf,
+    calls: Arc<Mutex<Vec<String>>>,
+    failing: Arc<Mutex<Option<&'static str>>>,
+    healthy: Arc<AtomicBool>,
+    runtime: CliRuntime,
+}
+
+impl Stack {
+    fn new() -> Result<Self, std::io::Error> {
+        let home = TempDir::new()?;
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let failing = Arc::new(Mutex::new(None::<&'static str>));
+        let healthy = Arc::new(AtomicBool::new(true));
+        let runtime = CliRuntime {
+            home_dir: home.path().into(),
+            env: BTreeMap::new(),
+            cwd: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+            is_tty: false,
+            exec: Arc::new(FnExecutor {
+                f: {
+                    let (calls, failing) = (calls.clone(), failing.clone());
+                    move |command, args, _| {
+                        let line = args.join(" ");
+                        if command == "docker"
+                            && let Ok(mut log) = calls.lock()
+                        {
+                            log.push(line.clone());
+                        }
+                        let failed = failing
+                            .lock()
+                            .is_ok_and(|f| f.is_some_and(|part| line.contains(part)));
+                        ExecResult {
+                            code: if failed { 7 } else { 0 },
+                            stdout: "27.0.0".into(),
+                            stderr: String::new(),
+                        }
+                    }
+                },
+            }),
+            http: Arc::new(FnHttp {
+                f: {
+                    let (calls, healthy) = (calls.clone(), healthy.clone());
+                    move |url| {
+                        if url.ends_with("/v1/health")
+                            && let Ok(mut log) = calls.lock()
+                        {
+                            log.push(format!("GET {url}"));
+                        }
+                        healthy.load(Ordering::SeqCst).then(|| HttpResponse {
+                            status: 200,
+                            body: "ok".into(),
+                        })
+                    }
+                },
+            }),
+            prompt: Arc::new(SilentPrompter),
+            ports: Arc::new(FnPortProber { f: |p| p }),
+            health_timeout_ms: 10,
+            health_poll_interval_ms: 1,
+            ..tulipfarm_cli::default_runtime()
+        };
+        Ok(Self {
+            dir: home.path().join(".tulipfarm"),
+            _home: home,
+            calls,
+            failing,
+            healthy,
+            runtime,
+        })
+    }
+
+    fn fail_when(&self, part: Option<&'static str>) {
+        if let Ok(mut failing) = self.failing.lock() {
+            *failing = part;
+        }
+    }
+
+    async fn run(&mut self, args: &[&str]) -> (i32, String, Vec<String>) {
+        let output = Arc::new(RecordingOutput::new());
+        self.runtime.output = output.clone();
+        if let Ok(mut calls) = self.calls.lock() {
+            calls.clear();
+        }
+        let code = run_cli(&s(args), &self.runtime).await;
+        let calls = self.calls.lock().map(|c| c.clone()).unwrap_or_default();
+        (code, output.snapshot().join("\n"), calls)
+    }
+
+    fn env(&self) -> BTreeMap<String, String> {
+        parse_env_file(&fs::read_to_string(self.dir.join(".env")).unwrap_or_default())
+    }
+}
+
+fn position(calls: &[String], part: &str) -> Option<usize> {
+    calls.iter().position(|call| call.contains(part))
+}
+
+#[tokio::test]
+async fn upgrade_succeeds_only_after_the_api_is_healthy() -> Result<(), std::io::Error> {
+    for source in [&[][..], &["--build-from-source"][..]] {
+        let mut stack = Stack::new()?;
+        let start = [&["web", "--yes", "--no-open"][..], source].concat();
+        assert_eq!(stack.run(&start).await.0, 0);
+
+        stack.healthy.store(false, Ordering::SeqCst);
+        let (code, output, calls) = stack.run(&["upgrade"]).await;
+        assert!(position(&calls, " up -d").is_some());
+        assert_eq!(code, 1, "{output}");
+        assert!(output.contains("http://127.0.0.1:3080/v1/health"));
+        assert!(output.contains("tulipfarm logs api"));
+        assert!(!output.contains("successfully"));
+
+        stack.healthy.store(true, Ordering::SeqCst);
+        let (code, output, calls) = stack.run(&["upgrade"]).await;
+        assert_eq!(code, 0, "{output}");
+        assert!(output.contains("upgraded successfully"));
+        assert!(position(&calls, " up -d") < position(&calls, "GET "));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn upgrade_rolls_out_workspace_databases_once_healthy() -> Result<(), std::io::Error> {
+    const ROLLOUT: &str = "run --rm -T --entrypoint node setup --env-file=/setup/storage-worker.env apps/database/src/cli.ts workspace-rollout --env local";
+    let mut stack = Stack::new()?;
+    assert_eq!(stack.run(&["web", "--yes", "--no-open"]).await.0, 0);
+
+    stack.healthy.store(false, Ordering::SeqCst);
+    let (_, _, calls) = stack.run(&["upgrade"]).await;
+    assert_eq!(position(&calls, "workspace-rollout"), None);
+
+    stack.healthy.store(true, Ordering::SeqCst);
+    stack.fail_when(Some("workspace-rollout"));
+    let (code, output, calls) = stack.run(&["upgrade"]).await;
+    assert_eq!(code, 7, "{output}");
+    assert!(position(&calls, "GET ") < position(&calls, ROLLOUT));
+    assert!(output.contains("workspace databases"));
+    assert!(output.contains("Run `tulipfarm upgrade` again"));
+    assert!(!output.contains("successfully"));
+
+    stack.fail_when(None);
+    for _ in 0..2 {
+        let (code, output, calls) = stack.run(&["upgrade"]).await;
+        assert_eq!(code, 0, "{output}");
+        assert!(position(&calls, ROLLOUT).is_some());
+        assert!(output.contains("upgraded successfully"));
+    }
+    Ok(())
+}
+
+struct ScriptedPrompter {
+    answers: BTreeMap<&'static str, &'static str>,
+    asked: Mutex<Vec<String>>,
+}
+
+impl ScriptedPrompter {
+    fn new(answers: &[(&'static str, &'static str)]) -> Arc<Self> {
+        Arc::new(Self {
+            answers: answers.iter().copied().collect(),
+            asked: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn answer(&self, question: &str) -> Option<String> {
+        if let Ok(mut asked) = self.asked.lock() {
+            asked.push(question.to_string());
+        }
+        self.answers
+            .iter()
+            .find(|(part, _)| question.starts_with(**part))
+            .map(|(_, answer)| (*answer).to_string())
+    }
+}
+
+impl Prompter for ScriptedPrompter {
+    fn confirm(&self, _question: &str, default_yes: bool) -> bool {
+        default_yes
+    }
+    fn input(&self, question: &str, default_value: Option<&str>) -> String {
+        self.answer(question)
+            .unwrap_or_else(|| default_value.unwrap_or_default().to_string())
+    }
+    fn secret(&self, question: &str) -> String {
+        self.answer(question).unwrap_or_default()
+    }
+}
+
+const PROMOTE: [&str; 3] = ["promote", "--domain", "farm.example.com"];
+const SMTP_ANSWERS: [(&str, &str); 4] = [
+    ("Email delivery", "smtp"),
+    ("SMTP_HOST", "smtp.example.com"),
+    ("SMTP_USER", "mailer"),
+    ("SMTP_PASSWORD", "pa$HOME\\n\"x'"),
+];
+
+async fn promotable(answers: &[(&'static str, &'static str)]) -> Result<Stack, std::io::Error> {
+    let mut stack = Stack::new()?;
+    assert_eq!(stack.run(&["web", "--yes", "--no-open"]).await.0, 0);
+    stack.runtime.is_tty = true;
+    stack.runtime.prompt = ScriptedPrompter::new(answers);
+    Ok(stack)
+}
+
+#[tokio::test]
+async fn promote_saves_the_smtp_settings_the_worker_reads() -> Result<(), std::io::Error> {
+    let mut stack = promotable(&SMTP_ANSWERS).await?;
+    let before = stack.env();
+    let (code, output, _) = stack.run(&PROMOTE).await;
+    assert_eq!(code, 0, "{output}");
+    let env = stack.env();
+    for (name, value) in [
+        ("EMAIL_PROVIDER", "smtp"),
+        ("SMTP_HOST", "smtp.example.com"),
+        ("SMTP_PORT", "587"),
+        ("SMTP_USER", "mailer"),
+        ("SMTP_PASSWORD", "pa$HOME\\n\"x'"),
+        ("SMTP_FROM_ADDRESS", "noreply@farm.example.com"),
+    ] {
+        assert_eq!(env.get(name).map(String::as_str), Some(value), "{name}");
+    }
+
+    let compose = fs::read_to_string(stack.dir.join("compose.yaml"))?;
+    let (_, worker) = compose.split_once("\n  worker:\n").unwrap_or_default();
+    let (worker, _) = worker
+        .split_once("\n  storage-worker:\n")
+        .unwrap_or_default();
+    for name in env.keys().filter(|name| !before.contains_key(*name)) {
+        assert!(worker.contains(&format!("{name}: ${{{name}")), "{name}");
+    }
+
+    let raw = fs::read_to_string(stack.dir.join(".env"))?;
+    assert!(raw.contains(r#"SMTP_PASSWORD="pa\$HOME\\n\"x'""#), "{raw}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn promote_refuses_email_settings_that_cannot_send() -> Result<(), std::io::Error> {
+    for (question, answer, message) in [
+        ("Email delivery", "resend", "smtp or skip"),
+        ("SMTP_HOST", "", "SMTP_HOST"),
+        ("SMTP_PORT", "70000", "SMTP_PORT"),
+        ("SMTP_PASSWORD", "", "SMTP_USER and SMTP_PASSWORD"),
+        ("SMTP_FROM_ADDRESS", "Farm <a@b.test>", "SMTP_FROM_ADDRESS"),
+    ] {
+        let mut answers = SMTP_ANSWERS.to_vec();
+        answers.retain(|(name, _)| *name != question);
+        answers.push((question, answer));
+        let mut stack = promotable(&answers).await?;
+        let before = stack.env();
+        let (code, output, calls) = stack.run(&PROMOTE).await;
+        assert_eq!(code, 1, "{question}: {output}");
+        assert!(output.contains(message), "{output}");
+        assert_eq!(stack.env(), before);
+        assert_eq!(position(&calls, " up -d"), None);
+    }
+
+    let mut stack = promotable(&[("Email delivery", "skip")]).await?;
+    assert_eq!(stack.run(&PROMOTE).await.0, 0);
+    assert!(!stack.env().contains_key("EMAIL_PROVIDER"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn saved_smtp_settings_move_to_the_names_the_worker_reads() -> Result<(), std::io::Error> {
+    let old = "SMTP_HOST=smtp.example.com\nSMTP_PORT=587\nSMTP_USER=mailer\nSMTP_PASS=\"pa$HOME\"\nEMAIL_FROM=\"Farm <noreply@farm.example.com>\"\n";
+    for command in [
+        &["upgrade"][..],
+        &["web", "--yes", "--no-open"],
+        &["promote", "--domain", "farm.example.com", "--yes"],
+    ] {
+        let mut stack = promotable(&[]).await?;
+        let path = stack.dir.join(".env");
+        let base = fs::read_to_string(&path)?;
+        fs::write(&path, format!("{base}{old}"))?;
+        let (code, output, _) = stack.run(command).await;
+        assert_eq!(code, 0, "{output}");
+        let env = stack.env();
+        for (name, value) in [
+            ("EMAIL_PROVIDER", Some("smtp")),
+            ("SMTP_PASSWORD", Some("pa$HOME")),
+            ("SMTP_FROM_ADDRESS", Some("noreply@farm.example.com")),
+            ("SMTP_PASS", None),
+            ("EMAIL_FROM", None),
+        ] {
+            assert_eq!(env.get(name).map(String::as_str), value, "{name}");
+        }
+
+        fs::write(
+            &path,
+            format!("{base}{old}SMTP_PASSWORD=new\nSMTP_FROM_ADDRESS=new@farm.example.com\n"),
+        )?;
+        assert_eq!(stack.run(command).await.0, 0);
+        let env = stack.env();
+        assert_eq!(env.get("SMTP_PASSWORD").map(String::as_str), Some("new"));
+        assert_eq!(
+            env.get("SMTP_FROM_ADDRESS").map(String::as_str),
+            Some("new@farm.example.com")
+        );
+    }
+
+    let mut stack = promotable(&[]).await?;
+    let path = stack.dir.join(".env");
+    let base = fs::read_to_string(&path)?;
+    for saved in [
+        "RESEND_API_KEY=re_1\nEMAIL_FROM=a@b.test\n",
+        "SMTP_HOST=smtp.example.com\nSMTP_PASS=\nEMAIL_FROM=\n",
+    ] {
+        fs::write(&path, format!("{base}{saved}"))?;
+        assert_eq!(stack.run(&["upgrade"]).await.0, 0);
+        let env = stack.env();
+        assert!(
+            !env.contains_key("EMAIL_PROVIDER") && !env.contains_key("SMTP_FROM_ADDRESS"),
+            "{saved}"
+        );
+    }
+    Ok(())
+}
+
+fn saved_profiles(stack: &Stack) -> Result<Vec<String>, std::io::Error> {
+    let raw = fs::read_to_string(stack.dir.join("config.json"))?;
+    let config: tulipfarm_cli::types::LauncherConfig = serde_json::from_str(&raw)?;
+    Ok(config.profiles)
+}
+
+#[tokio::test]
+async fn profile_names_match_compose_and_unknown_ones_are_refused() -> Result<(), std::io::Error> {
+    let mut stack = Stack::new()?;
+    let (code, output, calls) = stack
+        .run(&[
+            "web",
+            "--yes",
+            "--no-open",
+            "--profiles",
+            "render,search,browser",
+        ])
+        .await;
+    assert_eq!(code, 1, "{output}");
+    assert!(calls.is_empty());
+    assert!(!stack.dir.exists());
+    assert!(output.contains("search, browser"));
+
+    let compose = include_str!("../../../self-host/compose.yaml");
+    let defined: BTreeSet<&str> = compose
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("profiles: ["))
+        .flat_map(|list| list.trim_end_matches(']').split(','))
+        .map(str::trim)
+        .collect();
+    let (_, listed) = output.split_once("Valid profiles: ").unwrap_or_default();
+    let listed: BTreeSet<&str> = listed.trim().trim_end_matches('.').split(", ").collect();
+    assert_eq!(listed, defined);
+
+    let (_, help, _) = stack.run(&["--help"]).await;
+    let (_, examples) = help
+        .split_once("Compose profiles (e.g. ")
+        .unwrap_or_default();
+    let (examples, _) = examples.split_once(')').unwrap_or_default();
+    for name in examples.split(',') {
+        assert!(defined.contains(name), "{name}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn saved_unknown_profiles_are_dropped_with_a_message() -> Result<(), std::io::Error> {
+    for command in [
+        &["web", "--yes", "--no-open"][..],
+        &["upgrade"],
+        &["promote", "--domain", "farm.example.com", "--yes"],
+    ] {
+        let mut stack = Stack::new()?;
+        assert_eq!(stack.run(&["web", "--yes", "--no-open"]).await.0, 0);
+        let path = stack.dir.join("config.json");
+        let saved = fs::read_to_string(&path)?;
+        fs::write(
+            &path,
+            saved.replace("\"temporal\"", "\"temporal\", \"search\", \"render\""),
+        )?;
+        let (code, output, calls) = stack.run(command).await;
+        assert_eq!(code, 0, "{output}");
+        assert!(output.contains("Ignoring unknown Compose profiles: search."));
+        assert_eq!(saved_profiles(&stack)?, ["temporal", "render"]);
+        assert!(position(&calls, "--profile search").is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn public_web_profile_connects_agents_to_its_services() -> Result<(), std::io::Error> {
+    let start = ["web", "--yes", "--no-open", "--profiles"];
+    let endpoints = |stack: &Stack| {
+        let env = stack.env();
+        ["HUNTSMAN_ENDPOINT", "SEARXNG_ENDPOINT"].map(|name| env.get(name).cloned())
+    };
+    let bundled = [
+        Some("http://huntsman:8080".to_string()),
+        Some("http://searxng:8080".to_string()),
+    ];
+    let mut stack = Stack::new()?;
+    let public_web = [&start[..], &["public-web"]].concat();
+    assert_eq!(stack.run(&public_web).await.0, 0);
+    assert_eq!(endpoints(&stack), bundled);
+
+    let render = [&start[..], &["render"]].concat();
+    assert_eq!(stack.run(&render).await.0, 0);
+    assert_eq!(endpoints(&stack), [None, None]);
+
+    let path = stack.dir.join(".env");
+    let base = fs::read_to_string(&path)?;
+    fs::write(
+        &path,
+        format!("{base}HUNTSMAN_ENDPOINT=https://pages.example.com\n"),
+    )?;
+    assert_eq!(stack.run(&public_web).await.0, 0);
+    let own = Some("https://pages.example.com".to_string());
+    assert_eq!(endpoints(&stack), [own.clone(), bundled[1].clone()]);
+    assert_eq!(stack.run(&render).await.0, 0);
+    assert_eq!(endpoints(&stack), [own, None]);
+
+    assert_eq!(stack.run(&public_web).await.0, 0);
+    fs::write(&path, &base)?;
+    assert_eq!(stack.run(&["upgrade"]).await.0, 0);
+    assert_eq!(endpoints(&stack), bundled);
+    Ok(())
+}
+
+#[tokio::test]
+async fn upgrade_stops_when_images_cannot_be_pulled() -> Result<(), std::io::Error> {
+    let mut stack = Stack::new()?;
+    assert_eq!(stack.run(&["web", "--yes", "--no-open"]).await.0, 0);
+    let env = stack.env();
+    let config = fs::read_to_string(stack.dir.join("config.json"))?;
+
+    stack.fail_when(Some(".env --profile temporal pull"));
+    let (code, output, calls) = stack.run(&["upgrade"]).await;
+    assert_eq!(code, 7, "{output}");
+    assert!(!output.contains("successfully"));
+    assert!(position(&calls, " pull").is_some());
+    for forbidden in [" up ", " down", " rm ", " -v", "workspace-rollout"] {
+        assert_eq!(position(&calls, forbidden), None, "{forbidden}");
+    }
+    assert_eq!(stack.env(), env);
+    assert_eq!(fs::read_to_string(stack.dir.join("config.json"))?, config);
+    Ok(())
+}
+
+#[tokio::test]
+async fn doctor_and_web_name_the_missing_docker_prerequisite() -> Result<(), std::io::Error> {
+    for (failing, message, other) in [
+        (
+            "info --format",
+            "Docker daemon is not running",
+            "Compose v2 plugin",
+        ),
+        (
+            "compose version",
+            "Docker Compose v2 plugin is required",
+            "daemon is not running",
+        ),
+    ] {
+        let mut stack = Stack::new()?;
+        stack.fail_when(Some(failing));
+        for command in [&["doctor"][..], &["web", "--yes", "--no-open"]] {
+            let (code, output, calls) = stack.run(command).await;
+            assert_eq!(code, 1, "{output}");
+            assert!(output.contains(message), "{output}");
+            assert!(!output.contains(other), "{output}");
+            assert_eq!(position(&calls, " up "), None);
+            assert!(!stack.dir.exists());
+        }
+    }
+
+    let mut stack = Stack::new()?;
+    stack.runtime.exec = Arc::new(FnExecutor {
+        f: |_, _, _| ExecResult {
+            code: 1,
+            stdout: String::new(),
+            stderr: "No such file or directory (os error 2)".into(),
+        },
+    });
+    let (code, output, _) = stack.run(&["doctor"]).await;
+    assert_eq!(code, 1);
+    assert!(output.contains("Docker is not installed or not on PATH"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn web_startup_timeout_keeps_the_stack_and_points_to_logs() -> Result<(), std::io::Error> {
+    let mut stack = Stack::new()?;
+    stack.healthy.store(false, Ordering::SeqCst);
+    let (code, output, calls) = stack
+        .run(&["web", "--yes", "--no-open", "--port", "3099"])
+        .await;
+    assert_eq!(code, 1, "{output}");
+    assert!(position(&calls, " up -d") < position(&calls, "GET http://127.0.0.1:3099/v1/health"));
+    assert!(output.contains("Timed out waiting for http://127.0.0.1:3099/v1/health"));
+    assert!(output.contains("tulipfarm logs api"));
+    assert!(!output.contains("is ready"));
+    for forbidden in [" down", " stop", " rm ", " -v"] {
+        assert_eq!(position(&calls, forbidden), None, "{forbidden}");
+    }
+    assert!(stack.env().contains_key("POSTGRES_PASSWORD"));
+    Ok(())
 }
