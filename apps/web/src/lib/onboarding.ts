@@ -82,7 +82,7 @@ export function firstChatState(prompt?: string | null) {
 declare module '@tanstack/react-router' {
   interface HistoryState {
     firstChat?: { prompt?: string };
-    createdWorkspace?: { workspace: Workspace; redirect?: string };
+    createdWorkspace?: { workspace: Workspace; draft: Awaited<ReturnType<typeof saveOnboarding>>; redirect?: string };
   }
 }
 

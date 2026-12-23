@@ -87,7 +87,9 @@ export function GuidedOnboarding({
     },
     [],
   );
-  const draft = useRef<{ payload: string; token: string; saved?: { id: string; expiresAt: string } } | null>(null);
+  const draft = useRef<{ payload: string; token: string; saved?: Awaited<ReturnType<typeof saveOnboarding>> } | null>(
+    null,
+  );
   const returnError = fresh ? new URLSearchParams(window.location.search).get('error') : null;
 
   async function prepare() {
@@ -106,7 +108,7 @@ export function GuidedOnboarding({
     }
     const current = draft.current;
     current.saved ??= await saveOnboarding(current.token, details);
-    return { token: current.token, id: current.saved.id };
+    return { token: current.token, draft: current.saved };
   }
 
   async function createWorkspace(verification: string) {
@@ -173,12 +175,12 @@ export function GuidedOnboarding({
     setBusy(true);
     setError('');
     try {
-      const { workspace, token } = await pending;
+      const { workspace, token, draft } = await pending;
       if (creation.current !== pending) return;
       await navigate({
         to: '/onboarding',
         hash: `token=${token}`,
-        state: { createdWorkspace: { workspace, ...(redirectAfter ? { redirect: redirectAfter } : {}) } },
+        state: { createdWorkspace: { workspace, draft, ...(redirectAfter ? { redirect: redirectAfter } : {}) } },
         replace: true,
       });
     } catch (cause) {

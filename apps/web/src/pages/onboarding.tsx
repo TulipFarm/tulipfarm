@@ -82,7 +82,7 @@ function OnboardingResume({ token, chat, task }: { token: string; chat: boolean;
       return;
     }
     try {
-      const saved = await resumeOnboarding(token);
+      const saved = created?.draft ?? (await resumeOnboarding(token));
       if (!mounted.current || activeToken.current !== token) return;
       setDraft(saved);
       setPhase('ready');

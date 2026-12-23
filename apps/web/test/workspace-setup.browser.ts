@@ -62,14 +62,6 @@ try {
         },
       });
     }
-    if (path === '/v1/onboarding/resume')
-      return route.fulfill({
-        json: {
-          id: workspace.id,
-          details: { name: workspace.name, slug: workspace.slug, accountType: 'business', messages: [] },
-          expiresAt: '2099-01-01T00:00:00.000Z',
-        },
-      });
     if (path === '/v1/onboarding/preferences') return route.fulfill({ json: { saved: true } });
     if (path === '/v1/onboarding/complete' && route.request().method() === 'POST') {
       posts++;
