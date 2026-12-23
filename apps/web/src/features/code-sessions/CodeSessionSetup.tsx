@@ -56,9 +56,10 @@ const BRANCH_PRESETS = ['main', 'master', 'develop'] as const;
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 export function defaultCodeSessionDraft(availability: CodeModeAvailability | null): CodeSessionDraftConfig {
-  const preferredAvailable = [availability?.settings.defaultAgent, availability?.workspaceDefaultAgent].find(
-    agent => agent && availability?.agents.some(a => a.agent === agent && a.available),
-  );
+  const configuredDefault = availability?.settings.defaultAgent ?? null;
+  const preferredAvailable = configuredDefault
+    ? availability?.agents.find(a => a.agent === configuredDefault && a.available)?.agent
+    : undefined;
   const firstAvailable = preferredAvailable ?? availability?.agents.find(a => a.available)?.agent ?? 'claude-code';
   return {
     codingAgent: firstAvailable,

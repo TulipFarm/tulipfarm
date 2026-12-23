@@ -67,7 +67,11 @@ test(
       await assert.rejects(save(db.actor, 'missing-model', 0), code('model-family-unavailable'));
 
       const requestId = randomUUID();
-      const first = await save(db.actor, 'workspace-coder', 0, requestId);
+      const [first, replayed] = await Promise.all([
+        save(db.actor, 'workspace-coder', 0, requestId),
+        save(db.actor, 'workspace-coder', 0, requestId),
+      ]);
+      assert.deepEqual(replayed, first);
       assert.deepEqual(await save(db.actor, 'workspace-coder', 0, requestId), first);
       await assert.rejects(save(db.actor, 'other-coder', 0, requestId), code('idempotency-conflict'));
       await assert.rejects(save(db.actor, 'other-coder', 0), code('coding-settings-revision-conflict'));
@@ -117,6 +121,15 @@ test(
       assert.equal(withoutKey.plan.token, 'deployment-key');
       assert.equal(withoutKey.plan.piRoute, undefined);
       assert.equal((await choose(db.member, { model: offered.id })).plan, null);
+      const claudePlan = { connectionId: 'own-claude', ownerMembershipId: db.member.membershipId, token: 'own' };
+      const withClaude = { ...services, plan: async (_w, _m, provider) => (provider === 'claude' ? claudePlan : null) };
+      const ownPlan = await resolveCodingChoice(withClaude, {
+        workspaceId: db.workspaceId,
+        membershipId: db.member.membershipId,
+        agents,
+      });
+      assert.equal(ownPlan.agent, 'claude-code');
+      assert.deepEqual(ownPlan.plan, claudePlan);
 
       const subscriptions = createSubscriptions({ runtime: db.runtime });
       const [connection] = await subscriptions.eligible(db.workspaceId, 'byok-openai', db.actor.membershipId, 'coding');
@@ -129,6 +142,22 @@ test(
 
       await subscriptions.setDisabledModels(db.workspaceId, db.actor.userId, connection.connectionId, ['gpt-shared']);
       assert.equal((await choose(db.member)).model, null);
+
+      await subscriptions.setDisabledModels(db.workspaceId, db.actor.userId, connection.connectionId, []);
+      await db.owner.query(
+        `INSERT INTO ${db.table('tf_model_availability')}
+         (family_id, enabled, revision, last_disabled_revision, editor_membership_id)
+       VALUES ($2, false, 1, 1, $1)`,
+        [db.actor.membershipId, offered.id],
+      );
+      const turnedOff = (await settings.read(db.workspaceId, db.actor.userId)).models.find(
+        model => model.id === offered.id,
+      );
+      assert.equal(turnedOff.unavailableReason, 'turned-off');
+
+      const last = (await settings.read(db.workspaceId, db.actor.userId)).revision;
+      const raced = await Promise.allSettled([save(db.actor, 'other-coder', last), save(db.actor, null, last)]);
+      assert.deepEqual(raced.map(result => result.status).sort(), ['fulfilled', 'rejected']);
     } finally {
       await db.close();
     }

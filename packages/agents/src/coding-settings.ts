@@ -2,7 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AccessDenied, currentMember, type HumanActor, lockAndResolveHuman, uuidSchema } from '@tulipfarm/access';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
-import { isPlanProvider, loadModelCatalog, planModelNameFromId, type ServedModelCatalog } from '@tulipfarm/config';
+import {
+  isByokProvider,
+  isPlanProvider,
+  loadModelCatalog,
+  planModelNameFromId,
+  planModelOfFamily,
+  type ServedModelCatalog,
+} from '@tulipfarm/config';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { AgentError } from './saved-contracts.ts';
@@ -90,6 +97,22 @@ async function current(
   const row = await stored(tx, lock);
   const models = await choices(tx, catalog, membershipId);
   const defaultModelId = row?.defaultModelId ?? null;
+  if (
+    defaultModelId &&
+    !models.some(model => model.id === defaultModelId) &&
+    !(await modelFamilyEnabled(tx, defaultModelId))
+  ) {
+    const provider = planModelOfFamily(defaultModelId)?.provider;
+    if (provider)
+      models.push({
+        id: defaultModelId,
+        name: planModelNameFromId(defaultModelId) ?? defaultModelId,
+        source: isByokProvider(provider) ? 'byok' : 'subscription',
+        provider,
+        agent: codingAgentOfModel(defaultModelId),
+        unavailableReason: 'turned-off',
+      });
+  }
   return codingSettingsSchema.parse({
     defaultModelId,
     defaultModelName: defaultModelId
@@ -139,14 +162,14 @@ export function createCodingSettingsService(runtime: AgentStorage) {
   function authorized<T>(
     workspaceId: string,
     user: string,
-    write: boolean,
+    admin: boolean,
     operation: (tx: AgentTransaction, actor: HumanActor) => Promise<T>,
   ) {
     return runtime.transaction(uuidSchema.parse(workspaceId), commonCompatibility, async tx => {
-      const actor = await lockAndResolveHuman(tx, user, write ? 'write' : 'read');
+      const actor = await lockAndResolveHuman(tx, user, 'read');
       const member = await currentMember(tx, actor);
-      if (write && member.role !== 'admin') throw new AccessDenied();
-      if (write && tx.commonVersion < codingSettingsVersion) throw new AgentError('coding-settings-unavailable', 503);
+      if (admin && member.role !== 'admin') throw new AccessDenied();
+      if (admin && tx.commonVersion < codingSettingsVersion) throw new AgentError('coding-settings-unavailable', 503);
       return operation(tx, actor);
     });
   }
@@ -156,6 +179,9 @@ export function createCodingSettingsService(runtime: AgentStorage) {
   async function save(workspaceId: string, user: string, value: unknown) {
     const input = codingSettingsCommandSchema.parse(value);
     return authorized(workspaceId, user, true, async (tx, actor) => {
+      await tx.client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 648302))', [
+        `${tx.schema}:coding-settings`,
+      ]);
       const previous = (
         await tx.client.query(
           `SELECT input, receipt FROM ${relation(tx, 'tf_coding_settings_commands')} WHERE membership_id=$1 AND request_id=$2`,

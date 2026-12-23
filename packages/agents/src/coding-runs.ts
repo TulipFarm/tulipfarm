@@ -534,7 +534,7 @@ export async function resolveCodingPlan(
   agent: CodingAgent,
   preferredConnectionId?: string | null,
   model?: string | null,
-  options: { requireListed?: boolean } = {},
+  options: { requireListed?: boolean; builtIn?: boolean } = {},
 ): Promise<CodingRunPlan | null> {
   const provider = codingAgentProviders[agent];
   if (!provider) {
@@ -543,6 +543,7 @@ export async function resolveCodingPlan(
       if (typeof found === 'object') return found;
       if (found === 'unavailable') return null;
     }
+    if (options.builtIn === false) return null;
     const token = services.builtInPiToken?.()?.trim();
     return token ? { connectionId: 'built-in-pi', ownerMembershipId: membershipId, token } : null;
   }
@@ -580,15 +581,16 @@ export async function resolveCodingChoice(
   const requested =
     input.agent ?? (input.model && planModelOfFamily(input.model) ? codingAgentOfModel(input.model) : null);
   const order = requested
-    ? [requested]
+    ? [{ agent: requested, builtIn: true }]
     : [
-        ...new Set(
-          [preferences.defaultAgent, workspaceAgent, ...codingAgents].filter(
-            (agent): agent is CodingAgent => agent !== null && input.agents.includes(agent),
-          ),
-        ),
-      ];
-  for (const agent of order) {
+        { agent: preferences.defaultAgent, builtIn: true },
+        { agent: workspaceAgent, builtIn: false },
+        ...codingAgents.map(agent => ({ agent, builtIn: true })),
+      ].filter(
+        (step): step is { agent: CodingAgent; builtIn: boolean } =>
+          step.agent !== null && input.agents.includes(step.agent),
+      );
+  for (const { agent, builtIn } of order) {
     const models: { id: string | null; requireListed: boolean }[] = input.model
       ? [{ id: input.model, requireListed: !requested }]
       : [
@@ -604,12 +606,12 @@ export async function resolveCodingChoice(
         agent,
         input.preferredConnectionId,
         id,
-        { requireListed },
+        { requireListed, builtIn },
       );
       if (plan) return { agent, model: id, plan };
     }
   }
-  return { agent: order[0] ?? 'pi', model: input.model ?? null, plan: null };
+  return { agent: order[0]?.agent ?? 'pi', model: input.model ?? null, plan: null };
 }
 
 const githubRequired = {

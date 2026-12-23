@@ -1,5 +1,12 @@
 import { useMemo, useState } from 'react';
-import { Combobox, ComboboxContent, ComboboxInput, ComboboxItem, ComboboxList } from '@tulipfarm/sprout/combobox';
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+} from '@tulipfarm/sprout/combobox';
 import { Field } from '@tulipfarm/sprout/field';
 import { Form, FormFooter, FormSection } from '@tulipfarm/sprout/form';
 import { codingAgentLabels } from '@tulipfarm/agents/coding-run-contracts';
@@ -169,6 +176,7 @@ export function CodingSettingsSection({
               >
                 <ComboboxInput placeholder="Search models" />
                 <ComboboxContent>
+                  <ComboboxEmpty>No matching models.</ComboboxEmpty>
                   <ComboboxList>
                     {(id: string) => {
                       const model = models.get(id);

@@ -238,6 +238,19 @@ export function createCodeSessionActivities(
   const services = codingRunServices(runtime);
   let reads: ReturnType<typeof githubChatReads> | undefined;
 
+  const resolveSessionChoice = async (
+    workspaceId: string,
+    membershipId: string,
+    agent: CodingAgent,
+    model?: string | null,
+  ) => {
+    const request = { workspaceId, membershipId, agents: codingAgents };
+    const choice = await resolveCodingChoice(services, { ...request, agent, model });
+    if (choice.plan || agent === 'pi' || !coding?.backend.descriptor.templates?.includes('pi')) return choice;
+    const pi = await resolveCodingChoice(services, { ...request, agent: 'pi' });
+    return pi.plan ? pi : choice;
+  };
+
   const resolveTeamGitHubToken = async (
     workspaceId: string,
     session: Awaited<ReturnType<typeof readCodeSessionSystem>>,
@@ -340,25 +353,15 @@ export function createCodeSessionActivities(
         return { outcome, activeMs: Date.now() - startedAt };
       }
 
-      let effectiveAgent: CodingAgent = session.agent;
-      const choiceRequest = {
-        workspaceId,
-        membershipId: session.ownerMembershipId,
-        agents: codingAgents,
-      };
-      let choice = await resolveCodingChoice(services, { ...choiceRequest, agent: effectiveAgent });
-      if (!choice.plan && effectiveAgent !== 'pi' && (coding.backend.descriptor.templates ?? []).includes('pi')) {
-        const piChoice = await resolveCodingChoice(services, { ...choiceRequest, agent: 'pi' });
-        if (piChoice.plan) {
-          effectiveAgent = 'pi';
-          choice = piChoice;
-          await appendCodeSessionTerminalChunk(runtime, workspaceId, {
-            sessionId,
-            stage,
-            stream: 'system',
-            chunk: `[${stage}] No ${codingAgentLabels[session.agent]} plan connected — falling back to built-in ${codingAgentLabels.pi}.`,
-          });
-        }
+      const choice = await resolveSessionChoice(workspaceId, session.ownerMembershipId, session.agent);
+      const effectiveAgent = choice.agent;
+      if (effectiveAgent !== session.agent) {
+        await appendCodeSessionTerminalChunk(runtime, workspaceId, {
+          sessionId,
+          stage,
+          stream: 'system',
+          chunk: `[${stage}] No ${codingAgentLabels[session.agent]} plan connected — falling back to built-in ${codingAgentLabels.pi}.`,
+        });
       }
       const { plan } = choice;
       if (!plan) {
@@ -698,20 +701,13 @@ export function createCodeSessionActivities(
           });
           continue;
         }
-        let reviewAgent: CodingAgent = reviewer.agent;
-        const choiceRequest = { workspaceId, membershipId: session.ownerMembershipId, agents: codingAgents };
-        let choice = await resolveCodingChoice(services, {
-          ...choiceRequest,
-          agent: reviewAgent,
-          model: reviewer.model,
-        });
-        if (!choice.plan && reviewAgent !== 'pi' && (coding.backend.descriptor.templates ?? []).includes('pi')) {
-          const piChoice = await resolveCodingChoice(services, { ...choiceRequest, agent: 'pi' });
-          if (piChoice.plan) {
-            reviewAgent = 'pi';
-            choice = piChoice;
-          }
-        }
+        const choice = await resolveSessionChoice(
+          workspaceId,
+          session.ownerMembershipId,
+          reviewer.agent,
+          reviewer.model,
+        );
+        const reviewAgent = choice.agent;
         const { plan } = choice;
         if (!plan) {
           verdicts.push({
