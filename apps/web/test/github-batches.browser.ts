@@ -126,7 +126,7 @@ try {
     if (path === '/v1/auth/get-session')
       json = {
         session: { id: 'browser', userId: f.member.userId },
-        user: { id: f.member.userId, name: 'Ada', email: 'ada@example.test', lastModelFamilyId: 'claude-sonnet' },
+        user: { id: f.member.userId, name: 'Ada', email: 'ada@example.test' },
       };
     else if (path === '/v1/workspaces') json = [workspace];
     else if (path === `/v1/workspaces/${workspace.slug}`) json = workspace;
