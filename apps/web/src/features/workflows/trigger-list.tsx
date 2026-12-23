@@ -622,7 +622,9 @@ export function ProviderSettings({
     return (
       <div className="space-y-2">
         <p role="alert" className="text-sm text-destructive">
-          Connected apps could not load.
+          {read.state.kind === 'unavailable'
+            ? 'You can’t see connected apps right now. Ask a workspace admin for help.'
+            : 'Connected apps could not load.'}
         </p>
         <Button type="button" variant="outline" size="sm" onClick={() => void read.refresh()}>
           Try again

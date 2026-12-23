@@ -66,6 +66,7 @@ const failures: Record<string, string> = {
 };
 
 export function sourceFailure(failure: WorkflowRequestError) {
-  if ([401, 403, 404].includes(failure.status)) return 'You no longer have access to do this.';
+  if ([401, 403, 404].includes(failure.status))
+    return 'You no longer have access to do this. Ask the person who shared this source, or a workspace admin.';
   return failures[failure.code] ?? 'That didn’t work. Check the details and try again.';
 }

@@ -17,7 +17,7 @@ import { Input } from '@tulipfarm/sprout/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import { Spinner } from '@tulipfarm/sprout/spinner';
 import { workflowRequest, WorkflowRequestError } from './api';
-import { providerIssues } from './provider-fields';
+import { providerIssues, tokenIssue } from './provider-fields';
 import { sourceApps, sourceFailure, type SourceApp } from './source-catalog';
 import { SourceFields } from './source-fields';
 import { WorkflowSharing } from './sharing';
@@ -26,8 +26,6 @@ export type WorkflowSource = z.infer<typeof providerIntegrationSchema>;
 type Command = { path: string; method: 'POST' | 'PATCH'; body: unknown };
 
 const sourceIds = Object.keys(sourceApps) as SourceApp[];
-const tokenProblem = 'Paste the token exactly, up to 4096 characters, with no spaces or line breaks.';
-const validToken = (token: string) => /^[\x21-\x7e]{1,4096}$/.test(token);
 
 export function useSourceCommand(workspaceId: string, saved: () => Promise<void>) {
   const [state, setState] = useState<{ kind: 'idle' | 'sending' | 'unconfirmed' } | { kind: 'refused'; text: string }>({
@@ -46,8 +44,8 @@ export function useSourceCommand(workspaceId: string, saved: () => Promise<void>
         command.method,
         command.body,
       );
-      pending.current = null;
       await saved();
+      pending.current = null;
       setState({ kind: 'idle' });
     } catch (failure) {
       if (failure instanceof WorkflowRequestError && failure.status < 500) {
@@ -245,14 +243,14 @@ export function ReplaceTokenDialog({
       onClose={onClose}
       onSubmit={() => {
         setAttempted(true);
-        if (validToken(token)) void command.update(source, { enabled: source.enabled, token });
+        if (!tokenIssue(token)) void command.update(source, { enabled: source.enabled, token });
       }}
     >
       <Field
         label="Access token"
         required
         helper={sourceApps[source.source.provider].token}
-        error={attempted && !validToken(token) ? tokenProblem : undefined}
+        error={attempted ? tokenIssue(token) : undefined}
       >
         <Input
           type="password"

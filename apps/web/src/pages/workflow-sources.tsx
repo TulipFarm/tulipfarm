@@ -82,18 +82,22 @@ function SourceRow({
             <DropdownMenuContent align="end">
               <DropdownMenuGroup>
                 <DropdownMenuItem onClick={() => onOpen({ kind: 'share', source })}>
-                  <ShareIcon aria-hidden="true" />
+                  <ShareIcon size="sm" aria-hidden="true" />
                   Share
                 </DropdownMenuItem>
                 {rotate && (
                   <DropdownMenuItem onClick={() => onOpen({ kind: 'token', source })}>
-                    <RefreshIcon aria-hidden="true" />
+                    <RefreshIcon size="sm" aria-hidden="true" />
                     Replace token
                   </DropdownMenuItem>
                 )}
                 {canSwitch && (
                   <DropdownMenuItem onClick={() => void command.update(source, { enabled: !source.enabled })}>
-                    {source.enabled ? <PauseIcon aria-hidden="true" /> : <PlayIcon aria-hidden="true" />}
+                    {source.enabled ? (
+                      <PauseIcon size="sm" aria-hidden="true" />
+                    ) : (
+                      <PlayIcon size="sm" aria-hidden="true" />
+                    )}
                     {source.enabled ? 'Turn off' : 'Turn on'}
                   </DropdownMenuItem>
                 )}
