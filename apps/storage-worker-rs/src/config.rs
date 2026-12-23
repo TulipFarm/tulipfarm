@@ -122,7 +122,7 @@ fn load_cli_env_files(
 }
 
 impl StorageWorkerConfig {
-    pub fn from_process_env(mut env: HashMap<String, String>) -> Result<Self> {
+    pub fn from_env_and_args(mut env: HashMap<String, String>) -> Result<Self> {
         load_cli_env_files(std::env::args(), &mut env)?;
         Self::from_env_map(env)
     }

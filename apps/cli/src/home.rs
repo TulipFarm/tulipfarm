@@ -146,8 +146,9 @@ fn move_old_smtp_settings(env: &mut BTreeMap<String, String>) {
     if !filled(env, "SMTP_HOST") {
         return;
     }
-    let password = env.remove("SMTP_PASS");
-    let from = env.remove("EMAIL_FROM").map(|value| {
+    let mut take = |name| env.remove(name).filter(|value| !value.is_empty());
+    let password = take("SMTP_PASS");
+    let from = take("EMAIL_FROM").map(|value| {
         value
             .split_once('<')
             .and_then(|(_, rest)| rest.split_once('>'))

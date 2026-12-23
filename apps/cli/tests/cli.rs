@@ -957,13 +957,18 @@ async fn saved_smtp_settings_move_to_the_names_the_worker_reads() -> Result<(), 
     let mut stack = promotable(&[]).await?;
     let path = stack.dir.join(".env");
     let base = fs::read_to_string(&path)?;
-    fs::write(
-        &path,
-        format!("{base}RESEND_API_KEY=re_1\nEMAIL_FROM=a@b.test\n"),
-    )?;
-    assert_eq!(stack.run(&["upgrade"]).await.0, 0);
-    let env = stack.env();
-    assert!(!env.contains_key("EMAIL_PROVIDER") && !env.contains_key("SMTP_FROM_ADDRESS"));
+    for saved in [
+        "RESEND_API_KEY=re_1\nEMAIL_FROM=a@b.test\n",
+        "SMTP_HOST=smtp.example.com\nSMTP_PASS=\nEMAIL_FROM=\n",
+    ] {
+        fs::write(&path, format!("{base}{saved}"))?;
+        assert_eq!(stack.run(&["upgrade"]).await.0, 0);
+        let env = stack.env();
+        assert!(
+            !env.contains_key("EMAIL_PROVIDER") && !env.contains_key("SMTP_FROM_ADDRESS"),
+            "{saved}"
+        );
+    }
     Ok(())
 }
 

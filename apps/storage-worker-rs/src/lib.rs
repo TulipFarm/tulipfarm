@@ -34,7 +34,7 @@ pub async fn run_with_hooks(hooks: Arc<dyn ProvisionHooks>) -> Result<()> {
     let env_map = env_map_with_secret_files(SECRET_FILE_VARS)?;
     let telemetry = start_otlp_metrics(&build_info, &env_map);
 
-    let config = StorageWorkerConfig::from_process_env(env_map)?;
+    let config = StorageWorkerConfig::from_env_and_args(env_map)?;
 
     let maintenance = Arc::new(
         WorkspaceMaintenance::new(config.maintenance.clone(), Some(hooks))
