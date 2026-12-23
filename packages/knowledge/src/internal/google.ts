@@ -32,6 +32,7 @@ import { tracksKnowledgeUsage } from '../storage-ports.ts';
 import {
   createProviderKnowledgeCore,
   deterministicUuid as identity,
+  failureRetryMs,
   knowledgeTable as table,
   sha256Digest as digest,
   type KnowledgeRuntime as Runtime,
@@ -1029,7 +1030,11 @@ export function createGoogleKnowledge({
           [
             work.sourceId,
             failure,
-            Math.max(30000, error instanceof GoogleCorpusError ? (error.retryAfterMs ?? 0) : 0),
+            failureRetryMs(
+              current.failure,
+              failure,
+              error instanceof GoogleCorpusError ? error.retryAfterMs : undefined,
+            ),
             invalidCursor,
             initialCursor(),
             work.generation,

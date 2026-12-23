@@ -18,6 +18,14 @@ export type KnowledgeDocumentRow = Awaited<ReturnType<ReturnType<typeof createKn
 export const knowledgeTable = (tx: AuthorizationTransaction, name: string) =>
   qualified(tx.schema, `tf_knowledge_${name}`);
 
+export const unlinkedFailures = ['not-linked', 'reconnect-required'];
+
+export const failureRetryMs = (previous: string | null, failure: string, retryAfterMs?: number | null) =>
+  Math.max(
+    unlinkedFailures.includes(previous ?? '') && unlinkedFailures.includes(failure) ? 600000 : 30000,
+    retryAfterMs ?? 0,
+  );
+
 export const sha256Digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
 
 export const deterministicUuid = (value: string) => {
@@ -181,12 +189,17 @@ export function createProviderKnowledgeCore<
       options.states.length === 1 ? `s.state='${options.states[0]}'` : `s.state IN ('active','paused')`;
     return runtime.transaction(uuidSchema.parse(workspaceId), commonCompatibility, async raw => {
       const tx = store.bind(raw);
+      const pending = `FROM ${knowledgeTable(tx, sourcesTable)} g JOIN ${knowledgeTable(tx, 'sources')} s ON s.id=g.source_id
+        WHERE ${stateFilter} AND g.lease_token IS NULL AND g.next_attempt_at<=clock_timestamp()
+        AND (s.state='paused' OR g.failure IS NULL OR g.failure<>ALL($1::text[])
+          OR EXISTS (SELECT 1 FROM ${knowledgeTable(tx, readersTable)} r WHERE r.source_id=g.source_id AND r.membership_id=s.owner_membership_id))`;
       const check = z.object({ expired: z.boolean(), ready: z.boolean() }).parse(
         (
           await tx.client.query(
             `SELECT
                 EXISTS (SELECT 1 FROM ${knowledgeTable(tx, sourcesTable)} WHERE lease_until<=clock_timestamp()) AS expired,
-                EXISTS (SELECT 1 FROM ${knowledgeTable(tx, sourcesTable)} g JOIN ${knowledgeTable(tx, 'sources')} s ON s.id=g.source_id WHERE ${stateFilter} AND g.lease_token IS NULL AND g.next_attempt_at<=clock_timestamp()) AS ready`,
+                EXISTS (SELECT 1 ${pending}) AS ready`,
+            [unlinkedFailures],
           )
         ).rows[0],
       );
@@ -201,7 +214,8 @@ export function createProviderKnowledgeCore<
         .parse(
           (
             await tx.client.query(
-              `SELECT g.source_id,g.generation FROM ${knowledgeTable(tx, sourcesTable)} g JOIN ${knowledgeTable(tx, 'sources')} s ON s.id=g.source_id WHERE ${stateFilter} AND g.lease_token IS NULL AND g.next_attempt_at<=clock_timestamp() ORDER BY g.next_attempt_at,g.source_id LIMIT 20`,
+              `SELECT g.source_id,g.generation ${pending} ORDER BY g.next_attempt_at,g.source_id LIMIT 20`,
+              [unlinkedFailures],
             )
           ).rows,
         );
