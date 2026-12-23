@@ -65,8 +65,7 @@ import { Badge } from '@tulipfarm/sprout/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@tulipfarm/sprout/tabs';
 import { AgentBuilder } from '@/features/agents/builder';
 import { continueChatDraft, useBuilderInitial } from '@/features/agents/builder-initial';
-import { useFeatureRead } from '@/lib/query';
-import { failedWrite, TableRequestError, type WriteState } from '@/features/tables/request-state';
+import { failedWrite, type WriteState } from '@/features/tables/request-state';
 
 export function AgentsPage() {
   const { workspace, user } = workspaceRoute.useRouteContext();
