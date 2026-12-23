@@ -21,6 +21,7 @@ import {
   dispatchProviderRequest,
   type InferenceUsage,
   reportUsage,
+  type InferenceFailure,
   type InferenceResult,
   unwrapDecision,
   usage,
@@ -213,6 +214,31 @@ layoutAwaitingInput, when true, means the candidate renders a form whose buttons
 Judge the content and the work, not the presentation: never use continue only because the reply lacks a layout, render tool, buttons, form, chart or table, or because a presentation tool failed; the reply is laid out separately.
 Do not demand tools for ordinary answers, questions, or refusals. Do not mistake a clarification answer for action approval. Explain the evidence gap in one short sentence, at most 240 characters.`;
 
+export const completionDecisionReminder =
+  'That was not a decision. Call select_action once with the structured decision and write nothing else.';
+export function completionDecision(
+  route: z.output<typeof inferenceRouteSchema>,
+  body: unknown,
+):
+  | { kind: 'decision'; decision: z.infer<typeof completionCheckSchema>['decision'] }
+  | { kind: 'text'; text: string }
+  | { kind: 'failure'; reason: InferenceFailure } {
+  const selected = decision(route, body);
+  if (selected.kind === 'failure') return selected;
+  const parsed = completionCheckSchema.safeParse(unwrapDecision(selected.value));
+  if (parsed.success) return { kind: 'decision', decision: parsed.data.decision };
+  const text = selected.written;
+  if (text === undefined) return { kind: 'failure', reason: 'invalid-decision' };
+  try {
+    const value: unknown = JSON.parse(text.replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1'));
+    for (const candidate of [unwrapDecision(value), { decision: value }]) {
+      const written = completionCheckSchema.safeParse(candidate);
+      if (written.success) return { kind: 'decision', decision: written.data.decision };
+    }
+  } catch {}
+  return { kind: 'text', text };
+}
+
 export async function checkTaskCompletion(
   route: z.output<typeof inferenceRouteSchema>,
   input: Parameters<AgentModel>[0],
@@ -244,11 +270,9 @@ export async function checkTaskCompletion(
         accounting.usage = usage(route, body);
         reportUsage(report, accounting.usage, body);
         if (!response.ok) return;
-        const selected = decision(route, body);
-        const parsed =
-          selected.kind === 'decision' ? completionCheckSchema.safeParse(unwrapDecision(selected.value)) : null;
-        if (!parsed?.success) return;
-        const checked = parsed.data.decision;
+        const selected = completionDecision(route, body);
+        if (selected.kind !== 'decision') return;
+        const checked = selected.decision;
         incomplete = checked.status === 'continue' && !checked.hasAnswerContent && !checked.hasToolBackedResult;
       } catch {}
     }),

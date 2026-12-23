@@ -916,11 +916,13 @@ export const googleContentSchema = z.object({
 export function decision(
   route: CapableRoute,
   body: unknown,
-): { kind: 'decision'; value: unknown } | { kind: 'failure'; reason: InferenceFailure } {
+): { kind: 'decision'; value: unknown; written?: string } | { kind: 'failure'; reason: InferenceFailure } {
   const invalid = { kind: 'failure', reason: 'invalid-decision' } satisfies ReturnType<typeof decision>;
   const capabilities = routeCapabilities(route);
   const answer = (text: string) =>
-    text.trim() ? { kind: 'decision' as const, value: { decision: { kind: 'answer', text } } } : invalid;
+    text.trim()
+      ? { kind: 'decision' as const, value: { decision: { kind: 'answer', text } }, written: text.trim() }
+      : invalid;
   switch (route.provider) {
     case 'anthropic':
     case 'claude':
