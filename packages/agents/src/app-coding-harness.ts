@@ -7,6 +7,7 @@ import {
   type ExecutionJob,
   type ExecutionSecret,
 } from '@tulipfarm/execution-contract';
+import { errorAttributes, log } from '@tulipfarm/observability';
 import { codingPlanSecret, copilotPrefixCommand, copilotTokenPrefix } from './coding-runs.ts';
 
 const appAuthoringSkillRoot = new URL('../skills/app-authoring/', import.meta.url);
@@ -602,20 +603,15 @@ export async function runAppHarnessTurn(
   const profile = { ...baseProfile, template: input.harness };
   const controller = new AbortController();
   const op = { signal: controller.signal };
-
-  await backend.prepare(
-    {
-      ...allocation,
-      profile,
-      baseRevision: input.configuration?.policy.baseRevision ?? '0'.repeat(64),
-      policyRevision: input.configuration?.policyRevision ?? '0'.repeat(64),
-      deadline,
-      ...(secrets.length > 0 ? { secrets } : {}),
-      workspaceId: input.workspaceId,
-      idleSeconds: 300,
-    },
-    op,
-  );
+  let stage: 'prepare' | 'upload' | 'start' | 'run' | 'download' | 'check' = 'prepare';
+  const report = (outcome: 'error' | 'failed' | 'timeout', attributes: Parameters<typeof log>[3] = {}) =>
+    log('warn', 'activity', 'call_failed', {
+      operation: 'app.harness',
+      outcome,
+      'harness.name': input.harness,
+      'harness.stage': stage,
+      ...attributes,
+    });
 
   let totalUsage: AppHarnessUsage = {
     inputTokens: 0,
@@ -660,9 +656,36 @@ export async function runAppHarnessTurn(
   let cancelled = false;
   let timedOut = false;
   let outputBundle: Uint8Array | undefined;
-  const startedAt = Date.now();
+  let running = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  const onAbort = () => {
+    cancelled = true;
+    if (running) void backend.stopJob(job, { signal: new AbortController().signal }).catch(() => undefined);
+    else controller.abort();
+  };
+  input.signal?.addEventListener('abort', onAbort, { once: true });
+  if (input.signal?.aborted) onAbort();
   try {
+    controller.signal.throwIfAborted();
+    await backend.prepare(
+      {
+        ...allocation,
+        profile,
+        baseRevision: input.configuration?.policy.baseRevision ?? '0'.repeat(64),
+        policyRevision: input.configuration?.policyRevision ?? '0'.repeat(64),
+        deadline,
+        ...(secrets.length > 0 ? { secrets } : {}),
+        workspaceId: input.workspaceId,
+        idleSeconds: 300,
+      },
+      op,
+    );
+    controller.signal.throwIfAborted();
     if (input.initialBundle && input.initialBundle.byteLength > 0) {
+      stage = 'upload';
       const initial = input.initialBundle;
       await backend.writeFile(
         {
@@ -680,6 +703,7 @@ export async function runAppHarnessTurn(
         op,
       );
     }
+    stage = 'start';
     await backend.startJob(
       {
         ...job,
@@ -688,53 +712,50 @@ export async function runAppHarnessTurn(
       },
       op,
     );
-    const onAbort = () => {
-      cancelled = true;
-      void backend.stopJob(job, { signal: new AbortController().signal }).catch(() => undefined);
-    };
-    input.signal?.addEventListener('abort', onAbort, { once: true });
+    running = true;
+    controller.signal.throwIfAborted();
+    stage = 'run';
     let after = 0;
-    try {
-      while (true) {
-        if (Date.now() - startedAt > timeoutMs) {
-          timedOut = true;
-          await backend.stopJob(job, { signal: new AbortController().signal }).catch(() => undefined);
-          break;
+    while (!timedOut) {
+      let sawEnd = false;
+      for await (const chunk of backend.readOutput({ ...job, after, maximumBytes: 1024 * 1024 }, op)) {
+        after = Math.max(after, chunk.sequence);
+        if (chunk.kind === 'end') {
+          sawEnd = true;
+          continue;
         }
-        let sawEnd = false;
-        for await (const chunk of backend.readOutput({ ...job, after, maximumBytes: 1024 * 1024 }, op)) {
-          after = Math.max(after, chunk.sequence);
-          if (chunk.kind === 'end') {
-            sawEnd = true;
-            continue;
-          }
-          if (chunk.kind !== 'chunk') continue;
-          lineBuffer += Buffer.from(chunk.data, 'base64').toString('utf8');
-          const parts = lineBuffer.split(/\r?\n/);
-          lineBuffer = parts.pop() ?? '';
-          for (const part of parts) {
-            await processLine(part);
-          }
+        if (chunk.kind !== 'chunk') continue;
+        lineBuffer += Buffer.from(chunk.data, 'base64').toString('utf8');
+        const parts = lineBuffer.split(/\r?\n/);
+        lineBuffer = parts.pop() ?? '';
+        for (const part of parts) {
+          await processLine(part);
         }
-        if (sawEnd) break;
-        const current = await backend.inspectJob(job, op);
-        if (current.state !== 'running') break;
-        await new Promise(resolve => setTimeout(resolve, 150));
       }
-      if (lineBuffer.trim()) {
-        await processLine(lineBuffer);
-      }
-      const produced = markerPayload as MarkerPayload | null;
-      if (!cancelled && !timedOut && produced?.commitSha && produced.bundle) {
-        const file = { path: '.tulipfarm/out.bundle', ...produced.bundle, executable: false };
-        const chunks: Uint8Array[] = [];
-        for await (const bytes of backend.readFile({ ...allocation, file }, op)) chunks.push(bytes);
-        outputBundle = Buffer.concat(chunks);
-      }
-    } finally {
-      input.signal?.removeEventListener('abort', onAbort);
+      if (sawEnd) break;
+      const current = await backend.inspectJob(job, op);
+      if (current.state !== 'running') break;
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
+    if (lineBuffer.trim()) {
+      await processLine(lineBuffer);
+    }
+    const produced = markerPayload as MarkerPayload | null;
+    if (!cancelled && !timedOut && produced?.commitSha && produced.bundle) {
+      stage = 'download';
+      const file = { path: '.tulipfarm/out.bundle', ...produced.bundle, executable: false };
+      const chunks: Uint8Array[] = [];
+      for await (const bytes of backend.readFile({ ...allocation, file }, op)) chunks.push(bytes);
+      outputBundle = Buffer.concat(chunks);
+    }
+  } catch (error) {
+    if (!cancelled && !timedOut) {
+      report('error', errorAttributes(error));
+      throw error;
     }
   } finally {
+    clearTimeout(timer);
+    input.signal?.removeEventListener('abort', onAbort);
     await backend.destroy(allocation, { signal: new AbortController().signal }).catch(() => undefined);
   }
 
@@ -752,6 +773,7 @@ export async function runAppHarnessTurn(
     };
   }
   if (timedOut) {
+    report('timeout');
     return {
       status: 'timed-out',
       harness: input.harness,
@@ -760,6 +782,7 @@ export async function runAppHarnessTurn(
       commitSha: finalPayload?.commitSha ?? null,
       buildPassed: false,
       usage: totalUsage,
+      error: `${appHarnessLabels[input.harness]} did not finish within the time limit.`,
     };
   }
   const ok = Boolean(finalPayload && finalPayload.exitCode === 0 && finalPayload.buildPassed);
@@ -775,6 +798,10 @@ export async function runAppHarnessTurn(
       ? `${appHarnessLabels[input.harness]} exited with code ${finalPayload.exitCode}.`
       : 'The app did not pass its type check or build.';
   const detail = redact(finalPayload?.log || outputTail);
+  if (!ok) {
+    stage = finalPayload?.exitCode === 0 ? 'check' : 'run';
+    report('failed', finalPayload ? { 'harness.exit_code': finalPayload.exitCode } : {});
+  }
   return {
     status: ok ? 'completed' : 'failed',
     harness: input.harness,

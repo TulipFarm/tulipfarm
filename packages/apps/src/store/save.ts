@@ -126,6 +126,7 @@ export async function saveHarnessBundle(
   });
   const limit = treeLimitFailure(saved.sizes);
   if (limit) return { ok: false, failure: limit };
+  if (saved.commit === draft.headCommit) return { ok: true, commit: saved.commit, revision: draft.revision };
   const seq = (bundles.at(-1)?.seq ?? 0) + 1;
   const stored = await repositories.upload(input.workspaceId, input.appId, seq, saved.bundle);
 

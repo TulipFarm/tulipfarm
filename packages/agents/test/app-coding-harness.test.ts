@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import type { ExecutionBackend, ExecutionOutput } from '@tulipfarm/execution-contract';
 import {
   APP_HARNESS_RESULT_MARKER,
@@ -443,4 +443,113 @@ test('a failed app check returns the check log', async () => {
   const result = await runAppHarnessTurn(backend, { ...scriptedTurn, harness: 'pi' });
   assert.equal(result.status, 'failed');
   assert.match(result.error ?? '', /TS2322/);
+});
+
+function captureLogs(t: TestContext) {
+  const lines: Record<string, unknown>[] = [];
+  const original = process.stdout.write.bind(process.stdout);
+  t.mock.method(process.stdout, 'write', (chunk: string | Uint8Array, ...rest: never[]) => {
+    if (typeof chunk === 'string' && chunk.startsWith('{"level"')) {
+      lines.push(JSON.parse(chunk) as Record<string, unknown>);
+      return true;
+    }
+    return original(chunk, ...rest);
+  });
+  return () => lines.filter(line => line.operation === 'app.harness');
+}
+
+const untilAborted = (signal: AbortSignal) =>
+  new Promise<never>((_, reject) => {
+    const give = setTimeout(() => reject(new Error('the signal was never aborted')), 2000);
+    signal.addEventListener('abort', () => {
+      clearTimeout(give);
+      reject(signal.reason);
+    });
+  });
+
+for (const stage of ['prepare', 'writeFile', 'startJob', 'readOutput', 'readFile'] as const)
+  test(`a turn stuck in ${stage} ends at its time limit and frees the sandbox`, async t => {
+    const logged = captureLogs(t);
+    const marker = {
+      exitCode: 0,
+      buildPassed: true,
+      commitSha: 'abc',
+      changedFiles: [],
+      bundle: { size: 1, sha256: 'a'.repeat(64) },
+    };
+    const { backend, seen } = scriptedBackend(['pi'], `${APP_HARNESS_RESULT_MARKER}${JSON.stringify(marker)}\n`);
+    const streams = stage === 'readOutput' || stage === 'readFile';
+    Object.assign(backend, {
+      async writeFile() {},
+      [stage]: streams
+        ? async function* (_: unknown, operation: { signal: AbortSignal }) {
+            yield await untilAborted(operation.signal);
+          }
+        : (_: unknown, operation: { signal: AbortSignal }) => untilAborted(operation.signal),
+    });
+    const result = await runAppHarnessTurn(backend, {
+      ...scriptedTurn,
+      harness: 'pi',
+      initialBundle: new Uint8Array([1]),
+      timeoutMs: 50,
+    });
+    assert.equal(result.status, 'timed-out');
+    assert.match(result.error ?? '', /time limit/);
+    assert.equal(result.bundle, undefined);
+    assert.equal(seen.destroyed, true);
+    assert.deepEqual(
+      logged().map(line => [line.level, line.outcome, line['harness.name'], line['harness.stage']]),
+      [
+        [
+          'warn',
+          'timeout',
+          'pi',
+          { prepare: 'prepare', writeFile: 'upload', startJob: 'start', readOutput: 'run', readFile: 'download' }[
+            stage
+          ],
+        ],
+      ],
+    );
+  });
+
+test('stopping a turn while its sandbox is being prepared cancels it', async () => {
+  const { backend, seen } = scriptedBackend(['pi'], '');
+  Object.assign(backend, {
+    prepare: (_: unknown, operation: { signal: AbortSignal }) => untilAborted(operation.signal),
+  });
+  const stop = new AbortController();
+  const running = runAppHarnessTurn(backend, { ...scriptedTurn, harness: 'pi', signal: stop.signal });
+  stop.abort();
+  assert.equal((await running).status, 'cancelled');
+  assert.equal(seen.started, false);
+  assert.equal(seen.destroyed, true);
+});
+
+test('a sandbox that cannot be prepared is freed and its failure names the step', async t => {
+  const logged = captureLogs(t);
+  const { backend, seen } = scriptedBackend(['codex'], '');
+  Object.assign(backend, {
+    async prepare() {
+      throw new Error('spawnbox-400: private detail');
+    },
+  });
+  await assert.rejects(runAppHarnessTurn(backend, { ...scriptedTurn, harness: 'codex' }), /spawnbox-400/);
+  assert.equal(seen.destroyed, true);
+  const [line] = logged();
+  assert.equal(line?.outcome, 'error');
+  assert.equal(line?.['harness.name'], 'codex');
+  assert.equal(line?.['harness.stage'], 'prepare');
+  assert.equal(JSON.stringify(line).includes('private detail'), false);
+});
+
+test('a harness that exits with an error logs its exit code', async t => {
+  const logged = captureLogs(t);
+  const marker = { exitCode: 7, buildPassed: false, commitSha: 'abc', changedFiles: [], log: 'private output' };
+  const { backend } = scriptedBackend(['pi'], `${APP_HARNESS_RESULT_MARKER}${JSON.stringify(marker)}\n`);
+  await runAppHarnessTurn(backend, { ...scriptedTurn, harness: 'pi' });
+  const [line] = logged();
+  assert.equal(line?.outcome, 'failed');
+  assert.equal(line?.['harness.stage'], 'run');
+  assert.equal(line?.['harness.exit_code'], 7);
+  assert.equal(JSON.stringify(line).includes('private output'), false);
 });

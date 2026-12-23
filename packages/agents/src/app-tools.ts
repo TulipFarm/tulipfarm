@@ -529,27 +529,27 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
       initialBundle,
       signal: chat.signal,
     });
-    if (!turn.bundle || !turn.commitSha) {
-      return {
-        appId: target.appId,
-        slug: target.app.slug,
-        title: target.app.title,
-        kind: target.app.kind,
-        harness: turn.harness,
-        status: turn.status === 'completed' ? 'succeeded' : 'failed',
-        summary: turn.summary,
-        changedFiles: turn.changedFiles,
-        buildPassed: turn.buildPassed,
-        usage: turn.usage,
-        ...(turn.error ? { error: turn.error } : {}),
-      };
-    }
+    const unsaved = () => ({
+      appId: target.appId,
+      slug: target.app.slug,
+      title: target.app.title,
+      kind: target.app.kind,
+      harness: turn.harness,
+      status: turn.status === 'completed' ? 'succeeded' : 'failed',
+      summary: turn.summary,
+      changedFiles: turn.changedFiles,
+      buildPassed: turn.buildPassed,
+      usage: turn.usage,
+      ...(turn.error ? { error: turn.error } : {}),
+    });
+    if (!turn.bundle || !turn.commitSha) return unsaved();
     const saved = await saveHarnessBundle(
       action => withHuman(runtime, chat.workspaceId, chat.actor, 'read', raw => action(appTx(raw))),
       repositories,
       { workspaceId: chat.workspaceId, appId: target.appId, bundle: turn.bundle },
     );
     if (!saved.ok) return failure(saved.failure);
+    if (turn.status !== 'completed' && saved.commit === target.draft.headCommit) return unsaved();
     const buildId = await options.requestBuild({
       workspaceId: chat.workspaceId,
       appId: target.appId,
