@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { AuthorizationTransaction, HumanActor } from '@tulipfarm/access';
+import type { AuthorizationTransaction, HumanActor, SourceDependency } from '@tulipfarm/access';
 import {
   learnedKnowledgePrompt,
   learnedKnowledgeVersion,
@@ -18,7 +18,12 @@ export type LearnedKnowledgePort = Pick<LearnedKnowledge, 'entries' | 'apply'>;
 type KnowledgeTransaction = <T>(
   operation: (
     tx: AuthorizationTransaction,
-    current: { actor: HumanActor; coveredThrough: number | null; policy: EffectiveCompactionPolicy | null },
+    current: {
+      actor: HumanActor;
+      coveredThrough: number | null;
+      policy: EffectiveCompactionPolicy | null;
+      sources: readonly SourceDependency[];
+    },
   ) => Promise<T>,
 ) => Promise<T>;
 
@@ -86,7 +91,11 @@ export async function reconcileMaintenanceKnowledge(
           ])
         ).rows[0],
       );
-    if (!learned || owner.owner_membership_id !== current.actor.membershipId) {
+    if (
+      !learned ||
+      owner.owner_membership_id !== current.actor.membershipId ||
+      current.sources.some(source => source.kind === 'personal-memory')
+    ) {
       await complete(tx, fence.jobId);
       return { kind: 'done' } as const;
     }

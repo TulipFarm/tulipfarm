@@ -18,6 +18,7 @@ import { AccessDenied, lockAuthorization } from '@tulipfarm/access';
 import { commonCompatibility, StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import { readConversationInventory, type ConversationInventoryReads } from './conversation-inventory.ts';
 import { requireMaintenanceFence, maintenanceCompatibility } from '@tulipfarm/conversations/maintenance';
+import type { MaintenanceFence } from '@tulipfarm/conversations/maintenance-contracts';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { z } from 'zod';
 import { observeChatDetail } from '@tulipfarm/observability';
@@ -32,6 +33,112 @@ export function projectReminder(project: ProjectContext | undefined): ChatMessag
         },
       ]
     : [];
+}
+
+const maxRejectedAnswers = 3;
+const savedStepSchema = z.object({ text: z.string(), familyId: z.string(), fallbackFrom: z.string().nullable() });
+type SavedStep = z.infer<typeof savedStepSchema>;
+const rejectedStepSchema = z.object({ family: z.string(), resumeCommandId: z.uuid().nullable() });
+type RejectedStep = z.infer<typeof rejectedStepSchema>;
+type MaintenanceTransaction = Parameters<typeof requireMaintenanceFence>[0];
+
+const transientSaveCodes = new Set([
+  '40001',
+  '40P01',
+  '55P03',
+  '57014',
+  '08000',
+  '08001',
+  '08003',
+  '08006',
+  '08007',
+  '57P01',
+  '57P02',
+  '57P03',
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ETIMEDOUT',
+  'EPIPE',
+]);
+
+function transientSaveFailure(error: unknown) {
+  if (error instanceof StorageUnavailableError)
+    return ['queue_full', 'wait_timeout', 'pool_capacity', 'stale_credential'].includes(error.code);
+  const code = z.object({ code: z.string() }).safeParse(error);
+  return code.success && transientSaveCodes.has(code.data.code);
+}
+
+function maintenanceSteps(runtime: ConversationRuntime, fence: MaintenanceFence, purpose: string, step: number) {
+  const rejectedPurpose = `${purpose}:rejected`;
+  const steps = (tx: MaintenanceTransaction) => qualified(tx.schema, 'tf_conversation_maintenance_steps');
+  const fenced = <T>(
+    operation: (
+      tx: MaintenanceTransaction,
+      job: Awaited<ReturnType<typeof requireMaintenanceFence>>['job'],
+    ) => Promise<T>,
+  ) =>
+    runtime.transaction(fence.workspaceId, maintenanceCompatibility, async tx => {
+      await lockAuthorization(tx);
+      const { job } = await requireMaintenanceFence(tx, fence);
+      return operation(tx, job);
+    });
+  const insert = (tx: MaintenanceTransaction, rowPurpose: string, family: string, response: SavedStep | RejectedStep) =>
+    tx.client.query(
+      `INSERT INTO ${steps(tx)} (job_id,purpose,step,family,response) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
+      [fence.jobId, rowPurpose, step, family, JSON.stringify(response)],
+    );
+  const persist = async (operation: Parameters<typeof fenced<unknown>>[0]) => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await fenced(operation);
+        return;
+      } catch (error) {
+        if (!transientSaveFailure(error) || attempt >= 2) throw error;
+        await delay(50 * (attempt + 1));
+      }
+    }
+  };
+  const familyRejections = (rejected: readonly RejectedStep[], family: string) =>
+    rejected.filter(item => item.family === family).length;
+  const insertRejection = (tx: MaintenanceTransaction, rejected: readonly RejectedStep[], rejection: RejectedStep) =>
+    insert(tx, rejectedPurpose, `${rejection.family}:${familyRejections(rejected, rejection.family)}`, rejection);
+  return {
+    familyRejections,
+    load: (accepts: (text: string) => boolean) =>
+      fenced(async (tx, job) => {
+        const rows = z
+          .array(z.object({ purpose: z.string(), response: z.unknown() }))
+          .parse(
+            (
+              await tx.client.query(
+                `SELECT purpose,response FROM ${steps(tx)} WHERE job_id=$1 AND purpose=ANY($2::text[]) AND step=$3 ORDER BY family`,
+                [fence.jobId, [purpose, rejectedPurpose], step],
+              )
+            ).rows,
+          );
+        const saved = rows.flatMap(row => (row.purpose === purpose ? [savedStepSchema.parse(row.response)] : []));
+        const rejected = rows.flatMap(row =>
+          row.purpose === rejectedPurpose ? [rejectedStepSchema.parse(row.response)] : [],
+        );
+        const usable = saved.find(item => accepts(item.text));
+        if (!usable && saved.length) {
+          await tx.client.query(`DELETE FROM ${steps(tx)} WHERE job_id=$1 AND purpose=$2 AND step=$3`, [
+            fence.jobId,
+            purpose,
+            step,
+          ]);
+          for (const { familyId } of saved) {
+            const rejection = { family: familyId, resumeCommandId: job.resume_command_id };
+            await insertRejection(tx, rejected, rejection);
+            rejected.push(rejection);
+          }
+        }
+        return { usable, rejected, resumeCommandId: job.resume_command_id };
+      }),
+    save: (response: SavedStep) => persist(tx => insert(tx, purpose, response.familyId, response)),
+    reject: (rejected: readonly RejectedStep[], rejection: RejectedStep) =>
+      persist(tx => insertRejection(tx, rejected, rejection)),
+  };
 }
 
 export function conversationCompactor(
@@ -76,33 +183,25 @@ export function conversationCompactor(
       });
       return windows.length ? Math.min(...windows) : 100000;
     },
-    async summarize({ fence, purpose, step, system, messages, families }) {
+    async summarize({ fence, purpose, step, system, messages, families, accepts = () => true }) {
       let failure: unknown = new Error('compaction-model-unavailable');
-      for (const family of families) {
+      const maintenance = 'kind' in fence && fence.kind === 'maintenance' ? fence : null;
+      const steps = maintenance ? maintenanceSteps(runtime, maintenance, purpose, step) : null;
+      const progress = await steps?.load(accepts);
+      if (progress?.usable) return progress.usable;
+      const rejected = progress?.rejected ?? [];
+      const exhausted = () =>
+        rejected.filter(item => item.resumeCommandId === progress?.resumeCommandId).length >= maxRejectedAnswers;
+      if (exhausted()) throw new Error('compaction-invalid-summary');
+      const queue = [...families];
+      for (const family of queue) {
         const resolved = resolve(family);
         if (!resolved) continue;
         const { route, price } = resolved;
-        const maintenance = 'kind' in fence && fence.kind === 'maintenance' ? fence : null;
+        const rejections = steps?.familyRejections(rejected, family) ?? 0;
         const id = maintenance
-          ? `compact-maintenance:${maintenance.jobId}:${purpose}:${step}:${family}`
+          ? `compact-maintenance:${maintenance.jobId}:${purpose}:${step}:${family}${rejections ? `:${rejections}` : ''}`
           : `compact:${'turnId' in fence ? fence.turnId : ''}:${fence.generation}:${fence.epoch}:${purpose}:${step}:${family}`;
-        if (maintenance) {
-          const saved = await runtime.transaction(fence.workspaceId, maintenanceCompatibility, async tx => {
-            await lockAuthorization(tx);
-            await requireMaintenanceFence(tx, maintenance);
-            return (
-              await tx.client.query(
-                `SELECT response FROM ${qualified(tx.schema, 'tf_conversation_maintenance_steps')}
-              WHERE job_id=$1 AND purpose=$2 AND step=$3 LIMIT 1`,
-                [maintenance.jobId, purpose, step],
-              )
-            ).rows[0]?.response;
-          });
-          if (saved)
-            return z
-              .object({ text: z.string(), familyId: z.string(), fallbackFrom: z.string().nullable() })
-              .parse(saved);
-        }
         let text: string;
         try {
           text = await inferWithSystem(
@@ -176,47 +275,18 @@ export function conversationCompactor(
           continue;
         }
         const response = { text, familyId: family, fallbackFrom: family !== families[0] ? families[0]! : null };
-        if (maintenance)
-          for (let attempt = 0; ; attempt++) {
-            try {
-              await runtime.transaction(fence.workspaceId, maintenanceCompatibility, async tx => {
-                await lockAuthorization(tx);
-                await requireMaintenanceFence(tx, maintenance);
-                await tx.client.query(
-                  `INSERT INTO ${qualified(tx.schema, 'tf_conversation_maintenance_steps')} (job_id,purpose,step,family,response)
-                VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
-                  [maintenance.jobId, purpose, step, family, JSON.stringify(response)],
-                );
-              });
-              break;
-            } catch (error) {
-              const code = z.object({ code: z.string() }).safeParse(error);
-              const transient =
-                error instanceof StorageUnavailableError
-                  ? ['queue_full', 'wait_timeout', 'pool_capacity', 'stale_credential'].includes(error.code)
-                  : code.success &&
-                    [
-                      '40001',
-                      '40P01',
-                      '55P03',
-                      '57014',
-                      '08000',
-                      '08001',
-                      '08003',
-                      '08006',
-                      '08007',
-                      '57P01',
-                      '57P02',
-                      '57P03',
-                      'ECONNRESET',
-                      'ECONNREFUSED',
-                      'ETIMEDOUT',
-                      'EPIPE',
-                    ].includes(code.data.code);
-              if (!transient || attempt >= 2) throw error;
-              await delay(50 * (attempt + 1));
-            }
+        if (steps && progress) {
+          if (!accepts(text)) {
+            const rejection = { family, resumeCommandId: progress.resumeCommandId };
+            await steps.reject(rejected, rejection);
+            rejected.push(rejection);
+            failure = new Error('compaction-invalid-summary');
+            if (exhausted()) throw failure;
+            queue.push(family);
+            continue;
           }
+          await steps.save(response);
+        }
         return response;
       }
       throw failure;

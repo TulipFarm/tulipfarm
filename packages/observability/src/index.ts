@@ -307,6 +307,9 @@ const logOnlyAttributes = new Set([
   'layout.reason',
   'error.site',
   'task.id',
+  'workspace.id',
+  'conversation.id',
+  'maintenance.job_id',
   'table',
   'workspace.version',
   'source.kinds',
@@ -380,7 +383,8 @@ function safeAttribute(key: string, value: unknown, logLine = false): boolean {
     if (key === 'stream.edge_request_id') return typeof value === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(value);
     if (key === 'stream.last_event') return safeProviderCode(value) === value;
     if (key === 'slack.event_id') return typeof value === 'string' && rowIdPattern.test(value);
-    if (key === 'task.id') return typeof value === 'string' && rowIdPattern.test(value);
+    if (['task.id', 'workspace.id', 'conversation.id', 'maintenance.job_id'].includes(key))
+      return typeof value === 'string' && rowIdPattern.test(value);
     if (key === 'github.ratelimit_resource') return typeof value === 'string' && /^[a-z_]{1,32}$/.test(value);
     if (key.startsWith('github.')) return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
     if (key === 'completion.reason') return typeof value === 'string' && value.length > 0 && value.length <= 240;

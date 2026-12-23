@@ -209,6 +209,45 @@ test('conversation Knowledge publishes saved recaps and dynamically retains the 
         1,
       );
     });
+    await t.test('a recap built with personal memory stays readable by its owner only', async () => {
+      const memory = actor => ({ kind: 'personal-memory', membershipId: actor.membershipId });
+      const input = await recap({
+        title: 'Magnolia recap',
+        text: 'Magnolia renewal was agreed.',
+        sources: [memory(owner)],
+      });
+      const saved = await service.publish(input);
+      const { rows } = await db.platform.query(
+        `SELECT d.source_id,d.lexical_publication_id,s.access_epoch FROM ${table('documents')} d
+        JOIN ${table('sources')} s ON s.id=d.source_id WHERE d.id=$1`,
+        [saved.documentId],
+      );
+      const hit = {
+        citation: {
+          ...firstHit.citation,
+          documentId: saved.documentId,
+          sourceId: rows[0].source_id,
+          revisionId: saved.revisionId,
+          publicationId: rows[0].lexical_publication_id,
+          accessEpoch: rows[0].access_epoch,
+          ordinal: 0,
+        },
+      };
+      assert.equal(
+        (await service.original(ws.id, owner.userId, saved.documentId, saved.revisionId)).bytes.toString(),
+        input.text,
+      );
+      assert.match((await service.evidence(ws.id, owner.userId, hit.citation)).text, /Magnolia renewal/);
+      assert.equal((await find(owner, 'magnolia')).hits.length, 0, 'recaps with protected sources stay out of search');
+      for (const actor of [peer, admin]) {
+        assert.equal((await find(actor, 'magnolia')).hits.length, 0);
+        await assert.rejects(service.original(ws.id, actor.userId, saved.documentId), AccessDenied);
+        await assert.rejects(service.evidence(ws.id, actor.userId, hit.citation), AccessDenied);
+        await assert.rejects(core.readEvidence(ws.id, actor, hit.citation), AccessDenied);
+      }
+      const foreign = await recap({ title: 'Magnolia foreign', sources: [memory(peer)] });
+      await assert.rejects(service.publish(foreign), AccessDenied);
+    });
     await t.test('private sources remain private even for workspace admins', async () => {
       for (const actor of [peer, admin]) {
         assert.equal((await find(actor)).hits.length, 0);
