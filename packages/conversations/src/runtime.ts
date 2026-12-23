@@ -1484,7 +1484,7 @@ export function createConversationExecutor(
                 typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined,
               ) ?? (error instanceof Error ? modelErrorClass(error.message) : undefined);
             const origin = errorAttributes(error)['error.origin'];
-            const report = (level: 'info' | 'warn' | 'error', endedCode?: string) => {
+            const report = (level: 'info' | 'warn' | 'error', endedCode?: 'turn-superseded' | 'reply-stopped') => {
               const reported = endedCode ?? code;
               log(level, 'activity', endedCode ? 'call_completed' : 'call_failed', {
                 operation: 'conversation.reply',
@@ -1504,16 +1504,16 @@ export function createConversationExecutor(
               report('error');
               throw new Error('conversation-reply-unavailable');
             }
-            const ended = fence;
+            const current = fence;
             const modelFailure = modelFailureSchema.safeParse(error instanceof Error ? error.message : null);
             const denied = error instanceof AccessDenied && !(error instanceof SourceAuthorizationUnavailable);
             let result: 'completed' | 'retry' | 'failed' | 'stale';
             try {
               result =
                 error instanceof TurnSuperseded
-                  ? await endSuperseded(ended, onTitle)
+                  ? await endSuperseded(current, onTitle)
                   : await fail(
-                      ended,
+                      current,
                       error instanceof CreditsExhausted,
                       modelFailure.success ? modelFailure.data : undefined,
                       denied,
@@ -1527,11 +1527,11 @@ export function createConversationExecutor(
             }
             const stopped =
               result === 'stale' &&
-              (await transaction(ended.workspaceId, tx => replyCancelled(tx, ended.turnId)).catch(() => false));
+              (await transaction(current.workspaceId, tx => replyCancelled(tx, current.turnId)).catch(() => false));
             if (result === 'completed') report('info', 'turn-superseded');
             else if (stopped) report('info', 'reply-stopped');
             else report(result === 'stale' ? 'warn' : 'error');
-            await noteCancelled(ended, result);
+            await noteCancelled(current, result);
             return result;
           } finally {
             if (fence) await settleUnfinished(fence);
