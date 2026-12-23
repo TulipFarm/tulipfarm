@@ -28,9 +28,7 @@ import {
   claimAppName,
   createApp,
   listAppGrants,
-  listAppVersions,
   promoteAppName,
-  publishAppVersion,
   putAppGrant,
   readApp,
   readBuild,
@@ -41,7 +39,6 @@ import {
   runsServer,
   readStagedChanges,
   requestBuild,
-  restoreAppVersion,
   revokeAppGrant,
   setAppPublicName,
   type AppGrant,
@@ -52,7 +49,6 @@ import {
   type AppRow,
   type AppStopKind,
   type AppTransaction,
-  type AppVersionResult,
 } from '@tulipfarm/apps/store';
 import type { AppPublisher } from '@tulipfarm/extensions';
 import { errorAttributes } from '@tulipfarm/observability';
@@ -93,15 +89,10 @@ import {
   nameParams,
   operationParams,
   parseGrantee,
-  privatePublishBody,
-  privateRollbackBody,
-  publicPublishBody,
-  publicRollbackBody,
   publishBody,
   requestBody,
   rollbackBody,
   updateBody,
-  versionView,
   workspaceParams,
 } from './apps-contracts.ts';
 import type { registerAuth } from './auth.ts';
@@ -146,6 +137,8 @@ const workflowIds = {
   release: (operation: AppOperation) => `app-${operation.kind}-${operation.appId}-${operation.id}`,
   edge: (app: AppRecord) => `app-edge-${app.id}-${app.edgeVersion}`,
 };
+
+const privateReleasesVersion = 180;
 
 export function registerApps(app: FastifyInstance, dependencies: AppRouteDependencies) {
   const { runtime, platform, start } = dependencies;
@@ -562,12 +555,7 @@ export function registerApps(app: FastifyInstance, dependencies: AppRouteDepende
 
     route('GET', '/:appId/releases', 'listAppReleasesV1', { params: appParams }, ({ workspaceId, userId, params }) =>
       transaction(workspaceId, async tx => {
-        const { app: found, role } = await access(tx, await memberOf(tx, userId), params.appId, 'use');
-        if (found.kind === 'private') {
-          const { generation, versions } = await listAppVersions(tx, found.id);
-          return { generation, releases: versions.map(versionView) };
-        }
-        if (role !== 'edit') throw failure('forbidden', 'You need edit access to this app');
+        const { app: found } = await access(tx, await memberOf(tx, userId), params.appId, 'edit');
         const { rows } = await tx.client.query(
           `SELECT id, number, build_id, commit, staged_at, created_at FROM ${qualified(tx.schema, 'tf_app_releases')}
            WHERE app_id = $1 ORDER BY number DESC`,
@@ -596,8 +584,10 @@ export function registerApps(app: FastifyInstance, dependencies: AppRouteDepende
       }),
     );
 
-    const requirePublisher = () => {
-      if (!dependencies.publisher())
+    const requirePublishable = (tx: { readonly commonVersion: number }, app: AppRecord) => {
+      if (app.kind === 'private' && tx.commonVersion < privateReleasesVersion)
+        throw failure('publisher-unavailable', 'This workspace is still updating. Try again in a few minutes.');
+      if (app.kind === 'public' && !dependencies.publisher())
         throw failure('publisher-unavailable', 'This server has no app site domain to publish to');
     };
 
@@ -607,35 +597,22 @@ export function registerApps(app: FastifyInstance, dependencies: AppRouteDepende
       'publishAppV1',
       { params: appParams, body: publishBody },
       async ({ workspaceId, userId, params, body }, reply) => {
-        const result = await transaction(workspaceId, async tx => {
+        const operation = await transaction(workspaceId, async tx => {
           const member = await memberOf(tx, userId);
           const { app: found } = await access(tx, member, params.appId, 'edit');
-          if (found.kind === 'private') {
-            const request = privatePublishBody.parse(body);
-            return switched(
-              await publishAppVersion(tx, {
-                appId: found.id,
-                requestId: request.requestId,
-                requestedBy: member.membershipId,
-                revision: request.revision,
-                generation: request.generation ?? found.releaseGeneration,
-              }),
-            );
-          }
-          requirePublisher();
+          requirePublishable(tx, found);
           return admitted(
             await admitPublish(tx, {
               appId: params.appId,
               requestId: body.requestId,
               requestedBy: member.membershipId,
-              buildId: publicPublishBody.parse(body).buildId,
+              buildId: body.buildId,
             }),
           );
         });
-        if ('version' in result) return result;
-        await startRelease(workspaceId, result);
+        await startRelease(workspaceId, operation);
         reply.code(202);
-        return { operation: result };
+        return { operation };
       },
     );
 
@@ -645,35 +622,22 @@ export function registerApps(app: FastifyInstance, dependencies: AppRouteDepende
       'rollbackAppV1',
       { params: appParams, body: rollbackBody },
       async ({ workspaceId, userId, params, body }, reply) => {
-        const result = await transaction(workspaceId, async tx => {
+        const operation = await transaction(workspaceId, async tx => {
           const member = await memberOf(tx, userId);
           const { app: found } = await access(tx, member, params.appId, 'edit');
-          if (found.kind === 'private') {
-            const request = privateRollbackBody.parse(body);
-            return switched(
-              await restoreAppVersion(tx, {
-                appId: found.id,
-                requestId: request.requestId,
-                requestedBy: member.membershipId,
-                versionId: request.releaseId,
-                generation: request.generation ?? found.releaseGeneration,
-              }),
-            );
-          }
-          requirePublisher();
+          requirePublishable(tx, found);
           return admitted(
             await admitRollback(tx, {
               appId: params.appId,
               requestId: body.requestId,
               requestedBy: member.membershipId,
-              releaseId: publicRollbackBody.parse(body).releaseId,
+              releaseId: body.releaseId,
             }),
           );
         });
-        if ('version' in result) return result;
-        await startRelease(workspaceId, result);
+        await startRelease(workspaceId, operation);
         reply.code(202);
-        return { operation: result };
+        return { operation };
       },
     );
 
@@ -940,11 +904,6 @@ export function registerApps(app: FastifyInstance, dependencies: AppRouteDepende
 function admitted(result: Awaited<ReturnType<typeof admitPublish>>) {
   if (!result.ok) throw new AppRouteFailure(result.failure);
   return result.operation;
-}
-
-function switched(result: AppVersionResult) {
-  if (!result.ok) throw new AppRouteFailure(result.failure, result.issues);
-  return { operation: result.operation, version: versionView(result.version) };
 }
 
 function nameProblem(name: string) {

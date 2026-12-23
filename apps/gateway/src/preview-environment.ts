@@ -34,7 +34,7 @@ export function previewGatewayFromEnvironment(
             workspaceId: input.session.workspaceId,
             appId: input.session.appId,
             membershipId: input.session.membershipId,
-            mode: 'live',
+            mode: input.mode,
             mintedAt: Math.floor(Date.now() / 1000),
           });
           const url = `${apiOrigin}/v1/private-app-api${input.subpath}${input.query}`;

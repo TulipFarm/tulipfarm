@@ -960,6 +960,7 @@ export type ToolAccess = (
       apps?: AppKind | undefined;
       workspaceApps?: 'all' | 'private' | undefined;
       slack?: boolean;
+      personalGitHub?: boolean;
     }
   | {
       kind: 'agent';
@@ -988,8 +989,10 @@ const appToolNames = new Set<string>(appToolCallSchemas.map(schema => schema.sha
 function admittedToolSchemas(access: ToolAccess) {
   if (access.kind === 'agent') access = { ...access, tools: withKnowledgeRetrieveGrant(access.tools) };
   const slack = access.kind === 'chat' ? (access.slack ?? slackOutboundEnabled()) : true;
+  const personalGitHub = access.kind !== 'chat' || access.personalGitHub !== false;
   return frameworkCallSchema.options
     .filter(schema => slack || !schema.shape.tool.value.startsWith('slack.'))
+    .filter(schema => personalGitHub || !/^github\.(?:personal|investigation)\./.test(schema.shape.tool.value))
     .filter(
       schema =>
         !schema.shape.tool.value.startsWith('secrets.') ||

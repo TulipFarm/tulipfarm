@@ -100,6 +100,7 @@ impl StorageActivities {
                 tracing::error!(
                     operation = "table.cleanup",
                     %workspace_id,
+                    pg_code = err.pg_code(),
                     error = %err,
                     "call_failed"
                 );
@@ -109,6 +110,9 @@ impl StorageActivities {
         let status = match outcome {
             CleanupResult::Completed => "completed",
             CleanupResult::More => "more",
+            CleanupResult::Deferred => {
+                return Err(ActivityError::from(anyhow::anyhow!("table-cleanup-retry")));
+            }
         };
         Ok(status.to_owned())
     }

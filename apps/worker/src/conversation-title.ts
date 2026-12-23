@@ -1,7 +1,6 @@
-import { inferChatTitle, inferenceRouteSchema, type ToolModelMeter } from '@tulipfarm/agents/inference';
+import { inferChatTitle, inferenceRouteSchema, pricedUsage, type ToolModelMeter } from '@tulipfarm/agents/inference';
 import { pausedFamilyReplacement } from '@tulipfarm/agents/model-policy';
 import {
-  calculateUsageCost,
   estimateInputTokens,
   isPlanProvider,
   loadModelCatalog,
@@ -116,7 +115,7 @@ function titleMeter(
   model: ConversationModel,
   attempt: number,
 ): ToolModelMeter {
-  return async ({ inputBytes, maxOutputTokens }) => {
+  return async ({ inputBytes, maxOutputTokens, provider, model: providerModel }) => {
     const priced = model.price;
     if (estimateInputTokens(inputBytes) + 4096 > priced.maxInputTokens)
       throw new Error('conversation-context-overflow');
@@ -129,6 +128,7 @@ function titleMeter(
       maxOutputTokens,
       date: new Date().toISOString().slice(0, 10),
     };
+    const reserved = reserveModelCost(quote);
     const id = `chat-title:${work.turnId}:${work.generation}:${attempt}`;
     const admitted = await runtime.transaction(work.workspaceId, commonCompatibility, tx =>
       reserveCredits(tx, {
@@ -137,7 +137,7 @@ function titleMeter(
         modelId: priced.modelId,
         agentId: null,
         activity: 'chat',
-        providerPicoUsd: reserveModelCost(quote),
+        providerPicoUsd: reserved,
         pricingRevision: quote.pricingRevision,
       }),
     );
@@ -148,7 +148,10 @@ function titleMeter(
         return;
       }
       const { kind, ...tokens } = usage;
-      const cost = calculateUsageCost({ ...quote, usage: { kind, tokens } });
+      const cost = pricedUsage({ ...quote, usage: { kind, tokens } }, BigInt(reserved), {
+        provider,
+        model: providerModel,
+      });
       if (cost.kind !== 'known') return;
       await runtime.transaction(work.workspaceId, commonCompatibility, tx =>
         settleCredits(tx, id, cost.providerPicoUsd),

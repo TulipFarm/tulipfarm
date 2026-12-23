@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { z } from 'zod';
-import { AccessDenied, McpEgressDenied, SourceAuthorizationUnavailable } from '@tulipfarm/access';
+import {
+  AccessDenied,
+  GitHubChatUnsupported,
+  McpEgressDenied,
+  SourceAuthorizationUnavailable,
+  SourceLimitExceeded,
+  TurnSuperseded,
+} from '@tulipfarm/access';
 import { observeTool } from '@tulipfarm/observability';
 import { afterCommit, commonCompatibility, StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import { createFiles } from '@tulipfarm/files';
@@ -474,6 +481,61 @@ test('an MCP egress refusal tells the model why and is not logged as an Admin ac
     assert.deepEqual(
       history.messages[0].tools.map(tool => tool.status),
       ['blocked'],
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('a refusal with a known reason tells an Admin the reason and is not logged as an Admin access fault', async t => {
+  const f = await conversationFixture();
+  try {
+    const w = f.workspace,
+      chatId = randomUUID();
+    await f.store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+    const sent = await f.store.send(w.id, w.userId, chatId, {
+      commandId: randomUUID(),
+      messageId: randomUUID(),
+      parts: [{ kind: 'text', text: 'Carry on with the plan' }],
+    });
+    const lines = [];
+    const write = process.stdout.write.bind(process.stdout);
+    t.mock.method(process.stdout, 'write', (line, ...rest) => {
+      if (String(line).includes('"call_failed"')) lines.push(JSON.parse(line));
+      return write(line, ...rest);
+    });
+    const refusals = [
+      ['rows.list', new SourceLimitExceeded(), 'source-limit', /more sources than one reply can use/],
+      ['plans.read', new TurnSuperseded(), 'turn-superseded', /newer message/],
+      ['github.personal.read', new GitHubChatUnsupported(), 'github-chat-unsupported', /Slack/],
+    ];
+    const executor = createConversationExecutor(f.runtime, async ({ executeTool }) => {
+      for (const [tool, error, code, reason] of refusals) {
+        const denied = await executeTool(tool, false, async () => {
+          throw error;
+        });
+        assert.equal(denied.result.error, code);
+        assert.equal(denied.result.category, 'Denied');
+        assert.match(denied.result.instruction, reason);
+        assert.match(denied.result.instruction, /not missing access and not a fault/);
+        assert.match(denied.result.instruction, /do not repeat this call/);
+        assert.doesNotMatch(denied.result.instruction, /problem on our side|request was denied|ask a workspace admin/);
+      }
+      return 'That step was not run.';
+    });
+    assert.equal(
+      await executor.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 }),
+      'completed',
+    );
+    t.mock.restoreAll();
+    assert.deepEqual(
+      lines.map(line => [line.operation, line.outcome, line['error.code']]),
+      refusals.map(([tool, , code]) => [tool, 'blocked', code]),
+    );
+    const history = await f.store.history(w.id, w.userId, chatId);
+    assert.deepEqual(
+      history.messages[0].tools.map(tool => tool.status),
+      ['blocked', 'blocked', 'blocked'],
     );
   } finally {
     await f.close();

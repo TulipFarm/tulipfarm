@@ -21,7 +21,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, watch};
 use tulipfarm_apps::{
     AppHost, AppHostError, AppRoute, AppRouteKind, AppRouteStatus, CurrentAppRoute, HostEndpoint,
-    LiveAppRequest, PreviewAccessResult, PreviewSession, PreviewTarget,
+    LiveAppRequest, PreviewAccessResult, PreviewSession, PreviewTarget, PrivateAppMode,
 };
 use tulipfarm_config::ProxyMode;
 use tulipfarm_db::DbError;
@@ -268,9 +268,10 @@ impl PreviewStore for StubPreviewStore {
         Ok(None)
     }
     async fn target(&self, _s: &PreviewSession) -> Result<PreviewAccessResult, DbError> {
-        Ok(PreviewAccessResult::Ok(PreviewTarget::Files {
-            build: None,
-        }))
+        Ok(PreviewAccessResult::Ok {
+            mode: PrivateAppMode::Draft,
+            target: PreviewTarget::Files { build: None },
+        })
     }
 }
 

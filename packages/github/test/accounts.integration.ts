@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { AccessDenied, lockAuthorization } from '@tulipfarm/access';
+import { AccessDenied, GitHubChatUnsupported, lockAuthorization, requireOrdinaryGitHubChat } from '@tulipfarm/access';
 import { GitHubCredentialRejected, githubCompatibility } from '@tulipfarm/github';
 import { credentialCipher } from '../src/credentials.ts';
 import { githubFixture } from './fixture.ts';
@@ -28,6 +28,51 @@ test('repeated cancelled first consent reuses one account instead of exhausting 
     assert.equal((await f.service.status(f.one.id, f.member.userId, accountId)).state, 'active');
     await f.service.disconnect(f.one.id, f.member.userId, accountId);
     assert.notEqual((await f.begin()).accountId, accountId);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a person's own Slack chat is refused as unsupported while another person's chat stays an access denial", async () => {
+  const f = await githubFixture();
+  try {
+    const { one, member, table } = f;
+    const own = randomUUID(),
+      slack = randomUUID(),
+      installation = randomUUID(),
+      identity = randomUUID();
+    for (const id of [own, slack])
+      await f.db.platform.query(
+        `INSERT INTO ${table('tf_conversations')} (id,owner_user_id,owner_membership_id,kind) VALUES ($1,$2,$3,'private')`,
+        [id, member.userId, member.membershipId],
+      );
+    await f.db.platform.query(
+      `INSERT INTO ${table('tf_slack_installations')} (id,app_id,team_id,bot_user_id,generation,state,scopes,bot_credential,accepts_events_after)
+       VALUES ($1,'A01TEST','T01TEST','U01BOT',1,'active',ARRAY['chat:write'],'{}',0)`,
+      [installation],
+    );
+    await f.db.platform.query(
+      `INSERT INTO ${table('tf_slack_identities')} (id,installation_id,generation,membership_id,user_id,slack_user_id,state)
+       VALUES ($1,$2,1,$3,$4,'U01OWNER','consent-required')`,
+      [identity, installation, member.membershipId, member.userId],
+    );
+    await f.db.platform.query(
+      `INSERT INTO ${table('tf_slack_dm_roots')} (conversation_id,identity_id,installation_id,generation,channel,root_ts)
+       VALUES ($1,$2,$3,1,'D01ORIGIN','1700000000.000100')`,
+      [slack, identity, installation],
+    );
+    const check = (actor, conversationId) =>
+      f.runtime.transaction(one.id, githubCompatibility, tx =>
+        requireOrdinaryGitHubChat(tx, { kind: 'human', ...actor }, conversationId),
+      );
+    await check(member, own);
+    await assert.rejects(check(member, slack), GitHubChatUnsupported);
+    const stranger = { userId: one.userId, membershipId: one.membershipId };
+    for (const id of [own, slack])
+      await assert.rejects(
+        check(stranger, id),
+        error => error instanceof AccessDenied && !(error instanceof GitHubChatUnsupported),
+      );
   } finally {
     await f.close();
   }

@@ -16,8 +16,8 @@ use serde::Deserialize;
 use tokio::sync::{Mutex, oneshot};
 use tulipfarm_apps::{
     AppHost, AppHostError, DraftServer, HostEndpoint, HostMatch, PREVIEW_SESSION_SECONDS,
-    PreviewAccessResult, PreviewBuild, PreviewSession, PreviewTarget, is_private_app_api_path,
-    preview_key_of,
+    PreviewAccessResult, PreviewBuild, PreviewSession, PreviewTarget, PrivateAppMode,
+    is_private_app_api_path, preview_key_of,
 };
 use tulipfarm_db::DbError;
 use uuid::Uuid;
@@ -297,10 +297,12 @@ enum Access {
     },
     Files {
         session: PreviewSession,
+        mode: PrivateAppMode,
         build: Option<PreviewBuild>,
     },
     Server {
         session: PreviewSession,
+        mode: PrivateAppMode,
         host: DraftServer,
     },
 }
@@ -404,24 +406,30 @@ impl PreviewGateway {
         let Some(session) = self.session_of(headers).await? else {
             return Ok(Access::Denied {
                 status: StatusCode::NOT_FOUND,
-                title: "There is no draft at this address",
+                title: "There is no app at this address",
             });
         };
         match self.store.target(&session).await? {
             PreviewAccessResult::Forbidden => Ok(Access::Denied {
                 status: StatusCode::FORBIDDEN,
-                title: "You can no longer edit this app",
+                title: "You can no longer open this app",
             }),
             PreviewAccessResult::NotFound => Ok(Access::Denied {
                 status: StatusCode::NOT_FOUND,
-                title: "There is no draft at this address",
+                title: "There is no app at this address",
             }),
-            PreviewAccessResult::Ok(PreviewTarget::Files { build }) => {
-                Ok(Access::Files { session, build })
-            }
-            PreviewAccessResult::Ok(PreviewTarget::Server { host }) => {
-                Ok(Access::Server { session, host })
-            }
+            PreviewAccessResult::Ok { mode, target } => Ok(match target {
+                PreviewTarget::Files { build } => Access::Files {
+                    session,
+                    mode,
+                    build,
+                },
+                PreviewTarget::Server { host } => Access::Server {
+                    session,
+                    mode,
+                    host,
+                },
+            }),
         }
     }
 
@@ -491,9 +499,13 @@ impl PreviewGateway {
                         return false;
                     };
                     match store.target(&session).await {
-                        Ok(PreviewAccessResult::Ok(PreviewTarget::Server {
-                            host: DraftServer::Ready { host_ref: current },
-                        })) => current == host_ref,
+                        Ok(PreviewAccessResult::Ok {
+                            target:
+                                PreviewTarget::Server {
+                                    host: DraftServer::Ready { host_ref: current },
+                                },
+                            ..
+                        }) => current == host_ref,
                         _ => false,
                     }
                 })
@@ -522,7 +534,7 @@ impl PreviewGateway {
             return page_response(
                 &self.shell_origin,
                 StatusCode::NOT_FOUND,
-                "There is no draft at this address",
+                "There is no app at this address",
                 None,
                 None,
                 &[],
@@ -533,7 +545,7 @@ impl PreviewGateway {
             return page_response(
                 &self.shell_origin,
                 StatusCode::NOT_FOUND,
-                "There is no draft at this address",
+                "There is no app at this address",
                 None,
                 None,
                 &[],
@@ -544,7 +556,7 @@ impl PreviewGateway {
             return page_response(
                 &self.shell_origin,
                 StatusCode::FORBIDDEN,
-                "Drafts cannot install service workers",
+                "Apps cannot install service workers",
                 None,
                 None,
                 &[],
@@ -592,7 +604,7 @@ impl PreviewGateway {
                 return page_response(
                     &self.shell_origin,
                     StatusCode::FORBIDDEN,
-                    "This draft cannot accept requests from other sites",
+                    "This app cannot accept requests from other sites",
                     None,
                     None,
                     &[],
@@ -606,17 +618,24 @@ impl PreviewGateway {
         };
 
         if is_private_app_api_path(&path)
-            && let Access::Files { session, .. } | Access::Server { session, .. } = &found
+            && let Access::Files { session, mode, .. } | Access::Server { session, mode, .. } =
+                &found
         {
-            return handle_private_api(self.private_api.as_ref(), req, session, &self.shell_origin)
-                .await;
+            return handle_private_api(
+                self.private_api.as_ref(),
+                req,
+                session,
+                *mode,
+                &self.shell_origin,
+            )
+            .await;
         }
 
         match found {
             Access::Denied { status, title } => {
                 page_response(&self.shell_origin, status, title, None, None, &[])
             }
-            Access::Server { session, host } => {
+            Access::Server { session, host, .. } => {
                 let app_id = session.app_id;
                 let host_ref = match host {
                     DraftServer::Ready { host_ref } => host_ref,
@@ -625,7 +644,7 @@ impl PreviewGateway {
                         return page_response(
                             &self.shell_origin,
                             StatusCode::SERVICE_UNAVAILABLE,
-                            "This draft's server is starting. This page will refresh in a few seconds.",
+                            "This app's server is starting. This page will refresh in a few seconds.",
                             None,
                             Some(STARTING_REFRESH_S),
                             &[retry_hdr],
@@ -633,7 +652,7 @@ impl PreviewGateway {
                     }
                     DraftServer::Failed { failure } => {
                         let title =
-                            format!("This draft's server could not start. {}", failure.message);
+                            format!("This app's server could not start. {}", failure.message);
                         return page_response(
                             &self.shell_origin,
                             StatusCode::SERVICE_UNAVAILABLE,
@@ -647,7 +666,7 @@ impl PreviewGateway {
                         return page_response(
                             &self.shell_origin,
                             StatusCode::SERVICE_UNAVAILABLE,
-                            "This draft's server is stopped. Reload the draft in TulipFarm to start it.",
+                            "This app's server is stopped. Reload the app in TulipFarm to start it.",
                             None,
                             None,
                             &[],
@@ -686,7 +705,7 @@ impl PreviewGateway {
                         return page_response(
                             &self.shell_origin,
                             StatusCode::SERVICE_UNAVAILABLE,
-                            "The draft could not be loaded. Reload it to try again.",
+                            "The app could not be loaded. Reload it to try again.",
                             None,
                             None,
                             &[],
@@ -697,7 +716,7 @@ impl PreviewGateway {
                         return page_response(
                             &self.shell_origin,
                             StatusCode::SERVICE_UNAVAILABLE,
-                            "The draft could not be loaded. Reload it to try again.",
+                            "The app could not be loaded. Reload it to try again.",
                             None,
                             None,
                             &[],
@@ -734,7 +753,7 @@ impl PreviewGateway {
                     return page_response(
                         &self.shell_origin,
                         StatusCode::NOT_FOUND,
-                        "There is no draft at this address",
+                        "There is no app at this address",
                         None,
                         None,
                         &[],
@@ -744,7 +763,7 @@ impl PreviewGateway {
                     return page_response(
                         &self.shell_origin,
                         StatusCode::NOT_FOUND,
-                        "This draft has not been built yet",
+                        "This app has not been built yet",
                         None,
                         None,
                         &[],
@@ -757,7 +776,7 @@ impl PreviewGateway {
                         return page_response(
                             &self.shell_origin,
                             StatusCode::SERVICE_UNAVAILABLE,
-                            "The draft could not be loaded. Reload it to try again.",
+                            "The app could not be loaded. Reload it to try again.",
                             None,
                             None,
                             &[],
@@ -772,7 +791,7 @@ impl PreviewGateway {
                     return page_response(
                         &self.shell_origin,
                         StatusCode::NOT_FOUND,
-                        "This file is not in the draft",
+                        "This file is not in the app",
                         None,
                         None,
                         &[],
@@ -786,7 +805,7 @@ impl PreviewGateway {
                             return page_response(
                                 &self.shell_origin,
                                 StatusCode::NOT_FOUND,
-                                "This file is not in the draft",
+                                "This file is not in the app",
                                 None,
                                 None,
                                 &[],
@@ -797,7 +816,7 @@ impl PreviewGateway {
                             return page_response(
                                 &self.shell_origin,
                                 StatusCode::SERVICE_UNAVAILABLE,
-                                "The draft could not be loaded. Reload it to try again.",
+                                "The app could not be loaded. Reload it to try again.",
                                 None,
                                 None,
                                 &[],
@@ -811,7 +830,7 @@ impl PreviewGateway {
                             return page_response(
                                 &self.shell_origin,
                                 StatusCode::NOT_FOUND,
-                                "This file is not in the draft",
+                                "This file is not in the app",
                                 None,
                                 None,
                                 &[],
@@ -822,7 +841,7 @@ impl PreviewGateway {
                             return page_response(
                                 &self.shell_origin,
                                 StatusCode::SERVICE_UNAVAILABLE,
-                                "The draft could not be loaded. Reload it to try again.",
+                                "The app could not be loaded. Reload it to try again.",
                                 None,
                                 None,
                                 &[],
@@ -891,7 +910,7 @@ impl PreviewGateway {
             return page_response(
                 &self.shell_origin,
                 StatusCode::NOT_FOUND,
-                "There is no draft at this address",
+                "There is no app at this address",
                 Some(&script),
                 None,
                 &[],
@@ -912,7 +931,7 @@ impl PreviewGateway {
         page_response(
             &self.shell_origin,
             StatusCode::OK,
-            "Opening draft\u{2026}",
+            "Opening app\u{2026}",
             Some(&script),
             None,
             &extra,
@@ -944,6 +963,7 @@ impl PreviewGateway {
             Access::Server {
                 session,
                 host: DraftServer::Ready { host_ref },
+                ..
             } => (session, host_ref),
             Access::Server { .. } => {
                 return raw_status_response(StatusCode::SERVICE_UNAVAILABLE, None);
@@ -1021,7 +1041,7 @@ impl PreviewGateway {
         page_response(
             &self.shell_origin,
             StatusCode::SERVICE_UNAVAILABLE,
-            "The draft could not be loaded. Reload it to try again.",
+            "The app could not be loaded. Reload it to try again.",
             None,
             None,
             &[],
