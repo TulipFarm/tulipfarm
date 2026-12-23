@@ -96,7 +96,10 @@ export function onboardingSeed({ workspaceName: name, profile, messages }: Saved
           : fallbackTask
             ? `Welcome to ${name}! I’m Bud. I’ve picked up where we left off. Let’s set this up for ${name}.`
             : `Welcome to ${name}! I’m Bud. I’ve picked up where we left off. Tell me what you’d like an agent to do first, and I’ll build it with you.`,
-    memory: memory.length > 1 || profile.about ? memory.join('\n').slice(0, 2000) : '',
+    memory:
+      memory.length > 1 || profile.about || profile.workAreas.length || profile.tools.length
+        ? memory.join('\n').slice(0, 2000)
+        : '',
     request: profile.firstAgent
       ? null
       : wanted

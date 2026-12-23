@@ -402,6 +402,23 @@ export function createBudAssistant(runtime: ConversationRuntime) {
       [row.id, value, memory.content, next.revision],
     );
   }
+  async function rememberOnboarding(tx: Parameters<typeof readPersonalMemory>[0], actor: HumanActor, text: string) {
+    if (!text) return;
+    await tx.client.query('SAVEPOINT bud_onboarding_memory');
+    try {
+      const memory = await readPersonalMemory(tx, actor);
+      await replacePersonalMemory(
+        tx,
+        actor,
+        `${memory.content.trimEnd()}${memory.content.trim() ? '\n\n' : ''}${text}`,
+        memory.revision,
+      );
+      await tx.client.query('RELEASE SAVEPOINT bud_onboarding_memory');
+    } catch (error) {
+      if (!(error instanceof PersonalMemoryUnavailable || error instanceof PersonalMemoryConflict)) throw error;
+      await tx.client.query('ROLLBACK TO SAVEPOINT bud_onboarding_memory');
+    }
+  }
   return {
     read: (workspaceId: string, userId: string) => human(workspaceId, userId, false, view),
     async command(workspaceId: string, userId: string, value: unknown) {
@@ -513,6 +530,20 @@ export function createBudAssistant(runtime: ConversationRuntime) {
         return next;
       });
     },
+    async skipOnboarding(workspaceId: string, userId: string, memory: string) {
+      return human(workspaceId, userId, true, async (tx, actor) => {
+        await bootstrap(tx, actor);
+        const skipped = await tx.client.query(
+          `UPDATE ${table(tx, 'tf_bud_state')} SET onboarding='skipped' WHERE membership_id=$1 AND onboarding='active'`,
+          [actor.membershipId],
+        );
+        if (skipped.rowCount) {
+          await rememberOnboarding(tx, actor, memory);
+          await notifyBudChange(tx, workspaceId, actor.membershipId);
+        }
+        return view(tx, actor);
+      });
+    },
     async continueOnboarding(workspaceId: string, userId: string, value: unknown) {
       const seed = budOnboardingSeedSchema.parse(value);
       return human(workspaceId, userId, true, async (tx, actor) => {
@@ -522,22 +553,7 @@ export function createBudAssistant(runtime: ConversationRuntime) {
         for (const message of seed.messages)
           await append(tx, actor, chatId, message.content, message.role === 'user' ? 'human' : 'assistant');
         await append(tx, actor, chatId, seed.welcome);
-        if (seed.memory) {
-          await tx.client.query('SAVEPOINT bud_onboarding_memory');
-          try {
-            const memory = await readPersonalMemory(tx, actor);
-            await replacePersonalMemory(
-              tx,
-              actor,
-              `${memory.content.trimEnd()}${memory.content.trim() ? '\n\n' : ''}${seed.memory}`,
-              memory.revision,
-            );
-            await tx.client.query('RELEASE SAVEPOINT bud_onboarding_memory');
-          } catch (error) {
-            if (!(error instanceof PersonalMemoryUnavailable || error instanceof PersonalMemoryConflict)) throw error;
-            await tx.client.query('ROLLBACK TO SAVEPOINT bud_onboarding_memory');
-          }
-        }
+        await rememberOnboarding(tx, actor, seed.memory);
         if (seed.request)
           await conversations.sendInTransaction(tx, actor, workspaceId, chatId, {
             commandId: randomUUID(),

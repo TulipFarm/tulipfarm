@@ -3,6 +3,7 @@ import { z } from 'zod';
 export const googleCorpusLimits = Object.freeze({
   mailboxWindowDays: 366,
   pageSize: 100,
+  mailPageSize: 10,
   responseBytes: 32 * 1024 * 1024,
   errorBytes: 64 * 1024,
   requestTimeoutMs: 60000,
