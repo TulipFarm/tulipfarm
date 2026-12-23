@@ -418,6 +418,27 @@ for (const [status, reason, code] of [
     });
   });
 
+test('a refused Google request logs a known reason and never the provider text', async t => {
+  const lines = [];
+  t.mock.method(process.stdout, 'write', line => {
+    lines.push(String(line));
+    return true;
+  });
+  for (const reason of ['userRateLimitExceeded', 'private customer text']) {
+    const { provider } = fixture(() =>
+      Response.json({ error: { message: accessToken, errors: [{ reason }] } }, { status: 403 }),
+    );
+    await assert.rejects(provider.check(workspaceId, 'reader', binding, shared, 'file1'));
+  }
+  const logged = lines.filter(line => line.startsWith('{')).join('');
+  assert.deepEqual(
+    [...logged.matchAll(/"provider\.error_code":"([^"]+)"/g)].map(match => match[1]),
+    ['userRateLimitExceeded', 'unrecognized'],
+  );
+  assert.ok(!logged.includes('private customer text'));
+  assert.ok(!logged.includes(accessToken));
+});
+
 test('HTTP-date Retry-After, malformed responses and invalid cursors are explicit', async () => {
   const future = new Date(Date.now() + 60000).toUTCString();
   const limited = fixture(() => new Response('', { status: 429, headers: { 'retry-after': future } })).provider;

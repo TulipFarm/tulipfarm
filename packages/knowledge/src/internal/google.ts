@@ -59,6 +59,8 @@ const cursorSchema = z.strictObject({
   after: z.string().max(256).nullable(),
   pages: z.number().int().min(0).max(20000),
 });
+const repeatedLimitRetryMs = 300000;
+const mailPagesPerPass = 10;
 const initialCursor = () =>
   cursorSchema.parse({ phase: 'listing', page: null, folders: [], visited: [], after: null, pages: 0 });
 const sourceSchema = z.object({
@@ -523,10 +525,16 @@ export function createGoogleKnowledge({
           await transaction(workspaceId, 'read', tx =>
             tx.client.query(
               `UPDATE ${table(tx, 'google_refresh')} SET next_attempt_at=clock_timestamp()+$3::double precision*interval '1 millisecond' WHERE source_id=$1 AND membership_id=$2`,
-              [sourceId, captured.actor.membershipId, Math.max(30000, error.retryAfterMs ?? 0)],
+              [
+                sourceId,
+                captured.actor.membershipId,
+                staleOnly
+                  ? Math.max(repeatedLimitRetryMs, error.retryAfterMs ?? 0) + 60000
+                  : Math.max(30000, error.retryAfterMs ?? 0),
+              ],
             ),
           );
-          return { refreshed, unavailable, bounded: true };
+          return { refreshed, unavailable, bounded: true, limited: error };
         }
       }
     }
@@ -547,8 +555,9 @@ export function createGoogleKnowledge({
       );
     return { refreshed, unavailable, bounded: true };
   }
-  function refresh(workspaceId: string, userId: string, sourceId: string) {
-    return renew(workspaceId, userId, sourceId, false);
+  async function refresh(workspaceId: string, userId: string, sourceId: string) {
+    const { refreshed, unavailable, bounded } = await renew(workspaceId, userId, sourceId, false);
+    return { refreshed, unavailable, bounded };
   }
   function due(workspaceId: string): Promise<GoogleKnowledgeWork[]> {
     return dueSources(workspaceId, { mode: 'read', states: ['active'] });
@@ -915,54 +924,66 @@ export function createGoogleKnowledge({
     if (typeof claim === 'string') return { disposition: claim };
     try {
       await fenced(work, token, async () => undefined);
-      await renew(work.workspaceId, claim.owner_user_id, claim.source_id, true);
+      const { limited } = await renew(work.workspaceId, claim.owner_user_id, claim.source_id, true);
+      if (limited) throw limited;
       await recognizeWaiting(work, token, claim);
       const cursor = claim.cursor;
+      const saveCursor = () =>
+        fenced(work, token, tx =>
+          tx.client.query(`UPDATE ${table(tx, 'google_sources')} SET cursor=$2,failure=NULL WHERE source_id=$1`, [
+            claim.source_id,
+            cursorSchema.parse(cursor),
+          ]),
+        );
       if (cursor.phase === 'listing') {
-        if (cursor.pages >= 20000) throw new KnowledgeError('quota');
-        cursor.pages++;
-        const queuedFolder =
-          claim.selection.kind === 'drive-folder' &&
-          cursor.page?.folderId &&
-          cursor.page.folderId !== claim.selection.folderId
-            ? cursor.page.folderId
-            : null;
-        let page;
-        try {
-          page = await corpus.discover(
-            work.workspaceId,
-            claim.owner_user_id,
-            claim.binding,
-            claim.selection,
-            cursor.page,
-          );
-        } catch (error) {
-          if (
-            !queuedFolder ||
-            !(error instanceof GoogleCorpusError) ||
-            !['not-found', 'outside-selection'].includes(error.code)
-          )
-            throw error;
-          page = { observations: [], nextCursor: null };
-        }
-        for (const item of page.observations) {
-          await ingest(work, token, claim, item);
-          if (
+        const pages = claim.selection.kind === 'gmail' ? mailPagesPerPass : 1;
+        for (let listed = 0; listed < pages && cursor.phase === 'listing'; listed++) {
+          if (listed) await saveCursor();
+          if (cursor.pages >= 20000) throw new KnowledgeError('quota');
+          cursor.pages++;
+          const queuedFolder =
             claim.selection.kind === 'drive-folder' &&
-            item.kind === 'folder' &&
-            !cursor.visited.includes(item.nativeId) &&
-            !cursor.folders.includes(item.nativeId)
-          )
-            cursor.folders.push(item.nativeId);
-        }
-        if (page.nextCursor) cursor.page = page.nextCursor;
-        else {
-          if (cursor.page?.folderId) cursor.visited.push(cursor.page.folderId);
-          const next = cursor.folders.shift();
-          if (next) cursor.page = { pageToken: null, folderId: next };
+            cursor.page?.folderId &&
+            cursor.page.folderId !== claim.selection.folderId
+              ? cursor.page.folderId
+              : null;
+          let page;
+          try {
+            page = await corpus.discover(
+              work.workspaceId,
+              claim.owner_user_id,
+              claim.binding,
+              claim.selection,
+              cursor.page,
+            );
+          } catch (error) {
+            if (
+              !queuedFolder ||
+              !(error instanceof GoogleCorpusError) ||
+              !['not-found', 'outside-selection'].includes(error.code)
+            )
+              throw error;
+            page = { observations: [], nextCursor: null };
+          }
+          for (const item of page.observations) {
+            await ingest(work, token, claim, item);
+            if (
+              claim.selection.kind === 'drive-folder' &&
+              item.kind === 'folder' &&
+              !cursor.visited.includes(item.nativeId) &&
+              !cursor.folders.includes(item.nativeId)
+            )
+              cursor.folders.push(item.nativeId);
+          }
+          if (page.nextCursor) cursor.page = page.nextCursor;
           else {
-            cursor.phase = 'sweep';
-            cursor.page = null;
+            if (cursor.page?.folderId) cursor.visited.push(cursor.page.folderId);
+            const next = cursor.folders.shift();
+            if (next) cursor.page = { pageToken: null, folderId: next };
+            else {
+              cursor.phase = 'sweep';
+              cursor.page = null;
+            }
           }
         }
       } else {
@@ -1030,10 +1051,13 @@ export function createGoogleKnowledge({
           [
             work.sourceId,
             failure,
-            failureRetryMs(
-              current.failure,
-              failure,
-              error instanceof GoogleCorpusError ? error.retryAfterMs : undefined,
+            Math.max(
+              failure === 'rate-limited' && current.failure === 'rate-limited' ? repeatedLimitRetryMs : 0,
+              failureRetryMs(
+                current.failure,
+                failure,
+                error instanceof GoogleCorpusError ? error.retryAfterMs : undefined,
+              ),
             ),
             invalidCursor,
             initialCursor(),
