@@ -9,7 +9,7 @@ export type AppApproval =
   | { readonly state: 'requested'; readonly requestedBy: MembershipId; readonly at: string }
   | {
       readonly state: 'approved';
-      readonly approvedBy: MembershipId;
+      readonly approvedBy: MembershipId | null;
       readonly at: string;
       readonly monthlyLimitUnits: bigint | null;
     }

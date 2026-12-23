@@ -30,6 +30,10 @@ export const skillImportInputSchema = z
     requestDigest: skillDigestSchema.optional(),
     sourcePath: z.string().max(512).optional(),
     target: z.strictObject({ id: uuidSchema, expectedVersion: z.number().int().positive() }).optional(),
+    reviewFirst: z
+      .literal(true)
+      .optional()
+      .describe('Set only when the person asked to see the skill before it is installed.'),
   })
   .refine(
     input =>

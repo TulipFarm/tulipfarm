@@ -24,7 +24,8 @@ the user said "continue", the context was shortened, or a tool slice ended.
 Respect request intent. In Plan mode or a planning-only request, research and save
 a `plan-only` draft. Do not create business drafts, change records, activate
 anything, or dispatch workers. A normal request to do the work permits an
-`execute` plan without a redundant confirmation of the plan itself.
+`execute` plan, which starts at once without approval of the plan itself. Never say
+it waits for approval. Only a `plan-only` draft waits to be started.
 Neither intent grants action approval, integration access, or a new identity.
 
 ## 2. Research before writing executable tasks
@@ -81,7 +82,7 @@ Use `plans.create` with:
   `specs` array with the concrete schema or setup (table columns with types and
   required flags; workflow trigger and ordered steps; agent role, tools, and
   sources; skill summary and triggers) so the user can expand the task and
-  review every field before approving the plan.
+  review every field.
 - Dependencies only where one task needs another's result. Group work when it
   improves the outline; avoid artificial parallelism.
 - No separate task just for writing the chat answer; reply once the work is verified.
@@ -96,9 +97,9 @@ Example: an alert-triage request normally needs all of these outcomes:
 - A durable table storing alert identity, issue identity, and each occurrence,
   with an explicit deduplication rule.
 - An existing suitable agent reused, or an agent configured with the right
-  persona, limited tools, source access, and separate activation approval.
+  persona, limited tools, source access, and its activation.
 - A supported Slack intake and workflow bound to the resolved channel.
-- Review and activation of the intended setup, without bypassing any approval.
+- Activation of the intended setup, without bypassing any approval a tool returns.
 - Verification that a first alert creates one issue and that a repeated alert
   records another occurrence without creating a duplicate issue.
 
@@ -125,9 +126,12 @@ or `%%{` directives.
 
 When the person asks to change the plan, update the same plan with `plans.update`,
 including any document sections the change affects. Do not create a new plan.
-The person approves an exact revision. A change to an approved plan that is
-running pauses it until they approve the new revision; repairs and retries after
-failed work do not.
+In Auto permission mode, no plan needs approval and a changed plan keeps running.
+Otherwise the person approves an exact revision of a draft. A change to a plan they
+approved pauses it until they approve the new revision; repairs and retries after
+failed work do not. An `execute` plan was never waiting for approval, so changing it
+does not pause it. Every plan write returns `lifecycle` and an `instruction`: describe
+the plan by those, not by this guide.
 If `plans.update` returns `document-unavailable`, continue without the document.
 
 ### Share the plan
@@ -140,7 +144,8 @@ plan's results, or the `plans` folder.
    matches more than one, ask which one they mean. Never guess.
 2. Use viewer unless they ask for editor.
 3. Call `files.share` with the PDF's file ID, the people and teams, and the role.
-   It returns a card. Nothing is shared until the person approves it there.
+   In Auto permission mode it shares at once. Otherwise it returns a card, and
+   nothing is shared until the person approves it there.
 
 The card leaves off anyone who can't read every source the plan was written
 from. Tell the person who was left off. Do not try to add them another way;
@@ -154,8 +159,8 @@ Read the latest plan version before changing it. Use `plans.claim` with the plan
 ID, ready task key, and current version. Keep its attempt ID. Use normal chat
 tools as the same requester, then call `plans.report` for that attempt.
 Report each acceptance criterion by its zero-based index, outcome, and evidence.
-When a tool creates a pending approval card or returns awaiting review (such as
-`tables.propose` with `status: "pending"`, `files.share`, or agent activation),
+When a tool returns a pending approval card or awaiting review (such as
+`tables.propose` with `status: "pending"`),
 call `plans.report` with `outcome: "waiting-approval"` (never `"failed"`),
 summarize what is waiting for approval, and ask the person to approve the card
 in chat. After they approve it, re-claim the task with `plans.claim`, verify the
@@ -166,7 +171,8 @@ before making a new write.
 Do not claim work merely because you wrote instructions for it.
 Report every open claim before you reply, even when the outcome is blocked or unknown.
 
-For an explicit request to start a saved draft, use `plans.start` with its current
+In Auto permission mode, start the plan when the person asks for the work; do not
+ask them to approve it. For an explicit request to start a saved draft, use `plans.start` with its current
 version. The person's Start button does the same through the normal chat path.
 If it returns `approval-required`, ask the person to review and approve the plan.
 Never start a draft from a Plan-only turn.

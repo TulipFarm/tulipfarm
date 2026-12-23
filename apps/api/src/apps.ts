@@ -50,6 +50,7 @@ import {
   type AppStopKind,
   type AppTransaction,
 } from '@tulipfarm/apps/store';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import type { AppPublisher } from '@tulipfarm/extensions';
 import { errorAttributes } from '@tulipfarm/observability';
 import {
@@ -766,6 +767,8 @@ export function registerApps(app: FastifyInstance, dependencies: AppRouteDepende
           const { app: found, role } = await access(tx, member, params.appId, 'edit', { lock: true });
           if (found.kind !== 'public') throw failure('forbidden', 'Only public apps need approval');
           if (found.approval.state === 'requested' || found.approval.state === 'approved') return summary(found, role);
+          if (found.approval.state === 'rejected' && (await isAutoMode(tx)))
+            throw failure('forbidden', 'An admin rejected this app. A workspace admin must approve it');
           const { rows } = await tx.client.query(
             `UPDATE ${qualified(tx.schema, 'tf_apps')} SET approval_state = 'requested', approval_by = $2,
                approval_at = clock_timestamp(), monthly_limit_units = NULL

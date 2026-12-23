@@ -1,4 +1,6 @@
 import type { HumanActor } from '@tulipfarm/access';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
+import { explicitPreviewOptOut } from './chat-action-review.ts';
 import { withHuman } from './saved-policy.ts';
 import { relation, type AgentStorage } from './store.ts';
 import { directChatRowLimit, rowsAlreadyWrittenSchema, type rowReviewReasonSchema } from './draft-contracts.ts';
@@ -161,7 +163,8 @@ export async function chatRowReview(
       instruction:
         'This reply prepared a table change, so row changes need approval on the chat card. A field change never needs new or changed rows: if values block it, show the blocked report and ask the person how to fix them instead.',
     } as const;
-    if (!label) return proposing ? changing : null;
+    const auto = await isAutoMode(tx);
+    if (!label) return proposing && !auto ? changing : null;
     const turns = (
       await tx.client.query<RowReviewTurn>(
         `SELECT CASE m.author_kind WHEN 'human' THEN 'user' ELSE 'assistant' END AS role,
@@ -188,6 +191,7 @@ export async function chatRowReview(
       call.expectedAppliedRevision,
       label,
       sent,
+      auto,
     );
     if (held) return held;
     if (call.tool === 'rows.create' || call.tool === 'rows.create.batch') {
@@ -197,8 +201,9 @@ export async function chatRowReview(
     const named = namesTable(texts, label);
     const moved = named ? null : await waitingCardElsewhere(tx, origin.conversationId, callId, call.tableId, sent);
     if (moved) return moved;
-    if (proposing) return { ...changing, table: label };
-    if (rowReviewPrefilter(turns, [label]))
+    if (auto && !explicitPreviewOptOut.test(texts.at(-1) ?? '')) return null;
+    if (proposing && !auto) return { ...changing, table: label };
+    if (auto || rowReviewPrefilter(turns, [label]))
       return {
         reason: 'review-requested',
         table: label,
@@ -459,6 +464,7 @@ export async function proposalRepeatsWaitingCard(
   const records = plans.filter(plan => plan.kind === 'records' && plan.expectedRevision && plan.changes?.length);
   if (!records.length) return null;
   return withHuman(runtime, workspaceId, actor, 'read', async tx => {
+    if (await isAutoMode(tx)) return null;
     for (const plan of records) {
       const label = (
         await tx.client.query<{ label: string | null }>(

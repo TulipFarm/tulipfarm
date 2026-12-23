@@ -77,7 +77,7 @@ export function createSubagentDelegation(options: SubagentDelegationOptions): Su
     const heartbeat = setInterval(() => {
       options.runtime
         .transaction(context.workspaceId, commonCompatibility, async () => {})
-        .catch(() => reply.abort(new AccessDenied()));
+        .catch(error => reply.abort(error instanceof AccessDenied ? error : new AccessDenied()));
     }, options.heartbeatMs ?? heartbeatMilliseconds);
     heartbeat.unref?.();
     const budgets = await loadWorkspaceExecutionBudgets(options.runtime, context.workspaceId);

@@ -107,6 +107,9 @@ export class InvestigationBoundaryDenied extends AccessDenied {
 export class TurnSuperseded extends AccessDenied {
   readonly code = 'turn-superseded';
 }
+export class ReplyStopped extends AccessDenied {
+  readonly code = 'reply-stopped';
+}
 export class GitHubChatUnsupported extends AccessDenied {
   readonly code = 'github-chat-unsupported';
 }

@@ -501,7 +501,8 @@ test('a refusal with a known reason tells an Admin the reason and is not logged 
     const lines = [];
     const write = process.stdout.write.bind(process.stdout);
     t.mock.method(process.stdout, 'write', (line, ...rest) => {
-      if (String(line).includes('"call_failed"')) lines.push(JSON.parse(line));
+      if (/"event":"call_(?:failed|completed)"/.test(String(line)) && String(line).includes('"category":"tool"'))
+        lines.push(JSON.parse(line));
       return write(line, ...rest);
     });
     const refusals = [
@@ -529,8 +530,12 @@ test('a refusal with a known reason tells an Admin the reason and is not logged 
     );
     t.mock.restoreAll();
     assert.deepEqual(
-      lines.map(line => [line.operation, line.outcome, line['error.code']]),
-      refusals.map(([tool, , code]) => [tool, 'blocked', code]),
+      lines.map(line => [line.level, line.operation, line.outcome, line['error.code']]),
+      [
+        ['error', 'rows.list', 'blocked', 'source-limit'],
+        ['info', 'plans.read', 'stopped', 'turn-superseded'],
+        ['error', 'github.personal.read', 'blocked', 'github-chat-unsupported'],
+      ],
     );
     const history = await f.store.history(w.id, w.userId, chatId);
     assert.deepEqual(

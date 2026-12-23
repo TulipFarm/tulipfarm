@@ -33,7 +33,7 @@ function runtimeForTurn(turn: {
     transaction: async (_wsId: string, _compat: unknown, fn: (tx: unknown) => Promise<unknown>) => {
       const tx = {
         schema: 'ws_test',
-        ...(turn.policy ? { commonVersion: 175 } : {}),
+        commonVersion: turn.policy ? 175 : 112,
         client: {
           query: async (sql: string) => {
             if (sql.includes('tf_action_review')) {

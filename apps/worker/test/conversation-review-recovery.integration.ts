@@ -15,6 +15,7 @@ import { useModelCatalog } from './model-catalog-fixture.ts';
 test('unreadable reviews never strand a private chat or remain approval gates', { timeout: 55000 }, async t => {
   const f = await conversationFixture();
   t.after(() => f.close());
+  await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='legacy' WHERE id=1`);
   const w = f.workspace;
   const inaccessible = [{ kind: 'table-rows', tableId: randomUUID(), revision: 'a'.repeat(40) }];
   const choice = {

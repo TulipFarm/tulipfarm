@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import {
   appServerSizeSchema,
   defaultServerSize,
@@ -141,10 +142,17 @@ async function admitRelease(
   if (repeat) return repeat.appId === app.id ? { ok: true, operation: repeat } : failed('not-found', 'App not found');
   if ((await appRole(tx, app.id, request.requestedBy)) !== 'edit')
     return failed('forbidden', 'You need edit access to this app');
-  if (app.kind === 'public' && app.approval.state !== 'approved')
+  const byPolicy = app.kind === 'public' && app.approval.state !== 'approved';
+  if (byPolicy && (app.approval.state === 'rejected' || !(await isAutoMode(tx))))
     return failed('approval-required', 'A workspace admin must approve this app before it goes live');
   const chosen = await target(app);
   if (!chosen.ok) return chosen;
+  if (byPolicy)
+    await rows(
+      tx,
+      `UPDATE ${table(tx, 'tf_apps')} SET approval_state='approved',approval_by=NULL,approval_at=now() WHERE id=$1`,
+      [app.id],
+    );
   const [claimed] = await rows<{ release_generation: string }>(
     tx,
     `UPDATE ${table(tx, 'tf_apps')} SET release_generation = release_generation + 1 WHERE id = $1
