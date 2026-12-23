@@ -206,7 +206,7 @@ test(
         attemptId: claimed.attemptId,
         report: report(denied),
       }),
-      /planning-evidence/,
+      { code: 'planning-evidence', reason: 'receipt-unusable' },
     );
     const pendingProposal = await receipt('tables.propose', { status: 'pending' });
     await coordinator.reportCoordinator(w.id, w.userId, await origin('plans.report'), {
@@ -253,7 +253,7 @@ test(
         attemptId: resumedClaim.attemptId,
         report: mixed,
       }),
-      { code: 'planning-evidence', instruction: /plans\.read/ },
+      { code: 'planning-evidence', reason: 'own-receipt', instruction: /plans\.read/ },
     );
     const reportOrigin = await origin('plans.report');
     const submitted = { planId: created.id, attemptId: resumedClaim.attemptId, report: report(checked) };

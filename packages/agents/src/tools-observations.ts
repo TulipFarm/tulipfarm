@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createFiles, fileRole, requireFileManager } from '@tulipfarm/files';
+import { webPageSchema, type WebPageFailure } from '@tulipfarm/conversations/public-web';
 import { z } from 'zod';
 import { type ToolObservation, type ToolOutcome } from '@tulipfarm/observability';
 import { AccessDenied, requireProtectedSource, type HumanActor, type SourceDependency } from '@tulipfarm/access';
@@ -15,7 +16,7 @@ import { TableError } from '@tulipfarm/tables/service-contracts';
 import { TableValidationError } from '@tulipfarm/tables/definition';
 import { GenerationError } from '@tulipfarm/tables/store';
 import { WorkspaceMemberError, type workspaceMemberErrorCodeSchema } from '@tulipfarm/tables/workspace-members';
-import { AgentPlanError } from './plan-contracts.ts';
+import { AgentPlanError, planEvidenceFailures } from './plan-contracts.ts';
 import { type DraftView, type FilesProposal, type KnowledgeProposal } from './draft-contracts.ts';
 import { createKnowledgeDrafts } from './knowledge-drafts.ts';
 
@@ -51,6 +52,22 @@ export function rowReviewSummary(review: DraftView) {
         ? 'delete'
         : 'create';
   return `A review card for ${count} ${count === 1 ? 'row' : 'rows'} in ${JSON.stringify(review.rowTable.name)} is ready in this chat. No rows from this card have been written.${written?.count ? ` ${written.count} ${written.count === 1 ? 'row was' : 'rows were'} already written earlier in this chat and are not included in this card.` : ''} Review and approve it to ${operation} these rows.`;
+}
+
+const expectedPageFailures = new Set<WebPageFailure>(['not-public', 'dns', 'upstream-4xx', 'upstream-5xx', 'empty']);
+
+function failureDetail(result: Record<string, unknown>, tool?: ToolName): Pick<ToolObservation, 'reason' | 'expected'> {
+  if (tool === 'plans.report' && result.error === 'planning-evidence') {
+    const reason = planEvidenceFailures.find(item => item === result.reason);
+    return { ...(reason ? { reason: `plan-${reason}` } : {}), expected: true };
+  }
+  if (tool !== 'web.fetch' || !Array.isArray(result.pages)) return {};
+  const page = webPageSchema.safeParse(result.pages[0]);
+  if (!page.success || page.data.status !== 'failed' || !page.data.reason) return {};
+  return {
+    reason: `web-${page.data.reason}`,
+    ...(expectedPageFailures.has(page.data.reason) ? { expected: true } : {}),
+  };
 }
 
 export function toolObservation(value: unknown, tool?: ToolName): ToolObservation {
@@ -125,6 +142,7 @@ export function toolObservation(value: unknown, tool?: ToolName): ToolObservatio
           ].includes(status),
       ) ??
       branchFailure,
+    ...failureDetail(result, tool),
     ...((envelope.issues ?? result.issues) === undefined ? {} : { issues: envelope.issues ?? result.issues }),
   };
 }

@@ -1403,6 +1403,47 @@ test('activation diagnostics accept numeric transaction evidence without table i
   assert.doesNotMatch(JSON.stringify(lines), /PRIVATE/);
 });
 
+test('an expected tool failure is a warning with its reason, and unknown reasons are dropped', async t => {
+  const lines = [];
+  t.mock.method(process.stdout, 'write', line => {
+    lines.push(JSON.parse(line));
+    return true;
+  });
+  const observed = (tool, observation) =>
+    observeTool(
+      tool,
+      'chat',
+      async () => null,
+      () => observation,
+    );
+  await observed('web.fetch', {
+    outcome: 'result_error',
+    errorCode: 'failed',
+    reason: 'web-upstream-4xx',
+    expected: true,
+  });
+  await observed('web.fetch', { outcome: 'result_error', errorCode: 'failed', reason: 'web-scraper-error' });
+  await observed('plans.report', {
+    outcome: 'result_error',
+    errorCode: 'planning-evidence',
+    reason: 'plan-criterion-unproven',
+    expected: true,
+  });
+  await observed('web.fetch', { outcome: 'result_error', errorCode: 'failed', reason: 'private text' });
+  await observed('web.fetch', { outcome: 'success', reason: 'web-upstream-4xx' });
+  t.mock.restoreAll();
+  assert.deepEqual(
+    lines.map(line => [line.level, line.event, line.outcome, line['error.code'], line['error.reason']]),
+    [
+      ['warn', 'call_failed', 'result_error', 'failed', 'web-upstream-4xx'],
+      ['error', 'call_failed', 'result_error', 'failed', 'web-scraper-error'],
+      ['warn', 'call_failed', 'result_error', 'planning-evidence', 'plan-criterion-unproven'],
+      ['error', 'call_failed', 'result_error', 'failed', undefined],
+      ['info', 'call_completed', 'success', undefined, undefined],
+    ],
+  );
+});
+
 test('observeTool logs one rich failure record and marks thrown errors as logged', async t => {
   const lines = [];
   t.mock.method(process.stdout, 'write', line => {

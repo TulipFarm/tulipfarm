@@ -446,17 +446,34 @@ const instructions: Record<PlanGraphErrorCode, string> = {
     'Plan mode permits research and a plan-only draft. It cannot start work or change a plan that is executing.',
   'document-summary': 'This plan has no document yet. Include document.summary with the other sections.',
 };
+export const planEvidenceFailures = [
+  'criterion-unknown',
+  'criterion-unproven',
+  'requirement-unproven',
+  'own-receipt',
+  'receipt-unusable',
+] as const;
+export type PlanEvidenceFailure = (typeof planEvidenceFailures)[number];
+
 export class PlanGraphError extends Error {
   readonly code: PlanGraphErrorCode;
   readonly key: string | undefined;
   readonly instruction: string;
   readonly path: readonly (string | number)[] | undefined;
-  constructor(code: PlanGraphErrorCode, key?: string, path?: readonly (string | number)[], instruction?: string) {
+  readonly reason: PlanEvidenceFailure | undefined;
+  constructor(
+    code: PlanGraphErrorCode,
+    key?: string,
+    path?: readonly (string | number)[],
+    instruction?: string,
+    reason?: PlanEvidenceFailure,
+  ) {
     super(key ? `${code}: ${key}` : code);
     this.code = code;
     this.key = key;
     this.instruction = instruction ?? instructions[code];
     this.path = path;
+    this.reason = reason;
   }
 }
 
@@ -1096,14 +1113,14 @@ export function validatePlanReport(
     checks.size !== report.checks.length ||
     report.checks.some(check => check.criterion >= (node.criteria?.length ?? 0))
   )
-    throw new PlanGraphError('planning-evidence', node.key);
+    throw new PlanGraphError('planning-evidence', node.key, undefined, undefined, 'criterion-unknown');
   if (report.outcome !== 'passed') return;
   if (
     !node.criteria?.length ||
     checks.size !== node.criteria.length ||
     report.checks.some(check => check.outcome !== 'passed' || !check.evidence.length)
   )
-    throw new PlanGraphError('planning-evidence', node.key);
+    throw new PlanGraphError('planning-evidence', node.key, undefined, undefined, 'criterion-unproven');
   if (node.key !== specification.verificationTask) return;
   if (
     nodes.some(task => task.kind === 'work' && task.key !== node.key && task.state !== 'completed') ||
@@ -1119,7 +1136,7 @@ export function validatePlanReport(
       return !check || check.outcome !== 'passed' || !check.evidence.length;
     })
   )
-    throw new PlanGraphError('planning-evidence', node.key);
+    throw new PlanGraphError('planning-evidence', node.key, undefined, undefined, 'requirement-unproven');
 }
 
 const countsSchema = z.object({

@@ -5,8 +5,8 @@ import { Agent, request as undiciRequest, type Dispatcher } from 'undici';
 import { denyMcpEgress } from '@tulipfarm/access';
 import { publicWebConfiguration } from '@tulipfarm/config/public-web';
 import { publicWebResultSchema, publicWebUrlSchema, webPageSchema } from '@tulipfarm/conversations/contracts';
-import type { PublicFile, PublicFileFailure } from '@tulipfarm/conversations/public-web';
-import { HuntsmanClient } from '@tulipfarm/huntsman-sdk';
+import type { PublicFile, PublicFileFailure, WebPageFailure } from '@tulipfarm/conversations/public-web';
+import { HuntsmanClient, HuntsmanError } from '@tulipfarm/huntsman-sdk';
 import { sniffMediaType } from '@tulipfarm/media';
 import { z } from 'zod';
 
@@ -222,7 +222,7 @@ const metadata = z.object({
   publishedDate: z.string().optional(),
   statusCode: z.number().optional(),
 });
-const scrapeData = z.object({ markdown: z.string().min(1), metadata });
+const scrapeData = z.object({ markdown: z.string().nullish(), metadata });
 const searchResponse = z.object({
   results: z
     .array(
@@ -236,6 +236,7 @@ const searchResponse = z.object({
     .default([]),
 });
 type WebResult = z.infer<typeof publicWebResultSchema>;
+type WebPageResult = z.infer<typeof webPageSchema>;
 
 async function boundedJson(response: Response, limit: number): Promise<unknown> {
   if (!response.ok || !response.body) throw new Error('web-unavailable');
@@ -295,11 +296,54 @@ async function search(
   return boundedJson(response, 1024 * 1024);
 }
 
-async function readPage(url: string, signal: AbortSignal): Promise<z.infer<typeof webPageSchema>> {
+class PageFailure extends Error {
+  readonly reason: WebPageFailure;
+  constructor(reason: WebPageFailure) {
+    super('web-unavailable');
+    this.reason = reason;
+  }
+}
+
+function refusedStatus(status: number): WebPageFailure | undefined {
+  if (status >= 500) return 'upstream-5xx';
+  return status >= 400 ? 'upstream-4xx' : undefined;
+}
+
+function pageFailure(error: unknown, signal: AbortSignal): WebPageFailure {
+  if (error instanceof PageFailure) return error.reason;
+  if (signal.aborted) return 'timeout';
+  if (error instanceof HuntsmanError) {
+    if (error.kind === 'timeout') return 'timeout';
+    if (error.kind !== 'scrape_failed') return 'scraper-error';
+    if (/\bpage produced empty Markdown$/.test(error.message)) return 'empty';
+    const status = /\b(?:target|page) returned HTTP (\d{3})$/.exec(error.message)?.[1];
+    return (status && refusedStatus(Number(status))) || 'load-failed';
+  }
+  if (!(error instanceof Error)) return 'scraper-error';
+  if (error.message === 'web-address-denied') return 'not-public';
+  return ['ENOTFOUND', 'ENODATA', 'EAI_AGAIN'].includes(String((error as { code?: unknown }).code))
+    ? 'dns'
+    : 'scraper-error';
+}
+
+const pageFailureText: Record<WebPageFailure, string> = {
+  'not-public': 'Its address is not on the public internet.',
+  dns: 'Its site address could not be found.',
+  'upstream-4xx': 'The site refused the request or does not have the page (an HTTP 4xx response).',
+  'upstream-5xx': 'The site returned a server error (an HTTP 5xx response).',
+  empty: 'It loaded but had no readable text.',
+  timeout: 'It did not load in time.',
+  'load-failed': 'It could not be loaded, and the cause is unknown.',
+  'scraper-error': 'The page reader itself failed, which says nothing about the site.',
+};
+
+async function readPage(url: string, signal: AbortSignal): Promise<WebPageResult> {
   try {
     await requirePublicUrl(url, signal);
     const data = await scrape(url, signal);
-    if ((data.metadata.statusCode ?? 200) >= 400) throw new Error('web-unavailable');
+    const refused = refusedStatus(data.metadata.statusCode ?? 200);
+    if (refused) throw new PageFailure(refused);
+    if (!data.markdown) throw new PageFailure('empty');
     return {
       status: 'read',
       url,
@@ -308,8 +352,13 @@ async function readPage(url: string, signal: AbortSignal): Promise<z.infer<typeo
       description: boundedText(data.metadata.description ?? '', 2000),
       publishedAt: boundedText(data.metadata.publishedTime ?? data.metadata.publishedDate ?? '', 100) || null,
     };
-  } catch {
-    return { status: 'failed', url, error: 'Page unavailable. Retry or paste the text.' };
+  } catch (error) {
+    return {
+      status: 'failed',
+      url,
+      error: 'Page unavailable. Retry or paste the text.',
+      reason: pageFailure(error, signal),
+    };
   }
 }
 
@@ -328,7 +377,7 @@ function firstSiteGuideRead(scope: string | undefined, origin: string) {
   return true;
 }
 
-async function readSiteGuide(url: string, signal: AbortSignal): Promise<z.infer<typeof webPageSchema> | null> {
+async function readSiteGuide(url: string, signal: AbortSignal): Promise<WebPageResult | null> {
   const { origin, pathname } = new URL(url);
   if (pathname === '/llms.txt' || pathname === '/llms-full.txt') return null;
   const guideUrl = `${origin}/llms.txt`;
@@ -364,6 +413,7 @@ export async function fetchPublicText(input: string, options: { scope?: string |
     firstSiteGuideRead(options.scope, new URL(url).origin) ? readSiteGuide(url, signal) : null,
   ]);
   const pages = guide ? [page, guide] : [page];
+  const failure = page.status === 'failed' && page.reason ? pageFailureText[page.reason] : '';
   return {
     kind: 'public-web',
     status: page.status === 'read' ? 'success' : guide ? 'partial' : 'failed',
@@ -381,8 +431,8 @@ export async function fetchPublicText(input: string, options: { scope?: string |
       page.status === 'read'
         ? `For news, include only items dated within the requested window. If sparse, search window week explicitly. Exclude older stories even if the page was updated today.${guide ? siteGuideInstruction : ''}`
         : guide
-          ? `The requested page was unavailable; do not infer why. Offer retry or pasted text.${siteGuideInstruction}`
-          : 'No page content or HTTP status was obtained. Report only that the page was unavailable. Do not infer a status code or failure cause from its URL. Offer retry or pasted text.',
+          ? `The requested page was unavailable. ${failure} Do not infer any other cause. Offer retry or pasted text.${siteGuideInstruction}`
+          : `No page content was obtained. ${failure} Report only that. Do not infer an exact status code or any other cause. Offer retry or pasted text.`,
   };
 }
 
