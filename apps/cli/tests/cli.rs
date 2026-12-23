@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use regex::Regex;
@@ -649,4 +650,127 @@ async fn help_version_invalid_port_and_unknown_command() {
             .any(|l| l.contains("Invalid --port value \"0\"."))
     );
     assert!(logs.iter().any(|l| l.contains("Unknown command \"nope\".")));
+}
+
+struct Stack {
+    _home: TempDir,
+    dir: PathBuf,
+    calls: Arc<Mutex<Vec<String>>>,
+    failing: Arc<Mutex<Option<&'static str>>>,
+    healthy: Arc<AtomicBool>,
+    runtime: CliRuntime,
+}
+
+impl Stack {
+    fn new() -> Result<Self, std::io::Error> {
+        let home = TempDir::new()?;
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let failing = Arc::new(Mutex::new(None::<&'static str>));
+        let healthy = Arc::new(AtomicBool::new(true));
+        let runtime = CliRuntime {
+            home_dir: home.path().into(),
+            env: BTreeMap::new(),
+            cwd: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+            is_tty: false,
+            exec: Arc::new(FnExecutor {
+                f: {
+                    let (calls, failing) = (calls.clone(), failing.clone());
+                    move |command, args, _| {
+                        let line = args.join(" ");
+                        if command == "docker"
+                            && let Ok(mut log) = calls.lock()
+                        {
+                            log.push(line.clone());
+                        }
+                        let failed = failing
+                            .lock()
+                            .is_ok_and(|f| f.is_some_and(|part| line.contains(part)));
+                        ExecResult {
+                            code: if failed { 7 } else { 0 },
+                            stdout: "27.0.0".into(),
+                            stderr: String::new(),
+                        }
+                    }
+                },
+            }),
+            http: Arc::new(FnHttp {
+                f: {
+                    let (calls, healthy) = (calls.clone(), healthy.clone());
+                    move |url| {
+                        if url.ends_with("/v1/health")
+                            && let Ok(mut log) = calls.lock()
+                        {
+                            log.push(format!("GET {url}"));
+                        }
+                        healthy.load(Ordering::SeqCst).then(|| HttpResponse {
+                            status: 200,
+                            body: "ok".into(),
+                        })
+                    }
+                },
+            }),
+            prompt: Arc::new(SilentPrompter),
+            ports: Arc::new(FnPortProber { f: |p| p }),
+            health_timeout_ms: 10,
+            health_poll_interval_ms: 1,
+            ..tulipfarm_cli::default_runtime()
+        };
+        Ok(Self {
+            dir: home.path().join(".tulipfarm"),
+            _home: home,
+            calls,
+            failing,
+            healthy,
+            runtime,
+        })
+    }
+
+    fn fail_when(&self, part: Option<&'static str>) {
+        if let Ok(mut failing) = self.failing.lock() {
+            *failing = part;
+        }
+    }
+
+    async fn run(&mut self, args: &[&str]) -> (i32, String, Vec<String>) {
+        let output = Arc::new(RecordingOutput::new());
+        self.runtime.output = output.clone();
+        if let Ok(mut calls) = self.calls.lock() {
+            calls.clear();
+        }
+        let code = run_cli(&s(args), &self.runtime).await;
+        let calls = self.calls.lock().map(|c| c.clone()).unwrap_or_default();
+        (code, output.snapshot().join("\n"), calls)
+    }
+
+    fn env(&self) -> BTreeMap<String, String> {
+        parse_env_file(&fs::read_to_string(self.dir.join(".env")).unwrap_or_default())
+    }
+}
+
+fn position(calls: &[String], part: &str) -> Option<usize> {
+    calls.iter().position(|call| call.contains(part))
+}
+
+#[tokio::test]
+async fn upgrade_succeeds_only_after_the_api_is_healthy() -> Result<(), std::io::Error> {
+    for source in [&[][..], &["--build-from-source"][..]] {
+        let mut stack = Stack::new()?;
+        let start = [&["web", "--yes", "--no-open"][..], source].concat();
+        assert_eq!(stack.run(&start).await.0, 0);
+
+        stack.healthy.store(false, Ordering::SeqCst);
+        let (code, output, calls) = stack.run(&["upgrade"]).await;
+        assert!(position(&calls, " up -d").is_some());
+        assert_eq!(code, 1, "{output}");
+        assert!(output.contains("http://127.0.0.1:3080/v1/health"));
+        assert!(output.contains("tulipfarm logs api"));
+        assert!(!output.contains("successfully"));
+
+        stack.healthy.store(true, Ordering::SeqCst);
+        let (code, output, calls) = stack.run(&["upgrade"]).await;
+        assert_eq!(code, 0, "{output}");
+        assert!(output.contains("upgraded successfully"));
+        assert!(position(&calls, " up -d") < position(&calls, "GET "));
+    }
+    Ok(())
 }

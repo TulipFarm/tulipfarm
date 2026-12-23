@@ -25,6 +25,25 @@ fn public_url_for(config: &LauncherConfig) -> String {
     format!("http://127.0.0.1:{}", config.port)
 }
 
+async fn wait_until_healthy(runtime: &CliRuntime, url: &str) -> bool {
+    runtime.output.out(&format!(
+        "Waiting for TulipFarm health check at {url}/v1/health..."
+    ));
+    let healthy = wait_for_health(
+        url,
+        runtime.health_timeout_ms,
+        runtime.health_poll_interval_ms,
+        runtime.http.as_ref(),
+    )
+    .await;
+    if !healthy {
+        runtime.output.err(&format!(
+            "Timed out waiting for {url}/v1/health. Run `tulipfarm logs api` to inspect startup."
+        ));
+    }
+    healthy
+}
+
 struct WizardResult {
     env_patch: BTreeMap<String, Option<String>>,
     providers: Vec<String>,
@@ -439,20 +458,7 @@ pub async fn run_up_command(runtime: &CliRuntime, flags: &CommandFlags) -> i32 {
     }
 
     let url = public_url_for(&config);
-    runtime.output.out(&format!(
-        "Waiting for TulipFarm health check at {url}/v1/health..."
-    ));
-    let healthy = wait_for_health(
-        &url,
-        runtime.health_timeout_ms,
-        runtime.health_poll_interval_ms,
-        runtime.http.as_ref(),
-    )
-    .await;
-    if !healthy {
-        runtime.output.err(&format!(
-            "Timed out waiting for {url}/v1/health. Run `tulipfarm logs api` to inspect startup."
-        ));
+    if !wait_until_healthy(runtime, &url).await {
         return 1;
     }
 
@@ -755,6 +761,10 @@ pub async fn run_upgrade_command(runtime: &CliRuntime) -> i32 {
         .await;
     if up.code != 0 {
         return up.code;
+    }
+
+    if !wait_until_healthy(runtime, &public_url_for(&config)).await {
+        return 1;
     }
 
     runtime.output.out("TulipFarm upgraded successfully.");
