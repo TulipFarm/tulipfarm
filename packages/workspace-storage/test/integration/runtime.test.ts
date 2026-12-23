@@ -187,7 +187,12 @@ test(
         bad.transaction(a.id, compatibility, async () => undefined),
         /does not match/,
       );
-      const constrained = createWorkspaceRuntime({ ...settings, maxPools: 1, resolveCredential });
+      const constrained = createWorkspaceRuntime({
+        ...settings,
+        maxPools: 1,
+        connectionsPerPool: 2,
+        resolveCredential,
+      });
       routers.push(constrained);
       let unlockPool;
       const poolGate = new Promise(resolve => {
