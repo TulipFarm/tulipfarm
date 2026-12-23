@@ -176,6 +176,7 @@ const messageSchema = z.object({
         tableProposal: z.literal(true).optional(),
         codingRun: z.literal(true).optional(),
         browserNotOpened: z.literal(true).optional(),
+        tableNotProposed: z.literal(true).optional(),
         integration: integrationCardSchema.optional(),
         rowDraftId: z.uuid().optional(),
         waitingRowDraft: z.object({ id: z.uuid(), table: z.string().optional() }).optional(),

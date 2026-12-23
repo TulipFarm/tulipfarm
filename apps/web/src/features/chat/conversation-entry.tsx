@@ -19,7 +19,7 @@ import type { ConversationApi, ConversationMessage } from './conversation-api';
 import { ConversationAttachment } from './conversation-attachments';
 import { FallbackChip } from './fallback-chip';
 import { ConversationFileReference, ConversationGoogleFileReference } from './file-mentions';
-import { succeeded } from './live-tools';
+import { proposedTable, succeeded } from './live-tools';
 import { recordChangesForTools } from './record-changes';
 import { fallbackStarts } from './reply-failure-copy';
 import { ReplyFooter, turnLabels } from './reply-footer';
@@ -667,20 +667,18 @@ export function ConversationTools({
           <ChatGoogleProposal key={proposalId} workspaceId={workspace.id} proposalId={proposalId} />
         ),
       )}
-      {message.tools
-        .filter(tool => tool.status === 'completed' && tool.tool === 'tables.propose')
-        .map(tool => (
-          <TableProposalCard
-            key={tool.id}
-            workspaceId={workspace.id}
-            chatId={chatId}
-            id={tool.id}
-            userId={user.id}
-            membershipId={membershipId}
-            order={message.sequence}
-            correct={correct}
-          />
-        ))}
+      {message.tools.filter(proposedTable).map(tool => (
+        <TableProposalCard
+          key={tool.id}
+          workspaceId={workspace.id}
+          chatId={chatId}
+          id={tool.id}
+          userId={user.id}
+          membershipId={membershipId}
+          order={message.sequence}
+          correct={correct}
+        />
+      ))}
     </section>
   );
 }

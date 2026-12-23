@@ -75,6 +75,7 @@ export function toolObservation(value: unknown, tool?: ToolName): ToolObservatio
   if (!value || typeof value !== 'object') return { outcome };
   const envelope = value as Record<string, unknown>;
   if (envelope.error === 'rows-already-added') return { outcome, errorCode: envelope.error };
+  if (envelope.error === 'table-still-applying') return { outcome: 'waiting', errorCode: envelope.error };
   const nested = tool === undefined || tool === 'google.execute' || tool === 'google.status';
   const result =
     nested && envelope.data && typeof envelope.data === 'object'

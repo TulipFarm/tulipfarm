@@ -19,6 +19,7 @@ import { withoutTrailingControlMarker } from './reply-text.ts';
 import { transcriptOrder } from './transcript-order.ts';
 import { googleToolActivity } from './google-tool-activity.ts';
 import { browserNotOpened } from './browser-receipts.ts';
+import { tableNotProposed } from './table-receipts.ts';
 import { apiCallReceipt, executionReceipt, toolPresentation } from './tool-activity.ts';
 import {
   storedPrivateQuestion,
@@ -1392,6 +1393,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
                 execution: hidden.size ? null : executionReceipt(row.tool, row.call, row.output),
                 ...(recordedCodingRuns.has(row.id) ? { codingRun: true } : {}),
                 ...browserNotOpened(row),
+                ...tableNotProposed(row),
                 knowledge: await knowledgeActivityForHistory(tx, actor, {
                   ...(chat.projectId ? { projectChatId: chatId } : {}),
                   tool: row.tool,

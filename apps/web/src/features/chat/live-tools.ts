@@ -12,6 +12,10 @@ export function outcomeSaved(tool: Tool) {
   return tool.status !== 'running' && !unsavedOutcomes.has(tool);
 }
 
+export function proposedTable(tool: Tool) {
+  return tool.tool === 'tables.propose' && tool.status === 'completed' && outcomeSaved(tool) && !tool.tableNotProposed;
+}
+
 export function reconcileLiveTools(
   messages: ConversationMessage[],
   updates?: ReadonlyMap<string, StreamTool>,
