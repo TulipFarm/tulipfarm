@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { observeFetch } from '@tulipfarm/observability';
+import { log, observeFetch } from '@tulipfarm/observability';
 import { z } from 'zod';
 import { GoogleWorkspaceError } from './contracts.ts';
 import { googleAppScopes } from './public-contracts.ts';
@@ -117,6 +117,26 @@ const messageSchema = z.object({
   payload: partSchema,
 });
 type Message = z.infer<typeof messageSchema>;
+const rateLimitReasons = [
+  'rateLimitExceeded',
+  'userRateLimitExceeded',
+  'dailyLimitExceeded',
+  'quotaExceeded',
+  'sharingRateLimitExceeded',
+];
+const unsupportedReasons = ['exportSizeLimitExceeded', 'fileNotExportable'];
+const loggedReasons = [
+  ...rateLimitReasons,
+  ...unsupportedReasons,
+  'accessNotConfigured',
+  'authError',
+  'backendError',
+  'domainPolicy',
+  'forbidden',
+  'insufficientFilePermissions',
+  'insufficientPermissions',
+  'notFound',
+];
 const errorSchema = z.object({ error: z.object({ errors: z.array(z.object({ reason: z.string() })).optional() }) });
 
 function parse<T>(schema: z.ZodType<T>, value: unknown, code: GoogleCorpusErrorCode = 'invalid-response'): T {
@@ -336,6 +356,13 @@ export function createGoogleCorpusProvider(options: {
             const body = errorSchema.safeParse(JSON.parse(result.toString('utf8')));
             if (body.success) reasons = body.data.error.errors?.map(error => error.reason) ?? [];
           } catch {}
+          if (reasons.length)
+            log('info', 'dependency', 'call_failed', {
+              provider: 'google',
+              operation: 'request',
+              'http.response.status_code': response.status,
+              'provider.error_code': reasons.find(reason => loggedReasons.includes(reason)) ?? 'unrecognized',
+            });
           const retry = response.headers.get('retry-after');
           const delay =
             retry === null ? NaN : /^\d+(\.\d+)?$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
@@ -344,24 +371,13 @@ export function createGoogleCorpusProvider(options: {
             : null;
           if (
             response.status === 429 ||
-            (response.status === 403 &&
-              reasons.some(reason =>
-                [
-                  'rateLimitExceeded',
-                  'userRateLimitExceeded',
-                  'dailyLimitExceeded',
-                  'quotaExceeded',
-                  'sharingRateLimitExceeded',
-                ].includes(reason),
-              ))
+            (response.status === 403 && reasons.some(reason => rateLimitReasons.includes(reason)))
           )
             throw new GoogleCorpusError('rate-limited', retryAfterMs);
           if (response.status === 401) throw new GoogleCorpusError('unauthenticated');
           if (response.status === 403)
             throw new GoogleCorpusError(
-              reasons.some(reason => ['exportSizeLimitExceeded', 'fileNotExportable'].includes(reason))
-                ? 'unsupported'
-                : 'forbidden',
+              reasons.some(reason => unsupportedReasons.includes(reason)) ? 'unsupported' : 'forbidden',
             );
           if (response.status === 404) throw new GoogleCorpusError('not-found');
           if (response.status >= 500) throw new GoogleCorpusError('transient', retryAfterMs);
@@ -589,7 +605,7 @@ export function createGoogleCorpusProvider(options: {
         if (selection.kind === 'gmail') {
           if (cursor?.folderId) throw new GoogleCorpusError('invalid-cursor');
           Object.assign(query, {
-            maxResults: String(limits.pageSize),
+            maxResults: String(limits.mailPageSize),
             includeSpamTrash: selection.excludeSpamTrash ? 'false' : 'true',
             q: `after:${Date.parse(selection.after) / 1000 - 1} before:${Date.parse(selection.before) / 1000}${selection.excludeSpamTrash ? ' -in:spam -in:trash' : ''}`,
           });
@@ -598,7 +614,7 @@ export function createGoogleCorpusProvider(options: {
             fence,
             url(gmailBase, 'messages', query),
             z.object({
-              messages: z.array(z.object({ id })).max(limits.pageSize).default([]),
+              messages: z.array(z.object({ id })).max(limits.mailPageSize).default([]),
               nextPageToken: token.optional(),
             }),
           );
