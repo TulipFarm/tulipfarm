@@ -271,6 +271,81 @@ for (const lifecycle of ['deleted', 'archived']) {
   });
 }
 
+test('runs for assigned rows are named after the row, with or without a task key', { timeout: 60000 }, async t => {
+  const server = await startBuiltApp();
+  t.after(() => server.close());
+  const browser = await chromium.launch(builderBrowserOptions());
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(10000);
+  const fixture = agentBuilderFixture();
+  const base = `/v1/workspaces/${fixture.workspace.id}`;
+  const shell = new Map([
+    ...workspaceShellReads(fixture.workspace.id),
+    ['/v1/google-workspace/availability', { configured: false }],
+    [`${base}/google-workspace`, { status: 'disconnected' }],
+  ]);
+  const runs = [
+    { table: 'Tasks', key: 'task TUL-042, ', title: 'Renew the venue contract' },
+    { table: 'Leads', key: '', title: 'Call back the florist' },
+    { table: 'The "big" list', key: 'task TUL-1043, ', title: 'Order spring bulbs' },
+  ].map(({ table, key, title }, index) => ({
+    title,
+    prompt: `You are Fern, assigned to a row in the table "${table}" (${key}table ${randomUUID()}, row ${randomUUID()}). Work on it now, on behalf of the member who assigned it.\n\nRow fields:\n- Title: ${title}\n- Status: Open\n\nThe row thread is empty.`,
+    task: taskSummarySchema.parse({
+      id: randomUUID(),
+      agentId: randomUUID(),
+      agentLifecycle: 'archived',
+      activationId: randomUUID(),
+      definitionRevision: 'b'.repeat(64),
+      parentTaskId: null,
+      delegationDepth: 0,
+      generation: 0,
+      status: 'completed',
+      skills: [],
+      scope: [],
+      limits: { toolCalls: 100, activeMilliseconds: 300000, credits: 100 },
+      flowId: randomUUID(),
+      activeMilliseconds: '1000',
+      toolCalls: 0,
+      createdAt: `2026-10-0${5 - index}T09:00:00Z`,
+      cost: { chargedCreditUnits: '0', heldCreditUnits: '0' },
+    }),
+  }));
+  await page.route('**/v1/**', async route => {
+    if (await serveWorkspaceShellEvent(route, fixture.workspace)) return;
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const send = (json: unknown) => route.fulfill({ json });
+    if (path === `${base}/agent-tasks`) return send({ tasks: runs.map(run => run.task), nextCursor: null });
+    for (const { task, prompt } of runs) {
+      if (path === `${base}/agent-tasks/${task.id}`) return send(task);
+      if (path === `${base}/agent-tasks/${task.id}/history`)
+        return send({
+          messages: [
+            { sequence: 0, generation: 0, role: 'owner', text: prompt, sources: [], createdAt: task.createdAt },
+          ],
+          nextCursor: null,
+        });
+      if (path === `${base}/agent-tasks/${task.id}/proposals`) return send({ proposals: [], nextCursor: null });
+      if (path === `${base}/agent-tasks/${task.id}/secret-requests`) return send({ requests: [] });
+      if (path === `${base}/agent-tasks/${task.id}/api-calls`) return send({ calls: [] });
+      if (path === `${base}/slack/tasks/${task.id}/actions`) return send({ actions: [] });
+    }
+    if (path === `${base}/conversations/pinned`) return send({ chats: [] });
+    if (path === `${base}/conversations`) return send({ chats: [], nextCursor: null });
+    if (path.endsWith('/recent')) return send([]);
+    if (shell.has(path)) return send(shell.get(path));
+    return route.fulfill(fixture.respond(request.method(), request.url(), request.postDataJSON()));
+  });
+  await page.goto(`${server.origin}/${fixture.workspace.slug}/agent-tasks`);
+  await page.getByRole('row').nth(3).waitFor();
+  await captureBuilderScreenshot(page, 'assigned-row-runs');
+  for (const { title } of runs) await page.getByRole('link', { name: title, exact: true }).waitFor();
+  await page.getByRole('link', { name: runs[0].title, exact: true }).click();
+  await page.getByRole('heading', { name: runs[0].title, exact: true }).waitFor();
+});
+
 test('task outcomes come first and connected-tool controls match the task state', { timeout: 180000 }, async t => {
   const server = await startBuiltApp();
   t.after(() => server.close());

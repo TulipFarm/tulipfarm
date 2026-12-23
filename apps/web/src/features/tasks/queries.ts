@@ -47,7 +47,7 @@ function parseAssignedRowPrompt(
   text: string,
 ): { tableName: string; tableId: string; rowId: string; title: string } | null {
   const header =
-    /^You are .+?, assigned to a row in the table "([^"]+)" \(table ([0-9a-f-]+), row ([0-9a-f-]+)\)\./i.exec(
+    /^You are .+?, assigned to a row in the table "(.+)" \((?:task [^,()]+, )?table ([0-9a-f-]+), row ([0-9a-f-]+)\)\./i.exec(
       text.trim(),
     );
   if (!header) return null;
@@ -259,7 +259,7 @@ export function useTaskSources(api: Api, after: string | undefined, exclude: str
               return {
                 kind: 'available' as const,
                 id: task.id,
-                title: history[0]?.text ?? 'Private task',
+                title: requestTitle(history),
                 sequence: history.at(-1)?.sequence ?? 0,
               };
             } catch (error) {
