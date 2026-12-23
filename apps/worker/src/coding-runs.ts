@@ -13,6 +13,7 @@ import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { errorAttributes, log } from '@tulipfarm/observability';
 import {
+  builtInPiConnection,
   codingRunLimitMs,
   createCodingRuns,
   missingPullRequest,
@@ -47,6 +48,7 @@ import {
   settleCodingObjective,
 } from '@tulipfarm/agents/coding-run-store';
 import type { SubscriptionCandidate, Subscriptions } from '@tulipfarm/integrations/subscriptions';
+import { codingMeter } from './coding-credits.ts';
 import { githubChatReads } from './github-composition.ts';
 import { reviewSubscribedPull } from './subscribed-review.ts';
 import {
@@ -283,7 +285,7 @@ export function codingRunServices(
         const resolved = resolvePiModel(model);
         return resolved?.status === 'ready'
           ? {
-              connectionId: 'built-in-pi',
+              connectionId: builtInPiConnection,
               ownerMembershipId: membershipId,
               token: resolved.token,
               piRoute: resolved.route,
@@ -316,6 +318,7 @@ export function codingRunServices(
       return 'unavailable';
     },
     preferences: (workspaceId, membershipId) => loadCodingPreferences(runtime, workspaceId, membershipId),
+    meter: input => codingMeter(runtime, input),
     builtInPiToken: () => process.env.ANTHROPIC_API_KEY?.trim() || null,
     github:
       options.github ??
@@ -682,6 +685,14 @@ export function createCodingRunActivities(
             branch,
             agent: call.agent,
             model: call.model ?? null,
+            meter:
+              services.meter?.({
+                workspaceId,
+                membershipId: actor.membershipId,
+                flow: { kind: 'task', id: taskId },
+                plan,
+                model: call.model ?? null,
+              }) ?? null,
             planToken: plan.token,
             piRoute: plan.piRoute,
             githubToken: account.token,
@@ -788,6 +799,14 @@ export function createCodingRunActivities(
                   branch: null,
                   memoryMiB: sizes.codingMemoryMiB,
                   cpuMillis: sizes.codingCpuMillis,
+                  meter:
+                    services.meter?.({
+                      workspaceId: input.workspaceId,
+                      membershipId: input.actor.membershipId,
+                      flow: { kind: 'task', id: input.taskId },
+                      plan,
+                      model: input.call.model ?? null,
+                    }) ?? null,
                   planToken: plan.token,
                   piRoute: plan.piRoute,
                   githubToken: account.token,
@@ -853,6 +872,14 @@ export function createCodingRunActivities(
             snapshotTemplate: warmSnapshot?.snapshotName ?? undefined,
             agent: input.call.agent,
             model: input.call.model ?? null,
+            meter:
+              services.meter?.({
+                workspaceId: input.workspaceId,
+                membershipId: input.actor.membershipId,
+                flow: { kind: 'task', id: input.taskId },
+                plan,
+                model: input.call.model ?? null,
+              }) ?? null,
             planToken: plan.token,
             piRoute: plan.piRoute,
             githubToken: account.token,

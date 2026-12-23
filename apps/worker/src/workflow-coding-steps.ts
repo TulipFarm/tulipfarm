@@ -450,6 +450,14 @@ export function createWorkflowCodingActivities(
         cpuMillis: machineSizes.codingCpuMillis,
         agent: job.agent,
         model,
+        meter:
+          services.meter?.({
+            workspaceId,
+            membershipId: found.membershipId,
+            flow: { kind: 'flow', id: runId },
+            plan,
+            model,
+          }) ?? null,
         planToken: plan.token,
         piRoute: plan.piRoute,
         githubToken: account.token,

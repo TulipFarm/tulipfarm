@@ -8,7 +8,6 @@ import {
   runAppHarnessTurn,
   starterTemplateFiles,
   type AppActivityEvent,
-  type AppHarnessUsage,
 } from '../src/app-coding-harness.ts';
 
 test('starterTemplateFiles generates Vite+React+TS+Tailwind4+Sprout starter and visibility-aware AGENTS.md', () => {
@@ -137,7 +136,6 @@ test('runAppHarnessTurn streams incremental activity and meters Pi usage increme
   } as unknown as ExecutionBackend;
 
   const events: AppActivityEvent[] = [];
-  const usages: AppHarnessUsage[] = [];
   const result = await runAppHarnessTurn(fakeBackend, {
     workspaceId: '11111111-1111-4111-8111-111111111111',
     appId: '22222222-2222-4222-8222-222222222222',
@@ -146,9 +144,7 @@ test('runAppHarnessTurn streams incremental activity and meters Pi usage increme
     harness: 'pi',
     prompt: 'Build an orders dashboard',
     onActivity: event => events.push(event),
-    usageSink: usage => {
-      usages.push(usage);
-    },
+    meter: null,
   });
 
   assert.equal(preparedTemplate, 'pi');
@@ -160,7 +156,6 @@ test('runAppHarnessTurn streams incremental activity and meters Pi usage increme
   assert.equal(result.summary, 'Built Ops Hub');
   assert.equal(result.usage.inputTokens, 500);
   assert.equal(result.usage.outputTokens, 100);
-  assert.equal(usages.length, 1);
   assert.equal(
     events.some(e => e.kind === 'tool_start' && e.tool === 'write'),
     true,

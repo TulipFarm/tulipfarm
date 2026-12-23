@@ -352,6 +352,7 @@ jobs:
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/background-usage-cost.integration.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/operation-samples.integration.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/coding-settings.integration.ts
+            pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/coding-credits.integration.ts
           ) & pids+=($!)
           (
             set -euo pipefail
