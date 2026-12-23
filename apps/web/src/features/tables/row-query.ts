@@ -24,14 +24,14 @@ export function useUrlDraft(current: string, commit: (draft: string) => void) {
   const [draft, setDraft] = useState(current);
   const inFlight = useRef<string[]>([]);
   useEffect(() => {
-    const own = inFlight.current.lastIndexOf(current);
-    inFlight.current = own < 0 ? [] : inFlight.current.slice(own + 1);
-    if (own < 0) setDraft(current);
+    const landed = inFlight.current.lastIndexOf(current);
+    inFlight.current = landed < 0 ? [] : inFlight.current.slice(landed + 1);
+    if (landed < 0) setDraft(current);
   }, [current]);
   const send = useEffectEvent(() => {
     const next = draft.trim();
     if (next === (inFlight.current.at(-1) ?? current).trim()) return;
-    inFlight.current.push(next);
+    inFlight.current = next === current ? [] : [...inFlight.current, next];
     commit(next);
   });
   useEffect(() => {

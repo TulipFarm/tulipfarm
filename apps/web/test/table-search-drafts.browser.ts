@@ -71,7 +71,7 @@ try {
   const validations = [];
   const translation = { connected: true, status: { status: 404, json: { error: 'translation-not-found' } } };
   const translations = [];
-  let admission = null;
+  let workspaceGate = null;
   await page.route('**/v1/**', async route => {
     const request = route.request(),
       path = new URL(request.url()).pathname;
@@ -83,9 +83,9 @@ try {
       };
     else if (path === '/v1/workspaces') json = [workspace];
     else if (path === '/v1/workspaces/acme') {
-      if (admission) {
-        admission.requested.resolve();
-        await admission.released.promise;
+      if (workspaceGate) {
+        workspaceGate.requested.resolve();
+        await workspaceGate.released.promise;
       }
       json = workspace;
     } else if (path.endsWith('/tables')) json = { tables: [], nextCursor: null };
@@ -215,14 +215,15 @@ try {
     'Lost access still reads as lost access',
   );
 
-  const typeWhileCommitting = async (field, committed, typed) => {
+  const typeWhileCommitting = async (field, committed, typed, holdFor = 0) => {
     const held = { requested: Promise.withResolvers(), released: Promise.withResolvers() };
     await field.waitFor();
-    admission = held;
+    workspaceGate = held;
     await field.fill(committed);
     await held.requested.promise;
     await field.fill(typed);
-    admission = null;
+    await delay(holdFor);
+    workspaceGate = null;
     held.released.resolve();
   };
   const settled = (field, expected) =>
@@ -263,6 +264,10 @@ try {
   await expectSearch(tableSearch, 'patients', 'Back restores the earlier search');
   await page.getByRole('button', { name: 'Clear search', exact: true }).last().click();
   await expectSearch(tableSearch, '', 'Clear search empties the box');
+  await typeWhileCommitting(tableSearch, 'owners', '', 400);
+  await expectSearch(tableSearch, '', 'Clearing while a search lands keeps the box empty');
+  await page.evaluate(() => history.pushState(null, '', '?q=owners'));
+  await expectSearch(tableSearch, 'owners', 'An abandoned search never blocks a later link to it');
 
   assert.deepEqual(errors, []);
   console.log(
