@@ -73,7 +73,12 @@ import { GitHubBatchError } from '@tulipfarm/github/batch-contracts';
 import type { createGitHubBatches } from '@tulipfarm/github/batches';
 import { proposeTableSchema, TableProposalError } from '@tulipfarm/tables/proposal-contracts';
 import { createChatTableProposals, tableReviewSummary } from './table-proposals.ts';
-import { chatRowReview, outsideContentBatchReply, proposalRepeatsWaitingCard } from './chat-row-guard.ts';
+import {
+  chatRowReview,
+  outsideContentBatchReply,
+  proposalRepeatsWaitingCard,
+  settleWrittenRowCards,
+} from './chat-row-guard.ts';
 import { guessedChatTable } from './chat-table-lookup.ts';
 import { createTableService } from '@tulipfarm/tables/service';
 import { executionCompatibility } from '@tulipfarm/tables/execution';
@@ -833,6 +838,16 @@ export function createChatTools(
                 input,
               );
               if (!('id' in result && 'digest' in result && result.status === 'pending')) return null;
+              for (const plan of input.plans)
+                if (plan.kind === 'records')
+                  await settleWrittenRowCards(
+                    tx,
+                    actor,
+                    origin.conversationId,
+                    callId,
+                    plan.tableId,
+                    plan.changes.filter(change => change.kind === 'create'),
+                  );
               return {
                 id: result.id,
                 digest: result.digest,
@@ -2656,6 +2671,15 @@ export function createChatTools(
                 { tableId: call.tableId, rowId: call.tool === 'rows.update' ? call.recordId : callId },
                 attachments,
               );
+            if (call.tool === 'rows.create' || call.tool === 'rows.create.batch')
+              await settleWrittenRowCards(
+                tx,
+                actor,
+                origin.conversationId,
+                callId,
+                call.tableId,
+                call.tool === 'rows.create.batch' ? call.rows : [call],
+              );
             return result;
           };
           const action = call.tool.startsWith('rows.create')
@@ -2669,7 +2693,8 @@ export function createChatTools(
             return z.record(z.string(), z.unknown()).parse(result);
           });
           if (applied && 'result' in applied) return applied.result;
-          if (!applied && trusted) return registry.invoke(context, call);
+          if (!applied && trusted && !(await isAutoWorkspace(runtime, workspaceId, actor)))
+            return registry.invoke(context, call);
           const automatic = applied
             ? null
             : await withHuman(runtime, workspaceId, actor, 'write', async tx =>

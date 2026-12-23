@@ -10,12 +10,14 @@ import { PageHeader } from '@tulipfarm/sprout/page-header';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { workspaceSkillDefinitionSchema } from '@tulipfarm/agents/workspace-skill-contracts';
 import { workspaceRoute } from '@/router';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { useTableWrite } from '@/features/tables/use-table-write';
 import { skillImportApi } from './import-api';
 
 export function CreateSkillPage() {
   const { workspace } = workspaceRoute.useRouteContext();
   const navigate = useNavigate();
+  const { auto } = useAutoReview(workspace.id);
   const api = useMemo(() => skillImportApi(workspace.id, true), [workspace.id]);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -40,7 +42,11 @@ export function CreateSkillPage() {
       <PageContent>
         <PageHeader
           title="Create skill"
-          description="Write a procedure, then review it before saving."
+          description={
+            auto
+              ? 'Write a procedure. It turns on when its safety review passes.'
+              : 'Write a procedure, then review it before saving.'
+          }
           back={{
             label: 'Back to skills',
             link: <Link to="/$workspaceSlug/skills" params={{ workspaceSlug: workspace.slug }} />,
@@ -138,7 +144,7 @@ export function CreateSkillPage() {
                   />
                 ),
               }}
-              note="Starts a safety review, which uses workspace credits when the review runs. The skill isn't saved or enabled until you approve it."
+              note={`Starts a safety review, which uses workspace credits when the review runs. ${auto ? 'The skill turns on by itself when it passes. You decide only if the review finds a risk.' : "The skill isn't saved or enabled until you approve it."}`}
             >
               {(write.state.kind === 'uncertain' || write.state.kind === 'rejected') && (
                 <div className="space-y-3">

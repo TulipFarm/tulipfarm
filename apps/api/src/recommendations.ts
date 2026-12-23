@@ -4,7 +4,8 @@ import { AccessDenied, lockAndResolveHuman, WorkspaceMembershipDenied } from '@t
 import { StorageUnavailableError, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import type { WorkspaceRuntime } from '@tulipfarm/workspaces/storage';
 import type { registerAuth } from './auth.ts';
-import { recommendationListSchema, readSavedRecommendations } from '@tulipfarm/recommendations';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
+import { recommendationListSchema, readSavedRecommendations, withoutReviewSteps } from '@tulipfarm/recommendations';
 import { requestSession } from './request-session.ts';
 
 export function registerRecommendations(
@@ -47,7 +48,16 @@ export function registerRecommendations(
       try {
         return await dependencies.runtime.transaction(params.data.workspaceId, commonCompatibility, async tx => {
           const actor = await lockAndResolveHuman(tx, session.user.id);
-          return readSavedRecommendations(tx, actor.membershipId);
+          const saved = await readSavedRecommendations(tx, actor.membershipId);
+          if (!(await isAutoMode(tx))) return saved;
+          return {
+            ...saved,
+            items: saved.items.map(item =>
+              item.action.kind === 'prompt'
+                ? { ...item, action: { ...item.action, prompt: withoutReviewSteps(item.action.prompt) } }
+                : item,
+            ),
+          };
         });
       } catch (cause) {
         if (cause instanceof WorkspaceMembershipDenied && cause.userId === session.user.id)

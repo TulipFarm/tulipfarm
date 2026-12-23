@@ -50,6 +50,7 @@ import {
   rowReviewPrefilter,
   tableCreationRequest as tableRequest,
 } from './row-review-request.ts';
+import { asksForPreview } from './hold-phrases.ts';
 import { createChatToolGuard } from './chat-tool-guard.ts';
 import { createFileJobGuard, fileListingEmpty, fileListingFailed, fileListingQuery } from './chat-file-jobs.ts';
 import { apiRefusedReply } from './api-call-guard.ts';
@@ -373,7 +374,10 @@ export async function inferWithTools(
   let outputProduced = false;
   const items: LoopItem[] = messages.map(turn => ({ kind: 'turn', turn }));
   const latest = [...messages].reverse().find(turn => turn.role === 'user');
-  let rowReviewCandidate = rowReviewPrefilter(sourceMessages.map(textTurn));
+  const latestSource = [...sourceMessages].reverse().find(turn => turn.role === 'user');
+  const rowReviewAllowed =
+    tools?.permissionMode !== 'auto' || asksForPreview(latestSource ? textTurn(latestSource).text : '');
+  let rowReviewCandidate = rowReviewAllowed ? rowReviewPrefilter(sourceMessages.map(textTurn)) : undefined;
   let request = rowReviewCandidate ?? (latest ? textTurn(latest).text : '');
   let rowReviewRequested = false;
   const fileRequest = latest ? textTurn(latest).text : '';
@@ -639,7 +643,10 @@ export async function inferWithTools(
       .flatMap(item => (item.kind === 'results' ? item.results : []))
       .reverse()
       .find(result => result.name === nativeToolName('skills.draft') && madeCard(result));
-    const status = draft && cardResult(draft)?.status;
+    const card = draft && cardResult(draft);
+    const status = card?.status;
+    if (card?.installsItself === true)
+      return "I've drafted the skill. It turns on by itself when its safety review passes. A card asks you only if the review finds a risk.";
     return status === 'ready'
       ? "I've drafted the skill, and it's ready for your review. Check the card, then select **Install and enable**."
       : status === 'pending-review' || status === 'reviewing'
@@ -1743,7 +1750,7 @@ export async function inferWithTools(
             noteSkillPreload('chat', dedupedOfficial, matchedIds, ordered);
           }
         }
-        if (!rowReviewCandidate) {
+        if (rowReviewAllowed && !rowReviewCandidate) {
           rowReviewCandidate = rowReviewPrefilter(
             sourceMessages.map(textTurn),
             inventory?.tables.map(table => table.name),
@@ -2601,7 +2608,7 @@ export async function inferWithTools(
         rowReviewIntentChecked = !rowReviewRequested;
         if (localCorrection) checked = { ...checked, ...localCorrection };
       }
-      if (checked.rowReviewRequested === true) rowReviewRequested = true;
+      if (rowReviewAllowed && checked.rowReviewRequested === true) rowReviewRequested = true;
       rowReviewMissing = rowReviewRequested && !rowReviewMade() && !rowReviewClarification(candidate, items);
       if (rowReviewMissing)
         checked = {

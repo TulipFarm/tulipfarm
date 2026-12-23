@@ -184,7 +184,7 @@ export function createGoogleOperations(options: {
     workspaceId: string,
     userId: string,
     proposalId: string,
-    approval: 'recorded' | 'confirmed' | 'auto',
+    approval: 'recorded' | 'confirmed' | 'auto' | 'person',
   ) {
     denyMcpEgress();
     const admit = (claim: boolean) =>
@@ -195,8 +195,10 @@ export function createGoogleOperations(options: {
         if (existing) return { kind: 'existing' as const, receipt: existing };
         const integration = await freshProposal(tx, actor, row);
         const recorded = await decision(tx, row.id);
-        if (approval === 'recorded') {
-          if (recorded !== 'approve') throw new GoogleLifecycleError('operation-approval-required');
+        if (approval === 'recorded' || approval === 'person') {
+          if (recorded === 'reject') throw new GoogleLifecycleError('operation-approval-required');
+          if (recorded !== 'approve' && (approval === 'recorded' || !(await isAutoMode(tx))))
+            throw new GoogleLifecycleError('operation-approval-required');
         } else {
           if (recorded === 'reject') throw new GoogleLifecycleError('operation-conflict');
           if (approval === 'auto' && recorded !== 'approve' && !(await isAutoMode(tx)))
@@ -544,6 +546,9 @@ export function createGoogleOperations(options: {
     },
     async execute(workspaceId: string, userId: string, proposalId: string) {
       return runProposal(workspaceId, userId, proposalId, 'recorded');
+    },
+    async executeForPerson(workspaceId: string, userId: string, proposalId: string) {
+      return runProposal(workspaceId, userId, proposalId, 'person');
     },
     async executeConfirmed(workspaceId: string, userId: string, proposalId: string) {
       return runProposal(workspaceId, userId, proposalId, 'confirmed');

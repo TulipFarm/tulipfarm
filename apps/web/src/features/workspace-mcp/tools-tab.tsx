@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
 import { SearchField } from '@tulipfarm/sprout/search-field';
@@ -39,6 +40,7 @@ export function McpToolsTab({
   blocked: boolean;
   refresh: () => Promise<void>;
 }) {
+  const { auto } = useAutoReview(api.workspaceId);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [pending, setPending] = useState<Tool[] | null>(null);
@@ -129,7 +131,9 @@ export function McpToolsTab({
     {
       id: 'changes',
       title: 'Changes data',
-      note: 'Asks you in chat first, unless you choose otherwise',
+      note: auto
+        ? 'Runs on its own in Auto mode. Your choices here apply when Auto is off'
+        : 'Asks you in chat first, unless you choose otherwise',
       tools: matches.filter(tool => usable(tool) && !tool.readOnly),
     },
     {

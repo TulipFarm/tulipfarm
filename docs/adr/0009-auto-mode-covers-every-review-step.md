@@ -16,6 +16,9 @@ Status: accepted
 - A package installs after its last required answer. New workflows start active, and an edited workflow that was running keeps running.
 - An agent that takes a Slack channel from another agent does so without a second confirmation, and Bud names the replaced agent.
 - When several teams could give an agent access to a table, the agent author picks one instead of asking.
+- The Google, Jira, Confluence and Trello screens send a write when the person submits it. Pressing the button is the approval of that exact action, so the server accepts it without a recorded decision. A rejected action never runs, and agents use a separate path that keeps the person's request to preview or wait.
+- A waiting row card is settled when the same rows are written another way, so it cannot add them twice.
+- Saved agents and workflow steps receive `permissionMode` too.
 - A chat's own earlier table changes no longer block its next ones. Another chat's change still does. Reading a table waits up to 20 seconds for a change the same chat queued.
 
 ## Not affected

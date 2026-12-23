@@ -424,7 +424,7 @@ export function ConversationDetail({
         revision: selected.revision,
         name:
           selected.id === 'agent-authoring'
-            ? 'Set up an agent for review'
+            ? 'Set up an agent'
             : selected.id === 'workflow-authoring'
               ? 'Draft a workflow'
               : 'Create a reusable skill',

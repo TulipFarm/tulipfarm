@@ -13,6 +13,7 @@ export function useWorkflowHandoff(
   workspaceId: string,
   requested: boolean,
   workflowId: string | null,
+  auto: boolean,
 ): WorkflowHandoff {
   const read = useWorkflowDefinition(workspaceId, requested ? workflowId : null);
   if (!requested) return null;
@@ -24,7 +25,7 @@ export function useWorkflowHandoff(
   return {
     kind: 'ready',
     reference: { kind: 'definition', workflowId, revision: detail.revision },
-    prompt: `Help me edit workflow "${detail.definition.name}" (workflow ID ${workflowId}, saved revision ${detail.revision}). Read its complete definition with workflows.read, ask what I want to change, and preserve all unrelated settings and steps. Prepare the change for my review; do not save or activate it without approval.`,
+    prompt: `Help me edit workflow "${detail.definition.name}" (workflow ID ${workflowId}, saved revision ${detail.revision}). Read its complete definition with workflows.read, ask what I want to change, and preserve all unrelated settings and steps. ${auto ? 'Then save the change.' : 'Prepare the change for my review; do not save or activate it without approval.'}`,
   };
 }
 export function WorkflowHandoffNotice({ handoff }: { handoff: WorkflowHandoff }) {

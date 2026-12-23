@@ -185,6 +185,14 @@ test('chat row writes after untrusted content become member-approved review draf
   const decide = (actor, chatId, draft, decision, commandId = randomUUID()) =>
     drafts.decide(w.id, actor.userId, chatId, draft.draftId, { commandId, digest: draft.digest, decision });
 
+  const decisions = async draftId =>
+    (
+      await f.db.platform.query(
+        `SELECT input->>'decision' AS decision, outcome->>'kind' AS kind FROM ${f.table('tf_chat_authoring_decisions')} WHERE draft_id=$1`,
+        [draftId],
+      )
+    ).rows;
+
   await t.test('auto mode writes rows without a card in every chat situation', async t => {
     await reviewMode('auto');
     const batch = (prefix, count, target = table) => ({
@@ -242,14 +250,76 @@ test('chat row writes after untrusted content become member-approved review draf
       });
       assert.equal(result.status, 'review-required');
       assert.deepEqual(await live(), before);
-      const repeated = await chatTool(createCall('auto review first'), [], { chatId, message: 'Add a row to Notes.' });
-      assert.equal(repeated.result.error, 'approval-pending');
-      assert.deepEqual(await live(), before);
       const other = await chatTool(createCall('auto next'), [], { chatId, message: 'Add another row to Notes.' });
       assert.ok(other.result.token, JSON.stringify(other.result));
+      assert.equal((await decisions(result.draftId)).length, 0);
       await decide(owner, chatId, result, 'dismiss');
       const dismissed = await chatTool(createCall('auto review first'), [], { chatId, message: 'Tidy up Notes.' });
       assert.equal(dismissed.result.error, 'rows-already-added');
+    });
+    await t.test('adding the rows of a waiting card settles it so they cannot be added twice', async () => {
+      const before = (await live()).length;
+      const { chatId, result: card } = await chatTool(createCall('auto settled'), [], {
+        message: 'Let me review it first, then add the row to Notes.',
+      });
+      assert.equal(card.status, 'review-required');
+      const added = await chatTool(createCall('auto settled'), [], { chatId, message: 'Looks good, add it to Notes.' });
+      assert.ok(added.result.token, JSON.stringify(added.result));
+      assert.equal((await live()).length - before, 1);
+      assert.deepEqual(await decisions(card.draftId), [{ decision: 'workspace-policy', kind: 'dismissed' }]);
+      await assert.rejects(decide(owner, chatId, card, 'approve'));
+      assert.equal((await live()).length - before, 1);
+    });
+    await t.test('adding some rows of a waiting card settles it and the others can still be added', async () => {
+      const before = (await live()).length;
+      const { chatId, result: card } = await chatTool(batch('auto partly', 3), [], {
+        message: 'Let me review them first, then add the rows to Notes.',
+      });
+      assert.equal(card.status, 'review-required');
+      const [first, ...others] = batch('auto partly', 3).rows;
+      const added = await chatTool({ ...createCall('auto partly'), values: first.values }, [], {
+        chatId,
+        message: 'Add just the first one to Notes.',
+      });
+      assert.ok(added.result.token, JSON.stringify(added.result));
+      assert.deepEqual(await decisions(card.draftId), [{ decision: 'workspace-policy', kind: 'dismissed' }]);
+      await assert.rejects(decide(owner, chatId, card, 'approve'));
+      const rest = await chatTool({ ...batch('auto partly', 3), rows: others }, [], {
+        chatId,
+        message: 'Now add the other two to Notes.',
+      });
+      assert.equal(rest.result.error, undefined, JSON.stringify(rest.result));
+      assert.equal((await live()).length - before, 3);
+    });
+    await t.test('a table proposal that adds the rows of a waiting card settles it', async () => {
+      const { chatId, result: card } = await chatTool(createCall('auto proposed'), [], {
+        message: 'Let me review it first, then add the row to Notes.',
+      });
+      assert.equal(card.status, 'review-required');
+      const call = {
+        tool: 'tables.propose',
+        input: JSON.stringify({
+          plans: [
+            {
+              kind: 'records',
+              tableId: table.tableId,
+              dependsOn: [],
+              expectedRevision: table.revision,
+              changes: [{ kind: 'create', recordId: randomUUID(), values: createCall('auto proposed').values }],
+            },
+          ],
+        }),
+      };
+      const { result } = await chatTool(call, [], {
+        chatId,
+        message: 'Looks good, add it to Notes.',
+        invoke: context =>
+          createChatTools(context.runtime, {
+            privateBud: { link: async () => 'https://app.example.test/tables/notes' },
+          }).invokeWithSources(context, call),
+      });
+      assert.equal(result.decision, 'workspace-policy', JSON.stringify(result));
+      assert.deepEqual(await decisions(card.draftId), [{ decision: 'workspace-policy', kind: 'dismissed' }]);
     });
     await t.test('ask mode keeps the card', async () => {
       await reviewMode('ask');

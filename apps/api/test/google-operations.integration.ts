@@ -57,6 +57,9 @@ test('Google HTTP caller separates authenticated owner approval and never accept
       assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
       return value;
     }
+    const reviewMode = mode =>
+      f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode=$1 WHERE id=1`, [mode]);
+    await reviewMode('legacy');
     const write = { commandId: randomUUID(), operation: { kind: 'docs.documents.create', title: 'Owner approved' } };
     const dummy = randomUUID();
     for (const [path, method, body] of [
@@ -160,6 +163,27 @@ test('Google HTTP caller separates authenticated owner approval and never accept
       payload: { ...write, padding: 'x'.repeat(2_101_248) },
     });
     assert.equal(oversized.statusCode, 413);
+    const writes = () => f.calls.filter(call => call.method === 'POST').length;
+    const propose = title =>
+      request('/proposals', 'POST', { commandId: randomUUID(), operation: { kind: 'docs.documents.create', title } });
+    await reviewMode('auto');
+    const direct = await propose('Sent on submit');
+    const sent = writes();
+    await request(`/proposals/${direct.id}/execute`, 'POST', undefined, 404, { cookie: 'session=admin' });
+    await assert.rejects(f.factory(f.runtime).execute(f.workspace.id, f.member.userId, direct.id), {
+      message: 'operation-approval-required',
+    });
+    assert.equal(writes(), sent);
+    assert.equal((await request(`/proposals/${direct.id}/execute`, 'POST')).status, 'succeeded');
+    assert.equal((await request(`/proposals/${direct.id}/execute`, 'POST')).status, 'succeeded');
+    assert.equal(writes(), sent + 1);
+    const rejected = await propose('Rejected');
+    await request(`/proposals/${rejected.id}/decision`, 'POST', { digest: rejected.digest, decision: 'reject' });
+    await request(`/proposals/${rejected.id}/execute`, 'POST', undefined, 409);
+    await reviewMode('legacy');
+    const waiting = await propose('Waits in Ask');
+    await request(`/proposals/${waiting.id}/execute`, 'POST', undefined, 409);
+    assert.equal(writes(), sent + 1);
     assert.equal(JSON.stringify(app.swagger()).includes('decideGoogleProposalV1'), true);
     assert.equal(JSON.stringify(app.swagger()).includes('listGoogleProposalsV1'), true);
   } finally {

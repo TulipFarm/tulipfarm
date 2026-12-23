@@ -81,6 +81,7 @@ test('operation HTTP contracts authenticate exact approval separately from runti
           );
       }
     });
+    await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='legacy' WHERE id=1`);
     let proposal;
     await t.test('read succeeds without approval; proposed writes require exact authenticated decision', async () => {
       const read = await request(
@@ -134,6 +135,36 @@ test('operation HTTP contracts authenticate exact approval separately from runti
       assert.deepEqual(await request({ method: 'POST', url: `${root}/execute` }, 200), result);
       assert.equal(f.providerCalls.length, count);
       assert.equal((await request({ url: root }, 200)).receipt.status, 'succeeded');
+    });
+    await t.test('Auto runs what the person submits, never a rejected action, and Ask still waits', async () => {
+      const reviewMode = mode =>
+        f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode=$1 WHERE id=1`, [mode]);
+      const propose = () =>
+        request(
+          { method: 'POST', url: `${base}/operations/proposals`, payload: { ...write, commandId: randomUUID() } },
+          200,
+        );
+      const execute = (proposal, status) =>
+        request({ method: 'POST', url: `${base}/operations/proposals/${proposal.id}/execute` }, status);
+      await reviewMode('auto');
+      const direct = await propose();
+      assert.equal(direct.decision, null);
+      await assert.rejects(f.operations.execute(f.one.id, f.member.userId, direct.id), /operation-approval-required/);
+      assert.equal((await execute(direct, 200)).status, 'succeeded');
+      const rejected = await propose();
+      await request(
+        {
+          method: 'POST',
+          url: `${base}/operations/proposals/${rejected.id}/decision`,
+          payload: { digest: rejected.digest, decision: 'reject' },
+        },
+        200,
+      );
+      const count = f.providerCalls.length;
+      await execute(rejected, 409);
+      await reviewMode('legacy');
+      await execute(await propose(), 409);
+      assert.equal(f.providerCalls.length, count);
     });
     await t.test('input contracts reject arbitrary dispatch, credentials, source overrides, and coercion', async () => {
       for (const operation of [

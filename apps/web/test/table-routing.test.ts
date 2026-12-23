@@ -147,4 +147,9 @@ test('table chat handoffs keep a typed intent and table ID while dropping malfor
     tableHandoffPrompt('add-rows', { id: tableId, label: null, revision: null }),
     `Help me add rows to this table (table ID ${tableId}). Read its current fields first, ask which rows I want to add, then prepare them for my review.`,
   );
+  for (const intent of ['edit-table', 'add-rows', 'add-status'])
+    assert.doesNotMatch(
+      tableHandoffPrompt(intent, { id: tableId, label: 'Contacts', revision: 'r7' }, true),
+      /review|propose|approv/i,
+    );
 });
