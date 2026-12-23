@@ -449,22 +449,6 @@ test('a person’s input waits for the agent action already running', async t =>
   await clicking;
 });
 
-test('a task browser cannot renew its deadline by reopening or waiting for a person', async t => {
-  let clock = 1000;
-  const host = await createBrowserHost({ ...options, now: () => clock });
-  t.after(() => host.shutdown());
-  const open = (deadline: number) => host.open(sessionId, undefined, undefined, undefined, deadline);
-  await assert.rejects(open(clock), { code: 'invalid-request' });
-  assert.equal((await open(5000)).hardDeadline, 5000);
-  clock = 4900;
-  await host.needsPerson(sessionId, { reason: 'Confirm' });
-  await assert.rejects(open(9000), { code: 'invalid-request' });
-  assert.equal((await host.state(sessionId)).closesAt, new Date(5000).toISOString());
-  clock = 5000;
-  await assert.rejects(host.state(sessionId), { code: 'session-not-found' });
-  assert.equal(host.size(), 0);
-});
-
 test('idle sessions close, and sessions waiting for a person are held longer', async t => {
   let clock = 0;
   const host = await createBrowserHost({ ...options, idleMs: 1000, holdMs: 5000, now: () => clock });

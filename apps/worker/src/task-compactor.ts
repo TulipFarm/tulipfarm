@@ -54,7 +54,6 @@ export function taskCompactor(
               const admitted = await runtime.transaction(fence.workspaceId, commonCompatibility, tx =>
                 reserveCredits(tx, {
                   id,
-                  taskId: fence.taskId,
                   flowId: fence.flowId,
                   modelId: price.modelId,
                   agentId: null,

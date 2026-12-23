@@ -91,13 +91,11 @@ export function createBrowserHostServer(host: BrowserHost, token: string): Serve
     if (url.pathname === '/health' && method === 'GET') return send(response, 200, { ok: true, sessions: host.size() });
     if (!authorized(request, token)) return send(response, 401, { error: 'invalid-request', message: 'Unauthorized' });
 
-    const bounded = url.pathname === '/v1/bounded-sessions';
-    if ((url.pathname === '/v1/sessions' || bounded) && method === 'POST') {
-      const { sessionId, allowedSites, workspaceId, hardDeadline } = parse(browserOpenSchema, await readJson(request));
-      if (bounded && hardDeadline === undefined) return send(response, 400, { error: 'invalid-request' });
+    if (url.pathname === '/v1/sessions' && method === 'POST') {
+      const { sessionId, allowedSites, workspaceId } = parse(browserOpenSchema, await readJson(request));
       const ended = new AbortController();
       response.once('close', () => ended.abort());
-      return send(response, 200, await host.open(sessionId, allowedSites, workspaceId, ended.signal, hardDeadline));
+      return send(response, 200, await host.open(sessionId, allowedSites, workspaceId, ended.signal));
     }
     const match = /^\/v1\/sessions\/([^/]+)(?:\/([a-z-]+))?$/.exec(url.pathname);
     const download = /^\/v1\/sessions\/([^/]+)\/downloads\/([^/]+)$/.exec(url.pathname);
