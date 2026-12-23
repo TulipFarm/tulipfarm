@@ -784,6 +784,7 @@ export function createTableService(
         revision: row.revision,
         definition: row.definition,
         appliedAt: row.appliedAt,
+        status: query.archived ? ('archived' as const) : ('active' as const),
         recordCount: recordCount ?? (await countUpTo(tx, table(tx, row.physical_table), [])),
         ...(row.table_id === memberTableId ? { systemKind: 'workspace-members' as const } : {}),
         ...(row.table_id === tasksTableId ? { systemKind: 'tasks' as const } : {}),

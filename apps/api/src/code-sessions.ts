@@ -1,3 +1,7 @@
+import { isByokProvider, planModelOfFamily } from '@tulipfarm/config';
+import { workspaceCodingModel } from '@tulipfarm/agents/coding-settings';
+import { codingAgentOfModel } from '@tulipfarm/agents/coding-settings-contracts';
+import { resolvePiModel } from '@tulipfarm/agents/pi-model';
 import { PassThrough } from 'node:stream';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -153,10 +157,27 @@ export function createCodeSessionService(options: {
         copilot: 'copilot',
         pi: null,
       } as const;
-      const hasBuiltInPi = Boolean(process.env.ANTHROPIC_API_KEY?.trim()) || devSessionsAllowed();
+      const workspaceModel = await runtime.transaction(workspaceId, commonCompatibility, workspaceCodingModel);
+      const workspacePlan = workspaceModel ? planModelOfFamily(workspaceModel) : null;
+      const hasPiDefault = workspacePlan
+        ? isByokProvider(workspacePlan.provider) &&
+          (await subscriptions.eligible(workspaceId, workspacePlan.provider, actor.membershipId, 'coding')).some(
+            candidate =>
+              candidate.connectionId
+                .replaceAll('-', '')
+                .toLowerCase()
+                .startsWith(workspacePlan.connectionPrefix ?? ''),
+          )
+        : workspaceModel !== null && resolvePiModel(workspaceModel)?.status === 'ready';
+      const hasBuiltInPi = Boolean(process.env.ANTHROPIC_API_KEY?.trim()) || devSessionsAllowed() || hasPiDefault;
 
+      const workspaceAgent = workspaceModel ? codingAgentOfModel(workspaceModel) : null;
+      const defaultFirst =
+        workspaceAgent && (workspaceAgent !== 'pi' || hasPiDefault)
+          ? [workspaceAgent, ...codingAgents.filter(agent => agent !== workspaceAgent)]
+          : codingAgents;
       const agents = await Promise.all(
-        codingAgents.map(async agent => {
+        defaultFirst.map(async agent => {
           const provider = providerByAgent[agent];
           const plan =
             provider && (await subscriptions.eligible(workspaceId, provider, actor.membershipId, 'coding'))[0];

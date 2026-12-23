@@ -102,8 +102,8 @@ export async function reviewSubscribedPull(
   if (
     !owner ||
     !repo ||
-    call.agent !== input.call.agent ||
-    call.model !== input.call.model ||
+    (call.agent !== undefined && call.agent !== input.call.agent) ||
+    (call.model !== undefined && call.model !== input.call.model) ||
     call.githubAccount !== input.call.githubAccount ||
     call.repository !== input.call.repository
   )

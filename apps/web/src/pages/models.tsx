@@ -15,6 +15,7 @@ import { FallbackRule } from '@/features/models/fallback-rule';
 import { CompactionPolicySection } from '@/features/models/compaction-policy';
 import { ModelAvailability } from '@/features/models/availability';
 import { ModelSetupLink } from '@/features/models/model-setup';
+import { CodingSettingsSection } from '@/features/models/coding-settings';
 import { ImageSettingsSection } from '@/features/models/image-settings';
 import { ProviderPanel } from '@/features/models/provider-panel';
 import { familyPlan } from '@/features/models/chatgpt-plan-api';
@@ -175,6 +176,15 @@ function WorkspaceModels({ workspaceId, userId }: { workspaceId: string; userId:
         {source === 'keys' && <ApiKeysPane workspaceId={workspaceId} />}
         {source.startsWith('plan:') && (
           <SharedPlanPane workspaceId={workspaceId} connectionId={source.slice('plan:'.length)} />
+        )}
+        {source === 'coding' && snapshot && !concealed && (
+          <CodingSettingsSection
+            key={`${workspaceId}:${snapshot.membership.membershipId}:${snapshot.membership.role}`}
+            workspaceId={workspaceId}
+            admin={admin}
+            writable={writable}
+            accessVersion={accessVersion}
+          />
         )}
         {source === 'compaction' && snapshot && !concealed && (
           <CompactionPolicySection

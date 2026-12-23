@@ -4,7 +4,7 @@ import { workspaceModelsRoute } from '@/router';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { BrandIcon, type Brand } from '@tulipfarm/sprout/brand-icon';
 import { Button } from '@tulipfarm/sprout/button';
-import { ImageIcon, KeyIcon, MinimizeIcon } from '@tulipfarm/icons';
+import { CodeIcon, ImageIcon, KeyIcon, MinimizeIcon } from '@tulipfarm/icons';
 import { isByokProvider } from './byok-plan-api';
 import { usePlanFee } from './use-model-catalog';
 import { useChatGptConnection, useTokenConnection } from './plan-connections';
@@ -28,6 +28,7 @@ export type ModelSource =
   | 'claude'
   | 'copilot'
   | 'keys'
+  | 'coding'
   | 'compaction'
   | 'images'
   | `plan:${string}`;
@@ -223,6 +224,14 @@ export function ModelSources({
           )}
         </RailGroup>
         <RailGroup label="Settings">
+          {item(
+            'coding',
+            <Tile>
+              <CodeIcon size="sm" aria-hidden="true" />
+            </Tile>,
+            'Coding',
+            'Default coding model',
+          )}
           {item(
             'compaction',
             <Tile>

@@ -20,14 +20,13 @@ import {
   advanceCodeSessionStage,
   appendCodeSessionTerminalChunk,
   codeSessionCompatibility,
-  getMemberCodeSettingsInTx,
   openCodeSessionRequest,
   readCodeSessionRequestForWorker,
   readCodeSessionSystem,
   recordCodeSessionStep,
 } from '@tulipfarm/agents/code-session-store';
-import { planRequiredMessage, resolveCodingPlan, runCodingJob } from '@tulipfarm/agents/coding-runs';
-import { codingAgentLabels, type CodingAgent } from '@tulipfarm/agents/coding-run-contracts';
+import { planRequiredMessage, resolveCodingChoice, runCodingJob } from '@tulipfarm/agents/coding-runs';
+import { codingAgentLabels, codingAgents, type CodingAgent } from '@tulipfarm/agents/coding-run-contracts';
 import { codingRunServices } from './coding-runs.ts';
 import { agentDefinitionSchema } from '@tulipfarm/agents/contracts';
 import { githubChatReads } from './github-composition.ts';
@@ -239,6 +238,19 @@ export function createCodeSessionActivities(
   const services = codingRunServices(runtime);
   let reads: ReturnType<typeof githubChatReads> | undefined;
 
+  const resolveSessionChoice = async (
+    workspaceId: string,
+    membershipId: string,
+    agent: CodingAgent,
+    model?: string | null,
+  ) => {
+    const request = { workspaceId, membershipId, agents: codingAgents };
+    const choice = await resolveCodingChoice(services, { ...request, agent, model });
+    if (choice.plan || agent === 'pi' || !coding?.backend.descriptor.templates?.includes('pi')) return choice;
+    const pi = await resolveCodingChoice(services, { ...request, agent: 'pi' });
+    return pi.plan ? pi : choice;
+  };
+
   const resolveTeamGitHubToken = async (
     workspaceId: string,
     session: Awaited<ReturnType<typeof readCodeSessionSystem>>,
@@ -341,21 +353,17 @@ export function createCodeSessionActivities(
         return { outcome, activeMs: Date.now() - startedAt };
       }
 
-      let effectiveAgent: CodingAgent = session.agent;
-      let plan = await resolveCodingPlan(services, workspaceId, session.ownerMembershipId, effectiveAgent);
-      if (!plan && effectiveAgent !== 'pi' && (coding.backend.descriptor.templates ?? []).includes('pi')) {
-        const piPlan = await resolveCodingPlan(services, workspaceId, session.ownerMembershipId, 'pi');
-        if (piPlan) {
-          effectiveAgent = 'pi';
-          plan = piPlan;
-          await appendCodeSessionTerminalChunk(runtime, workspaceId, {
-            sessionId,
-            stage,
-            stream: 'system',
-            chunk: `[${stage}] No ${codingAgentLabels[session.agent]} plan connected — falling back to built-in ${codingAgentLabels.pi}.`,
-          });
-        }
+      const choice = await resolveSessionChoice(workspaceId, session.ownerMembershipId, session.agent);
+      const effectiveAgent = choice.agent;
+      if (effectiveAgent !== session.agent) {
+        await appendCodeSessionTerminalChunk(runtime, workspaceId, {
+          sessionId,
+          stage,
+          stream: 'system',
+          chunk: `[${stage}] No ${codingAgentLabels[session.agent]} plan connected — falling back to built-in ${codingAgentLabels.pi}.`,
+        });
       }
+      const { plan } = choice;
       if (!plan) {
         const reason = planRequiredMessage(session.agent);
         await appendCodeSessionTerminalChunk(runtime, workspaceId, {
@@ -426,10 +434,6 @@ export function createCodeSessionActivities(
             ? session.sessionBranch
             : session.baseBranch;
       const commitMessage = `${session.title}\n\n${CODE_SESSION_COMMIT_TRAILER}`;
-      const memberSettings = await runtime.transaction(workspaceId, codeSessionCompatibility, tx =>
-        getMemberCodeSettingsInTx(tx, session.ownerMembershipId),
-      );
-      const configuredModel = memberSettings.agentModels[effectiveAgent] ?? null;
       const heartbeatTimer = setInterval(() => {
         Context.current().heartbeat({ stage, sessionId });
       }, 30_000);
@@ -448,8 +452,9 @@ export function createCodeSessionActivities(
             memoryMiB: machineSizes.codingMemoryMiB,
             cpuMillis: machineSizes.codingCpuMillis,
             agent: effectiveAgent,
-            model: configuredModel,
+            model: choice.model,
             planToken: plan.token,
+            piRoute: plan.piRoute,
             githubToken: github.token,
             ...(stage === 'code'
               ? {
@@ -696,15 +701,14 @@ export function createCodeSessionActivities(
           });
           continue;
         }
-        let reviewAgent: CodingAgent = reviewer.agent;
-        let plan = await resolveCodingPlan(services, workspaceId, session.ownerMembershipId, reviewAgent);
-        if (!plan && reviewAgent !== 'pi' && (coding.backend.descriptor.templates ?? []).includes('pi')) {
-          const piPlan = await resolveCodingPlan(services, workspaceId, session.ownerMembershipId, 'pi');
-          if (piPlan) {
-            reviewAgent = 'pi';
-            plan = piPlan;
-          }
-        }
+        const choice = await resolveSessionChoice(
+          workspaceId,
+          session.ownerMembershipId,
+          reviewer.agent,
+          reviewer.model,
+        );
+        const reviewAgent = choice.agent;
+        const { plan } = choice;
         if (!plan) {
           verdicts.push({
             reviewerAgent: reviewer.agent,
@@ -738,8 +742,9 @@ export function createCodeSessionActivities(
               memoryMiB: machineSizes.codingMemoryMiB,
               cpuMillis: machineSizes.codingCpuMillis,
               agent: reviewAgent,
-              model: reviewer.model ?? null,
+              model: choice.model,
               planToken: plan.token,
+              piRoute: plan.piRoute,
               githubToken: github.token,
             },
             Context.current().cancellationSignal,

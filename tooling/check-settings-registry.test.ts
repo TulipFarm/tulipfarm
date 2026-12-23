@@ -231,6 +231,17 @@ test('every declared variable is still read', () => {
   assert.deepEqual(unused, [], 'Remove these variables from packages/config/src/settings.ts or restore their readers');
 });
 
+test('the storage worker reads every secret it is given from a file', () => {
+  const source = readFileSync(join(root, 'apps/storage-worker-rs/src/config.rs'), 'utf8');
+  const list = source.match(/const SECRET_FILE_VARS: &\[&str\] = &\[([^\]]*)\];/)?.[1];
+  assert.ok(list, 'SECRET_FILE_VARS not found');
+  const names = new Set([...list.matchAll(/"([A-Z0-9_]+)"/g)].map(match => match[1]));
+  const missing = settings
+    .filter(setting => setting.secret && setting.services.includes('storage-worker') && !names.has(setting.name))
+    .map(setting => setting.name);
+  assert.deepEqual(missing, []);
+});
+
 test('documents generated from the settings registry are current', () => {
   const stale = 'is stale: run pnpm config:docs';
   assert.equal(
