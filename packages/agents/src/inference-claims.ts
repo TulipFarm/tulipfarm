@@ -75,7 +75,14 @@ const toolErrorCode = (output: string) => {
     return undefined;
   }
 };
-export function unfinishedReplyFor(items: readonly LoopItem[]): string {
+const appBuildResultSchema = z.object({ status: z.string(), buildId: z.string().optional() });
+const stopSentences = {
+  limit: 'I ran out of steps before I had a complete answer.',
+  unconfirmed: "I couldn't confirm the result.",
+  'plan-not-saved': "The plan wasn't saved.",
+  'file-not-saved': "The file wasn't saved.",
+};
+export function unfinishedReplyFor(items: readonly LoopItem[], stop: keyof typeof stopSentences): string {
   const outcomes = new Map<string, string | undefined>();
   let changed = false;
   const setupCommands = new Map<string, string>();
@@ -109,7 +116,11 @@ export function unfinishedReplyFor(items: readonly LoopItem[]): string {
           else if (code !== 'repeated-tool-failure' || !missingLookup) onlyLookup = false;
         } else if (isWorkTool(result.name) || code || result.error) onlyLookup = false;
         if (confirmedWrite(result)) changed = true;
-        const label = activityByNativeName.get(result.name);
+        const appRun = appBuildTools.has(result.name)
+          ? appBuildResultSchema.safeParse(toolResultValue(result.output)).data
+          : undefined;
+        if (appRun?.status === 'failed') code ??= 'build-failed';
+        const label = appRun?.buildId ? toolActivityLabels[buildTool] : activityByNativeName.get(result.name);
         if (!label) continue;
         outcomes.delete(label);
         outcomes.set(label, code === 'rows-already-added' ? undefined : code);
@@ -128,9 +139,7 @@ export function unfinishedReplyFor(items: readonly LoopItem[]): string {
           : 'failed';
   return [
     "I couldn't finish this request.",
-    failed.length
-      ? `${failed.map(([label, code]) => `${label} ${cause(code)}`).join('. ')}.`
-      : 'I ran out of steps before I had a complete answer.',
+    failed.length ? `${failed.map(([label, code]) => `${label} ${cause(code)}`).join('. ')}.` : stopSentences[stop],
     incompleteSetup
       ? 'The agent instructions were saved, but setup is incomplete.'
       : savedAgent
@@ -378,6 +387,7 @@ export function unbackedWriteClaim(candidate: string, wrote: boolean, fileClaims
 
 // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
 export const buildTool = 'apps.preview.build';
+const appBuildTools = new Set([buildTool, 'apps.code.run'].map(nativeToolName));
 const appTools = {
   public: `apps.code.run, apps.status, apps.files.list, apps.files.read, apps.files.write, apps.files.delete and ${buildTool}`,
   private: `apps.code.run, apps.status, apps.files.list, apps.files.read, apps.files.write, apps.files.delete and ${buildTool}`,

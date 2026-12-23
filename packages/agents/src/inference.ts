@@ -1584,6 +1584,9 @@ export async function inferWithTools(
     rowWriteRetried = false;
     return true;
   };
+  const limitReached = () => calls >= toolCallLimit || fileJob.remainingCalls === 0;
+  const unfinished = (reason: 'unconfirmed' | 'plan-not-saved' | 'file-not-saved') =>
+    unfinishedReplyFor(items, limitReached() ? 'limit' : reason);
   for (let step = 0; ; step++) {
     if (apiStopped || guard.apiStoppingReply) {
       toolBudgetSpent(guard.apiLimitReached ? 'tool-limit' : 'tool-rejections');
@@ -1593,12 +1596,7 @@ export async function inferWithTools(
     const settledBefore = await settledTables();
     if (settledBefore.length) noteSettledTables(settledBefore);
     const finalizing =
-      calls >= toolCallLimit ||
-      fileJob.remainingCalls === 0 ||
-      fileJob.stopped ||
-      guard.stalled ||
-      guard.writeFailuresSpent ||
-      rejectionsSpent;
+      limitReached() || fileJob.stopped || guard.stalled || guard.writeFailuresSpent || rejectionsSpent;
     if (fileJob.needsListing && !fileJob.saved && !finalizing) {
       const call = { tool: 'files.list' as const };
       calls++;
@@ -1647,7 +1645,7 @@ export async function inferWithTools(
           : guard.stalled || guard.writeFailuresSpent
             ? toolLoopReply
             : toolLimitReply;
-    if (finalizing && planCreationAttempted && !planCreated) return finish(unfinishedReplyFor(items), true);
+    if (finalizing && planCreationAttempted && !planCreated) return finish(unfinished('plan-not-saved'), true);
     const lastResults = [...items].reverse().find(item => item.kind === 'results');
     const readBlocked =
       lastResults?.kind === 'results' &&
@@ -2606,7 +2604,7 @@ export async function inferWithTools(
             const failureReply = fileJob.checkerFailedReply(candidate);
             if (failureReply) return finish(failureReply, true);
           }
-          if (planCreationAttempted && !planCreated) return finish(unfinishedReplyFor(items), true);
+          if (planCreationAttempted && !planCreated) return finish(unfinished('plan-not-saved'), true);
           const safeUnchecked =
             !directoryLeak &&
             (!rowReviewCheckNeeded || !localCorrection) &&
@@ -2634,7 +2632,7 @@ export async function inferWithTools(
           !fileJob.attempted &&
           (checked.status === 'completed' || checked.status === 'continue')
         ) {
-          if (finalizing || completionCorrections++ >= 2) return finish(unfinishedReplyFor(items), true);
+          if (finalizing || completionCorrections++ >= 2) return finish(unfinished('file-not-saved'), true);
           forceTool = nativeToolName('files.create');
           for (const name of activeCatalog.load([forceTool])) lastUsed.set(name, step);
           items.push(
@@ -2834,7 +2832,7 @@ export async function inferWithTools(
       }
       if (completionCorrections++ >= 2) {
         recordChatCompletionCheck('exhausted');
-        if (planCreationAttempted && !planCreated) return finish(unfinishedReplyFor(items), true);
+        if (planCreationAttempted && !planCreated) return finish(unfinished('plan-not-saved'), true);
         if (rowReviewMissing) return finish(rowReviewStoppedReply, true);
         const heldWrite = heldBackWrites(items)[0];
         const held =
@@ -2866,7 +2864,7 @@ export async function inferWithTools(
           const ran = appToolsRan(items);
           return finish(
             ran.has('apps.files.write') || ran.has('apps.files.delete') || ran.has(buildTool)
-              ? unfinishedReplyFor(items)
+              ? unfinished('unconfirmed')
               : appUnchangedReply,
             true,
           );
@@ -2881,7 +2879,7 @@ export async function inferWithTools(
           !promisesWork(answer) &&
           (workToolUsed || !claimsActionOutcome(answer));
         if (!calls) return finish(grounded ? `${answer}\n\n${unfinishedNoToolsReply}` : unfinishedNoToolsReply, true);
-        return finish(grounded ? `${answer}\n\n${unfinishedNote}` : unfinishedReplyFor(items), true);
+        return finish(grounded ? `${answer}\n\n${unfinishedNote}` : unfinished('unconfirmed'), true);
       }
       if (appUnbacked && !forceTool) {
         const ran = appToolsRan(items);

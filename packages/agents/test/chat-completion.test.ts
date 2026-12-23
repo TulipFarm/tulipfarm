@@ -26,6 +26,7 @@ import {
   waitingRowChanges,
   writtenRows,
 } from '../src/inference.ts';
+import { buildTool } from '../src/inference-claims.ts';
 import { completionEvaluation, evaluationMessages } from './completion-evaluation-fixture.ts';
 import { readSkill } from '../src/skills.ts';
 import {
@@ -957,7 +958,7 @@ test('repeated plans end with a stated blocker after two corrections and never r
   );
   assert.equal(
     result.text,
-    "I couldn't finish this request. I ran out of steps before I had a complete answer. Nothing was changed. Ask me again and I'll continue from here.",
+    "I couldn't finish this request. I couldn't confirm the result. Nothing was changed. Ask me again and I'll continue from here.",
   );
   assert.equal(requests, 6);
   assert.deepEqual(outcomes, ['continue', 'continue', 'continue', 'exhausted']);
@@ -2480,6 +2481,65 @@ test('a reply with a real tool call still runs the check, and continue starts an
   assert.deepEqual(outcomes, ['continue', 'done']);
 });
 
+test('a spent tool limit is the only reason a reply says it ran out of steps', async t => {
+  let round = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, init) =>
+    Response.json(
+      isCompletionRequest(JSON.parse(init.body))
+        ? selectReply('azure', verdict('continue'))
+        : nativeReply('azure', {
+            calls: [round++ ? use('tables.definitions') : use('plans.create', { tasks: [] })],
+          }),
+    ),
+  );
+  const result = await inferWithTools(
+    nativeRoutes.azure,
+    [{ role: 'user', text: 'Save a plan for the release.' }],
+    async () => ({ tables: [] }),
+    undefined,
+    false,
+    null,
+    { builtinSkills: ['planning'], toolCallLimit: 1 },
+  );
+  assert.equal(
+    result.text,
+    "I couldn't finish this request. I ran out of steps before I had a complete answer. Nothing was changed. Ask me again and I'll continue from here.",
+  );
+});
+
+test('an app build that fails is named when the reply cannot be confirmed', async t => {
+  let round = 0;
+  const steps = [use('apps.files.write', { path: 'app.json', content: '{}' }), use(buildTool)];
+  t.mock.method(globalThis, 'fetch', async (_url, init) =>
+    Response.json(
+      isCompletionRequest(JSON.parse(init.body))
+        ? selectReply('azure', verdict('continue'))
+        : nativeReply('azure', steps[round] ? { calls: [steps[round++]] } : { text: promise }),
+    ),
+  );
+  const buildId = '10000000-0000-4000-8000-000000000001';
+  const result = await inferWithTools(
+    nativeRoutes.azure,
+    [{ role: 'user', text: 'Add a contact form to the app.' }],
+    async call =>
+      call.tool === buildTool
+        ? {
+            buildId,
+            status: 'failed',
+            failure: { code: 'build-failed', message: 'app.json is not valid', retryable: false },
+          }
+        : { path: 'app.json', saved: true },
+    undefined,
+    false,
+    null,
+    { apps: 'public' },
+  );
+  assert.equal(
+    result.text,
+    "I couldn't finish this request. Building the app failed. Some changes were saved before I stopped. Ask me again and I'll continue from here.",
+  );
+});
+
 test('continue results after real tool work end the reply instead of failing after two corrections', async t => {
   const outcomes = checkOutcomes(t);
   let requests = 0;
@@ -2497,7 +2557,7 @@ test('continue results after real tool work end the reply instead of failing aft
   }));
   assert.equal(
     result.text,
-    "I couldn't finish this request. I ran out of steps before I had a complete answer. Nothing was changed. Ask me again and I'll continue from here.",
+    "I couldn't finish this request. I couldn't confirm the result. Nothing was changed. Ask me again and I'll continue from here.",
   );
   assert.equal(requests, 7);
   assert.deepEqual(outcomes, ['continue', 'continue', 'continue', 'exhausted']);
