@@ -498,3 +498,30 @@ test('adds files one after another while the first is still processing', { timeo
   }
   assert.equal(entries.length, 2);
 });
+
+test('a file already in Knowledge says so while it is processing or failed', { timeout: 60000 }, async t => {
+  const { page, library, entries, file } = await environment(t);
+  const states = [
+    [{ parsing: 'queued' }, 'Already in your Knowledge. Waiting to extract text…'],
+    [{ parsing: 'parsing' }, 'Already in your Knowledge. Extracting text…'],
+    [{ parsing: 'ocr-unavailable' }, 'Already in your Knowledge. This file has only images'],
+    [{ parsing: 'failed', canRetry: true }, 'Already in your Knowledge. Text extraction didn’t finish.'],
+    [
+      { parsing: 'failed', failure: 'encrypted' },
+      'Already in your Knowledge. This file is password-protected. Remove the password',
+    ],
+  ];
+  const missing = [];
+  for (const [state, message] of states) {
+    entries.splice(0, entries.length, entry(file.name, { kind: 'file', fileId: file.id, ...state }));
+    await library.getByRole('button', { name: 'Add from Files', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Add a file from Files' }).getByRole('button', { name: file.name }).click();
+    const dialog = page.getByRole('dialog', { name: `Add “${file.name}” to Knowledge` });
+    const done = dialog.getByRole('button', { name: 'Done', exact: true });
+    await done.waitFor();
+    if (!(await dialog.innerText()).includes(message)) missing.push(message);
+    await done.click();
+    await dialog.waitFor({ state: 'detached' });
+  }
+  assert.deepEqual(missing, []);
+});

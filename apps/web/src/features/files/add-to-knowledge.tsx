@@ -358,10 +358,11 @@ function RowStatus({
       </div>
     );
   const { entry } = row;
+  const known = row.existing ? 'Already in your Knowledge. ' : '';
   if (entry.parsing === 'queued' || entry.parsing === 'parsing')
     return line(
       paused ? null : <Spinner aria-hidden="true" />,
-      entry.parsing === 'queued' ? 'Waiting to extract text…' : 'Extracting text…',
+      `${known}${entry.parsing === 'queued' ? 'Waiting to extract text…' : 'Extracting text…'}`,
     );
   if (entry.parsing === 'ready') {
     const gaps = knowledgeGapSummary(entry.gaps);
@@ -379,14 +380,14 @@ function RowStatus({
   if (entry.parsing === 'ocr-unavailable')
     return line(
       null,
-      'This file has only images, and image reading is off or unavailable. TulipFarm will try again when it’s on.',
+      `${known}This file has only images, and image reading is off or unavailable. TulipFarm will try again when it’s on.`,
       'destructive',
     );
   if (entry.canRetry)
     return (
       <div className="flex flex-wrap items-center gap-2">
         <p className="mr-auto min-w-0 basis-56 text-sm text-destructive">
-          {row.retryFailed ?? 'Text extraction didn’t finish.'}
+          {row.retryFailed ?? `${known}Text extraction didn’t finish.`}
         </p>
         <Button
           variant="outline"
@@ -400,5 +401,9 @@ function RowStatus({
         </Button>
       </div>
     );
-  return line(null, failures[entry.failure ?? ''] ?? 'Text extraction failed after several attempts.', 'destructive');
+  return line(
+    null,
+    `${known}${failures[entry.failure ?? ''] ?? 'Text extraction failed after several attempts.'}`,
+    'destructive',
+  );
 }
