@@ -16,6 +16,12 @@ import {
 } from '@tulipfarm/workspaces/onboarding';
 import { bootstrap, connect } from '../../src/postgres.ts';
 import { migrate } from '../../src/migrations.ts';
+import { provisionTableRegistry } from '@tulipfarm/workspaces/table-registry';
+import {
+  readStoredOfficialSkillsBundle,
+  writeStoredOfficialSkillsBundle,
+} from '../../../../packages/agents/src/official-skills-store.ts';
+import { createPullWaits } from '../../../../packages/workflows/src/github-triggers.ts';
 
 const exec = promisify(execFile);
 const passwords = {
@@ -36,6 +42,8 @@ async function startPostgres(container) {
     '-p',
     '127.0.0.1::5432',
     'postgres:18.3',
+    '-c',
+    'fsync=off',
   ]);
   const { stdout } = await exec('docker', ['port', container, '5432/tcp']);
   const port = /^127\.0\.0\.1:(\d+)\s*$/.exec(stdout)?.[1];
@@ -444,9 +452,67 @@ async function assertOperationAccess(api, workspaceId, userId) {
   }
 }
 
+async function assertOfficialSkillsAccess(api) {
+  const saved = {
+    bundleSha256: 'a'.repeat(64),
+    commitSha: 'b'.repeat(40),
+    manifestUrl: 'https://skills.example.test/manifest.json',
+    etag: null,
+    bundle: { skills: [] },
+  };
+  await writeStoredOfficialSkillsBundle(api, saved);
+  await writeStoredOfficialSkillsBundle(api, { ...saved, etag: 'second' });
+  assert.equal((await readStoredOfficialSkillsBundle(api))?.etag, 'second');
+  await assert.rejects(api.query('DELETE FROM app.official_skills_bundles'), { code: '42501' });
+}
+
+async function assertEveryTableHasAnAccessDecision(owner) {
+  const { rows } = await owner.query(
+    `SELECT c.relname AS name FROM pg_class c WHERE c.relnamespace = 'app'::regnamespace AND c.relkind IN ('r', 'p')
+       AND NOT has_any_column_privilege('tulipfarm', c.oid, 'SELECT, INSERT, UPDATE')
+       AND NOT has_table_privilege('tulipfarm', c.oid, 'DELETE')
+     ORDER BY c.relname`,
+  );
+  assert.deepEqual(
+    rows.map(row => row.name),
+    [
+      'discovery_candidates',
+      'discovery_coverage',
+      'member_profile_outbox',
+      'workspace_memberships',
+      'workspace_storage_operations',
+    ],
+  );
+}
+
+async function assertWorkerAccess(owner, worker) {
+  assert.equal((await readStoredOfficialSkillsBundle(worker))?.etag, 'second');
+  await assert.rejects(worker.query("UPDATE app.official_skills_bundles SET etag = 'forged'"), { code: '42501' });
+  const workspaceId = (await owner.query('SELECT id FROM app.workspaces LIMIT 1')).rows[0].id;
+  const waits = createPullWaits(worker);
+  const objectiveId = randomUUID();
+  const headSha = 'c'.repeat(40);
+  await waits.watch(workspaceId, 'task', objectiveId, { repositoryId: 42, pullRequestId: 99, number: 7, headSha });
+  assert.deepEqual(
+    (await owner.query('SELECT resource, revision FROM app.event_waits WHERE objective_id = $1', [objectiveId])).rows,
+    [{ resource: '42:7:99', revision: headSha }],
+  );
+  assert.equal(await waits.claim(workspaceId, objectiveId, 'merge', headSha), true);
+  assert.equal(await waits.claim(workspaceId, objectiveId, 'merge', headSha), false);
+  assert.equal(await waits.claim(workspaceId, objectiveId, 'repair', 'd'.repeat(40)), false);
+  await assert.rejects(
+    worker.query('SELECT app.claim_event_wait($1,$2,$3,$4)', [workspaceId, objectiveId, 'forged', headSha]),
+    { code: '22023' },
+  );
+  await waits.remove(workspaceId, 'task', objectiveId);
+  assert.equal((await owner.query('SELECT 1 FROM app.event_waits WHERE objective_id = $1', [objectiveId])).rowCount, 0);
+  for (const table of ['event_waits', 'event_wait_deliveries'])
+    await assert.rejects(worker.query(`SELECT * FROM app.${table}`), { code: '42501' });
+}
+
 test(
   "migrations keep the API role's onboarding and operation draft grants across upgrade, reruns, and a fresh install",
-  { timeout: 90000 },
+  { timeout: 180000 },
   async () => {
     const container = `onboarding-grants-${randomUUID()}`;
     const directory = await mkdtemp(join(tmpdir(), 'onboarding-grants-'));
@@ -479,10 +545,25 @@ test(
         await assert.rejects(api.query(`SELECT * FROM app.${table}`), { code: '42501' });
       }
       await assertOnboardingAccess(owner, api);
+      await assertOfficialSkillsAccess(api);
+      await assertEveryTableHasAnAccessDecision(owner);
+      const registryAdmin = await connect(`postgresql://postgres:disposable-admin-only@${server}/tulipfarm`);
+      clients.push(registryAdmin);
+      const registry = { capability: 'authoring', role: 'grants_worker', password: 'disposable-worker-password-only' };
+      await provisionTableRegistry(registryAdmin, registry);
+      await provisionTableRegistry(registryAdmin, registry);
+      const worker = await connect(`postgresql://${registry.role}:${registry.password}@${server}/tulipfarm`);
+      clients.push(worker);
+      await assertWorkerAccess(owner, worker);
       await owner.query('REVOKE ALL ON app.operation_drafts, app.operation_preview_usage FROM tulipfarm');
+      await owner.query(`REVOKE ALL ON app.official_skills_bundles FROM grants_worker;
+        REVOKE ALL ON FUNCTION app.watch_event_wait(uuid,text,uuid,text,text), app.claim_event_wait(uuid,uuid,text,text),
+          app.remove_event_wait(uuid,text,uuid) FROM grants_worker`);
       for (const rerun of [() => migrate(owner, directory), () => bootstrap(adminUrl, passwords)]) {
         await rerun();
         await assertOnboardingAccess(owner, api);
+        await assertOfficialSkillsAccess(api);
+        await assertWorkerAccess(owner, worker);
       }
 
       const admin = await connect(adminUrl);
@@ -495,6 +576,7 @@ test(
       const freshApi = await connect(`postgresql://tulipfarm:${passwords.application}@${server}/fresh_install`);
       clients.push(freshApi);
       await assertOnboardingAccess(freshOwner, freshApi);
+      await assertOfficialSkillsAccess(freshApi);
     } finally {
       if (previousCapability === undefined) delete process.env.WORKSPACE_STORAGE_CAPABILITY;
       else process.env.WORKSPACE_STORAGE_CAPABILITY = previousCapability;

@@ -63,6 +63,10 @@ const appHostingAccess: readonly {
     insert: ['name', 'workspace_id', 'app_id', 'state'],
     update: ['state', 'kind', 'release_id', 'status', 'edge_version', 'retired_at'],
   },
+  {
+    table: 'official_skills_bundles',
+    select: ['slot', 'bundle_sha256', 'commit_sha', 'manifest_url', 'etag', 'synced_at', 'bundle_json'],
+  },
   { table: 'app_preview_hosts', select: ['workspace_id', 'app_id'] },
   { table: 'app_server_owners', select: ['app_id', 'workspace_id'], insert: ['app_id', 'workspace_id'] },
   {
@@ -152,7 +156,10 @@ async function verifyRegistryPrivileges(
         coalesce(to_regprocedure('app.register_model_bundle(text,jsonb)'),0::oid),
         coalesce(to_regprocedure('app.model_bundle(text)'),0::oid),
         coalesce(to_regprocedure('app.replace_github_workflow_subscriptions(uuid,uuid,uuid,integer,jsonb)'),0::oid),
-        coalesce(to_regprocedure('app.remove_github_workflow_subscriptions(uuid,uuid,integer)'),0::oid)
+        coalesce(to_regprocedure('app.remove_github_workflow_subscriptions(uuid,uuid,integer)'),0::oid),
+        coalesce(to_regprocedure('app.watch_event_wait(uuid,text,uuid,text,text)'),0::oid),
+        coalesce(to_regprocedure('app.claim_event_wait(uuid,uuid,text,text)'),0::oid),
+        coalesce(to_regprocedure('app.remove_event_wait(uuid,text,uuid)'),0::oid)
       ]) AND p.proowner=(SELECT nspowner FROM pg_namespace WHERE nspname='app')
         AND p.proconfig=ARRAY['search_path=pg_catalog']
         AND NOT has_function_privilege($1,p.oid,'EXECUTE WITH GRANT OPTION'))
@@ -207,6 +214,9 @@ export async function grantTableRegistryAccess(
       'app.advance_member_profile_event(uuid,bigint,uuid,uuid)',
       'app.replace_github_workflow_subscriptions(uuid,uuid,uuid,integer,jsonb)',
       'app.remove_github_workflow_subscriptions(uuid,uuid,integer)',
+      'app.watch_event_wait(uuid,text,uuid,text,text)',
+      'app.claim_event_wait(uuid,uuid,text,text)',
+      'app.remove_event_wait(uuid,text,uuid)',
       ...modelBundleRoutines,
     ])
       if ((await client.query('SELECT to_regprocedure($1) AS routine', [signature])).rows[0]?.routine) {
