@@ -6,11 +6,13 @@ import { Form, FormFooter } from '@tulipfarm/sprout/form';
 import { Input } from '@tulipfarm/sprout/input';
 import { Textarea } from '@tulipfarm/sprout/textarea';
 import { Button } from '@tulipfarm/sprout/button';
-import { Alert } from '@tulipfarm/sprout/alert';
+import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
 import { UnsavedChanges, samePage } from '@/features/tables/feedback';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import { googleApi, googleError, type GoogleProposal } from '@/lib/google-workspace';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { GoogleProposalReview } from '@/features/google/proposals';
+import { useIntegrationChanges } from '@/features/integrations/queries';
 import type { ProviderCalendar } from './api';
 import { ambiguousTime, localDate } from './model';
 
@@ -81,6 +83,8 @@ export function CreateCalendarEvent({
     repeat: 'none',
   });
   const [settled, setSettled] = useState(false);
+  const review = useAutoReview(workspaceId);
+  const changes = useIntegrationChanges();
   const onSettled = useCallback(() => setSettled(true), []);
   const [errors, setErrors] = useState<ReturnType<typeof validateEvent>>({});
   const [busy, setBusy] = useState(false),
@@ -94,7 +98,7 @@ export function CreateCalendarEvent({
     if (Object.keys(errors).length) setErrors(validateEvent(next));
   };
   const submit = () => {
-    if (!available) return;
+    if (!available || review.loading) return;
     const invalid = validateEvent(draft);
     setErrors(invalid);
     if (Object.keys(invalid).length) return 'invalid' as const;
@@ -139,7 +143,16 @@ export function CreateCalendarEvent({
           },
         },
       })
-      .then(setProposal)
+      .then(async saved => {
+        if (review.auto && !saved.decision && !saved.receipt)
+          try {
+            await googleApi.execute(workspaceId, saved.id);
+            await changes.content('google');
+          } catch (failure) {
+            setError(googleError(failure));
+          }
+        setProposal(saved);
+      })
       .catch((failure: unknown) =>
         setError(`${googleError(failure)} Retry uses the same event draft; no duplicate proposal is created.`),
       )
@@ -152,6 +165,11 @@ export function CreateCalendarEvent({
     return (
       <div className="space-y-5">
         <UnsavedChanges dirty={!settled} keepsEdits={samePage} />
+        {error && !settled && (
+          <Alert variant="destructive">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
         <GoogleProposalReview
           workspaceId={workspaceId}
           proposalId={proposal.id}
@@ -221,7 +239,10 @@ export function CreateCalendarEvent({
             </div>
           )}
           <p className="text-xs text-muted-foreground">
-            {draft.zone.replaceAll('_', ' ')} · Guests receive an invitation only after approval.
+            {draft.zone.replaceAll('_', ' ')} ·{' '}
+            {review.auto
+              ? 'Guests receive an invitation when you create the event.'
+              : 'Guests receive an invitation only after approval.'}
           </p>
           <Field label="Repeat" optional>
             <Select
@@ -260,16 +281,27 @@ export function CreateCalendarEvent({
           <FormFooter
             dirty={!proposal && !command.current}
             submit={{
-              label: command.current ? 'Retry event review' : 'Review event',
-              pendingLabel: 'Preparing event…',
-              state: busy
-                ? { kind: 'busy' }
-                : !available
-                  ? { kind: 'blocked', reason: 'Restore the original Google integration.' }
-                  : { kind: 'ready' },
+              label: review.auto
+                ? command.current
+                  ? 'Retry event'
+                  : 'Create event'
+                : command.current
+                  ? 'Retry event review'
+                  : 'Review event',
+              pendingLabel: review.auto ? 'Creating event…' : 'Preparing event…',
+              state:
+                busy || review.loading
+                  ? { kind: 'busy' }
+                  : !available
+                    ? { kind: 'blocked', reason: 'Restore the original Google integration.' }
+                    : { kind: 'ready' },
             }}
             error={error ?? (Object.keys(errors).length ? 'Fix the marked fields.' : undefined)}
-            note="Review the exact event before it is sent to Google."
+            note={
+              review.auto
+                ? 'The event is sent to Google when you create it.'
+                : 'Review the exact event before it is sent to Google.'
+            }
           />
         </div>
       </Form>

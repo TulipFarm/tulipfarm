@@ -692,7 +692,10 @@ export function reviewCardReceipt(name: string, value: unknown): CardReceipt | u
     typeof receipt.importId === 'string' &&
     receipt.importId
   )
-    return metadata(receipt.importId, receipt.status);
+    return {
+      ...metadata(receipt.importId, receipt.status),
+      ...(receipt.installsItself === true ? { installsItself: true } : {}),
+    };
   return authoringReviewTools.has(name) &&
     receipt.status === 'review-required' &&
     typeof receipt.draftId === 'string' &&

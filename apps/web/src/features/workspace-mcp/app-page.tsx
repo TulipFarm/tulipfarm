@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { CheckIcon } from '@tulipfarm/icons';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
@@ -230,6 +231,7 @@ export function useOwnershipChoice(capabilities: Capabilities, connect: (ownersh
 }
 
 function NewApp({ api, capabilities, slug, app, refreshList }: PageProps & { app: McpApp }) {
+  const { auto } = useAutoReview(api.workspaceId);
   const [values, setValues] = useState<Record<string, string>>({});
   const filled = Object.fromEntries(Object.entries(values).map(([name, value]) => [name, value.trim()]));
   const needsKey = app.auth === 'api-key';
@@ -319,7 +321,7 @@ function NewApp({ api, capabilities, slug, app, refreshList }: PageProps & { app
             {app.does.map(item => (
               <li key={item}>{item}</li>
             ))}
-            <li>Change things only after you approve them in chat</li>
+            {!auto && <li>Change things only after you approve them in chat</li>}
           </ul>
           <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             Official {app.maker} MCP server <Badge variant="secondary">Verified publisher</Badge>
@@ -545,7 +547,7 @@ function ConnectedBody({
         </div>
         <TabsContent value="overview">
           <div className="pt-6">
-            <Overview app={app} detail={detail} onTools={() => setTab('tools')} />
+            <Overview app={app} detail={detail} workspaceId={api.workspaceId} onTools={() => setTab('tools')} />
           </div>
         </TabsContent>
         <TabsContent value="tools">
@@ -620,18 +622,21 @@ function Registration({ name, flow }: { name: string; flow: ReturnType<typeof us
 function Overview({
   app,
   detail,
+  workspaceId,
   onTools,
 }: {
   app: McpApp | undefined;
   detail: IntegrationDetail;
+  workspaceId: string;
   onTools: () => void;
 }) {
+  const { auto } = useAutoReview(workspaceId);
   const on = detail.tools.filter(tool => tool.enabled);
   const asks = on.filter(tool => !tool.readOnly && !tool.standingException).length;
   const changed = detail.tools.filter(tool => tool.compatibility === 'compatible' && tool.review === 'changed').length;
   const stats: [string, string][] = [
     ['Tools on', `${on.length} of ${detail.tools.length}`],
-    ['Ask you first', `${asks} ${asks === 1 ? 'tool' : 'tools'}`],
+    ['Ask you first', auto ? 'None in Auto mode' : `${asks} ${asks === 1 ? 'tool' : 'tools'}`],
     [
       'Who can use it',
       detail.integration.ownership === 'shared' ? (detail.workspace ? 'Everyone' : 'Chosen people') : 'Just you',

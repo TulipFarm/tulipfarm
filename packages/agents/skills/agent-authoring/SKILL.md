@@ -68,9 +68,9 @@ Agents have no schedules of their own. Each item in `setup.triggers` becomes its
 
 When `agents.context` reports `evals.available`, also pass `evalCases`: 3 to 5 test cases for the job this agent was set up for. Write them from the person's request and the agent's instructions; do not ask questions just to write them.
 
-- Cover the main request, one variation or edge case, and one request the agent should decline, refer elsewhere or ask about. When the agent makes changes, add a case that should ask for approval.
+- Cover the main request, one variation or edge case, and one request the agent should decline, refer elsewhere or ask about. When the agent makes changes and the workspace uses Ask, add a case that should ask for approval. In Auto, add a case that should make the change without asking.
 - Each case has a short `name`, one realistic `message` a person would send, and 1 to 5 `checks`.
-- Prefer a `judge` check with a plain rubric that states what a good reply does. Add rule checks only when they are certain: `tool-called` or `tool-not-called` with a tool the agent has, `approval-requested`, `status`, or `text-contains`/`text-excludes` for exact text the reply must or must not include.
+- Prefer a `judge` check with a plain rubric that states what a good reply does. Add rule checks only when they are certain: `tool-called` or `tool-not-called` with a tool the agent has, `approval-requested` (Ask only), `status`, or `text-contains`/`text-excludes` for exact text the reply must or must not include.
 - Never put private data, secrets or real customer details in a case.
 
 The cases appear on the card. They are not saved with the agent; after saving, the person chooses **Add to Evals**. When changing an existing agent, write cases only for the new or changed behaviour.

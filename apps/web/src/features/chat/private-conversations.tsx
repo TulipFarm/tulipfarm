@@ -5,6 +5,7 @@ import { lazyCard } from '@/components/lazy-card';
 import { takeEarlyComposer } from '@/lib/early-composer';
 import { publicPackageInstallPrompt } from '@/features/packages/public-catalog';
 import { ProjectScopeSelect, useWorkspaceProjects } from '@/features/projects/project-scope';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { fixTaskPrompt, fixWorkflowPrompt } from '@/features/workflows/failure-guidance';
 import { ApprovalDockProvider } from './approval-dock';
 import { useBud } from './bud-context';
@@ -190,10 +191,19 @@ export function BudConversation({
   );
 }
 
-const improveAgentPrompt = (agentId: string, suggestion: string) =>
-  `Help me improve agent ${agentId}. Its earlier tasks suggest this change: "${suggestion.replace(/\s+/g, ' ').trim()}". Read the agent first, then prepare a draft with this change for my review. Keep everything else the same.`;
-const createTablePrompt =
-  'Help me create a new table. Ask me what kind of rows it holds (for example, customers or bills) and which fields I need, then propose the table for my review.';
+const improveAgentPrompt = (agentId: string, suggestion: string, auto: boolean) =>
+  `Help me improve agent ${agentId}. Its earlier tasks suggest this change: "${suggestion.replace(/\s+/g, ' ').trim()}". Read the agent first, then ${auto ? 'make this change' : 'prepare a draft with this change for my review'}. Keep everything else the same.`;
+const createTablePrompt = (auto: boolean) =>
+  `Help me create a new table. Ask me what kind of rows it holds (for example, customers or bills) and which fields I need, then ${auto ? 'create the table' : 'propose the table for my review'}.`;
+const reviewWordedIntents = new Set<string | undefined>([
+  'improve-agent',
+  'edit-skill',
+  'create-table',
+  'edit-table',
+  'add-rows',
+  'add-status',
+  'edit-workflow',
+]);
 
 function ConversationWorkspace({ api }: { api: ConversationApi }) {
   const { workspace, user } = workspaceRoute.useRouteContext();
@@ -217,78 +227,87 @@ function ConversationWorkspace({ api }: { api: ConversationApi }) {
     version: searchIntent.skillVersion,
   };
   const intent = skillIntent.intent;
+  const review = useAutoReview(workspace.id, reviewWordedIntents.has(intent));
   const tableHandoff = useTableHandoff(
     workspace.id,
     intent === 'edit-table' || intent === 'add-rows' || intent === 'add-status' ? intent : null,
     searchIntent.tableId ?? null,
+    review.auto,
   );
-  const workflowHandoff = useWorkflowHandoff(workspace.id, intent === 'edit-workflow', searchIntent.workflowId ?? null);
+  const workflowHandoff = useWorkflowHandoff(
+    workspace.id,
+    intent === 'edit-workflow',
+    searchIntent.workflowId ?? null,
+    review.auto,
+  );
   const [early, setEarly] = useState(takeEarlyComposer);
   const firstChat = useRouterState({ select: state => state.location.state.firstChat });
   const prefill: NewChatPrefill | null =
-    intent === 'install-package' && searchIntent.packageName && searchIntent.packageVersion
-      ? {
-          prompt: publicPackageInstallPrompt(searchIntent.packageName, searchIntent.packageVersion),
-          autoSend: true,
-        }
-      : intent === 'fix-workflow' && searchIntent.workflowId
+    review.loading && reviewWordedIntents.has(intent)
+      ? null
+      : intent === 'install-package' && searchIntent.packageName && searchIntent.packageVersion
         ? {
-            prompt: fixWorkflowPrompt({
-              workflowId: searchIntent.workflowId,
-              runId: searchIntent.runId,
-              error: searchIntent.error,
-              stepId: searchIntent.stepId,
-            }),
+            prompt: publicPackageInstallPrompt(searchIntent.packageName, searchIntent.packageVersion),
             autoSend: true,
           }
-        : intent === 'fix-task' && searchIntent.taskId
+        : intent === 'fix-workflow' && searchIntent.workflowId
           ? {
-              prompt: fixTaskPrompt(searchIntent.taskId),
+              prompt: fixWorkflowPrompt({
+                workflowId: searchIntent.workflowId,
+                runId: searchIntent.runId,
+                error: searchIntent.error,
+                stepId: searchIntent.stepId,
+              }),
               autoSend: true,
             }
-          : intent === 'create-agent'
+          : intent === 'fix-task' && searchIntent.taskId
             ? {
-                prompt: '',
-                placeholder: 'Describe the job, for example "Answer questions about my Customers table"',
-                skill: { id: 'agent-authoring', revision: 'latest' },
+                prompt: fixTaskPrompt(searchIntent.taskId),
+                autoSend: true,
               }
-            : intent === 'create-skill'
+            : intent === 'create-agent'
               ? {
                   prompt: '',
-                  placeholder: 'Describe the task, for example "Write a weekly customer update"',
-                  skill: { id: 'workspace-skill-authoring', revision: 'latest' },
+                  placeholder: 'Describe the job, for example "Answer questions about my Customers table"',
+                  skill: { id: 'agent-authoring', revision: 'latest' },
                 }
-              : intent === 'improve-agent' && searchIntent.agentId && searchIntent.suggestion
+              : intent === 'create-skill'
                 ? {
-                    prompt: improveAgentPrompt(searchIntent.agentId, searchIntent.suggestion),
-                    skill: { id: 'agent-authoring', revision: 'latest' },
+                    prompt: '',
+                    placeholder: 'Describe the task, for example "Write a weekly customer update"',
+                    skill: { id: 'workspace-skill-authoring', revision: 'latest' },
                   }
-                : intent === 'edit-skill' && skillIntent.id && skillIntent.version
+                : intent === 'improve-agent' && searchIntent.agentId && searchIntent.suggestion
                   ? {
-                      prompt: `Help me edit skill ${skillIntent.id}, starting from saved version ${skillIntent.version}. Read the skill first, ask what I want to change, and preserve unrelated files. Prepare the changes for my review.`,
+                      prompt: improveAgentPrompt(searchIntent.agentId, searchIntent.suggestion, review.auto),
+                      skill: { id: 'agent-authoring', revision: 'latest' },
                     }
-                  : intent === 'use-skill' && skillIntent.id && skillIntent.revision
-                    ? { prompt: '', skill: { id: skillIntent.id, revision: skillIntent.revision } }
-                    : intent === 'create-table'
-                      ? { prompt: createTablePrompt }
-                      : intent === 'create-workflow'
-                        ? {
-                            prompt: 'Help me create a workflow',
-                            skill: { id: 'workflow-authoring', revision: 'latest' },
-                          }
-                        : workflowHandoff?.kind === 'ready'
-                          ? { prompt: workflowHandoff.prompt, workflow: workflowHandoff.reference }
-                          : tableHandoff?.kind === 'ready'
-                            ? { prompt: tableHandoff.prompt }
-                            : early
-                              ? { prompt: early.text, autoSend: early.send, typed: true }
-                              : firstChat?.prompt || searchIntent.prompt || searchIntent.mode === 'app'
-                                ? {
-                                    prompt: firstChat?.prompt ?? searchIntent.prompt ?? '',
-                                    typed: true,
-                                    ...(searchIntent.mode ? { mode: searchIntent.mode } : {}),
-                                  }
-                                : null;
+                  : intent === 'edit-skill' && skillIntent.id && skillIntent.version
+                    ? {
+                        prompt: `Help me edit skill ${skillIntent.id}, starting from saved version ${skillIntent.version}. Read the skill first, ask what I want to change, and preserve unrelated files. ${review.auto ? 'Then save the changes.' : 'Prepare the changes for my review.'}`,
+                      }
+                    : intent === 'use-skill' && skillIntent.id && skillIntent.revision
+                      ? { prompt: '', skill: { id: skillIntent.id, revision: skillIntent.revision } }
+                      : intent === 'create-table'
+                        ? { prompt: createTablePrompt(review.auto) }
+                        : intent === 'create-workflow'
+                          ? {
+                              prompt: 'Help me create a workflow',
+                              skill: { id: 'workflow-authoring', revision: 'latest' },
+                            }
+                          : workflowHandoff?.kind === 'ready'
+                            ? { prompt: workflowHandoff.prompt, workflow: workflowHandoff.reference }
+                            : tableHandoff?.kind === 'ready'
+                              ? { prompt: tableHandoff.prompt }
+                              : early
+                                ? { prompt: early.text, autoSend: early.send, typed: true }
+                                : firstChat?.prompt || searchIntent.prompt || searchIntent.mode === 'app'
+                                  ? {
+                                      prompt: firstChat?.prompt ?? searchIntent.prompt ?? '',
+                                      typed: true,
+                                      ...(searchIntent.mode ? { mode: searchIntent.mode } : {}),
+                                    }
+                                  : null;
   const consumePrefill = () => {
     void navigate({
       to: '/$workspaceSlug',

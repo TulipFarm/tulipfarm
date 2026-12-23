@@ -38,8 +38,9 @@ not trigger it.
 identity through the bounded public-file reader, with redirects refused. Public
 web reads must be enabled. It does not validate workspace access or install.
 The chat's package card uses the existing installer for input selection,
-preflight and one whole-package approval. Only the human starts a write;
-that approval covers the exact package, selected inputs and requested states.
+preflight and one whole-package approval. That approval covers the exact package,
+selected inputs and requested states. In Auto, a package with no required
+questions installs without it; otherwise only the human starts the write.
 The installer then runs without per-resource approval prompts.
 Import request IDs remain stable for one chat/package/version across retries
 and reloads, and differ between packages. A changed definition resets the card's

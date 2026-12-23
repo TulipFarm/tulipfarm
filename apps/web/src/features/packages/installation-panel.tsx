@@ -26,7 +26,7 @@ import {
   type PackageValidation,
   type SystemPackageApi,
 } from '@/features/packages/api';
-import { actionReviewApi } from '@/features/settings/action-review-api';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { systemPackageRoute, workspaceRoute } from '@/router';
 import { InstallationOutline, installationVerified, resourceTitle } from './progress';
 import { PackageSuccess, PackageSurface } from './package-surface';
@@ -192,18 +192,6 @@ function PackageInput({
   );
 }
 
-function useAutoReview() {
-  const { workspace } = workspaceRoute.useRouteContext();
-  const read = useFeatureRead({
-    key: ['settings', 'action-review', workspace.id],
-    load: signal => actionReviewApi(workspace.id).read(signal),
-  });
-  return {
-    loading: read.state.kind === 'loading',
-    auto: read.state.kind === 'ready' && read.state.data.mode === 'auto',
-  };
-}
-
 export function PackageOffer({
   api,
   refresh,
@@ -229,7 +217,8 @@ export function PackageOffer({
   const [validation, setValidation] = useState<PackageValidation | null>(null);
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
-  const review = useAutoReview();
+  const { workspace } = workspaceRoute.useRouteContext();
+  const review = useAutoReview(workspace.id);
   const sourceVersion = useRef(0);
   const allowNavigation = useRef(false);
   const needsTeam = document.inputs.some(input => input.kind === 'team');
@@ -512,7 +501,8 @@ export function Installation({
   stale: boolean;
   progress?: ReactNode;
 }) {
-  const { auto } = useAutoReview();
+  const { workspace } = workspaceRoute.useRouteContext();
+  const { auto } = useAutoReview(workspace.id);
   const changes = useFeatureChanges();
   const write = useTableWrite(
     (input: { kind: 'resume'; version: number } | { kind: 'approve'; packageDigest: string; inputDigest: string }) =>

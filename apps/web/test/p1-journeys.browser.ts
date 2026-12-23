@@ -345,6 +345,8 @@ try {
         };
       else if (path.endsWith(`/agents/${agentId}/setup-draft`))
         return route.fulfill({ status: 404, json: { error: 'setup-draft-not-found' } });
+      else if (path.endsWith('/settings/action-review'))
+        json = { mode: 'ask', revision: 1, rule: null, interpretation: null, actions: [], canManage: true };
       else if (path.endsWith('/policy')) json = policy;
       else if (path.endsWith('/enrollment')) {
         const body = route.request().postDataJSON();
@@ -455,7 +457,7 @@ try {
         .filter({ visible: true })
         .first();
       await tablePrompt.waitFor();
-      assert.match(await tablePrompt.innerText(), /^Help me create a new table\./);
+      await tablePrompt.filter({ hasText: /^Help me create a new table\./ }).waitFor();
       await page.waitForURL(url => url.search === '');
       await page.waitForFunction(() => window.getSelection()?.toString().startsWith('Help me create a new table.'));
       await page.keyboard.type('Track vendor bills');

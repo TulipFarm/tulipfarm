@@ -143,7 +143,7 @@ test('Google operation documentation does not validate or strip service response
       read: async () => result,
       propose: async () => proposal,
       proposal: async () => proposal,
-      execute: async () => receipt,
+      executeForPerson: async () => receipt,
       fileContent: async () => content,
     },
     approve: async () => proposal,
