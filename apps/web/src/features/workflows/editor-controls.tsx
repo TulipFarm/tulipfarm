@@ -128,6 +128,7 @@ export function TriggerSettings({
   kind,
   trigger,
   disabled,
+  minimumMinutes = 1,
   onChange,
   onValidityChange,
 }: {
@@ -135,6 +136,7 @@ export function TriggerSettings({
   kind: 'once' | 'interval' | 'cron' | 'record' | 'row' | 'webhook' | 'event';
   trigger: TriggerBody | null;
   disabled: boolean;
+  minimumMinutes?: number;
   onChange: (trigger: TriggerBody) => void;
   onValidityChange?: (valid: boolean, problem?: string) => void;
 }) {
@@ -149,10 +151,10 @@ export function TriggerSettings({
   const intervalShown = trigger?.kind === 'interval' ? (intervalText ?? String(trigger.minutes)) : '';
   const intervalValid =
     trigger?.kind !== 'interval' ||
-    (/^\d+$/.test(intervalShown) && Number(intervalShown) >= 1 && Number(intervalShown) <= 525600);
-  const cronFeedback = trigger?.kind === 'cron' ? validateCron(trigger) : null;
+    (/^\d+$/.test(intervalShown) && Number(intervalShown) >= minimumMinutes && Number(intervalShown) <= 525600);
+  const cronFeedback = trigger?.kind === 'cron' ? validateCron(trigger, minimumMinutes) : null;
   const updateCron = (next: Body<'cron'>) => {
-    const feedback = validateCron(next);
+    const feedback = validateCron(next, minimumMinutes);
     onValidityChange?.(!feedback.problem, feedback.problem ?? undefined);
     onChange(next);
   };
@@ -193,7 +195,7 @@ export function TriggerSettings({
             id="interval"
             type="number"
             inputMode="numeric"
-            min={1}
+            min={minimumMinutes}
             max={525600}
             value={intervalShown}
             disabled={disabled}
@@ -202,23 +204,24 @@ export function TriggerSettings({
             onChange={event => {
               const value = event.target.value,
                 minutes = Number(value);
-              if (/^\d+$/.test(value) && minutes >= 1 && minutes <= 525600) {
+              if (/^\d+$/.test(value) && minutes >= minimumMinutes && minutes <= 525600) {
                 onValidityChange?.(true);
                 setIntervalText(null);
                 onChange({ ...trigger, minutes });
               } else {
-                onValidityChange?.(false, 'Enter repeat minutes from 1 to 525600 before saving.');
+                onValidityChange?.(false, `Enter repeat minutes from ${minimumMinutes} to 525600 before saving.`);
                 setIntervalText(value);
               }
             }}
           />
           <p id="interval-help" className="text-sm text-muted-foreground">
-            Runs every {trigger.minutes} minutes after activation. Enter a whole number from 1 to 525600.
+            Runs every {trigger.minutes} minutes after activation. Enter a whole number from {minimumMinutes} to 525600.
           </p>
           {!intervalValid && (
             <p role="alert">
-              Enter repeat minutes from 1 to 525600. The workflow keeps its last valid interval of {trigger.minutes}{' '}
-              minutes.
+              Enter repeat minutes from {minimumMinutes} to 525600.
+              {trigger.minutes >= minimumMinutes &&
+                ` This trigger keeps its last valid interval of ${trigger.minutes} minutes.`}
             </p>
           )}
         </>

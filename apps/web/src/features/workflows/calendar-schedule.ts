@@ -40,7 +40,7 @@ export function cronSummary(trigger: CronTrigger) {
   return `${when} at ${time} in ${trigger.timezone.replaceAll('_', ' ')}.`;
 }
 
-export function validateCron(trigger: CronTrigger) {
+export function validateCron(trigger: CronTrigger, minimumMinutes = 1) {
   try {
     new Intl.DateTimeFormat('en', { timeZone: trigger.timezone }).format(new Date());
   } catch {
@@ -50,13 +50,21 @@ export function validateCron(trigger: CronTrigger) {
   if (!parsed.success || parsed.data.kind !== 'cron')
     return { field: 'expression', problem: 'Enter a valid five-field cron expression.', runs: [] as string[] };
   try {
-    return { field: null, problem: null, runs: nextCronOccurrences(parsed.data, new Date()) };
+    const runs = nextCronOccurrences(parsed.data, new Date());
+    const gap = cronGapMinutes(trigger);
+    if (gap !== null && gap < minimumMinutes)
+      return {
+        field: 'expression',
+        problem: `Choose a schedule that runs at most once every ${minimumMinutes} minutes.`,
+        runs: [] as string[],
+      };
+    return { field: null, problem: null, runs };
   } catch {
     return { field: 'expression', problem: 'Enter a valid five-field cron expression.', runs: [] as string[] };
   }
 }
 
-export function cronGapMinutes(trigger: CronTrigger) {
+function cronGapMinutes(trigger: CronTrigger) {
   try {
     const [first, second] = nextCronOccurrences({ ...trigger, id: 'cron' }, new Date('2024-01-01T00:00:00.000Z'));
     return first && second ? (Date.parse(second) - Date.parse(first)) / 60000 : null;

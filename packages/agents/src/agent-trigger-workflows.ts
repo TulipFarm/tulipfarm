@@ -16,6 +16,7 @@ import { AccessDenied, uuidSchema, type HumanActor } from '@tulipfarm/access';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { AgentError } from './saved-contracts.ts';
 import {
+  agentTriggerMinimumMinutes,
   agentWorkflowTriggerId,
   storedAgentSetupDraftSchema,
   unattendedTrigger,
@@ -45,8 +46,6 @@ export function agentSetupTriggerId(workflowTriggerId: string) {
 }
 
 export class LinkedWorkflowConflict extends Error {}
-
-export const agentTriggerMinimumMinutes = 30;
 
 function nextRun(trigger: Extract<Trigger, { kind: 'interval' | 'cron' }>, now: Date) {
   try {
