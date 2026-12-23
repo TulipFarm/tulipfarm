@@ -71,6 +71,7 @@ test(
             return route.fulfill({ status: 401, json: { error: 'Sign in to create a workspace' } });
           return route.fulfill({ status: 202, json: workspace });
         }
+        if (path === '/v1/onboarding/preferences') return route.fulfill({ json: { saved: true } });
         if (path === '/v1/workspaces') return route.fulfill({ json: [] });
         if (path === `/v1/workspace-setups/${workspace.id}`)
           return route.fulfill({ json: { id: workspace.id, stage: 'reserved', error: null } });
@@ -138,6 +139,10 @@ test(
       outcome = 'success';
       await page.evaluate(() => window.challenge.solve());
       await submit.dblclick();
+      await page.getByRole('heading', { name: 'What will you be working on most?' }).waitFor();
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByRole('button', { name: 'Start with an empty chat', exact: true }).click();
       await page.waitForURL(`**/workspace-setups/${workspace.id}`);
       assert.equal(sends.length, 4, 'Double-click creates one request');
       assert.equal(

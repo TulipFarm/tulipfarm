@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { AccessDenied, PersonalMemoryDenied } from '@tulipfarm/access';
-import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
+import { commonCompatibility, createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
+import { conversationFixture } from '../../conversations/test/fixture.ts';
 import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
 import { authorizeMcpSelection, authorizeMcpSources } from '../src/mcp-authority.ts';
 import { agentCompatibility } from '../src/store.ts';
@@ -104,4 +105,59 @@ test("MCP source checks accept the requester's own personal memory and refuse ot
     { kind: 'unavailable' },
   ])
     await assert.rejects(authorize([source]), AccessDenied, `${source.kind} is refused`);
+});
+
+test('an MCP source check follows a table a chat read before its columns changed, but not lost table access', async t => {
+  const f = await conversationFixture();
+  t.after(() => f.close());
+  const w = f.workspace;
+  const actor = { kind: 'human', membershipId: randomUUID(), userId: randomUUID() };
+  const team = randomUUID();
+  const tableId = randomUUID();
+  const sql = (text, values = []) => f.db.platform.query(text, values);
+  await sql(`INSERT INTO ${f.table('tf_memberships')} (id,user_id,role) VALUES ($1,$2,'member')`, [
+    actor.membershipId,
+    actor.userId,
+  ]);
+  await sql(`INSERT INTO ${f.table('tf_teams')} (id,name) VALUES ($1,'Readers')`, [team]);
+  await sql(`INSERT INTO ${f.table('tf_member_teams')} (membership_id,team_id) VALUES ($1,$2)`, [
+    actor.membershipId,
+    team,
+  ]);
+  await sql(
+    `INSERT INTO ${f.table('tf_table_catalog')} (id,owning_team_id,physical_table,display_name,target_revision,applied_revision) VALUES ($1,$2,$3,'Source','first','first')`,
+    [tableId, team, `r_${tableId.replaceAll('-', '')}`],
+  );
+  await sql(`INSERT INTO ${f.table('tf_grants')} (team_id,asset_id,permission) VALUES ($1,$2,'table.row.read')`, [
+    team,
+    tableId,
+  ]);
+  const chatId = randomUUID();
+  await f.store.create(w.id, actor.userId, { chatId, commandId: randomUUID() });
+  const { turnId } = await f.store.send(w.id, actor.userId, chatId, {
+    commandId: randomUUID(),
+    messageId: randomUUID(),
+    parts: [{ kind: 'text', text: 'What is in this table?' }],
+  });
+  const read = [
+    { kind: 'table-rows', tableId, revision: 'first' },
+    { kind: 'table-schema', tableId, revision: 'first' },
+  ];
+  await sql(`INSERT INTO ${f.table('tf_conversation_model_sources')} (turn_id,epoch,step,sources) VALUES ($1,1,1,$2)`, [
+    turnId,
+    JSON.stringify(read),
+  ]);
+  const sources = [{ kind: 'private-conversation', conversationId: chatId }, ...read];
+  const authorize = () =>
+    f.runtime.transaction(w.id, commonCompatibility, transaction =>
+      authorizeMcpSources({ transaction, actor, sources }),
+    );
+  await authorize();
+  await sql(
+    `UPDATE ${f.table('tf_table_catalog')} SET target_revision='second',applied_revision='second' WHERE id=$1`,
+    [tableId],
+  );
+  await authorize();
+  await sql(`DELETE FROM ${f.table('tf_grants')} WHERE asset_id=$1`, [tableId]);
+  await assert.rejects(authorize(), AccessDenied);
 });
