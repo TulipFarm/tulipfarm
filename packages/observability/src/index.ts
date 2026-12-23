@@ -253,11 +253,6 @@ const spanAttributes = new Set([
   'entryPoint',
   'run_id',
   'dependency.endpoint',
-  'catalog.http_status',
-  'catalog.page_bytes',
-  'catalog.received_bytes',
-  'catalog.completed_pages',
-  'catalog.attempts',
   'parser.elapsedMs',
   'parser.exitCode',
   'parser.signalNumber',
@@ -436,7 +431,7 @@ function safeAttribute(key: string, value: unknown, logLine = false): boolean {
   if (key === 'authorization_lock.outcome') return (authorizationLockOutcomes as readonly unknown[]).includes(value);
   if (key.startsWith('authorization_lock.'))
     return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-  if (key === 'http.response.status_code' || key.startsWith('catalog.')) return safeDiagnosticNumber(key, value);
+  if (key === 'http.response.status_code') return safeDiagnosticNumber(key, value);
   if (key.startsWith('media.')) return safeMediaAttribute(key, value);
   return true;
 }
@@ -1567,7 +1562,6 @@ export const backgroundJobs = [
   'workspace-provisioning-dispatch',
   'onboarding-expiry',
   'abuse-expiry',
-  'mcp-catalog-refresh',
   'official-skills-sync',
   'mcp-hosted-sweep',
   'conversation-stream-expiry',

@@ -20,7 +20,6 @@ export const mcpCapabilitiesSchema = shared.capabilitiesSchema;
 export const mcpCatalogSchema = shared.catalogSchema;
 export const mcpCatalogQuery = z.strictObject({
   search: z.string().trim().max(200).default(''),
-  cursor: z.string().max(512).optional(),
 });
 export const mcpIntegrationSchema = shared.integrationSchema;
 export const mcpGrantSchema = shared.grantSchema;

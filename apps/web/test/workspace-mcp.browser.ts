@@ -205,9 +205,6 @@ try {
         status = catalogStatus;
         json = {
           source: 'Official MCP Registry',
-          snapshotVersion: 'snapshot-2026-10-02',
-          syncedAt: '2026-10-01T00:00:00Z',
-          stale: true,
           entries:
             url.searchParams.get('search') === 'no-match'
               ? []
@@ -223,7 +220,6 @@ try {
                     authentication: 'unknown',
                   },
                 ],
-          nextCursor: null,
         };
       } else if (suffix === '/integrations' && method === 'GET') {
         status = listStatus;
@@ -523,6 +519,17 @@ try {
   await page.getByRole('status', { name: 'Searching the MCP Registry' }).waitFor();
   catalogDelay = 0;
   await page.getByRole('heading', { name: 'Community', exact: true }).waitFor();
+  await directory.fill('no-match');
+  await page.getByRole('heading', { name: 'No apps match “no-match”' }).waitFor();
+  catalogStatus = 503;
+  await directory.fill('Unreachable server');
+  const unreachable = page.getByRole('heading', { name: 'Couldn’t search the MCP Registry' });
+  await unreachable.waitFor();
+  assert.equal(await page.getByRole('heading', { name: 'No apps match “Unreachable server”' }).count(), 0);
+  catalogStatus = 200;
+  await page.getByRole('button', { name: 'Search again', exact: true }).click();
+  await page.getByRole('heading', { name: 'Community', exact: true }).waitFor();
+  assert.equal(await unreachable.count(), 0);
   await directory.fill('no-match');
   await page.getByRole('heading', { name: 'No apps match “no-match”' }).waitFor();
   await page.getByRole('button', { name: 'Clear search', exact: true }).and(page.getByText('Clear search')).click();
