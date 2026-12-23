@@ -5,7 +5,7 @@ import { withHuman } from './saved-policy.ts';
 import { planApprovalVersion } from './plans.ts';
 import { digestJson } from '@tulipfarm/tables/canonical';
 import { log } from '@tulipfarm/observability';
-import { asksForPreview, asksToHoldSend, asksToKeepInactive } from './hold-phrases.ts';
+import { asksForPreview, asksToHoldSend, asksToKeepInactive, conditionalApprovalPhrase } from './hold-phrases.ts';
 
 type Context = {
   workspaceId: string;
@@ -115,9 +115,6 @@ const chatPreApprovalDeclinePhrase =
 
 const explicitChatPreApprovalPhrase =
   /\b(?:pre[\s-]?approved|already\s+an?\s+approved\b|(?:it\s+is|it['’]s|this\s+is|that\s+is|request\s+is|action\s+is)\s+(?:already\s+)?approved\b|approved\s+(?:from\s+my\s+side|by\s+me|on\s+my\s+end|already)\b|you\s+have\s+my\s+(?:approval|permission)|i\s+(?:pre[\s-]?)?approve\s+(?:this|it|that)\b|without\s+(?:my\s+|requiring\s+|asking\s+for\s+|needing\s+|waiting\s+for\s+)?(?:my\s+)?(?:approval|confirmation|review)\b|no\s+(?:approval|confirmation|review)\s+(?:needed|required|necessary)\b|(?:don't|don’t|do\s+not)\s+(?:ask|wait)(?:\s+me)?\s+for\s+(?:approval|confirmation|review)\b|skip\s+(?:the\s+)?(?:approval|confirmation|review)(?:\s+step)?\b)/i;
-
-const conditionalApprovalPhrase =
-  /\b(?:(?:after|once|until|till|unless|when|if|pending|await(?:ing)?|subject\s+to|(?<!(?:n['’]t|not|no|never)\s+)(?:needs?|requires?|get))\s+my\s+(?:approv|confirm|permission|review|sign[\s-]?off|go[\s-]?ahead|ok)|(?:after|once|until|till|unless|when|if)\s+I(?:['’]ve|\s+have)?\s+(?:approv|confirm|review|check|ok|sign|say))\w*/i;
 
 const holdReleasePhrase =
   /\b(?:send|run|execute|merge|push|submit|publish|share|forward|book|invite|open|close|create|delete|cancel|proceed|go\s+ahead|do\s+it|post\s+(?:it|this|that|the)|(?:e-?mail|message|call)\s+(?:him|her|them|it)|reply\s+to|comment\s+on)\b|^\s*(?:yes|yep|yeah|sure|ok(?:ay)?|approved|lgtm|looks\s+good)[\s.!]*$/i;

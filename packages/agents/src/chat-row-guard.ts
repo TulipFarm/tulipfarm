@@ -365,27 +365,36 @@ async function repeatedRows(
   };
 }
 
+const rowsOf = (input: Record<string, unknown>) => (Array.isArray(input.rows) ? input.rows : [input]);
+
 export async function settleWrittenRowCards(
   tx: AgentTransaction,
   actor: HumanActor,
   conversationId: string,
   callId: string,
-  call: { tool: string; tableId: string; rows?: readonly unknown[]; values?: unknown },
+  tableId: string,
+  rows: readonly unknown[],
 ) {
-  if (call.tool !== 'rows.create' && call.tool !== 'rows.create.batch') return;
-  if (!(await isAutoMode(tx))) return;
-  const valuesOf = (row: unknown) => canonicalJson(record(row).values ?? {});
-  const rowsOf = (input: Record<string, unknown>) => (Array.isArray(input.rows) ? input.rows : [input]).map(valuesOf);
-  const written = new Set(rowsOf(call));
+  if (!rows.length || !(await isAutoMode(tx))) return;
+  const cells = (row: unknown) =>
+    Object.entries(fieldValues(record(row).values)).map(
+      ([field, value]) => `${field}:${canonicalJson(value).toLowerCase()}`,
+    );
+  const written = rows.map(row => new Set(cells(row)));
   const waiting = (
     await tx.client.query<{ id: string; digest: string; input: unknown }>(
       `SELECT d.id,d.digest,d.proposal->'input' AS input FROM ${relation(tx, 'tf_chat_authoring_drafts')} d
         WHERE d.conversation_id=$1 AND d.id<>$2 AND d.proposal->>'kind'='row' AND d.proposal->'input'->>'tableId'=$3
           AND d.proposal->'input'->>'tool' IN ('rows.create','rows.create.batch')
           AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_chat_authoring_decisions')} c WHERE c.draft_id=d.id)`,
-      [conversationId, callId, call.tableId],
+      [conversationId, callId, tableId],
     )
-  ).rows.filter(card => rowsOf(record(card.input)).every(row => written.has(row)));
+  ).rows.filter(card =>
+    rowsOf(record(card.input)).some(row => {
+      const wanted = cells(row);
+      return wanted.length > 0 && written.some(have => wanted.every(cell => have.has(cell)));
+    }),
+  );
   for (const card of waiting)
     await tx.client.query(
       `INSERT INTO ${relation(tx, 'tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$1,$3,$4) ON CONFLICT DO NOTHING`,

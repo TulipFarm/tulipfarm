@@ -2,15 +2,25 @@
 const quoted = /"[^"\n]*"|“[^”\n]*”|«[^»\n]*»|`[^`\n]*`/g;
 const clause = String.raw`(?:(?!\bbut\b)[^.!?\n,;])*`;
 const afterColon = new RegExp(
-  String.raw`(?<!\b(?:note|important|reminder|ps|fyi|rules?|please|also))\s*:(?=\s)${clause}`,
+  String.raw`(?<!\b(?:note|important|reminder|ps|fyi|rules?|please|also|clear|want|need|remember|first|wait|careful|one\s+thing))\s*:(?=\s)${clause}`,
   'gi',
 );
 const reported = new RegExp(
   String.raw`\b(?:say(?:s|ing)?|(?:tell|telling|ask|asking|remind|reminding|e-?mail|emailing|messag(?:e|ing)|inform|informing)\s+(?!me\b|us\b)(?:the\s+)?[\w'’-]+\s+(?:that|to|if|whether|I(?=['’\s])|we(?=['’\s])))\b${clause}`,
   'gi',
 );
-const builtThing =
+const builtKind = /\b(?:agent|workflow|skill|automation|app|bot|assistant|routine|rule)s?\b/i;
+const builtBehavior =
   /\b(?:it|they|(?:the|this)\s+(?:agent|workflow|skill|automation|app))\s+(?:should|must|can|will|needs?\s+to|has\s+to|have\s+to)\b(?!\s+(?:not\s+)?(?:be|stay|remain)\b)[^.!?\n]*/gi;
+
+const labelledContent =
+  /\b(?:rows?|tasks?|notes?|titles?|to-?dos?|items?|records?|entry|reminder)\s*:(?=\s)[^.!?\n]*/gi;
+const conditionLead = String.raw`\b(?:when|if|once|after|until|till|unless)\s+I(?:['’]ve|\s+have)?\s+`;
+const checkedInOrOut = new RegExp(String.raw`${conditionLead}check(?:ed)?\s+(?:in|out)\b`, 'gi');
+const conditionOnSomethingElse = new RegExp(
+  String.raw`${conditionLead}(?:confirm|review|check|say|sign)\w*\s+(?!(?:it|this|that|them|these|those|so|yes|ok|go)\b)\w+`,
+  'gi',
+);
 
 const spoken = (text: string) => text.replace(quoted, ' _ ');
 const instructions = (text: string) => spoken(text).replace(afterColon, ' ').replace(reported, ' ');
@@ -19,11 +29,14 @@ const negated = String.raw`(?:don['’]t|do\s+not|never|without)\s+(?:(?:actuall
 const clauseEnd = String.raw`(?=\s*(?:[.,;!?)]|$)|\s+(?:yet|until|till|before|unless|without|but|and|or|for\s+now|right\s+now|just|to|on|in)\b)`;
 const pronoun = String.raw`(?:it|this|that|them|these|those|anything)`;
 
+const withoutBuiltBehavior = (text: string) => (builtKind.test(text) ? text.replace(builtBehavior, ' ') : text);
+const beforeActing = String.raw`(?:first(?=\s*(?:[.,;:!?)]|$)|\s+(?:and|then|before|so|please)\b)|before(?=\s*(?:[.,;:!?)]|$)|\s+(?:you|it|that|this|they|we|any\w*|\w+ing)\b))`;
+
 const waitForPerson = new RegExp(
   [
     String.raw`\b(?:let\s+(?:me|us)\s+(?:see|review|check|read|look|approve|confirm)|(?:wait|hold)\s+for\s+(?:me|my)|(?:check|confirm)\s+with\s+(?:me|us)|ask\s+(?:me|us)\s+(?:first|before)|for\s+(?:my|our)\s+(?:review|approval|confirmation))\b`,
-    String.raw`\b(?:show|send|give|tell)\s+(?:me|us|it\s+to\s+me)\b[^.!?\n]*\b(?:first|before)\b`,
-    String.raw`\bI(?:['’]d|\s+would)?\s+(?:want|need|like|have)\s+to\s+(?:see|review|check|read|look|approve|confirm)\b[^.!?\n]*\b(?:first|before)\b`,
+    String.raw`\b(?:show|send|give|tell)\s+(?:me|us|it\s+to\s+me)\b[^.!?\n]*\b${beforeActing}`,
+    String.raw`\bI(?:['’]d|\s+would)?\s+(?:want|need|like|have)\s+to\s+(?:see|review|check|read|look|approve|confirm)\b[^.!?\n]*\b${beforeActing}`,
     String.raw`\b(?:draft|preview)\s+only\b|\b(?:just|only)\s+(?:a\s+)?(?:draft|preview|proposal)\b`,
   ].join('|'),
   'i',
@@ -64,7 +77,7 @@ const holdSend = new RegExp(
   'i',
 );
 
-const conditionalApproval =
+export const conditionalApprovalPhrase =
   /\b(?:(?:after|once|until|till|unless|when|if|pending|await(?:ing)?|subject\s+to|(?<!(?:n['’]t|not|no|never)\s+)(?:needs?|requires?|get))\s+my\s+(?:approv|confirm|permission|review|sign[\s-]?off|go[\s-]?ahead|ok)|(?:after|once|until|till|unless|when|if)\s+I(?:['’]ve|\s+have)?\s+(?:approv|confirm|review|check|ok|sign|say))\w*/i;
 
 const automation = String.raw`(?:the|this)\s+(?:agent|workflow|automation)`;
@@ -80,18 +93,21 @@ const inactive = new RegExp(
   'i',
 );
 
-export const asksForPreview = (text: string) => {
-  const own = spoken(text).replace(builtThing, ' ');
+const waitsForPerson = (text: string) => {
+  const own = withoutBuiltBehavior(spoken(text));
   return (
     waitForPerson.test(own) ||
-    conditionalApproval.test(own) ||
-    preview.test(instructions(text).replace(builtThing, ' '))
+    conditionalApprovalPhrase.test(
+      own
+        .replace(checkedInOrOut, ' ')
+        .replace(labelledContent, content => content.replace(conditionOnSomethingElse, ' ')),
+    )
   );
 };
 
-export const asksToHoldSend = (text: string) => {
-  const own = spoken(text).replace(builtThing, ' ');
-  return waitForPerson.test(own) || conditionalApproval.test(own) || holdSend.test(instructions(text));
-};
+export const asksForPreview = (text: string) =>
+  waitsForPerson(text) || preview.test(withoutBuiltBehavior(instructions(text)));
+
+export const asksToHoldSend = (text: string) => waitsForPerson(text) || holdSend.test(instructions(text));
 
 export const asksToKeepInactive = (text: string) => inactive.test(instructions(text));

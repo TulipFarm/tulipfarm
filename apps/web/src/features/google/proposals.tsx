@@ -32,20 +32,22 @@ import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { GoogleResultCard, GoogleProposalSummaryCard } from './result-card';
 
 function DirectActions({
-  label,
-  pending,
+  proposal,
+  mutation,
   disabled,
   rejectDisabled,
   onRun,
   onReject,
 }: {
-  label: string;
-  pending: 'approve' | 'reject' | 'execute' | null;
+  proposal: GoogleProposal;
+  mutation: GoogleMutation;
   disabled: boolean;
   rejectDisabled: boolean;
   onRun: () => void;
   onReject: () => void;
 }) {
+  const pending = mutation.kind === 'pending' ? mutation.action : null;
+  const label = googleExecutionLabel(proposal.operation, pending === 'execute', false);
   return (
     <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
       <Button disabled={disabled} aria-busy={pending === 'execute'} onClick={onRun}>
@@ -429,12 +431,8 @@ export function GoogleProposalReview({
         )}
         {direct && (state.kind === 'review' || mutation.kind === 'pending') && (
           <DirectActions
-            label={googleExecutionLabel(
-              proposal.operation,
-              mutation.kind === 'pending' && mutation.action === 'execute',
-              false,
-            )}
-            pending={mutation.kind === 'pending' ? mutation.action : null}
+            proposal={proposal}
+            mutation={mutation}
             disabled={blocked || checking}
             rejectDisabled={rejectBlocked || checking}
             onRun={() => void mutate('execute', proposal)}
@@ -599,12 +597,8 @@ export function GoogleProposalReview({
             </div>
           ) : direct ? (
             <DirectActions
-              label={googleExecutionLabel(
-                proposal.operation,
-                mutation.kind === 'pending' && mutation.action === 'execute',
-                false,
-              )}
-              pending={mutation.kind === 'pending' ? mutation.action : null}
+              proposal={proposal}
+              mutation={mutation}
               disabled={blocked}
               rejectDisabled={rejectBlocked}
               onRun={() => void mutate('execute', proposal)}
@@ -803,12 +797,8 @@ export function GoogleProposalReview({
             </div>
           ) : direct ? (
             <DirectActions
-              label={googleExecutionLabel(
-                proposal.operation,
-                mutation.kind === 'pending' && mutation.action === 'execute',
-                false,
-              )}
-              pending={mutation.kind === 'pending' ? mutation.action : null}
+              proposal={proposal}
+              mutation={mutation}
               disabled={blocked}
               rejectDisabled={rejectBlocked}
               onRun={() => void mutate('execute', proposal)}

@@ -19,7 +19,7 @@ export function isGoogleFileSave(operation: Operation) {
 export function googleExecutionLabel(operation: Operation, pending = false, approved = true) {
   const which = approved ? 'approved ' : '';
   if (isGoogleFileSave(operation))
-    return pending ? `Saving ${which}action…` : `Save ${which}${approved ? 'action ' : ''}to Google`;
+    return pending ? `Saving ${which}action…` : approved ? 'Save approved action to Google' : 'Save to Google';
   return pending
     ? operation.kind === 'gmail.messages.send' || operation.kind === 'gmail.drafts.send'
       ? `Sending ${which}email…`

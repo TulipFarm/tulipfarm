@@ -1,4 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { ArrowRightIcon, MessageIcon, PlugIcon, ShieldCheckIcon, UsersIcon } from '@tulipfarm/icons';
 import { Alert, AlertDescription } from '@tulipfarm/sprout/alert';
@@ -280,7 +281,7 @@ function Detail({ app, workspaceId, slug }: { app: Integration; workspaceId: str
             {tabs.includes('tools') && (
               <TabsContent value="tools">
                 <Pane>
-                  <BuiltInTools app={app} />
+                  <BuiltInTools app={app} workspaceId={workspaceId} />
                 </Pane>
               </TabsContent>
             )}
@@ -362,7 +363,8 @@ function Panel({ title, id, children }: { title: string; id: string; children: R
   );
 }
 
-function BuiltInTools({ app }: { app: Integration }) {
+function BuiltInTools({ app, workspaceId }: { app: Integration; workspaceId: string }) {
+  const { auto } = useAutoReview(workspaceId);
   if (app.provider === 'soon') return null;
   const all = [...(app.can ?? []), ...providers[app.provider].can];
   const rows = (items: typeof all) => items.map(item => ({ key: item.text, title: item.text, description: '' }));
@@ -381,7 +383,7 @@ function BuiltInTools({ app }: { app: Integration }) {
       <ToolGroup
         id="changes"
         title="Changes data"
-        note="Asks you in chat first"
+        note={auto ? 'Runs on its own in Auto mode' : 'Asks you in chat first'}
         rows={rows(all.filter(item => item.asksFirst))}
         expanded
       />
@@ -408,6 +410,7 @@ function Overview({
   onTab: (tab: IntegrationTab) => void;
   tabs: IntegrationTab[];
 }) {
+  const { auto } = useAutoReview(workspaceId);
   const info = app.provider === 'soon' ? null : providers[app.provider];
   const granted = status?.kind === 'connected' || status?.kind === 'off' ? status.granted : undefined;
   const needed =
@@ -444,7 +447,8 @@ function Overview({
                     ) : needs ? (
                       <Badge variant="outline">Needs {needs.name}</Badge>
                     ) : (
-                      item.asksFirst && (
+                      item.asksFirst &&
+                      !auto && (
                         <Badge variant="info">
                           <ShieldCheckIcon aria-hidden="true" />
                           Asks first
@@ -462,7 +466,7 @@ function Overview({
               >
                 <p className="max-w-prose">
                   {target.id === 'google-drive'
-                    ? 'Changing spreadsheets also needs Google Drive access. TulipFarm checks the spreadsheet’s Drive version before each change so it never overwrites edits made after your approval.'
+                    ? `Changing spreadsheets also needs Google Drive access. TulipFarm checks the spreadsheet’s Drive version before each change so it never overwrites ${auto ? 'newer edits' : 'edits made after your approval'}.`
                     : `This also needs ${target.name} access.`}
                 </p>
                 <Button variant="outline" disabled={busy} aria-busy={busy} onClick={() => onGrant(target)}>

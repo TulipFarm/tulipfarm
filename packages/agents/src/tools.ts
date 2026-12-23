@@ -838,6 +838,16 @@ export function createChatTools(
                 input,
               );
               if (!('id' in result && 'digest' in result && result.status === 'pending')) return null;
+              for (const plan of input.plans)
+                if (plan.kind === 'records')
+                  await settleWrittenRowCards(
+                    tx,
+                    actor,
+                    origin.conversationId,
+                    callId,
+                    plan.tableId,
+                    plan.changes.filter(change => change.kind === 'create'),
+                  );
               return {
                 id: result.id,
                 digest: result.digest,
@@ -2661,7 +2671,15 @@ export function createChatTools(
                 { tableId: call.tableId, rowId: call.tool === 'rows.update' ? call.recordId : callId },
                 attachments,
               );
-            await settleWrittenRowCards(tx, actor, origin.conversationId, callId, call);
+            if (call.tool === 'rows.create' || call.tool === 'rows.create.batch')
+              await settleWrittenRowCards(
+                tx,
+                actor,
+                origin.conversationId,
+                callId,
+                call.tableId,
+                call.tool === 'rows.create.batch' ? call.rows : [call],
+              );
             return result;
           };
           const action = call.tool.startsWith('rows.create')

@@ -545,7 +545,7 @@ function ImportReview({
         <StatePanel
           kind="empty"
           title="This page has no skill package"
-          description="Ask chat to help turn the page into a skill for your review."
+          description="Ask chat to help turn the page into a skill."
         >
           <Button
             nativeButton={false}
