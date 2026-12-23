@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from '@tanstack/react-router';
 import type { z } from 'zod';
 import { AddIcon, ArrowDownIcon, ArrowUpIcon, DeleteIcon } from '@tulipfarm/icons';
 import { googleApi, type GoogleAccountSummary } from '@/lib/google-workspace';
@@ -36,6 +37,7 @@ import { Label } from '@tulipfarm/sprout/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import { Switch } from '@tulipfarm/sprout/switch';
 import { UnsavedChanges } from '@/features/tables/feedback';
+import { workspaceRoute } from '@/router';
 import { workflowRequest, WorkflowRequestError } from './api';
 import { describeGitHubTrigger, githubEventNames, type GitHubNames } from './definition-description';
 import { defaultTriggerBody, onceInPast, TriggerSettings } from './editor-controls';
@@ -607,6 +609,7 @@ export function ProviderSettings({
   disabled: boolean;
   onChange: (trigger: TriggerBody) => void;
 }) {
+  const { workspace } = workspaceRoute.useRouteContext();
   const read = useWorkflowProviders(workspaceId);
   const [minutes, setMinutes] = useState(String(trigger?.minutes ?? 15));
   if (read.state.kind === 'loading')
@@ -617,16 +620,53 @@ export function ProviderSettings({
     );
   if (read.state.kind !== 'ready')
     return (
-      <p role="alert" className="text-sm text-destructive">
-        Connected apps could not load. Refresh the page and try again.
-      </p>
+      <div className="space-y-2">
+        <p role="alert" className="text-sm text-destructive">
+          {read.state.kind === 'unavailable'
+            ? 'You can’t see connected apps right now. Ask a workspace admin for help.'
+            : 'Connected apps could not load.'}
+        </p>
+        <Button type="button" variant="outline" size="sm" onClick={() => void read.refresh()}>
+          Try again
+        </Button>
+      </div>
     );
   const usable = read.state.data.filter(item => item.enabled && item.capabilities.use);
   if (!usable.length)
     return (
-      <p className="text-sm text-muted-foreground">
-        No connected apps you can use. Connect one under Workflow providers.
-      </p>
+      <div className="space-y-3">
+        <p className="text-sm text-muted-foreground">
+          No connected apps you can use yet. Connect one in Integrations, or ask a teammate to share theirs, then check
+          again. This trigger stays here.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            nativeButton={false}
+            render={
+              <Link
+                to="/$workspaceSlug/integrations/workflow-sources"
+                params={{ workspaceSlug: workspace.slug }}
+                target="_blank"
+                rel="noopener noreferrer"
+              />
+            }
+          >
+            Connect an app
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={read.state.refreshing}
+            aria-busy={read.state.refreshing}
+            onClick={() => void read.refresh()}
+          >
+            Check again
+          </Button>
+        </div>
+      </div>
     );
   const current = trigger ?? { kind: 'provider' as const, integrationId: '', event: 'created' as const, minutes: 15 };
   const change = (next: Partial<typeof current>) => {

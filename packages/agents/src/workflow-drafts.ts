@@ -294,7 +294,7 @@ export function createWorkflowDrafts(
         return {
           error: 'provider-source-denied',
           instruction:
-            'This connected source is unavailable, disabled, not authorized for you, or does not support this event. Call workflows.providers for usable configured sources. New integrations and secrets must be set up on the Workflows page, never in chat.',
+            'This connected source is unavailable, disabled, not authorized for you, or does not support this event. Call workflows.providers for usable configured sources. If none fits, the person can connect the app in Integrations, under Workflow sources, or ask a teammate to share theirs. Never ask for tokens or secrets in chat.',
         };
       }
     }
