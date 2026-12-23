@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifySerializerCompiler } from 'fastify';
 import { z } from 'zod';
 
 export function routeValidation(options: {
@@ -9,7 +9,12 @@ export function routeValidation(options: {
   const validators = new WeakMap<object, z.ZodType>();
   const lookup = (schema: unknown) =>
     typeof schema === 'object' && schema !== null ? validators.get(schema) : undefined;
+  const serializerCompiler: FastifySerializerCompiler<unknown> = ({ schema }) => {
+    const validator = lookup(schema);
+    return value => JSON.stringify(validator ? validator.parse(value) : value);
+  };
   return {
+    serializerCompiler,
     json(schema: z.ZodType) {
       const document = z.toJSONSchema(schema, { target: options.target ?? 'draft-7', io: 'input' });
       validators.set(document, schema);
@@ -24,11 +29,7 @@ export function routeValidation(options: {
           return result.success ? { value: result.data } : { error: options.invalid(result.error) };
         };
       });
-      if (serialize)
-        routes.setSerializerCompiler(({ schema }) => {
-          const validator = lookup(schema);
-          return value => JSON.stringify(validator ? validator.parse(value) : value);
-        });
+      if (serialize) routes.setSerializerCompiler(serializerCompiler);
     },
   };
 }
