@@ -64,7 +64,10 @@ function failureDetail(result: Record<string, unknown>, tool?: ToolName): Pick<T
   if (tool !== 'web.fetch' || !Array.isArray(result.pages)) return {};
   const page = webPageSchema.safeParse(result.pages[0]);
   if (!page.success || page.data.status !== 'failed' || !page.data.reason) return {};
-  return { reason: `web-${page.data.reason}`, ...(expectedPageFailures.has(page.data.reason) ? { expected: true } : {}) };
+  return {
+    reason: `web-${page.data.reason}`,
+    ...(expectedPageFailures.has(page.data.reason) ? { expected: true } : {}),
+  };
 }
 
 export function toolObservation(value: unknown, tool?: ToolName): ToolObservation {
