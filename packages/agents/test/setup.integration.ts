@@ -237,9 +237,8 @@ for (const scenario of ['admin', 'member', 'incompatible-team', 'unassignable-te
       const f = await environment(t);
       if (mode === 'ask') {
         const settings = createActionReviewService({ runtime: f.runtime });
-        const rule = 'ask before creating an agent';
-        const { revision, confirmation } = await settings.preview(f.w.id, f.w.userId, { rule });
-        await settings.save(f.w.id, f.w.userId, { mode, expectedRevision: revision, confirmation, rule });
+        const { revision } = await settings.snapshot(f.w.id, f.w.userId);
+        await settings.save(f.w.id, f.w.userId, { mode, expectedRevision: revision, actions: ['create-agent'] });
       }
       const isAdmin = scenario === 'admin';
       const adminTeam = (await f.db.platform.query(`SELECT id FROM ${f.table('tf_teams')} WHERE name='_admin'`)).rows[0]
@@ -1465,9 +1464,8 @@ test('agent intent stays with the human creation request across schedule clarifi
     'a later activation request wins',
   );
   const settings = createActionReviewService({ runtime: f.runtime });
-  const rule = 'ask before creating an agent';
-  const { revision, confirmation } = await settings.preview(f.w.id, f.w.userId, { rule });
-  await settings.save(f.w.id, f.w.userId, { mode: 'ask', rule, expectedRevision: revision, confirmation });
+  const { revision } = await settings.snapshot(f.w.id, f.w.userId);
+  await settings.save(f.w.id, f.w.userId, { mode: 'ask', expectedRevision: revision, actions: ['create-agent'] });
   assert.equal(
     (await check([['Create an agent using Operations. You have my approval.']])).activate,
     false,
