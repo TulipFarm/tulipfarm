@@ -7,8 +7,11 @@ import { executionConfiguration } from '@tulipfarm/config/execution';
 import { captureException, log, startTelemetry } from '@tulipfarm/observability';
 import { buildInfo } from './build-info.ts';
 import { apiRole, apiTelemetryService } from './api-role.ts';
+import { workerHealthProbe } from '@tulipfarm/config/worker-health';
 
 const role = apiRole();
+const probe = role === 'jobs' ? undefined : workerHealthProbe(process.env);
+const frontEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('WORKER_HEALTH_')));
 const service = apiTelemetryService(role);
 await startExtensions('api', { resolve: specifier => import.meta.resolve(specifier), service });
 try {
@@ -35,10 +38,25 @@ if (role !== 'jobs' && !process.env.TULIPFARM_API_FALLBACK && !process.env.BETTE
 const app = buildApp();
 let front: ChildProcess | undefined;
 let stopping = false;
+let timer: NodeJS.Timeout | undefined;
+let lastHealthy: boolean | undefined;
+async function checkWorker() {
+  if (!probe || stopping) return;
+  const healthy = await probe().then(
+    () => true,
+    () => false,
+  );
+  if (healthy !== lastHealthy) {
+    console.info(JSON.stringify({ level: healthy ? 'info' : 'warn', event: 'worker_health_mtls', healthy }));
+    lastHealthy = healthy;
+  }
+  if (!stopping) timer = setTimeout(checkWorker, 30000).unref();
+}
 
 async function shutdown() {
   if (stopping) return;
   stopping = true;
+  clearTimeout(timer);
   front?.kill('SIGTERM');
   try {
     await app.close();
@@ -74,7 +92,7 @@ try {
     const backend = await app.listen({ host: '127.0.0.1', port: 0 });
     front = spawn(apiBinary(), [], {
       stdio: 'inherit',
-      env: { ...process.env, TULIPFARM_API_BIND: host, TULIPFARM_API_PORT: portValue, TULIPFARM_API_FALLBACK: backend },
+      env: { ...frontEnv, TULIPFARM_API_BIND: host, TULIPFARM_API_PORT: portValue, TULIPFARM_API_FALLBACK: backend },
     });
     front.once('close', () => {
       if (stopping) return;
@@ -84,6 +102,7 @@ try {
     await once(front, 'spawn');
   }
   logUnconfiguredIntegrations();
+  void checkWorker();
 } catch (error) {
   captureException(error);
   log('error', 'lifecycle', 'startup_failed');
