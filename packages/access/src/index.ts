@@ -133,6 +133,20 @@ function alreadyLocked(transaction: AuthorizationTransaction, mode: 'read' | 'wr
   return false;
 }
 
+export async function chatErased(
+  tx: AuthorizationTransaction,
+  conversationId: string,
+  owner?: { membershipId: string; personal?: boolean },
+) {
+  const { rowCount } = await tx.client.query(
+    `SELECT 1 FROM ${escapeIdentifier(tx.schema)}.${escapeIdentifier('tf_conversations')} c
+     WHERE c.id=$1 AND to_jsonb(c)->>'erased_at' IS NOT NULL
+       AND ($2::uuid IS NULL OR c.owner_membership_id=$2) AND (NOT $3 OR c.project_id IS NULL)`,
+    [conversationId, owner?.membershipId ?? null, owner?.personal ?? false],
+  );
+  return Boolean(rowCount);
+}
+
 export async function lockAuthorization(
   transaction: AuthorizationTransaction,
   mode: 'read' | 'write' = 'read',

@@ -1594,6 +1594,7 @@ export const backgroundJobs = [
   'credit-alerts',
   'row-assignments',
   'chat-recall-delivery',
+  'chat-erasure',
 ] as const;
 export type BackgroundJob = (typeof backgroundJobs)[number];
 

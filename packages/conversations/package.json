@@ -171,6 +171,10 @@
       "types": "./dist/attachments.d.ts",
       "default": "./dist/attachments.js"
     },
+    "./erasure": {
+      "types": "./dist/erasure.d.ts",
+      "default": "./dist/erasure.js"
+    },
     "./events": {
       "types": "./dist/events.d.ts",
       "default": "./dist/events.js"
@@ -238,6 +242,7 @@
     "@tulipfarm/memory-keep": "workspace:*",
     "@tulipfarm/memory-postgres": "workspace:*",
     "@tulipfarm/observability": "workspace:*",
+    "@tulipfarm/plan-documents": "workspace:*",
     "@tulipfarm/sprout": "0.20.7",
     "@tulipfarm/workspace-storage": "workspace:*",
     "docx": "9.9.0",

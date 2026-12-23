@@ -1,0 +1,788 @@
+import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { AccessDenied, resolveHuman } from '../../../access/src/index.ts';
+import { protectedSourceClosure } from '../../../access/src/mcp-provenance.ts';
+import { requireTulipFarmFileReference } from '../../../access/src/protected-source.ts';
+import { planDocumentObjectPath } from '@tulipfarm/plan-documents';
+import { commonCompatibility, createWorkspaceRuntime, qualified } from '@tulipfarm/workspace-storage/runtime';
+import { fixture, loadPlatformBaseline } from '../../../workspace-storage/test/integration/fixture.ts';
+import { workspaceTableMigrations } from '../../../workspaces/src/table-migrations.ts';
+import { createFiles } from '../../../files/src/index.ts';
+import { createConversationErasure } from '../../src/erasure.ts';
+import { createAttachments } from '../../src/attachments.ts';
+import { createConversations } from '../../src/index.ts';
+
+const escapeLiteral = (value: string) => `'${value.replaceAll("'", "''")}'`;
+const secret = 'zebra-secret';
+const hash = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
+
+async function setup(t) {
+  const db = await fixture();
+  let runtime;
+  t.after(async () => {
+    await runtime?.close();
+    await db.close();
+  });
+  await loadPlatformBaseline(db.platform);
+  const w = await db.create(await workspaceTableMigrations());
+  runtime = createWorkspaceRuntime({
+    replicaCount: 1,
+    reservedConnections: 2,
+    databaseConnectionBudget: 20,
+    resolveCredential: async id => ({ workspaceId: id, generation: 1, connectionString: db.login(w) }),
+  });
+  const table = (name: string) => qualified(w.names.schema, name);
+  const query = async (sql: string, values: unknown[] = []) => (await db.platform.query(sql, values)).rows;
+  const insert = async (name: string, row: Record<string, unknown>) => {
+    const keys = Object.keys(row);
+    await query(
+      `INSERT INTO ${table(name)} (${keys.join(',')}) VALUES (${keys.map((_, index) => `$${index + 1}`).join(',')})`,
+      Object.values(row).map(value =>
+        value !== null && typeof value === 'object' && !(value instanceof Date) ? JSON.stringify(value) : value,
+      ),
+    );
+  };
+  const insertUnlinked = async (name: string, row: Record<string, unknown>) => {
+    const values = Object.values(row).map(value =>
+      escapeLiteral(typeof value === 'object' ? JSON.stringify(value) : String(value)),
+    );
+    await db.databaseAdmin.query(
+      `BEGIN;SET LOCAL session_replication_role=replica;INSERT INTO ${table(name)} (${Object.keys(row).join(',')}) VALUES (${values.join(',')});COMMIT`,
+    );
+  };
+  const objects = new Map<string, Buffer>();
+  const bytes = {
+    putIfAbsent: async (key: string, body: Uint8Array) => {
+      if (!objects.has(key)) objects.set(key, Buffer.from(body));
+    },
+    read: async (key: string) => {
+      const body = objects.get(key);
+      if (!body) throw new Error('missing');
+      return Buffer.from(body);
+    },
+    remove: async (key: string) => {
+      objects.delete(key);
+    },
+    retireExecutionChunk: async (key: string) => {
+      objects.set(key, Buffer.alloc(0));
+    },
+  };
+  const files = createFiles(runtime, bytes);
+  const attachments = createAttachments(runtime, bytes, { files });
+  const store = createConversations(runtime);
+
+  async function attach(chat: string, content: string) {
+    const id = randomUUID();
+    const body = Buffer.from(content);
+    await attachments.reserve(w.id, w.userId, chat, id, {
+      filename: `${secret}.txt`,
+      mediaType: 'text/plain',
+      size: body.length,
+      sha256: hash(body),
+    });
+    await attachments.upload(w.id, w.userId, chat, id, body);
+    return id;
+  }
+
+  async function chat() {
+    const id = randomUUID();
+    await store.create(w.id, w.userId, { chatId: id, commandId: randomUUID() });
+    const plain = await attach(id, `${secret} plain`);
+    const saved = await attach(id, `${secret} saved`);
+    const row = await attach(id, `${secret} row`);
+    await store.send(w.id, w.userId, id, {
+      messageId: randomUUID(),
+      commandId: randomUUID(),
+      parts: [
+        { kind: 'text', text: `${secret} question` },
+        ...[plain, saved, row].map(attachmentId => ({ kind: 'attachment', attachmentId })),
+      ],
+    });
+    await files.publishAttachment(w.id, w.userId, saved);
+    const [turn] = await query(`SELECT id FROM ${table('tf_conversation_turns')} WHERE conversation_id=$1`, [id]);
+    const turnId = turn.id;
+    const [source] = await query(
+      `SELECT object_key,size,sha256 FROM ${table('tf_conversation_attachments')} WHERE id=$1`,
+      [row],
+    );
+    const rowAttachment = randomUUID();
+    await insertUnlinked('tf_row_attachments', {
+      id: rowAttachment,
+      table_id: randomUUID(),
+      row_id: randomUUID(),
+      object_key: source.object_key,
+      chat_attachment_id: row,
+      filename: 'Kept.txt',
+      media_type: 'text/plain',
+      size: source.size,
+      sha256: source.sha256,
+      creator_membership_id: w.membershipId,
+    });
+    const tables = {
+      result: randomUUID(),
+      step: randomUUID(),
+      output: randomUUID(),
+      action: randomUUID(),
+      draft: randomUUID(),
+    };
+    const answer = randomUUID();
+    await insert('tf_conversation_messages', {
+      id: answer,
+      conversation_id: id,
+      sequence: 2,
+      author_kind: 'assistant',
+    });
+    await insert('tf_conversation_parts', {
+      conversation_id: id,
+      message_id: answer,
+      ordinal: 0,
+      kind: 'text',
+      text: secret,
+    });
+    await insert('tf_conversation_results', {
+      conversation_id: id,
+      turn_id: turnId,
+      message_id: answer,
+      sources: [
+        { kind: 'public-web', url: `https://example.test/${secret}` },
+        { kind: 'table', tableId: tables.result },
+      ],
+    });
+    await insert('tf_conversation_model_sources', {
+      turn_id: turnId,
+      epoch: 0,
+      step: 1,
+      sources: [
+        { kind: 'attachment', conversationId: id, attachmentId: plain },
+        {
+          kind: 'tulipfarm-file',
+          fileId: saved,
+          conversationId: id,
+          membershipId: w.membershipId,
+          read: { readAt: new Date().toISOString(), sha256: hash('read'), representation: 'text' },
+        },
+      ],
+    });
+
+    const planId = randomUUID();
+    const attemptId = randomUUID();
+    const document = randomUUID();
+    await insert('tf_agent_plans', {
+      id: planId,
+      conversation_id: id,
+      starter_user_id: w.userId,
+      starter_membership_id: w.membershipId,
+      source_turn_id: turnId,
+      title: secret,
+      budget: {},
+    });
+    await insert('tf_agent_plan_tasks', {
+      id: randomUUID(),
+      plan_id: planId,
+      key: 'lead',
+      position: 0,
+      kind: 'work',
+      order_mode: 'serial',
+      title: secret,
+      created_version: 0,
+      coordinator: true,
+    });
+    await insert('tf_agent_plan_attempts', {
+      id: attemptId,
+      plan_id: planId,
+      task_key: 'lead',
+      generation: 0,
+      coordinator: true,
+      status: 'completed',
+      settled_at: new Date(),
+      turn_id: turnId,
+      result: secret,
+    });
+    await insert('tf_agent_plan_revisions', {
+      plan_id: planId,
+      revision: 1,
+      snapshot: { secret },
+      digest: hash('plan'),
+      change_kind: 'starter',
+    });
+    await insert('tf_agent_plan_documents', {
+      plan_id: planId,
+      revision: 1,
+      generation: 0,
+      status: 'ready',
+      html_object_key: document,
+      html_size: secret.length,
+      html_digest: hash(secret),
+    });
+    objects.set(planDocumentObjectPath(w.id, document), Buffer.from(secret));
+    await insert('tf_credit_usage', {
+      id: `usage-${id}`,
+      flow_id: id,
+      model_id: 'model',
+      activity: 'chat',
+      reserved: 3,
+      charged: 2,
+      pricing_revision: '1',
+      plan_attempt_id: attemptId,
+    });
+
+    const compaction = randomUUID();
+    await insert('tf_conversation_compactions', {
+      id: compaction,
+      conversation_id: id,
+      turn_id: turnId,
+      trigger: 'manual',
+      state: 'compacted',
+      covered_through: 1,
+      policy_revision: 0,
+      trigger_percent: 80,
+      target_percent: 40,
+    });
+    await insert('tf_conversation_working_summaries', {
+      compaction_id: compaction,
+      conversation_id: id,
+      revision: 1,
+      covered_through: 1,
+      summary: { secret },
+      sources: [],
+      active: true,
+    });
+    await insert('tf_conversation_handoffs', {
+      compaction_id: compaction,
+      conversation_id: id,
+      status: 'completed',
+      text: secret,
+    });
+
+    const calls: Record<string, string> = {};
+    let sequence = 0;
+    for (const tool of [
+      'api.request',
+      'coding.run',
+      'slack.send',
+      'agents.draft',
+      'workflows.draft',
+      'google.write',
+      'atlassian.write',
+    ]) {
+      calls[tool] = randomUUID();
+      await insert('tf_conversation_tool_calls', {
+        id: calls[tool],
+        conversation_id: id,
+        turn_id: turnId,
+        sequence: ++sequence,
+        tool,
+        status: 'completed',
+        activity: secret,
+        narration: secret,
+        plan_attempt_id: attemptId,
+      });
+      await insert('tf_conversation_execution_steps', {
+        call_id: calls[tool],
+        turn_id: turnId,
+        call: { secret },
+        sources: [{ kind: 'table', tableId: tables.step }],
+        output: { secret, sources: [{ kind: 'table', tableId: tables.output }] },
+        plan_attempt_id: attemptId,
+      });
+    }
+    await insert('tf_slack_conversation_actions', {
+      id: calls['slack.send'],
+      conversation_id: id,
+      turn_id: turnId,
+      action: { text: secret },
+      sources: [secret],
+    });
+    await insert('tf_chat_authoring_drafts', {
+      id: calls['agents.draft'],
+      conversation_id: id,
+      turn_id: turnId,
+      membership_id: w.membershipId,
+      user_id: w.userId,
+      proposal: { secret },
+      digest: hash('draft'),
+      sources: [],
+    });
+    const workflowId = randomUUID();
+    const revision = randomUUID();
+    await insert('tf_chat_authoring_drafts', {
+      id: calls['workflows.draft'],
+      conversation_id: id,
+      turn_id: turnId,
+      membership_id: w.membershipId,
+      user_id: w.userId,
+      proposal: { kind: 'workflow', targetId: workflowId, secret },
+      digest: hash('saved draft'),
+      sources: [
+        { kind: 'public-web', url: `https://example.test/${secret}` },
+        { kind: 'table', tableId: tables.draft },
+      ],
+    });
+    await insert('tf_chat_authoring_decisions', {
+      draft_id: calls['workflows.draft'],
+      membership_id: w.membershipId,
+      command_id: randomUUID(),
+      input: { secret },
+      outcome: { kind: 'workflow', workflowId, revision, name: secret },
+    });
+    for (const provider of ['google', 'atlassian']) {
+      const proposal = randomUUID();
+      await insertUnlinked(`tf_${provider}_proposals`, {
+        id: proposal,
+        membership_id: w.membershipId,
+        command_id: calls[`${provider}.write`],
+        operation: { kind: 'sheets.spreadsheets.create', title: secret },
+        digest: hash(proposal),
+        ...(provider === 'google'
+          ? {
+              user_id: w.userId,
+              integration_id: randomUUID(),
+              account_id: 'account',
+              generation: 1,
+              scopes: '{scope}',
+              required_scopes: '{scope}',
+            }
+          : { source_id: randomUUID(), account_generation: 1, grants_version: 1, configuration_digest: hash('c') }),
+      });
+      await insert(`tf_${provider}_receipts`, { proposal_id: proposal });
+      await query(`UPDATE ${table(`tf_${provider}_receipts`)} SET status='succeeded',result=$2 WHERE proposal_id=$1`, [
+        proposal,
+        JSON.stringify({ data: { spreadsheetId: 'sheet-1', title: secret } }),
+      ]);
+    }
+    const action = randomUUID();
+    await insertUnlinked('tf_mcp_actions', {
+      id: action,
+      requester: { membershipId: w.membershipId },
+      origin: { kind: 'private-chat', conversationId: id, callId: action },
+      integration_id: randomUUID(),
+      authorization_epoch: 1,
+      selection_version: 1,
+      tool_name: 'write',
+      tool_revision: '1',
+      policy_version: 1,
+      arguments: { secret },
+      sources: [{ kind: 'table', tableId: tables.action }],
+      digest: hash('action'),
+      requires_consent: true,
+    });
+    await insertUnlinked('tf_mcp_receipts', {
+      action_id: action,
+      status: 'succeeded',
+      result: { secret },
+      sources: [{ kind: 'public-web', url: `https://example.test/${secret}` }],
+    });
+    await insertUnlinked('tf_mcp_reconciliations', {
+      id: randomUUID(),
+      action_id: action,
+      membership_id: w.membershipId,
+      observation: 'completed',
+      administrative: false,
+      notes: secret,
+    });
+    await insert('tf_secret_requests', {
+      id: randomUUID(),
+      membership_id: w.membershipId,
+      origin: { kind: 'chat', conversationId: id },
+      purpose: secret,
+      fields: [{ label: secret }],
+      destinations: [secret],
+      status: 'declined',
+      decline_reason: secret,
+      expires_at: new Date(),
+      settled_at: new Date(),
+    });
+    await insertUnlinked('tf_skill_invocations', {
+      id: randomUUID(),
+      membership_id: w.membershipId,
+      skill_id: randomUUID(),
+      revision: hash('skill'),
+      request: { secret },
+      sources: [],
+      scope: { kind: 'conversation', id },
+      result: { secret },
+    });
+    await insert('tf_api_calls', {
+      id: calls['api.request'],
+      membership_id: w.membershipId,
+      origin_kind: 'chat',
+      conversation_id: id,
+      turn_id: turnId,
+      generation: 0,
+      method: 'GET',
+      redacted_url: `https://api.example.test/search?q=${secret}`,
+      host: 'api.example.test',
+      request: { secret },
+      purpose: secret,
+      timeout_ms: 1000,
+      status: 'sending',
+      deadline_at: new Date(),
+    });
+    await query(
+      `UPDATE ${table('tf_api_calls')} SET status='sent',response_status=200,completed_at=now() WHERE id=$1`,
+      [calls['api.request']],
+    );
+    await insert('tf_coding_runs', {
+      id: calls['coding.run'],
+      membership_id: w.membershipId,
+      user_id: w.userId,
+      conversation_id: id,
+      turn_id: turnId,
+      generation: 0,
+      agent: 'codex',
+      repository: 'example/repo',
+      task: secret,
+      plan_owner_membership_id: w.membershipId,
+      digest: hash('run'),
+      decision: 'approved',
+      decision_command_id: randomUUID(),
+      decided_at: new Date(),
+      status: 'finished',
+      expires_at: new Date(),
+      started_at: new Date(),
+      deadline_at: new Date(),
+      result: { status: 'completed', message: secret },
+      pull_request: true,
+      pr_title: secret,
+    });
+    const batch = randomUUID();
+    await insertUnlinked('tf_github_batches', {
+      id: batch,
+      membership_id: w.membershipId,
+      command_id: randomUUID(),
+      account_id: randomUUID(),
+      conversation_id: id,
+      snapshot: { secret },
+      digest: hash('batch'),
+      expires_at: new Date(),
+    });
+    await insert('tf_github_action_receipts', {
+      batch_id: batch,
+      ordinal: 0,
+      status: 'succeeded',
+      result: { secret },
+      reconciliation: { secret },
+    });
+    await insertUnlinked('tf_image_generations', {
+      id: randomUUID(),
+      origin_kind: 'turn',
+      origin_id: turnId,
+      conversation_id: id,
+      call_hash: hash('image'),
+      ordinal: 0,
+      creator_membership_id: w.membershipId,
+      state: 'saved',
+      prompt: secret,
+      image_model_id: 'image',
+      sources: [{ kind: 'attachment', conversationId: id, attachmentId: plain }],
+      usage_id: `usage-${id}`,
+    });
+    await insert('tf_table_blocked_reports', {
+      id: randomUUID(),
+      conversation_id: id,
+      turn_id: turnId,
+      membership_id: w.membershipId,
+      user_id: w.userId,
+      input_digest: hash('report'),
+      report: { secret },
+      sources: [],
+    });
+    await insert('tf_action_review_receipts', {
+      call_id: randomUUID(),
+      conversation_id: id,
+      turn_id: turnId,
+      action: 'create-row',
+      revision: 0,
+      result: { secret },
+      input_digest: hash('review'),
+    });
+    const followUp = randomUUID();
+    await insert('tf_follow_ups', {
+      id: followUp,
+      membership_id: w.membershipId,
+      user_id: w.userId,
+      surface: 'chat',
+      origin: 'chat',
+      conversation_id: id,
+      origin_turn_id: turnId,
+      instruction: secret,
+      due_at: new Date(),
+      timezone: 'UTC',
+      status: 'cancelled',
+      chain_root_id: followUp,
+      chain_depth: 1,
+      chain_started_at: new Date(),
+      browser_reminder: secret,
+      sources: [secret],
+    });
+
+    const area = randomUUID();
+    const object = randomUUID();
+    await insert('tf_execution_areas', {
+      id: area,
+      conversation_id: id,
+      profile: { id: 'default', resources: { kind: 'shared' } },
+      policy_revision: hash('p'),
+      scope_revision: hash('s'),
+      base_revision: hash('b'),
+    });
+    await insert('tf_execution_objects', {
+      id: object,
+      area_id: area,
+      generation: 1,
+      state: 'ready',
+      size: secret.length,
+      sha256: hash(secret),
+      sources: [],
+      expires_at: new Date(),
+    });
+    objects.set(`execution/v1/${w.id}/${area}/${object}/0`, Buffer.from(secret));
+    await query(
+      `UPDATE ${table('tf_conversation_turns')} SET status='completed',response_message_id=$2,plan_id=$3,project_context=$4,streamed=$4,lease_until=NULL WHERE id=$1`,
+      [turnId, answer, planId, JSON.stringify({ secret })],
+    );
+    await query(`UPDATE ${table('tf_conversations')} SET title=$2 WHERE id=$1`, [id, secret]);
+    return {
+      id,
+      turnId,
+      saved,
+      rowAttachment,
+      rowDigest: source.sha256,
+      calls,
+      batch,
+      plain,
+      tables,
+      workflowId,
+      revision,
+    };
+  }
+  async function remove(id: string, days: number) {
+    await store.remove(w.id, w.userId, id, { commandId: randomUUID() });
+    await query(`UPDATE ${table('tf_conversations')} SET deleted_at=now()-make_interval(hours=>$2) WHERE id=$1`, [
+      id,
+      days * 24,
+    ]);
+  }
+  async function textLeft() {
+    const found: string[] = [];
+    for (const { relname } of await query(
+      `SELECT relname FROM pg_class WHERE relnamespace=$1::regnamespace AND relkind='r' ORDER BY 1`,
+      [w.names.schema],
+    ))
+      if ((await query(`SELECT 1 FROM ${table(relname)} r WHERE r::text LIKE $1 LIMIT 1`, [`%${secret}%`])).length)
+        found.push(relname);
+    return found;
+  }
+  const count = async (name: string, id: string) =>
+    (await query(`SELECT count(*)::int AS count FROM ${table(name)} WHERE conversation_id=$1`, [id]))[0].count;
+  const snapshot = async () =>
+    JSON.stringify([
+      await Promise.all(
+        [
+          'tf_conversations',
+          'tf_conversation_messages',
+          'tf_conversation_parts',
+          'tf_conversation_attachments',
+          'tf_api_calls',
+        ].map(name => query(`SELECT r::text FROM ${table(name)} r ORDER BY 1`)),
+      ),
+      [...objects.keys()].sort(),
+    ]);
+  return {
+    db,
+    w,
+    runtime,
+    table,
+    query,
+    objects,
+    bytes,
+    files,
+    store,
+    chat,
+    remove,
+    textLeft,
+    count,
+    snapshot,
+    erasure: createConversationErasure(runtime, bytes),
+  };
+}
+
+test('a chat deleted over 30 days ago loses its content and keeps only records and saved files', async t => {
+  const f = await setup(t);
+  const chat = await f.chat();
+  await f.remove(chat.id, 31);
+  assert.equal(await f.erasure.sweep(f.w.id), 1);
+
+  for (const name of [
+    'tf_conversation_messages',
+    'tf_conversation_parts',
+    'tf_conversation_attachments',
+    'tf_conversation_compactions',
+    'tf_conversation_working_summaries',
+    'tf_conversation_commands',
+    'tf_agent_plans',
+    'tf_execution_areas',
+  ])
+    assert.equal(await f.count(name, chat.id), 0, name);
+  assert.deepEqual(await f.textLeft(), ['tf_files'], 'only the saved file keeps its own name');
+
+  const [shell] = await f.query(`SELECT * FROM ${f.table('tf_conversations')} WHERE id=$1`, [chat.id]);
+  assert.equal(shell.owner_membership_id, f.w.membershipId);
+  assert.equal(shell.title, 'Deleted chat');
+  assert.ok(shell.erased_at);
+
+  const [call] = await f.query(`SELECT * FROM ${f.table('tf_api_calls')} WHERE id=$1`, [chat.calls['api.request']]);
+  assert.deepEqual(
+    [call.status, call.method, call.redacted_url, call.response_status, call.purpose, call.request],
+    ['sent', 'GET', 'https://api.example.test/search', 200, null, null],
+  );
+  const [run] = await f.query(`SELECT * FROM ${f.table('tf_coding_runs')} WHERE id=$1`, [chat.calls['coding.run']]);
+  assert.deepEqual([run.repository, run.status, run.decision], ['example/repo', 'finished', 'approved']);
+  const [receipt] = await f.query(`SELECT * FROM ${f.table('tf_github_action_receipts')} WHERE batch_id=$1`, [
+    chat.batch,
+  ]);
+  assert.equal(receipt.status, 'succeeded');
+  assert.equal(await f.count('tf_slack_conversation_actions', chat.id), 1);
+  const [usage] = await f.query(`SELECT * FROM ${f.table('tf_credit_usage')} WHERE flow_id=$1`, [chat.id]);
+  assert.equal(Number(usage.charged), 2);
+
+  const [created] = await f.query(
+    `SELECT p.operation,r.status,r.result FROM ${f.table('tf_google_proposals')} p JOIN ${f.table('tf_google_receipts')} r ON r.proposal_id=p.id`,
+  );
+  assert.deepEqual(created, {
+    operation: { kind: 'sheets.spreadsheets.create', erased: true },
+    status: 'succeeded',
+    result: { data: { spreadsheetId: 'sheet-1' } },
+  });
+
+  const file = await f.files.download(f.w.id, f.w.userId, chat.saved);
+  assert.equal(Buffer.from(file.bytes).toString(), `${secret} saved`);
+  const [row] = await f.query(`SELECT * FROM ${f.table('tf_row_attachments')} WHERE id=$1`, [chat.rowAttachment]);
+  assert.equal(row.chat_attachment_id, null);
+  assert.equal(hash(f.objects.get(`${f.w.id}/${row.object_key}`)!), chat.rowDigest);
+  assert.equal(
+    [...f.objects.values()].filter(body => body.length).length,
+    2,
+    'only the saved file and the row file remain',
+  );
+
+  await f.files.trash(f.w.id, f.w.userId, chat.saved, true);
+  await f.files.deleteForever(f.w.id, f.w.userId, chat.saved);
+  assert.equal(
+    [...f.objects.values()].filter(body => body.length).length,
+    1,
+    'the saved file can still be deleted later',
+  );
+});
+
+test('live chats and chats deleted under 30 days ago are untouched', async t => {
+  const f = await setup(t);
+  const live = await f.chat();
+  const recent = await f.chat();
+  await f.remove(recent.id, 29);
+  const before = await f.snapshot();
+  assert.equal(await f.erasure.sweep(f.w.id), 0);
+  for (const chat of [live, recent])
+    await f.runtime.transaction(f.w.id, { minimum: 1, maximum: 100_000 }, async tx => {
+      assert.equal(
+        (await tx.client.query(`SELECT ${f.table('tf_erase_conversation')}($1) AS erased`, [chat.id])).rows[0].erased,
+        false,
+      );
+      assert.equal(
+        (await tx.client.query(`SELECT ${f.table('tf_erase_conversation_files')}($1,'{}') AS files`, [chat.id])).rows[0]
+          .files,
+        null,
+      );
+    });
+  assert.equal(await f.snapshot(), before);
+});
+
+test('erasing resumes after storage fails at any step, and one stuck chat does not hold up others', async t => {
+  const f = await setup(t);
+  const chat = await f.chat();
+  await f.remove(chat.id, 40);
+  for (const step of ['read', 'putIfAbsent', 'remove', 'retireExecutionChunk'] as const) {
+    const failing = createConversationErasure(f.runtime, {
+      ...f.bytes,
+      [step]: async () => {
+        throw new Error('storage unavailable');
+      },
+    });
+    assert.equal(await failing.sweep(f.w.id), 0, step);
+    assert.equal(await f.count('tf_conversation_messages', chat.id), 2, step);
+  }
+  const lost = await f.chat();
+  await f.remove(lost.id, 50);
+  const [source] = await f.query(`SELECT object_key FROM ${f.table('tf_row_attachments')} WHERE id=$1`, [
+    lost.rowAttachment,
+  ]);
+  f.objects.delete(`${f.w.id}/${source.object_key}`);
+  await f.erasure.sweep(f.w.id);
+  await f.erasure.sweep(f.w.id);
+  assert.equal(await f.count('tf_conversation_messages', chat.id), 0);
+  assert.equal(await f.count('tf_conversation_messages', lost.id), 2, 'a file that cannot be copied is never dropped');
+  assert.equal(await f.erasure.sweep(f.w.id), 0);
+});
+
+test('two replicas can erase the same chat', async t => {
+  const f = await setup(t);
+  const chat = await f.chat();
+  await f.remove(chat.id, 31);
+  await Promise.all([f.erasure.sweep(f.w.id), createConversationErasure(f.runtime, f.bytes).sweep(f.w.id)]);
+  assert.equal(await f.count('tf_conversation_messages', chat.id), 0);
+  assert.deepEqual(await f.textLeft(), ['tf_files']);
+  const [row] = await f.query(`SELECT object_key FROM ${f.table('tf_row_attachments')} WHERE id=$1`, [
+    chat.rowAttachment,
+  ]);
+  assert.ok(f.objects.get(`${f.w.id}/${row.object_key}`));
+});
+
+test('who may see things made from an erased chat does not change', async t => {
+  const f = await setup(t);
+  const chat = await f.chat();
+  const later = randomUUID();
+  await f.store.create(f.w.id, f.w.userId, { chatId: later, commandId: randomUUID() });
+  const sources = () =>
+    f.runtime.transaction(f.w.id, commonCompatibility, async tx => {
+      const [closure, workflow] = await Promise.all([
+        protectedSourceClosure(tx, [{ kind: 'private-conversation', conversationId: chat.id }]),
+        protectedSourceClosure(tx, [
+          { kind: 'workflow-definition', workflowId: chat.workflowId, revision: chat.revision },
+        ]),
+      ]);
+      return [closure, workflow].map(list =>
+        list
+          .filter(source => source.kind !== 'public-web')
+          .map(source => JSON.stringify(source))
+          .sort(),
+      );
+    });
+  const before = await sources();
+  for (const tableId of Object.values(chat.tables))
+    assert.ok(
+      before.flat().some(source => source.includes(tableId)),
+      'every seeded source counts before erasing',
+    );
+  await f.remove(chat.id, 31);
+  assert.equal(await f.erasure.sweep(f.w.id), 1);
+  assert.deepEqual(await sources(), before);
+
+  const reference = { kind: 'tulipfarm-file' as const, fileId: chat.saved, conversationId: chat.id };
+  const check = (membershipId: string, conversationId: string) =>
+    f.runtime.transaction(f.w.id, commonCompatibility, async tx => {
+      const actor = await resolveHuman(tx, f.w.userId);
+      const opened: string[] = [];
+      await requireTulipFarmFileReference(
+        Object.assign(tx, {
+          requireTulipFarmFile: async (_: unknown, file: { fileId: string }) => void opened.push(file.fileId),
+        }),
+        { ...actor, membershipId },
+        { ...reference, membershipId, conversationId },
+      );
+      return opened;
+    });
+  assert.deepEqual(await check(f.w.membershipId, chat.id), [chat.saved], 'the file itself is still checked');
+  await assert.rejects(check(randomUUID(), chat.id), AccessDenied);
+  await assert.rejects(check(f.w.membershipId, later), AccessDenied);
+});

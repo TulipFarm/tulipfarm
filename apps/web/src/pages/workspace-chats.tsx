@@ -571,7 +571,8 @@ function ConversationList({ api, projectId }: { api: ConversationApi; projectId:
         <AlertDialogContent>
           <AlertDialogTitle>Delete this chat?</AlertDialogTitle>
           <AlertDialogDescription>
-            This cannot be undone. The chat disappears now and is retained for 30 days before it is permanently removed.
+            This cannot be undone. The chat disappears now, and its messages, attachments and plans are erased after 30
+            days. Files saved to Files or added to a table stay, and so do records of actions taken and credits used.
           </AlertDialogDescription>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep chat</AlertDialogCancel>
