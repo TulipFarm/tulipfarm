@@ -870,7 +870,7 @@ export function createChatTools(
                 decision: 'workspace-policy',
                 instruction: isUpdate
                   ? 'Table update is queued and applying automatically. Do not ask the person to approve it.'
-                  : 'Table creation is queued. Do not link to the table or say it exists until publication completes.',
+                  : 'Table creation is queued. Do not link to the table or say it exists until publication completes. Tell the person that everyone in its owning team will be able to see and edit it.',
               };
             },
             { update: isUpdate },
