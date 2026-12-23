@@ -13,6 +13,7 @@ import {
   auditWorkflow,
   disabledReasonColumn,
   workflowActiveSponsorshipCommonVersion,
+  recordsDeclines,
 } from './authorization.ts';
 import { changeGrant, listGrants, sharingCandidates } from './sharing.ts';
 import { afterCommit } from '@tulipfarm/workspace-storage/runtime';
@@ -1527,8 +1528,14 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
       const current = await read(tx, workflowId);
       if (!current.enabled) throw new WorkflowConflict('workflow-disabled');
       await tx.client.query(
-        `UPDATE ${table(tx, 'tf_workflow_steps')} SET status='completed',output=$3,response_id=$4 WHERE run_id=$1 AND step_id=$2`,
-        [runId, input.stepId, JSON.stringify(input.output), input.responseId],
+        `UPDATE ${table(tx, 'tf_workflow_steps')} SET status='completed',output=$3,response_id=$4${recordsDeclines(tx) ? ',responded_by=$5' : ''} WHERE run_id=$1 AND step_id=$2`,
+        [
+          runId,
+          input.stepId,
+          JSON.stringify(input.output),
+          input.responseId,
+          ...(recordsDeclines(tx) ? [actor.membershipId] : []),
+        ],
       );
       await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='running' WHERE id=$1`, [runId]);
       await auditWorkflow(tx, actor.membershipId, 'workflow.respond', runId);
@@ -1634,7 +1641,7 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     );
     const completedSteps = (
       await tx.client.query(
-        `SELECT step_id,output FROM ${table(tx, 'tf_workflow_steps')} WHERE run_id=$1 AND status='completed' ORDER BY ordinal`,
+        `SELECT step_id,output${recordsDeclines(tx) ? ',responded_by' : ''} FROM ${table(tx, 'tf_workflow_steps')} WHERE run_id=$1 AND status='completed' ORDER BY ordinal`,
         [sourceRunId],
       )
     ).rows;
@@ -1644,8 +1651,8 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
       const ordinal = targetOrdinal.get(stepId);
       if (ordinal === undefined) continue;
       await tx.client.query(
-        `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status,output) VALUES ($1,$2,$3,'completed',$4)`,
-        [newRunId, stepId, ordinal, JSON.stringify(row.output)],
+        `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status,output${recordsDeclines(tx) ? ',responded_by' : ''}) VALUES ($1,$2,$3,'completed',$4${recordsDeclines(tx) ? ',$5' : ''})`,
+        [newRunId, stepId, ordinal, JSON.stringify(row.output), ...(recordsDeclines(tx) ? [row.responded_by] : [])],
       );
     }
     const httpSteps = new Set(targetDefinition.steps.filter(step => step.kind === 'http').map(step => step.id));

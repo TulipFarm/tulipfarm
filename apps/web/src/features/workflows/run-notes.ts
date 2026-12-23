@@ -8,6 +8,7 @@ import {
   resolveValue,
   payloadSchema,
   type Definition,
+  type receiptSchema,
   type runSchema,
 } from '@tulipfarm/workflows/contracts';
 import { runInputPaths } from './run-input.ts';
@@ -37,7 +38,27 @@ const when = (iso: string) =>
     timeZoneName: 'short',
   });
 
-export function runNote(run: Pick<z.infer<typeof runSchema>, 'source' | 'status' | 'input' | 'error'>) {
+type Receipt = z.infer<typeof receiptSchema>;
+const declinedOutput = z.object({ approved: z.literal(false) });
+
+export function declinedReceipt(run: Pick<z.infer<typeof runSchema>, 'status'> & { steps?: Receipt[] }) {
+  if (run.status !== 'declined') return undefined;
+  return (
+    run.steps?.filter(step => step.respondedBy && declinedOutput.safeParse(step.output).success).at(-1) ??
+    run.steps?.at(-1)
+  );
+}
+
+export function runNote(
+  run: Pick<z.infer<typeof runSchema>, 'source' | 'status' | 'input' | 'error'> & {
+    steps?: Receipt[];
+  },
+) {
+  const declined = declinedReceipt(run);
+  if (declined) {
+    const step = declined.stepId.replaceAll('_', ' ');
+    return `${declined.respondedBy ? `${declined.respondedBy.name} declined the request` : 'The request was declined'} at ${step}. No later steps ran.`;
+  }
   if (run.source === 'row') return rowNote(run);
   if (run.source === 'github')
     return run.status === 'skipped' && run.error === 'github-repository-not-connected'
@@ -91,6 +112,7 @@ export function runOrderReference(input: unknown, source: string) {
 }
 
 const runErrors: Record<string, string> = {
+  'request-declined': 'Someone declined the request, so no later steps ran.',
   'recovery-limit':
     'This run was skipped because too many runs were waiting, or it waited more than 7 days, while a service was not available.',
   'snippet-runner-unavailable':
@@ -195,8 +217,8 @@ type RunStatus = z.infer<typeof runSchema>['status'];
 
 export const runIsLive = (status: RunStatus) => unfinishedStatuses.some(live => live === status);
 
-export function stepStatusLabel(runStatus: RunStatus, stepStatus: 'waiting' | 'completed') {
-  if (stepStatus === 'completed') return 'Completed';
+export function stepStatusLabel(runStatus: RunStatus, stepStatus: 'waiting' | 'completed', declined = false) {
+  if (stepStatus === 'completed') return declined ? 'Declined' : 'Completed';
   if (runIsLive(runStatus)) return 'Waiting';
   return runStatus === 'failed' ? 'Failed' : runStatus === 'cancelled' ? 'Cancelled' : 'Stopped';
 }

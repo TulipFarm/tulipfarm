@@ -223,7 +223,9 @@ export const frameworkCallSchema = z.discriminatedUnion('tool', [
     workflowId: z.uuid(),
     status: workflowRunStatusSchema
       .optional()
-      .describe('Filter runs by status: queued, running, waiting, completed, failed, blocked, cancelled, or skipped.'),
+      .describe(
+        'Filter runs by status: queued, running, waiting, completed, declined, failed, blocked, cancelled, or skipped.',
+      ),
     triggerId: z.string().min(1).max(64).optional().describe('Filter runs by a specific trigger ID.'),
     before: runHistoryCursorSchema
       .optional()
@@ -852,7 +854,7 @@ const descriptions: Record<ToolName, string> = {
   'workflows.read':
     'Read an authorized saved workflow definition and exact revision before editing. Preserve all unrelated fields and steps. This is read-only and does not start a run.',
   'workflows.runs':
-    'List one page of authorized workflow runs and step summaries, newest first, optionally filtered by status (queued, running, waiting, completed, failed, blocked, cancelled, skipped) or triggerId. Pass before=nextCursor to fetch older pages; keep paging while nextCursor is non-null when gathering all runs of a status. Read-only.',
+    'List one page of authorized workflow runs and step summaries, newest first, optionally filtered by status (queued, running, waiting, completed, declined, failed, blocked, cancelled, skipped) or triggerId. Pass before=nextCursor to fetch older pages; keep paging while nextCursor is non-null when gathering all runs of a status. Read-only.',
   'workflows.run':
     'Read full detail for one authorized workflow run, including its status, error, input, actor, and step receipts. Read-only.',
   'workflows.retry':
