@@ -52,6 +52,7 @@ export const APP_TURN_TIMEOUT_MS = 10 * 60 * 1000;
 
 export const APP_HARNESS_RESULT_MARKER = 'TULIPFARM_APP_TURN ';
 
+const CLEANUP_TIMEOUT_MS = 10_000;
 const ERROR_OUTPUT_CHARS = 2000;
 
 export type AppHarnessPlanAvailability = {
@@ -99,6 +100,7 @@ export type AppHarnessTurnInput = {
   readonly piModel?: string;
   readonly model?: string;
   readonly timeoutMs?: number;
+  readonly cleanupTimeoutMs?: number;
   readonly signal?: AbortSignal;
   readonly onActivity?: (event: AppActivityEvent) => void;
   readonly usageSink?: (usage: AppHarnessUsage) => Promise<void> | void;
@@ -590,6 +592,32 @@ export async function runAppHarnessTurn(
   const profile = { ...baseProfile, template: input.harness };
   const controller = new AbortController();
   const op = { signal: controller.signal };
+  const aborted = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
+  });
+  aborted.catch(() => undefined);
+  const bounded = async <T>(work: () => Promise<T>) => {
+    controller.signal.throwIfAborted();
+    const value = await Promise.race([work(), aborted]);
+    controller.signal.throwIfAborted();
+    return value;
+  };
+  const boundedStream = async function* <T>(source: AsyncIterable<T>) {
+    const items = source[Symbol.asyncIterator]();
+    let done = false;
+    try {
+      while (true) {
+        const next = await bounded(() => items.next());
+        if (next.done) {
+          done = true;
+          return;
+        }
+        yield next.value;
+      }
+    } finally {
+      if (!done) void items.return?.().catch(() => undefined);
+    }
+  };
   let stage: 'prepare' | 'upload' | 'start' | 'run' | 'download' | 'check' = 'prepare';
   const report = (outcome: 'error' | 'failed' | 'timeout', attributes: Parameters<typeof log>[3] = {}) =>
     log('warn', 'activity', 'call_failed', {
@@ -657,7 +685,7 @@ export async function runAppHarnessTurn(
   let cancelled = false;
   let timedOut = false;
   let outputBundle: Uint8Array | undefined;
-  let running = false;
+  let preparing: Promise<unknown> | null = null;
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
@@ -665,63 +693,68 @@ export async function runAppHarnessTurn(
   const onAbort = () => {
     if (timedOut) return;
     cancelled = true;
-    if (running) void backend.stopJob(job, { signal: new AbortController().signal }).catch(() => undefined);
-    else controller.abort();
+    controller.abort();
   };
   input.signal?.addEventListener('abort', onAbort, { once: true });
   if (input.signal?.aborted) onAbort();
   try {
-    controller.signal.throwIfAborted();
-    await backend.prepare(
-      {
-        ...allocation,
-        profile,
-        baseRevision: input.configuration?.policy.baseRevision ?? '0'.repeat(64),
-        policyRevision: input.configuration?.policyRevision ?? '0'.repeat(64),
-        deadline,
-        ...(secrets.length > 0 ? { secrets } : {}),
-        workspaceId: input.workspaceId,
-        idleSeconds: 300,
-      },
-      op,
+    await bounded(
+      () =>
+        (preparing = backend
+          .prepare(
+            {
+              ...allocation,
+              profile,
+              baseRevision: input.configuration?.policy.baseRevision ?? '0'.repeat(64),
+              policyRevision: input.configuration?.policyRevision ?? '0'.repeat(64),
+              deadline,
+              ...(secrets.length > 0 ? { secrets } : {}),
+              workspaceId: input.workspaceId,
+              idleSeconds: 300,
+            },
+            op,
+          )
+          .finally(() => {
+            preparing = null;
+          })),
     );
-    controller.signal.throwIfAborted();
     if (input.initialBundle && input.initialBundle.byteLength > 0) {
       stage = 'upload';
       const initial = input.initialBundle;
-      await backend.writeFile(
-        {
-          ...allocation,
-          file: {
-            path: '.tulipfarm/in.bundle',
-            size: initial.byteLength,
-            sha256: createHash('sha256').update(initial).digest('hex'),
-            executable: false,
+      await bounded(() =>
+        backend.writeFile(
+          {
+            ...allocation,
+            file: {
+              path: '.tulipfarm/in.bundle',
+              size: initial.byteLength,
+              sha256: createHash('sha256').update(initial).digest('hex'),
+              executable: false,
+            },
+            bytes: (async function* () {
+              yield initial;
+            })(),
           },
-          bytes: (async function* () {
-            yield initial;
-          })(),
-        },
-        op,
+          op,
+        ),
       );
-      controller.signal.throwIfAborted();
     }
     stage = 'start';
-    await backend.startJob(
-      {
-        ...job,
-        command: { program: 'bash', args: ['-lc', `${envExports}\n${script}`] },
-        deadline,
-      },
-      op,
+    await bounded(() =>
+      backend.startJob(
+        {
+          ...job,
+          command: { program: 'bash', args: ['-lc', `${envExports}\n${script}`] },
+          deadline,
+        },
+        op,
+      ),
     );
-    running = true;
-    controller.signal.throwIfAborted();
     stage = 'run';
     let after = 0;
-    while (!timedOut) {
+    while (true) {
       let sawEnd = false;
-      for await (const chunk of backend.readOutput({ ...job, after, maximumBytes: 1024 * 1024 }, op)) {
+      for await (const chunk of boundedStream(backend.readOutput({ ...job, after, maximumBytes: 1024 * 1024 }, op))) {
         after = Math.max(after, chunk.sequence);
         if (chunk.kind === 'end') {
           sawEnd = true;
@@ -732,24 +765,23 @@ export async function runAppHarnessTurn(
         const parts = lineBuffer.split(/\r?\n/);
         lineBuffer = parts.pop() ?? '';
         for (const part of parts) {
-          await processLine(part);
+          await bounded(() => processLine(part));
         }
       }
       if (sawEnd) break;
-      const current = await backend.inspectJob(job, op);
+      const current = await bounded(() => backend.inspectJob(job, op));
       if (current.state !== 'running') break;
       await new Promise(resolve => setTimeout(resolve, 150));
     }
-    running = false;
     if (lineBuffer.trim()) {
-      await processLine(lineBuffer);
+      await bounded(() => processLine(lineBuffer));
     }
     const produced = markerPayload as MarkerPayload | null;
-    if (!cancelled && !timedOut && produced?.commitSha && produced.bundle) {
+    if (produced?.commitSha && produced.bundle) {
       stage = 'download';
       const file = { path: '.tulipfarm/out.bundle', ...produced.bundle, executable: false };
       const chunks: Uint8Array[] = [];
-      for await (const bytes of backend.readFile({ ...allocation, file }, op)) chunks.push(bytes);
+      for await (const bytes of boundedStream(backend.readFile({ ...allocation, file }, op))) chunks.push(bytes);
       outputBundle = Buffer.concat(chunks);
     }
   } catch (error) {
@@ -760,7 +792,14 @@ export async function runAppHarnessTurn(
   } finally {
     clearTimeout(timer);
     input.signal?.removeEventListener('abort', onAbort);
-    await backend.destroy(allocation, { signal: new AbortController().signal }).catch(() => undefined);
+    const destroy = async () => {
+      const signal = AbortSignal.timeout(input.cleanupTimeoutMs ?? CLEANUP_TIMEOUT_MS);
+      const expired = new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+      await Promise.race([backend.destroy(allocation, { signal }).catch(() => undefined), expired]);
+    };
+    const late = preparing as Promise<unknown> | null;
+    await destroy();
+    if (late) void late.then(destroy, destroy);
   }
 
   const finalPayload = markerPayload as MarkerPayload | null;
@@ -786,7 +825,7 @@ export async function runAppHarnessTurn(
       commitSha: finalPayload?.commitSha ?? null,
       buildPassed: false,
       usage: totalUsage,
-      error: `${appHarnessLabels[input.harness]} did not finish within the time limit.`,
+      error: `The app took too long to build. ${appHarnessLabels[input.harness]} did not finish within the time limit.`,
     };
   }
   const ok = Boolean(finalPayload && finalPayload.exitCode === 0 && finalPayload.buildPassed);

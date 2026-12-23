@@ -630,3 +630,97 @@ test('a harness that exits with an error logs its exit code', async t => {
   assert.equal(line?.['harness.exit_code'], 7);
   assert.equal(JSON.stringify(line).includes('private output'), false);
 });
+
+const never = () => new Promise<never>(() => undefined);
+
+const within = <T>(work: Promise<T>, ms: number) => {
+  let timer: NodeJS.Timeout;
+  return Promise.race([
+    work,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`still waiting after ${ms} ms`)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+};
+
+for (const ending of ['time limit', 'stop'] as const)
+  for (const call of ['prepare', 'writeFile', 'startJob', 'readOutput', 'inspectJob', 'readFile'] as const)
+    test(`a ${call} call that ignores its signal still ends at the ${ending}`, async () => {
+      const marker = {
+        exitCode: 0,
+        buildPassed: true,
+        commitSha: 'abc',
+        changedFiles: [],
+        bundle: { size: 1, sha256: 'a'.repeat(64) },
+      };
+      const { backend, seen } = scriptedBackend(['pi'], `${APP_HARNESS_RESULT_MARKER}${JSON.stringify(marker)}\n`);
+      const stop = new AbortController();
+      let reached = false;
+      const hang = () => {
+        reached = true;
+        if (ending === 'stop') setImmediate(() => stop.abort());
+        return never();
+      };
+      Object.assign(backend, {
+        async writeFile() {},
+        ...(call === 'inspectJob' ? { async *readOutput() {} } : {}),
+        [call]:
+          call === 'readOutput' || call === 'readFile'
+            ? async function* () {
+                yield await hang();
+              }
+            : hang,
+      });
+      const result = await within(
+        runAppHarnessTurn(backend, {
+          ...scriptedTurn,
+          harness: 'pi',
+          initialBundle: new Uint8Array([1]),
+          signal: stop.signal,
+          timeoutMs: ending === 'stop' ? 60_000 : 50,
+        }),
+        2000,
+      );
+      assert.equal(reached, true);
+      assert.equal(result.status, ending === 'stop' ? 'cancelled' : 'timed-out');
+      if (ending === 'time limit') assert.match(result.error ?? '', /took too long to build/);
+      assert.equal(result.bundle, undefined);
+      assert.equal(seen.destroyed, true);
+    });
+
+test('a sandbox that will not go away does not hold the turn open', async () => {
+  const { backend } = scriptedBackend(['pi'], '');
+  let signal: AbortSignal | undefined;
+  Object.assign(backend, {
+    prepare: never,
+    destroy: (_: unknown, operation: { signal: AbortSignal }) => {
+      signal = operation.signal;
+      return never();
+    },
+  });
+  const result = await within(
+    runAppHarnessTurn(backend, { ...scriptedTurn, harness: 'pi', timeoutMs: 20, cleanupTimeoutMs: 20 }),
+    2000,
+  );
+  assert.equal(result.status, 'timed-out');
+  assert.equal(signal?.aborted, true);
+});
+
+test('a sandbox that becomes ready after the time limit is removed too', async () => {
+  const { backend } = scriptedBackend(['pi'], '');
+  const ready = Promise.withResolvers<{ state: string }>();
+  const removedLate = Promise.withResolvers<void>();
+  let removals = 0;
+  Object.assign(backend, {
+    prepare: () => ready.promise,
+    async destroy() {
+      if (++removals === 2) removedLate.resolve();
+      return { state: 'absent' };
+    },
+  });
+  const result = await within(runAppHarnessTurn(backend, { ...scriptedTurn, harness: 'pi', timeoutMs: 20 }), 2000);
+  assert.equal(result.status, 'timed-out');
+  assert.equal(removals, 1);
+  ready.resolve({ state: 'ready' });
+  await within(removedLate.promise, 2000);
+});
