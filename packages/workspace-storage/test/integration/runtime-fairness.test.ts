@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import { commonCompatibility, createWorkspaceRuntime, StorageUnavailableError } from '../../src/runtime.ts';
@@ -56,7 +57,15 @@ async function setup(t: TestContext, settings: Partial<Parameters<typeof createW
     await entered.promise;
     return { release: release.resolve, done };
   };
-  return { runtime, busy, quiet, run, hold };
+  const checkMember = (id: string, job = false) => {
+    background = job;
+    try {
+      return runtime.hasCurrentMember(id, randomUUID());
+    } finally {
+      background = false;
+    }
+  };
+  return { runtime, busy, quiet, run, hold, checkMember };
 }
 
 const timedOut = (error: unknown) => error instanceof StorageUnavailableError && error.code === 'wait_timeout';
@@ -112,4 +121,34 @@ test('requests of a busy workspace keep their order once it has a free connectio
   second.release();
   await Promise.all(waiting);
   assert.deepEqual(order, ['busy', 'quiet']);
+});
+
+test('a job checks membership while a request of its workspace waits for a slot', { timeout: 20000 }, async t => {
+  const { busy, quiet, run, hold, checkMember } = await setup(t, {
+    maxConcurrentTransactions: 2,
+    reservedBackgroundTransactions: 0,
+    waitTimeoutMs: 3000,
+  });
+  const held = [await hold(busy.id), await hold(quiet.id)];
+  const request = run(busy.id, async () => 'request');
+  assert.equal(await Promise.race([checkMember(busy.id, true), delay(1500, 'still waiting')]), false);
+  for (const item of held) item.release();
+  assert.equal(await request, 'request');
+});
+
+test('membership checks do not use up the request queue', { timeout: 20000 }, async t => {
+  const { runtime, busy, run, hold, checkMember } = await setup(t, {
+    maxQueue: 1,
+    waitTimeoutMs: 5000,
+    connectionTimeoutMs: 5000,
+  });
+  const held = [await hold(busy.id), await hold(busy.id)];
+  const checks = [checkMember(busy.id), checkMember(busy.id)];
+  await delay(200);
+  assert.equal(runtime.stats().queuedTransactions, 0);
+  const request = run(busy.id, async () => 'request');
+  await delay(50);
+  for (const item of held) item.release();
+  assert.equal(await request, 'request');
+  assert.deepEqual(await Promise.all(checks), [false, false]);
 });

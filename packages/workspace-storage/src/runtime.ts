@@ -66,9 +66,9 @@ type Entry = {
   idleSince: number;
   retiring: boolean;
 };
-type Lane = { connections: number; backgroundConnections: number; waitingRequests: number };
-type Place = { workspaceId: string; background: boolean; admission: boolean };
-type Waiter = Place & { resolve: () => void; reject: (error: Error) => void };
+type Lane = { connections: number; backgroundConnections: number };
+type AdmissionRequest = { workspaceId: string; background: boolean; admission: boolean };
+type Waiter = AdmissionRequest & { resolve: () => void; reject: (error: Error) => void };
 
 export class StorageUnavailableError extends Error {
   readonly code:
@@ -287,14 +287,18 @@ export function createWorkspaceRuntime(
   const stopAdmissionMetrics = observeWorkspaceAdmission(() => ({
     active,
     activeBackground,
-    queued: queue.length,
-    queuedBackground: backgroundQueue.length,
+    queued: queuedTransactions(queue),
+    queuedBackground: queuedTransactions(backgroundQueue),
     limit: config.maxConcurrentTransactions,
   }));
 
+  function queuedTransactions(waiters: Waiter[]) {
+    return waiters.reduce((count, waiter) => count + (waiter.admission ? 1 : 0), 0);
+  }
+
   function laneFor(workspaceId: string) {
     let lane = lanes.get(workspaceId);
-    if (!lane) lanes.set(workspaceId, (lane = { connections: 0, backgroundConnections: 0, waitingRequests: 0 }));
+    if (!lane) lanes.set(workspaceId, (lane = { connections: 0, backgroundConnections: 0 }));
     return lane;
   }
 
@@ -302,18 +306,18 @@ export function createWorkspaceRuntime(
     return (lanes.get(workspaceId)?.connections ?? 0) < config.connectionsPerPool;
   }
 
-  function slotFree(place: Place) {
+  function slotFree(place: AdmissionRequest) {
     return (
       !place.admission ||
       (active < config.maxConcurrentTransactions && (!place.background || activeBackground < maxBackground))
     );
   }
 
-  function runnable(place: Place) {
+  function runnable(place: AdmissionRequest) {
     return connectionFree(place.workspaceId) && slotFree(place);
   }
 
-  function contested(workspaceId: string) {
+  function lastConnectionFor(workspaceId: string) {
     const lane = laneFor(workspaceId);
     if (lane.connections < config.connectionsPerPool - 1) return undefined;
     return lane.backgroundConnections < connectionReserve ? 'job' : 'request';
@@ -324,11 +328,14 @@ export function createWorkspaceRuntime(
     const job = backgroundQueue.find(
       waiter =>
         runnable(waiter) &&
-        !(laneFor(waiter.workspaceId).waitingRequests && contested(waiter.workspaceId) === 'request'),
+        !(
+          lastConnectionFor(waiter.workspaceId) === 'request' &&
+          queue.some(other => other.workspaceId === waiter.workspaceId && runnable(other))
+        ),
     );
     if (!request || !job) return request ?? job;
     if (activeBackground < reserve) return job;
-    if (active < config.maxConcurrentTransactions - 1 && contested(request.workspaceId) === 'job')
+    if (active < config.maxConcurrentTransactions - 1 && lastConnectionFor(request.workspaceId) === 'job')
       return backgroundQueue.find(waiter => waiter.workspaceId === request.workspaceId && runnable(waiter)) ?? request;
     return request;
   }
@@ -346,12 +353,11 @@ export function createWorkspaceRuntime(
     }
   }
 
-  function acquire(place: Place, deadline: TransactionDeadline): Promise<void> {
+  function acquire(place: AdmissionRequest, deadline: TransactionDeadline): Promise<void> {
     deadline.check();
     if (closed) return Promise.reject(new StorageUnavailableError('closed'));
     const { workspaceId, background } = place;
     const waiting = background ? backgroundQueue : queue;
-    const lane = laneFor(workspaceId);
     const saturated = !connectionFree(workspaceId) && slotFree(place);
     let granted = false;
     let waiter!: Waiter;
@@ -360,7 +366,6 @@ export function createWorkspaceRuntime(
         clearTimeout(timer);
         deadline.signal.removeEventListener('abort', abort);
         waiting.splice(waiting.indexOf(waiter), 1);
-        if (!background) lane.waitingRequests--;
       };
       const abort = () => {
         const error = unavailable(deadline.signal.reason);
@@ -389,13 +394,12 @@ export function createWorkspaceRuntime(
       );
       deadline.signal.addEventListener('abort', abort, { once: true });
       waiting.push(waiter);
-      if (!background) lane.waitingRequests++;
     });
     dispatch();
     if (
       !granted &&
       place.admission &&
-      (background ? queue.length + backgroundQueue.length : queue.length) > config.maxQueue
+      queuedTransactions(queue) + (background ? queuedTransactions(backgroundQueue) : 0) > config.maxQueue
     ) {
       recordWorkspaceAdmissionRejection('queue_full', background);
       waiter.reject(new StorageUnavailableError('queue_full'));
@@ -406,10 +410,10 @@ export function createWorkspaceRuntime(
 
   function forgetLane(workspaceId: string) {
     const lane = lanes.get(workspaceId);
-    if (lane && !lane.connections && !lane.waitingRequests) lanes.delete(workspaceId);
+    if (lane && !lane.connections) lanes.delete(workspaceId);
   }
 
-  function release({ workspaceId, background, admission }: Place) {
+  function release({ workspaceId, background, admission }: AdmissionRequest) {
     const lane = laneFor(workspaceId);
     lane.connections--;
     if (background) lane.backgroundConnections--;
@@ -792,8 +796,8 @@ export function createWorkspaceRuntime(
       pools: entries.size,
       activeTransactions: active,
       activeBackgroundTransactions: activeBackground,
-      queuedTransactions: queue.length + backgroundQueue.length,
-      queuedBackgroundTransactions: backgroundQueue.length,
+      queuedTransactions: queuedTransactions(queue) + queuedTransactions(backgroundQueue),
+      queuedBackgroundTransactions: queuedTransactions(backgroundQueue),
       connections: [...entries.values()].reduce((total, entry) => total + entry.pool.totalCount, 0),
     }),
   };
