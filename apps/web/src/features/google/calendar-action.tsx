@@ -115,7 +115,7 @@ export function CalendarActionSummary({ operation }: { operation: CalendarAction
       {operation.kind === 'calendar.events.delete' && (
         <Alert variant="destructive">
           <AlertDescription>
-            Delete this exact event from this calendar. This cannot be undone here. Check the event ID before approving.
+            Delete this exact event from this calendar. This cannot be undone here. Check the event ID first.
           </AlertDescription>
         </Alert>
       )}
@@ -189,7 +189,7 @@ export function CalendarCurrentEvent({
       </Button>
       {!compact && (
         <p className="text-xs text-muted-foreground">
-          Read-only check. It never creates or resends an event. This view does not change the approved action.
+          Read-only check. It never creates or resends an event. This view does not change this action.
         </p>
       )}
     </section>

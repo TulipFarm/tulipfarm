@@ -4410,3 +4410,17 @@ test('the forced table tools follow the change a row request names first, among 
   assert.deepEqual(forced('Change the Rose row in Ledger to 4, then add Lime 10.'), ['schema.inspect', 'rows.list']);
   assert.deepEqual(forced('Create a new table called Ledger.'), []);
 });
+
+test('a requested row review picks its tools from any noun and from the change, not from the word draft', () => {
+  const offered = ['schema.inspect', 'rows.list', 'rows.create.batch', 'rows.update.batch'].map(nativeName);
+  const forced = request => forcedRowTools(request, offered, true).map(name => name.replaceAll('_', '.'));
+  const create = ['schema.inspect', 'rows.create.batch'];
+  const list = ['schema.inspect', 'rows.list'];
+  assert.deepEqual(forced('Add a contact for Rose. Show me the draft first.'), create);
+  assert.deepEqual(forced('Show me the contact before adding it.'), create);
+  assert.deepEqual(forced('Show me a draft before deleting the Rose contact.'), list);
+  assert.deepEqual(forced('Let me see the draft before updating Rose.'), list);
+  assert.deepEqual(forced('Show me the new contacts first.'), ['schema.inspect']);
+  assert.deepEqual(forced('Create a new table called Ledger, but show me first.'), []);
+  assert.deepEqual(forcedRowTools('Add a contact for Rose.', offered), []);
+});

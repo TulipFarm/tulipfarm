@@ -51,7 +51,9 @@ export function GoogleProposalSummaryCard({
                 : proposal.decision === 'reject'
                   ? 'Rejected'
                   : expired
-                    ? 'Review expired'
+                    ? auto
+                      ? 'Expired'
+                      : 'Review expired'
                     : proposal.decision === 'approve'
                       ? 'Approved · Not executed yet'
                       : auto

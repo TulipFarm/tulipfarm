@@ -232,6 +232,17 @@ test(
               },
             ],
             [`/v1/workspaces/${workspace.id}/integrations`, { integrations: [] }],
+            [
+              `/v1/workspaces/${workspace.id}/settings/action-review`,
+              {
+                mode: reviewMode,
+                revision: 0,
+                rule: null,
+                interpretation: null,
+                actions: [],
+                canManage: false,
+              },
+            ],
             [`/v1/workspaces/${workspace.id}/integrations/creation-context`, { teams: [] }],
             [`/v1/workspaces/${workspace.id}/atlassian/accounts`, { accounts: [], providers: [] }],
           ]);
@@ -246,6 +257,7 @@ test(
         page.on('pageerror', error => errors.push(error.message));
         return page;
       }
+      let reviewMode = 'legacy';
       const page = await newPage('member');
       const section = page.getByRole('main');
       const account = section.getByRole('region', { name: 'Google accounts', exact: true });
@@ -344,11 +356,11 @@ test(
             ),
           proposal.operation,
         );
-        await section.getByRole('region', { name: 'Proposed action summary', exact: true }).waitFor();
+        await section.getByRole('region', { name: /^Proposed (action summary|calendar action)$/ }).waitFor();
         assert.equal(await section.getByLabel('Complete Google action payload').isVisible(), false);
         await section
           .getByRole('region', { name: 'Exact Google action review', exact: true })
-          .getByRole('button', { name: 'Details', exact: true })
+          .getByRole('button', { name: /^(Details|Exact payload and reference)$/ })
           .click();
         await section.getByLabel('Complete Google action payload').waitFor();
         assert.deepEqual(
@@ -960,6 +972,57 @@ test(
           .getByRole('heading', { name: 'Your private heartbeat results', exact: true })
           .scrollIntoViewIfNeeded();
         await page.screenshot({ path: `${shots}results-desktop.png`, fullPage: true });
+      });
+      await t.test('Ask keeps the approval step and Auto runs saved actions without approval wording', async () => {
+        const setMode = async mode => {
+          const changed = await f.db.platform.query(
+            `UPDATE ${f.table('tf_action_review')} SET mode=$1, rule=$2, interpretation=$2, actions=$3 WHERE id=1 RETURNING mode`,
+            mode === 'ask' ? [mode, 'Ask first', ['create-table']] : [mode, null, []],
+          );
+          assert.equal(changed.rows[0].mode, mode);
+          reviewMode = mode;
+          await page.reload();
+          await account.getByText('member@example.com', { exact: true }).waitFor();
+        };
+        const exact = section.getByRole('region', { name: 'Exact Google action review', exact: true });
+        const count = suffix => mutations.filter(item => item.path.endsWith(suffix)).length;
+        const edit = {
+          kind: 'docs.documents.batchUpdate',
+          documentId: 'fixture-doc',
+          requiredRevisionId: 'fixture-revision',
+          requests: [{ insertText: { location: { index: 1 }, text: 'Agreed wording' } }],
+        };
+        for (const mode of ['ask', 'auto']) {
+          stage = `${mode} permission mode`;
+          await setMode(mode);
+          const auto = mode === 'auto';
+          await section.getByRole('heading', { name: auto ? 'Google actions' : 'Google action approvals' }).waitFor();
+          for (const operation of [
+            { kind: 'calendar.events.delete', calendarId: 'primary', eventId: 'event1' },
+            { kind: 'drive.files.trash', fileId: 'file1' },
+            { kind: 'drive.files.update', fileId: 'file1', file: { name: 'Renamed' } },
+          ]) {
+            await review(await propose(operation));
+            assert.equal(/approv/i.test(await exact.innerText()), !auto, `${mode}: ${operation.kind}`);
+          }
+          const proposal = await propose(edit);
+          await review(proposal);
+          assert.equal(/approv/i.test(await exact.innerText()), !auto);
+          await exact.screenshot({ path: `${shots}${mode}-before.png` });
+          const [decisions, runs, writes] = [count('/decision'), count('/execute'), providerWrites.length];
+          if (!auto) await approval();
+          await exact.getByRole('button', { name: auto ? /^(Run|Save) / : /approved/ }).click();
+          await exact.getByRole('status').filter({ hasText: 'Google Docs' }).first().waitFor();
+          assert.equal(count('/decision') - decisions, auto ? 0 : 1);
+          assert.equal(count('/execute') - runs, 1);
+          assert.equal(providerWrites.length - writes, 1);
+          const saved = (await http(`${base}/operations/proposals/${proposal.id}`)).body;
+          assert.equal(saved.receipt.status, 'succeeded');
+          assert.equal(saved.decision, auto ? null : 'approve');
+          if (auto) assert.doesNotMatch(await exact.innerText(), /approv/i);
+          await exact.screenshot({ path: `${shots}${mode}-after.png` });
+        }
+        await setMode('legacy');
       });
       await t.test(
         'connected administrator cannot read member integration, proposals, or heartbeat results',

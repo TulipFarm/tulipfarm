@@ -211,7 +211,7 @@ export function Operations({
     )
       return;
     const current = write;
-    void run('Executing approved action', () => send(current));
+    void run(mode.auto ? 'Running action' : 'Executing approved action', () => send(current));
   }
   const proposal = write.kind === 'review' ? write.proposal : null;
   const receipt = proposal?.receipt;
@@ -236,7 +236,7 @@ export function Operations({
           review.state.kind === 'loading' ? 'loading' : review.state.kind === 'unavailable' ? 'unavailable' : 'error'
         }
         title="Checking saved action"
-        description="The private review is hidden until its current access and saved status are confirmed."
+        description={`The ${mode.auto ? 'saved action' : 'private review'} is hidden until its current access and saved status are confirmed.`}
       >
         <Button variant="outline" disabled={review.busy} onClick={() => void review.refresh()}>
           Check saved receipt
@@ -377,12 +377,23 @@ export function Operations({
             configuration above.
           </p>
         )}
-        {kind.endsWith('.delete') && <p>Deletion is permanent. Review the exact object ID before approving.</p>}
+        {kind.endsWith('.delete') && (
+          <p>
+            Deletion is permanent.{' '}
+            {mode.auto
+              ? 'Check the exact object ID before you submit.'
+              : 'Review the exact object ID before approving.'}
+          </p>
+        )}
         {kind === 'confluence.trash' && (
           <p>This moves a current page to trash. It does not purge pages or discard drafts.</p>
         )}
         <Button type="submit" disabled={!allowed || busy !== null || write.kind !== 'draft'} aria-busy={busy !== null}>
-          {writeKind ? 'Prepare write review' : read.kind === 'error' ? 'Retry read' : definition.label}
+          {writeKind && !mode.auto
+            ? 'Prepare write review'
+            : !writeKind && read.kind === 'error'
+              ? 'Retry read'
+              : definition.label}
         </Button>
       </form>
       {busy && <p role="status">{busy}…</p>}
@@ -428,18 +439,19 @@ export function Operations({
           {write.kind === 'proposal-uncertain' && (
             <div className="space-y-3">
               <p>
-                The proposal response is unconfirmed. Recovering repeats only the original proposal request with the
-                same command ID and fields. It never executes the action.
+                {mode.auto
+                  ? 'The response is unconfirmed. Trying again sends the same command ID and fields. It runs at most once.'
+                  : 'The proposal response is unconfirmed. Recovering repeats only the original proposal request with the same command ID and fields. It never executes the action.'}
               </p>
               <Button
                 variant="outline"
                 disabled={busy !== null || !available}
                 onClick={() => {
                   const request = write.request;
-                  void run('Recovering original review', () => propose(request));
+                  void run(mode.auto ? 'Running action' : 'Recovering original review', () => propose(request));
                 }}
               >
-                Recover original review
+                {mode.auto ? 'Try again' : 'Recover original review'}
               </Button>
             </div>
           )}
@@ -457,13 +469,16 @@ export function Operations({
           {write.kind === 'review' && (
             <section
               className="min-w-0 space-y-4 rounded-lg border border-border p-4"
-              aria-label="Immutable write review"
+              aria-label={mode.auto ? 'Saved action' : 'Immutable write review'}
             >
               {review.error && (
-                <p role="alert">The saved action could not refresh. Check its receipt before approving or executing.</p>
+                <p role="alert">
+                  The saved action could not refresh. Check its receipt before{' '}
+                  {mode.auto ? 'running it' : 'approving or executing'}.
+                </p>
               )}
               <h4 ref={heading} tabIndex={-1} className="sr-only">
-                Review saved action
+                {mode.auto ? 'Saved action details' : 'Review saved action'}
               </h4>
               <ResultCard
                 title={`${operationDefinitions[write.proposal.operation.kind].label} on ${write.proposal.source.name}`}
@@ -480,7 +495,9 @@ export function Operations({
                           : write.proposal.decision === 'reject'
                             ? 'Action rejected'
                             : expired
-                              ? 'Review expired'
+                              ? mode.auto
+                                ? 'Expired'
+                                : 'Review expired'
                               : write.proposal.decision === 'approve'
                                 ? 'Approved · Not executed yet'
                                 : mode.auto
@@ -557,7 +574,10 @@ export function Operations({
                   : 'These saved fields cannot be edited. Approval authorizes only this exact action.'}
               </p>
               {expired && (
-                <p role="status">This review has expired. Check the saved receipt before preparing another action.</p>
+                <p role="status">
+                  This {mode.auto ? 'saved action' : 'review'} has expired. Check the saved receipt before preparing
+                  another action.
+                </p>
               )}
               {!write.proposal.decision && !receipt && !write.executionAttempted && (
                 <div className="flex flex-wrap gap-2">

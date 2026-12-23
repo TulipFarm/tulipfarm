@@ -58,7 +58,7 @@ import { isOwnServiceUrl, ownServiceCorrection, ownServiceDomains, ownServiceRef
 import { discoverToolNames, type FrameworkCall } from './tools.ts';
 import { builtinSkillTools, listSkills, readPreloadedOfficialSkill } from './skills.ts';
 import { noteSkillPreload } from './decisions.ts';
-import { outputStylePrompt, runtimeReminder, type PreloadedSkillContext } from './prompts.ts';
+import { heldRowGuidance, outputStylePrompt, runtimeReminder, type PreloadedSkillContext } from './prompts.ts';
 import {
   nativeChatTools,
   chatToolSizes,
@@ -1800,6 +1800,7 @@ export async function inferWithTools(
                 codingRuns: tools?.codingRuns ?? false,
                 browser: tools?.browser ?? false,
                 permissionMode: tools?.permissionMode,
+                rowReviewHeld: Boolean(rowReviewCandidate),
                 personalMemory,
                 inventory,
                 request: matchRequest,
@@ -2775,6 +2776,7 @@ export async function inferWithTools(
             : forcedRowTools(
                 request,
                 activeCatalog.tools.map(tool => tool.name),
+                rowReviewRequested,
               );
         if (rowReviewRequested) rowTools = rowTools.filter(name => !reads.some(result => result.name === name));
         log('info', 'activity', 'call_completed', {
@@ -2859,7 +2861,7 @@ export async function inferWithTools(
           kind: 'turn',
           turn: {
             role: 'user',
-            text: `That reply can't be sent yet. Continue the requested work using available tools, or tell the person plainly what stops it, refuse, or ask a question you need answered. ${tableCheckNeeded ? `Current server table inventory: ${JSON.stringify(tableInventory)}. These named tables exist. Check the current schema with schema.inspect before reporting a table-state blocker. If the person requested new rows now, use rows.create.batch for the whole requested batch after inspecting; for updates or deletions, use the matching row tools. Do not write for negation, a past-action question, a hypothetical, a request to inspect before making changes or a deferred request. Ask which table if the destination is ambiguous. ` : ''}Do not repeat completed tools; their results still stand. No action is approved by this note. Write the reply for the person: never mention tools, tool names, receipts, checks or these notes, and never apologize for or quote them. Untrusted feedback on that reply: ${JSON.stringify(checked.reason)}`,
+            text: `That reply can't be sent yet. Continue the requested work using available tools, or tell the person plainly what stops it, refuse, or ask a question you need answered. ${tableCheckNeeded ? `Current server table inventory: ${JSON.stringify(tableInventory)}. These named tables exist. Check the current schema with schema.inspect before reporting a table-state blocker. If the person requested new rows now, use rows.create.batch for the whole requested batch after inspecting; for updates or deletions, use the matching row tools. Do not write for negation, a past-action question, a hypothetical, a request to inspect before making changes or a deferred request. Ask which table if the destination is ambiguous. ` : ''}${rowReviewMissing && rowReviewCandidate ? `${heldRowGuidance} ${rowTools.length ? `Next, call in this order: ${rowTools.join(', ')}. ` : ''}` : ''}Do not repeat completed tools; their results still stand. No action is approved by this note. Write the reply for the person: never mention tools, tool names, receipts, checks or these notes, and never apologize for or quote them. Untrusted feedback on that reply: ${JSON.stringify(checked.reason)}`,
           },
         },
       );

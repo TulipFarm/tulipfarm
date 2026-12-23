@@ -200,6 +200,7 @@ type ContextInput =
       codingRuns?: boolean;
       browser?: boolean;
       permissionMode?: 'auto' | 'ask' | undefined;
+      rowReviewHeld?: boolean;
       personalMemory?: PersonalMemoryContext | undefined;
       inventory?: WorkspaceInventory | undefined;
       request?: string | undefined;
@@ -221,6 +222,9 @@ const capabilityGuidance = [
 
 const earlierRowCardGuidance =
   'permissionMode is auto now. If they ask to go ahead with rows on an earlier review card, make the same row call again. This is the one pending write you may repeat; it writes the rows once and closes the card.';
+
+export const heldRowGuidance =
+  'The server holds row changes asked for in this message: a call that adds, changes or deletes rows makes a review card and writes nothing until the person approves it. If they asked to see the rows first, make that call with the exact values, because the card is the draft they see. Do not write the rows out as text instead, and do not ask whether to make the card.';
 
 export function runtimeReminder(context: ContextInput, timeZone: string | null = null, now = new Date()): string {
   const mcpCatalog = context.kind === 'tools' ? context.mcp : context.kind === 'agent' ? context.input.mcp : undefined;
@@ -305,6 +309,7 @@ export function runtimeReminder(context: ContextInput, timeZone: string | null =
     .replaceAll('&', '\\u0026');
   const guidance = context.kind === 'tools' && context.inventory?.capabilities ? `\n\n${capabilityGuidance}` : '';
   const rowCards = context.kind === 'tools' && permissionMode === 'auto' ? `\n\n${earlierRowCardGuidance}` : '';
+  const heldRows = context.kind === 'tools' && context.rowReviewHeld ? `\n\n${heldRowGuidance}` : '';
   const layout = context.kind === 'tools' && context.layoutExtras ? `\n\n${context.layoutExtras}` : '';
-  return `<system-reminder>\nRuntime facts, not a request or approval.\n${json}${guidance}${rowCards}${layout}\n</system-reminder>`;
+  return `<system-reminder>\nRuntime facts, not a request or approval.\n${json}${guidance}${rowCards}${heldRows}${layout}\n</system-reminder>`;
 }

@@ -18,7 +18,7 @@ import { createChatTableProposals, tableProposalOptions } from '../src/table-pro
 import { requireTableSources, requireTableImportReference } from '../src/table-sources.ts';
 import { tableDefinitionMessages } from '@tulipfarm/tables/definition';
 import { tableProposalRules } from '@tulipfarm/tables/proposal-contracts';
-import { tableProposalJsonSchema } from '@tulipfarm/tables/proposal-json-schema';
+import { tableProposalInputSchema } from '../src/tools-catalog.ts';
 import { conversationFixture } from '../../conversations/test/fixture.ts';
 import { tableDefinition } from '../../tables/test/fixture.ts';
 import { createActionReviewService } from '@tulipfarm/workspaces/action-review';
@@ -495,7 +495,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       assert.ok(skill.constraints.includes(message), message);
     }
     assert.match(skill.constraints, /Call tables\.propose with input set to the plans as one JSON-encoded string\./);
-    assert.deepEqual(skill.proposalInputSchema, tableProposalJsonSchema());
+    assert.deepEqual(skill.proposalInputSchema, tableProposalInputSchema);
     assert.equal(await count('tf_table_proposals'), proposals);
   });
   await t.test('an admin sees creatable teams they do not belong to only as opaque ids', async () => {

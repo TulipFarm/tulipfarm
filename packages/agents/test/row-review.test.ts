@@ -602,3 +602,46 @@ test('a resumed receipt from the current turn must still match the requested tab
   );
   assert.equal(result.text, summary);
 });
+
+const held = /makes a review card and writes nothing until the person approves/;
+const sent = body => JSON.stringify(body.messages);
+
+test('a held row change says the row call only makes a card, before and after a text draft', async t => {
+  for (const permissionMode of ['auto', 'ask']) {
+    const requests = provider(t, [
+      { text: 'Here is the draft: Order 1 to Order 9. Shall I save it?' },
+      { calls: [use('schema.inspect', { tableId })] },
+      { calls: [batch()] },
+      { text: 'All set.' },
+    ]);
+    const result = await inferWithTools(
+      nativeRoutes.azure,
+      [{ role: 'user', text: 'Add 9 rows to Orders, Order 1 to Order 9. Show me the draft first.' }],
+      async call => (call.tool === 'schema.inspect' ? schema : receipt),
+      undefined,
+      false,
+      null,
+      { ...context, permissionMode },
+    );
+    assert.equal(result.text, summary);
+    assert.match(sent(requests[0]), held);
+    const correction = sent({ messages: requests[1].messages.slice(-1) });
+    assert.match(correction, held);
+    assert.match(correction, /schema_inspect, rows_create_batch/);
+    t.mock.restoreAll();
+  }
+});
+
+test('a row change that nothing holds is never described as held', async t => {
+  const requests = provider(t, [{ calls: [batch()] }, { text: 'Added.' }], { rowReviewRequested: false });
+  await inferWithTools(
+    nativeRoutes.azure,
+    [{ role: 'user', text: 'Add 9 rows to Orders, Order 1 to Order 9.' }],
+    async () => ({ records: [{ id: 'row', values: { [fieldId]: { kind: 'text', value: 'Order 1' } } }] }),
+    undefined,
+    false,
+    null,
+    { ...context, permissionMode: 'auto' },
+  );
+  for (const body of requests) assert.doesNotMatch(sent(body), held);
+});
