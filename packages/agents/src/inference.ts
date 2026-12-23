@@ -1233,6 +1233,7 @@ export async function inferWithTools(
               tools.codingRuns ?? false,
               tools.apps,
               tools.browser ?? false,
+              tools.personalGitHub,
             ),
             signal,
           })
@@ -1445,6 +1446,7 @@ export async function inferWithTools(
         tools?.apps,
         tools?.browser ?? false,
         tools?.workspaceApps,
+        tools?.personalGitHub,
       );
       chatToolNameMention = toolNamePattern(catalog.tools);
       previousCatalog = catalogKey(mcp);
@@ -1770,6 +1772,7 @@ export async function inferWithTools(
               tools?.apps,
               tools?.browser ?? false,
               tools?.workspaceApps,
+              tools?.personalGitHub,
             ),
           );
           chatToolNameMention = toolNamePattern(catalog.tools);
@@ -2902,6 +2905,7 @@ export async function inferWithTools(
             chatFiles: tools?.chatFiles ?? false,
             codingRuns: tools?.codingRuns ?? false,
             browser: tools?.browser ?? false,
+            personalGitHub: tools?.personalGitHub ?? true,
           }),
         );
         if (instruction && value && typeof value === 'object') value = { ...value, instruction };
