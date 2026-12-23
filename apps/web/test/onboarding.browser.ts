@@ -4,6 +4,7 @@ import { createBuiltAppServer as createServer } from './built-app.fixture.ts';
 import { chromium } from 'playwright';
 import { installTurnstileFixture } from './turnstile-fixture.ts';
 import { ownMembership } from './workspace-query.fixture.ts';
+import { suggestTasks } from '../src/features/onboarding/first-task.ts';
 
 test(
   'free chat resumes on another device as an editable draft without duplicate creation',
@@ -19,6 +20,8 @@ test(
       const emails: Array<{ callbackURL: string; newUserCallbackURL: string }> = [];
       const socials: Array<{ callbackURL: string; newUserCallbackURL: string }> = [];
       const completions: Array<{ token: string }> = [];
+      const preferences: Array<{ token: string; workspaceId: string; profile: Record<string, unknown> }> = [];
+      let preferencesFailure = true;
       const id = '11111111-1111-4111-8111-111111111111';
       const session = {
         session: { id: 'session', expiresAt: '2099-01-01T00:00:00.000Z' },
@@ -85,6 +88,11 @@ test(
             await new Promise(resolve => setTimeout(resolve, 150));
             if (completionFailure) return route.abort('connectionreset');
             return route.fulfill({ status: 202, json: workspace });
+          }
+          if (path === '/v1/onboarding/preferences') {
+            preferences.push(route.request().postDataJSON());
+            if (preferencesFailure) return route.fulfill({ status: 503, json: { error: 'Unavailable' } });
+            return route.fulfill({ json: { saved: true } });
           }
           throw new Error(`Unexpected API request ${path}`);
         });
@@ -171,12 +179,39 @@ test(
       await resumed.getByText('Test verification widget').waitFor();
       await resumed.evaluate(() => (window as unknown as { challenge: { solve: () => void } }).challenge.solve());
       await resumed.getByRole('button', { name: 'Try again', exact: true }).dblclick();
+      await resumed.getByRole('heading', { name: 'What will you be working on most?' }).waitFor();
+      await resumed.getByText('Question 1 of 2', { exact: true }).waitFor();
+      for (const checked of await resumed.getByRole('checkbox', { checked: true }).all()) await checked.press('Space');
+      await resumed.getByText('Engineering', { exact: true }).click();
+      await resumed.getByRole('button', { name: 'Next (1 selected)', exact: true }).click();
+      await resumed.getByText('GitHub', { exact: true }).click();
+      for (const width of [320, 375]) {
+        await resumed.setViewportSize({ width, height: 844 });
+        await resumed.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth);
+      }
+      await resumed.setViewportSize({ width: 1280, height: 1100 });
+      await resumed.getByRole('button', { name: 'Continue', exact: true }).click();
+      await resumed.getByText('Your workspace was created, but your answers were not saved. Try again.').waitFor();
+      preferencesFailure = false;
+      await resumed.getByRole('button', { name: 'Open workspace', exact: true }).click();
       await resumed.waitForURL(`${origin}/workspace-setups/${id}`);
+      assert.equal(preferences.length, 2);
+      assert.equal(preferences[1]?.token, saves[0]?.token);
+      assert.equal(preferences[1]?.workspaceId, id);
+      assert.deepEqual(preferences[1]?.profile.workAreas, ['engineering']);
+      assert.deepEqual(preferences[1]?.profile.tools, ['github']);
+      assert.equal(preferences[1]?.profile.sampleTask, true);
       assert.equal(await resumed.evaluate(() => history.state.firstChat.prompt), original);
       assert.equal(completions.length, 2);
       assert.ok(completions.every(body => body.token === saves[0]?.token));
 
       await resumed.goto(callback);
+      await resumed.getByText('Test verification widget').waitFor();
+      await resumed.getByRole('button', { name: 'Next', exact: true }).click();
+      await resumed.reload();
+      await resumed.getByRole('heading', { name: 'What do you use every day?' }).waitFor();
+      await resumed.getByRole('button', { name: 'Continue', exact: true }).click();
+      await resumed.getByText('Getting your workspace ready…', { exact: true }).waitFor();
       await resumed.getByText('Test verification widget').waitFor();
       await resumed.evaluate(() => (window as unknown as { challenge: { solve: () => void } }).challenge.solve());
       await resumed.waitForURL(`${origin}/workspace-setups/${id}`);
@@ -224,7 +259,7 @@ test('profile completion returns to the original free-chat prompt', async () => 
 });
 
 test(
-  'signed-in workspace creation opens chat with editable examples and no automatic requests',
+  'signed-in workspace creation asks the questions and opens the chosen example unsent',
   { timeout: 90000 },
   async () => {
     const server = await createServer({ server: { host: '127.0.0.1', port: 0 } });
@@ -235,6 +270,8 @@ test(
       const errors: string[] = [];
       const creations: Array<Record<string, unknown>> = [];
       const unexpectedWrites: string[] = [];
+      const preferences: Array<{ profile: Record<string, unknown> }> = [];
+      let completions = 0;
 
       const workspaceId = '33333333-3333-4333-8333-333333333333';
       const draftId = '55555555-5555-4555-8555-555555555555';
@@ -274,14 +311,24 @@ test(
           });
         }
         if (path === '/v1/onboarding/complete' && method === 'POST') {
+          completions++;
           return route.fulfill({ status: 201, json: createdWorkspace });
+        }
+        if (path === '/v1/onboarding/resume')
+          return route.fulfill({
+            json: {
+              id: draftId,
+              details: { ...creations[0], slug: createdWorkspace.slug },
+              expiresAt: '2099-01-01T00:00:00.000Z',
+            },
+          });
+        if (path === '/v1/onboarding/preferences') {
+          preferences.push(route.request().postDataJSON());
+          return route.fulfill({ json: { saved: true } });
         }
         if (path === `/v1/workspaces/${createdWorkspace.slug}`) return route.fulfill({ json: createdWorkspace });
         if (path.endsWith('/governance/me')) return route.fulfill({ json: ownMembership });
-        if (
-          method !== 'GET' &&
-          /agents\/|bud\/onboarding|messages\/|operation-drafts|onboarding\/preferences/.test(path)
-        )
+        if (method !== 'GET' && /agents\/|bud\/onboarding|messages\/|operation-drafts/.test(path))
           unexpectedWrites.push(path);
         return route.fulfill({ json: {} });
       });
@@ -298,13 +345,35 @@ test(
       const started = page.waitForRequest(request => request.url().endsWith('/v1/onboarding/complete'));
       await page.getByRole('button', { name: 'Create workspace', exact: true }).click();
       await started;
+      await page.getByRole('heading', { name: 'What will you be working on most?' }).waitFor();
+      await page.reload();
+      await page.getByText('Question 1 of 3', { exact: true }).waitFor();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByRole('checkbox', { name: 'Productivity' }).focus();
+      assert.equal(
+        await page.evaluate(() => document.scrollingElement?.scrollTop),
+        0,
+        'Choosing a card on a phone must not scroll the page away',
+      );
+      await page.setViewportSize({ width: 1280, height: 1000 });
+      await page.getByText('Engineering', { exact: true }).click();
+      await page.getByRole('button', { name: 'Next (1 selected)', exact: true }).click();
+      await page.getByRole('button', { name: 'Back', exact: true }).click();
+      await page.getByRole('button', { name: 'Next (1 selected)', exact: true }).click();
+      await page.getByRole('searchbox', { name: 'Search tools' }).fill('git');
+      await page.getByText('GitHub', { exact: true }).click();
+      await page.getByRole('button', { name: 'Next (1 selected)', exact: true }).click();
+      await page.getByRole('heading', { name: 'What would you like to try first?' }).waitFor();
+      const sample = suggestTasks(['engineering'], ['github'])[0];
+      assert.ok(sample);
+      await page.getByRole('button', { name: sample.title, exact: true }).click();
       await page.waitForURL(`${origin}/${createdWorkspace.slug}`);
-      await page.getByRole('button', { name: 'Qualify leads' }).click();
-      await page.getByRole('button', { name: 'Qualify leads', pressed: true }).waitFor();
       const composer = page.getByRole('textbox', { name: 'Message' });
-      await composer.getByText('Qualify leads').waitFor();
-      await page.getByRole('button', { name: 'Triage tickets' }).click();
-      await composer.getByText('Triage tickets').waitFor();
+      await composer.getByText(sample.prompt).waitFor();
+      assert.equal(completions, 1, 'Reloading the questions does not create the workspace again');
+      assert.equal(preferences.length, 1);
+      assert.deepEqual(preferences[0]?.profile.workAreas, ['engineering']);
+      assert.deepEqual(preferences[0]?.profile.tools, ['github']);
       assert.equal(creations.length, 1);
       assert.equal(creations[0]?.name, 'Launch Lab');
       assert.equal('slug' in (creations[0] ?? {}), false, 'Slug is auto-generated on the server');

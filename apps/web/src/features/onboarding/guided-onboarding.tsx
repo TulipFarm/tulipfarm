@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
-import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
-import { Badge } from '@tulipfarm/sprout/badge';
+import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { Button } from '@tulipfarm/sprout/button';
 import { Field } from '@tulipfarm/sprout/field';
 import { Input } from '@tulipfarm/sprout/input';
@@ -12,13 +11,13 @@ import { ReferralWelcome } from '@/features/referrals/welcome';
 import { AuthVerification } from '@/features/auth/verification';
 import {
   completeOnboarding,
-  firstChatState,
   newOnboardingToken,
   protectionUnavailable,
   retryProtection,
   saveOnboarding,
 } from '@/lib/onboarding';
 import { WorkspaceRequestError } from '@/lib/workspaces';
+import { OnboardingShell } from './shell';
 
 const signupKey = 'tulipfarm:signup';
 const signupProgress = z.object({
@@ -174,22 +173,14 @@ export function GuidedOnboarding({
     setBusy(true);
     setError('');
     try {
-      const { workspace } = await pending;
+      const { workspace, token } = await pending;
       if (creation.current !== pending) return;
-      const state = firstChatState(initialPrompt);
-      if (workspace.status !== 'ready') {
-        await navigate({
-          to: '/workspace-setups/$setupId',
-          params: { setupId: workspace.id },
-          search: redirectAfter ? { redirect: redirectAfter } : {},
-          state,
-          replace: true,
-        });
-      } else if (redirectAfter) {
-        await navigate({ href: redirectAfter, replace: true });
-      } else {
-        await navigate({ to: '/$workspaceSlug', params: { workspaceSlug: workspace.slug }, state, replace: true });
-      }
+      await navigate({
+        to: '/onboarding',
+        hash: `token=${token}`,
+        state: { createdWorkspace: { workspace, ...(redirectAfter ? { redirect: redirectAfter } : {}) } },
+        replace: true,
+      });
     } catch (cause) {
       if (creation.current !== pending) return;
       if (cause instanceof WorkspaceRequestError && cause.status === 401) {
@@ -208,40 +199,7 @@ export function GuidedOnboarding({
 
   return (
     <PublicAuthQueryProvider>
-      <div className="workspace-viewport flex h-dvh flex-col overflow-y-auto bg-background text-foreground">
-        <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-5 sm:px-10 [@media(max-height:740px)]:py-2">
-          <div className="flex items-center gap-3">
-            <img src="/logo-ink.svg" alt="TulipFarm" className="h-7 dark:hidden" />
-            <img src="/logo-white.svg" alt="TulipFarm" className="hidden h-7 dark:block" />
-            {fresh && <Badge variant="outline">Step {step === 'name' ? 1 : 2}</Badge>}
-          </div>
-          <nav aria-label="Onboarding navigation">
-            {fresh ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                nativeButton={false}
-                render={<Link to="/login" search={{ redirect: '/' }} />}
-              >
-                Log in
-              </Button>
-            ) : (
-              <>
-                <Button variant="ghost" size="sm" nativeButton={false} render={<Link to="/" />}>
-                  Back to TulipFarm
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  nativeButton={false}
-                  render={<Link to="/logout" search={{ redirect: destination }} />}
-                >
-                  Log out
-                </Button>
-              </>
-            )}
-          </nav>
-        </header>
+      <OnboardingShell fresh={fresh} badge={fresh ? `Step ${step === 'name' ? 1 : 2}` : undefined}>
         <main className="mx-auto flex w-full max-w-lg flex-1 flex-col justify-center gap-5 px-4 pb-16 [@media(max-height:740px)]:gap-3 [@media(max-height:740px)]:pb-3">
           {step === 'name' && (
             <>
@@ -333,7 +291,7 @@ export function GuidedOnboarding({
             </>
           )}
         </main>
-      </div>
+      </OnboardingShell>
     </PublicAuthQueryProvider>
   );
 }

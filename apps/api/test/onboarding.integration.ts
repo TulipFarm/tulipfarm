@@ -10,7 +10,7 @@ import { protectBusinessRequests } from '../src/business.ts';
 import { createAbuseLimiter, registerAbuseHooks } from '../src/abuse.ts';
 import { registerWorkspaces } from '../src/workspaces.ts';
 import { rustFront } from './rust-front.ts';
-import { expireOnboarding } from '@tulipfarm/workspaces/onboarding';
+import { expireOnboarding, takeOnboardingProfile } from '@tulipfarm/workspaces/onboarding';
 import {
   operationDefinitionSchema,
   operationExamples,
@@ -18,7 +18,9 @@ import {
   suggestedRule,
 } from '@tulipfarm/workspaces/operation-contracts';
 import { legacyBillKind } from '@tulipfarm/config/legacy-terms';
+import { emptyOnboardingProfile } from '@tulipfarm/workspaces/onboarding-contracts';
 import { saveOperation } from '../src/operation-drafts.ts';
+import { onboardingSeed } from '../src/onboarding-continuation.ts';
 
 test(
   'onboarding drafts survive authentication and restart, bind one account, and create one workspace',
@@ -391,6 +393,37 @@ test(
     assert.equal(await saveOperation(pool, otherUser, workspaceId, confirmRenamed), 'saved');
 
     await pool.query('DELETE FROM app.api_rate_limits');
+    const guidedToken = randomBytes(32).toString('hex');
+    const guided = { accountType: 'business', name: 'Guided business', messages: [] };
+    assert.equal((await post(second, 'drafts', { token: guidedToken, details: guided })).statusCode, 200);
+    const guidedWorkspace = await post(second, 'complete', { token: guidedToken, challengeToken: 'valid' }, other);
+    assert.equal(guidedWorkspace.statusCode, 202, guidedWorkspace.body);
+    const reloaded = await post(second, 'complete', { token: guidedToken }, other);
+    assert.equal(reloaded.statusCode, 202, reloaded.body);
+    assert.equal(reloaded.json().id, guidedWorkspace.json().id, 'Reloading returns the same workspace');
+    const answers = {
+      token: guidedToken,
+      workspaceId: guidedWorkspace.json().id,
+      profile: { ...emptyOnboardingProfile, workAreas: ['engineering'], tools: ['github'], sampleTask: true },
+    };
+    assert.equal(
+      (await post(second, 'preferences', { token: guidedToken, workspaceId: answers.workspaceId }, other)).statusCode,
+      400,
+    );
+    assert.equal((await post(second, 'preferences', answers)).statusCode, 401);
+    assert.equal((await post(second, 'preferences', answers, headers)).statusCode, 404);
+    assert.equal((await post(second, 'preferences', { ...answers, workspaceId }, other)).statusCode, 404);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const kept = await post(second, 'preferences', answers, other);
+      assert.equal(kept.statusCode, 200, kept.body);
+    }
+    const seed = await takeOnboardingProfile(pool, answers.workspaceId, otherUser, async value =>
+      onboardingSeed(value),
+    );
+    assert.match(seed?.memory ?? '', /Primary focus: Engineering/);
+    assert.match(seed?.memory ?? '', /Everyday tools: GitHub/);
+
+    await pool.query('DELETE FROM app.api_rate_limits; DELETE FROM app.onboarding_drafts');
     for (let i = 0; i < 20; i++)
       assert.equal((await post(second, 'drafts', { token: randomBytes(32).toString('hex'), details })).statusCode, 200);
     assert.equal((await post(second, 'drafts', { token: randomBytes(32).toString('hex'), details })).statusCode, 429);

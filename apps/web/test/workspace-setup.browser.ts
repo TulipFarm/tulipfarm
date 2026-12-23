@@ -62,6 +62,15 @@ try {
         },
       });
     }
+    if (path === '/v1/onboarding/resume')
+      return route.fulfill({
+        json: {
+          id: workspace.id,
+          details: { name: workspace.name, slug: workspace.slug, accountType: 'business', messages: [] },
+          expiresAt: '2099-01-01T00:00:00.000Z',
+        },
+      });
+    if (path === '/v1/onboarding/preferences') return route.fulfill({ json: { saved: true } });
     if (path === '/v1/onboarding/complete' && route.request().method() === 'POST') {
       posts++;
       return route.fulfill({ status: 202, json: workspace });
@@ -87,6 +96,10 @@ try {
   await page.getByText('Test verification widget').waitFor();
   await page.evaluate(() => window.challenge.solve());
   await page.getByRole('button', { name: 'Create workspace', exact: true }).click();
+  await page.getByRole('heading', { name: 'What will you be working on most?' }).waitFor();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await page.getByRole('button', { name: 'Start with an empty chat', exact: true }).click();
   await page.waitForURL(`**/workspace-setups/${workspace.id}`);
   await page.getByRole('heading', { name: 'Setting up your workspace' }).waitFor();
   assert.equal(posts, 1);

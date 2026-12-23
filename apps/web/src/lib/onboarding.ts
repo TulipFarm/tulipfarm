@@ -1,9 +1,10 @@
 import {
   onboardingDraftSchema,
   workspaceUrlAvailabilitySchema,
+  type OnboardingProfile,
   type SaveOnboardingDetails,
 } from '@tulipfarm/workspaces/onboarding-contracts';
-import { workspaceSchema } from '@tulipfarm/workspaces/contracts';
+import { workspaceSchema, type Workspace } from '@tulipfarm/workspaces/contracts';
 import { apiOrigin } from './auth';
 import { requestJson, responseError } from './http';
 import { getWorkspaceSetup, WorkspaceRequestError } from './workspaces';
@@ -70,6 +71,10 @@ export async function completeOnboarding(token: string, challengeToken: string) 
   return workspaceSchema.parse(await request('complete', { token, ...(challengeToken ? { challengeToken } : {}) }));
 }
 
+export async function saveOnboardingPreferences(token: string, workspaceId: string, profile: OnboardingProfile) {
+  await request('preferences', { token, workspaceId, profile });
+}
+
 export function firstChatState(prompt?: string | null) {
   return { firstChat: prompt ? { prompt } : {} };
 }
@@ -77,6 +82,7 @@ export function firstChatState(prompt?: string | null) {
 declare module '@tanstack/react-router' {
   interface HistoryState {
     firstChat?: { prompt?: string };
+    createdWorkspace?: { workspace: Workspace; redirect?: string };
   }
 }
 
