@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { chromium } from 'playwright';
 import { startBuiltApp } from './built-app.fixture.ts';
 import { chatCatalog } from './chat-catalog.fixture.ts';
+import { governance, membership } from './chat-query.fixture.ts';
 import { createWorkspaceFixture, serveWorkspaceShellEvent, workspaceShellReads } from './workspace.fixture.ts';
 
 const shots = process.env.APP_PUBLISH_SCREENSHOTS;
@@ -61,7 +62,19 @@ const messages = {
 async function scenario(run) {
   const server = await startBuiltApp({ devMode: true });
   const browser = await chromium.launch({ headless: true });
-  const state = { app: structuredClone(app), checks: 0, checksUntilSettled: 1, failure: null, onRead: null };
+  const state = {
+    app: structuredClone(app),
+    member: {
+      membershipId: chatId,
+      role: 'member',
+      teams: [],
+      capabilities: { manageGovernance: false, canLeave: true },
+    },
+    checks: 0,
+    checksUntilSettled: 1,
+    failure: null,
+    onRead: null,
+  };
   const publishes = [];
   const tickets = [];
   const errors = [];
@@ -83,14 +96,25 @@ async function scenario(run) {
       else if (path === '/v1/auth/get-session') json = session;
       else if (path === '/v1/workspaces') json = [workspace];
       else if (path === `/v1/workspaces/${workspace.slug}`) json = workspace;
-      else if (path.endsWith('/governance/me'))
+      else if (path.endsWith('/governance/me')) json = state.member;
+      else if (path.endsWith('/governance'))
         json = {
-          membershipId: chatId,
-          role: 'member',
-          teams: [],
-          capabilities: { manageGovernance: false, canLeave: true },
+          ...governance,
+          directory: governance.members.map(member => ({ ...member, image: null })),
+          adminTeamId: releaseId,
         };
-      else if (path.endsWith('/model-catalog')) json = chatCatalog;
+      else if (path.endsWith(`/apps/${appId}/grants`)) {
+        if (state.app.role !== 'edit') return route.fulfill({ status: 403, json: { error: 'forbidden' } });
+        json = {
+          grants: [
+            {
+              grantee: { kind: 'member', membershipId: membership.membershipId },
+              role: 'edit',
+              grantedBy: membership.membershipId,
+            },
+          ],
+        };
+      } else if (path.endsWith('/model-catalog')) json = chatCatalog;
       else if (path.endsWith(`/apps/${appId}/publish`)) {
         const body = request.postDataJSON();
         publishes.push(body);
@@ -213,5 +237,66 @@ test('the chat canvas publishes the build once it finishes', { timeout: 90_000 }
     );
     assert.equal(await canvas.getByText('Publish failed').count(), 0);
     await shot('canvas-live');
+  }),
+);
+
+const adminWithoutAccess = state => {
+  state.app.role = null;
+  state.member = membership;
+};
+
+test('the app page tells an admin without access how to get it instead of offering edits', { timeout: 90_000 }, () =>
+  scenario(async ({ page, origin, state, shot }) => {
+    adminWithoutAccess(state);
+    await page.goto(`${origin}/${workspace.slug}/apps/${app.slug}`);
+    await page.getByText('Not published yet', { exact: true }).waitFor();
+    await page.getByText('About this app', { exact: true }).evaluate(node => node.scrollIntoView());
+    await shot('admin-page');
+    assert.equal(await page.getByRole('button', { name: 'Publish', exact: true }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Edit in chat', exact: true }).count(), 0);
+    await page
+      .getByText('You can open this app. To change or publish it, ask an editor to give you “Can edit”.')
+      .waitFor();
+  }),
+);
+
+test('the chat canvas offers no Publish to an admin without access', { timeout: 90_000 }, () =>
+  scenario(async ({ page, origin, state, shot }) => {
+    adminWithoutAccess(state);
+    await page.goto(`${origin}/${workspace.slug}/chat/${chatId}`);
+    const canvas = page.getByRole('region', { name: 'Canvas', exact: true });
+    if (!(await canvas.isVisible().catch(() => false)))
+      await page.getByRole('button', { name: 'Open app', exact: true }).first().click();
+    await canvas.frameLocator('iframe').getByRole('heading', { name: 'Planner page' }).waitFor();
+    await shot('admin-canvas');
+    assert.equal(await canvas.getByRole('button', { name: 'Publish', exact: true }).count(), 0);
+  }),
+);
+
+test('app sharing says what workspace admins can do without access', { timeout: 90_000 }, () =>
+  scenario(async ({ page, origin, state, shot }) => {
+    state.member = membership;
+    await page.goto(`${origin}/${workspace.slug}/settings/sharing`);
+    const share = page.getByRole('button', { name: 'Share', exact: true });
+    await share.click();
+    const dialog = page.getByRole('dialog', { name: `Share “${app.title}”` });
+    await dialog.getByText('Workspace admins', { exact: true }).waitFor();
+    await shot('sharing-editor');
+    assert.equal(await dialog.getByText('Can edit all workspace apps').count(), 0);
+    await dialog.getByText('Can open every app. They need “Can edit” to change one.').waitFor();
+  }),
+);
+
+test('app sharing offers no Share to an admin the API would refuse', { timeout: 90_000 }, () =>
+  scenario(async ({ page, origin, state, shot }) => {
+    adminWithoutAccess(state);
+    await page.goto(`${origin}/${workspace.slug}/settings/sharing`);
+    const more = page.getByRole('button', { name: `More actions for ${app.title}`, exact: true });
+    await more.waitFor();
+    await shot('sharing-admin');
+    assert.equal(await page.getByRole('button', { name: 'Share', exact: true }).count(), 0);
+    await more.click();
+    await page.getByRole('menuitem', { name: 'Open', exact: true }).waitFor();
+    assert.equal(await page.getByRole('menuitem', { name: 'Manage access', exact: true }).count(), 0);
   }),
 );

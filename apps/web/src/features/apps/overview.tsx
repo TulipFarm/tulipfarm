@@ -12,14 +12,14 @@ import { workspaceRoute } from '@/router';
 import { appApi, appFailureMessage, type AppDetail } from './api';
 import { AppPreviewFrame } from './app-preview-frame';
 import { AppDataAccess } from './data-access';
-import { creditPauseNote, kindLabels, roleLabels, servingStatus, tulipfarmAddress } from './labels';
+import { canEdit, creditPauseNote, kindLabels, roleLabels, servingStatus, tulipfarmAddress } from './labels';
 import { publishableBuild, usePublishApp } from './publish';
 
 export function AppOverview({ app }: { app: AppDetail }) {
   const { workspace } = workspaceRoute.useRouteContext();
   const navigate = useNavigate();
   const serving = servingStatus(app);
-  const canEdit = app.role === 'edit' || app.role === null;
+  const editor = canEdit(app);
   const hasLive = Boolean(app.liveRelease);
   const hasDraftBuild =
     // oxlint-disable-next-line tulipfarm/product-copy -- A draft state identifier, not user-facing copy.
@@ -114,7 +114,13 @@ export function AppOverview({ app }: { app: AppDetail }) {
           },
         ]
       : []),
-    { label: 'Your access', value: app.role ? roleLabels[app.role] : 'Workspace admin' },
+    app.role
+      ? { label: 'Your access', value: roleLabels[app.role] }
+      : {
+          label: 'Your access',
+          description: 'You can open this app. To change or publish it, ask an editor to give you “Can edit”.',
+          value: 'Workspace admin',
+        },
   ];
 
   return (
@@ -126,7 +132,7 @@ export function AppOverview({ app }: { app: AppDetail }) {
         parent={{ label: 'Apps', link: <Link to="/$workspaceSlug/apps" params={{ workspaceSlug: workspace.slug }} /> }}
         actions={
           <div className="flex items-center gap-2">
-            {canEdit && (
+            {editor && (
               <Button variant="outline" size="sm" disabled={openingChat} onClick={() => void handleOpenChat()}>
                 <ChatIcon size="sm" aria-hidden="true" />
                 <span>{openingChat ? 'Opening…' : 'Edit in chat'}</span>
@@ -255,9 +261,13 @@ export function AppOverview({ app }: { app: AppDetail }) {
                 heading="h2"
                 icon={WindowIcon}
                 title="Not built yet"
-                description="Open this app in chat to build its first version and view it here."
+                description={
+                  editor
+                    ? 'Open this app in chat to build its first version and view it here.'
+                    : 'An editor of this app can build its first version in chat.'
+                }
               >
-                {canEdit && (
+                {editor && (
                   <Button variant="default" disabled={openingChat} onClick={() => void handleOpenChat()}>
                     <ChatIcon size="sm" aria-hidden="true" />
                     <span>{openingChat ? 'Opening…' : 'Edit in chat'}</span>
