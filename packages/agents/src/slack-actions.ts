@@ -291,13 +291,7 @@ export function createSlackActions(options: Options) {
             dependencies.filter(source => !ownChat(source)),
             new Set(),
             undefined,
-            false,
-            true,
-            undefined,
-            undefined,
-            false,
-            false,
-            true,
+            { ownMemory: true, savedDefinition: true },
           );
           continue;
         }
@@ -309,20 +303,10 @@ export function createSlackActions(options: Options) {
         ).rowCount;
         if (!prior || (await standaloneTurn(tx, draft.conversation_id, draft.turn_id)))
           dependencies = dependencies.filter(source => !ownChat(source));
-        await requireDraftSources(
-          tx,
-          actor,
-          dependencies,
-          new Set(),
-          undefined,
-          true,
-          false,
-          undefined,
-          undefined,
-          false,
-          false,
-          true,
-        );
+        await requireDraftSources(tx, actor, dependencies, new Set(), undefined, {
+          publicOnly: true,
+          savedDefinition: true,
+        });
       }
       return;
     }
@@ -355,7 +339,7 @@ export function createSlackActions(options: Options) {
                 if (error instanceof AccessDenied) continue;
                 throw error;
               }
-            await requireDraftSources(tx, actor, [source], visited, undefined, true);
+            await requireDraftSources(tx, actor, [source], visited, undefined, { publicOnly: true });
           }
         } else if (dependency.kind === 'agent-definition' || dependency.kind === 'workspace-skill') {
           await currentMember(tx, actor);
@@ -364,8 +348,8 @@ export function createSlackActions(options: Options) {
             if (source.kind === 'agent-definition' || source.kind === 'workspace-skill') {
               await requireProtectedSource(tx, actor, source, undefined, true);
               if (source.kind === 'agent-definition') await requireAgentPermission(tx, actor, source.agentId, 'read');
-            } else await requireDraftSources(tx, actor, [source], new Set(), undefined, true);
-        } else await requireDraftSources(tx, actor, [dependency], new Set(), undefined, true);
+            } else await requireDraftSources(tx, actor, [source], new Set(), undefined, { publicOnly: true });
+        } else await requireDraftSources(tx, actor, [dependency], new Set(), undefined, { publicOnly: true });
       }
       const attachments = await tx.client.query(
         `SELECT 1 FROM ${relation(tx, 'tf_conversation_parts')} p JOIN ${relation(tx, 'tf_conversation_turns')} t ON t.source_message_id=p.message_id WHERE t.id=$1 AND p.kind='attachment'`,
@@ -422,14 +406,16 @@ export function createSlackActions(options: Options) {
           [{ kind: 'workspace-skill', skillId: skill.id, revision: skill.revision }],
           new Set(),
           undefined,
-          true,
+          { publicOnly: true },
         );
     const derived = await tx.client.query(
       `SELECT d.sources FROM ${relation(tx, 'tf_chat_authoring_drafts')} d JOIN ${relation(tx, 'tf_chat_authoring_decisions')} c ON c.draft_id=d.id JOIN ${relation(tx, 'tf_agent_commands')} a ON a.id::text=c.outcome->'receipt'->>'commandId' JOIN ${relation(tx, 'tf_agent_saved_revisions')} s ON s.agent_id=a.agent_id AND s.soul_revision=a.accepted_revision JOIN ${relation(tx, 'tf_agent_runs')} r ON r.agent_id=s.agent_id AND r.definition_revision=s.definition_revision WHERE r.id=$1`,
       [runId],
     );
     for (const row of derived.rows)
-      await requireDraftSources(tx, actor, sourceDependenciesSchema.parse(row.sources), new Set(), undefined, true);
+      await requireDraftSources(tx, actor, sourceDependenciesSchema.parse(row.sources), new Set(), undefined, {
+        publicOnly: true,
+      });
     const calls = z
       .array(z.object({ call: frameworkCallSchema, result: toolResultSchema }))
       .parse(
@@ -449,14 +435,9 @@ export function createSlackActions(options: Options) {
         !(await canAccessAsset(tx, actor, row.call.tableId, 'table.row.read'))
       )
         throw new AccessDenied();
-      await requireDraftSources(
-        tx,
-        actor,
-        await resultSources(tx, row.call, row.result, actor),
-        new Set(),
-        undefined,
-        true,
-      );
+      await requireDraftSources(tx, actor, await resultSources(tx, row.call, row.result, actor), new Set(), undefined, {
+        publicOnly: true,
+      });
     }
   }
   async function fresh(tx: AgentTransaction, workspaceId: string, row: Row) {

@@ -65,7 +65,9 @@ test('ordinary worker requires human selection, persists provenance, isolates sw
     AccessDenied,
   );
   await assert.rejects(check(tx => requireDraftSources(tx, actor, [source], new Set(), randomUUID())));
-  await assert.rejects(check(tx => requireDraftSources(tx, actor, [source], new Set(), undefined, true)));
+  await assert.rejects(
+    check(tx => requireDraftSources(tx, actor, [source], new Set(), undefined, { publicOnly: true })),
+  );
   await assert.rejects(check(tx => requireResultSources(tx, actor, chatId, sources)));
   await assert.rejects(f.reads.select(f.one.id, f.one.userId, chatId, { accountId: first, expectedVersion: 1 }));
   await f.reads.select(f.one.id, f.member.userId, chatId, { accountId: second, expectedVersion: 1 });

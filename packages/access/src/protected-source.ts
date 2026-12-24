@@ -12,7 +12,13 @@ import {
   type AuthorizationTransaction,
   type HumanActor,
 } from './index.ts';
-import { currentTableRevisions, protectedSourceClosure } from './mcp-provenance.ts';
+import {
+  currentTableRevisions,
+  protectedSourceClosure,
+  requiredSourceClosure,
+  reviewSourceClosure,
+  type SourceReview,
+} from './mcp-provenance.ts';
 import { requireMcpSource, requireMcpTaskRun, requirePrivateTaskSource } from './mcp-source.ts';
 import type { SourceDependency } from './source-dependencies.ts';
 import { requireAgentGrant, requireSkillGrant } from './agent-permissions.ts';
@@ -159,8 +165,8 @@ export async function chatReviewClosure(
   tx: AuthorizationTransaction,
   actor: HumanActor,
   sources: readonly SourceDependency[],
-  options: Parameters<typeof protectedSourceClosure>[3] = {},
-): Promise<SourceDependency[]> {
+  options: Parameters<typeof reviewSourceClosure>[2] = {},
+): Promise<SourceReview> {
   const direct = new Set(
     (
       await currentTableRevisions(
@@ -169,15 +175,16 @@ export async function chatReviewClosure(
           tx,
           sources.filter(source => source.kind !== 'private-conversation'),
           undefined,
-          options,
+          { savedDefinitions: options.savedDefinitions },
         ),
       )
     ).map(source => JSON.stringify(source)),
   );
+  const review = await reviewSourceClosure(tx, sources, options);
   const closure: SourceDependency[] = [];
-  for (const source of await currentTableRevisions(tx, await protectedSourceClosure(tx, sources, undefined, options)))
+  for (const source of await currentTableRevisions(tx, review.sources))
     if (direct.has(JSON.stringify(source)) || (await tableSourceReadable(tx, actor, source))) closure.push(source);
-  return closure;
+  return { sources: closure, incidental: review.incidental };
 }
 
 const checkedSources = new WeakMap<object, Map<string, Promise<unknown>>>();
@@ -511,7 +518,7 @@ export async function requireWorkflowDefinitionSources(
   actor: HumanActor,
   sources: readonly SourceDependency[],
 ) {
-  const closure = await savedDefinitionSources(tx, await protectedSourceClosure(tx, sources));
+  const closure = await savedDefinitionSources(tx, await requiredSourceClosure(tx, sources));
   for (const source of closure)
     if (source.kind === 'personal-memory') await requirePersonalMemorySource(tx, actor, source);
   for (const source of closure)

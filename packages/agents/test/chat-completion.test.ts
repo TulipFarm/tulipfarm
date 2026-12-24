@@ -2108,6 +2108,39 @@ for (const [label, settlesOn, status, replies, expected] of [
     assert.equal(notes.at(-1), replies.length - 1);
   });
 
+for (const [status, createsTable] of [
+  ['completed', true],
+  ['approved', true],
+  ['completed', undefined],
+])
+  test(`after a card is ${status}, Bud is ${createsTable ? 'told' : 'not told'} to say who can see the table`, async t => {
+    let current;
+    t.mock.method(globalThis, 'fetch', async (_url, init) => {
+      const body = JSON.parse(init.body);
+      if (isCompletionRequest(body)) return Response.json(selectReply('azure', verdict()));
+      current ??= body.messages.find(message => message.content?.startsWith?.('Current server-verified review states'));
+      return Response.json(nativeReply('azure', { text: 'Your table is ready.' }));
+    });
+    await inferWithTools(
+      nativeRoutes.azure,
+      [{ role: 'user', text: 'I approved the card.' }],
+      () => assert.fail('Do not repeat an approved proposal'),
+      undefined,
+      false,
+      null,
+      {
+        priorCalls: 1,
+        priorReviewCards: [{ kind: 'table', id: savingChange }],
+        reviewCards: async references =>
+          references.map(reference => ({ reference, status, ...(createsTable && { createsTable }) })),
+      },
+    );
+    assert.equal(
+      current.content.includes('Everyone in its owning team will be able to see and edit it.'),
+      Boolean(createsTable),
+    );
+  });
+
 test('a table change that finishes before the next model round needs no extra round', async t => {
   const rounds = [{ calls: [use('tables.propose', { input: JSON.stringify({ plans: [] }) })] }, { text: deletionDone }];
   t.mock.method(globalThis, 'fetch', async (_url, init) => {

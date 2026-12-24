@@ -392,6 +392,8 @@ function FieldPreview({ plan }: { plan: ReviewedPlan }) {
   );
 }
 
+const newTableVisibility = 'Everyone in its owning team will be able to see and edit it.';
+
 function planSummary(plan: ReviewedPlan) {
   const rows = `${plan.effectCount.toLocaleString()} ${plan.effectCount === 1 ? 'row' : 'rows'}`;
   if (plan.input.kind === 'archive') return 'Archive · rows are kept, and the table can be restored';
@@ -669,6 +671,9 @@ function ValidTableProposalCard({ workspaceId, chatId, id, userId, membershipId,
                           {plan.input.dependsOn.length > 0 &&
                             ` · Runs after ${plan.input.dependsOn.map(label).join(', ')}`}
                         </p>
+                        {view.status === 'pending' && plan.input.kind === 'schema' && !plan.before && (
+                          <p className="text-xs text-muted-foreground">{newTableVisibility}</p>
+                        )}
                       </div>
                       <Badge
                         variant={
@@ -868,7 +873,10 @@ function ValidTableProposalCard({ workspaceId, chatId, id, userId, membershipId,
                     </CollapsibleContent>
                   </Collapsible>
                 ) : view.status === 'pending' && onlyPlan && onlyPlan.input.kind === 'schema' && !onlyPlan.before ? (
-                  <FieldPreview plan={onlyPlan} />
+                  <>
+                    <p className="text-xs text-muted-foreground">{newTableVisibility}</p>
+                    <FieldPreview plan={onlyPlan} />
+                  </>
                 ) : (
                   <>
                     {details}
