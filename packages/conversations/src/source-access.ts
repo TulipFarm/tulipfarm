@@ -7,7 +7,7 @@ import {
   canAccessAsset,
   canAccessTable,
   currentMember,
-  protectedSourceClosure,
+  requiredSourceClosure,
   requireProtectedSource,
   requirePersonalMemorySource,
   requireMcpPrivateConversation,
@@ -333,8 +333,10 @@ export async function requireChatReviewSources(
   readOnly = false,
 ) {
   await currentMember(tx, actor);
-  for (const source of await chatReviewClosure(tx, actor, sources))
-    if (source.kind === 'personal-memory') await requirePersonalMemorySource(tx, actor, source);
+  const review = await chatReviewClosure(tx, actor, sources);
+  for (const source of review.sources)
+    if (review.incidental.has(JSON.stringify(source))) continue;
+    else if (source.kind === 'personal-memory') await requirePersonalMemorySource(tx, actor, source);
     else if (rowDraft && source.kind === 'shared-slack-turn') continue;
     else await requireProtectedSource(tx, actor, source, undefined, false, readOnly);
 }
@@ -349,7 +351,8 @@ export async function requireQuestionSources(
   await currentMember(tx, actor);
   const used: SourceDependency[] = [];
   for (const source of sources) if (!(await ownProjectChat(tx, actor, source, conversationId))) used.push(source);
-  for (const source of await chatReviewClosure(tx, actor, used, { savedDefinitions: false }))
+  const review = await chatReviewClosure(tx, actor, used, { savedDefinitions: false });
+  for (const source of review.sources)
     if (source.kind === 'personal-memory') await requirePersonalMemorySource(tx, actor, source);
     else await requireProtectedSource(tx, actor, source, undefined, false, readOnly);
 }
@@ -380,7 +383,7 @@ export async function requireMcpSources(
   readOnly = false,
 ) {
   await requireWorkflowSources(tx, actor, sources);
-  const retained = await protectedSourceClosure(tx, sources, prefetch);
+  const retained = await requiredSourceClosure(tx, sources, { prefetch });
   if (!retained.some(source => source.kind === 'mcp-integration')) return;
   await currentMember(tx, actor);
   await requireMcpPrivateConversation(tx, actor, conversationId);
@@ -406,12 +409,12 @@ export async function requireReplyMcpSources(
   sources: unknown,
 ) {
   await requireWorkflowSources(tx, actor, sources);
-  const retained = await protectedSourceClosure(tx, sources);
+  const retained = await requiredSourceClosure(tx, sources);
   if (!retained.some(source => source.kind === 'mcp-integration')) return;
   await currentMember(tx, actor);
   const direct = new Set(
     (
-      await protectedSourceClosure(
+      await requiredSourceClosure(
         tx,
         sourceDependenciesSchema
           .parse(sources)

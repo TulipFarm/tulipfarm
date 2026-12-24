@@ -2,15 +2,21 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { createWorkspaceRuntime, qualified } from '@tulipfarm/workspace-storage/runtime';
+import { AccessDenied } from '@tulipfarm/access';
+import { commonCompatibility, createWorkspaceRuntime, qualified } from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { createConversations } from '../../conversations/src/index.ts';
 import { createConversationExecutor } from '../../conversations/src/runtime.ts';
 import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
+import { requireDraftSources } from '../src/draft-sources.ts';
 import { createAuthoringDrafts } from '../src/drafts.ts';
+import { createAgentExecutor } from '../src/executor.ts';
 import { createSavedAgentService } from '../src/saved-service.ts';
+import { createTaskRuntime } from '../src/task-runtime.ts';
+import { createAgentTasks } from '../src/tasks.ts';
 import { createChatTools } from '../src/tools.ts';
 import { createWorkspaceSkills } from '../src/workspace-skills.ts';
+import { syntheticContinuity } from './continuity-fixture.ts';
 import { savedTaskAgent } from './task-fixture.ts';
 
 async function setup(t) {
@@ -200,6 +206,30 @@ test('chat archives and restores workspace skills only after approval, and refus
   assert.deepEqual(await listed(true), []);
 });
 
+async function draftedIn(db, table, { agentId, author, conversationId, turnId, sources }) {
+  const command = (
+    await db.platform.query(
+      `UPDATE ${table('tf_agent_commands')} c SET accepted_revision=a.saved_revision FROM ${table('tf_agents')} a
+      WHERE a.id=c.agent_id AND a.id=$1 RETURNING c.id`,
+      [agentId],
+    )
+  ).rows[0].id;
+  const draftId = randomUUID();
+  await db.platform.query(
+    `INSERT INTO ${table('tf_conversation_tool_calls')} (id,conversation_id,turn_id,sequence,tool,status) VALUES ($1,$2,$3,1,'agents.draft','completed')`,
+    [draftId, conversationId, turnId],
+  );
+  await db.platform.query(
+    `INSERT INTO ${table('tf_chat_authoring_drafts')} (id,conversation_id,turn_id,membership_id,user_id,proposal,digest,sources) VALUES ($1,$2,$3,$4,$5,'{}',$6,$7)`,
+    [draftId, conversationId, turnId, author.membershipId, author.userId, 'a'.repeat(64), JSON.stringify(sources)],
+  );
+  await db.platform.query(
+    `INSERT INTO ${table('tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$3,'{}',$4)`,
+    [draftId, author.membershipId, randomUUID(), JSON.stringify({ kind: 'agent', receipt: { commandId: command } })],
+  );
+  return draftId;
+}
+
 for (const telemetryRuntime of ['chat', 'slack'])
   test(`${telemetryRuntime} lists an agent drafted in a teammate's private chat without retaining that chat`, async t => {
     const { db, w, runtime, chatId, table } = await setup(t);
@@ -222,42 +252,16 @@ for (const telemetryRuntime of ['chat', 'slack'])
       commandId: randomUUID(),
       parts: [{ kind: 'text', text: 'Set up an agent.' }],
     });
-    const command = (
-      await db.platform.query(
-        `UPDATE ${table('tf_agent_commands')} c SET accepted_revision=a.saved_revision FROM ${table('tf_agents')} a
-        WHERE a.id=c.agent_id AND a.id=$1 RETURNING c.id`,
-        [theirs.agentId],
-      )
-    ).rows[0].id;
-    const draftId = randomUUID();
-    await db.platform.query(
-      `INSERT INTO ${table('tf_conversation_tool_calls')} (id,conversation_id,turn_id,sequence,tool,status) VALUES ($1,$2,$3,1,'agents.draft','completed')`,
-      [draftId, theirChat, drafting.turnId],
-    );
-    await db.platform.query(
-      `INSERT INTO ${table('tf_chat_authoring_drafts')} (id,conversation_id,turn_id,membership_id,user_id,proposal,digest,sources) VALUES ($1,$2,$3,$4,$5,'{}',$6,$7)`,
-      [
-        draftId,
-        theirChat,
-        drafting.turnId,
-        teammate.membershipId,
-        teammate.userId,
-        'a'.repeat(64),
-        JSON.stringify([
-          { kind: 'private-conversation', conversationId: theirChat },
-          { kind: 'private-conversation', conversationId: chatId },
-        ]),
+    const draftId = await draftedIn(db, table, {
+      agentId: theirs.agentId,
+      author: teammate,
+      conversationId: theirChat,
+      turnId: drafting.turnId,
+      sources: [
+        { kind: 'private-conversation', conversationId: theirChat },
+        { kind: 'private-conversation', conversationId: chatId },
       ],
-    );
-    await db.platform.query(
-      `INSERT INTO ${table('tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$3,'{}',$4)`,
-      [
-        draftId,
-        teammate.membershipId,
-        randomUUID(),
-        JSON.stringify({ kind: 'agent', receipt: { commandId: command } }),
-      ],
-    );
+    });
     async function turn(work) {
       const sent = await chats.send(w.id, w.userId, chatId, {
         messageId: randomUUID(),
@@ -288,8 +292,8 @@ for (const telemetryRuntime of ['chat', 'slack'])
     assert.deepEqual(listed.result.agents?.map(agent => agent.id).sort(), [own.agentId, theirs.agentId].sort());
     assert.deepEqual(
       new Set(listed.sources.map(source => source.agentId ?? source.conversationId)),
-      new Set([own.agentId, chatId]),
-      'sources the reader can use stay attached, and the hidden chat does not',
+      new Set([own.agentId, theirs.agentId]),
+      'the agents stay attached, and the chat one was drafted in does not',
     );
     assert.ok(archive.result.draftId, 'listing leaves the rest of the turn able to draft');
 
@@ -300,6 +304,106 @@ for (const telemetryRuntime of ['chat', 'slack'])
         { kind: 'table-rows', tableId: randomUUID(), revision: 'a'.repeat(40) },
       ]),
     ]);
-    const refused = await turn(call => call({ tool: 'agents.list' }, []));
-    assert.equal(refused.result.agents, undefined, 'any other source the reader cannot use still refuses the list');
+    const partial = await turn(call => call({ tool: 'agents.list' }, []));
+    assert.deepEqual(
+      partial.result.agents?.map(agent => agent.id),
+      [own.agentId],
+      'an agent built from data the reader cannot use is left out without failing the list',
+    );
+    assert.equal(partial.result.count, 1);
+    assert.ok(partial.sources.every(source => source.agentId === own.agentId));
   });
+
+test('a saved agent keeps working after its drafting chat and the agents it looked at are gone', async t => {
+  const { db, w, runtime, tool, table } = await setup(t);
+  const me = { kind: 'human', userId: w.userId, membershipId: w.membershipId };
+  const agent = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId, [], ['tables.list']);
+  const viewed = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+  const viewedRevision = (
+    await db.platform.query(`SELECT saved_revision FROM ${table('tf_agents')} WHERE id=$1`, [viewed.agentId])
+  ).rows[0].saved_revision;
+  await createAgentExecutor({ runtime }).configure(w.id, me, {
+    agentId: agent.agentId,
+    version: 0,
+    enabled: true,
+    teamIds: [agent.teamId],
+    limits: [],
+  });
+  const chats = createConversations(runtime),
+    draftingChat = randomUUID();
+  await chats.create(w.id, w.userId, { chatId: draftingChat, commandId: randomUUID() });
+  const drafting = await chats.send(w.id, w.userId, draftingChat, {
+    messageId: randomUUID(),
+    commandId: randomUUID(),
+    parts: [{ kind: 'text', text: 'List our agents, then set one up.' }],
+  });
+  const chatSource = { kind: 'private-conversation', conversationId: draftingChat };
+  const draftSources = [chatSource, { kind: 'agent-definition', agentId: viewed.agentId, revision: viewedRevision }];
+  const draftId = await draftedIn(db, table, {
+    agentId: agent.agentId,
+    author: me,
+    conversationId: draftingChat,
+    turnId: drafting.turnId,
+    sources: draftSources,
+  });
+  const listedIds = async () => (await tool({ tool: 'agents.list' })).agents?.map(item => item.id) ?? [];
+  const agentTasks = createAgentTasks(runtime);
+  const engine = createTaskRuntime(
+    runtime,
+    syntheticContinuity(async () => ({ kind: 'answer', text: 'Done.' })),
+  );
+  const start = () =>
+    agentTasks.start(w.id, w.userId, { requestId: randomUUID(), agentId: agent.agentId, text: 'Do the usual.' });
+  const run = async task => {
+    await engine.process(w.id, task.id);
+    return (await agentTasks.read(w.id, w.userId, task.id)).status;
+  };
+  const works = async reason => {
+    assert.ok((await listedIds()).includes(agent.agentId), `${reason}: listed`);
+    const read = await tool({ tool: 'agents.read', agentId: agent.agentId });
+    assert.equal(read.id ?? read.agentId, agent.agentId, `${reason}: ${JSON.stringify(read)}`);
+    assert.equal(await run(await start()), 'completed', `${reason}: task`);
+  };
+
+  await works('before anything is removed');
+  await chats.remove(w.id, w.userId, draftingChat, { commandId: randomUUID() });
+  await works('drafting chat deleted');
+  const archive = lifecycle =>
+    db.platform.query(`UPDATE ${table('tf_agents')} SET archived_at=${lifecycle},deleted_at=${lifecycle} WHERE id=$1`, [
+      viewed.agentId,
+    ]);
+  await archive('now()');
+  await works('viewed agent archived');
+  await archive('NULL');
+  await db.platform.query(`DELETE FROM ${table('tf_agent_person_grants')} WHERE agent_id=$1`, [viewed.agentId]);
+  await db.platform.query(`DELETE FROM ${table('tf_agent_grants')} WHERE agent_id=$1`, [viewed.agentId]);
+  assert.equal((await listedIds()).includes(viewed.agentId), false);
+  await works('viewed agent no longer shared');
+
+  await assert.rejects(
+    runtime.transaction(w.id, commonCompatibility, tx => requireDraftSources(tx, me, [chatSource])),
+    AccessDenied,
+    'the deleted chat itself stays unreadable',
+  );
+  await assert.rejects(
+    runtime.transaction(w.id, commonCompatibility, tx =>
+      requireDraftSources(
+        tx,
+        me,
+        [{ kind: 'agent-definition', agentId: agent.agentId, revision: agent.revision }],
+        undefined,
+        undefined,
+        true,
+      ),
+    ),
+    AccessDenied,
+    'a public reply still may not use an agent drafted in a private chat',
+  );
+  const task = await start();
+  await db.platform.query(`UPDATE ${table('tf_chat_authoring_drafts')} SET sources=$2 WHERE id=$1`, [
+    draftId,
+    JSON.stringify([...draftSources, { kind: 'table-rows', tableId: randomUUID(), revision: 'a'.repeat(40) }]),
+  ]);
+  assert.notEqual(await run(task), 'completed', 'data the agent was built from is still checked');
+  assert.equal((await listedIds()).includes(agent.agentId), false);
+});

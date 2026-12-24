@@ -97,12 +97,32 @@ pub async fn require_agent_grant(
     agent_id: Uuid,
     permission: AgentPermission,
 ) -> Result<(), AccessError> {
+    agent_grant(tx, schema, actor, agent_id, permission, false).await
+}
+
+pub(crate) async fn require_agent_definition_read(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    agent_id: Uuid,
+) -> Result<(), AccessError> {
+    agent_grant(tx, schema, actor, agent_id, AgentPermission::Read, true).await
+}
+
+async fn agent_grant(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    agent_id: Uuid,
+    permission: AgentPermission,
+    include_deleted: bool,
+) -> Result<(), AccessError> {
     current_member(tx, schema, actor).await?;
     let granted = tx
         .query_opt(
             &format!(
                 "SELECT 1 FROM {} a \
-                 WHERE a.id = $1 AND a.saved_revision IS NOT NULL AND a.deleted_at IS NULL \
+                 WHERE a.id = $1 AND a.saved_revision IS NOT NULL AND ($4 OR a.deleted_at IS NULL) \
                    AND (EXISTS (SELECT 1 FROM {} gp WHERE gp.agent_id = a.id AND gp.membership_id = $2 \
                          AND (gp.permission = $3 OR ($3 = 'read' AND gp.permission = 'manage'))) \
                      OR EXISTS (SELECT 1 FROM {} gt JOIN {} gm ON gm.team_id = gt.team_id \
@@ -113,7 +133,7 @@ pub async fn require_agent_grant(
                 qualified(schema, "tf_agent_grants"),
                 qualified(schema, "tf_member_teams"),
             ),
-            &[&agent_id, &actor.membership_id, &permission.as_str()],
+            &[&agent_id, &actor.membership_id, &permission.as_str(), &include_deleted],
         )
         .await?;
     granted.map(|_| ()).ok_or(AccessError::Denied)

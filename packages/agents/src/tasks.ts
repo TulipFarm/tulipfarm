@@ -26,7 +26,7 @@ import {
 } from '@tulipfarm/workspace-storage/execution-budgets';
 import { agentDefinitionSchema, scopeSchema, toolNameSchema } from './contracts.ts';
 import {
-  protectedSourceClosure,
+  requiredSourceClosure,
   requireProtectedSource,
   requireMcpSource,
   requireMcpTaskRun,
@@ -223,7 +223,7 @@ export function createAgentTasks(
     const direct = sources.filter(
       source => source.kind !== 'task' && source.kind !== 'private-task' && source.kind !== 'row-attachment',
     );
-    for (const source of await protectedSourceClosure(tx, direct))
+    for (const source of await requiredSourceClosure(tx, direct))
       await requireProtectedSource(tx, actor, source, runId);
     for (const source of sources) {
       if (source.kind === 'table') {
@@ -992,7 +992,7 @@ export function createAgentTasks(
       )
     ).rows[0];
     if (row?.sequence === null) return;
-    const retained = await protectedSourceClosure(tx, [{ kind: 'task', taskId: id, throughSequence: row?.sequence }]);
+    const retained = await requiredSourceClosure(tx, [{ kind: 'task', taskId: id, throughSequence: row?.sequence }]);
     if (
       !retained.some(
         source =>

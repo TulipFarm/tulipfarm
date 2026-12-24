@@ -203,14 +203,7 @@ pub async fn require_table_sources(
             "agent-definition" => {
                 let agent_id = uuid_field(source, "agentId")?;
                 let revision = str_field(source, "revision")?;
-                crate::require_agent_grant(
-                    tx,
-                    schema,
-                    actor,
-                    agent_id,
-                    crate::AgentPermission::Read,
-                )
-                .await?;
+                crate::require_agent_definition_read(tx, schema, actor, agent_id).await?;
                 let saved_revisions = qualified(schema, "tf_agent_saved_revisions");
                 let rev_exists = tx
                     .query_opt(

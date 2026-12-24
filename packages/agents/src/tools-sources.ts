@@ -14,7 +14,7 @@ import { type AgentStorage } from './store.ts';
 import { taskToolNames, tasksTableRefusal, type TaskToolCall } from './task-tools.ts';
 import { type AtlassianTools } from './atlassian-tools.ts';
 import { apiCallSources, providerSources, resultSources } from './tool-sources.ts';
-import { agentListSources, requireDraftSources, requireOwnDefinitionSources } from './draft-sources.ts';
+import { readableListedAgents, requireDraftSources, requireOwnDefinitionSources } from './draft-sources.ts';
 import { personalDefinitionSources } from './personal-definition-sources.ts';
 import { GitHubReadError } from '@tulipfarm/github/read-contracts';
 import {
@@ -433,13 +433,24 @@ export function createInvokeWithSources(deps: {
       }
       if (call.tool.startsWith('google.') && !sources.length) throw new AccessDenied();
       sources.push(...(await resultSources(tx, call, result, context.actor)));
-      sources.push(...(await personalDefinitionSources(tx, sources)));
       const ownMemory = !!context.origin?.sources.some(
         source => source.kind === 'personal-memory' && source.membershipId === context.actor.membershipId,
       );
+      if (call.tool === 'agents.list' && !call.archived) {
+        const readable = await readableListedAgents(tx, context.actor, sources, ownMemory);
+        const ids = new Set(readable.map(source => (source.kind === 'agent-definition' ? source.agentId : undefined)));
+        const listed = z
+          .object({ agents: z.array(z.object({ id: z.uuid() }).loose()), count: z.number().optional() })
+          .loose()
+          .parse(result);
+        const agents = listed.agents.filter(agent => ids.has(agent.id));
+        return {
+          result: { ...listed, agents, ...(listed.count === undefined ? {} : { count: agents.length }) },
+          sources: [...readable, ...(await personalDefinitionSources(tx, readable))],
+        };
+      }
+      sources.push(...(await personalDefinitionSources(tx, sources)));
       try {
-        if (call.tool === 'agents.list')
-          return { result, sources: await agentListSources(tx, context.actor, sources, ownMemory) };
         if (telemetryRuntime === 'slack') await requireOwnDefinitionSources(tx, context.actor, sources, ownMemory);
         else await requireDraftSources(tx, context.actor, sources, undefined, undefined, false, ownMemory);
       } catch (error) {

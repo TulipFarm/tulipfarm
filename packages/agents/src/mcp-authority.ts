@@ -3,7 +3,7 @@ import {
   AccessDenied,
   currentMember,
   githubTaskContext,
-  protectedSourceClosure,
+  requiredSourceClosure,
   requireTaskInvocation,
   withoutGitHubSourcesBefore,
   type AuthorizationTransaction,
@@ -261,7 +261,7 @@ export async function taskMcpSources(
     if (admitted.length > 1000) throw new AccessDenied();
     for (const row of admitted) result.push(...row.source_tables.map(tableId => ({ kind: 'table' as const, tableId })));
   }
-  return mergeSources(await protectedSourceClosure(tx, result));
+  return mergeSources(await requiredSourceClosure(tx, result));
 }
 
 export const authorizeMcpOrigin: WorkspaceMcpOptions['authorizeOrigin'] = async ({
