@@ -112,7 +112,7 @@ async function requireOwnTaskFile(
   runId?: string,
 ) {
   if (runId) await requireMcpTaskRun(tx, actor, runId);
-  const current = withCurrentFileSources(tx);
+  const current = withCurrentFileAccessOnly(tx);
   if (source.kind === 'library-file') await requireLibraryFileReference(current, actor, source);
   else await requireTulipFarmFileReference(current, actor, source);
 }
