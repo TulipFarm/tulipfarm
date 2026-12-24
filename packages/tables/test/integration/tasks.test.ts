@@ -142,10 +142,15 @@ test('task sharing resolves generation rows and restores assignment notification
     tableId,
     revision: generation.revision,
     recordId: randomUUID(),
-    values: {
-      [taskFields.title]: { kind: 'text', value: 'Shared assignment' },
-      [taskFields.assignee]: { kind: 'actor', actor: { type: 'member', id: teammate } },
-    },
+    values: { [taskFields.title]: { kind: 'text', value: 'Shared assignment' } },
+  });
+  await tables.mutate(workspace.id, workspace.userId, {
+    kind: 'update',
+    tableId,
+    revision: generation.revision,
+    recordId: task.id,
+    expectedToken: task.token,
+    values: { [taskFields.assignee]: { kind: 'actor', actor: { type: 'member', id: teammate } } },
   });
   const inbox = async () =>
     (
@@ -196,3 +201,117 @@ test('task sharing resolves generation rows and restores assignment notification
     { kind: 'actor', actor: { type: 'member', id: teammate } },
   );
 });
+
+test(
+  'naming a person when creating a restricted task shares it with them and notifies them once',
+  { timeout: 45000 },
+  async t => {
+    const db = await fixture();
+    let runtime;
+    t.after(async () => {
+      await runtime?.close();
+      await db.close();
+    });
+    const workspace = await db.create();
+    runtime = createWorkspaceRuntime({
+      resolveCredential: async () => ({
+        workspaceId: workspace.id,
+        generation: 1,
+        connectionString: db.login(workspace),
+      }),
+      replicaCount: 1,
+      reservedConnections: 2,
+      databaseConnectionBudget: 30,
+    });
+    const s = `"${workspace.names.schema}"`;
+    const query = async (sql, params) => (await db.platform.query(sql, params)).rows;
+    const [{ id: tableId }] = await query(
+      `SELECT core_definition->>'id' AS id FROM ${s}.tf_system_tables WHERE kind='tasks'`,
+    );
+    const { revision } = await runtime.transaction(workspace.id, commonCompatibility, tx =>
+      activeGeneration(tx, tableId),
+    );
+    const [teammate, bystander] = [
+      { id: randomUUID(), userId: randomUUID() },
+      { id: randomUUID(), userId: randomUUID() },
+    ];
+    for (const person of [teammate, bystander])
+      await query(`INSERT INTO ${s}.tf_memberships(id,user_id,role) VALUES($1,$2,'member')`, [
+        person.id,
+        person.userId,
+      ]);
+    const tables = createTableService(runtime, { readableFiles: async () => new Set() }, commonCompatibility);
+    const create = (title, { userId = workspace.userId, assignee, parent, ...options } = {}) =>
+      tables.mutate(workspace.id, userId, {
+        kind: 'create',
+        tableId,
+        revision,
+        recordId: randomUUID(),
+        values: {
+          [taskFields.title]: { kind: 'text', value: title },
+          ...(assignee && { [taskFields.assignee]: { kind: 'actor', actor: { type: 'member', id: assignee } } }),
+          ...(parent && { [taskFields.parent]: { kind: 'relationship', tableId, recordIds: [parent] } }),
+        },
+        ...options,
+      });
+    const read = (task, person) => tables.read(workspace.id, person.userId, { tableId, revision, recordId: task.id });
+    const grants = task =>
+      query(`SELECT principal_id AS id,role FROM ${s}.tf_task_grants WHERE row_id=$1 ORDER BY principal_id`, [task.id]);
+    const notices = task =>
+      query(`SELECT membership_id AS id,kind,resolved_at FROM ${s}.tf_inbox_items WHERE row_id=$1`, [task.id]);
+    const watching = async (task, person) =>
+      (await query(`SELECT 1 FROM ${s}.tf_task_watchers WHERE row_id=$1 AND membership_id=$2`, [task.id, person.id]))
+        .length === 1;
+    const notified = [{ id: teammate.id, kind: 'assigned', resolved_at: null }];
+    const editor = [{ id: teammate.id, role: 'write' }];
+
+    await t.test('a new task', async () => {
+      const task = await create('Call the logistics partner', { assignee: teammate.id });
+      assert.deepEqual(await notices(task), notified);
+      assert.deepEqual(await grants(task), editor);
+      assert.equal(await watching(task, teammate), true);
+      assert.ok(await read(task, teammate));
+      assert.equal(await read(task, bystander), null, 'Nobody else gains access');
+    });
+
+    await t.test('a subtask of a private parent leaves the parent private', async () => {
+      const parent = await create('Plan the move');
+      const task = await create('Book the van', { assignee: teammate.id, parent: parent.id });
+      assert.deepEqual(await notices(task), notified);
+      assert.ok(await read(task, teammate));
+      assert.equal(await read(parent, teammate), null);
+      assert.deepEqual(await grants(parent), []);
+    });
+
+    await t.test('a subtask of a view-only parent lets the assignee edit the subtask', async () => {
+      const parent = await create('Close the quarter');
+      await runtime.transaction(workspace.id, commonCompatibility, tx =>
+        grantTaskMemberAccess(tx, {
+          tableId,
+          rowId: parent.id,
+          actorMembershipId: workspace.membershipId,
+          targetMembershipId: teammate.id,
+          role: 'read',
+        }),
+      );
+      const task = await create('Send the statement', { assignee: teammate.id, parent: parent.id });
+      assert.deepEqual(await grants(task), editor);
+      assert.deepEqual(await notices(task), notified);
+      assert.deepEqual(await grants(parent), [{ id: teammate.id, role: 'read' }]);
+    });
+
+    await t.test('assigning yourself adds no grant or notice', async () => {
+      const task = await create('Tidy the shared drive', { assignee: workspace.membershipId });
+      assert.deepEqual(await grants(task), []);
+      assert.deepEqual(await notices(task), []);
+    });
+
+    await t.test('a creator who keeps the task to themselves notifies nobody', async () => {
+      const task = await create('Draft the review', { assignee: teammate.id, shareWithAssignee: false });
+      assert.deepEqual(await grants(task), []);
+      assert.deepEqual(await notices(task), []);
+      assert.equal(await watching(task, teammate), false);
+      assert.equal(await read(task, teammate), null);
+    });
+  },
+);

@@ -174,7 +174,7 @@ export type RowQuery = { search?: string; sort?: { fieldId: string; direction: '
 type MutationBase = { requestId: string; tableId: string; revision: string; recordId: string };
 export type RecordMutation = MutationBase &
   (
-    | { kind: 'create'; values: TableValues }
+    | { kind: 'create'; values: TableValues; shareWithAssignee?: false }
     | { kind: 'update'; expectedToken: string; values: TableValues }
     | { kind: 'delete'; expectedToken: string }
     | { kind: 'restore'; expectedToken: string; historyId: string; version: 'before' | 'after' }
