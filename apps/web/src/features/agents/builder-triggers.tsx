@@ -9,7 +9,7 @@ import { Input } from '@tulipfarm/sprout/input';
 import { Textarea } from '@tulipfarm/sprout/textarea';
 import { Disclosure } from '@/components/disclosure';
 import { describeGitHubTrigger, type GitHubNames } from '@/features/workflows/definition-description';
-import { validateCron } from '@/features/workflows/calendar-schedule';
+import { intervalProblem, validateCron } from '@/features/workflows/calendar-schedule';
 import { defaultTriggerBody, onceInPast, TriggerSettings } from '@/features/workflows/editor-controls';
 import { githubNames, useRowTableNames, useWorkflowGitHubRepositories } from '@/features/workflows/queries';
 import {
@@ -145,8 +145,10 @@ function toBuilderTrigger(item: DraftItem): BuilderTrigger | null {
 function itemProblem(item: DraftItem): string | null {
   if (item.invalid) return item.invalid;
   if (!item.body) return 'Finish the settings below to activate this trigger.';
-  if (item.body.kind === 'interval' && item.body.minutes < agentTriggerMinimumMinutes)
-    return `Enter repeat minutes from ${agentTriggerMinimumMinutes} to 525600 before saving.`;
+  if (item.body.kind === 'interval') {
+    const problem = intervalProblem(item.body.minutes, agentTriggerMinimumMinutes);
+    if (problem) return problem;
+  }
   if (item.body.kind === 'cron') {
     const { problem } = validateCron(item.body, agentTriggerMinimumMinutes);
     if (problem) return problem;
@@ -388,7 +390,7 @@ export function BuilderTriggers({
                     </div>
                   )}
                 </div>
-                {issue && (
+                {issue && !(expanded && item.kind === 'cron') && (
                   <p
                     role="alert"
                     className="border-t border-border bg-destructive/5 px-3 py-2 text-xs text-destructive"

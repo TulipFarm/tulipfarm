@@ -24,7 +24,7 @@ import { Checkbox } from '@tulipfarm/sprout/checkbox';
 import { Link } from '@tanstack/react-router';
 import { workspaceRoute } from '@/router';
 import { fromZonedInput, zonedInput } from './zoned-time';
-import { cronDayChoices, ordinaryCron, validateCron } from './calendar-schedule';
+import { cronDayChoices, intervalProblem, ordinaryCron, validateCron } from './calendar-schedule';
 import { OutputPathControl } from './output-picker';
 import type { TriggerBody } from './triggers';
 
@@ -149,9 +149,8 @@ export function TriggerSettings({
   const ordinary = trigger?.kind === 'cron' && ordinaryCron(trigger.expression);
   const activeCronTab: 'simple' | 'cron' = !ordinary ? 'cron' : cronMode;
   const intervalShown = trigger?.kind === 'interval' ? (intervalText ?? String(trigger.minutes)) : '';
-  const intervalValid =
-    trigger?.kind !== 'interval' ||
-    (/^\d+$/.test(intervalShown) && Number(intervalShown) >= minimumMinutes && Number(intervalShown) <= 525600);
+  const intervalError = (text: string) => intervalProblem(/^\d+$/.test(text) ? Number(text) : NaN, minimumMinutes);
+  const intervalIssue = trigger?.kind === 'interval' ? intervalError(intervalShown) : null;
   const cronFeedback = trigger?.kind === 'cron' ? validateCron(trigger, minimumMinutes) : null;
   const updateCron = (next: Body<'cron'>) => {
     const feedback = validateCron(next, minimumMinutes);
@@ -199,27 +198,22 @@ export function TriggerSettings({
             max={525600}
             value={intervalShown}
             disabled={disabled}
-            aria-invalid={!intervalValid}
+            aria-invalid={Boolean(intervalIssue)}
             aria-describedby="interval-help"
             onChange={event => {
               const value = event.target.value,
-                minutes = Number(value);
-              if (/^\d+$/.test(value) && minutes >= minimumMinutes && minutes <= 525600) {
-                onValidityChange?.(true);
-                setIntervalText(null);
-                onChange({ ...trigger, minutes });
-              } else {
-                onValidityChange?.(false, `Enter repeat minutes from ${minimumMinutes} to 525600 before saving.`);
-                setIntervalText(value);
-              }
+                problem = intervalError(value);
+              onValidityChange?.(!problem, problem ?? undefined);
+              setIntervalText(problem ? value : null);
+              if (!problem) onChange({ ...trigger, minutes: Number(value) });
             }}
           />
           <p id="interval-help" className="text-sm text-muted-foreground">
             Runs every {trigger.minutes} minutes after activation. Enter a whole number from {minimumMinutes} to 525600.
           </p>
-          {!intervalValid && (
+          {intervalIssue && (
             <p role="alert">
-              Enter repeat minutes from {minimumMinutes} to 525600.
+              {intervalIssue}
               {trigger.minutes >= minimumMinutes &&
                 ` This trigger keeps its last valid interval of ${trigger.minutes} minutes.`}
             </p>
@@ -250,7 +244,7 @@ export function TriggerSettings({
                   <Select
                     value={parts[4]}
                     onValueChange={value => {
-                      if (value) onChange({ ...trigger, expression: `${parts[0]} ${parts[1]} * * ${value}` });
+                      if (value) updateCron({ ...trigger, expression: `${parts[0]} ${parts[1]} * * ${value}` });
                     }}
                   >
                     <SelectTrigger id="schedule-days">
@@ -276,7 +270,7 @@ export function TriggerSettings({
                     onChange={event => {
                       const [hour, minute] = event.target.value.split(':');
                       if (hour && minute)
-                        onChange({ ...trigger, expression: `${Number(minute)} ${Number(hour)} * * ${parts[4]}` });
+                        updateCron({ ...trigger, expression: `${Number(minute)} ${Number(hour)} * * ${parts[4]}` });
                     }}
                   />
                 </div>
@@ -284,7 +278,7 @@ export function TriggerSettings({
                   <TimeZone
                     id="schedule-zone"
                     value={trigger.timezone}
-                    onChange={timezone => onChange({ ...trigger, timezone })}
+                    onChange={timezone => updateCron({ ...trigger, timezone })}
                   />
                 </div>
               </div>
@@ -315,11 +309,7 @@ export function TriggerSettings({
                         />
                       </div>
                     </div>
-                    {cronFeedback.problem ? (
-                      <p id="cron-help" role="alert" className="text-sm text-destructive">
-                        {cronFeedback.problem}
-                      </p>
-                    ) : (
+                    {!cronFeedback.problem && (
                       <div className="grid gap-1">
                         <p id="cron-help" className="text-xs text-muted-foreground">
                           Next three runs in {trigger.timezone.replaceAll('_', ' ')}:
@@ -348,6 +338,11 @@ export function TriggerSettings({
               </div>
             </TabsContent>
           </Tabs>
+          {cronFeedback?.problem && (
+            <p id="cron-help" role="alert" className="pt-3 text-sm text-destructive">
+              {cronFeedback.problem}
+            </p>
+          )}
         </div>
       )}
       {trigger.kind === 'event' && (

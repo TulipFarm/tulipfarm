@@ -128,7 +128,7 @@ test('agent schedules under 30 minutes are refused beside the field before savin
   await minutes.fill('29');
   await captureBuilderScreenshot(page, '1291-interval-29');
   await triggers.getByText(/Enter a whole number from 30 to 525600\./).waitFor();
-  await triggers.getByText(/^Enter repeat minutes from 30 to 525600\. This trigger keeps/).waitFor();
+  await triggers.getByText(/^Enter repeat minutes from 30 to 525600 before saving\. This trigger keeps/).waitFor();
   assert.equal(await minutes.getAttribute('aria-invalid'), 'true');
   assert.equal(await save().count(), 0);
   await minutes.fill('30');
@@ -138,6 +138,7 @@ test('agent schedules under 30 minutes are refused beside the field before savin
   await triggers.getByRole('button', { name: 'Add On a schedule trigger', exact: true }).click();
   await triggers.getByRole('tab', { name: 'Cron', exact: true }).click();
   const expression = triggers.getByLabel('Cron expression', { exact: true });
+  await triggers.getByLabel('IANA time zone', { exact: true }).fill('UTC');
   await expression.fill('*/10 * * * *');
   await captureBuilderScreenshot(page, '1291-cron-10');
   await triggers
@@ -145,7 +146,16 @@ test('agent schedules under 30 minutes are refused beside the field before savin
     .getByText('Choose a schedule that runs at most once every 30 minutes.')
     .waitFor();
   assert.equal(await expression.getAttribute('aria-invalid'), 'true');
+  assert.equal(
+    await triggers.getByText('Choose a schedule that runs at most once every 30 minutes.').count(),
+    1,
+    'the card says it once',
+  );
   assert.equal(await save().isDisabled(), true);
+  await expression.fill('*/30 * * * *');
+  assert.equal(await expression.getAttribute('aria-invalid'), 'false');
+  await expression.fill('5,50 * * * *');
+  assert.equal(await expression.getAttribute('aria-invalid'), 'true');
   await expression.fill('*/30 * * * *');
   assert.equal(await expression.getAttribute('aria-invalid'), 'false');
   await save().click();

@@ -1,5 +1,5 @@
 import { normalizeCronExpression, triggerSchema, type Trigger } from '@tulipfarm/workflows/contracts';
-import { nextCronOccurrences } from '@tulipfarm/workflows/schedule';
+import { cronRunsCloserThan, nextCronOccurrences } from '@tulipfarm/workflows/schedule';
 
 export type CronTrigger = Omit<Extract<Trigger, { kind: 'cron' }>, 'id' | 'label'>;
 
@@ -51,8 +51,7 @@ export function validateCron(trigger: CronTrigger, minimumMinutes = 1) {
     return { field: 'expression', problem: 'Enter a valid five-field cron expression.', runs: [] as string[] };
   try {
     const runs = nextCronOccurrences(parsed.data, new Date());
-    const gap = cronGapMinutes(trigger);
-    if (gap !== null && gap < minimumMinutes)
+    if (cronRunsCloserThan(parsed.data, minimumMinutes))
       return {
         field: 'expression',
         problem: `Choose a schedule that runs at most once every ${minimumMinutes} minutes.`,
@@ -64,14 +63,10 @@ export function validateCron(trigger: CronTrigger, minimumMinutes = 1) {
   }
 }
 
-function cronGapMinutes(trigger: CronTrigger) {
-  try {
-    const [first, second] = nextCronOccurrences({ ...trigger, id: 'cron' }, new Date('2024-01-01T00:00:00.000Z'));
-    return first && second ? (Date.parse(second) - Date.parse(first)) / 60000 : null;
-  } catch {
-    return null;
-  }
-}
+export const intervalProblem = (minutes: number, minimumMinutes: number) =>
+  Number.isInteger(minutes) && minutes >= minimumMinutes && minutes <= 525600
+    ? null
+    : `Enter repeat minutes from ${minimumMinutes} to 525600 before saving.`;
 
 export const runTime = (run: string, timezone: string) =>
   new Date(run).toLocaleString(undefined, {
