@@ -280,8 +280,11 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       const other = await w.member();
       const guarded = withKnowledgeSourceAuthorization(runtime);
       await guarded.transaction(w.ws.id, commonCompatibility, async tx => {
-        await requireDraftSources(tx, w.actor, found.sources, new Set(), undefined, true);
-        await assert.rejects(requireDraftSources(tx, other, found.sources, new Set(), undefined, true), AccessDenied);
+        await requireDraftSources(tx, w.actor, found.sources, new Set(), undefined, { publicOnly: true });
+        await assert.rejects(
+          requireDraftSources(tx, other, found.sources, new Set(), undefined, { publicOnly: true }),
+          AccessDenied,
+        );
       });
     });
   } finally {

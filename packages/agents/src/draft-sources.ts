@@ -10,6 +10,7 @@ import {
   protectedSourceClosure,
   requirePersonalMemorySource,
   requireProtectedSource,
+  reviewSourceClosure,
   savedDefinitionSources,
   sourceDependenciesSchema,
   type HumanActor,
@@ -43,30 +44,54 @@ export async function archivedEvidenceTargets(
   return new Set(rows.map(row => row.id));
 }
 
+type DraftSourceOptions = {
+  publicOnly?: boolean | undefined;
+  ownMemory?: boolean | undefined;
+  slackTurn?: ((eventId: string) => Promise<void>) | undefined;
+  privateConversation?: ((source: SourceDependency) => Promise<void>) | undefined;
+  chatReview?: boolean | undefined;
+  readOnly?: boolean | undefined;
+  savedDefinition?: boolean | undefined;
+  archivedTargets?: ReadonlySet<string> | undefined;
+  latestTables?: boolean | undefined;
+  draftingChatId?: string | undefined;
+};
+
 export async function requireDraftSources(
   tx: AgentTransaction,
   actor: HumanActor,
   sources: readonly SourceDependency[],
   visited = new Set<string>(),
   runId?: string,
-  publicOnly = false,
-  ownMemory = false,
-  slackTurn?: (eventId: string) => Promise<void>,
-  privateConversation?: (source: SourceDependency) => Promise<void>,
-  chatReview = false,
-  readOnly = false,
-  savedDefinition = false,
-  archivedTargets?: ReadonlySet<string>,
-  latestTables = false,
+  {
+    publicOnly = false,
+    ownMemory = false,
+    slackTurn,
+    privateConversation,
+    chatReview = false,
+    readOnly = false,
+    savedDefinition = false,
+    archivedTargets,
+    latestTables = false,
+    draftingChatId,
+  }: DraftSourceOptions = {},
 ): Promise<void> {
   await currentMember(tx, actor);
   await lockAuthorization(tx);
-  const expanded = chatReview ? await chatReviewClosure(tx, actor, sources) : await protectedSourceClosure(tx, sources);
-  const closure = latestTables ? await currentTableRevisions(tx, expanded) : expanded;
+  const review = await (chatReview
+    ? chatReviewClosure(tx, actor, sources, { draftingChatId })
+    : reviewSourceClosure(tx, sources, { draftingChatId }));
+  const closure = latestTables ? await currentTableRevisions(tx, review.sources) : review.sources;
   for (const source of savedDefinition ? await savedDefinitionSources(tx, closure) : closure) {
     const key = canonicalJson(source);
     if (visited.has(key)) continue;
+    const incidental = !publicOnly && review.incidental.has(JSON.stringify(source));
+    if (incidental && source.kind === 'private-conversation') continue;
     visited.add(key);
+    if (incidental && source.kind === 'agent-definition') {
+      await requirePersonalDefinitionSources(tx, [{ ...source, revision: 'all-saved-revisions' }], actor);
+      continue;
+    }
     if (ownMemory && source.kind === 'personal-memory') await requirePersonalMemorySource(tx, actor, source);
     else if (slackTurn && source.kind === 'shared-slack-turn') await slackTurn(source.eventId);
     else if (privateConversation && source.kind === 'private-conversation') await privateConversation(source);
@@ -87,7 +112,7 @@ export function requireOwnDraftSources(
   actor: HumanActor,
   sources: readonly SourceDependency[],
 ): Promise<void> {
-  return requireDraftSources(tx, actor, sources, new Set(), undefined, false, true);
+  return requireDraftSources(tx, actor, sources, new Set(), undefined, { ownMemory: true });
 }
 
 const savedDefinitionSource = (source: SourceDependency) =>
@@ -108,42 +133,27 @@ export async function requireOwnDefinitionSources(
     sources.filter(source => !savedDefinitionSource(source)),
     visited,
     undefined,
-    publicOnly,
-    ownMemory,
+    { publicOnly, ownMemory },
   );
   if (definitions.length)
-    await requireDraftSources(tx, actor, definitions, visited, undefined, publicOnly, !publicOnly);
+    await requireDraftSources(tx, actor, definitions, visited, undefined, { publicOnly, ownMemory: !publicOnly });
 }
 
-export async function agentListSources(
+export async function readableListedAgents(
   tx: AgentTransaction,
   actor: HumanActor,
   sources: readonly SourceDependency[],
   ownMemory = false,
 ) {
-  const hidesPrivateChat = async (checked: readonly SourceDependency[]) => {
-    let hidden = false;
-    await requireDraftSources(tx, actor, checked, new Set(), undefined, false, ownMemory, undefined, async source => {
-      try {
-        await requireProtectedSource(tx, actor, source);
-      } catch (error) {
-        if (!(error instanceof AccessDenied) || error instanceof SourceAuthorizationUnavailable) throw error;
-        hidden = true;
-      }
-    });
-    return hidden;
-  };
-  if (!(await hidesPrivateChat(sources))) return [...sources];
-  const retained: SourceDependency[] = [];
-  for (const source of sources) {
-    if (!(await hidesPrivateChat([source]))) {
-      retained.push(source);
-      continue;
+  const readable: SourceDependency[] = [];
+  for (const source of sources)
+    try {
+      await requireDraftSources(tx, actor, [source], undefined, undefined, { ownMemory });
+      readable.push(source);
+    } catch (error) {
+      if (!(error instanceof AccessDenied) || error instanceof SourceAuthorizationUnavailable) throw error;
     }
-    for (const input of await protectedSourceClosure(tx, [source]))
-      if (input.kind !== 'agent-definition' && !(await hidesPrivateChat([input]))) retained.push(input);
-  }
-  return retained;
+  return readable;
 }
 
 export async function requireTaskDefinitionSources(
@@ -180,13 +190,15 @@ export async function requireTaskDefinitionSources(
   );
   await requireDraftSources(tx, owner, skills, new Set(), runId);
   const definitions = await tx.client.query(
-    `SELECT d.sources FROM ${relation(tx, 'tf_chat_authoring_drafts')} d JOIN ${relation(tx, 'tf_chat_authoring_decisions')} c ON c.draft_id=d.id JOIN ${relation(tx, 'tf_agent_commands')} a ON a.id::text=c.outcome->'receipt'->>'commandId' JOIN ${relation(tx, 'tf_agent_saved_revisions')} s ON s.agent_id=a.agent_id AND s.soul_revision=a.accepted_revision WHERE a.agent_id=$1 AND s.definition_revision=$2 AND c.outcome->>'kind'='agent'`,
+    `SELECT d.sources,d.conversation_id FROM ${relation(tx, 'tf_chat_authoring_drafts')} d JOIN ${relation(tx, 'tf_chat_authoring_decisions')} c ON c.draft_id=d.id JOIN ${relation(tx, 'tf_agent_commands')} a ON a.id::text=c.outcome->'receipt'->>'commandId' JOIN ${relation(tx, 'tf_agent_saved_revisions')} s ON s.agent_id=a.agent_id AND s.soul_revision=a.accepted_revision WHERE a.agent_id=$1 AND s.definition_revision=$2 AND c.outcome->>'kind'='agent'`,
     [task.agent_id, task.definition_revision],
   );
   for (const row of definitions.rows) {
     const sources = sourceDependenciesSchema.parse(row.sources);
     const schemas = (await protectedSourceClosure(tx, sources)).filter(source => source.kind === 'table-schema');
-    await requireDraftSources(tx, owner, sources, new Set(schemas.map(source => canonicalJson(source))), runId);
+    await requireDraftSources(tx, owner, sources, new Set(schemas.map(source => canonicalJson(source))), runId, {
+      draftingChatId: row.conversation_id,
+    });
     for (const tableId of new Set(schemas.map(source => source.tableId)))
       if (
         !(
@@ -217,8 +229,7 @@ export async function requireCommandDraftSources(tx: AgentTransaction, actor: Hu
       ],
       new Set(),
       undefined,
-      false,
-      true,
+      { ownMemory: true },
     );
   }
 }

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { GitBranchIcon, UserCircleIcon } from '@tulipfarm/icons';
 import { EntityAvatar } from '@tulipfarm/sprout/avatar';
+import { Button } from '@tulipfarm/sprout/button';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@tulipfarm/sprout/command';
 import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import { Popover, PopoverContent, PopoverTrigger } from '@tulipfarm/sprout/popover';
@@ -39,6 +40,7 @@ export function ChipMenu({
   value,
   pick,
   searchable = true,
+  notice,
 }: {
   look: ChipLook;
   name: string;
@@ -51,6 +53,7 @@ export function ChipMenu({
   value: string;
   pick: (value: string) => void;
   searchable?: boolean;
+  notice?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const trigger =
@@ -76,34 +79,36 @@ export function ChipMenu({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger render={trigger}>{text}</PopoverTrigger>
       <PopoverContent size="picker" align="start" sideOffset={4}>
-        <Command label={name} loop>
-          {searchable && <CommandInput aria-label={`Search ${name.toLowerCase()}`} placeholder={`${name}…`} />}
-          <CommandList aria-label={name}>
-            <CommandEmpty>Nothing matches.</CommandEmpty>
-            {groups.map(group => (
-              <CommandGroup key={group} heading={group || undefined}>
-                {choices
-                  .filter(choice => (choice.group ?? '') === group)
-                  .map(choice => (
-                    <CommandItem
-                      key={choice.value}
-                      value={choice.value || '-'}
-                      keywords={[choice.label, ...(choice.keywords ?? [])]}
-                      disabled={choice.disabled ?? false}
-                      data-checked={choice.value === value}
-                      onSelect={() => {
-                        setOpen(false);
-                        if (choice.value !== value) pick(choice.value);
-                      }}
-                    >
-                      {choice.icon}
-                      <span className="min-w-0 truncate">{choice.label}</span>
-                    </CommandItem>
-                  ))}
-              </CommandGroup>
-            ))}
-          </CommandList>
-        </Command>
+        {notice ?? (
+          <Command label={name} loop>
+            {searchable && <CommandInput aria-label={`Search ${name.toLowerCase()}`} placeholder={`${name}…`} />}
+            <CommandList aria-label={name}>
+              <CommandEmpty>Nothing matches.</CommandEmpty>
+              {groups.map(group => (
+                <CommandGroup key={group} heading={group || undefined}>
+                  {choices
+                    .filter(choice => (choice.group ?? '') === group)
+                    .map(choice => (
+                      <CommandItem
+                        key={choice.value}
+                        value={choice.value || '-'}
+                        keywords={[choice.label, ...(choice.keywords ?? [])]}
+                        disabled={choice.disabled ?? false}
+                        data-checked={choice.value === value}
+                        onSelect={() => {
+                          setOpen(false);
+                          if (choice.value !== value) pick(choice.value);
+                        }}
+                      >
+                        {choice.icon}
+                        <span className="min-w-0 truncate">{choice.label}</span>
+                      </CommandItem>
+                    ))}
+                </CommandGroup>
+              ))}
+            </CommandList>
+          </Command>
+        )}
       </PopoverContent>
     </Popover>
   );
@@ -118,6 +123,8 @@ export function ActorAvatar({ actor, name, image = null }: { actor: Actor; name:
     <EntityAvatar seed={actor.id} name={name} image={image} size="sm" />
   );
 }
+
+const loadFailure = 'People and agents could not be loaded.';
 
 export function ActorMenu({
   workspaceId,
@@ -138,6 +145,7 @@ export function ActorMenu({
 }) {
   const directory = useActorDirectory(workspaceId);
   const data = directory.state.kind === 'ready' ? directory.state.data : undefined;
+  const failed = directory.state.kind === 'error' || directory.state.kind === 'unavailable';
   const label = value ? actorLabel(data, value) : look === 'chip' ? name : 'Not set';
   const none = `No ${name.toLowerCase()}`;
   const choices: MenuChoice[] = [
@@ -177,9 +185,24 @@ export function ActorMenu({
           <UserCircleIcon size="sm" aria-hidden="true" />
         )
       }
-      text={data || !value ? label : 'Loading…'}
+      text={data || failed || !value ? label : 'Loading…'}
       placeholder={!value}
-      disabled={disabled || !data}
+      disabled={disabled || (!data && !failed)}
+      title={failed ? loadFailure : undefined}
+      notice={
+        data ? undefined : failed ? (
+          <div role="alert" className="flex flex-col items-start gap-2 p-3 text-sm">
+            <p>{loadFailure}</p>
+            <Button size="sm" variant="outline" onClick={() => void directory.refresh()}>
+              Try again
+            </Button>
+          </div>
+        ) : (
+          <p role="status" className="p-3 text-sm text-muted-foreground">
+            Loading…
+          </p>
+        )
+      }
       choices={choices}
       value={value ? actorKey(value) : ''}
       pick={next => change(next ? parseActorKey(next) : null)}

@@ -295,6 +295,14 @@ export const workflowActivationOutcomeSchema = z.enum([
   'sponsor-required',
   'audience-required',
 ]);
+const inactiveReasons = {
+  'not-requested': 'activation wasn’t requested',
+  'not-allowed': 'you don’t have permission to activate it',
+  'setup-missing': 'its access and triggers weren’t set up',
+};
+const inactiveReasonSchema = z.enum(['not-requested', 'not-allowed', 'setup-missing']);
+export const inactiveAgentReply = (reason: z.infer<typeof inactiveReasonSchema>) =>
+  `still inactive because ${inactiveReasons[reason]}.`;
 export const automaticAgentSaveSchema = z
   .object({
     decision: z.enum(['workspace-policy', 'plan-approval', 'chat-pre-approval']),
@@ -302,6 +310,7 @@ export const automaticAgentSaveSchema = z
     agentId: z.uuid(),
     receipt: agentCommandStatusSchema,
     setupReceipt: agentSetupReceiptSchema.optional(),
+    inactiveReason: inactiveReasonSchema.optional(),
     url: z.string().optional(),
     instruction: z.string().optional(),
     error: z.never().optional(),

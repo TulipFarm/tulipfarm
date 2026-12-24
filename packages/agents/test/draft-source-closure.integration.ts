@@ -177,22 +177,7 @@ test('a saved definition outlives edited tables and deleted agents and skills it
     });
   const pinned = () => inTransaction(tx => requireDraftSources(tx, actor, sources));
   const saved = async () => {
-    await inTransaction(tx =>
-      requireDraftSources(
-        tx,
-        actor,
-        sources,
-        new Set(),
-        undefined,
-        false,
-        false,
-        undefined,
-        undefined,
-        false,
-        false,
-        true,
-      ),
-    );
+    await inTransaction(tx => requireDraftSources(tx, actor, sources, new Set(), undefined, { savedDefinition: true }));
     await inTransaction(tx => requireWorkflowDefinitionSources(tx, actor, sources));
   };
   await saved();

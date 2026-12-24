@@ -139,6 +139,7 @@ test('task telemetry reports actual transitions without private data or replay d
         if (sql.includes('tf_authorization_lock')) return result([{ id: 1 }]);
         if (sql.includes('tf_memberships'))
           return result([{ id: membershipId, user_id: 'PRIVATE OWNER', role: 'admin' }]);
+        if (sql.startsWith('SELECT to_regclass(')) return result([{ installed: true }]);
         if (sql.startsWith('SELECT 1 FROM') && sql.includes('tf_agents')) return result([{ allowed: 1 }]);
         if (sql.includes('SELECT input_digest,receipt'))
           return result(receipt ? [{ input_digest: digest, receipt }] : []);

@@ -1853,6 +1853,78 @@ test('private chat saves and activates a new personal agent without model-suppli
   }
 });
 
+test('chat activates a saved agent that was never active only when asked to by name', async t => {
+  const f = await environment(t);
+  const coordinator = createAgentSetup(f.runtime);
+  const chats = createConversations(f.runtime);
+  const save = async name => {
+    const agentId = randomUUID();
+    const input = await f.input();
+    const draft = await coordinator.saveDraft(f.w.id, f.user, agentId, {
+      ...input,
+      setup: { ...input.setup, definition: { ...input.setup.definition, name } },
+    });
+    const command = await coordinator.publish(f.w.id, f.user, agentId, f.decision(draft, 'save'));
+    await f.accept(coordinator, command);
+    assert.equal((await coordinator.advance(f.w.id, f.user, command.commandId)).status, 'saved');
+    return agentId;
+  };
+  await save('Daily Digest');
+  const agentId = await save('Weekly Summary');
+  const ask = async text => {
+    const chatId = randomUUID();
+    await chats.create(f.w.id, f.user, { chatId, commandId: randomUUID() });
+    const sent = await chats.send(f.w.id, f.user, chatId, {
+      messageId: randomUUID(),
+      commandId: randomUUID(),
+      parts: [{ kind: 'text', text }],
+    });
+    const agent = (
+      await f.db.platform.query(`SELECT saved_revision,policy_version FROM ${f.table('tf_agents')} WHERE id=$1`, [
+        agentId,
+      ])
+    ).rows[0];
+    const { definition, owningTeamId, ...setup } = f.setup();
+    const expectedSoulRevision = await f.head();
+    let result;
+    await createConversationExecutor(f.runtime, async ({ executeTool }) => {
+      result = await executeTool('agents.draft', false, ctx =>
+        createChatTools(ctx.runtime, { privateBud: { link: async (_, kind, id) => `/test/${kind}/${id}` } }).invoke(
+          ctx,
+          {
+            tool: 'agents.draft',
+            agent: { id: agentId, savedRevision: agent.saved_revision },
+            input: {
+              definition: { ...definition, name: 'Weekly Summary' },
+              owningTeamId,
+              setup,
+              expectedPolicyVersion: agent.policy_version,
+              expectedActivationIds: [],
+              expectedWorkflowRevision: null,
+              expectedWorkflowGeneration: null,
+              expectedSoulRevision,
+            },
+          },
+        ),
+      );
+      return { text: 'Done.', sources: [] };
+    }).process({ workspaceId: f.w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 });
+    assert.equal(result.status, 'saving', text);
+    assert.equal((await f.worker.prepare(f.w.id, result.receipt.commandId)).status, 'accepted');
+    const { status } = await coordinator.advance(f.w.id, f.user, result.setupReceipt.commandId);
+    return { status, reason: result.inactiveReason, instruction: result.instruction };
+  };
+  for (const text of ["The instructions look right. Don't activate Weekly Summary yet.", 'Activate Daily Digest.']) {
+    const saved = await ask(text);
+    assert.equal(saved.status, 'saved', text);
+    assert.equal(saved.reason, 'not-requested', text);
+    assert.match(saved.instruction, /still inactive because activation wasn’t requested/);
+  }
+  const activated = await ask('The instructions look right. Activate Weekly Summary.');
+  assert.equal(activated.status, 'active');
+  assert.equal(activated.reason, undefined);
+});
+
 test('chat full setup approves the same coordinator or continues in the builder; historical drafts stay save-only', async t => {
   const f = await environment(t),
     chats = createConversations(f.runtime),

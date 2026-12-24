@@ -5,8 +5,16 @@ import { withHuman } from './saved-policy.ts';
 import { planApprovalVersion } from './plans.ts';
 import { digestJson } from '@tulipfarm/tables/canonical';
 import { log } from '@tulipfarm/observability';
+import {
+  asksForPreview,
+  asksToActivateAgent,
+  asksToEditAgent,
+  asksToHoldSend,
+  asksToKeepInactive,
+  conditionalApprovalPhrase,
+  withAgentNames,
+} from './hold-phrases.ts';
 import { draftFirstRequest } from './row-review-request.ts';
-import { asksForPreview, asksToHoldSend, asksToKeepInactive, conditionalApprovalPhrase } from './hold-phrases.ts';
 
 type Context = {
   workspaceId: string;
@@ -442,36 +450,37 @@ async function selectedTeam(tx: AgentTransaction, origin: NonNullable<Context['o
     : undefined;
 }
 
+type AgentNames = { names: string[]; others: string[] };
+
+async function agentNames(tx: AgentTransaction, agent: { id: string; name: string }): Promise<AgentNames> {
+  const { rows } = await tx.client.query<{ id: string; name: string }>(
+    `SELECT id,display_name AS name FROM ${relation(tx, 'tf_agents')} WHERE deleted_at IS NULL OR id=$1`,
+    [agent.id],
+  );
+  return {
+    names: [agent.name, ...rows.filter(row => row.id === agent.id).map(row => row.name)],
+    others: rows.filter(row => row.id !== agent.id).map(row => row.name),
+  };
+}
+
 async function agentIntent(
   tx: AgentTransaction,
   origin: NonNullable<Context['origin']>,
   actor: HumanActor,
   turn: { text: string; sequence: number },
-  updating: boolean,
-  targetId?: string,
+  updating: AgentNames | undefined,
 ) {
   const { conversationId } = origin;
   const none = { activate: false, choice: '' };
   const current = turn.text.trim().replace(/^(use .+? team) for the (?:agent['’]s )?table access[.!]?$/i, '$1');
   if (/^(?:please\s+)?(?:(?:create|save)\s+and\s+)?activate\s+(?:it|this agent|the agent)[.!]?$/i.test(current))
     return { activate: chatDraftConfirmation(current, 'activate'), choice: '' };
-  if (updating) {
-    const edit =
-      /^(?:please )?update (?:the |my )?([\p{L}\p{N}_ -]+?) agent to [\p{L}\p{N}_ -]+ and activate it[.!]?$/iu.exec(
-        current,
-      );
-    const named =
-      edit ??
-      /^(?:(?:please|now) )?activate (?:the |my )?(?:saved )?agent (?:named )?([\p{L}\p{N}_ -]+?)(?: so it is active)?[.!]?$/iu.exec(
-        current.replace(/(?: now)?[.!]\s+I approve (?:activating it now|activation)[.!]?$/i, ''),
-      );
-    if (!targetId || !named || unsafeAgentIntent.test(current) || draftDeclinePhrase.test(current)) return none;
-    const { rows } = await tx.client.query<{ id: string }>(
-      `SELECT id FROM ${relation(tx, 'tf_agents')} WHERE lower(display_name)=lower($1) AND deleted_at IS NULL LIMIT 2`,
-      [named[1]],
-    );
-    return { activate: rows.length === 1 && rows[0]?.id === targetId, choice: '', edit: !!edit };
-  }
+  if (updating)
+    return {
+      activate: asksToActivateAgent(turn.text, updating.names, updating.others),
+      choice: '',
+      edit: asksToEditAgent(turn.text, updating.names, updating.others),
+    };
   const creating = creationRequest(current, 'agent');
   if (!creating && unsafeAgentIntent.test(current)) return none;
   let request = current;
@@ -630,9 +639,8 @@ export async function policyWrite(
     choice: string,
   ) => Promise<Record<string, unknown> | null>,
   options?: {
-    update?: boolean;
-    targetId?: string;
     keepInactive?: boolean;
+    agent?: { id: string; name: string };
     validate?: (
       tx: AgentTransaction,
       intent: { activate: boolean; choice: string; edit?: boolean },
@@ -674,9 +682,10 @@ export async function policyWrite(
       if (old.input_digest === inputDigest) return { result: old.result };
       if (old.call_id === callId) return { result: { error: 'idempotency-conflict' } };
     }
+    const named = options?.agent && (await agentNames(tx, options.agent));
     const intent =
       action === 'create-agent'
-        ? await agentIntent(tx, origin, actor, turn, options?.update === true, options?.targetId)
+        ? await agentIntent(tx, origin, actor, turn, named)
         : { activate: false, choice: turn.text };
     const refusal = await options?.validate?.(tx, intent, turn.text);
     if (refusal) return { result: refusal };
@@ -687,7 +696,7 @@ export async function policyWrite(
     const auto = policy.mode === 'auto';
     if (
       !row &&
-      (!auto && action === 'create-agent' && !options?.update
+      (!auto && action === 'create-agent' && !options?.agent
         ? agentSaveReview(turn.text)
         : await asksForReview(tx, policy.mode, origin.conversationId, turn))
     ) {
@@ -697,16 +706,21 @@ export async function policyWrite(
     if (!write) return { eligible: true };
     const bound = boundStorage(tx, workspaceId);
     const keptInactive = () =>
-      stillDeclined(tx, origin.conversationId, actor, turn, asksToKeepInactive, [
-        explicitActivateVerb,
-        newAutomationRequest,
-      ]);
+      stillDeclined(
+        tx,
+        origin.conversationId,
+        actor,
+        turn,
+        text =>
+          asksToKeepInactive(text) || (!!named && asksToKeepInactive(withAgentNames(text, named.names, named.others))),
+        [explicitActivateVerb, newAutomationRequest],
+      );
     const activate = auto
       ? intent.activate ||
         ((action === 'create-agent' || action === 'create-workflow') &&
           !options?.keepInactive &&
           !(await keptInactive()))
-      : intent.activate && !(await keptInactive());
+      : intent.activate && (!!named || !(await keptInactive()));
     const result = await write(bound, tx, policy.revision, activate, intent.choice);
     if (!result) {
       logPolicyFallback(action, 'write-declined');

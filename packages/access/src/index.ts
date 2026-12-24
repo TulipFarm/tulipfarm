@@ -12,7 +12,7 @@ import {
   type AssetPermission,
 } from './contracts.ts';
 import type { SourceDependency } from './source-dependencies.ts';
-import { requireAgentGrant, requireAgentRunInvocation } from './agent-permissions.ts';
+import { canInvokeAgent, requireAgentRunInvocation } from './agent-permissions.ts';
 import {
   forgetInTransaction,
   knownInTransaction,
@@ -367,7 +367,7 @@ export async function currentMember(transaction: AuthorizationTransaction, actor
 }
 
 export async function requireTaskInvocation(transaction: AuthorizationTransaction, actor: HumanActor, agentId: string) {
-  await requireAgentGrant(transaction, actor, agentId, 'invoke');
+  if (!(await canInvokeAgent(transaction, actor, agentId))) throw new AccessDenied();
 }
 
 export async function canAccessTable(

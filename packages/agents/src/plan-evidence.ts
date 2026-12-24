@@ -95,21 +95,9 @@ export async function requirePlanEvidence(
     throw new PlanGraphError('planning-evidence', undefined, undefined, undefined, 'receipt-unusable');
   }
   const sources = receipts.flatMap(receipt => [...receipt.sources, ...receipt.output!.sources]);
-  const archivedTargets = await archivedEvidenceTargets(tx, actor, plan.chatId, sources);
-  await requireDraftSources(
-    bindFileSources(tx),
-    actor,
-    sources,
-    undefined,
-    undefined,
-    false,
-    true,
-    undefined,
-    undefined,
-    false,
-    false,
-    false,
-    archivedTargets,
-  );
+  await requireDraftSources(bindFileSources(tx), actor, sources, undefined, undefined, {
+    ownMemory: true,
+    archivedTargets: await archivedEvidenceTargets(tx, actor, plan.chatId, sources),
+  });
   return sources;
 }

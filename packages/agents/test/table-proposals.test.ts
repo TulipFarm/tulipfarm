@@ -34,6 +34,8 @@ test('review summaries use persisted table labels and the matching import source
   );
   assert.match(summary, /Import 9 row changes into "Orders" from "orders.csv"/);
   assert.match(summary, /structure of "Customers".*no rows are included/);
+  assert.match(summary, /"Customers".*Everyone in its owning team will be able to see and edit it/);
+  assert.doesNotMatch(summary, /"Orders".*owning team/);
   assert.doesNotMatch(summary, /wrong.csv/);
   assert.doesNotMatch(summary, /Nothing in this card has been applied|Review and approve/i);
   assert.match(summary, /current status/i);

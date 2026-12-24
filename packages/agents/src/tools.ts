@@ -72,7 +72,7 @@ import { requireInvestigationToolBoundary } from './investigation-boundary.ts';
 import { GitHubBatchError } from '@tulipfarm/github/batch-contracts';
 import type { createGitHubBatches } from '@tulipfarm/github/batches';
 import { proposeTableSchema, TableProposalError } from '@tulipfarm/tables/proposal-contracts';
-import { createChatTableProposals, tableReviewSummary } from './table-proposals.ts';
+import { createChatTableProposals, createsTable, newTableVisibility, tableReviewSummary } from './table-proposals.ts';
 import {
   chatRowReview,
   outsideContentBatchReply,
@@ -123,7 +123,7 @@ import { createFileDrafts } from './file-drafts.ts';
 import { createProjectDrafts } from './project-drafts.ts';
 import { createDefinitionLifecycleDrafts } from './definition-lifecycle-drafts.ts';
 import { findMembers } from './members.ts';
-import { automaticAgentSaveSchema, type FilesProposal } from './draft-contracts.ts';
+import { automaticAgentSaveSchema, inactiveAgentReply, type FilesProposal } from './draft-contracts.ts';
 import { createKnowledgeDrafts } from './knowledge-drafts.ts';
 import { supportedAgentToolRuntimes, toolNameSchema } from './tool-capabilities.ts';
 import { createAgentSetup, type AgentSetupOptions } from './setup.ts';
@@ -826,54 +826,46 @@ export function createChatTools(
         if (firstPlan) {
           const structure = input.plans.every(item => item.kind === 'schema' || item.kind === 'import');
           const isUpdate = input.plans.every(item => item.kind !== 'schema' || item.expectedRevision !== null);
-          const applied = await policyWrite(
-            runtime,
-            privateBud,
-            context,
-            'create-table',
-            input,
-            async (bound, tx) => {
-              if (!structure && !(await isAutoMode(tx, unlimitedAutoAuthoringVersion))) return null;
-              if (
-                tx.commonVersion < unlimitedAutoAuthoringVersion &&
-                (input.plans.length > 1 || input.revises || deferred.length)
-              )
-                return null;
-              const url = await privateBud!.link(workspaceId, 'tables', firstPlan.tableId);
-              if (!url) return null;
-              const result = await createChatTableProposals(bound, objects).propose(
-                workspaceId,
-                actor,
-                callId,
-                origin,
-                input,
-              );
-              if (!('id' in result && 'digest' in result && result.status === 'pending')) return null;
-              for (const plan of input.plans)
-                if (plan.kind === 'records')
-                  await settleWrittenRowCards(
-                    tx,
-                    actor,
-                    origin.conversationId,
-                    callId,
-                    plan.tableId,
-                    plan.changes.filter(change => change.kind === 'create'),
-                  );
-              return {
-                id: result.id,
-                digest: result.digest,
-                tableId: firstPlan.tableId,
-                ...(input.plans.length > 1 ? { tableIds: input.plans.map(item => item.tableId) } : {}),
-                url,
-                status: 'saving',
-                decision: 'workspace-policy',
-                instruction: isUpdate
-                  ? 'Table update is queued and applying automatically. Do not ask the person to approve it.'
-                  : 'Table creation is queued. Do not link to the table or say it exists until publication completes.',
-              };
-            },
-            { update: isUpdate },
-          );
+          const applied = await policyWrite(runtime, privateBud, context, 'create-table', input, async (bound, tx) => {
+            if (!structure && !(await isAutoMode(tx, unlimitedAutoAuthoringVersion))) return null;
+            if (
+              tx.commonVersion < unlimitedAutoAuthoringVersion &&
+              (input.plans.length > 1 || input.revises || deferred.length)
+            )
+              return null;
+            const url = await privateBud!.link(workspaceId, 'tables', firstPlan.tableId);
+            if (!url) return null;
+            const result = await createChatTableProposals(bound, objects).propose(
+              workspaceId,
+              actor,
+              callId,
+              origin,
+              input,
+            );
+            if (!('id' in result && 'digest' in result && result.status === 'pending')) return null;
+            for (const plan of input.plans)
+              if (plan.kind === 'records')
+                await settleWrittenRowCards(
+                  tx,
+                  actor,
+                  origin.conversationId,
+                  callId,
+                  plan.tableId,
+                  plan.changes.filter(change => change.kind === 'create'),
+                );
+            return {
+              id: result.id,
+              digest: result.digest,
+              tableId: firstPlan.tableId,
+              ...(input.plans.length > 1 ? { tableIds: input.plans.map(item => item.tableId) } : {}),
+              url,
+              status: 'saving',
+              decision: 'workspace-policy',
+              instruction: isUpdate
+                ? 'Table update is queued and applying automatically. Do not ask the person to approve it.'
+                : `Table creation is queued. Do not link to the table or say it exists until publication completes. Tell the person: ${newTableVisibility}`,
+            };
+          });
           if (applied && 'result' in applied) {
             const { url: _publicationLink, ...output } = applied.result;
             if (!deferred.length || 'error' in output) return output;
@@ -1233,20 +1225,34 @@ export function createChatTools(
                 { kind: 'agent', receipt, ...(setupReceipt && { setupReceipt }) },
               ],
             );
+            const active =
+              publishDecision === 'activate' ||
+              !!(
+                await tx.client.query(
+                  `SELECT 1 FROM ${relation(tx, 'tf_agent_activations')} a WHERE a.agent_id=$1 AND a.revoked_at IS NULL AND ${currentActivation(tx)}`,
+                  [proposal.targetId],
+                )
+              ).rowCount;
+            const inactiveReason = active
+              ? undefined
+              : !activate
+                ? ('not-requested' as const)
+                : setup
+                  ? ('not-allowed' as const)
+                  : ('setup-missing' as const);
             return automaticAgentSaveSchema.parse({
               agentId: proposal.targetId,
+              ...(inactiveReason && { inactiveReason }),
               receipt,
               ...(setupReceipt ? { setupReceipt } : {}),
               url,
               status: 'saving',
               decision: 'workspace-policy',
-              instruction:
-                'Link to the agent. Check agents.status with the setup command and setup=true when present, otherwise the definition command. Do not repeat the save. Report activation only when setup is active. A blocked setup can still have a saved definition.',
+              instruction: `Link to the agent. Check agents.status with the setup command and setup=true when present, otherwise the definition command. Do not repeat the save. Report activation only when setup is active. A blocked setup can still have a saved definition.${inactiveReason ? ` Tell the human the agent is ${inactiveAgentReply(inactiveReason)}` : ''}`,
             });
           },
           {
-            update: updating,
-            targetId: proposal.targetId,
+            ...(updating && { agent: { id: proposal.targetId, name: input.definition.name } }),
             keepInactive: updating && !input.expectedActivationIds?.length,
             validate: async (tx, { activate, choice, edit }, text) => {
               if (activate && !setup)
@@ -1404,20 +1410,15 @@ export function createChatTools(
         ];
         const skills = createSkillTools(runtime, objects?.snapshots);
         if (objects?.snapshots && privateBud) {
-          const updatingSkill = call.skillId !== 'new';
-          const skillId = updatingSkill ? call.skillId : callId;
-          const check = await policyWrite(runtime, privateBud, context, 'create-skill', call, undefined, {
-            update: updatingSkill,
-          });
+          const skillId = call.skillId === 'new' ? callId : call.skillId;
+          const check = await policyWrite(runtime, privateBud, context, 'create-skill', call);
           if (check && 'result' in check) return check.result;
           if (check && 'eligible' in check) {
             const url = await privateBud.link(workspaceId, 'skills', skillId);
             const save =
               url && (await skills.prepareAndActivate(workspaceId, actor, skillId, call.input, origin, url, callId));
             if (save) {
-              const applied = await policyWrite(runtime, privateBud, context, 'create-skill', call, save, {
-                update: updatingSkill,
-              });
+              const applied = await policyWrite(runtime, privateBud, context, 'create-skill', call, save);
               if (applied && 'result' in applied) return applied.result;
             }
           }
@@ -1632,7 +1633,6 @@ export function createChatTools(
                 instruction,
               };
             },
-            { update: true },
           );
           if (applied && 'result' in applied) {
             if (workflowWake && woken.length) await Promise.all(woken.map(workflowWake));
@@ -1669,7 +1669,6 @@ export function createChatTools(
         const workflowDrafts = createWorkflowDrafts(runtime, workspaceId);
         const problem = await workflowDrafts.problem(actor, definition);
         if (problem) return problem;
-        const updating = Boolean(call.workflowId);
         const keepInactive = Boolean(call.workflowId && !(await workflowDrafts.find(actor, call.workflowId))?.enabled);
         const targetId = call.workflowId ?? callId;
         const origin = context.origin;
@@ -1720,7 +1719,7 @@ export function createChatTools(
               instruction,
             };
           },
-          { update: updating, keepInactive },
+          { keepInactive },
         );
         if (applied && 'result' in applied) {
           if (workflowWake && woken.length) await Promise.all(woken.map(workflowWake));
@@ -2947,7 +2946,14 @@ export function createChatTools(
               continue;
             }
             if (review.status !== 'pending' || review.freshness !== 'current') {
-              states.push({ reference, status: review.status === 'pending' ? review.freshness : review.status });
+              const created =
+                ['approved', 'running', 'partial', 'completed'].includes(review.status) &&
+                review.manifest.plans.some(createsTable);
+              states.push({
+                reference,
+                status: review.status === 'pending' ? review.freshness : review.status,
+                ...(created && { createsTable: true as const }),
+              });
               continue;
             }
             const attachments = review.manifest.plans.some(

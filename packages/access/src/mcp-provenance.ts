@@ -40,7 +40,7 @@ const table = (tx: AuthorizationTransaction, name: string) =>
   `${escapeIdentifier(tx.schema)}.${escapeIdentifier(name)}`;
 
 async function mcpClosure(tx: AuthorizationTransaction, sources: unknown) {
-  const retained = await sourceClosure(tx, sources, false);
+  const { sources: retained } = await sourceClosure(tx, sources, false);
   const mcp = retained.filter((source): source is McpSource => source.kind === 'mcp-integration' && !source.catalog);
   return { retained, mcp };
 }
@@ -74,9 +74,36 @@ export async function protectedSourceClosure(
   tx: AuthorizationTransaction,
   sources: unknown,
   prefetch?: ConversationSourcePrefetch,
-  { drafts = true, savedDefinitions = true }: { drafts?: boolean; savedDefinitions?: boolean } = {},
+  { drafts = true, savedDefinitions = true }: { drafts?: boolean; savedDefinitions?: boolean | undefined } = {},
 ): Promise<SourceDependency[]> {
-  return sourceClosure(tx, sources, true, prefetch, drafts, savedDefinitions);
+  return (await sourceClosure(tx, sources, true, prefetch, drafts, savedDefinitions)).sources;
+}
+
+export type SourceReview = { sources: SourceDependency[]; incidental: ReadonlySet<string> };
+
+export function reviewSourceClosure(
+  tx: AuthorizationTransaction,
+  sources: unknown,
+  {
+    prefetch,
+    savedDefinitions = true,
+    draftingChatId,
+  }: {
+    prefetch?: ConversationSourcePrefetch | undefined;
+    savedDefinitions?: boolean;
+    draftingChatId?: string | undefined;
+  } = {},
+): Promise<SourceReview> {
+  return sourceClosure(tx, sources, true, prefetch, true, savedDefinitions, draftingChatId);
+}
+
+export async function requiredSourceClosure(
+  tx: AuthorizationTransaction,
+  sources: unknown,
+  options?: Parameters<typeof reviewSourceClosure>[2],
+): Promise<SourceDependency[]> {
+  const review = await reviewSourceClosure(tx, sources, options);
+  return review.sources.filter(source => !review.incidental.has(JSON.stringify(source)));
 }
 
 export async function currentTableRevisions(
@@ -205,6 +232,13 @@ export async function prefetchConversationSources(tx: AuthorizationTransaction, 
   return readConversationSources(tx, conversationIds, new Map());
 }
 
+const viewedAgentOrDraftingChat = (
+  source: { kind: string; conversationId?: string | undefined },
+  draftingChatId: string | undefined,
+) =>
+  source.kind === 'agent-definition' ||
+  (draftingChatId !== undefined && source.kind === 'private-conversation' && source.conversationId === draftingChatId);
+
 async function sourceClosure(
   tx: AuthorizationTransaction,
   sources: unknown,
@@ -212,28 +246,35 @@ async function sourceClosure(
   prefetch?: ConversationSourcePrefetch,
   drafts = true,
   savedDefinitions = true,
-): Promise<SourceDependency[]> {
+  draftingChatId?: string,
+): Promise<SourceReview> {
   const pending: z.infer<typeof referenceSchema>[] = [];
   const visited = new Set<string>();
   let restricted = 0;
   const edges = new Map<string, Set<string>>();
+  const roots = new Map<string, boolean>();
+  const drafted = new Map<string, Map<string, boolean>>();
   let parent: string | undefined;
   const retained = new Map<string, SourceDependency>();
   const installed = prefetch?.installed ?? new Map<string, boolean>();
   const has = (name: string) => tableInstalled(tx, installed, name);
-  function append(value: unknown) {
+  function append(value: unknown, draftChatId?: string) {
     const children = parent ? (edges.get(parent) ?? new Set<string>()) : undefined;
     if (parent && children) edges.set(parent, children);
+    const uses = parent ? (drafted.get(parent) ?? new Map<string, boolean>()) : roots;
+    if (parent) drafted.set(parent, uses);
     for (const source of referencesSchema.parse(value)) {
       const key = JSON.stringify(source);
       children?.add(key);
+      const incidental = draftChatId !== undefined && viewedAgentOrDraftingChat(source, draftChatId);
+      uses.set(key, incidental && uses.get(key) !== false);
       if (visited.has(key)) continue;
       if (source.kind !== 'public-web' && ++restricted > 1000) throw new SourceLimitExceeded();
       visited.add(key);
       pending.push(source);
     }
   }
-  append(sources);
+  append(sources, draftingChatId);
   for (let index = 0; index < pending.length; index++) {
     const source = pending[index];
     if (!source) throw new AccessDenied();
@@ -335,10 +376,10 @@ async function sourceClosure(
         }
         if (drafts && (await has('tf_chat_authoring_drafts'))) {
           const drafts = await tx.client.query(
-            `SELECT d.sources FROM ${table(tx, 'tf_chat_authoring_drafts')} d JOIN ${table(tx, 'tf_chat_authoring_decisions')} c ON c.draft_id=d.id JOIN ${table(tx, 'tf_agent_commands')} a ON a.id::text=c.outcome->'receipt'->>'commandId' LEFT JOIN ${table(tx, 'tf_agent_saved_revisions')} s ON s.agent_id=a.agent_id AND s.soul_revision=a.accepted_revision WHERE a.agent_id=$1 AND (a.accepted_revision=$2 OR s.definition_revision=$2) AND c.outcome->>'kind'='agent'`,
+            `SELECT d.sources,d.conversation_id FROM ${table(tx, 'tf_chat_authoring_drafts')} d JOIN ${table(tx, 'tf_chat_authoring_decisions')} c ON c.draft_id=d.id JOIN ${table(tx, 'tf_agent_commands')} a ON a.id::text=c.outcome->'receipt'->>'commandId' LEFT JOIN ${table(tx, 'tf_agent_saved_revisions')} s ON s.agent_id=a.agent_id AND s.soul_revision=a.accepted_revision WHERE a.agent_id=$1 AND (a.accepted_revision=$2 OR s.definition_revision=$2) AND c.outcome->>'kind'='agent'`,
             [source.agentId, source.revision],
           );
-          for (const draft of drafts.rows) append(draft.sources);
+          for (const draft of drafts.rows) append(draft.sources, draft.conversation_id);
         }
         break;
       }
@@ -516,7 +557,30 @@ async function sourceClosure(
     complete.add(key);
   }
   for (const key of visited) checkCycles(key);
-  return [...retained.values()];
+  return { sources: [...retained.values()], incidental: incidentalSources(visited, roots, drafted) };
+}
+
+function incidentalSources(
+  visited: ReadonlySet<string>,
+  roots: ReadonlyMap<string, boolean>,
+  uses: ReadonlyMap<string, ReadonlyMap<string, boolean>>,
+): ReadonlySet<string> {
+  const follows = (key: string, child: string) => {
+    const from = JSON.parse(key);
+    const to = JSON.parse(child);
+    return viewedAgentOrDraftingChat(to, from.kind === 'private-conversation' ? from.conversationId : undefined);
+  };
+  const required = new Set<string>();
+  const passed = new Set<string>();
+  const pending = [...roots];
+  for (const [key, incidental] of pending) {
+    const reached = incidental ? passed : required;
+    if (reached.has(key)) continue;
+    reached.add(key);
+    for (const [child, drafted] of uses.get(key) ?? [])
+      pending.push([child, drafted || (incidental && follows(key, child))]);
+  }
+  return new Set([...visited].filter(key => !required.has(key)));
 }
 
 export async function mcpSourceRunner(tx: AuthorizationTransaction, sources: unknown) {

@@ -280,21 +280,7 @@ export async function beginReplySession(input: {
     const human = slackActor ?? (await turnRequester(tx, fence.conversationId, fence.turnId));
     if (input.inventory) {
       const archived = slackActor ? undefined : await archivedEvidenceTargets(tx, human, fence.conversationId, drafts);
-      await requireDraftSources(
-        tx,
-        human,
-        drafts,
-        undefined,
-        undefined,
-        false,
-        false,
-        undefined,
-        undefined,
-        false,
-        false,
-        false,
-        archived,
-      );
+      await requireDraftSources(tx, human, drafts, undefined, undefined, { archivedTargets: archived });
     }
     await requireGitHubSources(tx, human, merged);
     await requireGoogleSources(tx, human, merged);

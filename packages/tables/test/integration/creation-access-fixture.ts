@@ -161,6 +161,7 @@ export async function creationAccessFixture(version = commonCompatibility.maximu
     teammate,
     outsider,
     chat,
+    turn,
     proposals,
     decisions,
     advance,

@@ -547,21 +547,12 @@ export function createAuthoringDrafts(
     archivedTargets?: ReadonlySet<string>,
   ) {
     const audience = proposal.kind === 'row' ? slackTurnAudience : undefined;
-    await requireDraftSources(
-      bindFileSources(tx),
-      actor,
-      sources,
-      new Set(),
-      undefined,
-      false,
-      true,
-      audience && (eventId => audience(tx, workspaceId, actor, eventId)),
-      undefined,
-      true,
-      false,
-      false,
+    await requireDraftSources(bindFileSources(tx), actor, sources, new Set(), undefined, {
+      ownMemory: true,
+      slackTurn: audience && (eventId => audience(tx, workspaceId, actor, eventId)),
+      chatReview: true,
       archivedTargets,
-    );
+    });
   }
   async function load(
     tx: AgentTransaction,

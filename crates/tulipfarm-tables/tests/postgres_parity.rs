@@ -1017,6 +1017,37 @@ async fn agent_grant_edges(
         }
     }
     tx.commit().await?;
+    set_agent_deleted(platform, schema, agent_id, true).await?;
+    let tx = runtime.transaction().await?;
+    for actor in [member, outsider] {
+        for permission in [AgentPermission::Read, AgentPermission::Invoke] {
+            assert!(matches!(
+                require_agent_grant(&tx, schema, actor, agent_id, permission).await,
+                Err(AccessError::Denied)
+            ));
+        }
+        require_table_sources(
+            &tx,
+            schema,
+            workspace_id,
+            actor,
+            std::slice::from_ref(&source),
+        )
+        .await?;
+    }
+    assert!(matches!(
+        require_table_sources(
+            &tx,
+            schema,
+            workspace_id,
+            admin,
+            std::slice::from_ref(&source),
+        )
+        .await,
+        Err(AccessError::Denied)
+    ));
+    tx.commit().await?;
+    set_agent_deleted(platform, schema, agent_id, false).await?;
     platform
         .execute(
             &format!(
@@ -1052,6 +1083,24 @@ async fn agent_grant_edges(
         ));
     }
     tx.commit().await?;
+    Ok(())
+}
+
+async fn set_agent_deleted(
+    platform: &Client,
+    schema: &str,
+    agent_id: Uuid,
+    deleted: bool,
+) -> TestResult {
+    platform
+        .execute(
+            &format!(
+                "UPDATE {} SET deleted_at = CASE WHEN $2 THEN now() END WHERE id = $1",
+                qualified(schema, "tf_agents")
+            ),
+            &[&agent_id, &deleted],
+        )
+        .await?;
     Ok(())
 }
 

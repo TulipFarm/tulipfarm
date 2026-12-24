@@ -163,6 +163,31 @@ test('activation follows the original setup past definition acceptance without a
   assert.equal(reads, 4);
 });
 
+test('an agent that was only saved is reported as inactive with the reason', async t => {
+  const { result } = await replay(
+    t,
+    [
+      { calls: [use('agents.context')] },
+      { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] },
+      { text: 'The agent is being saved.' },
+    ],
+    async call =>
+      call.tool === 'agents.context'
+        ? context
+        : call.tool === 'agents.status'
+          ? { commandId: member, agentId, status: 'accepted', savedRevision: revision }
+          : {
+              decision: 'workspace-policy',
+              status: 'saving',
+              agentId,
+              inactiveReason: 'not-requested',
+              receipt: { commandId: member, agentId, status: 'preparing', savedRevision: null },
+            },
+    { completion: { status: 'waiting', reason: 'The agent is being saved.' } },
+  );
+  assert.match(result.text, /definition was saved.*still inactive because activation wasn’t requested/);
+});
+
 test('a matching setup receipt preserves a saved definition when activation is blocked', async t => {
   const setup = {
     commandId: '33333333-3333-4333-8333-333333333333',
