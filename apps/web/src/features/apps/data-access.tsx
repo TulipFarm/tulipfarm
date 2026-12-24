@@ -8,7 +8,7 @@ import { ChevronDownIcon, DatabaseIcon } from '@tulipfarm/icons';
 import { useConfirmation } from '@/features/access/confirm';
 import { useMemberDirectory } from '@/features/secrets/queries';
 import { tableApi } from '@/features/tables/api';
-import { choosableTables, useTablePicker } from '@/features/tables/hooks';
+import { useTablePicker } from '@/features/tables/hooks';
 import { TableRequestError } from '@/features/tables/request-state';
 import { useFeatureScope } from '@/lib/query';
 import { workspaceRoute } from '@/router';
@@ -17,6 +17,8 @@ import { Loading, useWorkspaceAdmin } from './app-page';
 import {
   actionPhrase,
   fieldLabel,
+  noAppEdit,
+  noTableRights,
   opLabels,
   tableName,
   unresolvable,
@@ -37,9 +39,6 @@ export function AppDataAccess({ app }: { app: AppDetail }) {
   return <DataAccess app={app} editor={editor} admin={admin} />;
 }
 
-const noRights =
-  'You can’t share this table. You need Manage schema on it, plus Read rows, Create rows, Update rows or Delete rows for each action you allow. Ask a workspace admin for access.';
-const noEditAction = 'You need edit access to this app to share or stop sharing data views. Ask an editor of this app.';
 const adminOnly = 'Only a workspace admin can approve data access.';
 const viewChanged = 'This data view or its table was removed or changed. The list now shows its current state.';
 
@@ -53,7 +52,6 @@ function DataAccess({ app, editor, admin }: { app: AppDetail; editor: boolean; a
   const changes = useAppChanges();
   const [creating, setCreating] = useState(false);
 
-  const readableTables = tables.state.kind === 'ready' ? choosableTables(tables.state.data) : [];
   const members = directory.state.kind === 'ready' ? directory.state.data : [];
   const nameOf = (membershipId: string | null) =>
     members.find(member => member.id === membershipId)?.name ?? 'A former member';
@@ -95,7 +93,7 @@ function DataAccess({ app, editor, admin }: { app: AppDetail; editor: boolean; a
       <ul className="space-y-4" aria-label="Data views">
         {state.data.map(view => (
           <li key={view.id}>
-            <ViewCard view={view} app={app} table={view.table} nameOf={nameOf} editor={editor} admin={admin} />
+            <ViewCard view={view} app={app} nameOf={nameOf} editor={editor} admin={admin} />
           </li>
         ))}
       </ul>
@@ -119,7 +117,7 @@ function DataAccess({ app, editor, admin }: { app: AppDetail; editor: boolean; a
       {body}
       {editor && (
         <DataViewForm
-          tables={readableTables}
+          tables={tables}
           open={creating}
           onOpenChange={setCreating}
           create={async draft => {
@@ -138,18 +136,17 @@ function DataAccess({ app, editor, admin }: { app: AppDetail; editor: boolean; a
 function ViewCard({
   view,
   app,
-  table,
   nameOf,
   editor,
   admin,
 }: {
   view: DataView;
   app: AppDetail;
-  table: ViewTable;
   nameOf: (membershipId: string | null) => string;
   editor: boolean;
   admin: boolean;
 }) {
+  const { table } = view;
   const { workspace } = workspaceRoute.useRouteContext();
   const api = useAppApi(workspace.id);
   const changes = useAppChanges();
@@ -190,9 +187,9 @@ function ViewCard({
           'not-found': async () => {
             const views = await api.dataViews(app.id, AbortSignal.timeout(15_000)).catch(() => []);
             const fresh = views.find(entry => entry.id === view.id);
-            return fresh && !unresolvable(fresh) ? noRights : viewChanged;
+            return fresh && !unresolvable(fresh) ? noTableRights : viewChanged;
           },
-          forbidden: noEditAction,
+          forbidden: noAppEdit,
         });
         if (reason === null) toast.add({ title: 'Shared. Waiting for a workspace admin to approve.', type: 'success' });
         return reason;
@@ -230,7 +227,7 @@ function ViewCard({
         'The app loses access to this view right away. Data it already received isn’t recalled. Restoring an earlier version won’t bring access back. Sharing it again needs a new approval.',
       action: 'Stop sharing',
       run: async () => {
-        const reason = await attempt(() => api.stopSharingDataView(app.id, view.id), { forbidden: noEditAction });
+        const reason = await attempt(() => api.stopSharingDataView(app.id, view.id), { forbidden: noAppEdit });
         if (reason === null)
           toast.add({ title: 'Stopped sharing. The app can no longer use this data view.', type: 'success' });
         return reason;

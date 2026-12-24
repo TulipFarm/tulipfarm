@@ -22,8 +22,10 @@ import { ChoiceGroup, Field, FieldsDisabled } from '@tulipfarm/sprout/field';
 import { Input } from '@tulipfarm/sprout/input';
 import { SearchField } from '@tulipfarm/sprout/search-field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
+import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { AddIcon, DeleteIcon } from '@tulipfarm/icons';
 import type { TableDefinition } from '@/features/tables/api';
+import { choosableTables, type useTablePicker } from '@/features/tables/hooks';
 import { TableRequestError } from '@/features/tables/request-state';
 import { utcTimestamp } from '@/features/tables/row-query';
 import {
@@ -36,7 +38,16 @@ import {
   type DataViewDraft,
   type RuleOp,
 } from './api';
-import { actionLabels, comparableKinds, listableKinds, opLabels, type TableField } from './data-access-labels';
+import { Loading } from './app-page';
+import {
+  actionLabels,
+  comparableKinds,
+  listableKinds,
+  noAppEdit,
+  noTableRights,
+  opLabels,
+  type TableField,
+} from './data-access-labels';
 
 const maxFields = 64;
 const maxRules = 16;
@@ -124,10 +135,8 @@ function createFailure(error: unknown, draft: DataViewDraft, fields: TableField[
     const label = fields.find(field => field.id === fieldId)?.label ?? 'A field';
     return `${label} can’t be included. A data view can include only fields that hold plain values, such as text, numbers and dates. Files and linked rows aren’t supported.`;
   }
-  if (error.code === 'not-found')
-    return 'You can’t share this table. You need Manage schema on it, plus Read rows, Create rows, Update rows or Delete rows for each action you allow. Ask a workspace admin for access.';
-  if (error.code === 'forbidden')
-    return 'You need edit access to this app to share or stop sharing data views. Ask an editor of this app.';
+  if (error.code === 'not-found') return noTableRights;
+  if (error.code === 'forbidden') return noAppEdit;
   if (error.code === 'superseded')
     return 'This form was already sent once with different settings, so nothing new was saved. Check the list, then try again.';
   return 'The data view wasn’t created. Your entries are kept. Try again.';
@@ -139,17 +148,58 @@ export function DataViewForm({
   onOpenChange,
   create,
 }: {
-  tables: TableDefinition[];
+  tables: ReturnType<typeof useTablePicker>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   create: (draft: DataViewDraft) => Promise<void>;
 }) {
+  const choices = tables.state.kind === 'ready' ? choosableTables(tables.state.data) : [];
+  const close = () => onOpenChange(false);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="form">
-        {open && <FormBody tables={tables} close={() => onOpenChange(false)} create={create} />}
+        {open &&
+          (choices.length ? (
+            <FormBody tables={choices} close={close} create={create} />
+          ) : (
+            <NoChoices tables={tables} close={close} />
+          ))}
       </DialogContent>
     </Dialog>
+  );
+}
+
+function NoChoices({ tables, close }: { tables: ReturnType<typeof useTablePicker>; close: () => void }) {
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>New data view</DialogTitle>
+        <DialogDescription>A data view lets this app use rows from one table.</DialogDescription>
+      </DialogHeader>
+      <DialogBody>
+        {tables.state.kind === 'loading' ? (
+          <Loading label="Loading tables…" />
+        ) : tables.state.kind === 'ready' ? (
+          <StatePanel
+            kind="empty"
+            heading="h3"
+            title="No tables to choose from"
+            description="A data view needs a table you can open. Create one, or ask a workspace admin for access."
+          />
+        ) : (
+          <StatePanel kind="error" heading="h3" title="Couldn’t load tables" description={null}>
+            <Button variant="outline" onClick={() => void tables.refresh()}>
+              Try again
+            </Button>
+          </StatePanel>
+        )}
+      </DialogBody>
+      <DialogFooter>
+        <Button variant="outline" onClick={close}>
+          Cancel
+        </Button>
+      </DialogFooter>
+    </>
   );
 }
 

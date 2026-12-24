@@ -35,6 +35,11 @@ export const actionLabels: Record<DataViewAction, string> = {
   delete: 'Delete rows',
 };
 
+export const noTableRights =
+  'You can’t share this table. You need Manage schema on it, plus Read rows, Create rows, Update rows or Delete rows for each action you allow. Ask a workspace admin for access.';
+export const noAppEdit =
+  'You need edit access to this app to share or stop sharing data views. Ask an editor of this app.';
+
 const actionOrder: readonly DataViewAction[] = ['read', 'create', 'update', 'delete'];
 
 export function actionPhrase(actions: readonly DataViewAction[]) {

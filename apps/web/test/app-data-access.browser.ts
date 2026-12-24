@@ -112,7 +112,15 @@ async function open({ role = 'admin', appRole = 'edit', failingList = false } = 
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
-  const state = { views: initialViews(), writes: [], reads: 0, errors: [], failing: failingList, refusals: new Map() };
+  const state = {
+    views: initialViews(),
+    writes: [],
+    reads: 0,
+    errors: [],
+    failing: failingList,
+    refusals: new Map(),
+    listTables: route => route.fulfill({ json: tableList }),
+  };
   const summary = { ...app, role: appRole };
   page.on('pageerror', error => state.errors.push(error.message));
   await context.route('**/app-entry', route =>
@@ -135,7 +143,7 @@ async function open({ role = 'admin', appRole = 'edit', failingList = false } = 
         },
       });
     if (path === `${base}/credits`) return route.fulfill({ json: credits });
-    if (path === `${base}/tables`) return route.fulfill({ json: tableList });
+    if (path === `${base}/tables`) return state.listTables(route);
     if (path === `${base}/apps`) return route.fulfill({ json: { apps: [summary] } });
     if (path === `${base}/apps/${appId}`) return route.fulfill({ json: detail(summary) });
     // oxlint-disable-next-line tulipfarm/product-copy -- An identifier from the API, not user-facing copy.
@@ -449,6 +457,55 @@ test('a person who can only use the app sees no data access section', { timeout:
     assert.equal(state.reads, 0);
     assert.deepEqual(state.errors, []);
   } finally {
+    await run.close();
+  }
+});
+
+test('creating a data view shows when tables are loading, failed or missing', { timeout: 180_000 }, async () => {
+  const run = await open();
+  const { page, state } = run;
+  const failed = route => route.fulfill({ status: 500, json: { error: 'internal' } });
+  const held = Promise.withResolvers();
+  state.listTables = async route => {
+    await held.promise;
+    return failed(route);
+  };
+  const form = page.getByRole('dialog', { name: 'New data view' });
+  const noForm = async () => {
+    assert.equal(await form.getByRole('combobox', { name: 'Table' }).count(), 0);
+    assert.equal(await form.getByRole('button', { name: 'Create data view' }).count(), 0);
+  };
+  try {
+    await run.goto();
+    await page.getByRole('button', { name: 'Create data view' }).click();
+    await form.waitFor();
+    await run.shot('create-tables-loading');
+    await form.getByRole('status', { name: 'Loading tables…' }).waitFor();
+    await noForm();
+
+    held.resolve();
+    await form.getByRole('heading', { name: 'Couldn’t load tables' }).waitFor({ timeout: 30_000 });
+    await noForm();
+    await run.shot('create-tables-failed');
+
+    state.listTables = route => route.fulfill({ json: tableList });
+    await form.getByRole('button', { name: 'Try again' }).click();
+    await form.getByRole('combobox', { name: 'Table' }).fill('order');
+    await page.getByRole('option', { name: 'Orders', exact: true }).waitFor();
+
+    const tasks = { ...tableList.tables.at(-1), systemKind: 'tasks' };
+    state.listTables = route => route.fulfill({ json: { tables: [tasks], nextCursor: null } });
+    await page.reload();
+    await page.getByRole('button', { name: 'Create data view' }).click();
+    await form.getByRole('heading', { name: 'No tables to choose from' }).waitFor();
+    await noForm();
+    await run.shot('create-tables-empty');
+    await form.getByRole('button', { name: 'Cancel' }).click();
+    await form.waitFor({ state: 'detached' });
+    assert.deepEqual(state.writes, []);
+    assert.deepEqual(state.errors, []);
+  } finally {
+    held.resolve();
     await run.close();
   }
 });
