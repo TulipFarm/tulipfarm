@@ -232,6 +232,13 @@ export async function prefetchConversationSources(tx: AuthorizationTransaction, 
   return readConversationSources(tx, conversationIds, new Map());
 }
 
+const viewedAgentOrDraftingChat = (
+  source: { kind: string; conversationId?: string | undefined },
+  draftingChatId: string | undefined,
+) =>
+  source.kind === 'agent-definition' ||
+  (draftingChatId !== undefined && source.kind === 'private-conversation' && source.conversationId === draftingChatId);
+
 async function sourceClosure(
   tx: AuthorizationTransaction,
   sources: unknown,
@@ -259,10 +266,7 @@ async function sourceClosure(
     for (const source of referencesSchema.parse(value)) {
       const key = JSON.stringify(source);
       children?.add(key);
-      const incidental =
-        draftChatId !== undefined &&
-        (source.kind === 'agent-definition' ||
-          (source.kind === 'private-conversation' && source.conversationId === draftChatId));
+      const incidental = draftChatId !== undefined && viewedAgentOrDraftingChat(source, draftChatId);
       uses.set(key, incidental && uses.get(key) !== false);
       if (visited.has(key)) continue;
       if (source.kind !== 'public-web' && ++restricted > 1000) throw new SourceLimitExceeded();
@@ -564,10 +568,7 @@ function incidentalSources(
   const follows = (key: string, child: string) => {
     const from = JSON.parse(key);
     const to = JSON.parse(child);
-    return (
-      to.kind === 'agent-definition' ||
-      (to.kind === 'private-conversation' && from.kind === to.kind && from.conversationId === to.conversationId)
-    );
+    return viewedAgentOrDraftingChat(to, from.kind === 'private-conversation' ? from.conversationId : undefined);
   };
   const required = new Set<string>();
   const passed = new Set<string>();

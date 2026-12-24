@@ -393,7 +393,7 @@ test('a saved agent keeps working after its drafting chat and the agents it look
         [{ kind: 'agent-definition', agentId: agent.agentId, revision: agent.revision }],
         undefined,
         undefined,
-        true,
+        { publicOnly: true },
       ),
     ),
     AccessDenied,

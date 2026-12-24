@@ -21,22 +21,7 @@ import { createAgentTasks } from './tasks.ts';
 import { boundRuntime, lockTask } from './task-approval-gate.ts';
 
 export const authorizeMcpSources: WorkspaceMcpOptions['authorizeSources'] = async ({ transaction, actor, sources }) => {
-  await requireDraftSources(
-    transaction,
-    actor,
-    sources,
-    new Set(),
-    undefined,
-    false,
-    true,
-    undefined,
-    undefined,
-    false,
-    false,
-    false,
-    undefined,
-    true,
-  );
+  await requireDraftSources(transaction, actor, sources, new Set(), undefined, { ownMemory: true, latestTables: true });
 };
 
 export const authorizeMcpSelection: NonNullable<WorkspaceMcpOptions['authorizeSelection']> = async ({

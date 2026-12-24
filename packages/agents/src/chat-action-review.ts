@@ -553,7 +553,7 @@ export async function policyWrite(
     activate: boolean,
     choice: string,
   ) => Promise<Record<string, unknown> | null>,
-  options?: { update?: boolean; keepInactive?: boolean; agent?: { id: string; name: string } },
+  options?: { keepInactive?: boolean; agent?: { id: string; name: string } },
 ): Promise<{ result: Record<string, unknown> } | { review: true } | { eligible: true } | null> {
   const { actor, origin, workspaceId, callId } = context;
   if (!privateBud || !origin) return null;

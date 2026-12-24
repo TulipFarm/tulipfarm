@@ -246,7 +246,7 @@ export function createInvokeWithSources(deps: {
         source => source.kind === 'personal-memory' && source.membershipId === context.actor.membershipId,
       );
       await withHuman(runtime, context.workspaceId, context.actor, 'read', tx =>
-        requireDraftSources(tx, context.actor, sources, undefined, undefined, false, ownMemory),
+        requireDraftSources(tx, context.actor, sources, undefined, undefined, { ownMemory }),
       );
       return { result, sources };
     }
@@ -452,7 +452,7 @@ export function createInvokeWithSources(deps: {
       sources.push(...(await personalDefinitionSources(tx, sources)));
       try {
         if (telemetryRuntime === 'slack') await requireOwnDefinitionSources(tx, context.actor, sources, ownMemory);
-        else await requireDraftSources(tx, context.actor, sources, undefined, undefined, false, ownMemory);
+        else await requireDraftSources(tx, context.actor, sources, undefined, undefined, { ownMemory });
       } catch (error) {
         if (!(error instanceof PersonalMemoryDenied)) throw error;
         return { result: privateMemoryDefinition, sources: [] };

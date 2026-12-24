@@ -827,54 +827,46 @@ export function createChatTools(
         if (firstPlan) {
           const structure = input.plans.every(item => item.kind === 'schema' || item.kind === 'import');
           const isUpdate = input.plans.every(item => item.kind !== 'schema' || item.expectedRevision !== null);
-          const applied = await policyWrite(
-            runtime,
-            privateBud,
-            context,
-            'create-table',
-            input,
-            async (bound, tx) => {
-              if (!structure && !(await isAutoMode(tx, unlimitedAutoAuthoringVersion))) return null;
-              if (
-                tx.commonVersion < unlimitedAutoAuthoringVersion &&
-                (input.plans.length > 1 || input.revises || deferred.length)
-              )
-                return null;
-              const url = await privateBud!.link(workspaceId, 'tables', firstPlan.tableId);
-              if (!url) return null;
-              const result = await createChatTableProposals(bound, objects).propose(
-                workspaceId,
-                actor,
-                callId,
-                origin,
-                input,
-              );
-              if (!('id' in result && 'digest' in result && result.status === 'pending')) return null;
-              for (const plan of input.plans)
-                if (plan.kind === 'records')
-                  await settleWrittenRowCards(
-                    tx,
-                    actor,
-                    origin.conversationId,
-                    callId,
-                    plan.tableId,
-                    plan.changes.filter(change => change.kind === 'create'),
-                  );
-              return {
-                id: result.id,
-                digest: result.digest,
-                tableId: firstPlan.tableId,
-                ...(input.plans.length > 1 ? { tableIds: input.plans.map(item => item.tableId) } : {}),
-                url,
-                status: 'saving',
-                decision: 'workspace-policy',
-                instruction: isUpdate
-                  ? 'Table update is queued and applying automatically. Do not ask the person to approve it.'
-                  : 'Table creation is queued. Do not link to the table or say it exists until publication completes. Tell the person that everyone in its owning team will be able to see and edit it.',
-              };
-            },
-            { update: isUpdate },
-          );
+          const applied = await policyWrite(runtime, privateBud, context, 'create-table', input, async (bound, tx) => {
+            if (!structure && !(await isAutoMode(tx, unlimitedAutoAuthoringVersion))) return null;
+            if (
+              tx.commonVersion < unlimitedAutoAuthoringVersion &&
+              (input.plans.length > 1 || input.revises || deferred.length)
+            )
+              return null;
+            const url = await privateBud!.link(workspaceId, 'tables', firstPlan.tableId);
+            if (!url) return null;
+            const result = await createChatTableProposals(bound, objects).propose(
+              workspaceId,
+              actor,
+              callId,
+              origin,
+              input,
+            );
+            if (!('id' in result && 'digest' in result && result.status === 'pending')) return null;
+            for (const plan of input.plans)
+              if (plan.kind === 'records')
+                await settleWrittenRowCards(
+                  tx,
+                  actor,
+                  origin.conversationId,
+                  callId,
+                  plan.tableId,
+                  plan.changes.filter(change => change.kind === 'create'),
+                );
+            return {
+              id: result.id,
+              digest: result.digest,
+              tableId: firstPlan.tableId,
+              ...(input.plans.length > 1 ? { tableIds: input.plans.map(item => item.tableId) } : {}),
+              url,
+              status: 'saving',
+              decision: 'workspace-policy',
+              instruction: isUpdate
+                ? 'Table update is queued and applying automatically. Do not ask the person to approve it.'
+                : 'Table creation is queued. Do not link to the table or say it exists until publication completes. Tell the person that everyone in its owning team will be able to see and edit it.',
+            };
+          });
           if (applied && 'result' in applied) {
             const { url: _publicationLink, ...output } = applied.result;
             if (!deferred.length || 'error' in output) return output;
@@ -1261,7 +1253,6 @@ export function createChatTools(
             });
           },
           {
-            update: updating,
             keepInactive: updating && !input.expectedActivationIds?.length,
             ...(updating && { agent: { id: proposal.targetId, name: input.definition.name } }),
           },
@@ -1355,20 +1346,15 @@ export function createChatTools(
         ];
         const skills = createSkillTools(runtime, objects?.snapshots);
         if (objects?.snapshots && privateBud) {
-          const updatingSkill = call.skillId !== 'new';
-          const skillId = updatingSkill ? call.skillId : callId;
-          const check = await policyWrite(runtime, privateBud, context, 'create-skill', call, undefined, {
-            update: updatingSkill,
-          });
+          const skillId = call.skillId === 'new' ? callId : call.skillId;
+          const check = await policyWrite(runtime, privateBud, context, 'create-skill', call);
           if (check && 'result' in check) return check.result;
           if (check && 'eligible' in check) {
             const url = await privateBud.link(workspaceId, 'skills', skillId);
             const save =
               url && (await skills.prepareAndActivate(workspaceId, actor, skillId, call.input, origin, url, callId));
             if (save) {
-              const applied = await policyWrite(runtime, privateBud, context, 'create-skill', call, save, {
-                update: updatingSkill,
-              });
+              const applied = await policyWrite(runtime, privateBud, context, 'create-skill', call, save);
               if (applied && 'result' in applied) return applied.result;
             }
           }
@@ -1583,7 +1569,6 @@ export function createChatTools(
                 instruction,
               };
             },
-            { update: true },
           );
           if (applied && 'result' in applied) {
             if (workflowWake && woken.length) await Promise.all(woken.map(workflowWake));
@@ -1620,7 +1605,6 @@ export function createChatTools(
         const workflowDrafts = createWorkflowDrafts(runtime, workspaceId);
         const problem = await workflowDrafts.problem(actor, definition);
         if (problem) return problem;
-        const updating = Boolean(call.workflowId);
         const keepInactive = Boolean(call.workflowId && !(await workflowDrafts.find(actor, call.workflowId))?.enabled);
         const targetId = call.workflowId ?? callId;
         const origin = context.origin;
@@ -1671,7 +1655,7 @@ export function createChatTools(
               instruction,
             };
           },
-          { update: updating, keepInactive },
+          { keepInactive },
         );
         if (applied && 'result' in applied) {
           if (workflowWake && woken.length) await Promise.all(woken.map(workflowWake));

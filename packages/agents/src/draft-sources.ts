@@ -23,22 +23,37 @@ import { requirePersonalDefinitionSources } from './personal-definition-sources.
 import { requireNoMcpDerived } from '@tulipfarm/access';
 import { pinnedLearning } from './learning-rollout.ts';
 
+type DraftSourceOptions = {
+  publicOnly?: boolean | undefined;
+  ownMemory?: boolean | undefined;
+  slackTurn?: ((eventId: string) => Promise<void>) | undefined;
+  privateConversation?: ((source: SourceDependency) => Promise<void>) | undefined;
+  chatReview?: boolean | undefined;
+  readOnly?: boolean | undefined;
+  savedDefinition?: boolean | undefined;
+  archivedTargets?: ReadonlySet<string> | undefined;
+  latestTables?: boolean | undefined;
+  draftingChatId?: string | undefined;
+};
+
 export async function requireDraftSources(
   tx: AgentTransaction,
   actor: HumanActor,
   sources: readonly SourceDependency[],
   visited = new Set<string>(),
   runId?: string,
-  publicOnly = false,
-  ownMemory = false,
-  slackTurn?: (eventId: string) => Promise<void>,
-  privateConversation?: (source: SourceDependency) => Promise<void>,
-  chatReview = false,
-  readOnly = false,
-  savedDefinition = false,
-  archivedTargets?: ReadonlySet<string>,
-  latestTables = false,
-  draftingChatId?: string,
+  {
+    publicOnly = false,
+    ownMemory = false,
+    slackTurn,
+    privateConversation,
+    chatReview = false,
+    readOnly = false,
+    savedDefinition = false,
+    archivedTargets,
+    latestTables = false,
+    draftingChatId,
+  }: DraftSourceOptions = {},
 ): Promise<void> {
   await currentMember(tx, actor);
   await lockAuthorization(tx);
@@ -76,7 +91,7 @@ export function requireOwnDraftSources(
   actor: HumanActor,
   sources: readonly SourceDependency[],
 ): Promise<void> {
-  return requireDraftSources(tx, actor, sources, new Set(), undefined, false, true);
+  return requireDraftSources(tx, actor, sources, new Set(), undefined, { ownMemory: true });
 }
 
 const savedDefinitionSource = (source: SourceDependency) =>
@@ -97,11 +112,10 @@ export async function requireOwnDefinitionSources(
     sources.filter(source => !savedDefinitionSource(source)),
     visited,
     undefined,
-    publicOnly,
-    ownMemory,
+    { publicOnly, ownMemory },
   );
   if (definitions.length)
-    await requireDraftSources(tx, actor, definitions, visited, undefined, publicOnly, !publicOnly);
+    await requireDraftSources(tx, actor, definitions, visited, undefined, { publicOnly, ownMemory: !publicOnly });
 }
 
 export async function readableListedAgents(
@@ -113,7 +127,7 @@ export async function readableListedAgents(
   const readable: SourceDependency[] = [];
   for (const source of sources)
     try {
-      await requireDraftSources(tx, actor, [source], undefined, undefined, false, ownMemory);
+      await requireDraftSources(tx, actor, [source], undefined, undefined, { ownMemory });
       readable.push(source);
     } catch (error) {
       if (!(error instanceof AccessDenied) || error instanceof SourceAuthorizationUnavailable) throw error;
@@ -161,23 +175,9 @@ export async function requireTaskDefinitionSources(
   for (const row of definitions.rows) {
     const sources = sourceDependenciesSchema.parse(row.sources);
     const schemas = (await protectedSourceClosure(tx, sources)).filter(source => source.kind === 'table-schema');
-    await requireDraftSources(
-      tx,
-      owner,
-      sources,
-      new Set(schemas.map(source => canonicalJson(source))),
-      runId,
-      false,
-      false,
-      undefined,
-      undefined,
-      false,
-      false,
-      false,
-      undefined,
-      false,
-      row.conversation_id,
-    );
+    await requireDraftSources(tx, owner, sources, new Set(schemas.map(source => canonicalJson(source))), runId, {
+      draftingChatId: row.conversation_id,
+    });
     for (const tableId of new Set(schemas.map(source => source.tableId)))
       if (
         !(
@@ -208,8 +208,7 @@ export async function requireCommandDraftSources(tx: AgentTransaction, actor: Hu
       ],
       new Set(),
       undefined,
-      false,
-      true,
+      { ownMemory: true },
     );
   }
 }

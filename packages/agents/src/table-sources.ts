@@ -57,19 +57,11 @@ async function checkTableSources(
     )
       await allowed(source);
     else
-      await requireDraftSources(
-        tx,
-        actor,
-        [source],
-        new Set(),
-        undefined,
-        false,
-        true,
-        undefined,
-        allowed,
-        false,
+      await requireDraftSources(tx, actor, [source], new Set(), undefined, {
+        ownMemory: true,
+        privateConversation: allowed,
         readOnly,
-      );
+      });
   }
 }
 

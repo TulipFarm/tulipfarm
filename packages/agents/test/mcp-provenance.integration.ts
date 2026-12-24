@@ -148,7 +148,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   assert.equal(await tx(tx => requireNoMcpDerived(tx, [], app)), undefined);
   await tx(tx => requireDraftSources(tx, actor, [source]));
   await assert.rejects(
-    tx(tx => requireDraftSources(tx, actor, [source], new Set(), undefined, true)),
+    tx(tx => requireDraftSources(tx, actor, [source], new Set(), undefined, { publicOnly: true })),
     AccessDenied,
   );
   await assert.rejects(
