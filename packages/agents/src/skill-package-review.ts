@@ -10,6 +10,27 @@ export type SkillSafetyReviewer = (input: {
   files: { path: string; text: string }[];
   unreviewedFiles: string[];
 }) => Promise<SkillSafetyReport['ai']>;
+const placeholderTargets = new Set(['url', 'uri', 'link', 'href']);
+
+function withoutCodeExamples(text: string) {
+  let fence: string | undefined;
+  return text
+    .split('\n')
+    .map(line => {
+      const marker = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(`{3,}|~{3,})(.*)$/.exec(line);
+      if (fence) {
+        if (marker?.[1]?.startsWith(fence) && !marker[2]?.trim()) fence = undefined;
+        return ' '.repeat(line.length);
+      }
+      if (marker?.[1] && !(marker[1].startsWith('`') && marker[2]?.includes('`'))) {
+        fence = marker[1];
+        return ' '.repeat(line.length);
+      }
+      return line.replace(/(?<!`)(`+)(?!`)(.*?)(?<!`)\1(?!`)/g, code => ' '.repeat(code.length));
+    })
+    .join('\n');
+}
+
 export function inspectSkillFiles(files: readonly SkillPackageFile[], runtimeAvailable: boolean) {
   const findings: SkillFinding[] = [];
   const reviewFiles: { path: string; text: string }[] = [];
@@ -36,13 +57,13 @@ export function inspectSkillFiles(files: readonly SkillPackageFile[], runtimeAva
     }
     if (file.path.endsWith('.md')) {
       const references = [
-        ...text.matchAll(
-          /\[[^\]\n]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)|`((?:\.{1,2}\/)?(?:scripts|references|assets)\/[^`\s]+)`/g,
-        ),
-      ];
+        ...withoutCodeExamples(text).matchAll(/\[[^\]\n]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g),
+        ...text.matchAll(/`((?:\.{1,2}\/)?(?:scripts|references|assets)\/[^`\s]+)`/g),
+      ].sort((left, right) => left.index - right.index);
       for (const match of references) {
-        const target = (match[1] ?? match[2] ?? '').replace(/^<|>$/g, '').split(/[?#]/)[0]!;
+        const target = (match[1] ?? '').replace(/^<|>$/g, '').split(/[?#]/)[0]!;
         if (!target || /^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith('//')) continue;
+        if (placeholderTargets.has(target.toLowerCase())) continue;
         let path: string;
         try {
           path = posix.normalize(posix.join(posix.dirname(file.path), decodeURIComponent(target)));
