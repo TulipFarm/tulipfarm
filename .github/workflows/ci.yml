@@ -134,6 +134,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --init
           --health-cmd "pg_isready -U postgres"
           --health-interval 3s
           --health-timeout 3s
@@ -183,6 +184,11 @@ jobs:
         run: |
           pnpm --filter @tulipfarm/web exec playwright install chromium
           pnpm --filter @tulipfarm/web exec playwright install firefox
+      - name: Make room for the locks of parallel workspace creation
+        run: |
+          psql "$TEST_ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET max_locks_per_transaction = 256'
+          docker restart "${{ job.services.postgres.id }}"
+          timeout 60 sh -c 'until pg_isready -h 127.0.0.1 -p 5432 -U postgres; do sleep 1; done'
       - name: Create the local database roles
         run: psql "$TEST_ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f infra/postgres/init.sql
       - name: Build the web app and the API and worker code the tests run
@@ -233,6 +239,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --init
           --health-cmd "pg_isready -U postgres"
           --health-interval 3s
           --health-timeout 3s
@@ -267,6 +274,11 @@ jobs:
             pnpm-${{ runner.os }}-${{ runner.arch }}-
       - name: Install repository dependencies
         run: pnpm install --frozen-lockfile --store-dir "$HOME/.pnpm-store"
+      - name: Make room for the locks of parallel workspace creation
+        run: |
+          psql "$TEST_ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET max_locks_per_transaction = 256'
+          docker restart "${{ job.services.postgres.id }}"
+          timeout 60 sh -c 'until pg_isready -h 127.0.0.1 -p 5432 -U postgres; do sleep 1; done'
       - name: Create the local database roles
         run: psql "$TEST_ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f infra/postgres/init.sql
       - name: Build dependencies
@@ -297,6 +309,7 @@ jobs:
             pnpm --filter @tulipfarm/api run test:external-access
             pnpm --filter @tulipfarm/access exec node --test --test-concurrency=1 test/authorization-lock.integration.ts
             pnpm --filter @tulipfarm/database exec node --test --test-name-pattern='operation draft grants' test/integration/platform-grants.test.ts
+            pnpm --filter @tulipfarm/database exec node --test test/integration/compose-postgres.test.ts
             pnpm --filter @tulipfarm/workspaces exec node --test --test-concurrency=1 test/operations.integration.ts
             pnpm --filter @tulipfarm/api exec node --test --test-concurrency=1 --test-name-pattern='Rust discovery with 8 workspaces' test/workspace-discovery.integration.ts
             pnpm --filter @tulipfarm/api exec node --experimental-test-module-mocks --test --test-concurrency=1 test/workspace-entry.integration.ts
@@ -388,6 +401,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --init
           --health-cmd "pg_isready -U postgres"
           --health-interval 3s
           --health-timeout 3s
