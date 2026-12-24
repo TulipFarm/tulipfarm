@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { AccessDenied, type AuthorizationTransaction } from '@tulipfarm/access';
+import { AccessDenied, actorSchema, canAccessTable, type AuthorizationTransaction } from '@tulipfarm/access';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 import { taskFields } from './tasks-table.ts';
@@ -70,6 +70,7 @@ export async function markTaskPrivate(
     rowId: string;
     ownerMembershipId: string;
     originConversationId?: string | null | undefined;
+    assigneeMembershipId?: string | null | undefined;
   },
 ): Promise<void> {
   if (await privateTasksInstalled(tx)) {
@@ -92,8 +93,33 @@ export async function markTaskPrivate(
       input.tableId,
       input.rowId,
     ]);
+    await grantAssigneeAtCreation(tx, input);
   }
   await autoWatchTask(tx, input.tableId, input.rowId, input.ownerMembershipId, 'creator');
+}
+
+export async function mayShareNewTask(tx: Tx, actor: unknown, tableId: string): Promise<boolean> {
+  const parsed = actorSchema.safeParse(actor);
+  return parsed.success && canAccessTable(tx, parsed.data, tableId, 'table.row.update');
+}
+
+async function grantAssigneeAtCreation(
+  tx: Tx,
+  input: {
+    tableId: string;
+    rowId: string;
+    ownerMembershipId: string;
+    assigneeMembershipId?: string | null | undefined;
+  },
+): Promise<void> {
+  if (!input.assigneeMembershipId || input.assigneeMembershipId === input.ownerMembershipId) return;
+  await tx.client.query(
+    `INSERT INTO ${relation(tx, 'tf_task_grants')} (table_id, row_id, principal_type, principal_id, role, granted_by)
+     SELECT table_id, row_id, 'member', $3, 'write', owner_membership_id FROM ${relation(tx, 'tf_task_access')}
+     WHERE table_id=$1 AND row_id=$2 AND owner_membership_id=$4 AND NOT (visibility='workspace' AND workspace_role='write')
+     ON CONFLICT (table_id, row_id, principal_type, principal_id) DO UPDATE SET role='write'`,
+    [input.tableId, input.rowId, input.assigneeMembershipId, input.ownerMembershipId],
+  );
 }
 
 export async function initializeTaskAccess(
@@ -103,6 +129,7 @@ export async function initializeTaskAccess(
     rowId: string;
     ownerMembershipId: string;
     parentRowId?: string | null | undefined;
+    assigneeMembershipId?: string | null | undefined;
   },
 ): Promise<void> {
   if (!(await taskAccessInstalled(tx))) return;
@@ -179,6 +206,7 @@ export async function initializeTaskAccess(
       [input.tableId, input.rowId, grant.principalType, grant.principalId, grant.role, input.ownerMembershipId],
     );
   }
+  await grantAssigneeAtCreation(tx, input);
 
   await autoWatchTask(tx, input.tableId, input.rowId, input.ownerMembershipId, 'creator');
 }

@@ -19,7 +19,7 @@ import { withHuman } from './saved-policy.ts';
 import { createAuthoringDrafts } from './drafts.ts';
 import { createFollowUps } from './follow-ups.ts';
 import { agentCompatibility, relation, type AgentStorage, type AgentTransaction } from './store.ts';
-import { markTaskPrivate } from '@tulipfarm/tables/task-privacy';
+import { markTaskPrivate, mayShareNewTask } from '@tulipfarm/tables/task-privacy';
 import { recordTaskOrigin } from '@tulipfarm/tables/task-origin';
 import { createRowWork } from './row-work.ts';
 import { TaskReminderError, tasksTableId } from './task-reminders.ts';
@@ -781,13 +781,21 @@ export function createChatToolSubsystems(deps: {
                   [context.origin.conversationId],
                 )
               ).rows[0];
-              if (conv?.kind === 'private')
+              if (conv?.kind === 'private') {
+                const assignee = record.values[taskFields.assignee];
                 await markTaskPrivate(tx, {
                   tableId: tasks.tableId,
                   rowId,
                   ownerMembershipId: actor.membershipId,
                   originConversationId: context.origin.conversationId,
+                  assigneeMembershipId:
+                    assignee?.kind === 'actor' &&
+                    assignee.actor.type === 'member' &&
+                    (await mayShareNewTask(tx, actor, tasks.tableId))
+                      ? assignee.actor.id
+                      : null,
                 });
+              }
               await recordTaskOrigin(tx, {
                 tableId: tasks.tableId,
                 rowId,

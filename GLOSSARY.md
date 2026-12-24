@@ -65,7 +65,7 @@ The workspace member who created a task and controls its visibility and sharing 
 _Avoid_: sponsor, task admin
 
 **Task Visibility**:
-The Google Docs-style access mode of a task: **Restricted** (**Only me** when no other people or teams are added, or **Specific people & teams** with `Can view` or `Can edit` access) or **Everyone in workspace**. Restricted tasks are strictly private; Workspace Admins cannot bypass them.
+The Google Docs-style access mode of a task: **Restricted** (**Only me** when no other people or teams are added, or **Specific people & teams** with `Can view` or `Can edit` access) or **Everyone in workspace**. Restricted tasks are strictly private; Workspace Admins cannot bypass them. A person named as assignee when the task is created gets `Can edit` access.
 _Avoid_: public, personal-vs-private split
 
 **Task Watcher**:

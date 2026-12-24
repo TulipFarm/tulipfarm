@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { taskFields } from '@tulipfarm/tables/tasks-table';
 import { chromium } from 'playwright';
 import {
   startBuiltApp,
@@ -317,6 +318,24 @@ try {
   await page.getByRole('option', { name: teammate.name, exact: true }).first().click();
   await composer.getByRole('button', { name: `Assignee: ${teammate.name}` }).waitFor();
   await captureBuilderScreenshot(page, 'assignee-recovered');
+  const createdRow = async title => {
+    await composer.getByRole('textbox', { name: 'Title' }).fill(title);
+    await composer.getByRole('button', { name: /^Create/ }).click();
+    await composer.waitFor({ state: 'hidden' });
+    return moves.find(([kind, , , body]) => kind === 'row' && body.values?.[taskFields.title]?.value === title)[3];
+  };
+  await composer.getByRole('button', { name: /^Visibility:/ }).click();
+  await page.getByRole('button', { name: 'Remove Member', exact: true }).click();
+  await page.keyboard.press('Escape');
+  assert.equal(
+    (await createdRow('Draft the review')).shareWithAssignee,
+    false,
+    'Removing the assignee keeps it private',
+  );
+  await page.getByRole('button', { name: 'New task', exact: true }).last().click();
+  await composer.getByRole('button', { name: 'Assignee: Assignee' }).click();
+  await page.getByRole('option', { name: teammate.name, exact: true }).first().click();
+  assert.equal('shareWithAssignee' in (await createdRow('Send the bill')), false);
   assert.deepEqual(errors, [], 'No browser runtime errors');
   console.log('Tasks board moves cards by meaning and refuses the rest.');
 } catch (error) {

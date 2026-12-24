@@ -398,3 +398,69 @@ test('private tasks are visible only to their creator across tables, task tools,
     false,
   );
 });
+
+test('an agent run shares a new task with its assignee only when the run may update tasks', async t => {
+  const { runtime, workspace, otherUserId, otherMembershipId, tableId, tableRevision, query, s } = await setup(t);
+  const tables = createTableService(
+    runtime,
+    { readableFiles: async () => new Set(), admitMutation: async () => {} },
+    commonCompatibility,
+  );
+  const permissions = ['table.row.create', 'table.row.read', 'table.row.update'];
+  const scopeOf = (allowed: string[]) => JSON.stringify([{ assetId: tableId, permissions: allowed }]);
+  const definitionRevision = 'b'.repeat(64);
+  const [activationId, teamId] = [randomUUID(), randomUUID()];
+  await query(
+    `INSERT INTO ${s}.tf_agent_definitions(agent_id,revision,definition) VALUES($1,$2,'{}') ON CONFLICT DO NOTHING`,
+    [budAgentId, definitionRevision],
+  );
+  await query(`INSERT INTO ${s}.tf_agent_activations(id,agent_id,definition_revision,scope) VALUES($1,$2,$3,$4)`, [
+    activationId,
+    budAgentId,
+    definitionRevision,
+    scopeOf(permissions),
+  ]);
+  await query(
+    `INSERT INTO ${s}.tf_agent_limits(agent_id,scope) VALUES($1,$2) ON CONFLICT(agent_id) DO UPDATE SET scope=EXCLUDED.scope`,
+    [budAgentId, scopeOf(permissions)],
+  );
+  await query(`INSERT INTO ${s}.tf_teams(id,name) VALUES($1,'Task agents')`, [teamId]);
+  await query(`INSERT INTO ${s}.tf_agent_teams(agent_id,team_id) VALUES($1,$2)`, [budAgentId, teamId]);
+  for (const permission of permissions)
+    await query(`INSERT INTO ${s}.tf_grants(team_id,asset_id,permission) VALUES($1,$2,$3)`, [
+      teamId,
+      tableId,
+      permission,
+    ]);
+  const createAs = async (allowed: string[]) => {
+    const [runId, recordId] = [randomUUID(), randomUUID()];
+    await query(
+      `INSERT INTO ${s}.tf_agent_runs(id,agent_id,activation_id,definition_revision,kind,user_id,membership_id,status,scope)
+       VALUES($1,$2,$3,$4,'delegated',$5,$6,'ready',$7)`,
+      [runId, budAgentId, activationId, definitionRevision, workspace.userId, workspace.membershipId, scopeOf(allowed)],
+    );
+    await tables.mutate(
+      workspace.id,
+      { kind: 'agent', runId },
+      {
+        tableId,
+        revision: tableRevision,
+        kind: 'create',
+        recordId,
+        values: {
+          [taskFields.title]: { kind: 'text', value: 'Claim airline refund' },
+          [taskFields.assignee]: { kind: 'actor', actor: { type: 'member', id: otherMembershipId } },
+        },
+      },
+    );
+    const notices = await query(`SELECT membership_id,kind FROM ${s}.tf_inbox_items WHERE row_id=$1`, [recordId]);
+    const visible = await tables.read(workspace.id, otherUserId, { tableId, revision: tableRevision, recordId });
+    return { notices, visible: visible !== null };
+  };
+
+  assert.deepEqual(await createAs(['table.row.create', 'table.row.read']), { notices: [], visible: false });
+  assert.deepEqual(await createAs(permissions), {
+    notices: [{ membership_id: otherMembershipId, kind: 'assigned' }],
+    visible: true,
+  });
+});
