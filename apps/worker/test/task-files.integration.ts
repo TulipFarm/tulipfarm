@@ -3,10 +3,15 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createAgentExecutor } from '@tulipfarm/agents';
+import { createRowAttachments, setRowAttachments } from '@tulipfarm/agents/row-attachments';
 import { createAgentTasks } from '@tulipfarm/agents/tasks';
 import { shippedModelCatalogPath } from '@tulipfarm/config';
 import { registerExtension } from '@tulipfarm/extensions';
+import { createTableService } from '@tulipfarm/tables/service';
+import { activeGeneration } from '@tulipfarm/tables/store';
+import { taskFields } from '@tulipfarm/tables/tasks-table';
 import { creditAccountExtension } from '@tulipfarm/workspace-storage/credit-account';
+import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { savedTaskAgent } from '../../../packages/agents/test/task-fixture.ts';
 import { conversationFixture } from '../../../packages/conversations/test/fixture.ts';
 import { createFiles } from '../../../packages/files/src/index.ts';
@@ -198,6 +203,46 @@ test('a task on a text-only family reads an image file source as recognised text
     ],
     'the recognition leaves a receipt in the task flow, naming the file and its charge',
   );
+});
+
+test('a task reads an image attached to its table row and keeps the recognition receipt', async t => {
+  const f = await setup(t, { reader: 'claude-haiku' });
+  const w = f.workspace;
+  const tableId = (
+    await f.db.platform.query(
+      `SELECT core_definition->>'id' AS id FROM ${f.table('tf_system_tables')} WHERE kind='tasks'`,
+    )
+  ).rows[0].id;
+  const { revision } = await f.runtime.transaction(w.id, commonCompatibility, tx => activeGeneration(tx, tableId));
+  const rowId = randomUUID();
+  await createTableService(f.runtime, { readableFiles: async () => new Set() }, commonCompatibility).mutate(
+    w.id,
+    w.userId,
+    {
+      tableId,
+      revision,
+      kind: 'create',
+      recordId: rowId,
+      values: { [taskFields.title]: { kind: 'text', value: 'Total the slip' } },
+    },
+  );
+  const slip = await createRowAttachments(f.runtime, commonCompatibility, f.objects).upload(w.id, w.userId, tableId, {
+    filename: 'slip.png',
+    mediaType: 'image/png',
+    content: await png(32, 24),
+  });
+  await f.runtime.transaction(w.id, commonCompatibility, tx =>
+    setRowAttachments(tx, w.membershipId, { tableId, rowId, itemId: null }, [slip.id]),
+  );
+  const task = await f.run('What is the total?', [{ kind: 'row-attachment', tableId, attachmentId: slip.id }]);
+  assert.equal(task.status, 'completed');
+  assert.match(text(filesTurn(f.requests[0])), new RegExp(recognisedText));
+  const receipts = (
+    await f.db.platform.query(`SELECT flow_id,source,outcome FROM ${f.table('tf_recognition_receipts')}`)
+  ).rows;
+  assert.deepEqual(receipts, [
+    { flow_id: `task:${task.id}`, source: `row-attachment:${slip.id}`, outcome: 'recognized' },
+  ]);
 });
 
 test('a task file that cannot be read pauses the task with the file reason and names the file', async t => {

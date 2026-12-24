@@ -123,6 +123,43 @@ export async function chargeCredits(
   return true;
 }
 
+export async function chargeModelCredits(
+  tx: Transaction,
+  input: {
+    id: string;
+    flowId: string;
+    modelId: string;
+    activity: 'agent';
+    providerPicoUsd: string;
+    pricingRevision: string;
+  },
+) {
+  const cost = units.parse(input.providerPicoUsd);
+  await lockCredits(tx);
+  const total = await flowTotals(tx, input.flowId);
+  const due = flowUnits(total.cost + BigInt(cost), total.fees) - total.charged;
+  const charged = due > 0n ? due : 0n;
+  const inserted = await tx.client.query(
+    `INSERT INTO ${table(tx, 'tf_credit_usage')} (id,flow_id,model_id,agent_id,activity,reserved,charged,provider_pico_usd,pricing_revision) VALUES ($1,$2,$3,NULL,$4,$5,$5,$6,$7) ON CONFLICT (id) DO NOTHING`,
+    [input.id, input.flowId, input.modelId, input.activity, charged.toString(), cost, input.pricingRevision],
+  );
+  if (!inserted.rowCount) return false;
+  await creditGate().debit(tx, charged, { id: input.id, activity: input.activity });
+  afterCommit(
+    tx.client,
+    () =>
+      void emitHook('usage.recorded', {
+        workspaceId: workspaceIdFromSchema(tx.schema),
+        usageId: input.id,
+        flowId: input.flowId,
+        modelId: input.modelId,
+        activity: input.activity,
+        providerPicoUsd: cost,
+      }),
+  );
+  return true;
+}
+
 export async function settleCredits(tx: Transaction, id: string, providerPicoUsd: string) {
   await lockCredits(tx);
   const previous = row

@@ -130,8 +130,6 @@ tr { break-inside: avoid; page-break-inside: avoid; }
 table.risks th, table.risks td { width: 50%; }
 table.risks td:first-child { font-weight: 500; }
 .pill { display: inline-block; font-size: 8pt; font-weight: 600; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
-.note + .note { margin-top: 4px; }
-.note b { font-weight: 600; }
 
 .budget { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .stat { break-inside: avoid; page-break-inside: avoid; }
@@ -283,15 +281,11 @@ ${drawing(options.diagramSvgs.plan, 'the plan', null)}
       section(
         'prerequisites',
         'Prerequisites',
-        `<table class="prerequisites"><thead><tr><th scope="col">Prerequisite</th><th scope="col">Status</th><th scope="col">Notes</th></tr></thead><tbody>
+        `<table class="prerequisites"><thead><tr><th scope="col">Prerequisite</th><th scope="col">Status</th></tr></thead><tbody>
 ${model.prerequisites
   .map(item => {
     const [tone, label] = prerequisiteTone[item.status];
-    const notes = [
-      item.reason ? `<div class="note"><b>Reason:</b> ${escapeHtml(item.reason)}</div>` : '',
-      item.resolution ? `<div class="note"><b>Resolution:</b> ${escapeHtml(item.resolution)}</div>` : '',
-    ].join('');
-    return `<tr><td>${escapeHtml(item.title)}</td><td><span class="pill ${tone}">${label}</span></td><td>${notes || '<span class="muted">None</span>'}</td></tr>`;
+    return `<tr><td>${escapeHtml(item.title)}</td><td><span class="pill ${tone}">${label}</span></td></tr>`;
   })
   .join('\n')}
 </tbody></table>`,
