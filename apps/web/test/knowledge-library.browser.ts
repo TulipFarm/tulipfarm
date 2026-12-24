@@ -550,3 +550,20 @@ test('the add actions stay open while the list reloads after a change', { timeou
   await library.locator('h3', { hasText: file.name }).waitFor();
   assert.equal(await note.getByLabel('Title', { exact: true }).inputValue(), 'Travel rules');
 });
+
+test('an open entry closes when the list can no longer be read', { timeout: 60000 }, async t => {
+  let blocked = false;
+  const { page, library } = await environment(t, { entries: [entry('Team handbook')] });
+  await page.route('**/knowledge/documents*', route =>
+    blocked ? route.fulfill({ status: 403, json: { error: 'forbidden' } }) : route.fallback(),
+  );
+  await library.getByRole('button', { name: 'Edit Team handbook', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit knowledge entry' });
+  await dialog.waitFor();
+  blocked = true;
+  await library
+    .getByRole('button', { name: 'Refresh entries', exact: true, includeHidden: true })
+    .evaluate(button => button.click());
+  await dialog.waitFor({ state: 'detached', timeout: 5000 });
+  assert.equal(await page.getByText('Team handbook').count(), 0);
+});

@@ -383,7 +383,7 @@ export default function KnowledgePage() {
       <KnowledgeLibrary
         workspaceId={workspace.id}
         slug={workspace.slug}
-        state={entries.state}
+        entriesState={entries.state}
         refresh={entries.refresh}
         delayed={entries.delayed}
         restart={entries.restart}

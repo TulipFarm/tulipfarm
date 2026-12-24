@@ -155,8 +155,9 @@ One version identifies all apps and images of a release.
 ### Fixed
 
 - Switching tabs while editing an agent no longer jumps back to the top of the
-  page. In Knowledge, **Add from Files** and **Add note** stay open while your
-  entries reload.
+  page.
+- In Knowledge, **Add from Files** and **Add note** stay open while your entries
+  reload.
 - When Bud stops before it finishes, the reply says in plain words which step
   failed and why, whether anything was saved, and what to do next, for example
   "I couldn't finish this request. Reading a workflow failed because of an

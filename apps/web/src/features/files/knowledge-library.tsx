@@ -352,7 +352,7 @@ function SearchResults({ api, query }: { api: Api; query: string }) {
 export function KnowledgeLibrary({
   workspaceId,
   slug,
-  state,
+  entriesState,
   refresh,
   delayed,
   restart,
@@ -361,7 +361,7 @@ export function KnowledgeLibrary({
 }: {
   workspaceId: string;
   slug: string;
-  state: ReadState<KnowledgeEntry[]>;
+  entriesState: ReadState<KnowledgeEntry[]>;
   refresh: () => Promise<void>;
   delayed: boolean;
   restart: () => void;
@@ -377,7 +377,10 @@ export function KnowledgeLibrary({
   const [selected, setSelected] = useState<FileSummary | null>(null);
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
-  const entries = state.kind === 'ready' ? state.data : [];
+  const readable = entriesState.kind === 'ready' && !entriesState.error;
+  const entries = readable ? entriesState.data : [];
+  if (!readable && editor?.entry) setEditor(null);
+  if (!readable && removing) setRemoving(null);
   const shown = learnedOnly ? entries.filter(entry => entry.learned) : entries;
   const entryId = knowledgeRoute.useSearch({ select: search => search.entry });
   const reading = useFeatureRead({
@@ -489,7 +492,7 @@ export function KnowledgeLibrary({
       {search ? (
         <SearchResults api={api} query={search} />
       ) : (
-        <ReadResult state={state} label="your knowledge" retry={refresh}>
+        <ReadResult state={entriesState} label="your knowledge" retry={refresh}>
           {() =>
             shown.length ? (
               <ul aria-label="Knowledge entries" className="divide-y rounded-lg border">
