@@ -167,6 +167,8 @@ One version identifies all apps and images of a release.
   When a skill made the file, a table is also refused if you lose access to
   what the skill used before the table is applied. Workspace migration 0185
   updates the check.
+- Tables made in a chat that used a project, a Google file or an MCP server's
+  tool list are now applied. They were approved and then failed.
 - Switching tabs while editing an agent no longer jumps back to the top of the
   page.
 - In Knowledge, **Add from Files** and **Add note** stay open while your entries

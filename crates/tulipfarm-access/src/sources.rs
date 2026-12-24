@@ -93,6 +93,38 @@ pub async fn chat_erased(
     Ok(row.is_some())
 }
 
+async fn role_reads(
+    tx: &Transaction<'_>,
+    schema: &str,
+    tables: &[&str],
+) -> Result<bool, AccessError> {
+    let relations: Vec<String> = tables.iter().map(|name| qualified(schema, name)).collect();
+    Ok(tx
+        .query_one(
+            "SELECT bool_and(has_table_privilege(name,'SELECT')) AS allowed FROM unnest($1::text[]) AS name",
+            &[&relations],
+        )
+        .await?
+        .try_get("allowed")?)
+}
+
+async fn require_source_allowed(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    source: &SourceDependency,
+) -> Result<(), AccessError> {
+    let source_fn = qualified(schema, "tf_table_source_allowed");
+    let allowed: bool = tx
+        .query_one(
+            &format!("SELECT {source_fn}($1,$2,$3) AS allowed"),
+            &[&actor.membership_id, &actor.user_id, source],
+        )
+        .await?
+        .try_get("allowed")?;
+    allowed.then_some(()).ok_or(AccessError::Denied)
+}
+
 async fn require_attached_file(
     tx: &Transaction<'_>,
     schema: &str,
@@ -108,15 +140,7 @@ async fn require_attached_file(
         .await?
         .try_get("allowed")?;
     if !reads_chats {
-        let source_fn = qualified(schema, "tf_table_source_allowed");
-        let allowed: bool = tx
-            .query_one(
-                &format!("SELECT {source_fn}($1,$2,$3) AS allowed"),
-                &[&actor.membership_id, &actor.user_id, source],
-            )
-            .await?
-            .try_get("allowed")?;
-        return allowed.then_some(()).ok_or(AccessError::Denied);
+        return require_source_allowed(tx, schema, actor, source).await;
     }
     let conversation_id = uuid_field(source, "conversationId")?;
     let file_id = uuid_field(source, "fileId")?;
@@ -171,7 +195,7 @@ fn checked_dependency(source: &Value) -> Option<Value> {
     }
 }
 
-pub async fn with_skill_file_sources(
+pub async fn skill_file_sources(
     tx: &Transaction<'_>,
     schema: &str,
     actor: &HumanActor,
@@ -179,7 +203,7 @@ pub async fn with_skill_file_sources(
 ) -> Result<Vec<SourceDependency>, AccessError> {
     let skill_sources = qualified(schema, "tf_file_skill_sources");
     let knowledge_fn = qualified(schema, "tf_table_knowledge_sources");
-    let mut checked = sources.to_vec();
+    let mut checked = Vec::new();
     let mut known: HashSet<Value> = sources.iter().cloned().collect();
     let mut visited = HashSet::new();
     let mut pending: VecDeque<Value> = sources.iter().cloned().collect();
@@ -230,6 +254,29 @@ pub async fn with_skill_file_sources(
         }
     }
     Ok(checked)
+}
+
+pub async fn require_skill_file_sources(
+    tx: &Transaction<'_>,
+    schema: &str,
+    workspace_id: Uuid,
+    actor: &HumanActor,
+    sources: &[SourceDependency],
+) -> Result<(), AccessError> {
+    let (own_rule, table_rule): (Vec<Value>, Vec<Value>) =
+        sources.iter().cloned().partition(|source| {
+            match source.get("kind").and_then(Value::as_str) {
+                Some("private-task" | "github-personal") => true,
+                Some("github-source") => source.get("investigation").is_some(),
+                _ => false,
+            }
+        });
+    require_table_sources(tx, schema, workspace_id, actor, &table_rule).await?;
+    for source in own_rule {
+        let behind_file = json!({"kind": "skill-file-source", "source": source});
+        require_source_allowed(tx, schema, actor, &behind_file).await?;
+    }
+    Ok(())
 }
 
 pub async fn require_table_sources(
@@ -304,6 +351,10 @@ pub async fn require_table_sources(
                 }
             }
             "project" => {
+                if !role_reads(tx, schema, &["tf_project_members"]).await? {
+                    require_source_allowed(tx, schema, actor, source).await?;
+                    continue;
+                }
                 let project_id = uuid_field(source, "projectId")?;
                 current_member(tx, schema, actor).await?;
                 let pm = qualified(schema, "tf_project_members");
@@ -366,6 +417,10 @@ pub async fn require_table_sources(
                 }
             }
             "private-task" => {
+                if !role_reads(tx, schema, &["tf_agent_tasks"]).await? {
+                    require_source_allowed(tx, schema, actor, source).await?;
+                    continue;
+                }
                 let task_id = uuid_field(source, "taskId")?;
                 current_member(tx, schema, actor).await?;
                 let tasks = qualified(schema, "tf_agent_tasks");
@@ -396,6 +451,16 @@ pub async fn require_table_sources(
             "google-file" => {
                 if uuid_field(source, "membershipId")? != actor.membership_id {
                     return Err(AccessError::Denied);
+                }
+                if !role_reads(
+                    tx,
+                    schema,
+                    &["tf_conversation_parts", "tf_google_integrations"],
+                )
+                .await?
+                {
+                    require_source_allowed(tx, schema, actor, source).await?;
+                    continue;
                 }
                 let conversation_id = uuid_field(source, "conversationId")?;
                 let file_id = str_field(source, "fileId")?;
@@ -484,6 +549,10 @@ pub async fn require_table_sources(
                 current_member(tx, schema, actor).await?;
                 if !relation_installed(tx, schema, "tf_mcp_integrations").await? {
                     return Err(AccessError::Denied);
+                }
+                if !role_reads(tx, schema, &["tf_mcp_integrations"]).await? {
+                    require_source_allowed(tx, schema, actor, source).await?;
+                    continue;
                 }
                 let mcp = qualified(schema, "tf_mcp_integrations");
                 let mg = qualified(schema, "tf_mcp_member_grants");

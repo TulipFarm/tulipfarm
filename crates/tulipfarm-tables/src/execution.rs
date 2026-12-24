@@ -8,8 +8,9 @@ use serde_json::{Value, json};
 use tokio_postgres::Transaction;
 use tulipfarm_access::{
     AccessError, HumanActor, ImportReference, LockMode, SourceDependency, current_member,
-    lock_authorization, read_review_policy, require_no_mcp_derived, require_table_import_reference,
-    require_table_permission, require_table_sources, should_ask, with_skill_file_sources,
+    lock_authorization, read_review_policy, require_no_mcp_derived, require_skill_file_sources,
+    require_table_import_reference, require_table_permission, require_table_sources, should_ask,
+    skill_file_sources,
 };
 use tulipfarm_workspace_storage::{
     MaintenanceCapability, WorkspaceStorageError, escape_identifier, qualified,
@@ -1404,17 +1405,18 @@ async fn admit(
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    let mut eff_sources =
+    let eff_sources =
         effective_proposal_sources(tx, schema, proposal_id, plans_arr, &combined_sources).await?;
-    if common_version >= 185 {
-        eff_sources = with_skill_file_sources(tx, schema, &requester, &eff_sources).await?;
-    }
     let workspace_id = parse_uuid_field(manifest, "workspaceId")?;
     let conversation_id = manifest
         .get("conversationId")
         .and_then(Value::as_str)
         .and_then(|s| Uuid::parse_str(s).ok());
     require_table_sources(tx, schema, workspace_id, &requester, &eff_sources).await?;
+    if common_version >= 185 {
+        let behind = skill_file_sources(tx, schema, &requester, &eff_sources).await?;
+        require_skill_file_sources(tx, schema, workspace_id, &requester, &behind).await?;
+    }
 
     let plan_input = plan
         .get("input")
