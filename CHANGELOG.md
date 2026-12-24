@@ -198,6 +198,10 @@ One version identifies all apps and images of a release.
   updates the check.
 - Tables made in a chat that used a project, a Google file or an MCP server's
   tool list are now applied. They were approved and then failed.
+- Chats that use GitHub search results check access to all of them in one
+  request instead of one request per result, so replies start sooner and reach
+  GitHub's rate limit less often. Anything GitHub doesn't confirm is still
+  checked individually.
 - Bud can create a skill whose instructions show an example link with a
   placeholder address. The example no longer counts as a missing file. Links to
   files the skill doesn't contain still stop it.
@@ -206,6 +210,9 @@ One version identifies all apps and images of a release.
   someone else assigns it to a person who can't open it, the change is refused
   with a message that the owner must share the task first. Agent runs get the
   same refusal, even when the owner started them.
+- A slow GitHub check no longer holds up a chat. Opening, saving or deciding a
+  draft based on private GitHub content now checks GitHub before it locks the
+  chat, so replies and other requests in the workspace don't wait for it.
 - Bud's reply after handing a task to an agent no longer shows as hidden. It is
   hidden only when you can no longer use an app or source that the task used.
 - Local and self-hosted Postgres no longer restarts and drops every connection

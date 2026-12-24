@@ -9,11 +9,13 @@ import {
   lockAndResolveHuman,
 } from '@tulipfarm/access';
 import { afterCommit, commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { publishRealtimeEvent } from '@tulipfarm/workspace-storage/realtime';
 import { notifyConversationChange } from './event-publisher.ts';
 import { recordConversationActivity } from './activity.ts';
 import {
   PersonalMemoryConflict,
+  PersonalMemoryRejected,
   PersonalMemoryUnavailable,
   readPersonalMemory,
   replacePersonalMemory,
@@ -590,7 +592,7 @@ export function createBudAssistant(runtime: ConversationRuntime) {
           )
         ).rows[0];
         if (pending && pending.id !== callId) throw new BudConflict('preference-question-pending');
-        await tx.client.query(
+        const inserted = await tx.client.query(
           `INSERT INTO ${table(tx, 'tf_bud_preferences')}(id,membership_id,conversation_id,turn_id,topic,question,value,status,expected_revision)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(id) DO NOTHING`,
           [
@@ -605,15 +607,47 @@ export function createBudAssistant(runtime: ConversationRuntime) {
             memory.revision,
           ],
         );
+        if (inserted.rowCount && 'value' in input && (await isAutoMode(tx))) {
+          await tx.client.query('SAVEPOINT bud_preference_save');
+          try {
+            await preference(tx, actor, { kind: 'accept-preference', id: callId });
+            await tx.client.query('RELEASE SAVEPOINT bud_preference_save');
+          } catch (error) {
+            if (
+              !(error instanceof PersonalMemoryConflict) &&
+              !(error instanceof PersonalMemoryRejected) &&
+              !(error instanceof PersonalMemoryUnavailable) &&
+              !(error instanceof z.ZodError)
+            )
+              throw error;
+            await tx.client.query('ROLLBACK TO SAVEPOINT bud_preference_save');
+          }
+        }
         await recordRecommendationChange(tx, {
           id: callId,
           kind: 'memory',
           sourceId: actor.membershipId,
           membershipIds: [actor.membershipId],
         });
+        const { status } = (
+          await tx.client.query(`SELECT status FROM ${table(tx, 'tf_bud_preferences')} WHERE id=$1`, [callId])
+        ).rows[0];
+        if (status === 'saved')
+          return {
+            id: callId,
+            status,
+            instruction:
+              'The preference is saved and its card offers Undo. Say what you saved in one sentence and do not ask for confirmation.',
+          };
+        if (status !== 'asking' && status !== 'proposed')
+          return {
+            id: callId,
+            status,
+            instruction: 'The human already handled this preference card. Do not ask or save it again.',
+          };
         return {
           id: callId,
-          status: 'value' in input ? 'proposed' : 'asking',
+          status,
           instruction:
             'The private preference card is ready. Ask only this question and stop. Nothing has been remembered yet. The human answers or confirms on the card; do not save or approve on their behalf.',
         };
