@@ -14,12 +14,13 @@ export { checkpointInputSchema, checkpointSchema } from './assignment-checkpoint
 import { z } from 'zod';
 import {
   AccessDenied,
+  canInvokeAgent,
   currentMember,
-  definitionGrantPredicate,
   humanTableGrantPredicate,
   type HumanActor,
   lockAndResolveHuman,
   requireTablePermission,
+  runnableAgentPredicate,
 } from '@tulipfarm/access';
 import { creditPricing } from '@tulipfarm/extensions';
 import { valuesSchema } from '@tulipfarm/tables/definition';
@@ -33,7 +34,7 @@ import {
   taskKeysReady,
   taskNumberOf,
 } from '@tulipfarm/tables/task-keys';
-import { isBudAgent, runStateOf, TaskTableError, taskFields } from '@tulipfarm/tables/tasks-table';
+import { runStateOf, TaskTableError, taskFields } from '@tulipfarm/tables/tasks-table';
 import {
   autoWatchTask,
   canWriteTask,
@@ -549,18 +550,6 @@ async function readAssignmentEvidence(tx: AgentTransaction, tableId: string, row
   return completionGate(tx, { table_id: tableId, row_id: rowId, generation: assignment.generation });
 }
 
-async function mayInvoke(tx: AgentTransaction, actor: HumanActor, agentId: string) {
-  if (isBudAgent(agentId)) return privateTasksInstalled(tx);
-  return Boolean(
-    (
-      await tx.client.query(
-        `SELECT ${definitionGrantPredicate(tx, 'agent', '$2::uuid', '$1::uuid', "'invoke'")} AS allowed`,
-        [actor.membershipId, agentId],
-      )
-    ).rows[0]?.allowed,
-  );
-}
-
 async function requireRowWrite(tx: AgentTransaction, actor: HumanActor, tableId: string, rowId: string) {
   await requireRow(tx, actor, tableId, rowId);
   if (!(await canWriteTask(tx, actor.membershipId, tableId, rowId))) throw new AccessDenied();
@@ -632,7 +621,7 @@ async function readThread(tx: AgentTransaction, actor: HumanActor, tableId: stri
             reason: assignment.reason,
             wakeAt: assignment.wake_at ? iso(assignment.wake_at) : null,
             canRunNow:
-              (await canEditRow(tx, actor, tableId, rowId)) && (await mayInvoke(tx, actor, assignment.agent_id)),
+              (await canEditRow(tx, actor, tableId, rowId)) && (await canInvokeAgent(tx, actor, assignment.agent_id)),
           }
         : null,
     runs,
@@ -1126,7 +1115,7 @@ export function createRowWork(
         ).rows[0];
         if (!assignment) throw new AccessDenied();
         await requireTablePermission(tx, actor, tableId, 'table.row.update');
-        if (!(await mayInvoke(tx, actor, assignment.agent_id))) throw new AccessDenied();
+        if (!(await canInvokeAgent(tx, actor, assignment.agent_id))) throw new AccessDenied();
         await wakeRow(tx, tableId, rowId, actor.membershipId);
         return readThread(tx, actor, tableId, rowId);
       }),
@@ -1549,7 +1538,7 @@ async function readLimits(tx: AgentTransaction): Promise<AssignmentLimits> {
       `SELECT a.id AS "agentId",a.display_name AS name,COALESCE(l.concurrent,3) AS concurrent,l.daily_runs AS "dailyRuns",
         l.daily_credits AS "dailyCredits"
       FROM ${relation(tx, 'tf_agents')} a LEFT JOIN ${relation(tx, 'tf_agent_assignment_limits')} l ON l.agent_id=a.id
-      WHERE (${builtInColumn ? `a.built_in = 'bud' OR ` : ''}a.saved_revision IS NOT NULL) AND a.deleted_at IS NULL ORDER BY ${builtInColumn ? `(a.built_in = 'bud') DESC,` : ''}lower(a.display_name),a.id`,
+      WHERE ${await runnableAgentPredicate(tx, 'a')} ORDER BY ${builtInColumn ? `(a.built_in = 'bud') DESC,` : ''}lower(a.display_name),a.id`,
     )
   ).rows;
   return assignmentLimitsSchema.parse({

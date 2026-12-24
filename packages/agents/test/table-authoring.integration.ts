@@ -112,9 +112,9 @@ test('direct private Bud saves every requested table in Auto and honors a saved 
       projection: { definition: input.definition },
     }),
   });
-  const changeStatus = async () =>
-    (await tools.reviewCards(w.id, actor, direct.origin.conversationId, [{ kind: 'table', id: queued.id }]))[0].status;
-  assert.equal(await changeStatus(), 'running');
+  const changeState = async () =>
+    (await tools.reviewCards(w.id, actor, direct.origin.conversationId, [{ kind: 'table', id: queued.id }]))[0];
+  assert.equal((await changeState()).status, 'running');
   for (const id of [queued.id, many.id]) {
     let state;
     for (let i = 0; i < 20 && state !== 'completed' && state !== 'blocked'; i++) {
@@ -123,7 +123,9 @@ test('direct private Bud saves every requested table in Auto and honors a saved 
     }
     assert.equal(state, 'completed');
   }
-  assert.equal(await changeStatus(), 'completed');
+  const settledState = await changeState();
+  assert.equal(settledState.status, 'completed');
+  assert.equal(settledState.createsTable, true);
   assert.equal(
     (
       await f.db.platform.query(
