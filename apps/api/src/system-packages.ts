@@ -16,17 +16,17 @@ import { authConfig } from './auth.ts';
 import { authenticateRoutes } from './authenticated-routes.ts';
 import { routeValidation } from './route-validation.ts';
 import { requestBoundaryError } from './security.ts';
-import { createInstallationRunner } from './system-package-runner.ts';
+import type { InstallationRunner } from './system-package-runner.ts';
 
 export function registerSystemPackages(
   app: FastifyInstance,
   dependencies: {
     auth: Parameters<typeof authenticateRoutes>[1];
     service: ReturnType<typeof createSystemPackages>;
+    run: InstallationRunner;
   },
 ) {
-  const { service } = dependencies;
-  const run = createInstallationRunner(app, service);
+  const { service, run } = dependencies;
   const continuing = async (user: string, change: ReturnType<typeof service.read>) => {
     const installation = await change;
     run({ workspaceId: installation.workspaceId, user, id: installation.id });

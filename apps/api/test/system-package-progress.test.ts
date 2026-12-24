@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import Fastify from 'fastify';
 import { SystemPackageError } from '@tulipfarm/agents/system-packages';
 import { authConfig } from '../src/auth.ts';
+import { createInstallationRunner } from '../src/system-package-runner.ts';
 import { registerSystemPackageSweep } from '../src/system-package-sweep.ts';
 import { registerSystemPackages } from '../src/system-packages.ts';
 
@@ -89,13 +90,28 @@ const until = async (done: () => boolean, ms: number) => {
   return true;
 };
 
-async function approved(t: TestContext, subject: ReturnType<typeof installation>) {
+const workspacePool = (ids: string[]) =>
+  ({
+    query: async (sql: string, [after]: [string | null]) => ({
+      rows: ids
+        .toSorted()
+        .filter(id => after === null || id > after)
+        .slice(0, Number(/LIMIT (\d+)/.exec(sql)![1]))
+        .map(id => ({ workspace_id: id })),
+    }),
+  }) as never;
+
+async function approved(t: TestContext, subject: ReturnType<typeof installation>, swept = false) {
   const app = Fastify();
   t.after(() => app.close());
+  const service = subject.service as never;
+  const run = createInstallationRunner(app, service);
   registerSystemPackages(app, {
     auth: { api: { getSession: async () => ({ user: { id: 'ada' }, session: { id: 'session' } }) } } as never,
-    service: subject.service as never,
+    service,
+    run,
   });
+  if (swept) registerSystemPackageSweep(app, workspacePool([workspaceId]), service, run);
   const approve = () =>
     app.inject({
       method: 'POST',
@@ -157,23 +173,72 @@ test('closing the API stops an install that is waiting', async t => {
   assert.equal(subject.state.resumes.length, resumed);
 });
 
-test('the sweep finishes an interrupted install in one pass and leaves a waiting one for the next', async t => {
-  const sweep = async (subject: ReturnType<typeof installation>) => {
-    const app = Fastify();
-    t.after(() => app.close());
-    registerSystemPackageSweep(
-      app,
-      { query: async () => ({ rows: [{ workspace_id: workspaceId }] }) } as never,
-      subject.service as never,
-    );
-    await app.ready();
+test('approving again while an install waits checks it once more, not over and over', async t => {
+  const subject = installation(1, () => 'saved');
+  const { approve } = await approved(t, subject);
+  assert.equal(await until(() => subject.state.resumes.length === 3, 2500), true);
+  await approve();
+  await sleep(300);
+  assert.equal(subject.state.resumes.length, 4);
+});
+
+test('approving during a step that then fails starts the install again', async t => {
+  const subject = installation(2, (step, tries) => (step === 0 && tries < 3 ? 'saved' : 'completed'));
+  const entered = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  const { resume } = subject.service;
+  let calls = 0;
+  subject.service.resume = async (...input) => {
+    if (++calls !== 3) return resume(...input);
+    entered.resolve();
+    await held.promise;
+    throw new Error('database unavailable');
   };
-  const interrupted = installation(5);
-  await sweep(interrupted);
-  assert.equal(await until(() => interrupted.status() === 'completed', 1500), true, 'one sweep did not finish it');
-  const waiting = installation(1, () => 'saved');
-  await sweep(waiting);
-  await until(() => waiting.state.resumes.length === 2, 1500);
-  await sleep(800);
-  assert.equal(waiting.state.resumes.length, 2);
+  const { approve } = await approved(t, subject);
+  await entered.promise;
+  await approve();
+  held.resolve();
+  assert.equal(await until(() => subject.status() === 'completed', 1500), true, 'the approval was lost');
+});
+
+test('one sweep reaches every workspace, however many there are and however slow another install is', async t => {
+  const ids = Array.from({ length: 250 }, () => randomUUID()).sort();
+  const slow = Promise.withResolvers<void>();
+  const last = installation(5);
+  const first = installation(1);
+  const subjectOf = (id: string) => (id === ids[0] ? first : id === ids.at(-1) ? last : null);
+  const app = Fastify();
+  t.after(() => {
+    slow.resolve();
+    return app.close();
+  });
+  const service = {
+    pending: async (id: string) => (await subjectOf(id)?.service.pending()) ?? [],
+    read: async (id: string) => subjectOf(id)!.service.read(),
+    resume: async (id: string, ...rest: [string, string, { expectedVersion: number }]) => {
+      if (id === ids[0]) await slow.promise;
+      return subjectOf(id)!.service.resume(id, ...rest);
+    },
+  } as never;
+  registerSystemPackageSweep(app, workspacePool(ids), service, createInstallationRunner(app, service));
+  await app.ready();
+  assert.equal(await until(() => last.status() === 'completed', 1500), true, 'the last workspace was not reached');
+  assert.equal(first.status(), 'running');
+});
+
+test('the sweep keeps checking an install that waits for other work', async t => {
+  const subject = installation(2, (step, tries) => (step === 0 && tries < 3 ? 'saved' : 'completed'));
+  const app = Fastify();
+  t.after(() => app.close());
+  const service = subject.service as never;
+  registerSystemPackageSweep(app, workspacePool([workspaceId]), service, createInstallationRunner(app, service));
+  await app.ready();
+  assert.equal(await until(() => subject.status() === 'completed', 4000), true, 'it waited for the next sweep');
+});
+
+test('a sweep and an approval never run the same step at once', async t => {
+  const subject = installation(6);
+  await approved(t, subject, true);
+  assert.equal(await until(() => subject.status() === 'completed', 4000), true, 'still unfinished after 4 seconds');
+  assert.equal(subject.state.overlapping, false);
 });

@@ -4,20 +4,22 @@ import { SystemPackageError, type createSystemPackages } from '@tulipfarm/agents
 import { errorAttributes } from '@tulipfarm/observability';
 
 type Installations = Pick<ReturnType<typeof createSystemPackages>, 'read' | 'resume'>;
+export type InstallationRunner = ReturnType<typeof createInstallationRunner>;
 type Installation = { workspaceId: string; user: string; id: string };
 
 const waitsMs = [500, 1000, 2000, 4000, 8000, 15_000, 30_000];
+const progressOf = ({ nodes }: Awaited<ReturnType<Installations['read']>>) => JSON.stringify(nodes);
 
-export async function runInstallation(
+async function runInstallation(
   service: Installations,
   log: FastifyBaseLogger,
   { workspaceId, user, id }: Installation,
   stopped: () => boolean,
-  wait?: (milliseconds: number) => Promise<void>,
+  wait: (milliseconds: number) => Promise<void>,
 ) {
   try {
     let current = await service.read(workspaceId, user, id);
-    const seen = new Set([JSON.stringify(current.nodes)]);
+    const seen = new Set([progressOf(current)]);
     let waits = 0;
     while (!stopped() && (current.status === 'pending' || current.status === 'running')) {
       try {
@@ -26,14 +28,14 @@ export async function runInstallation(
         if (!(error instanceof SystemPackageError && error.code === 'installation-version-conflict')) throw error;
         current = await service.read(workspaceId, user, id);
       }
-      const progress = JSON.stringify(current.nodes);
+      const progress = progressOf(current);
       if (!seen.has(progress)) {
         seen.add(progress);
         waits = 0;
         continue;
       }
       const milliseconds = waitsMs[waits++];
-      if (!wait || milliseconds === undefined) return;
+      if (milliseconds === undefined) return;
       await wait(milliseconds);
     }
   } catch (error) {
@@ -63,13 +65,16 @@ export function createInstallationRunner(app: FastifyInstance, service: Installa
     const run = { again: false, wake: () => {}, done: Promise.resolve() };
     const wait = (milliseconds: number) =>
       new Promise<void>(resolve => {
-        if (stopping || run.again) return resolve();
-        const timer = setTimeout(resolve, milliseconds);
-        timer.unref();
-        run.wake = () => {
+        const finish = () => {
           clearTimeout(timer);
+          run.again = false;
+          run.wake = () => {};
           resolve();
         };
+        const timer = setTimeout(finish, milliseconds);
+        timer.unref();
+        run.wake = finish;
+        if (stopping || run.again) finish();
       });
     active.set(key, run);
     run.done = (async () => {
