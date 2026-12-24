@@ -498,7 +498,7 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
       if (state === 'archived') return { archived: true };
       const before = await definitionRecommendationAudience(transaction, 'agent', agentId);
       await transaction.client.query(
-        `UPDATE ${relation(transaction, 'tf_agents')} SET deleted_at = now(), archived_at = now(), enabled = false, policy_version = policy_version + 1 WHERE id = $1`,
+        `UPDATE ${relation(transaction, 'tf_agents')} SET deleted_at = now(), archived_at = clock_timestamp(), enabled = false, policy_version = policy_version + 1 WHERE id = $1`,
         [agentId],
       );
       await transaction.client.query(

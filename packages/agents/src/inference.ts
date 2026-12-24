@@ -3422,8 +3422,9 @@ export async function inferWithTools(
         }
         authoringRepairAttempted = true;
         const target = draftTarget(invalidDraft.native.input);
-        if (target ? !authoringContextTargets.has(target) : !authoringContextRead)
-          authoringRepairTools.push('agents_context');
+        const needsContext = target ? !authoringContextTargets.has(target) : !authoringContextRead;
+        if (needsContext) authoringRepairTools.push('agents_context');
+        const contextTarget = target && target !== 'new' ? `agentId ${target}` : 'no agentId';
         authoringRepairTools.push('agents_draft');
         authoringRecovering = false;
         answer(
@@ -3432,7 +3433,7 @@ export async function inferWithTools(
               native,
               resolved.ok
                 ? notRun
-                : `${resolved.error} Correct only the invalid fields and retry agents_draft once. Do not delegate or repeat completed reads.`,
+                : `${resolved.error} ${needsContext ? `First call agents_context with ${contextTarget}. ` : ''}Correct only the invalid fields and retry agents_draft once. Do not delegate or repeat completed reads.`,
               true,
             ),
           ),

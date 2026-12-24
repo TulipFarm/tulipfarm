@@ -209,6 +209,34 @@ test('an agent saved from a chat keeps the evidence of an agent archived in that
   await assert.rejects(recheck(), AccessDenied);
 });
 
+test('an archive that began before the chat archive but finished after a restore is not covered by its receipt', async t => {
+  const { db, w, runtime, tool, table } = await setup(t);
+  const { agentId } = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+  await db.platform.query(
+    `INSERT INTO ${table('tf_agent_person_grants')} (agent_id,membership_id,permission) VALUES ($1,$2,'delete')`,
+    [agentId, w.membershipId],
+  );
+  const { rows } = await db.platform.query(`SELECT saved_revision FROM ${table('tf_agents')} WHERE id=$1`, [agentId]);
+  const seen = { kind: 'agent-definition', agentId, revision: rows[0].saved_revision };
+  const me = { kind: 'human', userId: w.userId, membershipId: w.membershipId };
+  const late = createSavedAgentService({
+    transaction: (workspaceId, compatibility, operation) =>
+      runtime.transaction(workspaceId, compatibility, async tx => {
+        await tx.client.query('SELECT now()');
+        assert.equal((await tool({ tool: 'agents.archive', agentIds: [agentId] }, [seen])).status, 'applied');
+        await createSavedAgentService(runtime).restore(w.id, me, agentId);
+        return operation(tx);
+      }),
+  });
+  await late.archive(w.id, me, agentId);
+  const other = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+  await db.platform.query(
+    `INSERT INTO ${table('tf_agent_person_grants')} (agent_id,membership_id,permission) VALUES ($1,$2,'delete')`,
+    [other.agentId, w.membershipId],
+  );
+  assert.notEqual((await tool({ tool: 'agents.archive', agentIds: [other.agentId] }, [seen])).status, 'applied');
+});
+
 test('an agent archive or restore card in Ask points only to the card', async t => {
   const { db, w, runtime, tool, approve, table } = await setup(t);
   await db.platform.query(`UPDATE ${table('tf_action_review')} SET mode='legacy' WHERE id=1`);
