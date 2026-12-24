@@ -8,7 +8,7 @@ import { createEffects, message, type EvalToolCall } from './effects.ts';
 import type { DriverTranscript, EvalDriver } from './runner.ts';
 
 type ModelInput = Parameters<AgentModel>[0];
-type Decision = Awaited<ReturnType<AgentModel>>;
+type Decision = ReturnType<typeof parseModelDecision>;
 
 export interface AgentDriverOptions {
   definition: z.infer<typeof agentDefinitionSchema>;
@@ -102,13 +102,6 @@ export function createAgentDriver(options: AgentDriverOptions): EvalDriver {
       }
       if (decision.kind === 'answer') return finish(decision.text, decision.incomplete ? 'blocked' : null);
       if (decision.kind === 'clarify') return finish(decision.text, 'waiting');
-      if (decision.kind === 'propose') {
-        const proposed = decision.calls as EvalToolCall[];
-        effects
-          .approve(proposed)
-          .forEach((result, i) => results.push({ call: proposed[i]!, status: 'completed', result }));
-        continue;
-      }
       for (const call of callsOf(decision)) {
         try {
           results.push({ call, status: 'completed', result: await effects.call(call) });

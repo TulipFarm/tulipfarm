@@ -20,6 +20,7 @@ import { createTaskApprovals, createTaskApprovalDecision } from '../src/task-app
 import { createModelRouteHealth } from '../src/model-health.ts';
 import { createAgentExecutor } from '../src/executor.ts';
 import { savedTaskAgent, seedExecution } from './task-fixture.ts';
+import { storeTaskProposal } from './stored-proposal-fixture.ts';
 import { latestGeneration, settleAttempt } from '../src/continuity.ts';
 import { registerExtension } from '@tulipfarm/extensions';
 import { hostedCreditPricingExtension } from '../../workspace-storage/test/hosted-credit-pricing.ts';
@@ -141,6 +142,13 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       ...extra,
     });
   const state = id => tasks.read(w.id, user, id);
+  const queuedCalls = async id =>
+    (
+      await db.platform.query(
+        `SELECT 1 FROM ${table('tf_agent_tool_calls')} c JOIN ${table('tf_agent_task_runs')} r ON r.run_id=c.run_id WHERE r.task_id=$1`,
+        [id],
+      )
+    ).rowCount;
   const entries = async id =>
     (
       await db.platform.query(`SELECT * FROM ${table('tf_agent_task_activity')} WHERE task_id=$1 ORDER BY started_at`, [
@@ -512,7 +520,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         ...model,
         infer: async () => {
           providerCalls++;
-          return success({ kind: 'propose', text: 'Never publish this proposal.', calls: [await tokened(update)] });
+          return success({ kind: 'tool', text: 'Never publish this change.', call: await tokened(update) });
         },
       };
       await assert.rejects(
@@ -559,7 +567,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       assert.deepEqual(fenced.cost, settled.cost);
       assert.equal(fenced.activeMilliseconds, settled.activeMilliseconds);
       assert.equal(providerCalls, 1);
-      assert.deepEqual((await approvals.list(w.id, user, task.id)).proposals, []);
+      assert.equal(await queuedCalls(task.id), 0);
       assert.equal((await records.getRecord(w.id, user, tableId, revision, recordId)).values[fieldId].value, ' alice ');
       await assert.rejects(tasks.history(w.id, user, task.id), AccessDenied);
     } finally {
@@ -608,15 +616,16 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.equal((await engine.pending(w.id)).includes(task.id), false);
   });
   await t.test('slow approved effect commits once, pauses, and excludes human wait', async () => {
-    choose = async () => ({ kind: 'propose', text: 'Exact update.', calls: [await tokened(update)] });
     const task = await start();
-    await engine.process(w.id, task.id);
-    const proposal = await approvals.read(
-      w.id,
+    const proposal = await storeTaskProposal({
+      db,
+      table,
+      runtime,
+      workspaceId: w.id,
       user,
-      task.id,
-      (await approvals.list(w.id, user, task.id)).proposals[0].id,
-    );
+      taskId: task.id,
+      calls: [await tokened(update)],
+    });
     const before = (await state(task.id)).activeMilliseconds;
     await delay(100);
     await engine.process(w.id, task.id);
@@ -648,19 +657,16 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.equal((await entries(task.id)).length, 1);
   });
   await t.test('approved effect rollback keeps admission but cannot retain a false receipt', async () => {
-    choose = async () => ({
-      kind: 'propose',
-      text: 'Rollback proof.',
+    const task = await start({ limits: { toolCalls: 1, credits: 100, activeMilliseconds: 60000 } });
+    const proposal = await storeTaskProposal({
+      db,
+      table,
+      runtime,
+      workspaceId: w.id,
+      user,
+      taskId: task.id,
       calls: [await tokened({ ...update, values: { [fieldId]: text('Rollback value') } })],
     });
-    const task = await start({ limits: { toolCalls: 1, credits: 100, activeMilliseconds: 60000 } });
-    await engine.process(w.id, task.id);
-    const proposal = await approvals.read(
-      w.id,
-      user,
-      task.id,
-      (await approvals.list(w.id, user, task.id)).proposals[0].id,
-    );
     await createTaskApprovalDecision({
       runtime,
       resolveConfirmationCredential: async () => db.login(w, 'confirmation'),
@@ -1021,7 +1027,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     await engine.process(w.id, task.id);
     assert.equal((await state(task.id)).activeMilliseconds, charged);
   });
-  await t.test('late settlement corrects both ledgers once and never creates a proposal', async () => {
+  await t.test('late settlement corrects both ledgers once and never queues a call', async () => {
     await delay(1100);
     const release = Promise.withResolvers(),
       entered = Promise.withResolvers();
@@ -1031,7 +1037,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       infer: async () => {
         entered.resolve();
         await release.promise;
-        returned = success({ kind: 'propose', text: 'Never publish.', calls: [await tokened(update)] });
+        returned = success({ kind: 'tool', text: 'Never publish.', call: await tokened(update) });
         return returned;
       },
     };
@@ -1062,7 +1068,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       ).rows[0].spent_pico_usd,
       '80000000',
     );
-    assert.equal((await approvals.list(w.id, user, task.id)).proposals.length, 0);
+    assert.equal(await queuedCalls(task.id), 0);
   });
   await t.test('expired and cancelled attempts retain usage but publish no decision', async () => {
     for (const boundary of ['expired', 'cancelled']) {
@@ -1075,7 +1081,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         infer: async () => {
           entered.resolve();
           await release.promise;
-          return success({ kind: 'propose', text: 'No stale decision.', calls: [await tokened(update)] });
+          return success({ kind: 'tool', text: 'No stale decision.', call: await tokened(update) });
         },
       }).process(w.id, task.id);
       await entered.promise;
@@ -1095,7 +1101,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       release.resolve();
       await running;
       assert.deepEqual((await state(task.id)).cost, { chargedCreditUnits: '1000000000000', heldCreditUnits: '0' });
-      assert.equal((await approvals.list(w.id, user, task.id)).proposals.length, 0);
+      assert.equal(await queuedCalls(task.id), 0);
       assert.equal(
         (await tasks.history(w.id, user, task.id)).messages.some(message => message.text === 'No stale decision.'),
         false,
@@ -1129,7 +1135,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       infer: async () => {
         entered.resolve();
         await release.promise;
-        return success({ kind: 'propose', text: 'Budget revoked.', calls: [await tokened(update)] });
+        return success({ kind: 'tool', text: 'Budget revoked.', call: await tokened(update) });
       },
     }).process(w.id, task.id);
     await entered.promise;
@@ -1137,7 +1143,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     release.resolve();
     await running;
     assert.deepEqual((await state(task.id)).cost, { chargedCreditUnits: '1000000000000', heldCreditUnits: '0' });
-    assert.equal((await approvals.list(w.id, user, task.id)).proposals.length, 0);
+    assert.equal(await queuedCalls(task.id), 0);
   });
   await t.test('unapproved calls leave the allowance for an approved replacement', async () => {
     const task = await start({ limits: { toolCalls: 1, credits: 100, activeMilliseconds: 60000 } });
@@ -1304,7 +1310,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         dispatched = true;
         entered.resolve();
         await release.promise;
-        return success({ kind: 'propose', text: 'Do not publish after rollback.', calls: [await tokened(update)] });
+        return success({ kind: 'tool', text: 'Do not publish after rollback.', call: await tokened(update) });
       },
     }).process(w.id, task.id);
     await entered.promise;
@@ -1313,6 +1319,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     await waitFor(async () => (await state(task.id)).cost.heldCreditUnits === '0');
     assert.equal(failed, true);
     assert.deepEqual((await state(task.id)).cost, { chargedCreditUnits: '1000000000000', heldCreditUnits: '0' });
-    assert.equal((await approvals.list(w.id, user, task.id)).proposals.length, 0);
+    assert.equal(await queuedCalls(task.id), 0);
   });
 });

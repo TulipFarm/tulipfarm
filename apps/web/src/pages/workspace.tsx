@@ -16,7 +16,9 @@ import {
   AppsIcon,
   BellIcon,
   BookIcon,
+  BookOpenIcon,
   BoxIcon,
+  CalendarIcon,
   ChartBarIcon,
   ChatIcon,
   CheckIcon,
@@ -231,11 +233,39 @@ const tasks: Page = {
   keywords: ['todo', 'assignments', 'board'],
 };
 const agentTasks: Page = {
-  label: 'My agent tasks',
+  label: 'Agent runs',
   to: '/$workspaceSlug/agent-tasks',
   icon: TasksIcon,
   detail: 'History of background tasks run by your agents',
-  keywords: ['runs', 'jobs', 'background'],
+  keywords: ['agent tasks', 'jobs', 'background'],
+};
+const calendar: Page = {
+  label: 'Calendar',
+  to: '/$workspaceSlug/calendar',
+  icon: CalendarIcon,
+  detail: 'Workspace events and scheduled work',
+  keywords: ['events', 'schedule', 'meetings'],
+};
+const projects: Page = {
+  label: 'Projects',
+  to: '/$workspaceSlug/projects',
+  icon: FolderIcon,
+  detail: 'Shared spaces for a team’s chats, files, and instructions',
+  keywords: ['project'],
+};
+const skills: Page = {
+  label: 'Skills',
+  to: '/$workspaceSlug/skills',
+  icon: BookOpenIcon,
+  detail: 'Reusable procedures for agents and chats',
+  keywords: ['procedures', 'instructions'],
+};
+const packages: Page = {
+  label: 'Packages',
+  to: '/$workspaceSlug/packages',
+  icon: BoxIcon,
+  detail: 'Ready-to-use tables, skills, agents, and workflows',
+  keywords: ['catalog', 'install'],
 };
 const settings: Page = {
   label: 'Settings',
@@ -490,13 +520,7 @@ const settingsPages: Page[] = [
   externalAccess,
   soul,
 ];
-const unlistedPages: Page[] = [
-  { label: 'Calendar', to: '/$workspaceSlug/calendar' },
-  { label: 'Projects', to: '/$workspaceSlug/projects' },
-  agentTasks,
-  { label: 'Skills', to: '/$workspaceSlug/skills' },
-  { label: 'Packages', to: '/$workspaceSlug/packages' },
-];
+const unlistedPages: Page[] = [calendar, projects, agentTasks, skills, packages];
 const pages = [
   newChat,
   forYou,
@@ -525,7 +549,7 @@ export const searchPages = [
   chats,
   tasks,
   ...workspacePages,
-  agentTasks,
+  ...unlistedPages,
   settings,
   ...administrationPages,
   sharingSettingsPage,

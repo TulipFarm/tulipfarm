@@ -101,7 +101,7 @@ An admin saves an immutable definition, configures current limits and team assig
 
 A run is delegated: it stores its initiating user and membership incarnation. The shared `@tulipfarm/access` policy intersects current caller authority, agent grants, limits, activation, and run scope on each operation.
 
-An agent runs on its own only through Workflows. Each trigger in agent setup becomes a linked Workflow ([agent trigger workflows](src/agent-trigger-workflows.ts)) whose agent step runs the agent. Scheduled triggers run at most hourly. Common migration `0041_drop_agent_schedules.sql` removed the earlier agent schedules (task prompts and table inspections) and their tables; scheduled runs they left stay readable as history but can no longer act.
+An agent runs on its own only through Workflows. Each trigger in agent setup becomes a linked Workflow ([agent trigger workflows](src/agent-trigger-workflows.ts)) whose agent step runs the agent. Scheduled triggers run at most once every 30 minutes. Common migration `0041_drop_agent_schedules.sql` removed the earlier agent schedules (task prompts and table inspections) and their tables; scheduled runs they left stay readable as history but can no longer act.
 
 Agent creation now uses a [persisted setup coordinator](src/setup.ts) for shared
 manual/chat review, save-only drafts and explicit activation. It stages Slack and

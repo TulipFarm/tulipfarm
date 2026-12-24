@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { AddIcon, ChatIcon, CloseIcon, DeleteIcon } from '@tulipfarm/icons';
-import { unattendedTrigger, type AgentSetup } from '@tulipfarm/agents/setup-contracts';
+import { agentTriggerMinimumMinutes, unattendedTrigger, type AgentSetup } from '@tulipfarm/agents/setup-contracts';
 import { triggerVariantSchema, type TriggerKind } from '@tulipfarm/workflows/contracts';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
@@ -9,6 +9,7 @@ import { Input } from '@tulipfarm/sprout/input';
 import { Textarea } from '@tulipfarm/sprout/textarea';
 import { Disclosure } from '@/components/disclosure';
 import { describeGitHubTrigger, type GitHubNames } from '@/features/workflows/definition-description';
+import { intervalProblem, validateCron } from '@/features/workflows/calendar-schedule';
 import { defaultTriggerBody, onceInPast, TriggerSettings } from '@/features/workflows/editor-controls';
 import { githubNames, useRowTableNames, useWorkflowGitHubRepositories } from '@/features/workflows/queries';
 import {
@@ -144,6 +145,14 @@ function toBuilderTrigger(item: DraftItem): BuilderTrigger | null {
 function itemProblem(item: DraftItem): string | null {
   if (item.invalid) return item.invalid;
   if (!item.body) return 'Finish the settings below to activate this trigger.';
+  if (item.body.kind === 'interval') {
+    const problem = intervalProblem(item.body.minutes, agentTriggerMinimumMinutes);
+    if (problem) return problem;
+  }
+  if (item.body.kind === 'cron') {
+    const { problem } = validateCron(item.body, agentTriggerMinimumMinutes);
+    if (problem) return problem;
+  }
   if (onceInPast(item.body)) return 'This time has passed. Choose a future time.';
   if (item.body.kind === 'event' && !/^[a-z][a-z0-9_]{0,47}$/.test(item.body.name))
     return 'Use lowercase letters, digits and underscores for the event name, starting with a letter.';
@@ -173,6 +182,7 @@ export function BuilderTriggers({
   disabled: boolean;
 }) {
   const [items, setItems] = useState<DraftItem[]>(() => value.map(draftOf));
+  const latestItems = useRef(items);
   const [open, setOpen] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [query, setQuery] = useState('');
@@ -202,6 +212,7 @@ export function BuilderTriggers({
     .filter(group => group.items.length > 0);
 
   const commit = (next: DraftItem[]) => {
+    latestItems.current = next;
     setItems(next);
     const complete: BuilderTrigger[] = [];
     let incomplete = false;
@@ -234,7 +245,7 @@ export function BuilderTriggers({
   };
 
   const update = (id: string, change: (item: DraftItem) => DraftItem) =>
-    commit(items.map(item => (item.id === id ? change(item) : item)));
+    commit(latestItems.current.map(item => (item.id === id ? change(item) : item)));
 
   const remove = (id: string) => {
     const next = items.filter(item => item.id !== id);
@@ -250,30 +261,32 @@ export function BuilderTriggers({
           <p className="text-xs text-muted-foreground">When this agent starts automatically</p>
         </div>
         {items.length > 0 && (
-          <Button
-            type="button"
-            variant={picking ? 'ghost' : 'outline'}
-            size="sm"
-            state={
-              disabled ? { kind: 'blocked', reason: 'Wait for the current request to finish.' } : { kind: 'ready' }
-            }
-            onClick={() => {
-              setPicking(current => !current);
-              setQuery('');
-            }}
-          >
-            {picking ? (
-              <>
-                <CloseIcon data-icon="inline-start" aria-hidden="true" />
-                Close
-              </>
-            ) : (
-              <>
-                <AddIcon data-icon="inline-start" aria-hidden="true" />
-                Add
-              </>
-            )}
-          </Button>
+          <div className="shrink-0">
+            <Button
+              type="button"
+              variant={picking ? 'ghost' : 'outline'}
+              size="sm"
+              state={
+                disabled ? { kind: 'blocked', reason: 'Wait for the current request to finish.' } : { kind: 'ready' }
+              }
+              onClick={() => {
+                setPicking(current => !current);
+                setQuery('');
+              }}
+            >
+              {picking ? (
+                <>
+                  <CloseIcon data-icon="inline-start" aria-hidden="true" />
+                  Close
+                </>
+              ) : (
+                <>
+                  <AddIcon data-icon="inline-start" aria-hidden="true" />
+                  Add
+                </>
+              )}
+            </Button>
+          </div>
         )}
       </div>
 
@@ -365,6 +378,7 @@ export function BuilderTriggers({
                         <TriggerSettings
                           workspaceId={workspaceId}
                           kind={item.kind}
+                          minimumMinutes={agentTriggerMinimumMinutes}
                           trigger={item.body}
                           disabled={disabled}
                           onChange={body => update(item.id, current => ({ ...current, body }))}
@@ -376,7 +390,7 @@ export function BuilderTriggers({
                     </div>
                   )}
                 </div>
-                {issue && (
+                {issue && !(expanded && (item.kind === 'cron' || item.kind === 'interval')) && (
                   <p
                     role="alert"
                     className="border-t border-border bg-destructive/5 px-3 py-2 text-xs text-destructive"

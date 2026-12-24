@@ -65,12 +65,13 @@ import { visiblePage } from './visible-page.ts';
 import { delegatedRequestId, subagentLimits } from './subagent-contracts.ts';
 import { effectiveAgentScope, unavailableTableMessage } from './data-scope.ts';
 import { isAuthorizedEscalationResponder } from './escalation-recipients.ts';
+import { openTaskQuestion, readableClarification } from './task-clarifications.ts';
 import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 
 const columns = (tx: AgentTransaction) =>
   `id, agent_id AS "agentId", activation_id AS "activationId", definition_revision AS "definitionRevision", parent_task_id AS "parentTaskId", delegation_depth AS "delegationDepth", delegation_tools AS "delegationTools", skills, scope, limits, flow_id AS "flowId", generation, status, pause_reason AS "pauseReason", ${recordsTaskFailure(tx) ? 'failure_reason' : 'NULL::text'} AS "failureReason", active_milliseconds::text AS "activeMilliseconds", tool_calls AS "toolCalls", created_at::text AS "createdAt", CASE WHEN status='waiting-approval' AND EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_task_runs')} b JOIN ${relation(tx, 'tf_agent_tool_calls')} c ON c.run_id=b.run_id WHERE b.task_id=${relation(tx, 'tf_agent_tasks')}.id AND b.generation=${relation(tx, 'tf_agent_tasks')}.generation AND c.status='waiting' AND c.call->>'tool'='browser.handoff') THEN 'browser' END AS "waitingOn"`;
 const storedSchema = taskSummarySchema
-  .omit({ cost: true, agentLifecycle: true, historyAvailable: true })
+  .omit({ cost: true, agentLifecycle: true, historyAvailable: true, question: true })
   .extend({ delegationTools: z.array(toolNameSchema).nullable() });
 type Task = z.infer<typeof storedSchema>;
 type Sources = z.infer<typeof taskSourcesSchema>;
@@ -794,8 +795,10 @@ export function createAgentTasks(
         [task.agentId],
       )
     ).rows[0];
+    const question = task.status === 'completed' ? await openTaskQuestion(tx, task.id) : null;
     return taskSummarySchema.parse({
       ...task,
+      ...(question ? { question } : {}),
       agentLifecycle: agent?.lifecycle ?? 'deleted',
       cost: {
         chargedCreditUnits: (BigInt(cost.chargedCreditUnits) + knowledge.known).toString(),
@@ -1076,7 +1079,15 @@ export function createAgentTasks(
   async function history(workspaceId: string, user: string, id: string, value: unknown = {}) {
     id = uuidSchema.parse(id);
     const query = taskHistoryQuerySchema.parse(value);
-    return reader(workspaceId, user, (tx, actor) => readHistory(tx, actor, id, query));
+    return reader(workspaceId, user, async (tx, actor) => {
+      const page = await readHistory(tx, actor, id, query);
+      return {
+        ...page,
+        messages: page.messages.map(message =>
+          message.role === 'agent' ? { ...message, text: readableClarification(message.text) } : message,
+        ),
+      };
+    });
   }
   async function historyReadable(tx: AgentTransaction, actor: HumanActor, id: string) {
     try {

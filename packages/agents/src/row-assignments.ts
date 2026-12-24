@@ -37,7 +37,7 @@ import {
   type EvidenceClaim,
 } from './assignment-evidence.ts';
 import { listRowAttachments, type RowAttachment } from './row-attachments.ts';
-import { createRowClarification, parseClarificationBlock } from './task-clarifications.ts';
+import { createRowClarification, clarificationDraftFor, parseClarificationBlock } from './task-clarifications.ts';
 import {
   cancelRowWaitConditions,
   parseWaitForLine,
@@ -749,22 +749,7 @@ export function createRowAssignments(options: {
         }
         let persistedClarification = false;
         if (state === 'waiting') {
-          const fallbackDraft =
-            !clarificationDraft && /Choose a GitHub (account|source)/i.test(rawReply)
-              ? {
-                  title: 'Select a GitHub account to continue',
-                  summary: 'Pick which GitHub account or team connection this task should use.',
-                  fields: [
-                    {
-                      id: 'github_account',
-                      kind: 'github_account' as const,
-                      label: 'GitHub account',
-                      required: true,
-                    },
-                  ],
-                }
-              : null;
-          const draft = clarificationDraft ?? fallbackDraft;
+          const draft = clarificationDraftFor(rawReply);
           if (draft) {
             const created = await createRowClarification(tx, {
               tableId: row.table_id,

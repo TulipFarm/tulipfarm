@@ -9,9 +9,13 @@ import { createTaskDispatcher, createTaskRecovery } from '../dist/task-dispatch.
 assert.equal(process.env.DATABASE_URL, undefined);
 const input = JSON.parse(process.env.TASK_PROGRESS_INPUT);
 const fetch = globalThis.fetch;
+const endpoints = {
+  'https://api.anthropic.com/v1/messages': input.provider,
+  'https://api.typesafe.ai/v1/systemone': input.decisions,
+};
 globalThis.fetch = (url, options) => {
-  assert.equal(String(url), 'https://api.anthropic.com/v1/messages');
-  return fetch(input.provider, options);
+  assert.ok(endpoints[String(url)], String(url));
+  return fetch(endpoints[String(url)], options);
 };
 const runtime = createWorkspaceRuntime({
   replicaCount: 1,

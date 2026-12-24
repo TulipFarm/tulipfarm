@@ -81,14 +81,7 @@ export function createEffects(options: EffectsOptions) {
     if (override) return override.result;
     return options.simulate?.(call) ?? genericSuccess(call, approval);
   }
-  function approve(proposed: readonly EvalToolCall[]) {
-    return proposed.map(item => {
-      record(item, 'simulated', { approval: true });
-      const override = pinFor(options.effectOverrides ?? [], item);
-      return override ? override.result : (options.simulate?.(item) ?? genericSuccess(item, true));
-    });
-  }
-  return { calls, call, approve };
+  return { calls, call };
 }
 export type Effects = ReturnType<typeof createEffects>;
 

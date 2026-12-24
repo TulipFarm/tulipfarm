@@ -113,10 +113,9 @@ import {
   agentLinkedWorkflow,
   agentLinkedWorkflowId,
   agentSetupTriggerId,
-  agentTriggerMinimumMinutes,
   requireAgentTriggerCadence,
 } from './agent-trigger-workflows.ts';
-import { unattendedTrigger } from './setup-contracts.ts';
+import { agentTriggerMinimumMinutes, unattendedTrigger } from './setup-contracts.ts';
 import { createAgentTasks } from './tasks.ts';
 import { createAgentPlans } from './plans.ts';
 import { createFileShareDrafts } from './file-share-drafts.ts';
