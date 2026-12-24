@@ -19,6 +19,8 @@ import {
 } from '@tulipfarm/sprout/select';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { AudienceAvatar, AudiencePicker, GeneralAccess, type AudienceOption } from '@/components/sharing';
+import { useAutoReview } from '@/features/settings/use-auto-review';
+import { activateSavedWorkflow } from './activation-feedback';
 import { workflowRequest, WorkflowRequestError } from './api';
 
 type Candidates = z.infer<typeof sharingCandidatesSchema>;
@@ -49,6 +51,8 @@ export function WorkflowSharing({
   workflow?: Workflow;
   changed: () => Promise<void>;
 }) {
+  const { auto } = useAutoReview(workspaceId);
+  const staysOn = auto && !!workflow?.enabled && workflow.activeRevision === workflow.revision;
   const base = `/workspaces/${workspaceId}/workflows`;
   const path = `${base}/${provider ? 'provider-integrations/' : ''}${id}`;
   const [state, setState] = useState<State>({ kind: 'loading' });
@@ -80,15 +84,15 @@ export function WorkflowSharing({
   useEffect(() => {
     void load();
   }, [load]);
-  async function save(suffix: string, body: unknown, success: string) {
+  async function save(suffix: string, body: unknown, success: string | ((result: unknown) => Promise<string>)) {
     if (busy) return;
     setBusy(true);
     setError('');
     setMessage('');
     setRefreshWarning('');
     try {
-      await workflowRequest(`${path}/${suffix}`, 'PUT', body);
-      setMessage(success);
+      const result = await workflowRequest(`${path}/${suffix}`, 'PUT', body);
+      setMessage(typeof success === 'string' ? success : await success(result));
       try {
         const [loaded] = await Promise.all([load(), changed()]);
         if (!loaded)
@@ -283,7 +287,7 @@ export function WorkflowSharing({
                     <h2 className="text-sm font-medium">Scheduled runs</h2>
                     <p className="text-xs text-muted-foreground">
                       Scheduled runs use the access of the person who turns the workflow on. Saving here makes that you
-                      and pauses the workflow until it is activated again.
+                      {staysOn ? '.' : ' and pauses the workflow until it is activated again.'}
                     </p>
                   </div>
                   <div className="space-y-3">
@@ -347,7 +351,15 @@ export function WorkflowSharing({
                       void save(
                         'sponsorship',
                         { historyAudience: audience },
-                        'Scheduled runs saved. Activate the saved revision to start scheduled runs.',
+                        staysOn
+                          ? async result => {
+                              const { workflow: current, notice } = await activateSavedWorkflow(
+                                workspaceId,
+                                workflowSchema.parse(result),
+                              );
+                              return current.enabled ? 'Scheduled runs saved.' : notice;
+                            }
+                          : 'Scheduled runs saved. Activate the saved revision to start scheduled runs.',
                       )
                     }
                   >

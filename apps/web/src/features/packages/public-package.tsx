@@ -24,8 +24,9 @@ import {
   UsersIcon,
 } from '@tulipfarm/icons';
 import { ReadError, ReadFeedback } from '@/components/read-feedback';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { useFeatureRead } from '@/lib/query';
-import { publicPackageRoute } from '@/router';
+import { publicPackageRoute, workspaceRoute } from '@/router';
 import { loadPublicPackage, type PublicPackageDetails } from './public-catalog';
 
 const resourceIcons = {
@@ -180,6 +181,8 @@ export function PublicPackagePage() {
 }
 
 function PackageDetails({ details, install }: { details: PublicPackageDetails; install: ReactNode }) {
+  const { workspace } = workspaceRoute.useRouteContext();
+  const { auto } = useAutoReview(workspace.id);
   const { entry, document, source } = details;
   return (
     <div className="grid items-start gap-8 lg:grid-cols-3 lg:gap-x-6">
@@ -204,7 +207,8 @@ function PackageDetails({ details, install }: { details: PublicPackageDetails; i
             <div className="space-y-5">
               <CardTitle render={<h2 />}>Before installing</CardTitle>
               <p className="text-sm leading-relaxed text-muted-foreground">
-                Install opens a new chat and sends your package request. Review and approve the installation in chat.
+                Install opens a new chat and sends your package request.
+                {auto ? '' : ' Review and approve the installation in chat.'}
               </p>
               {document.inputs.length ? (
                 <dl className="space-y-3">
