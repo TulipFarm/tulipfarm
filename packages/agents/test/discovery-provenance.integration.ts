@@ -100,8 +100,10 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         await driver.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 }),
         'completed',
       );
-      assert.equal(discovered.sources.length, 1);
-      assert.equal(discovered.sources[0].kind, tool === 'agents.context' ? 'creation-team' : 'agent-definition');
+      assert.deepEqual(
+        discovered.sources.map(source => source.kind),
+        tool === 'agents.context' ? ['creation-team', 'creation-team'] : ['agent-definition'],
+      );
       const [installed] = await imports.approve(
         w.id,
         actor.userId,
