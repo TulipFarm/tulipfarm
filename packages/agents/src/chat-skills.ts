@@ -5,13 +5,15 @@ import { procedureSelectionSchema } from './workspace-skill-contracts.ts';
 import { resolveProcedures } from './workspace-skills.ts';
 export { chatProcedure } from './skill-learning.ts';
 
+export { ownerSentTurn } from './owner-started.ts';
+
 export const chatSkills: ChatSkills = {
-  async resolve(tx, actor, invocation) {
+  async resolve(tx, actor, invocation, privateChat = false) {
     const selection = procedureSelectionSchema.safeParse({ id: invocation.skillId, revision: invocation.revision });
     if (!selection.success) return null;
     try {
       return (
-        (await resolveProcedures(tx, [selection.data], actor)).map(procedure => {
+        (await resolveProcedures(tx, [selection.data], actor, { ownMemory: privateChat })).map(procedure => {
           const description = procedure.package?.manifest.metadata.description ?? procedure.description;
           return {
             skillId: procedure.id,
