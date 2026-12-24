@@ -91,7 +91,7 @@ import type { FileOutputStore } from '@tulipfarm/conversations/file-outputs';
 import type { ImageOutputStore } from '@tulipfarm/conversations/image-outputs';
 import { pinnedImageModels } from '@tulipfarm/conversations/turn-image-models';
 import { pinnedImageChoice } from '@tulipfarm/agents/image-generation';
-import { chatSkills, chatProcedure } from '@tulipfarm/agents/chat-skills';
+import { chatSkills, chatProcedure, ownerSentTurn } from '@tulipfarm/agents/chat-skills';
 import { getConversationTurnMode } from '@tulipfarm/agents/code-session-store';
 import { createReplyTextPublisher } from '@tulipfarm/conversations/event-publisher';
 import { browserSessionId, createBrowserHostClient } from '@tulipfarm/browser';
@@ -557,11 +557,14 @@ export function meteredReply(
       ? async (selected: readonly { id: string; revision: string }[]) =>
           runtime.transaction(fence.workspaceId, commonCompatibility, async tx => {
             const loaded: { id: string; name: string; description?: string; instructions: string }[] = [];
+            const privateChat = !externalContext && (await ownerSentTurn(tx, requester, fence.turnId));
             for (const item of selected) {
-              const resolved = await chatSkills.resolve(tx, requester, {
-                skillId: item.id,
-                revision: item.revision,
-              });
+              const resolved = await chatSkills.resolve(
+                tx,
+                requester,
+                { skillId: item.id, revision: item.revision },
+                privateChat,
+              );
               if (resolved) {
                 loaded.push({
                   id: resolved.skillId,

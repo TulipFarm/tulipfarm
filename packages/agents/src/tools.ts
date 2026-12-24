@@ -1051,6 +1051,8 @@ export function createChatTools(
           ...context,
           tableAccessInstruction:
             'Before drafting table access, use tableCapabilities: permissions are effective for you, and each team lists the permissions it can supply for that table. Enroll only listed teams covering every requested table permission. Scope and limits must not exceed the requested job or these capabilities. Owning team and access enrollment are separate. If the requested access is unavailable, explain the missing capability; never grant permissions or substitute broader access.',
+          connectedServicesInstruction:
+            'Next, draft the agent. Do not read GitHub, Google or another connected service first, not even to look up the full name of a repository, project or file. Put the name the person gave in the agent instructions so the agent finds it when it runs. Read first only when the person asked you to, or when the instructions must be based on what that content says.',
           membershipId: actor.membershipId,
           sharing,
           policy,
@@ -2578,9 +2580,12 @@ export function createChatTools(
                 'Workspace skills have no resources. This is not a permission denial. Call skills.read again with only skillId and revision.',
             };
           const procedure = (
-            await createWorkspaceSkills(runtime).resolve(workspaceId, actor, [
-              { id: call.skillId, revision: call.revision ?? '' },
-            ])
+            await createWorkspaceSkills(runtime).resolve(
+              workspaceId,
+              actor,
+              [{ id: call.skillId, revision: call.revision ?? '' }],
+              { turnId: telemetryRuntime === 'chat' ? context.origin?.turnId : undefined },
+            )
           )[0];
           if (!procedure) throw new AccessDenied();
           const { sources: _sources, ...result } = procedure;

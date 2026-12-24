@@ -24,12 +24,19 @@ export async function savedSkillSources(
   return sourceDependenciesSchema.parse([...new Map(sources.map(source => [JSON.stringify(source), source])).values()]);
 }
 
-export async function requireSavedSkillSources(tx: AgentTransaction, id: string, revision: string, actor?: HumanActor) {
+export async function requireSavedSkillSources(
+  tx: AgentTransaction,
+  id: string,
+  revision: string,
+  actor?: HumanActor,
+  { ownMemory = false }: { ownMemory?: boolean } = {},
+) {
   const sources = await savedSkillSources(tx, id, revision);
   if (!sources.length) return;
   if (!actor) {
     await requirePersonalDefinitionSources(tx, sources);
     return;
   }
-  if ((await personalDefinitionSources(tx, sources)).length) await requireDraftSources(tx, actor, sources);
+  if ((await personalDefinitionSources(tx, sources)).length)
+    await requireDraftSources(tx, actor, sources, new Set(), undefined, { ownMemory });
 }

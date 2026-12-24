@@ -102,7 +102,7 @@ import { taskMcpSources, authorizeMcpSources } from './mcp-authority.ts';
 import { githubTaskResultSchema, isGitHubTaskCall } from './github-task-contracts.ts';
 import { requireInvestigationToolBoundary } from './investigation-boundary.ts';
 import { taskGitHubWaiting, type GitHubTaskFactory } from './github-tasks.ts';
-import { requireDraftSources } from './draft-sources.ts';
+import { requireDraftSources, requireTaskResultSources } from './draft-sources.ts';
 import { taskCodingRunResultSchema, type CodingRunCall, type TaskCodingRunResult } from './coding-run-contracts.ts';
 import {
   knowledgeCallUsesQuery,
@@ -1689,7 +1689,7 @@ export function createAgentExecutor(options: Options) {
                     : null;
               await executionTransaction(ids, async tx => {
                 const owner = await taskOutputAllowed(tx, ids.workspaceId, ids.runId, true);
-                await requireDraftSources(tx, owner, response.sources, new Set(), ids.runId);
+                await requireTaskResultSources(tx, owner, response.sources, ids.runId, { execute: true });
                 flushDeferredRemoteSourceChecks();
                 await tx.client.query(
                   `UPDATE ${relation(tx, 'tf_agent_tool_calls')} SET status=$2,result=$3 WHERE id=$1 AND status='waiting'`,
@@ -2508,7 +2508,8 @@ export function createAgentExecutor(options: Options) {
       if (isGitHubTaskCall(row.call)) {
         if (!(await taskRun(transaction, ids.runId))) throw new AccessDenied();
         const github = githubTaskResultSchema.safeParse(row.result);
-        if (github.success) await requireDraftSources(transaction, human, github.data.sources);
+        if (github.success)
+          await requireTaskResultSources(transaction, human, github.data.sources, ids.runId, { execute: false });
         return { status: row.status, result: row.result };
       }
       if (row.call.tool === 'agents.task.start' || row.call.tool === 'agents.task.read') {
