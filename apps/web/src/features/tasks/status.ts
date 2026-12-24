@@ -94,7 +94,13 @@ const failureGuidance: Record<TaskFailureReason, { label: string; recovery: stri
 };
 
 type TaskState = Pick<TaskSummary, 'status' | 'pauseReason'> &
-  Partial<Pick<TaskSummary, 'failureReason' | 'waitingOn'>>;
+  Partial<Pick<TaskSummary, 'failureReason' | 'waitingOn' | 'question'>>;
+
+export const taskShownStatus = (task: TaskState): TaskSummary['status'] =>
+  task.status === 'completed' && task.question ? 'waiting-clarification' : task.status;
+
+const questionRecovery =
+  'The agent needs your answer. Read its question below, then answer it in the task to continue.';
 
 const browserGuidance = {
   label: 'Needs you in the browser',
@@ -110,9 +116,10 @@ function guidance(task: TaskState) {
 }
 
 export function taskStatusLabel(task: TaskState) {
-  return guidance(task)?.label ?? taskStatusLabels[task.status];
+  return guidance(task)?.label ?? taskStatusLabels[taskShownStatus(task)];
 }
 
 export function taskNextStep(task: TaskState) {
+  if (task.status === 'completed' && task.question) return questionRecovery;
   return guidance(task)?.recovery ?? taskNextSteps[task.status];
 }

@@ -271,7 +271,31 @@ for (const lifecycle of ['deleted', 'archived']) {
   });
 }
 
-test('runs for assigned rows are named after the row, with or without a task key', { timeout: 60000 }, async t => {
+const assignedRun = ({ table, key, title }, index = 0) => ({
+  title,
+  prompt: `You are Fern, assigned to a row in the table "${table}" (${key}table ${randomUUID()}, row ${randomUUID()}). Work on it now, on behalf of the member who assigned it.\n\nRow fields:\n- Title: ${title}\n- Status: Open\n\nThe row thread is empty.`,
+  task: taskSummarySchema.parse({
+    id: randomUUID(),
+    agentId: randomUUID(),
+    agentLifecycle: 'archived',
+    activationId: randomUUID(),
+    definitionRevision: 'b'.repeat(64),
+    parentTaskId: null,
+    delegationDepth: 0,
+    generation: 0,
+    status: 'completed',
+    skills: [],
+    scope: [],
+    limits: { toolCalls: 100, activeMilliseconds: 300000, credits: 100 },
+    flowId: randomUUID(),
+    activeMilliseconds: '1000',
+    toolCalls: 0,
+    createdAt: `2026-10-0${5 - index}T09:00:00Z`,
+    cost: { chargedCreditUnits: '0', heldCreditUnits: '0' },
+  }),
+});
+
+async function assignedRunsPage(t, runs) {
   const server = await startBuiltApp();
   t.after(() => server.close());
   const browser = await chromium.launch(builderBrowserOptions());
@@ -285,46 +309,24 @@ test('runs for assigned rows are named after the row, with or without a task key
     ['/v1/google-workspace/availability', { configured: false }],
     [`${base}/google-workspace`, { status: 'disconnected' }],
   ]);
-  const runs = [
-    { table: 'Tasks', key: 'task TUL-042, ', title: 'Renew the venue contract' },
-    { table: 'Leads', key: '', title: 'Call back the florist' },
-    { table: 'The "big" list', key: 'task TUL-1043, ', title: 'Order spring bulbs' },
-  ].map(({ table, key, title }, index) => ({
-    title,
-    prompt: `You are Fern, assigned to a row in the table "${table}" (${key}table ${randomUUID()}, row ${randomUUID()}). Work on it now, on behalf of the member who assigned it.\n\nRow fields:\n- Title: ${title}\n- Status: Open\n\nThe row thread is empty.`,
-    task: taskSummarySchema.parse({
-      id: randomUUID(),
-      agentId: randomUUID(),
-      agentLifecycle: 'archived',
-      activationId: randomUUID(),
-      definitionRevision: 'b'.repeat(64),
-      parentTaskId: null,
-      delegationDepth: 0,
-      generation: 0,
-      status: 'completed',
-      skills: [],
-      scope: [],
-      limits: { toolCalls: 100, activeMilliseconds: 300000, credits: 100 },
-      flowId: randomUUID(),
-      activeMilliseconds: '1000',
-      toolCalls: 0,
-      createdAt: `2026-10-0${5 - index}T09:00:00Z`,
-      cost: { chargedCreditUnits: '0', heldCreditUnits: '0' },
-    }),
-  }));
   await page.route('**/v1/**', async route => {
     if (await serveWorkspaceShellEvent(route, fixture.workspace)) return;
     const request = route.request();
     const path = new URL(request.url()).pathname;
     const send = (json: unknown) => route.fulfill({ json });
     if (path === `${base}/agent-tasks`) return send({ tasks: runs.map(run => run.task), nextCursor: null });
-    for (const { task, prompt } of runs) {
+    for (const { task, prompt, reply } of runs) {
       if (path === `${base}/agent-tasks/${task.id}`) return send(task);
       if (path === `${base}/agent-tasks/${task.id}/history`)
         return send({
-          messages: [
-            { sequence: 0, generation: 0, role: 'owner', text: prompt, sources: [], createdAt: task.createdAt },
-          ],
+          messages: [prompt, ...(reply ? [reply] : [])].map((text, sequence) => ({
+            sequence,
+            generation: 0,
+            role: sequence ? 'agent' : 'owner',
+            text,
+            sources: [],
+            createdAt: task.createdAt,
+          })),
           nextCursor: null,
         });
       if (path === `${base}/agent-tasks/${task.id}/proposals`) return send({ proposals: [], nextCursor: null });
@@ -338,12 +340,42 @@ test('runs for assigned rows are named after the row, with or without a task key
     if (shell.has(path)) return send(shell.get(path));
     return route.fulfill(fixture.respond(request.method(), request.url(), request.postDataJSON()));
   });
-  await page.goto(`${server.origin}/${fixture.workspace.slug}/agent-tasks`);
+  return { page, home: `${server.origin}/${fixture.workspace.slug}` };
+}
+
+test('runs for assigned rows are named after the row, with or without a task key', { timeout: 60000 }, async t => {
+  const runs = [
+    { table: 'Tasks', key: 'task TUL-042, ', title: 'Renew the venue contract' },
+    { table: 'Leads', key: '', title: 'Call back the florist' },
+    { table: 'The "big" list', key: 'task TUL-1043, ', title: 'Order spring bulbs' },
+  ].map(assignedRun);
+  const { page, home } = await assignedRunsPage(t, runs);
+  await page.goto(`${home}/agent-tasks`);
   await page.getByRole('row').nth(3).waitFor();
   await captureBuilderScreenshot(page, 'assigned-row-runs');
   for (const { title } of runs) await page.getByRole('link', { name: title, exact: true }).waitFor();
   await page.getByRole('link', { name: runs[0].title, exact: true }).click();
   await page.getByRole('heading', { name: runs[0].title, exact: true }).waitFor();
+});
+
+test('a run that ended with a question waits for an answer and links to its form', { timeout: 60000 }, async t => {
+  const run = assignedRun({ table: 'Tasks', key: 'task TUL-042, ', title: 'Renew the venue contract' });
+  run.task.question = { taskKey: 'TUL-042' };
+  run.reply = '**Need two details**\n\nWhich venue and which date should I book?\n\n- Venue\n- Date';
+  const { page, home } = await assignedRunsPage(t, [run]);
+  await page.goto(`${home}/agent-tasks`);
+  await page.getByRole('row').filter({ hasText: 'Needs your answer' }).waitFor();
+  await page.goto(`${home}/agent-tasks/${run.task.id}`);
+  const update = page.getByRole('region', { name: 'Latest task update', exact: true });
+  await update.getByText('Which venue and which date should I book?', { exact: true }).waitFor();
+  await captureBuilderScreenshot(page, 'run-question');
+  await update.getByRole('status').filter({ hasText: 'Needs your answer' }).waitFor();
+  await update.getByRole('heading', { name: 'Question', exact: true }).waitFor();
+  assert.equal(await page.getByText('Completed', { exact: true }).count(), 0);
+  assert.match(
+    await update.getByRole('link', { name: 'Answer in the task', exact: true }).getAttribute('href'),
+    /\/tasks\/TUL-042$/,
+  );
 });
 
 test('task outcomes come first and connected-tool controls match the task state', { timeout: 180000 }, async t => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseClarificationBlock } from '../dist/task-clarifications.js';
+import { parseClarificationBlock, readableClarification } from '../dist/task-clarifications.js';
 import {
   taskClarificationAnswerInputSchema,
   taskClarificationDraftSchema,
@@ -84,4 +84,42 @@ test('taskClarificationAnswerInputSchema accepts valid field answers and rejects
     answers: { '123-invalid': 'value' },
   });
   assert.equal(badKey.success, false);
+});
+
+test('a run message shows the question in words and never the clarification markup', () => {
+  const draft = {
+    title: 'Need two details',
+    summary: 'Which venue and which date should I book?',
+    fields: [
+      { id: 'venue', kind: 'text', label: 'Venue', description: 'The name or address' },
+      { id: 'date', kind: 'text', label: 'Date' },
+    ],
+  };
+  const question =
+    '**Need two details**\n\nWhich venue and which date should I book?\n\n- Venue: The name or address\n- Date';
+  const fenced = `CLARIFICATION:\n\`\`\`json\n${JSON.stringify(draft, null, 2)}\n\`\`\``;
+  assert.equal(
+    readableClarification(`I checked the thread.\n\n${fenced}\nSTATUS: waiting for details`),
+    `I checked the thread.\nSTATUS: waiting for details\n\n${question}`,
+  );
+  assert.equal(readableClarification(`**CLARIFICATION:** ${JSON.stringify(draft)}`), question);
+  assert.equal(readableClarification('All done, opened the PR.'), 'All done, opened the PR.');
+});
+
+test('a broken clarification block leaves only the readable text around it', () => {
+  const unreadable = 'The agent asked for more details, but its question could not be read.';
+  const cases = [
+    ['CLARIFICATION:\n```json\n{not valid json\n```', unreadable],
+    [
+      'Checked it.\nCLARIFICATION:\n```json\n{"title":"A","fields":[]}\n```\nTell me more.',
+      'Checked it.\n\nTell me more.',
+    ],
+    ['Checked it.\nCLARIFICATION: {"title":"A } b","fields":[{"id":"a"}]}', 'Checked it.'],
+    [
+      'Checked it.\nCLARIFICATION:\n```json\n{"title":"A",\n"summary":"B"\n\nTell me more.',
+      'Checked it.\n\nTell me more.',
+    ],
+    ['Checked it.\nCLARIFICATION: Which venue should I book?', 'Checked it.\n\nWhich venue should I book?'],
+  ];
+  for (const [reply, expected] of cases) assert.equal(readableClarification(reply), expected);
 });

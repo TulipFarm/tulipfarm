@@ -28,6 +28,7 @@ import type { ReadState } from '@/features/tables/request-state';
 import {
   taskApi,
   taskCredits,
+  taskShownStatus,
   taskStatusLabel,
   taskStatusStates,
   taskNextStep,
@@ -142,18 +143,13 @@ export function AgentTasksPage() {
                     </DataListCell>
                     <DataListCell>
                       <div className="space-y-1.5">
-                        <Badge
-                          variant={
-                            task.status === 'completed'
-                              ? 'success'
-                              : task.status === 'pending'
-                                ? 'secondary'
-                                : task.status === 'failed'
-                                  ? 'destructive'
-                                  : 'warning'
-                          }
-                        >
-                          <Status state={taskStatusStates[task.status]} size="sm" tooltip={false} aria-hidden="true" />
+                        <Badge variant={taskBadgeVariant(taskShownStatus(task))}>
+                          <Status
+                            state={taskStatusStates[taskShownStatus(task)]}
+                            size="sm"
+                            tooltip={false}
+                            aria-hidden="true"
+                          />
                           {taskStatusLabel(task)}
                         </Badge>
                         {task.status === 'paused' && (
@@ -509,8 +505,8 @@ function TaskHeading({ workspaceId, task, actions }: { workspaceId: string; task
         {actions && <div className="flex shrink-0 flex-wrap gap-2">{actions}</div>}
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-muted-foreground">
-        <Badge variant={taskBadgeVariant(task.status)}>
-          <Status state={taskStatusStates[task.status]} size="sm" tooltip={false} aria-hidden="true" />
+        <Badge variant={taskBadgeVariant(taskShownStatus(task))}>
+          <Status state={taskStatusStates[taskShownStatus(task)]} size="sm" tooltip={false} aria-hidden="true" />
           {wait.label}
         </Badge>
         {identity.state.kind === 'ready' && (
@@ -583,12 +579,13 @@ function TaskStageAndActions({
     task.activity.find(item => item.status === 'running') ?? task.activity.find(item => item.status !== 'completed');
   const activeMs = Number(task.activeMilliseconds);
   const canReply = task.agentLifecycle === 'active' && taskAcceptsMessage(task.status);
+  const shown = taskShownStatus(task);
   const stageTone =
-    task.status === 'failed'
+    shown === 'failed'
       ? 'border-l-2 border-l-destructive bg-card'
-      : task.status === 'waiting-approval' || task.status === 'waiting-clarification' || task.status === 'paused'
+      : shown === 'waiting-approval' || shown === 'waiting-clarification' || shown === 'paused'
         ? 'border-l-2 border-l-warning bg-card'
-        : task.status === 'pending'
+        : shown === 'pending'
           ? 'border-l-2 border-l-info bg-card'
           : 'bg-card';
   const stageDescription =
@@ -627,7 +624,7 @@ function TaskStageAndActions({
                     {activeMs > 0 ? ` · ${duration(activeMs)} active` : ''}
                   </span>
                 </div>
-                <ExecutionStageBar phase={executionPhaseFromRun(task.status)} hasCompletedSteps={completedSteps > 0} />
+                <ExecutionStageBar phase={executionPhaseFromRun(shown)} hasCompletedSteps={completedSteps > 0} />
                 {activeStep && task.status !== 'completed' && task.status !== 'failed' && (
                   <p className="text-sm font-medium">
                     {activeStep.status === 'running' ? 'Working on: ' : 'Paused on: '}
@@ -645,11 +642,24 @@ function TaskStageAndActions({
                 {latestUpdate && (
                   <div className="space-y-1 border-t pt-3">
                     <h3 className="text-xs font-medium text-muted-foreground">
-                      {task.status === 'completed' ? 'Result' : 'Latest update'}
+                      {shown === 'completed' ? 'Result' : task.question ? 'Question' : 'Latest update'}
                     </h3>
                     <GitHubChatResponse workspaceId={workspaceId} chatId={taskId} task>
                       {latestUpdate}
                     </GitHubChatResponse>
+                  </div>
+                )}
+                {task.question?.taskKey && (
+                  <div>
+                    <Button
+                      size="sm"
+                      nativeButton={false}
+                      render={
+                        <Link to="/$workspaceSlug/tasks/$key" params={{ workspaceSlug, key: task.question.taskKey }} />
+                      }
+                    >
+                      Answer in the task
+                    </Button>
                   </div>
                 )}
                 {task.status === 'failed' && (

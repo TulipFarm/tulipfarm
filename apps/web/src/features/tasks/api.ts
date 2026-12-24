@@ -11,7 +11,7 @@ import {
 import { apiOrigin } from '@/lib/auth';
 import { jsonResponse, readJson } from '@/lib/http';
 import { TableRequestError } from '@/features/tables/request-state';
-export { taskStatusLabels, taskStatusLabel, taskStatusStates, taskNextStep } from './status';
+export { taskShownStatus, taskStatusLabels, taskStatusLabel, taskStatusStates, taskNextStep } from './status';
 
 export type TaskSummary = z.infer<typeof taskSummarySchema>;
 export const taskListSchema = z.object({ tasks: z.array(taskSummarySchema), nextCursor: z.string().nullable() });
