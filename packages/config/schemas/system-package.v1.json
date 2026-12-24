@@ -1850,7 +1850,6 @@
                     "maximum": 86400000
                   },
                   "credits": {
-                    "default": 200,
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 200000
@@ -2244,7 +2243,6 @@
                               "maximum": 86400000
                             },
                             "credits": {
-                              "default": 200,
                               "type": "integer",
                               "minimum": 1,
                               "maximum": 200000
@@ -4281,8 +4279,142 @@
                           "const": "human"
                         },
                         "prompt": {
-                          "type": "string",
-                          "minLength": 1
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "const": "template"
+                                },
+                                "template": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "values": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9_]{0,47}$"
+                                  },
+                                  "additionalProperties": {
+                                    "oneOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "kind": {
+                                            "type": "string",
+                                            "const": "literal"
+                                          },
+                                          "value": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "number"
+                                              },
+                                              {
+                                                "type": "boolean"
+                                              },
+                                              {
+                                                "type": "null"
+                                              },
+                                              {
+                                                "type": "array",
+                                                "items": {
+                                                  "$ref": "#/$defs/__schema0"
+                                                }
+                                              },
+                                              {
+                                                "type": "object",
+                                                "propertyNames": {
+                                                  "type": "string"
+                                                },
+                                                "additionalProperties": {
+                                                  "$ref": "#/$defs/__schema0"
+                                                }
+                                              }
+                                            ],
+                                            "$ref": "#/$defs/__schema0"
+                                          }
+                                        },
+                                        "required": ["kind", "value"],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "kind": {
+                                            "type": "string",
+                                            "const": "input"
+                                          },
+                                          "path": {
+                                            "maxItems": 16,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string",
+                                              "maxLength": 100
+                                            }
+                                          }
+                                        },
+                                        "required": ["kind", "path"],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "kind": {
+                                            "type": "string",
+                                            "const": "step"
+                                          },
+                                          "step": {
+                                            "type": "string",
+                                            "pattern": "^[a-z][a-z0-9_]{0,47}$"
+                                          },
+                                          "path": {
+                                            "maxItems": 16,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string",
+                                              "maxLength": 100
+                                            }
+                                          }
+                                        },
+                                        "required": ["kind", "step", "path"],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "kind": {
+                                            "type": "string",
+                                            "const": "trigger"
+                                          },
+                                          "path": {
+                                            "maxItems": 1,
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string",
+                                              "enum": ["id", "kind"]
+                                            }
+                                          }
+                                        },
+                                        "required": ["kind", "path"],
+                                        "additionalProperties": false
+                                      }
+                                    ]
+                                  }
+                                }
+                              },
+                              "required": ["kind", "template", "values"],
+                              "additionalProperties": false
+                            }
+                          ]
                         },
                         "timeoutSeconds": {
                           "type": "integer",
@@ -4783,7 +4915,6 @@
                               "maximum": 86400000
                             },
                             "credits": {
-                              "default": 200,
                               "type": "integer",
                               "minimum": 1,
                               "maximum": 200000

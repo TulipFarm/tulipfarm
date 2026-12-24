@@ -15,6 +15,16 @@ async function send(f, chatId, text = 'Continue') {
   });
   return { workspaceId: f.workspace.id, conversationId: chatId, turnId: turn.turnId, generation: 0 };
 }
+async function createTable(f) {
+  const teamId = randomUUID(),
+    tableId = randomUUID();
+  await f.db.platform.query(`INSERT INTO ${f.table('tf_teams')} (id,name) VALUES ($1,$2)`, [teamId, teamId]);
+  await f.db.platform.query(
+    `INSERT INTO ${f.table('tf_table_catalog')} (id,owning_team_id,physical_table,display_name,target_revision) VALUES ($1,$2,$3,'Source','revision')`,
+    [tableId, teamId, `r_${tableId.replaceAll('-', '')}`],
+  );
+  return tableId;
+}
 const results = async f =>
   (
     await f.db.platform.query(
@@ -61,8 +71,8 @@ test('queued B inherits completed A lineage despite physical message order, with
   try {
     const chatId = randomUUID(),
       otherId = randomUUID();
-    const tableId = randomUUID(),
-      otherTableId = randomUUID();
+    const tableId = await createTable(f),
+      otherTableId = await createTable(f);
     for (const id of [chatId, otherId])
       await f.store.create(f.workspace.id, f.workspace.userId, { chatId: id, commandId: randomUUID() });
     const other = await send(f, otherId, 'Other request');
@@ -96,7 +106,7 @@ test('queued B inherits completed A lineage despite physical message order, with
       ],
     ]);
     const expected = [
-      { kind: 'private-conversation', conversationId: chatId },
+      { kind: 'private-conversation', conversationId: chatId, snapshot: true },
       { kind: 'table', tableId },
     ];
     assert.deepEqual(
@@ -110,7 +120,7 @@ test('queued B inherits completed A lineage despite physical message order, with
       (await f.store.history(f.workspace.id, f.workspace.userId, chatId)).messages.map(
         message => message.parts[0].text,
       ),
-      ['A', 'B', 'C', 'A answer', 'B summary'],
+      ['A', 'A answer', 'B', 'B summary', 'C'],
     );
     assert.deepEqual(
       (await executor.due(f.workspace.id)).filter(work => work.conversationId === chatId),
@@ -126,7 +136,7 @@ test('answers persist lineage atomically, inherit sources after runtime restart,
   let restarted;
   try {
     const chatId = randomUUID(),
-      tableId = randomUUID();
+      tableId = await createTable(f);
     await f.store.create(f.workspace.id, f.workspace.userId, { chatId, commandId: randomUUID() });
     const work = await send(f, chatId);
     const executor = createConversationExecutor(f.runtime, async () => ({
@@ -139,7 +149,7 @@ test('answers persist lineage atomically, inherit sources after runtime restart,
     assert.equal(await executor.process(work), 'completed');
     assert.equal(await executor.process(work), 'idle');
     const expected = [
-      { kind: 'private-conversation', conversationId: chatId },
+      { kind: 'private-conversation', conversationId: chatId, snapshot: true },
       { kind: 'table', tableId },
     ];
     assert.deepEqual(await results(f), [{ turn_id: work.turnId, sources: expected, publication: 'private' }]);
@@ -275,7 +285,7 @@ test('source receipt failure rolls back the answer and the next attempt publishe
     assert.deepEqual(await results(f), [
       {
         turn_id: work.turnId,
-        sources: [{ kind: 'private-conversation', conversationId: chatId }],
+        sources: [{ kind: 'private-conversation', conversationId: chatId, snapshot: true }],
         publication: 'private',
       },
     ]);
@@ -323,7 +333,9 @@ test('a question card adds no unknown lineage to later replies in the chat', asy
     const [resumed] = await executor.due(w.id);
     assert.equal(await executor.process(resumed), 'completed');
     assert.equal(await executor.process(await send(f, chatId, 'Make it Wednesday')), 'completed');
-    assert.deepEqual((await results(f)).at(-1).sources, [{ kind: 'private-conversation', conversationId: chatId }]);
+    assert.deepEqual((await results(f)).at(-1).sources, [
+      { kind: 'private-conversation', conversationId: chatId, snapshot: true },
+    ]);
   } finally {
     await f.close();
   }
@@ -355,6 +367,85 @@ test('a recommended choice keeps a clean label and its recommended flag', async 
       { id: 'mon', label: 'Monday', recommended: true },
       { id: 'tue', label: 'Tuesday' },
     ]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('links to items saved in a reply use each item’s name', async () => {
+  const f = await conversationFixture();
+  try {
+    const chatId = randomUUID();
+    await f.store.create(f.workspace.id, f.workspace.userId, { chatId, commandId: randomUUID() });
+    const work = await send(f, chatId, 'Set up my workspace');
+    const items = [
+      { action: 'create-table', name: 'Owners', link: 'Open Owners' },
+      { action: 'create-table', name: 'Pets [2026](x)\n*', link: 'Open Pets \\[2026\\]\\(x\\) \\*' },
+      { action: 'create-agent', name: 'Front desk', link: 'Open Front desk' },
+      { action: 'create-skill', name: 'Book a visit', link: 'Open Book a visit' },
+      { action: 'create-workflow', name: 'Daily recap', link: 'Open Daily recap' },
+      { action: 'create-workflow', name: null, link: 'Open workflow' },
+    ].map(item => ({ ...item, id: randomUUID(), callId: randomUUID() }));
+    const url = item => `/clinic/${item.action.slice(7)}s/${item.id}`;
+    const saveItems = async () => {
+      const client = f.db.databaseAdmin;
+      await client.query('BEGIN; SET LOCAL session_replication_role=replica');
+      for (const [index, item] of items.entries()) {
+        await client.query(
+          `INSERT INTO ${f.table('tf_action_review_receipts')}(call_id,conversation_id,turn_id,action,revision,result,input_digest,created_at)
+             VALUES($1,$2,$3,$4,1,$5,$6,now()+$7*interval '1 second')`,
+          [
+            item.callId,
+            chatId,
+            work.turnId,
+            item.action,
+            {
+              url: url(item),
+              ...(item.action === 'create-table' && { tableId: item.id }),
+              ...(item.action === 'create-skill' && { skillName: item.name }),
+            },
+            'a'.repeat(64),
+            index,
+          ],
+        );
+        if (item.action === 'create-table') {
+          await client.query(
+            `INSERT INTO ${f.table('tf_table_catalog')}(id,owning_team_id,physical_table,display_name,target_revision) VALUES($1,$2,$3,$4,$5)`,
+            [item.id, randomUUID(), `t_${index}`, item.name, 'a'.repeat(40)],
+          );
+          await client.query(
+            `INSERT INTO ${f.table('tf_table_proposal_receipts')}(proposal_id,table_id,attempt,receipt) VALUES($1,$2,0,'{"status":"completed"}')`,
+            [item.callId, item.id],
+          );
+        } else if (item.name && item.action !== 'create-skill')
+          await client.query(
+            `INSERT INTO ${f.table('tf_chat_authoring_drafts')}(id,conversation_id,turn_id,membership_id,user_id,proposal,digest,sources)
+               VALUES($1,$2,$3,$4,$5,$6,$7,'[]')`,
+            [
+              item.callId,
+              chatId,
+              work.turnId,
+              f.workspace.membershipId,
+              f.workspace.userId,
+              { kind: item.action.slice(7), targetId: item.id, input: { definition: { name: item.name } } },
+              'a'.repeat(64),
+            ],
+          );
+      }
+      await client.query('COMMIT');
+    };
+    assert.equal(
+      await createConversationExecutor(f.runtime, async () => {
+        await saveItems();
+        return { text: 'All set.', sources: [] };
+      }).process(work),
+      'completed',
+    );
+    const history = await f.store.history(f.workspace.id, f.workspace.userId, chatId);
+    assert.deepEqual(
+      history.messages.at(-1).parts.map(part => part.text),
+      ['All set.', ...items.map(item => `[${item.link}](${url(item)})`)],
+    );
   } finally {
     await f.close();
   }

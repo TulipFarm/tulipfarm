@@ -158,6 +158,35 @@ test('condition steps say whether the condition held and which steps ran or were
   );
 });
 
+test('a declined run names who declined it and where it stopped', () => {
+  const step = {
+    stepId: 'confirm_row',
+    ordinal: 0,
+    status: 'completed' as const,
+    output: { approved: false, comment: 'No' },
+    prompt: 'Add it?',
+    dueAt: null,
+    respondedBy: { id: 'm', userId: 'u', name: 'Mia Member' },
+  };
+  const run = { source: 'row', status: 'declined', error: null, input: {} } as const;
+  assert.equal(
+    runNote({ ...run, steps: [step] }),
+    'Mia Member declined the request at confirm row. No later steps ran.',
+  );
+  assert.equal(
+    runNote({ ...run, steps: [{ ...step, output: { withheld: 'source-access' }, respondedBy: null }] }),
+    'The request was declined at confirm row. No later steps ran.',
+  );
+  const kept = { ...step, stepId: 'add_row', ordinal: 1, output: { note: 'kept' }, prompt: null, respondedBy: null };
+  assert.equal(
+    runNote({ ...run, steps: [step, kept] }),
+    'Mia Member declined the request at confirm row. No later steps ran.',
+    'a resumed run can keep later steps from the run it continues',
+  );
+  assert.equal(stepStatusLabel('declined', 'completed', true), 'Declined');
+  assert.equal(stepStatusLabel('declined', 'completed', false), 'Completed');
+});
+
 test('a step still waiting when its run ended is labelled by how the run ended', () => {
   assert.equal(stepStatusLabel('waiting', 'waiting'), 'Waiting');
   assert.equal(stepStatusLabel('failed', 'waiting'), 'Failed');

@@ -71,6 +71,7 @@ try {
   const validations = [];
   const translation = { connected: true, status: { status: 404, json: { error: 'translation-not-found' } } };
   const translations = [];
+  let workspaceGate = null;
   await page.route('**/v1/**', async route => {
     const request = route.request(),
       path = new URL(request.url()).pathname;
@@ -81,7 +82,13 @@ try {
         user: { id: 'ada', name: 'Ada', email: 'ada@example.com' },
       };
     else if (path === '/v1/workspaces') json = [workspace];
-    else if (path === '/v1/workspaces/acme') json = workspace;
+    else if (path === '/v1/workspaces/acme') {
+      if (workspaceGate) {
+        workspaceGate.requested.resolve();
+        await workspaceGate.released.promise;
+      }
+      json = workspace;
+    } else if (path.endsWith('/tables')) json = { tables: [], nextCursor: null };
     else if (path.endsWith('/model-catalog')) json = chatCatalog;
     else if (path.endsWith('/governance/me'))
       json = {
@@ -207,6 +214,60 @@ try {
     0,
     'Lost access still reads as lost access',
   );
+
+  const typeWhileCommitting = async (field, committed, typed, holdFor = 0) => {
+    const held = { requested: Promise.withResolvers(), released: Promise.withResolvers() };
+    await field.waitFor();
+    workspaceGate = held;
+    await field.fill(committed);
+    await held.requested.promise;
+    await field.fill(typed);
+    await delay(holdFor);
+    workspaceGate = null;
+    held.released.resolve();
+  };
+  const settled = (field, expected) =>
+    page
+      .waitForFunction(
+        ([element, value]) =>
+          (new URL(location.href).searchParams.get('q') ?? '') === value.trim() && element.value === value,
+        [field, expected],
+        { timeout: 5000 },
+      )
+      .catch(() => null);
+  const expectSearch = async (field, expected, message) => {
+    await settled(await field.elementHandle(), expected);
+    await delay(400);
+    assert.deepEqual(
+      { typed: await field.inputValue(), searched: new URL(page.url()).searchParams.get('q') ?? '' },
+      { typed: expected, searched: expected.trim() },
+      message,
+    );
+  };
+
+  await page.goto(`${origin}/acme/tables/${tableId}?where=${encodeURIComponent(applied)}`);
+  await searchButton.click();
+  const rowSearch = page.getByRole('searchbox', { name: 'Search rows', exact: true });
+  await typeWhileCommitting(rowSearch, 'De', 'Dental ');
+  await expectSearch(rowSearch, 'Dental ', 'A late search never overwrites newer typing');
+  await searchButton.getByText('“Dental”', { exact: false }).waitFor();
+  await typeWhileCommitting(rowSearch, 'Dentist', 'Dental');
+  await expectSearch(rowSearch, 'Dental', 'Typing back to the earlier search wins over a late search');
+
+  await page.goto(`${origin}/acme/tables`);
+  const tableSearch = page.getByRole('searchbox', { name: 'Search tables', exact: true });
+  await typeWhileCommitting(tableSearch, 'pa', 'patients');
+  await expectSearch(tableSearch, 'patients', 'The table list keeps newer typing');
+  await page.getByRole('link', { name: 'Tables', exact: true }).first().click();
+  await expectSearch(tableSearch, '', 'Leaving the search resets the box');
+  await page.goBack();
+  await expectSearch(tableSearch, 'patients', 'Back restores the earlier search');
+  await page.getByRole('button', { name: 'Clear search', exact: true }).last().click();
+  await expectSearch(tableSearch, '', 'Clear search empties the box');
+  await typeWhileCommitting(tableSearch, 'owners', '', 400);
+  await expectSearch(tableSearch, '', 'Clearing while a search lands keeps the box empty');
+  await page.evaluate(() => history.pushState(null, '', '?q=owners'));
+  await expectSearch(tableSearch, 'owners', 'An abandoned search never blocks a later link to it');
 
   assert.deepEqual(errors, []);
   console.log(

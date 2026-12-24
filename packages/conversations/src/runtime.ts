@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import {
   AccessDenied,
+  TurnSuperseded,
   SourceAuthorizationUnavailable,
   currentMember,
   deferRemoteSourceChecks,
@@ -14,6 +15,7 @@ import {
   withRemoteSourceCheckMemo,
   type AuthorizationTransaction,
 } from '@tulipfarm/access';
+import { escapeMarkdown } from '@tulipfarm/memory-core/parser/tokens';
 import { requireCredits, CreditsExhausted, CreditAttemptAlreadyDispatched } from '@tulipfarm/workspace-storage/credits';
 import { commonCompatibility, workspaceSchemaPending } from '@tulipfarm/workspace-storage/runtime';
 import { modelFallbackCode, modelFallbackCodePrefix } from './contracts.ts';
@@ -86,7 +88,10 @@ import {
   failedStages,
   fenceSchema,
   filesLeaseRenewMs,
+  finishTurn,
   head,
+  replyCancelled,
+  saveStatusReply,
   loadRootConversation,
   modelFailureSchema,
   needsGeneratedTitle,
@@ -110,6 +115,7 @@ import {
   turnFilesDeadlineMs,
   type AnswerLayout,
   type ConversationPlanning,
+  type EndedReply,
   type ConversationReply,
   type ConversationReplyOutcome,
   type ConversationRuntime,
@@ -154,6 +160,11 @@ export {
   type ResumeExternalAction,
   type ResumeMcpAction,
 } from './runtime-helpers.ts';
+
+const endedReplyText: Record<EndedReply, string> = {
+  'turn-superseded': 'This reply stopped because you sent a newer message.',
+  'plan-budget': 'This reply stopped because the plan reached its budget.',
+};
 
 export function createConversationExecutor(
   runtime: ConversationRuntime,
@@ -770,7 +781,13 @@ export function createConversationExecutor(
             priorToolResults: source.executionSteps.flatMap(step =>
               step.output === null
                 ? []
-                : [{ call: step.call, output: protectedOutputSchema.parse(step.output).result }],
+                : [
+                    {
+                      call: step.call,
+                      output: protectedOutputSchema.parse(step.output).result,
+                      beforeRetry: step.before_retry,
+                    },
+                  ],
             ),
             readWorkspaceDirectory: async () => {
               if (!interactiveChat) return undefined;
@@ -972,8 +989,13 @@ export function createConversationExecutor(
         }
         if (tx.commonVersion >= 113 && !chat.project_id && !chat.slack && !chat.context && !chat.standalone) {
           const links = (
-            await tx.client.query<{ action: string; url: string }>(
-              `SELECT action,result->>'url' AS url
+            await tx.client.query<{ action: string; url: string; name: string | null }>(
+              `SELECT action,result->>'url' AS url,
+              CASE action
+                WHEN 'create-table' THEN (SELECT display_name FROM ${table(tx, 'tf_table_catalog')} WHERE id::text=a.result->>'tableId')
+                WHEN 'create-skill' THEN result->>'skillName'
+                ELSE (SELECT proposal#>>'{input,definition,name}' FROM ${table(tx, 'tf_chat_authoring_drafts')} WHERE id=a.call_id)
+              END AS name
             FROM ${table(tx, 'tf_action_review_receipts')} a WHERE conversation_id=$1 AND turn_id=$2 AND result ? 'url'
             AND (action<>'create-table' OR EXISTS (
               SELECT 1 FROM ${table(tx, 'tf_table_proposal_receipts')} published WHERE published.proposal_id=a.call_id
@@ -982,16 +1004,17 @@ export function createConversationExecutor(
               [fence.conversationId, fence.turnId],
             )
           ).rows;
-          for (const { action, url } of links) {
+          for (const { action, url, name } of links) {
             if (
               !/^\/[a-zA-Z0-9_%.-]+\/(?:tables|agents|skills|workflows)\/[a-f0-9-]{36}$/.test(url) ||
               [...result, ...(layout ? [layoutText(layout)] : [])].some(part => part.includes(url))
             )
               continue;
+            const label = escapeMarkdown(name?.replace(/\s+/g, ' ').trim() ?? '') || action.slice(7);
             await tx.client.query(
               `INSERT INTO ${table(tx, 'tf_conversation_parts')}(conversation_id,message_id,ordinal,kind,text)
               VALUES ($1,$2,$3,'text',$4)`,
-              [fence.conversationId, messageId, ordinal++, `[Open ${action.slice(7)}](${url})`],
+              [fence.conversationId, messageId, ordinal++, `[Open ${label}](${url})`],
             );
           }
         }
@@ -1045,7 +1068,6 @@ export function createConversationExecutor(
     creditFailure = false,
     modelFailure?: ModelFailure,
     denied = false,
-    planningFailure?: 'plan-budget',
     cause?: string,
     onTitle?: TitleListener,
   ): Promise<'retry' | 'failed' | 'stale'> {
@@ -1069,7 +1091,6 @@ export function createConversationExecutor(
       const exhausted =
         creditFailure ||
         denied ||
-        planningFailure !== undefined ||
         (modelFailure !== undefined && terminalModelFailures.has(modelFailure)) ||
         (cause !== undefined && terminalReplyCauses.has(cause)) ||
         turn.attempts >= attemptLimit(modelFailure);
@@ -1078,15 +1099,14 @@ export function createConversationExecutor(
         [
           turn.id,
           exhausted ? 'failed' : 'queued',
-          planningFailure ??
-            (creditFailure
-              ? 'credits-exhausted'
-              : (modelFailure ??
-                (denied
-                  ? cause === 'source-changed' || cause === 'source-limit'
-                    ? cause
-                    : 'access-denied'
-                  : (cause ?? (exhausted ? 'attempts-exhausted' : 'transient-failure'))))),
+          creditFailure
+            ? 'credits-exhausted'
+            : (modelFailure ??
+              (denied
+                ? cause === 'source-changed' || cause === 'source-limit'
+                  ? cause
+                  : 'access-denied'
+                : (cause ?? (exhausted ? 'attempts-exhausted' : 'transient-failure')))),
           Math.min(30, 2 ** turn.attempts),
         ],
       );
@@ -1101,6 +1121,38 @@ export function createConversationExecutor(
       return exhausted ? 'failed' : 'retry';
     });
     if (result === 'failed' && title) onTitle?.(title.titleRevision, title.generation);
+    return result;
+  }
+
+  async function endReply(
+    fence: ReplyFence,
+    ended: EndedReply,
+    onTitle?: TitleListener,
+  ): Promise<'completed' | 'stale'> {
+    let titleRevision: number | undefined;
+    const result = await finalTransaction(fence, async tx => {
+      titleRevision = undefined;
+      const chat = await root(tx, fence);
+      if (!chat) return 'stale';
+      const turn = await head(tx, fence.conversationId);
+      if (
+        !turn ||
+        turn.id !== fence.turnId ||
+        turn.generation !== fence.generation ||
+        turn.attempt_epoch !== fence.epoch ||
+        turn.status !== 'processing' ||
+        !turn.lease_live
+      )
+        return 'stale';
+      const plan = await planning?.finish?.(tx, fence, ended);
+      if (plan?.kind === 'continue') throw new Error('ended-plan-continued');
+      const text = plan?.text ?? endedReplyText[ended];
+      await finishTurn(tx, fence, await saveStatusReply(tx, fence, chat.next_message_sequence, text));
+      await recordConversationActivity(tx, fence.conversationId);
+      if (turn.accepted_sequence === 1 && needsGeneratedTitle(chat)) titleRevision = chat.title_revision;
+      return 'completed';
+    });
+    if (titleRevision !== undefined) onTitle?.(titleRevision);
     return result;
   }
 
@@ -1427,29 +1479,12 @@ export function createConversationExecutor(
                           await changed(tx, work, true);
                           return 'retry';
                         }
-                        const id = randomUUID();
                         const confirmed =
                           action.status === 'sent'
                             ? 'Slack confirmed the requested action.'
                             : `Slack action ${action.status}. No automatic resend will occur.`;
                         const text = nextPlan?.text ? `${confirmed}\n\n${nextPlan.text}` : confirmed;
-                        await tx.client.query(
-                          `INSERT INTO ${table(tx, 'tf_conversation_messages')} (id,conversation_id,sequence,author_kind) VALUES ($1,$2,$3,'assistant')`,
-                          [id, work.conversationId, chat.next_message_sequence],
-                        );
-                        await tx.client.query(
-                          `INSERT INTO ${table(tx, 'tf_conversation_parts')} (conversation_id,message_id,ordinal,kind,text) VALUES ($1,$2,0,'text',$3)`,
-                          [work.conversationId, id, text],
-                        );
-                        await tx.client.query(
-                          `INSERT INTO ${table(tx, 'tf_conversation_results')} (conversation_id,turn_id,message_id,sources) VALUES ($1,$2,$3,$4)`,
-                          [
-                            work.conversationId,
-                            work.turnId,
-                            id,
-                            JSON.stringify([{ kind: 'private-conversation', conversationId: work.conversationId }]),
-                          ],
-                        );
+                        const id = await saveStatusReply(tx, work, chat.next_message_sequence, text);
                         await tx.client.query(
                           `UPDATE ${table(tx, 'tf_conversation_turns')} SET status='completed',response_message_id=$2,error_code=NULL WHERE id=$1`,
                           [work.turnId, id],
@@ -1488,38 +1523,56 @@ export function createConversationExecutor(
                 typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined,
               ) ?? (error instanceof Error ? modelErrorClass(error.message) : undefined);
             const origin = errorAttributes(error)['error.origin'];
-            log('error', 'activity', 'call_failed', {
-              operation: 'conversation.reply',
-              'error.type': errorType(error),
-              ...(code ? { 'error.code': code } : {}),
-              ...(origin ? { 'error.origin': origin } : {}),
-              'error.stage':
-                (typeof error === 'object' && error !== null ? failedStages.get(error) : undefined) ?? stage,
-              ...(error instanceof z.ZodError
-                ? { 'error.issues': error.issues.map(issue => `${issue.path.join('.')}:${issue.code}`) }
-                : {}),
-            });
-            if (code) noteChatReplyCause(code);
+            const report = (level: 'info' | 'warn' | 'error', endedCode?: EndedReply | 'reply-stopped') => {
+              const reported = endedCode ?? code;
+              log(level, 'activity', endedCode ? 'call_completed' : 'call_failed', {
+                operation: 'conversation.reply',
+                ...(endedCode ? { outcome: 'stopped' } : {}),
+                'error.type': errorType(error),
+                ...(reported ? { 'error.code': reported } : {}),
+                ...(origin ? { 'error.origin': origin } : {}),
+                'error.stage':
+                  (typeof error === 'object' && error !== null ? failedStages.get(error) : undefined) ?? stage,
+                ...(error instanceof z.ZodError
+                  ? { 'error.issues': error.issues.map(issue => `${issue.path.join('.')}:${issue.code}`) }
+                  : {}),
+              });
+              if (reported) noteChatReplyCause(reported);
+            };
+            if (!fence) {
+              report('error');
+              throw new Error('conversation-reply-unavailable');
+            }
+            const current = fence;
             const modelFailure = modelFailureSchema.safeParse(error instanceof Error ? error.message : null);
             const denied = error instanceof AccessDenied && !(error instanceof SourceAuthorizationUnavailable);
-            if (fence) {
-              try {
-                const result = await fail(
-                  fence,
-                  error instanceof CreditsExhausted,
-                  modelFailure.success ? modelFailure.data : undefined,
-                  denied,
-                  planning?.failure?.(error)?.code,
-                  replyFailureCause(error),
-                  onTitle,
-                );
-                await noteCancelled(fence, result);
-                return result;
-              } catch {
-                throw new Error('conversation-reply-unavailable');
-              }
+            const ended: EndedReply | undefined =
+              error instanceof TurnSuperseded ? 'turn-superseded' : planning?.failure?.(error)?.code;
+            let result: 'completed' | 'retry' | 'failed' | 'stale';
+            try {
+              result =
+                ended !== undefined
+                  ? await endReply(current, ended, onTitle)
+                  : await fail(
+                      current,
+                      error instanceof CreditsExhausted,
+                      modelFailure.success ? modelFailure.data : undefined,
+                      denied,
+                      replyFailureCause(error),
+                      onTitle,
+                    );
+            } catch {
+              report('error');
+              throw new Error('conversation-reply-unavailable');
             }
-            throw new Error('conversation-reply-unavailable');
+            const stopped =
+              result === 'stale' &&
+              (await transaction(current.workspaceId, tx => replyCancelled(tx, current.turnId)).catch(() => false));
+            if (result === 'completed') report('info', ended);
+            else if (stopped) report('info', 'reply-stopped');
+            else report(result === 'stale' ? 'warn' : 'error');
+            await noteCancelled(current, result);
+            return result;
           } finally {
             if (fence) await settleUnfinished(fence);
           }

@@ -354,16 +354,17 @@ export async function loadTurnContext(
           );
         const executionSteps =
           durable || continued
-            ? z
-                .array(executionStepSchema)
-                .parse(
-                  (
-                    await tx.client.query(
-                      `SELECT s.*,c.tool,c.status FROM ${table(tx, 'tf_conversation_execution_steps')} s JOIN ${table(tx, 'tf_conversation_tool_calls')} c ON c.id=s.call_id WHERE s.turn_id=$1 ORDER BY c.sequence`,
-                      [fence.turnId],
-                    )
-                  ).rows,
-                )
+            ? z.array(executionStepSchema).parse(
+                (
+                  await tx.client.query(
+                    `SELECT s.*,c.tool,c.status,
+                        EXISTS (SELECT 1 FROM ${table(tx, 'tf_conversation_commands')} m WHERE m.conversation_id=$2 AND m.operation='retry'
+                          AND m.outcome->>'turnId'=$3 AND m.created_at>c.created_at) AS before_retry
+                      FROM ${table(tx, 'tf_conversation_execution_steps')} s JOIN ${table(tx, 'tf_conversation_tool_calls')} c ON c.id=s.call_id WHERE s.turn_id=$1 ORDER BY c.sequence`,
+                    [fence.turnId, fence.conversationId, fence.turnId],
+                  )
+                ).rows,
+              )
             : [];
         if (
           priorTools.length &&

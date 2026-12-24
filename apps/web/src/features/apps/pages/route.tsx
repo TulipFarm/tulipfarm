@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Button } from '@tulipfarm/sprout/button';
 import { PageContent } from '@tulipfarm/sprout/page-content';
@@ -10,16 +9,7 @@ import { AppGate } from '../app-page';
 import { AppPreviewFrame } from '../app-preview-frame';
 import { AppOverview } from '../overview';
 
-export function LivePage({
-  app,
-  missing,
-  onRefresh,
-}: {
-  app: AppDetail;
-  slug?: string | undefined;
-  missing?: ReactNode;
-  onRefresh?: () => Promise<void>;
-}) {
+function LivePage({ app }: { app: AppDetail }) {
   const { workspace } = workspaceRoute.useRouteContext();
   if (app.kind !== 'private')
     return (
@@ -41,9 +31,7 @@ export function LivePage({
         </Button>
       </StatePanel>
     );
-  if (!app.liveRelease) {
-    return missing ? <>{missing}</> : <AppOverview app={app} onRefresh={onRefresh} />;
-  }
+  if (!app.liveRelease) return <AppOverview app={app} />;
   return (
     <div className="h-screen w-full">
       <AppPreviewFrame workspaceId={workspace.id} appId={app.id} title={app.title} mode="live" />
@@ -54,7 +42,7 @@ export function LivePage({
 export function AppHomePage() {
   return (
     <PageContent>
-      <AppGate>{(app, refresh) => <AppOverview app={app} onRefresh={refresh} />}</AppGate>
+      <AppGate>{app => <AppOverview app={app} />}</AppGate>
     </PageContent>
   );
 }
@@ -62,7 +50,7 @@ export function AppHomePage() {
 export function AppPagePage() {
   return (
     <PageContent>
-      <AppGate>{(app, refresh) => <LivePage app={app} onRefresh={refresh} />}</AppGate>
+      <AppGate>{app => <LivePage app={app} />}</AppGate>
     </PageContent>
   );
 }

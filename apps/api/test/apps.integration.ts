@@ -68,6 +68,7 @@ test('app routes answer members by role and repeat safely', { timeout: 60000 }, 
     databaseConnectionBudget: 30,
   });
   cleanup.push(() => runtime.close());
+  const setReviewMode = mode => db.platform.query(`UPDATE ${schema}.tf_action_review SET mode=$1 WHERE id=1`, [mode]);
   const started = [];
   const removed = [];
   let holdPromotion = null;
@@ -123,7 +124,7 @@ test('app routes answer members by role and repeat safely', { timeout: 60000 }, 
   assert.deepEqual(created.body.approval, { state: 'not-requested' });
   assert.equal(created.body.webAddress, null);
   const appId = created.body.id;
-  const privateViewer = (membershipId: string, id = appId) =>
+  const privateViewer = (membershipId: string, id: string) =>
     runtime.transaction(workspace.id, commonCompatibility, tx =>
       resolvePrivateAppViewer(tx, {
         workspaceId: workspace.id,
@@ -133,10 +134,8 @@ test('app routes answer members by role and repeat safely', { timeout: 60000 }, 
         mintedAt: Math.floor(Date.now() / 1000),
       }),
     );
-  assert.equal((await privateViewer(workspace.membershipId))?.appRole, 'edit');
-  assert.equal((await privateViewer(editorMembership))?.appRole, 'edit');
-  assert.equal(await privateViewer(readerMembership), null);
-  assert.equal(await privateViewer(workspace.membershipId, randomUUID()), null);
+  assert.equal(await privateViewer(workspace.membershipId, appId), null);
+  assert.equal(await privateViewer(editorMembership, appId), null);
   const again = await http(editor, 'POST', '', create);
   assert.equal(again.body.id, appId);
   assert.equal(again.body.chatId, created.body.chatId);
@@ -163,10 +162,6 @@ test('app routes answer members by role and repeat safely', { timeout: 60000 }, 
     'use',
   ]);
   assert.equal((await http(reader, 'GET', `/${appId}`)).body.role, 'use');
-  assert.equal((await privateViewer(readerMembership))?.appRole, 'use');
-  await db.platform.query(`UPDATE ${schema}.tf_memberships SET removed_at=now() WHERE id=$1`, [readerMembership]);
-  assert.equal(await privateViewer(readerMembership), null);
-  await db.platform.query(`UPDATE ${schema}.tf_memberships SET removed_at=NULL WHERE id=$1`, [readerMembership]);
   const team = randomUUID();
   await db.platform.query(`INSERT INTO ${schema}.tf_teams(id,name) VALUES($1,'Purchasing')`, [team]);
   assert.deepEqual((await http(editor, 'PUT', `/${appId}/grants/team:${team}`, { role: 'use' })).body.grantee, {
@@ -183,9 +178,7 @@ test('app routes answer members by role and repeat safely', { timeout: 60000 }, 
     team,
   ]);
   assert.equal((await http(editor, 'DELETE', `/${appId}/grants/member:${readerMembership}`)).status, 204);
-  assert.equal((await privateViewer(readerMembership))?.appRole, 'use');
   assert.equal((await http(editor, 'DELETE', `/${appId}/grants/team:${team}`)).status, 204);
-  assert.equal(await privateViewer(readerMembership), null);
   assert.equal((await http(editor, 'PUT', `/${appId}/grants/member:${readerMembership}`, { role: 'use' })).status, 200);
   const forbidden = await http(reader, 'PATCH', `/${appId}`, { title: 'Mine now' });
   assert.equal(forbidden.status, 403);
@@ -283,10 +276,22 @@ test('app routes answer members by role and repeat safely', { timeout: 60000 }, 
   assert.equal(shown.body.builder, 'copy');
 
   const publish = { requestId: '33333333-3333-4333-8333-333333333333', buildId: build.id };
+  await setReviewMode('legacy');
   const unapproved = await http(editor, 'POST', `/${appId}/publish`, publish);
   assert.equal(unapproved.status, 409);
   assert.equal(unapproved.body.failure.code, 'approval-required');
   assert.equal((await http(reader, 'POST', `/${appId}/publish`, publish)).status, 403);
+
+  const rejected = await http(admin, 'POST', `/${appId}/approval`, { requestId: randomUUID(), decision: 'reject' });
+  assert.equal(rejected.body.approval.state, 'rejected');
+  await setReviewMode('auto');
+  assert.equal(
+    (await http(editor, 'POST', `/${appId}/approval-request`, { requestId: randomUUID() })).status,
+    403,
+    'asking again in Auto does not clear a rejection',
+  );
+  assert.equal((await http(editor, 'POST', `/${appId}/publish`, publish)).body.failure.code, 'approval-required');
+  await setReviewMode('legacy');
 
   const asked = await http(editor, 'POST', `/${appId}/approval-request`, {
     requestId: '44444444-4444-4444-8444-444444444444',
@@ -309,6 +314,20 @@ test('app routes answer members by role and repeat safely', { timeout: 60000 }, 
   assert.equal(approved.body.approval.state, 'approved');
   assert.equal(approved.body.approval.monthlyLimitUnits, '5000');
   assert.equal(approved.body.role, null);
+
+  await t.test('an admin without access can open an app but not edit, share or publish it', async () => {
+    assert.equal((await http(admin, 'GET', `/${appId}`)).body.role, null);
+    const self = `/${appId}/grants/member:${workspace.membershipId}`;
+    for (const [method, path, body] of [
+      ['PATCH', `/${appId}`, { title: 'Changed by an admin' }],
+      ['GET', `/${appId}/grants`],
+      ['PUT', self, { role: 'edit' }],
+      ['POST', `/${appId}/publish`, { ...publish, requestId: randomUUID() }],
+    ]) {
+      const refused = await http(admin, method, path, body);
+      assert.deepEqual([refused.status, refused.body.failure.code], [403, 'forbidden'], `${method} ${path}`);
+    }
+  });
 
   const published = await http(editor, 'POST', `/${appId}/publish`, publish);
   assert.equal(published.status, 202);
@@ -427,151 +446,45 @@ test('app routes answer members by role and repeat safely', { timeout: 60000 }, 
     [appId],
   );
 
-  await t.test('a private app publishes, lists and restores versions through the release routes', async () => {
-    const created = await http(editor, 'POST', '', {
-      requestId: randomUUID(),
-      kind: 'private',
-      title: 'Deal Desk',
-    });
-    const privateId = created.body.id;
-    const pages = text => ({
-      pages: [
-        {
-          id: 'home',
-          slug: 'home',
-          title: 'Home',
-          sources: [],
-          actions: [],
-          surface: [
-            {
-              version: '1.0',
-              createSurface: {
-                surfaceId: 'home',
-                catalogId: 'tulipfarm/apps@1',
-                components: [{ id: 'root', component: 'Text', text }],
-              },
-            },
-          ],
-        },
-      ],
-    });
-    const saveDraft = async definition =>
-      Number(
-        (
-          await db.platform.query(
-            `UPDATE ${schema}.tf_app_drafts SET definition = $2, revision = revision + 1 WHERE app_id = $1
-               RETURNING revision`,
-            [privateId, JSON.stringify(definition)],
-          )
-        ).rows[0].revision,
-      );
-    const liveText = async () =>
-      (
-        await db.platform.query(
-          `SELECT v.definition FROM ${schema}.tf_app_versions v JOIN ${schema}.tf_apps a ON a.live_version_id = v.id
-             WHERE a.id = $1`,
-          [privateId],
-        )
-      ).rows[0].definition.pages[0].surface[0].createSurface.components[0].text;
-    assert.equal(
-      (await http(editor, 'PUT', `/${privateId}/grants/member:${readerMembership}`, { role: 'use' })).status,
-      200,
-    );
-
-    const first = { requestId: randomUUID(), revision: await saveDraft(pages('Open deals')) };
-    const published = await http(editor, 'POST', `/${privateId}/publish`, first);
-    assert.equal(published.status, 200);
-    assert.equal(published.body.operation.kind, 'publish');
-    assert.equal(published.body.operation.status, 'switched');
-    assert.equal(published.body.version.number, 1);
-    assert.equal(published.body.version.live, true);
-    assert.equal(published.body.version.staged, true);
-    assert.equal(published.body.version.publishedBy, editorMembership);
-    const repeated = await http(editor, 'POST', `/${privateId}/publish`, first);
-    assert.equal(repeated.body.version.id, published.body.version.id);
-
-    const listed = await http(editor, 'GET', `/${privateId}/releases`);
-    const second = await http(editor, 'POST', `/${privateId}/publish`, {
-      requestId: randomUUID(),
-      revision: await saveDraft(pages('Closed deals')),
-      generation: listed.body.generation,
-    });
-    assert.equal(second.body.version.number, 2);
-    assert.equal(await liveText(), 'Closed deals');
-
-    const overtaken = await http(editor, 'POST', `/${privateId}/publish`, {
-      requestId: randomUUID(),
-      revision: await saveDraft(pages('Lost deals')),
-      generation: listed.body.generation,
-    });
-    assert.equal(overtaken.status, 409);
-    assert.equal(overtaken.body.failure.code, 'superseded');
-    const stale = await http(editor, 'POST', `/${privateId}/publish`, { requestId: randomUUID(), revision: 1 });
-    assert.equal(stale.status, 409);
-    assert.equal(stale.body.failure.code, 'stale-draft');
-
-    const readerList = await http(reader, 'GET', `/${privateId}/releases`);
-    assert.equal(readerList.status, 200);
-    assert.equal(readerList.body.generation, 2);
-    assert.deepEqual(
-      readerList.body.releases.map(({ number, live, staged }) => ({ number, live, staged })),
-      [
-        { number: 2, live: true, staged: true },
-        { number: 1, live: false, staged: true },
-      ],
-    );
-    const readerPublish = await http(reader, 'POST', `/${privateId}/publish`, {
-      requestId: randomUUID(),
-      revision: await saveDraft(pages('Reader deals')),
-    });
-    assert.equal(readerPublish.status, 403);
-    assert.equal(readerPublish.body.failure.code, 'forbidden');
-    const readerRestore = await http(reader, 'POST', `/${privateId}/rollback`, {
-      requestId: randomUUID(),
-      releaseId: published.body.version.id,
-    });
-    assert.equal(readerRestore.status, 403);
-
-    const invalid = await http(editor, 'POST', `/${privateId}/publish`, {
-      requestId: randomUUID(),
-      revision: await saveDraft({ pages: [] }),
-    });
-    assert.equal(invalid.status, 422);
-    assert.deepEqual(invalid.body, {
-      failure: {
-        name: 'AppFailure',
-        code: 'definition-invalid',
-        message: 'Fix the listed issues, then publish',
-      },
-      issues: [{ path: '/pages', message: 'Too small: expected array to have >=1 items' }],
-    });
-    assert.equal(
-      (await http(editor, 'POST', `/${privateId}/publish`, { requestId: randomUUID(), buildId: randomUUID() })).status,
-      400,
-    );
-
-    assert.equal((await http(editor, 'DELETE', `/${privateId}/grants/member:${readerMembership}`)).status, 204);
-    const restored = await http(editor, 'POST', `/${privateId}/rollback`, {
-      requestId: randomUUID(),
-      releaseId: published.body.version.id,
-    });
-    assert.equal(restored.status, 200);
-    assert.equal(restored.body.operation.kind, 'rollback');
-    assert.equal(restored.body.operation.status, 'switched');
-    assert.equal(restored.body.version.number, 3);
-    assert.equal(restored.body.version.digest, published.body.version.digest);
-    assert.equal(await liveText(), 'Open deals');
-    assert.deepEqual(
-      (await http(editor, 'GET', `/${privateId}/releases`)).body.releases.map(({ number, live }) => [number, live]),
-      [
-        [3, true],
-        [2, false],
-        [1, false],
-      ],
-    );
-    assert.deepEqual((await http(editor, 'GET', `/${privateId}/grants`)).body.grants, [
-      { grantee: { kind: 'member', membershipId: editorMembership }, role: 'edit', grantedBy: editorMembership },
+  await t.test('a private app resolves each viewer by their current access', async () => {
+    const created = await http(editor, 'POST', '', { requestId: randomUUID(), kind: 'private', title: 'Stock Desk' });
+    const id = created.body.id;
+    const member = `/${id}/grants/member:${readerMembership}`;
+    const team = randomUUID();
+    await db.platform.query(`INSERT INTO ${schema}.tf_teams(id,name) VALUES($1,'Stock')`, [team]);
+    await db.platform.query(`INSERT INTO ${schema}.tf_member_teams(membership_id,team_id) VALUES($1,$2)`, [
+      readerMembership,
+      team,
     ]);
-    assert.equal((await http(reader, 'GET', `/${privateId}/releases`)).status, 404);
+    assert.equal(await privateViewer(workspace.membershipId, id), null, 'nothing is live before the first publish');
+    const build = 'e'.repeat(64);
+    const release = randomUUID();
+    await db.platform.query(
+      `INSERT INTO ${schema}.tf_app_builds(id,app_id,commit,recipe,builder,status,manifest_digest,requested_by)
+       VALUES($1,$2,$3,'{}','test','succeeded',$4,$5)`,
+      [build, id, 'c'.repeat(40), 'd'.repeat(64), editorMembership],
+    );
+    await db.platform.query(
+      `INSERT INTO ${schema}.tf_app_releases(id,app_id,number,build_id,commit,manifest_digest,published_by)
+       VALUES($1,$2,1,$3,$4,$5,$6)`,
+      [release, id, build, 'c'.repeat(40), 'd'.repeat(64), editorMembership],
+    );
+    await db.platform.query(`UPDATE ${schema}.tf_apps SET live_release_id=$2 WHERE id=$1`, [id, release]);
+    assert.equal((await privateViewer(workspace.membershipId, id))?.appRole, 'edit');
+    assert.equal((await privateViewer(editorMembership, id))?.appRole, 'edit');
+    assert.equal(await privateViewer(readerMembership, id), null);
+    assert.equal(await privateViewer(workspace.membershipId, randomUUID()), null);
+
+    assert.equal((await http(editor, 'PUT', member, { role: 'use' })).status, 200);
+    assert.equal((await privateViewer(readerMembership, id))?.appRole, 'use');
+    await db.platform.query(`UPDATE ${schema}.tf_memberships SET removed_at=now() WHERE id=$1`, [readerMembership]);
+    assert.equal(await privateViewer(readerMembership, id), null);
+    await db.platform.query(`UPDATE ${schema}.tf_memberships SET removed_at=NULL WHERE id=$1`, [readerMembership]);
+
+    assert.equal((await http(editor, 'PUT', `/${id}/grants/team:${team}`, { role: 'use' })).status, 200);
+    assert.equal((await http(editor, 'DELETE', member)).status, 204);
+    assert.equal((await privateViewer(readerMembership, id))?.appRole, 'use');
+    assert.equal((await http(editor, 'DELETE', `/${id}/grants/team:${team}`)).status, 204);
+    assert.equal(await privateViewer(readerMembership, id), null);
   });
 });

@@ -75,8 +75,27 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   return { db, w, runtime, chatId, drafts, tool, approve, table: name => qualified(w.names.schema, name) };
 }
 
-test('chat archives and restores agents only after the human approves one card', async t => {
+test('Auto archives and restores an agent without a card', async t => {
+  const { db, w, runtime, tool, table } = await setup(t);
+  const { agentId } = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+  assert.equal((await tool({ tool: 'agents.archive', agentIds: [agentId] })).error, 'agent-delete-required');
+  await db.platform.query(
+    `INSERT INTO ${table('tf_agent_person_grants')} (agent_id,membership_id,permission) VALUES ($1,$2,'delete')`,
+    [agentId, w.membershipId],
+  );
+  const listed = () =>
+    createSavedAgentService(runtime)
+      .list(w.id, w.userId)
+      .then(page => page.agents.some(agent => agent.id === agentId));
+  assert.equal((await tool({ tool: 'agents.archive', agentIds: [agentId] })).status, 'applied');
+  assert.equal(await listed(), false);
+  assert.equal((await tool({ tool: 'agents.restore', agentIds: [agentId] })).status, 'applied');
+  assert.equal(await listed(), true);
+});
+
+test('chat archives and restores agents only after the human approves one card in Ask', async t => {
   const { db, w, runtime, chatId, drafts, tool, approve, table } = await setup(t);
+  await db.platform.query(`UPDATE ${table('tf_action_review')} SET mode='legacy' WHERE id=1`);
   const agents = createSavedAgentService(runtime);
   const first = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
   const second = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
@@ -238,3 +257,107 @@ test('chat archives and restores workspace skills only after approval, and refus
   assert.deepEqual(await listed(false), [qualify, digest].sort());
   assert.deepEqual(await listed(true), []);
 });
+
+for (const telemetryRuntime of ['chat', 'slack'])
+  test(`${telemetryRuntime} lists an agent drafted in a teammate's private chat without retaining that chat`, async t => {
+    const { db, w, runtime, chatId, table } = await setup(t);
+    const own = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+    const theirs = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+    await db.platform.query(
+      `INSERT INTO ${table('tf_agent_person_grants')} (agent_id,membership_id,permission) VALUES ($1,$2,'delete')`,
+      [own.agentId, w.membershipId],
+    );
+    const teammate = { userId: randomUUID(), membershipId: randomUUID() };
+    await db.platform.query(`INSERT INTO ${table('tf_memberships')} (id,user_id,role) VALUES ($1,$2,'member')`, [
+      teammate.membershipId,
+      teammate.userId,
+    ]);
+    const chats = createConversations(runtime),
+      theirChat = randomUUID();
+    await chats.create(w.id, teammate.userId, { chatId: theirChat, commandId: randomUUID() });
+    const drafting = await chats.send(w.id, teammate.userId, theirChat, {
+      messageId: randomUUID(),
+      commandId: randomUUID(),
+      parts: [{ kind: 'text', text: 'Set up an agent.' }],
+    });
+    const command = (
+      await db.platform.query(
+        `UPDATE ${table('tf_agent_commands')} c SET accepted_revision=a.saved_revision FROM ${table('tf_agents')} a
+        WHERE a.id=c.agent_id AND a.id=$1 RETURNING c.id`,
+        [theirs.agentId],
+      )
+    ).rows[0].id;
+    const draftId = randomUUID();
+    await db.platform.query(
+      `INSERT INTO ${table('tf_conversation_tool_calls')} (id,conversation_id,turn_id,sequence,tool,status) VALUES ($1,$2,$3,1,'agents.draft','completed')`,
+      [draftId, theirChat, drafting.turnId],
+    );
+    await db.platform.query(
+      `INSERT INTO ${table('tf_chat_authoring_drafts')} (id,conversation_id,turn_id,membership_id,user_id,proposal,digest,sources) VALUES ($1,$2,$3,$4,$5,'{}',$6,$7)`,
+      [
+        draftId,
+        theirChat,
+        drafting.turnId,
+        teammate.membershipId,
+        teammate.userId,
+        'a'.repeat(64),
+        JSON.stringify([
+          { kind: 'private-conversation', conversationId: theirChat },
+          { kind: 'private-conversation', conversationId: chatId },
+        ]),
+      ],
+    );
+    await db.platform.query(
+      `INSERT INTO ${table('tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$3,'{}',$4)`,
+      [
+        draftId,
+        teammate.membershipId,
+        randomUUID(),
+        JSON.stringify({ kind: 'agent', receipt: { commandId: command } }),
+      ],
+    );
+    async function turn(work) {
+      const sent = await chats.send(w.id, w.userId, chatId, {
+        messageId: randomUUID(),
+        commandId: randomUUID(),
+        parts: [{ kind: 'text', text: 'Which agents do we have?' }],
+      });
+      let output;
+      const executor = createConversationExecutor(runtime, async ({ executeTool }) => {
+        output = await work((call, sources) =>
+          executeTool(
+            call.tool,
+            false,
+            context => createChatTools(context.runtime, { telemetryRuntime }).invokeWithSources(context, call),
+            sources,
+            call,
+          ),
+        );
+        return { text: 'Done.', sources: [] };
+      });
+      await executor.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 });
+      return output;
+    }
+
+    const { listed, archive } = await turn(async call => {
+      const listed = await call({ tool: 'agents.list' }, []);
+      return { listed, archive: await call({ tool: 'agents.archive', agentIds: [own.agentId] }, listed.sources) };
+    });
+    assert.deepEqual(listed.result.agents?.map(agent => agent.id).sort(), [own.agentId, theirs.agentId].sort());
+    assert.deepEqual(
+      new Set(listed.sources.map(source => source.agentId ?? source.conversationId)),
+      new Set([own.agentId, chatId]),
+      'sources the reader can use stay attached, and the hidden chat does not',
+    );
+    assert.ok(archive.result.draftId, 'listing leaves the rest of the turn able to draft');
+
+    await db.platform.query(`UPDATE ${table('tf_chat_authoring_drafts')} SET sources=$2 WHERE id=$1`, [
+      draftId,
+      JSON.stringify([
+        { kind: 'private-conversation', conversationId: theirChat },
+        { kind: 'table-rows', tableId: randomUUID(), revision: 'a'.repeat(40) },
+      ]),
+    ]);
+    const refused = await turn(call => call({ tool: 'agents.list' }, []));
+    assert.equal(refused.result.agents, undefined, 'any other source the reader cannot use still refuses the list');
+  });

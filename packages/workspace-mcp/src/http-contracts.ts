@@ -121,10 +121,6 @@ export function createWorkspaceMcpHttpContracts<Id extends z.ZodType<string>>(op
 
   const catalogSchema = obj({
     source: z.literal('Official MCP Registry'),
-    snapshotVersion: z.string(),
-    syncedAt: time.nullable(),
-    stale: z.boolean(),
-    nextCursor: z.string().nullable(),
     entries: strict ? z.array(catalogEntrySchema).max(100) : z.array(catalogEntrySchema),
   });
 

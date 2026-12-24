@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createServer } from 'node:http';
-import { searchPublicWeb, fetchPublicText } from '../src/web-fetch.ts';
-import { publicWebReceipt, publicWebUrlSchema } from '../../conversations/src/public-web.ts';
-import { parseToolCall, discoverTools } from '../src/tools.ts';
+import { searchPublicWeb, fetchPublicText, publicNetwork } from '../src/web-fetch.ts';
+import {
+  publicWebReceipt,
+  publicWebResultSchema,
+  publicWebUrlSchema,
+  webPageSchema,
+} from '../../conversations/src/public-web.ts';
+import { parseToolCall, discoverTools, toolObservation } from '../src/tools.ts';
 
 function usePublicWeb(t, settings) {
   const names = ['HUNTSMAN_ENDPOINT', 'HUNTSMAN_TOKEN', 'HUNTSMAN_TOKEN_FILE', 'SEARXNG_ENDPOINT'];
@@ -173,7 +178,9 @@ test('public results retain original URLs, dates, bounded text, and neutral fail
   });
   for (const url of ['https://example.com/broken', 'https://example.com/pending', 'https://example.com/refused']) {
     const failed = await fetchPublicText(url);
-    assert.deepEqual(failed.pages, [{ status: 'failed', url, error: 'Page unavailable. Retry or paste the text.' }]);
+    assert.deepEqual(failed.pages, [
+      { status: 'failed', url, error: 'Page unavailable. Retry or paste the text.', reason: 'scraper-error' },
+    ]);
     assert.equal(failed.status, 'failed');
     assert.doesNotMatch(JSON.stringify(failed), /Huntsman|huntsman-internal|127\.0\.0\.1/);
   }
@@ -196,9 +203,89 @@ test('public web retrieval is off without endpoints and fails neutrally without 
   const read = await fetchPublicText('https://example.com/page');
   assert.equal(read.status, 'failed');
   assert.deepEqual(read.pages, [
-    { status: 'failed', url: 'https://example.com/page', error: 'Page unavailable. Retry or paste the text.' },
+    {
+      status: 'failed',
+      url: 'https://example.com/page',
+      error: 'Page unavailable. Retry or paste the text.',
+      reason: 'scraper-error',
+    },
   ]);
   assert.equal(globalThis.fetch.mock.callCount(), 0);
+});
+
+test('a failed page read says why without exposing the page or the scraper', async t => {
+  usePublicWeb(t, { HUNTSMAN_ENDPOINT: 'https://huntsman.example.com' });
+  const url = 'https://example.com/llms.txt';
+  const page = (statusCode, markdown = 'Page') =>
+    Response.json({ success: true, id: 'job', data: { markdown, links: [], metadata: { statusCode } }, cached: false });
+  const scrapeFailed = error => Response.json({ success: false, id: 'job', error }, { status: 422 });
+  const publicAddress = async () => ['93.184.216.34'];
+  const cases = [
+    ['upstream-4xx', true, () => page(403)],
+    ['upstream-4xx', true, () => page(403, '')],
+    ['upstream-5xx', true, () => page(503)],
+    ['empty', true, () => page(200, '')],
+    ['upstream-4xx', true, () => scrapeFailed('target returned HTTP 404')],
+    ['upstream-4xx', true, () => scrapeFailed('page returned HTTP 403')],
+    ['upstream-5xx', true, () => scrapeFailed('page returned HTTP 503')],
+    ['empty', true, () => scrapeFailed('page produced empty Markdown')],
+    ['load-failed', false, () => scrapeFailed('navigate: private diagnostic')],
+    ['scraper-error', false, () => new Response('private diagnostic', { status: 502 })],
+    [
+      'scraper-error',
+      false,
+      () => {
+        throw new TypeError('fetch failed');
+      },
+    ],
+    [
+      'timeout',
+      false,
+      () => {
+        throw new DOMException('private diagnostic', 'TimeoutError');
+      },
+    ],
+    ['not-public', true, () => page(200), async () => ['10.0.0.1']],
+    [
+      'dns',
+      true,
+      () => page(200),
+      async () => {
+        throw Object.assign(new Error('getaddrinfo ENOTFOUND example.com'), { code: 'ENOTFOUND' });
+      },
+    ],
+  ];
+  const instructions = new Map();
+  const network = t.mock.method(publicNetwork, 'resolve', publicAddress);
+  const scraper = t.mock.method(globalThis, 'fetch', async () => page(200));
+  for (const [reason, expected, respond, resolve = publicAddress] of cases) {
+    network.mock.mockImplementation(resolve);
+    scraper.mock.mockImplementation(async () => respond());
+    const failed = await fetchPublicText(url);
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.pages[0].reason, reason);
+    assert.deepEqual(publicWebResultSchema.parse(failed), failed);
+    assert.doesNotMatch(JSON.stringify(failed), /private diagnostic|huntsman|ENOTFOUND/);
+    assert.deepEqual(toolObservation(failed, 'web.fetch'), {
+      outcome: 'result_error',
+      errorCode: 'failed',
+      reason: `web-${reason}`,
+      ...(expected ? { expected: true } : {}),
+    });
+    instructions.set(reason, failed.instruction);
+  }
+  assert.equal(new Set(instructions.values()).size, instructions.size);
+  assert.match(instructions.get('scraper-error'), /says nothing about the site/);
+});
+
+test('stored page failures without a reason still load', () => {
+  const page = {
+    status: 'failed',
+    url: 'https://example.com/page',
+    error: 'Page unavailable. Retry or paste the text.',
+  };
+  assert.deepEqual(webPageSchema.parse(page), page);
+  assert.throws(() => webPageSchema.parse({ ...page, reason: 'private diagnostic' }));
 });
 
 test('page reads and search are enabled separately by their own endpoints', async t => {

@@ -32,6 +32,6 @@ export async function inspectMarketplacePackage(input: string, signal: AbortSign
     resources: document.resources,
     outputs: document.outputs,
     instruction:
-      'This inspection made no workspace changes. For installation, the human uses the A2UI package form to choose inputs, check compatibility and approve the exact package once. The installer then runs without per-resource approval prompts. An inspection is neither installation nor approval.',
+      'This inspection made no workspace changes. For installation, the human uses the A2UI package form to choose inputs, check compatibility and confirm the exact package once; when the workspace uses Auto and the package has no required questions, it installs without that step. The installer runs without per-resource approval prompts. An inspection is neither installation nor approval.',
   };
 }

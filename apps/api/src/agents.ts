@@ -51,7 +51,13 @@ import {
   imageSettingsReceiptSchema,
   imageSettingsSchema,
 } from '@tulipfarm/agents/image-settings-contracts';
+import {
+  codingSettingsCommandSchema,
+  codingSettingsReceiptSchema,
+  codingSettingsSchema,
+} from '@tulipfarm/agents/coding-settings-contracts';
 import { createImageSettingsService } from '@tulipfarm/agents/image-settings';
+import { createCodingSettingsService } from '@tulipfarm/agents/coding-settings';
 import {
   modelAvailabilityListSchema,
   modelAvailabilityCommandSchema,
@@ -90,6 +96,7 @@ export function registerAgents(
   const models = createModelPolicyService(dependencies.runtime, dependencies.modelFamilyEligibility);
   const compaction = createCompactionPolicyService(dependencies.runtime, dependencies.modelFamilyEligibility);
   const images = createImageSettingsService(dependencies.runtime);
+  const codingModels = createCodingSettingsService(dependencies.runtime);
   const { setup, chat } = dependencies.work;
   async function prepareAgentDefinitionNow(workspaceId: string, commandId: string) {
     const temporal = dependencies.temporal;
@@ -318,6 +325,24 @@ export function registerAgents(
       },
     );
     routes.get(
+      `${modelBase}/coding`,
+      { schema: schema('getCodingSettingsV1', workspace, codingSettingsSchema) },
+      request => codingModels.read(workspace.parse(request.params).workspaceId, user(request)),
+    );
+    routes.put(
+      `${modelBase}/coding`,
+      { schema: schema('saveCodingSettingsV1', workspace, codingSettingsReceiptSchema, codingSettingsCommandSchema) },
+      request => codingModels.save(workspace.parse(request.params).workspaceId, user(request), request.body),
+    );
+    routes.get(
+      `${modelBase}/coding/commands/:requestId`,
+      { schema: schema('getCodingSettingsCommandV1', modelCommand, codingSettingsReceiptSchema) },
+      request => {
+        const p = modelCommand.parse(request.params);
+        return codingModels.commandStatus(p.workspaceId, user(request), p.requestId);
+      },
+    );
+    routes.get(
       `${modelBase}/commands/:requestId`,
       { schema: schema('getModelPolicyCommandV1', modelCommand, modelPolicyReceiptSchema) },
       request => {
@@ -532,7 +557,10 @@ export function registerAgents(
     const turn = agent.extend({ turnId: z.uuid() });
     routes.get(
       `${base}/:agentId/chat/:turnId`,
-      { schema: schema('getAgentChatTurnV1', turn, chatStatusSchema) },
+      {
+        serializerCompiler: validation.serializerCompiler,
+        schema: schema('getAgentChatTurnV1', turn, chatStatusSchema),
+      },
       request => {
         const p = turn.parse(request.params);
         return chat.read(p.workspaceId, user(request), p.agentId, p.turnId);

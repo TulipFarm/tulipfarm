@@ -69,6 +69,7 @@ test('an app chat edits its app in a draft that only a finished turn saves', { t
   const plainChat = await chat(owner, null);
 
   const builds = [];
+  let runHarness;
   const apps = createAppEditing(runtime, {
     repositories: appRepositories({ root: join(root, 'cache'), storage: objects.storage }),
     async requestBuild({ appId: id, commit, requestedBy }) {
@@ -89,6 +90,7 @@ test('an app chat edits its app in a draft that only a finished turn saves', { t
       });
       return queued.id;
     },
+    runHarness: input => runHarness(input),
     buildPollMs: 10,
   });
   const write = (on, path, content) => apps.invoke(on, { tool: 'apps.files.write', path, content });
@@ -226,5 +228,27 @@ test('an app chat edits its app in a draft that only a finished turn saves', { t
     assert.notEqual(finished.saved, head);
     assert.deepEqual(await read(helperChat, 'late.html'), { path: 'late.html', content: '<p>Late</p>' });
     assert.deepEqual(await read(helperChat, 'later.html'), { path: 'later.html', content: '<p>Later</p>' });
+  });
+
+  await t.test('a coding run that failed without changing the app reports why and builds nothing', async () => {
+    const before = await apps.invoke(ownerChat, { tool: 'apps.status' });
+    const built = builds.length;
+    runHarness = async ({ initialBundle }) => ({
+      status: 'failed',
+      harness: 'codex',
+      summary: 'App turn finished.',
+      changedFiles: [],
+      commitSha: before.draft.commit,
+      buildPassed: false,
+      usage: { inputTokens: 1, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 },
+      bundle: initialBundle,
+      error: 'Codex exited with code 1.',
+    });
+    const result = await apps.invoke(ownerChat, { tool: 'apps.code.run', prompt: 'Add a chart' });
+    assert.equal(result.status, 'failed');
+    assert.equal(result.error, 'Codex exited with code 1.');
+    assert.equal(result.usage.inputTokens, 1);
+    assert.equal(builds.length, built);
+    assert.deepEqual(await apps.invoke(ownerChat, { tool: 'apps.status' }), before);
   });
 });

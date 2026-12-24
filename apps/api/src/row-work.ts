@@ -20,6 +20,7 @@ import {
   inboxPushSchema,
   inboxSlackInputSchema,
   inboxSlackSchema,
+  mentionableSchema,
   reminderInputSchema,
   remindersSchema,
   rowAttachmentsInputSchema,
@@ -280,6 +281,21 @@ export function registerRowWork(
       request => {
         const p = row.parse(request.params);
         return service.thread(p.workspaceId, user(request), p.tableId, p.rowId);
+      },
+    );
+    routes.get(
+      `${base}/mentionable`,
+      {
+        logLevel: 'silent',
+        schema: {
+          operationId: 'rowMentionable',
+          params: validation.json(row),
+          response: { 200: validation.json(mentionableSchema), ...errors },
+        },
+      },
+      request => {
+        const p = row.parse(request.params);
+        return service.mentionable(p.workspaceId, user(request), p.tableId, p.rowId);
       },
     );
     routes.post(

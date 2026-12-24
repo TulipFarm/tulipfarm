@@ -26,6 +26,7 @@ import {
   type PackageValidation,
   type SystemPackageApi,
 } from '@/features/packages/api';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { systemPackageRoute, workspaceRoute } from '@/router';
 import { InstallationOutline, installationVerified, resourceTitle } from './progress';
 import { PackageSuccess, PackageSurface } from './package-surface';
@@ -216,6 +217,8 @@ export function PackageOffer({
   const [validation, setValidation] = useState<PackageValidation | null>(null);
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
+  const { workspace } = workspaceRoute.useRouteContext();
+  const review = useAutoReview(workspace.id);
   const sourceVersion = useRef(0);
   const allowNavigation = useRef(false);
   const needsTeam = document.inputs.some(input => input.kind === 'team');
@@ -224,7 +227,7 @@ export function PackageOffer({
     load: signal => api.defaultTeam(signal),
     enabled: needsTeam,
   });
-  const resolvingTeam = needsTeam && teamDefault.state.kind === 'loading';
+  const resolvingTeam = review.loading || (needsTeam && teamDefault.state.kind === 'loading');
   const defaultTeam = needsTeam && teamDefault.state.kind === 'ready' ? teamDefault.state.data : null;
   const implied = (input: SystemPackage['inputs'][number]) => !!defaultTeam && input.kind === 'team';
   const questions = document.inputs.filter(input => !implied(input));
@@ -258,14 +261,24 @@ export function PackageOffer({
     },
   );
   const busy = disabled || checking || write.state.kind === 'sending' || write.state.kind === 'uncertain';
-  async function check() {
+  const install = (checked: PackageValidation) =>
+    void write.submit({
+      requestId: chatId,
+      chatId,
+      package: document,
+      bindings: allBindings,
+      approval: { packageDigest: checked.packageDigest, inputDigest: checked.inputDigest },
+    });
+  async function check(installWhenValid = false) {
     if (busy) return;
     const version = sourceVersion.current;
     setChecking(true);
     setError('');
     try {
       const result = await api.validate({ package: document, bindings: allBindings });
-      if (version === sourceVersion.current) setValidation(result);
+      if (version !== sourceVersion.current) return;
+      setValidation(result);
+      if (installWhenValid && result.valid) install(result);
     } catch (failure) {
       if (version === sourceVersion.current)
         setError(failure instanceof Error ? failure.message : 'The package could not be checked.');
@@ -288,7 +301,7 @@ export function PackageOffer({
     setEditing(null);
     if (questions.every(input => next.includes(input.key))) {
       setStage('review');
-      void check();
+      void check(review.auto);
     }
   }
   const resourceDetails: A2uiComponent[] = document.resources.map((resource, index) => ({
@@ -340,12 +353,12 @@ export function PackageOffer({
       { id: 'start', component: 'PackageAction', action: 'start' },
     );
     actions.start = {
-      label: questions.length ? 'Continue' : 'Review installation',
+      label: questions.length ? 'Continue' : review.auto ? 'Install package' : 'Review installation',
       disabled: busy || resolvingTeam,
       run: () => {
         if (busy || resolvingTeam) return;
         setStage(questions.length ? 'questions' : 'review');
-        if (!questions.length) void check();
+        if (!questions.length) void check(review.auto);
       },
     };
   }
@@ -374,10 +387,14 @@ export function PackageOffer({
         title: checking
           ? 'Checking package and access'
           : validation?.valid
-            ? 'Ready for your approval'
+            ? review.auto
+              ? 'Installing package'
+              : 'Ready for your approval'
             : 'Not ready to install',
         text: validation?.valid
-          ? 'Approve this package and its selected inputs once. All listed resources and requested activation states will be installed without further approval prompts.'
+          ? review.auto
+            ? 'All listed resources and requested activation states are being installed.'
+            : 'Approve this package and its selected inputs once. All listed resources and requested activation states will be installed without further approval prompts.'
           : validation
             ? validation.issues.map(issue => `${issue.path}: ${issue.message}`).join('\n')
             : 'Checking compatibility and current workspace permissions before installation.',
@@ -412,20 +429,13 @@ export function PackageOffer({
       label: 'Install package',
       disabled: busy || !validation?.valid,
       run: () => {
-        if (!busy && validation?.valid)
-          void write.submit({
-            requestId: chatId,
-            chatId,
-            package: document,
-            bindings: allBindings,
-            approval: { packageDigest: validation.packageDigest, inputDigest: validation.inputDigest },
-          });
+        if (!busy && validation?.valid) install(validation);
       },
     };
     if (!checking && !validation?.valid) {
       children.push('retry');
       components.push({ id: 'retry', component: 'PackageAction', action: 'retry' });
-      actions.retry = { label: 'Check again', secondary: true, disabled: busy, run: () => void check() };
+      actions.retry = { label: 'Check again', secondary: true, disabled: busy, run: () => void check(review.auto) };
     }
   }
   if (error) {
@@ -491,6 +501,8 @@ export function Installation({
   stale: boolean;
   progress?: ReactNode;
 }) {
+  const { workspace } = workspaceRoute.useRouteContext();
+  const { auto } = useAutoReview(workspace.id);
   const changes = useFeatureChanges();
   const write = useTableWrite(
     (input: { kind: 'resume'; version: number } | { kind: 'approve'; packageDigest: string; inputDigest: string }) =>
@@ -517,7 +529,9 @@ export function Installation({
             ? 'Verified'
             : 'Verification missing'
           : !view.packageApproved
-            ? 'Ready for your approval'
+            ? auto
+              ? 'Ready to install'
+              : 'Ready for your approval'
             : statusLabels[view.status],
     },
     { id: 'plan', component: 'PackagePlan' },
@@ -553,7 +567,9 @@ export function Installation({
       {
         id: 'approval-scope',
         component: 'Text',
-        text: 'This installation was started without a whole-package approval. Approve the exact package and selected inputs once to install the remaining resources without individual prompts.',
+        text: auto
+          ? 'This installation has not finished. Install the exact package and selected inputs.'
+          : 'This installation was started without a whole-package approval. Approve the exact package and selected inputs once to install the remaining resources without individual prompts.',
       },
       {
         id: 'definitions',
@@ -567,7 +583,7 @@ export function Installation({
       { id: 'approve', component: 'PackageAction', action: 'approve' },
     );
     actions.approve = {
-      label: 'Approve package and install',
+      label: auto ? 'Install package' : 'Approve package and install',
       disabled: busy,
       run: () => {
         if (!busy)

@@ -12,10 +12,22 @@ import {
   codingRunCallSchema,
   type CodingAgent,
   type CodingRunCall,
+  type ResolvedCodingRunCall,
 } from './coding-run-contracts.ts';
+import { codingAgentOfModel } from './coding-settings-contracts.ts';
+import type { CodingPreferences } from './coding-settings.ts';
+import { codingCreditsExhaustedMessage, meteredBackend, piLogMeter, type CodingMeter } from './coding-usage.ts';
+import { piModelArgument, piModelsCommand, piSecret, type PiRoute } from './pi-route.ts';
 import type { CodingRunRecord } from './coding-run-store.ts';
 
-export { codingAgents, codingModelSchema, codingRunCallSchema, type CodingAgent, type CodingRunCall };
+export {
+  codingAgents,
+  codingModelSchema,
+  codingRunCallSchema,
+  type CodingAgent,
+  type CodingRunCall,
+  type ResolvedCodingRunCall,
+};
 export type CodingPlanProvider = 'claude' | 'chatgpt' | 'copilot';
 
 export const codingAgentProviders: Record<CodingAgent, CodingPlanProvider | null> = {
@@ -49,7 +61,13 @@ export function truncateCodingMessage(text: string, maxChars: number): string {
   return `${chars.slice(0, headChars).join('')}${truncationSeparator}${chars.slice(chars.length - tailChars).join('')}`;
 }
 
-export type CodingRunPlan = { connectionId: string; ownerMembershipId: string; token: string };
+export type CodingRunPlan = {
+  connectionId: string;
+  ownerMembershipId: string;
+  token: string;
+  piRoute?: PiRoute;
+};
+export type CodingPlanModel = { slug: string; connectionPrefix?: string | undefined };
 type PullReceipt = { number: number; url: string; headSha: string; repositoryId: number; pullRequestId: number };
 export type CodingRunPullRequestService = {
   preparePush(
@@ -67,15 +85,32 @@ export type CodingRunPullRequestService = {
     forkOwner?: string;
   }): Promise<({ ok: true } & PullReceipt) | { ok: false; message: string }>;
 };
+export const builtInPiConnection = 'built-in-pi';
+export type CodingMeterInput = {
+  workspaceId: string;
+  membershipId: string;
+  flow: { kind: 'task' | 'flow'; id: string };
+  plan: CodingRunPlan;
+  model: string | null;
+};
 export type CodingRunServices = {
   plan(
     workspaceId: string,
     membershipId: string,
     provider: CodingPlanProvider,
     preferredConnectionId?: string | null,
+    model?: CodingPlanModel | null,
   ): Promise<CodingRunPlan | null>;
+  piPlan?(
+    workspaceId: string,
+    membershipId: string,
+    model: string,
+    preferredConnectionId?: string | null,
+  ): Promise<CodingRunPlan | 'unavailable' | 'unknown-model'>;
+  preferences?(workspaceId: string, membershipId: string): Promise<CodingPreferences>;
   hasPlan(workspaceId: string, membershipId: string, provider: CodingPlanProvider): Promise<boolean>;
   builtInPiToken?(): string | null;
+  meter?(input: CodingMeterInput): CodingMeter | null;
   resolveMemoryMiB?(workspaceId: string): Promise<number | undefined>;
   resolveCpuMillis?(workspaceId: string): Promise<number | undefined>;
   github(
@@ -133,6 +168,10 @@ const summarySchema = z.object({
     .string()
     .regex(/^[a-f0-9]{40}$/)
     .optional(),
+  startSha: z
+    .string()
+    .regex(/^[a-f0-9]{40}$/)
+    .optional(),
   exitCode: z.number().int().nullable(),
   message: z.string(),
   files: z.array(z.string()),
@@ -148,8 +187,23 @@ const commands: Record<CodingAgent, string> = {
     'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; codex exec "${m[@]}" --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --output-last-message "$out/message.txt" -- "$task" >"$out/agent.log" 2>&1 </dev/null',
   copilot:
     'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; copilot "${m[@]}" --prompt="$task" --output-format json --silent --allow-all >"$out/agent.jsonl" 2>"$out/agent.log" </dev/null',
-  pi: 'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; printf %s "$task" | PI_OFFLINE=1 pi --mode json -p "${m[@]}" >"$out/agent.jsonl" 2>"$out/agent.log"',
+  pi: 'set -o pipefail; m=(); if [ -n "$model" ]; then m=(--model "$model"); fi; printf %s "$task" | PI_OFFLINE=1 pi --mode json -p "${m[@]}" 2>"$out/agent.log" | node -e "$piMeter" "$out/agent.jsonl" 2>>"$out/agent.log" && node -e "$piCheck" "$out/agent.jsonl" 2>>"$out/agent.log"',
 };
+
+const piFailureCheck = `
+let failure = null;
+for (const line of require('node:fs').readFileSync(process.argv[1], 'utf8').split('\\n')) {
+  try {
+    const { type, message } = JSON.parse(line);
+    if (type === 'message_end' && message && message.role === 'assistant')
+      failure = message.stopReason === 'error' ? message.errorMessage || 'The model request failed.' : null;
+  } catch {}
+}
+if (failure) {
+  console.error(String(failure).slice(0, 2000));
+  process.exit(1);
+}
+`;
 
 const summary = `
 const fs = require('node:fs');
@@ -209,7 +263,7 @@ else if (agent === 'pi') {
       parsed = true;
       if (event && typeof event.text === 'string' && event.text.trim()) {
         texts.push(event.text);
-      } else if (event && event.message && Array.isArray(event.message.content)) {
+      } else if (event && event.message && (event.message.role ?? 'assistant') === 'assistant' && Array.isArray(event.message.content)) {
         const joined = event.message.content
           .filter(part => part && part.type === 'text' && typeof part.text === 'string')
           .map(part => part.text)
@@ -228,6 +282,7 @@ else if (evidence && !process.argv[4]) message += '\\n\\nVerification: ' + evide
 const [diff, diffTruncated] = read('diff.patch', ${diffBytes});
 process.stdout.write(${JSON.stringify(marker)} + JSON.stringify({
   headSha: read('head.txt', 41)[0].trim() || undefined,
+  startSha: read('start.txt', 41)[0].trim() || undefined,
   stage, base: read('base.txt', 256)[0].trim(), pushed: read('pushed', 4)[0].trim() === '1', exitCode: exit === '' ? null : Number(exit), message: truncate(message, ${messageBytes}),
   files: read('files.txt', 65536)[0].split('\\n').filter(Boolean).slice(0, 500), diff, diffTruncated,
   log: stage === 'clone' ? tail('clone.log', 2048) : stage === 'push' ? tail('push.log', 2048) : tail('agent.log', 2048),
@@ -297,9 +352,17 @@ export const codingCacheEnv: Readonly<Record<string, string>> = {
   PLAYWRIGHT_BROWSERS_PATH: `${codingCacheMountPath}/playwright`,
 };
 
-export function codingRunScript(agent: CodingAgent, tokenPrefix = '') {
+export function codingRunScript(agent: CodingAgent, tokenPrefix = '', piRoute?: PiRoute) {
   const prefixLine = agent === 'copilot' ? copilotPrefixCommand(tokenPrefix) : null;
-  const prefixToken = prefixLine ? [prefixLine] : [];
+  const prefixToken = prefixLine
+    ? [prefixLine]
+    : agent === 'pi'
+      ? [
+          `  export piCheck=${shellQuote(piFailureCheck)}`,
+          `  export piMeter=${shellQuote(piLogMeter)}`,
+          ...(piRoute ? ['  export PI_CODING_AGENT_DIR="$out/pi"', `  ${piModelsCommand(piRoute)}`] : []),
+        ]
+      : [];
   const cacheDirs = Object.values(codingCacheEnv).join(' ');
   const cacheExports = Object.entries(codingCacheEnv)
     .map(([key, value]) => `${key}=${value}`)
@@ -332,6 +395,7 @@ export function codingRunScript(agent: CodingAgent, tokenPrefix = '') {
     '    git fetch --quiet --no-tags origin "refs/pull/$reviewNumber/head" && [ "$(git rev-parse FETCH_HEAD)" = "$reviewSha" ] && git checkout --quiet --detach "$reviewSha" || return 1',
     '  fi',
     '  start=$(git rev-parse HEAD) || return 1',
+    '  echo "$start" >"$out/start.txt"',
     '  git rev-parse --abbrev-ref HEAD >"$out/base.txt" || return 1',
     '  if [ -n "$pin" ] && { [ "$start" != "$pin" ] || [ "$branch" != "$push" ] || [ "$(git symbolic-ref HEAD)" != "refs/heads/$branch" ]; }; then',
     '    echo "Stale repair head or wrong branch"; return 1',
@@ -389,9 +453,10 @@ export function copilotTokenPrefix(token: string): string {
 export function codingPlanSecret(
   agent: CodingAgent,
   planToken: string,
-  options?: { readonly name?: string; readonly hosts?: readonly string[] },
+  options?: { readonly name?: string; readonly hosts?: readonly string[]; readonly piRoute?: PiRoute | undefined },
 ): ExecutionSecret {
   const name = options?.name ?? 'plan';
+  if (agent === 'pi' && options?.piRoute) return piSecret(options.piRoute, planToken, name);
   const copilotPrefix = agent === 'copilot' ? copilotTokenPrefix(planToken) : '';
   const plan: Record<CodingAgent, ExecutionSecret> = {
     'claude-code': {
@@ -430,7 +495,12 @@ export function codingPlanSecret(
   return plan[agent];
 }
 
-export function codingRunSecrets(agent: CodingAgent, planToken: string, githubToken: string): ExecutionSecret[] {
+export function codingRunSecrets(
+  agent: CodingAgent,
+  planToken: string,
+  githubToken: string,
+  piRoute?: PiRoute,
+): ExecutionSecret[] {
   const git: ExecutionSecret = {
     name: 'git',
     value: Buffer.from(`x-access-token:${githubToken}`).toString('base64'),
@@ -438,10 +508,10 @@ export function codingRunSecrets(agent: CodingAgent, planToken: string, githubTo
     header: 'Authorization',
     format: 'Basic {value}',
   };
-  return [git, codingPlanSecret(agent, planToken)];
+  return [git, codingPlanSecret(agent, planToken, piRoute ? { piRoute } : undefined)];
 }
 
-export function codingRunDigest(call: CodingRunCall, planOwnerMembershipId: string) {
+export function codingRunDigest(call: ResolvedCodingRunCall, planOwnerMembershipId: string) {
   return createHash('sha256')
     .update(
       JSON.stringify([
@@ -458,8 +528,10 @@ export function codingRunDigest(call: CodingRunCall, planOwnerMembershipId: stri
     .digest('hex');
 }
 
-export const planRequiredMessage = (agent: CodingAgent) => {
+export const planRequiredMessage = (agent: CodingAgent, model?: string | null) => {
   const provider = codingAgentProviders[agent];
+  if (!provider && model)
+    return `${codingAgentLabels[agent]} can't use the model ${model}. Choose another coding model in Settings → Models.`;
   if (!provider) {
     return `${codingAgentLabels[agent]} requires a built-in model API key configured on this deployment.`;
   }
@@ -467,18 +539,90 @@ export const planRequiredMessage = (agent: CodingAgent) => {
 };
 
 export async function resolveCodingPlan(
-  services: Pick<CodingRunServices, 'plan' | 'builtInPiToken'>,
+  services: Pick<CodingRunServices, 'plan' | 'piPlan' | 'builtInPiToken'>,
   workspaceId: string,
   membershipId: string,
   agent: CodingAgent,
   preferredConnectionId?: string | null,
+  model?: string | null,
+  options: { requireListed?: boolean; builtIn?: boolean } = {},
 ): Promise<CodingRunPlan | null> {
   const provider = codingAgentProviders[agent];
   if (!provider) {
+    if (model && services.piPlan) {
+      const found = await services.piPlan(workspaceId, membershipId, model, preferredConnectionId);
+      if (typeof found === 'object') return found;
+      if (found === 'unavailable') return null;
+    }
+    if (options.builtIn === false) return null;
     const token = services.builtInPiToken?.()?.trim();
-    return token ? { connectionId: 'built-in-pi', ownerMembershipId: membershipId, token } : null;
+    return token ? { connectionId: builtInPiConnection, ownerMembershipId: membershipId, token } : null;
+  }
+  if (model) {
+    const family = planModelOfFamily(model);
+    if (family && family.provider !== provider) return null;
+    const listed = await services.plan(workspaceId, membershipId, provider, preferredConnectionId, {
+      slug: family?.model ?? model,
+    });
+    if (listed || options.requireListed) return listed;
   }
   return services.plan(workspaceId, membershipId, provider, preferredConnectionId);
+}
+
+export type CodingChoice = { agent: CodingAgent; model: string | null; plan: CodingRunPlan | null };
+
+export async function resolveCodingChoice(
+  services: Pick<CodingRunServices, 'plan' | 'piPlan' | 'builtInPiToken' | 'preferences'>,
+  input: {
+    workspaceId: string;
+    membershipId: string;
+    agents: readonly CodingAgent[];
+    agent?: CodingAgent | null | undefined;
+    model?: string | null | undefined;
+    preferredConnectionId?: string | null | undefined;
+  },
+): Promise<CodingChoice> {
+  const { workspaceId, membershipId } = input;
+  const preferences = (await services.preferences?.(workspaceId, membershipId)) ?? {
+    defaultAgent: null,
+    agentModels: {},
+    workspaceModel: null,
+  };
+  const workspaceAgent = preferences.workspaceModel ? codingAgentOfModel(preferences.workspaceModel) : null;
+  const requested =
+    input.agent ?? (input.model && planModelOfFamily(input.model) ? codingAgentOfModel(input.model) : null);
+  const order = requested
+    ? [{ agent: requested, builtIn: true }]
+    : [
+        { agent: preferences.defaultAgent, builtIn: true },
+        { agent: workspaceAgent, builtIn: false },
+        ...codingAgents.map(agent => ({ agent, builtIn: true })),
+      ].filter(
+        (step): step is { agent: CodingAgent; builtIn: boolean } =>
+          step.agent !== null && input.agents.includes(step.agent),
+      );
+  for (const { agent, builtIn } of order) {
+    const models: { id: string | null; requireListed: boolean }[] = input.model
+      ? [{ id: input.model, requireListed: !requested }]
+      : [
+          { id: preferences.agentModels[agent] ?? null, requireListed: false },
+          { id: workspaceAgent === agent ? preferences.workspaceModel : null, requireListed: true },
+        ].filter(item => item.id !== null);
+    if (!input.model) models.push({ id: null, requireListed: false });
+    for (const { id, requireListed } of models) {
+      const plan = await resolveCodingPlan(
+        services,
+        workspaceId,
+        membershipId,
+        agent,
+        input.preferredConnectionId,
+        id,
+        { requireListed, builtIn },
+      );
+      if (plan) return { agent, model: id, plan };
+    }
+  }
+  return { agent: order[0]?.agent ?? 'pi', model: input.model ?? null, plan: null };
 }
 
 const githubRequired = {
@@ -515,22 +659,33 @@ export function createCodingRuns(
           return true;
         }
       }
-      return false;
+      return (
+        agents.includes('pi') &&
+        (await resolveCodingChoice(services, { workspaceId, membershipId, agents: ['pi'] })).plan !== null
+      );
     },
     async run(
       context: CodingRunContext,
-      call: CodingRunCall,
+      request: CodingRunCall,
     ): Promise<CodingRunWaiting | Extract<CodingRunResult, { status: 'plan-required' | 'github-account-required' }>> {
       const { workspaceId, actor, conversationId, turnId } = context;
-      if (!agents.includes(call.agent)) throw new Error('coding-run-unavailable');
-      if (call.githubSecret)
+      if (!agents.length || (request.agent && !agents.includes(request.agent)))
+        throw new Error('coding-run-unavailable');
+      if (request.githubSecret)
         return {
           status: 'github-account-required',
           instruction:
             'githubSecret is only supported in saved-agent tasks and workflow coding steps. In interactive chat, omit githubSecret to use your connected GitHub account.',
         };
-      const plan = await resolveCodingPlan(services, workspaceId, actor.membershipId, call.agent);
-      if (!plan) return { status: 'plan-required', message: planRequiredMessage(call.agent) };
+      const { agent, model, plan } = await resolveCodingChoice(services, {
+        workspaceId,
+        membershipId: actor.membershipId,
+        agents,
+        agent: request.agent,
+        model: request.model,
+      });
+      if (!plan) return { status: 'plan-required', message: planRequiredMessage(agent, model) };
+      const call: ResolvedCodingRunCall = { ...request, agent, ...(model ? { model } : {}) };
       const github = await services.github(workspaceId, actor, { conversationId, turnId }, call.githubAccount);
       if (!github) return call.githubAccount ? namedGitHubRequired(call.githubAccount) : githubRequired;
       await services.propose(
@@ -558,7 +713,7 @@ export function createCodingRuns(
       return { provider: 'coding-run', kind: 'waiting', runId: context.callId };
     },
     async execute(workspaceId: string, run: CodingRunRecord, signal?: AbortSignal): Promise<CodingRunResult> {
-      const call = codingRunCallSchema.parse({
+      const request = codingRunCallSchema.parse({
         tool: 'coding.run',
         repository: run.repository,
         task: run.task,
@@ -569,9 +724,10 @@ export function createCodingRuns(
         ...(run.pullRequest && run.completion ? { completion: run.completion } : {}),
         ...(run.title ? { title: run.title } : {}),
       });
+      const call: ResolvedCodingRunCall = { ...request, agent: run.agent };
       if (!agents.includes(call.agent)) throw new Error('coding-run-unavailable');
-      const plan = await resolveCodingPlan(services, workspaceId, run.actor.membershipId, call.agent);
-      if (!plan) return { status: 'plan-required', message: planRequiredMessage(call.agent) };
+      const plan = await resolveCodingPlan(services, workspaceId, run.actor.membershipId, call.agent, null, call.model);
+      if (!plan) return { status: 'plan-required', message: planRequiredMessage(call.agent, call.model) };
       if (codingRunDigest(call, plan.ownerMembershipId) !== run.digest)
         return {
           status: 'plan-changed',
@@ -624,7 +780,16 @@ export function createCodingRuns(
           branch: call.branch ?? null,
           agent: call.agent,
           model: call.model ?? null,
+          meter:
+            services.meter?.({
+              workspaceId,
+              membershipId: run.actor.membershipId,
+              flow: { kind: 'flow', id: run.conversationId },
+              plan,
+              model: call.model ?? null,
+            }) ?? null,
           planToken: plan.token,
+          piRoute: plan.piRoute,
           githubToken: github.token,
           ...(memoryMiB !== undefined ? { memoryMiB } : {}),
           ...(cpuMillis !== undefined ? { cpuMillis } : {}),
@@ -712,7 +877,9 @@ export type CodingJob = {
   branch: string | null;
   agent: CodingAgent;
   model?: string | null;
+  meter: CodingMeter | null;
   planToken: string;
+  piRoute?: PiRoute | undefined;
   githubToken: string;
   memoryMiB?: number | undefined;
   cpuMillis?: number | undefined;
@@ -733,6 +900,7 @@ export type CodingJobOutcome = {
   base: string | null;
   pushed: boolean;
   headSha?: string;
+  startSha?: string;
   log?: string;
 };
 
@@ -840,6 +1008,17 @@ export async function runCodingJob(
       message: 'Address pull request feedback',
       repository: job.repository,
     });
+  if (job.meter && !(await job.meter.admit()))
+    return {
+      status: 'failed',
+      message: codingCreditsExhaustedMessage,
+      files: [],
+      diff: '',
+      diffTruncated: false,
+      fullDiff: '',
+      base: null,
+      pushed: false,
+    };
   const coAuthorTrailer = publication ? await resolveCommitCoAuthorTrailer({ githubToken: job.githubToken }) : null;
   const push = publication
     ? [
@@ -853,7 +1032,7 @@ export async function runCodingJob(
     : [];
   const tokenPrefix = job.agent === 'copilot' ? copilotTokenPrefix(job.planToken) : '';
   const result = await runIsolated(
-    backend,
+    meteredBackend(backend, job.meter),
     configuration,
     {
       workspaceId: job.workspaceId,
@@ -875,7 +1054,7 @@ export async function runCodingJob(
         program: 'bash',
         args: [
           '-c',
-          codingRunScript(job.agent, tokenPrefix),
+          codingRunScript(job.agent, tokenPrefix, job.piRoute),
           'coding-run',
           job.repository,
           job.review
@@ -884,14 +1063,14 @@ export async function runCodingJob(
           repair?.branch ?? job.branch ?? '',
           job.agent,
           String(agentSeconds),
-          resolveCodingModel(job.agent, job.model),
+          job.piRoute ? piModelArgument(job.piRoute) : resolveCodingModel(job.agent, job.model),
           ...push,
           ...(job.review ? ['', '', '', '', '', '', String(job.review.number), job.review.headSha] : []),
         ],
       },
       limitMs: codingRunLimitMs,
       template: job.agent,
-      secrets: codingRunSecrets(job.agent, job.planToken, job.githubToken),
+      secrets: codingRunSecrets(job.agent, job.planToken, job.githubToken, job.piRoute),
       outputBytes,
     },
     signal,
@@ -944,6 +1123,7 @@ export async function runCodingJob(
     base: value.base || null,
     pushed: repair ? Boolean(repairedHead) : value.pushed,
     ...(repairedHead ? { headSha: repairedHead } : {}),
+    ...(value.startSha ? { startSha: value.startSha } : {}),
     ...(status === 'completed' ? {} : { log: value.log }),
   };
 }

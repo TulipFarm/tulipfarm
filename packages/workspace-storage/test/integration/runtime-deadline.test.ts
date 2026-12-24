@@ -215,7 +215,7 @@ test('pg-pool saturation records checkout timeout while the holder remains usabl
         },
         setStatus() {},
         end() {
-          completed.push({ name, ...attributes });
+          if (name.startsWith('workspace.connection.')) completed.push({ name, ...attributes });
         },
       };
     },

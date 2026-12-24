@@ -22,14 +22,15 @@ export function isCalendarAction(operation: Operation): operation is CalendarAct
 export function calendarActionTitle(operation: CalendarAction) {
   return `${operation.kind === 'calendar.events.create' ? 'Create' : operation.kind === 'calendar.events.update' ? 'Update' : 'Delete'} calendar event`;
 }
-export function calendarActionStatus(proposal: GoogleProposal) {
+export function calendarActionStatus(proposal: GoogleProposal, auto = false) {
   if (proposal.receipt)
     return { succeeded: 'Completed', failed: 'Failed', executing: 'In progress', 'outcome-unknown': 'Outcome unknown' }[
       proposal.receipt.status
     ];
   if (proposal.decision === 'reject') return 'Rejected';
   if (Date.parse(proposal.expiresAt) <= Date.now()) return 'Expired';
-  return proposal.decision === 'approve' ? 'Approved · Not yet executed' : 'Needs your approval · Nothing changed';
+  if (proposal.decision === 'approve') return 'Approved · Not yet executed';
+  return auto ? 'Not run yet · Nothing changed' : 'Needs your approval · Nothing changed';
 }
 export function CalendarActionSummary({ operation }: { operation: CalendarAction }) {
   const event = operation.kind !== 'calendar.events.delete' ? operation.event : null;
@@ -114,7 +115,7 @@ export function CalendarActionSummary({ operation }: { operation: CalendarAction
       {operation.kind === 'calendar.events.delete' && (
         <Alert variant="destructive">
           <AlertDescription>
-            Delete this exact event from this calendar. This cannot be undone here. Check the event ID before approving.
+            Delete this exact event from this calendar. This cannot be undone here. Check the event ID first.
           </AlertDescription>
         </Alert>
       )}
@@ -188,7 +189,7 @@ export function CalendarCurrentEvent({
       </Button>
       {!compact && (
         <p className="text-xs text-muted-foreground">
-          Read-only check. It never creates or resends an event. This view does not change the approved action.
+          Read-only check. It never creates or resends an event. This view does not change this action.
         </p>
       )}
     </section>

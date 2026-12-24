@@ -73,3 +73,14 @@ test('reports a new table and a change without field differences', () => {
   ]);
   assert.deepEqual(summarizeSchemaChange(definition([notesField]), definition([notesField])), ['No field changes']);
 });
+
+test('reports a unique key that keeps its id but covers different fields', () => {
+  const fields = [notesField, startField];
+  assert.deepEqual(
+    summarizeSchemaChange(
+      definition(fields, [{ id: key, fieldIds: [notes], nulls: 'distinct' }]),
+      definition(fields, [{ id: key, fieldIds: [start], nulls: 'distinct' }]),
+    ),
+    ['Added unique key on Start', 'Removed unique key on Notes'],
+  );
+});

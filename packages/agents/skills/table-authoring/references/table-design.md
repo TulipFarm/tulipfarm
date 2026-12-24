@@ -10,7 +10,7 @@ Ask at most two short questions, and only when the answer changes the shape:
 - **Ownership:** "Who handles each row? A name is enough, or should it link to a People table?"
 - **Uniqueness:** "Is anything unique, such as an order number or an email address?"
 
-If the person already said these things, or says "just make it", propose a sensible default and say which choices they can change on the review card.
+If the person already said these things, or says "just make it", propose a sensible default and say which choices they can change.
 
 ## Choose a small set of fields
 
@@ -75,4 +75,4 @@ Read the closest example with `skills.read` and `resource` before you propose. A
 - `references/example-engineering-work.md`: issues and releases, as in GitHub Issues.
 - `references/example-customer-support.md`: customers and feedback, as in Zendesk or Canny.
 
-After the card is ready, tell the person which defaults you chose, such as the status list. They can ask for changes before they approve it.
+Tell the person which defaults you chose, such as the status list, and that they can ask for changes. When a review card is waiting, they can do so before they approve it.

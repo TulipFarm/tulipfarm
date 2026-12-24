@@ -80,6 +80,7 @@ export async function requirePlanEvidence(
       undefined,
       undefined,
       'Plans tools, including plans.read, cannot prove work was completed. Remove all plans.* receipts. For each passed check, cite only successful independent checks made after this claim in this turn. Reuse valid receipts without repeating actions. If you cannot verify the result, report unknown.',
+      'own-receipt',
     );
   }
   if (
@@ -91,7 +92,7 @@ export async function requirePlanEvidence(
           (receipt.status !== 'completed' || !evidenceHasSuccessfulOutcome(receipt.tool, receipt.output.result))),
     )
   ) {
-    throw new PlanGraphError('planning-evidence');
+    throw new PlanGraphError('planning-evidence', undefined, undefined, undefined, 'receipt-unusable');
   }
   const sources = receipts.flatMap(receipt => [...receipt.sources, ...receipt.output!.sources]);
   const archivedTargets = await archivedEvidenceTargets(tx, actor, plan.chatId, sources);

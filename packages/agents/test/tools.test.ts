@@ -12,6 +12,8 @@ import {
   toolObservation,
   toolOutcome,
 } from '../src/tools.ts';
+import { formatUnpublishedTableSignal } from '../src/unpublished-table-signal.ts';
+import { telemetryErrorCode } from '@tulipfarm/observability';
 import { nativeChatTools } from '../src/native-tools.ts';
 import { createChatToolGuard } from '../src/chat-tool-guard.ts';
 import { apiCallSources, resultSources } from '../src/tool-sources.ts';
@@ -225,7 +227,7 @@ test('chat and saved agents can start bounded saved-agent tasks and read their r
     tool: 'agents.task.start',
     agentId,
     text: 'Do bounded work.',
-    limits: { toolCalls: 200, activeMilliseconds: 7200000, credits: 200 },
+    limits: { toolCalls: 200, activeMilliseconds: 7200000 },
   });
   assert.deepEqual(parseToolCall({ tool: 'agents.task.read', taskId }, { kind: 'agent', tools }), {
     tool: 'agents.task.read',
@@ -289,6 +291,16 @@ test('chat can plan work, but cannot set the plan budget, and saved agents canno
   );
 });
 
+test('a table still being created is waiting, and one that failed to be created is a failure', () => {
+  const execution = { proposalId: randomUUID(), errorCode: null, displayName: 'PRIVATE' };
+  const observed = (phase: string) =>
+    toolObservation(formatUnpublishedTableSignal(randomUUID(), { ...execution, phase }), 'schema.status');
+  assert.deepEqual(observed('applying'), { outcome: 'waiting', errorCode: 'table-still-applying' });
+  assert.deepEqual(observed('blocked'), { outcome: 'result_error', errorCode: 'table-creation-failed' });
+  for (const code of ['table-still-applying', 'table-creation-failed', 'proposal-unavailable'])
+    assert.equal(telemetryErrorCode(code), code);
+});
+
 test('tool outcomes include returned failures and waiting without using payload values as labels', () => {
   assert.deepEqual(toolObservation({ error: 'read-forbidden' }, 'github.personal.read'), {
     outcome: 'result_error',
@@ -337,6 +349,20 @@ test('tool outcomes include returned failures and waiting without using payload 
     const output = { result, sources: ['PRIVATE SOURCE'] };
     assert.equal(toolOutcome(output.result, 'mcp.call'), expected);
   }
+});
+
+test('a rejected plan report is an expected failure that names its rule', () => {
+  const rejected = { error: 'planning-evidence', reason: 'criterion-unproven', instruction: 'PRIVATE' };
+  assert.deepEqual(toolObservation(rejected, 'plans.report'), {
+    outcome: 'result_error',
+    errorCode: 'planning-evidence',
+    reason: 'plan-criterion-unproven',
+    expected: true,
+  });
+  assert.deepEqual(toolObservation({ error: 'planning-budget' }, 'plans.report'), {
+    outcome: 'result_error',
+    errorCode: 'planning-budget',
+  });
 });
 
 test('returned tool failures the chat shows as failed are result_error with a bounded code', () => {

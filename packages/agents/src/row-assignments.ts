@@ -19,7 +19,7 @@ import {
 import { lockTask } from './task-approval-gate.ts';
 import { recordsTaskFailure } from './task-pause.ts';
 import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
-import { agentDefinitionSchema, defaultTaskLimits } from './contracts.ts';
+import { agentDefinitionSchema, defaultTaskLimits, type taskLimitsSchema } from './contracts.ts';
 import { resolveTaskWaitingRecipients } from './escalation-recipients.ts';
 import {
   completionGate,
@@ -40,7 +40,7 @@ import {
   type WaitConditionSpec,
 } from './wait-conditions.ts';
 
-const runLimits = defaultTaskLimits;
+const cappedRunCredits = 200;
 const creditUnit = '1000000000000';
 const defaultAgentConcurrency = 3;
 const defaultWorkspaceConcurrency = 10;
@@ -72,7 +72,7 @@ type Starter = (
     requestId: string;
     agentId: string;
     text: string;
-    limits: typeof runLimits;
+    limits: z.infer<typeof taskLimitsSchema>;
     sources: RowFileSource[];
   },
   tableId: string,
@@ -952,7 +952,7 @@ export function createRowAssignments(options: {
         userId: string;
         requestId: string;
         text: string;
-        credits: number;
+        credits: number | undefined;
         sources: RowFileSource[];
       }[] = [];
       const startedToday = new Map<string, number>();
@@ -1010,9 +1010,10 @@ export function createRowAssignments(options: {
         perAgent.set(row.agent_id, (perAgent.get(row.agent_id) ?? 0) + 1);
         total += 1;
         startedToday.set(row.agent_id, (startedToday.get(row.agent_id) ?? 0) + 1);
-        const credits = Math.floor(Math.min(runLimits.credits, agentLeft, workspaceLeft));
-        creditsToday.set(row.agent_id, (creditsToday.get(row.agent_id) ?? 0) + credits);
-        workspaceCredits += credits;
+        const creditsLeft = Math.min(agentLeft, workspaceLeft);
+        const credits = creditsLeft === Infinity ? undefined : Math.floor(Math.min(cappedRunCredits, creditsLeft));
+        creditsToday.set(row.agent_id, (creditsToday.get(row.agent_id) ?? 0) + (credits ?? 0));
+        workspaceCredits += credits ?? 0;
         await tx.client.query(
           `UPDATE ${relation(tx, 'tf_row_assignments')} SET run_state='working',reason=NULL,pending_wakes=0,updated_at=clock_timestamp() WHERE table_id=$1 AND row_id=$2`,
           [row.table_id, row.row_id],
@@ -1104,7 +1105,7 @@ export function createRowAssignments(options: {
             agentId: claimed.agentId,
             text: claimed.text,
             sources: claimed.sources,
-            limits: { ...runLimits, credits: claimed.credits },
+            limits: { ...defaultTaskLimits, ...(claimed.credits === undefined ? {} : { credits: claimed.credits }) },
           },
           claimed.tableId,
         );

@@ -243,6 +243,12 @@ export function publicSourceUrl(url: string) {
   return url.length <= 2048 ? url : `${new URL(url).origin}/`;
 }
 
+const archivedTableSources = (result: unknown): SourceDependency[] =>
+  z
+    .object({ archivedTables: z.array(z.object({ id: z.uuid(), revision: z.string() })).default([]) })
+    .parse(result)
+    .archivedTables.map(item => ({ kind: 'table-rows', tableId: item.id, revision: item.revision }));
+
 export async function resultSources(
   tx: AgentTransaction,
   call: FrameworkCall | McpProvenanceCall,
@@ -277,7 +283,8 @@ export async function resultSources(
       return z
         .object({ tables: z.array(z.object({ id: z.uuid(), revision: z.string() })) })
         .parse(result)
-        .tables.map(item => ({ kind: 'table-rows', tableId: item.id, revision: item.revision }));
+        .tables.map((item): SourceDependency => ({ kind: 'table-rows', tableId: item.id, revision: item.revision }))
+        .concat(archivedTableSources(result));
     case 'rows.page':
       return [{ kind: 'table-rows', tableId: call.tableId, revision: call.revision }];
     case 'rows.reverse':
@@ -351,7 +358,12 @@ export async function resultSources(
       return z
         .object({ tables: z.array(z.object({ id: z.uuid(), savedRevision: z.string() })) })
         .parse(result)
-        .tables.map(item => ({ kind: 'table-schema', tableId: item.id, revision: item.savedRevision }));
+        .tables.map((item): SourceDependency => ({
+          kind: 'table-schema',
+          tableId: item.id,
+          revision: item.savedRevision,
+        }))
+        .concat(archivedTableSources(result));
     case 'schema.inspect':
     case 'schema.status':
       return [

@@ -5,7 +5,6 @@ mod config;
 mod sweeps;
 mod workflows;
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,13 +14,13 @@ use temporalio_client::{Client, ClientOptions, Connection};
 use temporalio_sdk::runtime::worker_tuner::{FixedSizeSlotSupplier, TunerHolder};
 use temporalio_sdk::{Runtime, Worker, WorkerOptions};
 use tokio::sync::watch;
-use tulipfarm_config::read_build_info;
+use tulipfarm_config::{env_map_with_secret_files, read_build_info};
 use tulipfarm_db::build_pool_with_timeouts;
 use tulipfarm_telemetry::{TelemetryReporter, init_telemetry, start_otlp_metrics};
 use tulipfarm_workspace_storage::{ProvisionHooks, WorkspaceMaintenance};
 
 use crate::activities::StorageActivities;
-use crate::config::{MIGRATION_REGISTRY_POOL_MAX, StorageWorkerConfig};
+use crate::config::{MIGRATION_REGISTRY_POOL_MAX, SECRET_FILE_VARS, StorageWorkerConfig};
 use crate::sweeps::BackgroundSweeps;
 use crate::workflows::{
     InitializeIsolatedWorkspaceWorkflow, ReconcileTableCleanupWorkflow, StorageHealthCheckWorkflow,
@@ -32,10 +31,10 @@ const DEFAULT_FIXED_SLOTS: usize = 100;
 pub async fn run_with_hooks(hooks: Arc<dyn ProvisionHooks>) -> Result<()> {
     let build_info = read_build_info("storage-maintenance", Some(Path::new("version.json")));
     init_telemetry(&build_info);
-    let env_map: HashMap<String, String> = std::env::vars().collect();
+    let env_map = env_map_with_secret_files(SECRET_FILE_VARS)?;
     let telemetry = start_otlp_metrics(&build_info, &env_map);
 
-    let config = StorageWorkerConfig::from_process_env()?;
+    let config = StorageWorkerConfig::from_env_and_args(env_map)?;
 
     let maintenance = Arc::new(
         WorkspaceMaintenance::new(config.maintenance.clone(), Some(hooks))

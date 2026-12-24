@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { AccessDenied } from '@tulipfarm/access';
+import { adminTableDenial } from '../../src/tool-activity-history.ts';
 import { createConversationExecutor } from '../../src/runtime.ts';
 import { conversationFixture } from '../fixture.ts';
 
@@ -123,56 +124,99 @@ test('opaque prior context preserves tool status but conceals model-written deta
 test('expected table proposal answers show their reason, and only real errors show as failed', async () => {
   const f = await conversationFixture();
   try {
-    const w = f.workspace,
-      chatId = randomUUID();
-    await f.store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
-    const sent = await f.store.send(w.id, w.userId, chatId, {
-      commandId: randomUUID(),
-      messageId: randomUUID(),
-      parts: [{ kind: 'text', text: 'Archive the table, then add another one' }],
-    });
-    const executor = createConversationExecutor(f.runtime, async ({ executeTool }) => {
-      const propose = (run, input = '{}') =>
-        executeTool('tables.propose', false, run, [], { tool: 'tables.propose', input }).catch(() => undefined);
-      const answer = result => propose(async () => ({ result: { ...result, instruction: 'x' }, sources: [] }));
-      await answer({ error: 'workflow-active', workflows: [{ id: randomUUID(), name: 'Daily sync' }] });
-      await answer({ error: 'table-linked' });
-      await answer({ error: 'invalid-transform' });
-      await answer({ error: 'import-not-prepared' });
-      await propose(async () => {
-        throw new Error('storage unavailable');
-      });
-      await answer({ error: 'invalid-arguments' });
-      await propose(
-        async () => {
-          throw new AccessDenied();
-        },
-        JSON.stringify({ plans: [{ kind: 'schema', expectedRevision: null }] }),
-      );
-      await answer({ error: 'invalid-arguments' });
-      return 'The workflow Daily sync uses this table.';
-    });
-    assert.equal(
-      await executor.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 }),
-      'completed',
-    );
-    const tools = (await f.store.history(w.id, w.userId, chatId)).messages[0].tools;
-    assert.deepEqual(
-      tools.map(tool => [tool.activityStatus, tool.activityDetail ?? null]),
-      [
-        ['completed', 'Not archived: an active workflow uses this table.'],
-        ['completed', 'Not archived: another table links to this table.'],
-        ['completed', 'No review prepared: some row values don’t fit the changed fields.'],
-        ['completed', 'No review prepared: the file wasn’t read first.'],
-        ['failed', null],
-        ['completed', 'Corrected and resubmitted.'],
-        [
-          'blocked',
-          'Access denied. Adding this table needs Create tables for its owning team. Ask a workspace admin to grant it to you or your team in Table access, then ask again.',
+    const w = f.workspace;
+    const answer = result => async () => ({ result: { ...result, instruction: 'x' }, sources: [] });
+    const refuse = error => async () => {
+      throw error;
+    };
+    const plans = JSON.stringify({ plans: [{ kind: 'schema', expectedRevision: null }] });
+    for (const { calls, shown } of [
+      {
+        calls: [[answer({ error: 'workflow-active', workflows: [{ id: randomUUID(), name: 'Daily sync' }] })]],
+        shown: [['completed', 'Not archived: an active workflow uses this table.']],
+      },
+      {
+        calls: [[answer({ error: 'table-linked' })]],
+        shown: [['completed', 'Not archived: another table links to this table.']],
+      },
+      {
+        calls: [[answer({ error: 'invalid-transform' })]],
+        shown: [['completed', 'No review prepared: some row values don’t fit the changed fields.']],
+      },
+      {
+        calls: [[answer({ error: 'import-not-prepared' })]],
+        shown: [['completed', 'No review prepared: the file wasn’t read first.']],
+      },
+      { calls: [[refuse(new Error('storage unavailable'))]], shown: [['failed', null]] },
+      {
+        calls: [[answer({ error: 'invalid-arguments' })], [refuse(new AccessDenied()), plans]],
+        shown: [
+          ['completed', 'Corrected and resubmitted.'],
+          ['blocked', adminTableDenial],
         ],
-        ['completed', 'No review prepared: the request wasn’t valid.'],
-      ],
-    );
+      },
+      {
+        calls: [[answer({ error: 'invalid-arguments' })]],
+        shown: [['completed', 'No review prepared: the request wasn’t valid.']],
+      },
+    ]) {
+      const chatId = randomUUID();
+      await f.store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+      const sent = await f.store.send(w.id, w.userId, chatId, {
+        commandId: randomUUID(),
+        messageId: randomUUID(),
+        parts: [{ kind: 'text', text: 'Archive the table, then add another one' }],
+      });
+      const executor = createConversationExecutor(f.runtime, async ({ executeTool }) => {
+        for (const [run, input = '{}'] of calls)
+          await executeTool('tables.propose', false, run, [], { tool: 'tables.propose', input }).catch(() => undefined);
+        return 'Nothing changed.';
+      });
+      assert.equal(
+        await executor.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 }),
+        'completed',
+      );
+      const tools = (await f.store.history(w.id, w.userId, chatId)).messages[0].tools;
+      assert.deepEqual(
+        tools.map(tool => [tool.activityStatus, tool.activityDetail ?? null]),
+        shown,
+      );
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test('history marks a table call that stored no proposal', async () => {
+  const f = await conversationFixture();
+  try {
+    const w = f.workspace;
+    for (const { result, marked } of [
+      { result: { error: 'table-linked', instruction: 'x' }, marked: true },
+      { result: { status: 'blocked', records: [], total: 1 }, marked: undefined },
+    ]) {
+      const chatId = randomUUID();
+      await f.store.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+      const sent = await f.store.send(w.id, w.userId, chatId, {
+        commandId: randomUUID(),
+        messageId: randomUUID(),
+        parts: [{ kind: 'text', text: 'Archive the table' }],
+      });
+      const executor = createConversationExecutor(f.runtime, async ({ executeTool }) => {
+        await executeTool('tables.propose', false, async () => ({ result, sources: [] }), [], {
+          tool: 'tables.propose',
+          input: '{}',
+        });
+        return 'Nothing changed.';
+      });
+      assert.equal(
+        await executor.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 }),
+        'completed',
+      );
+      const [tool] = (await f.store.history(w.id, w.userId, chatId)).messages[0].tools;
+      assert.equal(tool.status, 'completed');
+      assert.equal(tool.tableNotProposed, marked);
+    }
   } finally {
     await f.close();
   }

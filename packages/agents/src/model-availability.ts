@@ -94,6 +94,7 @@ const subscriptionConnectionRow = z.object({
   models: z.unknown(),
   disabled_models: z.array(z.string()),
   rank: z.coerce.number().int(),
+  endpoint: z.string().nullable().optional(),
 });
 
 const storedSubscriptionModels = z.array(
@@ -109,10 +110,16 @@ const storedSubscriptionModels = z.array(
 );
 
 const planAccountsMigration = 89;
+const planEndpointMigration = 119;
 
-async function memberConnectedPlanModels(tx: AgentTransaction, membershipId: string | null) {
+async function memberConnectedPlanModels(
+  tx: AgentTransaction,
+  membershipId: string | null,
+  use: 'chat' | 'coding' = 'chat',
+) {
   const commonVersion = (tx as { commonVersion?: number }).commonVersion ?? 0;
-  if (commonVersion < 64) return { connections: [], models: [] };
+  const endpoints = new Map<string, string | null>();
+  if (commonVersion < 64) return { connections: [], models: [], endpoints };
   const connectionsTable = relation(tx, 'tf_subscription_connections');
   const grantsTable = relation(tx, 'tf_subscription_grants');
   const membershipsTable = relation(tx, 'tf_memberships');
@@ -123,13 +130,14 @@ async function memberConnectedPlanModels(tx: AgentTransaction, membershipId: str
     WHEN g.team_id IN (SELECT team_id FROM ${teamsTable} WHERE membership_id = $1::uuid) THEN 3
     WHEN g.grantee = 'workspace' THEN 4
   END)`;
-  const useChatFilter = commonVersion >= planAccountsMigration ? 'AND c.use_for_chat' : '';
+  const useFilter = commonVersion >= planAccountsMigration ? `AND c.use_for_${use}` : '';
+  const endpointColumn = use === 'coding' && commonVersion >= planEndpointMigration ? ', c.endpoint' : '';
   const rows = await tx.client.query(
-    `SELECT c.id, c.provider, c.email, c.plan, c.models, c.disabled_models, ${rankExpr} AS rank
+    `SELECT c.id, c.provider, c.email, c.plan, c.models, c.disabled_models${endpointColumn}, ${rankExpr} AS rank
        FROM ${connectionsTable} c
        JOIN ${membershipsTable} m ON m.id = c.owner_membership_id AND m.removed_at IS NULL
        LEFT JOIN ${grantsTable} g ON g.connection_id = c.id
-      WHERE c.state = 'connected' ${useChatFilter}
+      WHERE c.state = 'connected' ${useFilter}
       GROUP BY c.id
      HAVING ${rankExpr} IS NOT NULL
       ORDER BY rank, c.provider, c.created_at`,
@@ -197,6 +205,7 @@ async function memberConnectedPlanModels(tx: AgentTransaction, membershipId: str
         connectionId: row.id,
       });
       if (!built) continue;
+      endpoints.set(id, row.endpoint ?? null);
       byId.set(id, {
         id,
         name: planModelName(item.slug, item.label),
@@ -210,7 +219,18 @@ async function memberConnectedPlanModels(tx: AgentTransaction, membershipId: str
       });
     }
   }
-  return { connections, models: [...byId.values()] };
+  return { connections, models: [...byId.values()], endpoints };
+}
+
+export async function memberCodingPlanModels(tx: AgentTransaction, membershipId: string) {
+  const { models, endpoints } = await memberConnectedPlanModels(tx, membershipId, 'coding');
+  return models.map(({ id, name, provider, source }) => ({
+    id,
+    name,
+    provider,
+    source,
+    endpoint: endpoints.get(id) ?? null,
+  }));
 }
 
 export async function agentModelContext(

@@ -127,7 +127,10 @@ impl ExecutionRow {
 struct RecoverySnapshot {
     xid: String,
     job: Option<ExecutionRow>,
+    limit_started: Instant,
 }
+
+const TRANSACTION_LIMIT: Duration = Duration::from_secs(2);
 
 pub async fn advance_table_proposal(
     migration_connection_string: &str,
@@ -200,6 +203,16 @@ fn attempt<'a>(
         };
 
         let recovery = recovery_slot.lock().await.clone();
+        let closed_at_limit = err.pg_error().is_some_and(tokio_postgres::Error::is_closed)
+            && recovery
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.limit_started.elapsed() >= TRANSACTION_LIMIT);
+        let err = if closed_at_limit {
+            TableError::BudgetExceeded
+        } else {
+            err
+        };
+
         if let Some(db) = err.pg_error().and_then(tokio_postgres::Error::as_db_error) {
             let pg_code = db.code().code();
             let pg_message = pg_code.starts_with("42").then(|| db.message());
@@ -282,6 +295,7 @@ async fn run_execution_tx(
     cutover_rows: i32,
     recovery_slot: std::sync::Arc<tokio::sync::Mutex<Option<RecoverySnapshot>>>,
 ) -> Result<AdvanceOutcome, TableError> {
+    let limit_started = Instant::now();
     tx.batch_execute(
         "SET LOCAL lock_timeout='250ms'; SET LOCAL transaction_timeout='2s'; SET LOCAL statement_timeout='1500ms'",
     )
@@ -347,7 +361,11 @@ async fn run_execution_tx(
         )
         .await?;
     let previous = prev_row.as_ref().map(ExecutionRow::from_pg).transpose()?;
-    *recovery_slot.lock().await = Some(RecoverySnapshot { xid, job: previous });
+    *recovery_slot.lock().await = Some(RecoverySnapshot {
+        xid,
+        job: previous,
+        limit_started,
+    });
 
     admit(tx, schema, common_version, &manifest, &plan).await?;
     let job = ensure_execution(tx, schema, proposal_id, table_id).await?;
@@ -1274,16 +1292,21 @@ fn table_policy_receipt_sql(schema: &str, common_version: i32) -> String {
     if common_version < 113 {
         return "false".to_owned();
     }
+    let plans = auto_applied_plans_sql(common_version);
+    let plans = if common_version < 175 {
+        plans.to_owned()
+    } else {
+        format!("(policy.mode='auto' OR {plans})")
+    };
     let workspace_policy = format!(
         "EXISTS (SELECT 1 FROM {} receipt \
          JOIN {} policy ON policy.id=1 AND policy.revision=receipt.revision \
            AND (policy.mode='auto' OR (policy.mode='ask' AND NOT ('create-table'=ANY(policy.actions)))) \
          WHERE receipt.call_id=p.id AND receipt.conversation_id=p.conversation_id AND receipt.turn_id=p.turn_id \
            AND receipt.action='create-table' AND receipt.result->>'digest'=p.digest \
-           AND {})",
+           AND {plans})",
         qualified(schema, "tf_action_review_receipts"),
         qualified(schema, "tf_action_review"),
-        auto_applied_plans_sql(common_version),
     );
     if common_version < 149 {
         return workspace_policy;
@@ -1989,6 +2012,7 @@ async fn handle_failure(
         && let Some(RecoverySnapshot {
             xid,
             job: Some(failed_job),
+            ..
         }) = recovery.clone()
     {
         let ws_id = workspace_id.to_owned();
@@ -2080,7 +2104,20 @@ async fn handle_failure(
         .await;
         return match res {
             Ok(outcome) => Ok(outcome),
-            Err(_) => Err(error),
+            Err(recovery_error) if recovery_error.pg_code() == Some("55P03") => {
+                Ok(AdvanceOutcome::Wait)
+            }
+            Err(recovery_error) => {
+                tracing::warn!(
+                    operation = "tables.execution",
+                    %workspace_id,
+                    %proposal_id,
+                    pg_code = recovery_error.pg_code(),
+                    error = %recovery_error,
+                    "table-execution-recovery-failed"
+                );
+                Err(error)
+            }
         };
     }
 

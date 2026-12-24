@@ -31,12 +31,10 @@ export type PlanDocumentInput = {
         key: string;
         title: string;
         status: PlanPrerequisiteStatus;
-        reason?: string | null | undefined;
-        resolution?: string | null | undefined;
       }[]
     | undefined;
   tasks: readonly PlanDocumentTaskInput[];
-  budget: { toolCalls: number; activeMinutes: number; credits?: number | null | undefined };
+  budget: { toolCalls: number; activeMinutes: number };
   sections: PlanDocumentSectionsInput;
   approval?: { approverName: string; approvedAt: string | Date; revision: number } | null | undefined;
   changes?: readonly PlanDocumentChange[] | undefined;
@@ -66,11 +64,9 @@ export type PlanDocumentModel = {
     key: string;
     title: string;
     status: PlanPrerequisiteStatus;
-    reason: string | null;
-    resolution: string | null;
   }[];
   tasks: PlanDocumentTask[];
-  budget: { toolCalls: number; activeMinutes: number; credits: number | null };
+  budget: { toolCalls: number; activeMinutes: number };
   sections: PlanDocumentSections;
   changes: PlanDocumentChange[];
 };
@@ -79,7 +75,6 @@ export type PlanChangeOrigin = 'runtime' | 'starter';
 export type PlanDocumentChange = { origin: PlanChangeOrigin; text: string };
 
 const text = (value: string | null | undefined) => (typeof value === 'string' ? value.trim() : '');
-const optional = (value: string | null | undefined) => text(value) || null;
 const isoDate = (value: string | Date) => {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) throw new RangeError('Invalid plan document date');
@@ -112,8 +107,6 @@ export function planDocumentModel(input: PlanDocumentInput): PlanDocumentModel {
       key: prerequisite.key,
       title: text(prerequisite.title),
       status: prerequisite.status,
-      reason: optional(prerequisite.reason),
-      resolution: optional(prerequisite.resolution),
     })),
     tasks: input.tasks.map(task => ({
       key: task.key,
@@ -129,7 +122,6 @@ export function planDocumentModel(input: PlanDocumentInput): PlanDocumentModel {
     budget: {
       toolCalls: input.budget.toolCalls,
       activeMinutes: input.budget.activeMinutes,
-      credits: input.budget.credits ?? null,
     },
     sections: planDocumentSectionsSchema.parse(input.sections),
     changes: (input.changes ?? []).map(change => ({ origin: change.origin, text: text(change.text) })),
@@ -234,24 +226,14 @@ export function changeList(
   for (const [old, item] of prerequisites.kept) {
     if (old.title !== item.title) lines.push(`Renamed prerequisite ${quote(old.title)} to ${quote(item.title)}`);
     if (old.status !== item.status) lines.push(`Prerequisite ${quote(item.title)} is now ${statusLabel[item.status]}`);
-    else if (old.reason !== item.reason || old.resolution !== item.resolution)
-      lines.push(`Updated the notes on prerequisite ${quote(item.title)}`);
   }
 
   const budget = [
     ['tool calls', previous.budget.toolCalls, current.budget.toolCalls],
     ['active minutes', previous.budget.activeMinutes, current.budget.activeMinutes],
-    ['credits', previous.budget.credits, current.budget.credits],
   ] as const;
   for (const [label, before, after] of budget)
-    if (before !== after)
-      lines.push(
-        after === null
-          ? `Removed the ${label} budget`
-          : before === null
-            ? `Set the ${label} budget to ${after}`
-            : `Changed the ${label} budget from ${before} to ${after}`,
-      );
+    if (before !== after) lines.push(`Changed the ${label} budget from ${before} to ${after}`);
 
   lines.push(...sectionChanges(previous.sections, current.sections));
   return lines.map(line => ({ origin, text: line }));

@@ -10,7 +10,7 @@ import { workflowLayout } from './diagram-layout.ts';
 import {
   comparisonWords,
   describeGitHubTrigger,
-  describeSlackFills,
+  describeFills,
   describeSlackText,
   describeValue,
   filterPhrase,
@@ -116,7 +116,7 @@ function sourceText(step: Step, labels: WorkflowLabels, timezone: string): strin
           ? runTime(step.at.value, timezone)
           : 'Invalid date. Update this step in chat.';
     case 'human':
-      return step.prompt;
+      return typeof step.prompt === 'string' ? step.prompt : step.prompt.template;
     case 'code':
       return codeLanguages[step.language].name;
     case 'agent':
@@ -259,7 +259,7 @@ function stepFacts(step: Step, labels: WorkflowLabels): WorkflowStepDetails['fac
     case 'slack-message':
       return [
         { label: 'Message', value: describeSlackText(step.text) },
-        ...(step.text.kind === 'template' ? [{ label: 'Fills in', value: describeSlackFills(step.text) ?? '' }] : []),
+        ...(step.text.kind === 'template' ? [{ label: 'Fills in', value: describeFills(step.text) }] : []),
         {
           label: 'Posts as',
           value: step.sender === 'app' ? 'TulipFarm app' : 'Slack account of the person running this workflow',
@@ -287,8 +287,9 @@ function stepFacts(step: Step, labels: WorkflowLabels): WorkflowStepDetails['fac
       return fields(step.fields, true);
     case 'update-row':
       return [{ label: 'Row', value: describeValue(step.row) }, ...fields(step.fields, true)];
-    case 'delay':
     case 'human':
+      return typeof step.prompt === 'string' ? [] : [{ label: 'Fills in', value: describeFills(step.prompt) }];
+    case 'delay':
       return [];
   }
 }
@@ -410,7 +411,12 @@ export function workflowGraph(
         { label: 'Action', value: sourceText(step, labels, timezone) },
         { label: 'Acts as', value: actor },
         ...(step.kind === 'agent'
-          ? [{ label: 'Limits', value: `${step.limits.toolCalls} tool calls / ${step.limits.credits} credits` }]
+          ? [
+              {
+                label: 'Limits',
+                value: `${step.limits.toolCalls} tool calls / ${workflowDuration(step.limits.activeMilliseconds / 1000)}`,
+              },
+            ]
           : []),
         ...(step.kind === 'human' ? [{ label: 'Respond within', value: workflowDuration(step.timeoutSeconds) }] : []),
         ...stepFacts(step, labels),

@@ -41,7 +41,7 @@ const pauseGuidance: Record<TaskPauseReason, { label: string; recovery: string }
   },
   'limit.credits': {
     label: 'Paused at the task credit limit',
-    recovery: 'The next work needs more task credits. Raise the credit limit when you reply to continue.',
+    recovery: 'Your progress is saved. Reply to continue.',
   },
   'limit.steps': {
     label: 'Paused at the step limit',
@@ -50,8 +50,7 @@ const pauseGuidance: Record<TaskPauseReason, { label: string; recovery: string }
   },
   'limit.workspaceCredits': {
     label: 'Paused because workspace credits are unavailable',
-    recovery:
-      'Ask a workspace admin to add credits, then reply to continue. Raising this task limit alone will not help.',
+    recovery: 'Ask a workspace admin to add credits, then reply to continue.',
   },
   model: {
     label: 'Paused because the model is unavailable',

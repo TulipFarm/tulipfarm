@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import Fastify from 'fastify';
+import { createWorkflows } from '@tulipfarm/workflows';
 import { StorageUnavailableError, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { conversationFixture } from '../../../packages/conversations/test/fixture.ts';
+import { activate } from '../../../packages/workflows/test/commands.fixture.ts';
 import { requestBoundaryError } from '../src/security.ts';
 
 process.env.ANTHROPIC_API_KEY ??= 'test-key';
@@ -72,6 +74,48 @@ test(
     assert.deepEqual(response.json(), { error: 'workspace-updating' });
   },
 );
+
+test('event and scheduled workflows run in a workspace from before workflow recovery', { timeout: 120000 }, async t => {
+  const f = await conversationFixture(stream => stream.filter(migration => migrationNumber(migration) < 176));
+  t.after(() => f.close());
+  const w = f.workspace,
+    id = randomUUID(),
+    revision = randomUUID();
+  const unused = async () => {
+    throw new Error('unused');
+  };
+  const workflows = createWorkflows(f.runtime, { snippets: { submit: unused }, slackActions: { workflow: unused } });
+  await workflows.save(w.id, w.userId, id, {
+    revision,
+    expectedRevision: null,
+    definition: {
+      version: 1,
+      name: 'Behind',
+      triggers: [
+        { id: 'signal', kind: 'event', name: 'signal' },
+        { id: 'hourly', kind: 'interval', minutes: 60 },
+      ],
+      steps: [
+        {
+          id: 'code',
+          kind: 'code',
+          language: 'javascript',
+          source: 'return input',
+          input: { kind: 'input', path: [] },
+        },
+      ],
+    },
+  });
+  await activate(workflows, w.id, w.userId, id, revision, true);
+  const { runId } = await workflows.event(w.id, w.userId, id, 'signal', { requestId: randomUUID(), input: {} });
+  await f.db.platform.query(
+    `UPDATE ${f.table('tf_workflow_triggers')} SET next_run_at=clock_timestamp()-interval '1 second' WHERE workflow_id=$1 AND kind='interval'`,
+    [id],
+  );
+  const due = (await workflows.due(w.id)).map(item => item.runId);
+  assert.equal(due.length, 2);
+  assert.ok(due.includes(runId));
+});
 
 test('an up-to-date workspace reports a missing table as an error and logs it', { timeout: 120000 }, async t => {
   const f = await conversationFixture();

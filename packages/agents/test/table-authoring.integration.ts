@@ -18,7 +18,7 @@ import { createChatTableProposals, tableProposalOptions } from '../src/table-pro
 import { requireTableSources, requireTableImportReference } from '../src/table-sources.ts';
 import { tableDefinitionMessages } from '@tulipfarm/tables/definition';
 import { tableProposalRules } from '@tulipfarm/tables/proposal-contracts';
-import { tableProposalJsonSchema } from '@tulipfarm/tables/proposal-json-schema';
+import { tableProposalInputSchema } from '../src/tools-catalog.ts';
 import { conversationFixture } from '../../conversations/test/fixture.ts';
 import { tableDefinition } from '../../tables/test/fixture.ts';
 import { createActionReviewService } from '@tulipfarm/workspaces/action-review';
@@ -112,6 +112,9 @@ test('direct private Bud saves every requested table in Auto and honors a saved 
       projection: { definition: input.definition },
     }),
   });
+  const changeStatus = async () =>
+    (await tools.reviewCards(w.id, actor, direct.origin.conversationId, [{ kind: 'table', id: queued.id }]))[0].status;
+  assert.equal(await changeStatus(), 'running');
   for (const id of [queued.id, many.id]) {
     let state;
     for (let i = 0; i < 20 && state !== 'completed' && state !== 'blocked'; i++) {
@@ -120,6 +123,7 @@ test('direct private Bud saves every requested table in Auto and honors a saved 
     }
     assert.equal(state, 'completed');
   }
+  assert.equal(await changeStatus(), 'completed');
   assert.equal(
     (
       await f.db.platform.query(
@@ -133,6 +137,60 @@ test('direct private Bud saves every requested table in Auto and honors a saved 
     (await (await request('Show me what a table named Orders would look like.')).invoke()).status,
     'pending',
   );
+  const autoMode = mode => f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode=$1 WHERE id=1`, [mode]);
+  const change = async (kind, plan = {}) => {
+    const { origin } = await request(`Please ${kind} Suppliers.`);
+    return (
+      await tools.invokeWithSources(
+        { workspaceId: w.id, actor, callId: randomUUID(), origin },
+        {
+          tool: 'tables.propose',
+          input: JSON.stringify({
+            plans: [
+              {
+                kind,
+                tableId: related[0].id,
+                dependsOn: [],
+                expectedRevision: (
+                  await f.db.platform.query(`SELECT applied_revision FROM ${f.table('tf_table_catalog')} WHERE id=$1`, [
+                    related[0].id,
+                  ])
+                ).rows[0].applied_revision,
+                ...plan,
+              },
+            ],
+          }),
+        },
+      )
+    ).result;
+  };
+  const settle = async id => {
+    for (let i = 0; i < 20; i++) {
+      const state = await advance(w.id, id);
+      if (state === 'completed' || state === 'blocked') return state;
+    }
+  };
+  const added = () => ({
+    changes: [
+      {
+        kind: 'create',
+        recordId: randomUUID(),
+        expectedToken: null,
+        values: { [related[0].fields[0].id]: { kind: 'text', value: 'Willow' } },
+      },
+    ],
+  });
+  for (const [kind, plan] of [['records', added()], ['archive'], ['restore']]) {
+    const saved = await change(kind, plan);
+    assert.equal(saved.status, 'saving', `${kind} ${JSON.stringify(saved)}`);
+    assert.equal(await settle(saved.id), 'completed', kind);
+  }
+  const interrupted = await change('records', added());
+  await autoMode('legacy');
+  assert.notEqual(await settle(interrupted.id), 'completed');
+  for (const [kind, plan] of [['records', added()], ['archive']])
+    assert.equal((await change(kind, plan)).status, 'pending', kind);
+  await autoMode('auto');
 
   const settings = createActionReviewService({ runtime });
   async function addRow(value, table = direct.target, revision = 'b'.repeat(40), who = actor) {
@@ -190,18 +248,18 @@ test('direct private Bud saves every requested table in Auto and honors a saved 
       }
     }
   }
-  const rule = 'ask before creating a table or an agent';
-  const { revision, confirmation } = await settings.preview(w.id, w.userId, { rule });
-  await settings.save(w.id, w.userId, { mode: 'ask', expectedRevision: revision, confirmation, rule });
+  const { revision } = await settings.snapshot(w.id, w.userId);
+  const authoring = await settings.save(w.id, w.userId, {
+    mode: 'ask',
+    expectedRevision: revision,
+    actions: ['create-table', 'create-agent'],
+  });
   assert.ok((await addRow('Maple')).id);
   assert.equal((await (await request('Create a table named Orders.')).invoke()).status, 'pending');
-  const rowRule = 'ask before adding rows';
-  const preview = await settings.preview(w.id, w.userId, { rule: rowRule });
   await settings.save(w.id, w.userId, {
     mode: 'ask',
-    expectedRevision: preview.revision,
-    confirmation: preview.confirmation,
-    rule: rowRule,
+    expectedRevision: authoring.revision,
+    actions: ['create-row'],
   });
   assert.ok((await addRow('Elm')).draftId);
   assert.equal(
@@ -210,7 +268,7 @@ test('direct private Bud saves every requested table in Auto and honors a saved 
         `SELECT call_id FROM ${f.table('tf_action_review_receipts')} WHERE action='create-table'`,
       )
     ).rowCount,
-    2,
+    6,
   );
   assert.equal(
     (await f.db.platform.query(`SELECT proposal_id FROM ${f.table('tf_table_proposal_decisions')}`)).rowCount,
@@ -323,7 +381,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.ok(output.reviewSummary.includes(JSON.stringify(input.plans[0].target.label)));
     assert.match(output.reviewSummary, /no rows are included/);
     assert.equal(output.rowsIncluded, false);
-    assert.match(output.instruction, /holds no rows, so approving it imports nothing/);
+    assert.match(output.instruction, /holds no rows/);
     const review = await createChatTableProposals(runtime).read(ws.id, actor, conversationId, output.id);
     assert.equal(review.manifest.plans[0].effectCount, 0);
     assert.equal(review.content, 'available');
@@ -441,7 +499,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       assert.ok(skill.constraints.includes(message), message);
     }
     assert.match(skill.constraints, /Call tables\.propose with input set to the plans as one JSON-encoded string\./);
-    assert.deepEqual(skill.proposalInputSchema, tableProposalJsonSchema());
+    assert.deepEqual(skill.proposalInputSchema, tableProposalInputSchema);
     assert.equal(await count('tf_table_proposals'), proposals);
   });
   await t.test('an admin sees creatable teams they do not belong to only as opaque ids', async () => {
@@ -655,13 +713,15 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     other.uniqueKeys = [{ ...definition.uniqueKeys[0], id: randomUUID(), fieldIds: [other.fields[0].id] }];
     const pending = { ...other, id: randomUUID(), label: 'Pending Orders' };
     const punctuated = { ...other, id: randomUUID(), label: 'Current Orders, Priority' };
+    const suffixed = { ...other, id: randomUUID(), label: 'Priority Orders Table' };
+    const unsuffixed = { ...other, id: randomUUID(), label: 'Priority Orders' };
     const physicalTables = new Map();
     const migration = await connect(db.login(ws, 'migration'));
     try {
       await inTransaction(migration, async client => {
         await client.query(`SET LOCAL ROLE "${ws.names.customOwner}"`);
         const tx = { client, schema: ws.names.schema };
-        for (const table of [definition, other, pending, punctuated]) {
+        for (const table of [definition, other, pending, punctuated, suffixed, unsuffixed]) {
           const generation = await createGeneration(tx, { definition: table, revision });
           physicalTables.set(table.id, generation.physical_table);
           if (table === pending) continue;
@@ -801,6 +861,52 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
           await request(definition.label);
         }
       });
+      if (ordinal === 2)
+        await importTest.test('a destination name can be followed by the word table', async () => {
+          const say = text =>
+            db.platform.query(`UPDATE ${s}.tf_conversation_parts SET text=$2 WHERE message_id=$1 AND kind='text'`, [
+              message,
+              text,
+            ]);
+          const expectOnly = async table => {
+            const output = (await propose([importPlan(table)])).result;
+            assert.equal(output.status, 'pending', JSON.stringify(output));
+            assert.deepEqual(output.tables, [{ id: table.id, name: table.label }]);
+            for (const unwanted of [definition, punctuated, suffixed, unsuffixed].filter(item => item !== table))
+              assert.equal((await propose([importPlan(unwanted)])).result.error, 'table-not-found');
+          };
+          try {
+            for (const text of [
+              `Import this file into the ${definition.label} table. Match rows on Order ID.`,
+              `Import this file into the ${definition.label} table`,
+              `Import this file to the existing ${definition.label} TABLE, please`,
+              `Import this file into the "${definition.label}" table. Match rows on Order ID.`,
+              `Import this file into ${definition.label}. Match rows on Order ID.`,
+              `Import this file into the table ${definition.label}. Match rows on Order ID.`,
+              `${definition.label} table`,
+            ]) {
+              await say(text);
+              await expectOnly(definition);
+            }
+            await say(`Import this file into the ${punctuated.label} table. Match rows on Order ID.`);
+            await expectOnly(punctuated);
+            await say(`Import this file into the ${suffixed.label}. Match rows on Order ID.`);
+            await expectOnly(suffixed);
+            const before = await count('tf_table_proposals');
+            for (const name of [
+              `Missing ${definition.label} table`,
+              'Current table',
+              `${definition.label} Extended table`,
+            ]) {
+              await say(`Import this file into the ${name}. Match rows on Order ID.`);
+              for (const table of [definition, other, punctuated, suffixed])
+                assert.equal((await propose([importPlan(table)])).result.error, 'table-not-found', name);
+            }
+            assert.equal(await count('tf_table_proposals'), before);
+          } finally {
+            await request(definition.label);
+          }
+        });
       const before = await count('tf_table_proposals');
       for (let attempt = 0; attempt < 10; attempt++) {
         const wrong = (await propose([importPlan(other)])).result;

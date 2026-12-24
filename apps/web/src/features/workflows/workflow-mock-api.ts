@@ -143,7 +143,7 @@ const agentSteps: Step[] = [
     kind: 'agent',
     agentId,
     prompt: literal('Read the purchase request and prepare a short recommendation.'),
-    limits: { toolCalls: 20, activeMilliseconds: 300000, credits: 30 },
+    limits: { toolCalls: 20, activeMilliseconds: 300000 },
   },
   {
     id: 'decision',

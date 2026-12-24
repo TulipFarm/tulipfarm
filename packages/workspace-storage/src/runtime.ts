@@ -35,7 +35,7 @@ export {
 export type { WorkspaceId } from './names.ts';
 export type { SqlClient } from './transactions.ts';
 
-export const commonCompatibility = Object.freeze({ minimum: 1, maximum: 177 });
+export const commonCompatibility = Object.freeze({ minimum: 1, maximum: 182 });
 
 export const runtimeCredentialSchema = z.object({
   workspaceId: workspaceIdSchema,
@@ -65,12 +65,10 @@ type Entry = {
   claims: number;
   idleSince: number;
   retiring: boolean;
-  connections: number;
-  backgroundConnections: number;
-  waiters: (() => void)[];
-  backgroundWaiters: (() => void)[];
 };
-type Waiter = { resolve: () => void; reject: (error: Error) => void };
+type Lane = { connections: number; backgroundConnections: number };
+type AdmissionRequest = { workspaceId: string; background: boolean; admission: boolean };
+type Waiter = AdmissionRequest & { resolve: () => void; reject: (error: Error) => void };
 
 export class StorageUnavailableError extends Error {
   readonly code:
@@ -189,6 +187,7 @@ const compatibilitySchema = z
     minimum: z.number().int().nonnegative(),
     maximum: z.number().int().nonnegative(),
     deadlineAt: z.number().int().optional(),
+    cancelWithCaller: z.boolean().optional(),
   })
   .refine(({ minimum, maximum }) => maximum >= minimum);
 const identitySchema = z.object({ session_user: z.string(), current_user: z.string(), fenced: z.boolean() });
@@ -249,6 +248,7 @@ export function createWorkspaceRuntime(
     config.reservedBackgroundTransactions ?? Math.min(maxBackground, config.maxConcurrentTransactions >= 2 ? 1 : 0);
   const connectionReserve = Math.min(reserve, config.connectionsPerPool - 1);
   const entries = new Map<string, Entry>();
+  const lanes = new Map<string, Lane>();
   const generations = new Map<string, number>();
   const inFlightMemberChecks = new Map<string, Promise<boolean>>();
   const verifiedClients = new WeakSet<object>();
@@ -269,7 +269,8 @@ export function createWorkspaceRuntime(
     entries.delete(`${entry.workspaceId}:${entry.generation}`);
     const end = entry.pool.end();
     closing.add(end);
-    void end.finally(() => closing.delete(end));
+    const settled = () => closing.delete(end);
+    void end.then(settled, settled);
     return end;
   }
 
@@ -286,120 +287,143 @@ export function createWorkspaceRuntime(
   const stopAdmissionMetrics = observeWorkspaceAdmission(() => ({
     active,
     activeBackground,
-    queued: queue.length,
-    queuedBackground: backgroundQueue.length,
+    queued: queuedTransactions(queue),
+    queuedBackground: queuedTransactions(backgroundQueue),
     limit: config.maxConcurrentTransactions,
   }));
 
-  function admissible(background: boolean) {
-    return active < config.maxConcurrentTransactions && (!background || activeBackground < maxBackground);
+  function queuedTransactions(waiters: Waiter[]) {
+    return waiters.reduce((count, waiter) => count + (waiter.admission ? 1 : 0), 0);
   }
 
-  function take(background: boolean) {
-    active++;
-    if (background) activeBackground++;
+  function laneFor(workspaceId: string) {
+    let lane = lanes.get(workspaceId);
+    if (!lane) lanes.set(workspaceId, (lane = { connections: 0, backgroundConnections: 0 }));
+    return lane;
   }
 
-  function admit(deadline: TransactionDeadline, background: boolean): Promise<void> {
+  function connectionFree(workspaceId: string) {
+    return (lanes.get(workspaceId)?.connections ?? 0) < config.connectionsPerPool;
+  }
+
+  function slotFree(place: AdmissionRequest) {
+    return (
+      !place.admission ||
+      (active < config.maxConcurrentTransactions && (!place.background || activeBackground < maxBackground))
+    );
+  }
+
+  function runnable(place: AdmissionRequest) {
+    return connectionFree(place.workspaceId) && slotFree(place);
+  }
+
+  function lastConnectionFor(workspaceId: string) {
+    const lane = laneFor(workspaceId);
+    if (lane.connections < config.connectionsPerPool - 1) return undefined;
+    return lane.backgroundConnections < connectionReserve ? 'job' : 'request';
+  }
+
+  function nextWaiter() {
+    const request = queue.find(runnable);
+    const job = backgroundQueue.find(
+      waiter =>
+        runnable(waiter) &&
+        !(
+          lastConnectionFor(waiter.workspaceId) === 'request' &&
+          queue.some(other => other.workspaceId === waiter.workspaceId && runnable(other))
+        ),
+    );
+    if (!request || !job) return request ?? job;
+    if (activeBackground < reserve) return job;
+    if (active < config.maxConcurrentTransactions - 1 && lastConnectionFor(request.workspaceId) === 'job')
+      return backgroundQueue.find(waiter => waiter.workspaceId === request.workspaceId && runnable(waiter)) ?? request;
+    return request;
+  }
+
+  function dispatch() {
+    for (let waiter = nextWaiter(); waiter; waiter = nextWaiter()) {
+      const lane = laneFor(waiter.workspaceId);
+      lane.connections++;
+      if (waiter.background) lane.backgroundConnections++;
+      if (waiter.admission) {
+        active++;
+        if (waiter.background) activeBackground++;
+      }
+      waiter.resolve();
+    }
+  }
+
+  function acquire(place: AdmissionRequest, deadline: TransactionDeadline): Promise<void> {
     deadline.check();
     if (closed) return Promise.reject(new StorageUnavailableError('closed'));
-    if (
-      admissible(background) &&
-      (background ? !backgroundQueue.length && (!queue.length || activeBackground < reserve) : !queue.length)
-    ) {
-      take(background);
-      return Promise.resolve();
-    }
-    if ((background ? queue.length + backgroundQueue.length : queue.length) >= config.maxQueue) {
-      recordWorkspaceAdmissionRejection('queue_full', background);
-      return Promise.reject(new StorageUnavailableError('queue_full'));
-    }
+    const { workspaceId, background } = place;
     const waiting = background ? backgroundQueue : queue;
-    return new Promise((resolve, reject) => {
+    const saturated = !connectionFree(workspaceId) && slotFree(place);
+    let granted = false;
+    let waiter!: Waiter;
+    const wait = new Promise<void>((resolve, reject) => {
       const cleanup = () => {
         clearTimeout(timer);
         deadline.signal.removeEventListener('abort', abort);
-        const index = waiting.indexOf(waiter);
-        if (index >= 0) waiting.splice(index, 1);
-      };
-      const waiter: Waiter = {
-        resolve: () => {
-          cleanup();
-          resolve();
-        },
-        reject: error => {
-          cleanup();
-          reject(error);
-        },
+        waiting.splice(waiting.indexOf(waiter), 1);
       };
       const abort = () => {
         const error = unavailable(deadline.signal.reason);
         recordWorkspaceAdmissionRejection(error.code, background);
         waiter.reject(error);
       };
-      const timer = setTimeout(abort, config.waitTimeoutMs);
+      waiter = {
+        ...place,
+        resolve: () => {
+          granted = true;
+          cleanup();
+          resolve();
+        },
+        reject: error => {
+          cleanup();
+          forgetLane(workspaceId);
+          reject(error);
+        },
+      };
+      const timer = setTimeout(
+        () => {
+          recordWorkspaceAdmissionRejection(saturated ? 'connection_timeout' : 'wait_timeout', background);
+          waiter.reject(new StorageUnavailableError('wait_timeout'));
+        },
+        saturated ? config.connectionTimeoutMs : config.waitTimeoutMs,
+      );
       deadline.signal.addEventListener('abort', abort, { once: true });
       waiting.push(waiter);
     });
+    dispatch();
+    if (
+      !granted &&
+      place.admission &&
+      queuedTransactions(queue) + (background ? queuedTransactions(backgroundQueue) : 0) > config.maxQueue
+    ) {
+      recordWorkspaceAdmissionRejection('queue_full', background);
+      waiter.reject(new StorageUnavailableError('queue_full'));
+      return wait;
+    }
+    return saturated && place.admission ? observeWorkspaceConnection('wait', () => wait) : wait;
   }
 
-  function releaseAdmission(background: boolean) {
-    active--;
-    if (background) activeBackground--;
-    while (active < config.maxConcurrentTransactions) {
-      const reserved = backgroundQueue.length > 0 && activeBackground < reserve && admissible(true);
-      const waiting = reserved
-        ? backgroundQueue
-        : queue.length
-          ? queue
-          : backgroundQueue.length && admissible(true)
-            ? backgroundQueue
-            : undefined;
-      const waiter = waiting?.shift();
-      if (!waiter) break;
-      take(waiting === backgroundQueue);
-      waiter.resolve();
+  function forgetLane(workspaceId: string) {
+    const lane = lanes.get(workspaceId);
+    if (lane && !lane.connections) lanes.delete(workspaceId);
+  }
+
+  function release({ workspaceId, background, admission }: AdmissionRequest) {
+    const lane = laneFor(workspaceId);
+    lane.connections--;
+    if (background) lane.backgroundConnections--;
+    if (admission) {
+      active--;
+      if (background) activeBackground--;
     }
+    dispatch();
+    forgetLane(workspaceId);
     if (closed && !active) shutdownResolve?.();
-  }
-
-  function acquireConnection(entry: Entry, deadline: TransactionDeadline, background: boolean) {
-    if (entry.connections < config.connectionsPerPool && !entry.waiters.length && !entry.backgroundWaiters.length) {
-      entry.connections++;
-      if (background) entry.backgroundConnections++;
-      return Promise.resolve();
-    }
-    const waiting = background ? entry.backgroundWaiters : entry.waiters;
-    return deadline.wait(
-      () =>
-        new Promise<void>((resolve, reject) => {
-          const grant = () => {
-            clearTimeout(timer);
-            resolve();
-          };
-          const timer = setTimeout(() => {
-            const index = waiting.indexOf(grant);
-            if (index >= 0) waiting.splice(index, 1);
-            recordWorkspaceAdmissionRejection('connection_timeout', background);
-            reject(new StorageUnavailableError('wait_timeout'));
-          }, config.connectionTimeoutMs);
-          waiting.push(grant);
-        }),
-      () => releaseConnection(entry, background),
-    );
-  }
-
-  function releaseConnection(entry: Entry, background: boolean) {
-    if (background) entry.backgroundConnections--;
-    const toBackground =
-      entry.backgroundWaiters.length > 0 && (!entry.waiters.length || entry.backgroundConnections < connectionReserve);
-    const next = toBackground ? entry.backgroundWaiters.shift() : entry.waiters.shift();
-    if (!next) {
-      entry.connections--;
-      return;
-    }
-    if (toBackground) entry.backgroundConnections++;
-    next();
   }
 
   async function credentialFor(workspaceId: string, deadline: TransactionDeadline) {
@@ -508,10 +532,6 @@ export function createWorkspaceRuntime(
       claims: 1,
       idleSince: Date.now(),
       retiring: false,
-      connections: 0,
-      backgroundConnections: 0,
-      waiters: [],
-      backgroundWaiters: [],
     };
     entries.set(key, entry);
     return entry;
@@ -531,11 +551,12 @@ export function createWorkspaceRuntime(
     if (existing) return existing;
     const check = (async () => {
       const deadline = new TransactionDeadline();
+      const place = { workspaceId, background, admission: false };
       let pooled = false;
       let entry: Entry | undefined;
       try {
         entry = await claim(await credentialFor(workspaceId, deadline), deadline);
-        await acquireConnection(entry, deadline, background);
+        await acquire(place, deadline);
         pooled = true;
         deadline.started();
         return (
@@ -549,11 +570,11 @@ export function createWorkspaceRuntime(
       } finally {
         try {
           if (entry) {
-            if (pooled) releaseConnection(entry, background);
             releaseClaim(entry);
             if (!entry.claims && entry.retiring) await remove(entry);
           }
         } finally {
+          if (pooled) release(place);
           deadline.dispose();
         }
       }
@@ -566,7 +587,13 @@ export function createWorkspaceRuntime(
 
   function transaction<T>(
     workspaceIdInput: string,
-    compatibility: { minimum: number; maximum: number; access?: 'exclusive'; deadlineAt?: number },
+    compatibility: {
+      minimum: number;
+      maximum: number;
+      access?: 'exclusive';
+      deadlineAt?: number;
+      cancelWithCaller?: boolean;
+    },
     operation: (transaction: {
       client: SqlClient;
       schema: string;
@@ -579,7 +606,13 @@ export function createWorkspaceRuntime(
 
   async function runTransaction<T>(
     workspaceIdInput: string,
-    compatibility: { minimum: number; maximum: number; access?: 'exclusive'; deadlineAt?: number },
+    compatibility: {
+      minimum: number;
+      maximum: number;
+      access?: 'exclusive';
+      deadlineAt?: number;
+      cancelWithCaller?: boolean;
+    },
     operation: (transaction: {
       client: SqlClient;
       schema: string;
@@ -590,13 +623,12 @@ export function createWorkspaceRuntime(
     const workspaceId = workspaceIdSchema.parse(workspaceIdInput);
     const versions = compatibilitySchema.parse(compatibility);
     const deadline = new TransactionDeadline(versions.deadlineAt);
-    const background = isBackground();
+    const place = { workspaceId, background: isBackground(), admission: true };
     let admitted = false;
-    let pooled = false;
     let entry: Entry | undefined;
     try {
       await observeChatDetail('storage-admission', () =>
-        observeStep('workspace.admission.wait', () => admit(deadline, background)),
+        observeStep('workspace.admission.wait', () => acquire(place, deadline)),
       );
       admitted = true;
       const credential = await observeChatDetail('storage-credentials', () =>
@@ -606,18 +638,15 @@ export function createWorkspaceRuntime(
         observeStep('workspace.runtime.claim', () => claim(credential, deadline)),
       );
       const pool = entry.pool;
-      const claimed = entry;
       const client = await observeWorkspaceConnection('wait', () =>
-        observeChatDetail('storage-connect', async () => {
-          await acquireConnection(claimed, deadline, background);
-          pooled = true;
-          return deadline.wait(
+        observeChatDetail('storage-connect', () =>
+          deadline.wait(
             () => pool.connect(),
             late => late.release(true),
-          );
-        }),
+          ),
+        ),
       );
-      deadline.started();
+      if (!versions.cancelWithCaller) deadline.started();
       return await observeWorkspaceConnection('hold', async () => {
         let destroy = false;
         const onError = () => undefined;
@@ -727,7 +756,6 @@ export function createWorkspaceRuntime(
     } finally {
       try {
         if (entry) {
-          if (pooled) releaseConnection(entry, background);
           releaseClaim(entry);
           if (!entry.claims && entry.retiring) {
             const removal = remove(entry);
@@ -735,7 +763,7 @@ export function createWorkspaceRuntime(
           }
         }
       } finally {
-        if (admitted) releaseAdmission(background);
+        if (admitted) release(place);
         deadline.dispose();
       }
     }
@@ -747,8 +775,7 @@ export function createWorkspaceRuntime(
     closed = true;
     clearInterval(eviction);
     stopAdmissionMetrics();
-    for (const waiter of [...queue.splice(0), ...backgroundQueue.splice(0)])
-      waiter.reject(new StorageUnavailableError('closed'));
+    for (const waiter of [...queue, ...backgroundQueue]) waiter.reject(new StorageUnavailableError('closed'));
     shutdown = (async () => {
       if (active)
         await new Promise<void>(resolve => {
@@ -769,8 +796,8 @@ export function createWorkspaceRuntime(
       pools: entries.size,
       activeTransactions: active,
       activeBackgroundTransactions: activeBackground,
-      queuedTransactions: queue.length + backgroundQueue.length,
-      queuedBackgroundTransactions: backgroundQueue.length,
+      queuedTransactions: queuedTransactions(queue) + queuedTransactions(backgroundQueue),
+      queuedBackgroundTransactions: queuedTransactions(backgroundQueue),
       connections: [...entries.values()].reduce((total, entry) => total + entry.pool.totalCount, 0),
     }),
   };

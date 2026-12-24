@@ -1,3 +1,4 @@
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { useRef, useState } from 'react';
 import { BrandIcon } from '@tulipfarm/sprout/brand-icon';
 import { ReviewCard, ReviewRow, ReviewRows } from '@tulipfarm/sprout/review-card';
@@ -50,6 +51,7 @@ function ConnectCard({ workspaceId, appId }: { workspaceId: string; appId: strin
 
 function Connect({ workspaceId, app }: { workspaceId: string; app: Connectable }) {
   const { statuses } = useIntegrationStatus(workspaceId, app.provider);
+  const { auto } = useAutoReview(workspaceId);
   const status = statusOf(statuses, app);
   const [state, setState] = useState<'idle' | 'pending' | 'failed'>('idle');
   const [groupOpen, setGroupOpen] = useState(false);
@@ -113,7 +115,7 @@ function Connect({ workspaceId, app }: { workspaceId: string; app: Connectable }
               {[...providers[app.provider].can, ...(app.can ?? [])].map(permission => (
                 <li key={permission.text}>
                   {permission.text}
-                  {permission.asksFirst && <span className="text-muted-foreground"> (asks you first)</span>}
+                  {permission.asksFirst && !auto && <span className="text-muted-foreground"> (asks you first)</span>}
                 </li>
               ))}
             </ul>

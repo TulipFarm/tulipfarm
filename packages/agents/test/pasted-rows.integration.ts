@@ -48,7 +48,7 @@ test(
       options: [{ id: randomUUID(), label: 'Done', retired: false }],
     };
     const due = { id: randomUUID(), label: 'Due', kind: 'date', required: false };
-    const definition = tableDefinition({ owningTeamId: team, label: 'Tasks', fields: [name, status, due] });
+    const definition = tableDefinition({ owningTeamId: team, label: 'Open jobs', fields: [name, status, due] });
     const created = await createTableWithRows({ db, workspace, runtime, definition });
     const tools = createChatTools(runtime);
     const proposals = createChatTableProposals(runtime);
@@ -89,7 +89,7 @@ test(
       );
       await db.platform.query(
         `INSERT INTO ${s}.tf_conversation_parts(conversation_id,message_id,ordinal,kind,text) VALUES($1,$2,0,'text',$3)`,
-        [chat, message, `Import these rows into Tasks:\n${csv}`],
+        [chat, message, `Import these rows into Open jobs:\n${csv}`],
       );
       await db.platform.query(
         `INSERT INTO ${s}.tf_conversation_turns(id,conversation_id,source_message_id,accepted_sequence) VALUES($1,$2,$3,1)`,

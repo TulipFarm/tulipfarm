@@ -24,6 +24,7 @@ test('private agent chats count successful turns, not calls or failed reads', as
   const f = await conversationFixture();
   t.after(() => f.close());
   const { workspace: w } = f;
+  await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='legacy' WHERE id=1`);
   const worker = createAgentLessonLearning({ runtime: f.runtime, model: async () => null });
   const skills = createWorkspaceSkills(f.runtime);
   async function turn(statuses: number[], beforeRollout = false) {
@@ -97,6 +98,7 @@ test(
     const f = await conversationFixture();
     t.after(() => f.close());
     const { workspace: w } = f;
+    await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='legacy' WHERE id=1`);
     const tasks = createAgentTasks(f.runtime, undefined, { ownerTyped: true });
     const skills = createWorkspaceSkills(f.runtime);
     const worker = createAgentLessonLearning({ runtime: f.runtime, model: async () => null });

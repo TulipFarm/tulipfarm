@@ -62,6 +62,7 @@ function fixture() {
     codeSessions: false,
     modelStatus: 200,
     receiptStatus: 200,
+    review: { mode: 'auto', revision: 0, rule: null, interpretation: null, actions: [] },
     nextWrite: 'commit',
     readGate: null,
     writeGate: null,
@@ -120,6 +121,17 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
         response.end();
         return;
       }
+      if (request.method === 'PUT' && path === `${base}/settings/action-review`) {
+        assert.equal(input.expectedRevision, current.review.revision);
+        current.review = {
+          mode: input.mode,
+          revision: current.review.revision + 1,
+          rule: 'Saved rule',
+          interpretation: 'Saved meaning',
+          actions: input.actions ?? [],
+        };
+        return send({ ...current.review, canManage: true });
+      }
       if (request.method === 'GET') {
         if (path === '/v1/feature-flags') return send({ 'code-sessions': current.codeSessions });
         if (path === `${base}/inbox`) return send({ items: [], open: 0 });
@@ -147,7 +159,6 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
             revision: 0,
             taskToolCalls: 2000,
             taskActiveMilliseconds: 7200000,
-            taskCredits: 20000,
             planSliceToolCalls: 32,
           });
         if (path === '/v1/auth/options') return send({ turnstileSiteKey: null, google: true, magicLink: true });
@@ -169,15 +180,8 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
         if (path === `${base}/workspace-mcp/capabilities`) return send({ enabled: false });
         if (path === `${base}/secrets/capabilities`) return send({ enabled: false });
         if (path === `${base}/knowledge/settings`) return send({ mediaRecognition: false, canManage: false });
-        if (path === `${base}/settings/action-review` && request.method === 'GET')
-          return send({
-            mode: 'auto',
-            revision: 0,
-            rule: null,
-            interpretation: null,
-            actions: [],
-            canManage: current.role === 'admin',
-          });
+        if (path === `${base}/settings/action-review`)
+          return send({ ...current.review, canManage: current.role === 'admin' });
         if (path === `${base}/governance/directory`) return send({ members: [] });
         if (path === `${base}/workspace-members`) return send({ error: 'not-found' }, 404);
         if (path === `${base}/subscriptions`) return send({ subscriptions: [] });
@@ -484,6 +488,39 @@ test('workspace settings in the real Vite app with HTTP fixtures', { timeout: 36
       await page.goto(`${origin}/acme/settings`);
       await page.getByLabel('Workspace name', { exact: true }).waitFor();
     }
+    await scenario('permission choices start from the saved rule and list every action', async (page, f) => {
+      f.review = {
+        mode: 'ask',
+        revision: 3,
+        rule: 'Ask before creating tables and deleting rows, but not before adding rows',
+        interpretation: 'Bud will ask before creating a table or deleting a row.',
+        actions: ['create-table', 'delete-row'],
+      };
+      await general(page);
+      const choices = page.getByRole('group', { name: 'Ask before', exact: true });
+      await choices.waitFor();
+      const checked = () => choices.getByRole('checkbox', { checked: true }).count();
+      assert.equal(await choices.getByRole('checkbox').count(), 7);
+      assert.equal(await checked(), 2);
+      for (const name of ['Creating a table', 'Deleting a row'])
+        assert.equal(await choices.getByRole('checkbox', { name, exact: true }).isChecked(), true);
+      await page
+        .getByText('These choices can’t cover running code or using connected apps.', { exact: true })
+        .waitFor();
+      const save = page.getByRole('button', { name: 'Save', exact: true });
+      assert.equal(await save.isDisabled(), true, 'Nothing has changed yet');
+      await choices.getByRole('checkbox', { name: 'Creating a table', exact: true }).click();
+      await choices.getByRole('checkbox', { name: 'Deleting a row', exact: true }).click();
+      await page.getByText('Choose at least one action to save.', { exact: true }).waitFor();
+      assert.equal(await save.isDisabled(), true);
+      await choices.getByRole('checkbox', { name: 'Updating a row', exact: true }).click();
+      await choices.getByRole('checkbox', { name: 'Deleting a row', exact: true }).click();
+      await save.click();
+      await page.getByText('Workspace review settings saved.', { exact: true }).waitFor();
+      const write = f.requests.find(item => item.method === 'PUT' && item.path.endsWith('/action-review'));
+      assert.deepEqual(write.input, { mode: 'ask', expectedRevision: 3, actions: ['update-row', 'delete-row'] });
+      assert.equal(await checked(), 2);
+    });
     const saveName = page => page.getByRole('button', { name: 'Save name', exact: true });
     const nav = page => page.getByRole('navigation', { name: 'Settings', exact: true });
     for (const channel of ['settings', 'availability', 'fallback'])

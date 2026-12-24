@@ -199,7 +199,7 @@ if (
           delegationDepth: 0,
           skills: [{ id: 'github-investigation', revision: 'latest' }],
           scope: [],
-          limits: { toolCalls: 100, activeMilliseconds: 300000, credits: 100 },
+          limits: { toolCalls: 100, activeMilliseconds: 300000 },
           flowId: id,
           activeMilliseconds: '1200',
           toolCalls: 1,

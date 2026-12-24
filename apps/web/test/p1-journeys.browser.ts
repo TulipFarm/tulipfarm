@@ -86,6 +86,7 @@ const definition = {
   tableName: `r_${tableId.replaceAll('-', '')}`,
   fields: [],
 };
+let reviewMode = 'ask';
 let browser;
 try {
   for (let attempt = 0; ; attempt++) {
@@ -345,6 +346,8 @@ try {
         };
       else if (path.endsWith(`/agents/${agentId}/setup-draft`))
         return route.fulfill({ status: 404, json: { error: 'setup-draft-not-found' } });
+      else if (path.endsWith('/settings/action-review'))
+        json = { mode: reviewMode, revision: 1, rule: null, interpretation: null, actions: [], canManage: true };
       else if (path.endsWith('/policy')) json = policy;
       else if (path.endsWith('/enrollment')) {
         const body = route.request().postDataJSON();
@@ -455,7 +458,7 @@ try {
         .filter({ visible: true })
         .first();
       await tablePrompt.waitFor();
-      assert.match(await tablePrompt.innerText(), /^Help me create a new table\./);
+      await tablePrompt.filter({ hasText: /^Help me create a new table\./ }).waitFor();
       await page.waitForURL(url => url.search === '');
       await page.waitForFunction(() => window.getSelection()?.toString().startsWith('Help me create a new table.'));
       await page.keyboard.type('Track vendor bills');
@@ -481,6 +484,21 @@ try {
       );
       await page.keyboard.press('ControlOrMeta+A');
       await page.keyboard.press('Backspace');
+      for (const mode of ['auto', 'ask']) {
+        reviewMode = mode;
+        for (const path of ['new', `${tableId}/edit`]) {
+          await page.goto(`${origin}/acme/tables/${path}`);
+          const intro = page.getByText(/built-in assistant/);
+          await intro
+            .and(mode === 'auto' ? page.getByText(/^(?!.*approving)/) : page.getByText(/before approving/))
+            .waitFor();
+          if (mode === 'auto') assert.doesNotMatch(await page.locator('main').innerText(), /approv/i);
+          if (process.env.P1_SCREENSHOT_DIR)
+            await page.screenshot({
+              path: `${process.env.P1_SCREENSHOT_DIR}/table-${path === 'new' ? 'new' : 'edit'}-${mode}-${mobile ? 'mobile' : 'desktop'}.png`,
+            });
+        }
+      }
       await page.goto(`${origin}/acme/tables/${tableId}`);
       await page.getByRole('heading', { name: 'Rows', exact: true }).waitFor();
       assert.equal(await page.getByRole('heading', { name: 'Saved fields', exact: true }).isVisible(), false);

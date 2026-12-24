@@ -95,12 +95,10 @@ const base = {
       key: 'mail',
       title: 'Shared mailbox can send bulk email',
       status: 'blocked',
-      reason: 'The mailbox is limited to 100 messages a day.',
-      resolution: 'Send in two batches, a day apart.',
     },
     { key: 'photos', title: 'Spring photography is ready', status: 'unknown' },
   ],
-  budget: { toolCalls: 400, activeMinutes: 90, credits: 350 },
+  budget: { toolCalls: 400, activeMinutes: 90 },
   sections: {
     summary:
       'We will research our likeliest buyers and competitor prices, build a priced catalogue of the 48 spring varieties, and email it to every buyer before **1 March**. The plan ends once first-week orders are tracked.',

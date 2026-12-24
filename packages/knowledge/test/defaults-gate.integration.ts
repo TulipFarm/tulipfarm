@@ -786,6 +786,14 @@ test(
         const work = (await slack.due(ws.id)).find(w => w.sourceId === id);
         assert.equal((await slack.process(work)).disposition, 'retry');
         assert.deepEqual(await row(id), { state: 'active', sync_state: 'failed', failure: 'not-linked' });
+        await db.platform.query(
+          `UPDATE ${table('slack_sources')} SET next_attempt_at=clock_timestamp() WHERE source_id=$1`,
+          [id],
+        );
+        assert.ok(
+          !(await slack.due(ws.id)).some(w => w.sourceId === id),
+          'an unlinked source waits for a new link instead of failing again',
+        );
       }
       await slack.manage(ws.id, owner.userId, ids[1], { commandId: randomUUID(), action: 'pause' });
       await db.platform.query(

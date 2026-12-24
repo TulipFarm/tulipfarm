@@ -124,6 +124,10 @@ export const modelCatalogSchema = z.strictObject({
     .nullable()
     .optional()
     .describe("Family new chats and agents use unless the person chose one: the server catalog's default model"),
+  planFee: z
+    .boolean()
+    .optional()
+    .describe('True when chat replies on a connected ChatGPT, Claude or GitHub Copilot plan also cost a credit fee'),
 });
 export type ModelCatalog = z.infer<typeof modelCatalogSchema>;
 export type ModelCatalogFamily = z.infer<typeof modelCatalogFamilySchema>;

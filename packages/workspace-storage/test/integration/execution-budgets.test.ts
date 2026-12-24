@@ -44,7 +44,6 @@ test('migration 0153 provisions execution budgets with runtime-role enforcement 
       assert.deepEqual(updated, {
         taskToolCalls: 4000,
         taskActiveMilliseconds: 14400000,
-        taskCredits: 40000,
         planSliceToolCalls: 64,
         revision: 1,
       });

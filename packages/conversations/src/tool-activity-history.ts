@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import type { AuthorizationTransaction, HumanActor } from '@tulipfarm/access';
 import {
   toolPresentation,
@@ -7,9 +6,75 @@ import {
   type ToolPresentation,
   type activityStatusSchema,
 } from './tool-activity.ts';
+import { savedToolRecords, type SavedToolLookup, type SavedToolRecords } from './saved-tool-records.ts';
 
 const reference = z.object({ proposalId: z.uuid().optional(), batchId: z.uuid().optional() });
 const operationRow = z.object({ operation: z.object({ kind: z.string() }).passthrough() });
+
+const proposalTools = ['google.status', 'google.execute', 'atlassian.proposal', 'atlassian.execute'];
+
+const proposalLookup = (provider: 'google' | 'atlassian'): SavedToolLookup => ({
+  relation: `tf_${provider}_proposals`,
+  keys: row => {
+    const input = reference.safeParse(row.call);
+    return proposalTools.includes(row.tool) && row.tool.startsWith(`${provider}.`) && input.data?.proposalId
+      ? [input.data.proposalId]
+      : [];
+  },
+  read: (table, keys, actor) => ({
+    text: `SELECT id AS key,operation FROM ${table(`tf_${provider}_proposals`)} WHERE id=ANY($1::uuid[]) AND membership_id=$2`,
+    values: [keys, actor?.membershipId],
+  }),
+});
+const proposalLookups = { google: proposalLookup('google'), atlassian: proposalLookup('atlassian') };
+
+const githubBatches: SavedToolLookup = {
+  relation: 'tf_github_batches',
+  keys: row => {
+    const input = reference.safeParse(row.call);
+    return row.tool === 'github.personal.execute' && input.data?.batchId ? [input.data.batchId] : [];
+  },
+  read: (table, keys, actor) => ({
+    text: `SELECT id AS key,snapshot FROM ${table('tf_github_batches')} WHERE id=ANY($1::uuid[]) AND membership_id=$2`,
+    values: [keys, actor?.membershipId],
+  }),
+};
+
+const mcpActionNames: SavedToolLookup = {
+  relation: 'tf_mcp_actions',
+  keys: row => (row.tool === 'mcp.call' ? [row.id] : []),
+  read: (table, keys, actor) => ({
+    text: `SELECT id AS key,tool_name FROM ${table('tf_mcp_actions')} WHERE id=ANY($1::uuid[]) AND requester->>'membershipId'=$2`,
+    values: [keys, actor?.membershipId],
+  }),
+};
+
+const mcpHandle = z.object({ handle: z.string() });
+const mcpHandleKey = (callId: string, handle: string) => JSON.stringify([callId, handle]);
+const mcpCatalogNames: SavedToolLookup = {
+  relation: 'tf_conversation_execution_steps',
+  keys: row => {
+    const input = mcpHandle.safeParse(row.call);
+    return (row.tool === 'mcp.describe' || row.tool === 'mcp.call') && input.success
+      ? [mcpHandleKey(row.id, input.data.handle)]
+      : [];
+  },
+  read: (table, keys) => ({
+    text: `WITH wanted AS MATERIALIZED (
+        SELECT requested.key,current.turn_id,requested.key::jsonb->>1 AS handle
+        FROM unnest($1::text[]) requested(key)
+        JOIN ${table('tf_conversation_tool_calls')} current ON current.id=(requested.key::jsonb->>0)::uuid
+      ), offered AS (
+        SELECT DISTINCT ON (previous.turn_id,item->>'handle') previous.turn_id,item->>'handle' AS handle,item->>'name' AS name
+        FROM ${table('tf_conversation_execution_steps')} previous
+        CROSS JOIN LATERAL jsonb_array_elements(
+          CASE WHEN jsonb_typeof(previous.output->'result'->'tools')='array' THEN previous.output->'result'->'tools' ELSE '[]'::jsonb END) item
+        WHERE previous.turn_id IN (SELECT turn_id FROM wanted) AND item->>'handle' IN (SELECT handle FROM wanted)
+      )
+      SELECT wanted.key,offered.name FROM wanted JOIN offered USING (turn_id,handle)`,
+    values: [keys],
+  }),
+};
 
 export async function storedToolPresentation(
   tx: AuthorizationTransaction,
@@ -18,52 +83,25 @@ export async function storedToolPresentation(
   call: unknown,
   activity?: string | null,
   callId?: string,
+  saved: SavedToolRecords = savedToolRecords(tx, actor, []),
 ): Promise<ToolPresentation> {
-  const table = (name: string) => qualified(tx.schema, name);
   const input = reference.safeParse(call);
-  if (
-    input.success &&
-    input.data.proposalId &&
-    ['google.status', 'google.execute', 'atlassian.proposal', 'atlassian.execute'].includes(tool)
-  ) {
-    const google = tool.startsWith('google.');
-    const name = google ? 'tf_google_proposals' : 'tf_atlassian_proposals';
-    if ((await tx.client.query('SELECT to_regclass($1) AS name', [table(name)])).rows[0]?.name) {
-      const row = operationRow
-        .optional()
-        .parse(
-          (
-            await tx.client.query(`SELECT operation FROM ${table(name)} WHERE id=$1 AND membership_id=$2`, [
-              input.data.proposalId,
-              actor.membershipId,
-            ])
-          ).rows[0],
-        );
-      if (row) {
-        const provider = google ? 'google' : 'atlassian';
-        const value = toolPresentation(`${provider}.propose`, {
-          tool: `${provider}.propose`,
-          operation: row.operation,
-        });
-        return {
-          ...value,
-          label: `${tool.endsWith('.execute') ? 'Executing approved action' : 'Checking approval and outcome'}: ${value.label.replace(/^Preparing: /, '')}`,
-        };
-      }
+  if (input.success && input.data.proposalId && proposalTools.includes(tool)) {
+    const provider = tool.startsWith('google.') ? 'google' : 'atlassian';
+    const row = operationRow.optional().parse(await saved.find(proposalLookups[provider], input.data.proposalId));
+    if (row) {
+      const value = toolPresentation(`${provider}.propose`, {
+        tool: `${provider}.propose`,
+        operation: row.operation,
+      });
+      return {
+        ...value,
+        label: `${tool.endsWith('.execute') ? 'Executing approved action' : 'Checking approval and outcome'}: ${value.label.replace(/^Preparing: /, '')}`,
+      };
     }
   }
-  if (
-    tool === 'github.personal.execute' &&
-    input.success &&
-    input.data.batchId &&
-    (await tx.client.query('SELECT to_regclass($1) AS name', [table('tf_github_batches')])).rows[0]?.name
-  ) {
-    const row = (
-      await tx.client.query(`SELECT snapshot FROM ${table('tf_github_batches')} WHERE id=$1 AND membership_id=$2`, [
-        input.data.batchId,
-        actor.membershipId,
-      ])
-    ).rows[0];
+  if (tool === 'github.personal.execute' && input.success && input.data.batchId) {
+    const row = await saved.find(githubBatches, input.data.batchId);
     const snapshot = z.object({ actions: z.array(z.object({ kind: z.string() })) }).safeParse(row?.snapshot);
     if (snapshot.success) {
       const value = toolPresentation('github.personal.propose', {
@@ -73,37 +111,16 @@ export async function storedToolPresentation(
       return { ...value, label: `Executing approved batch: ${value.label.replace(/^Preparing: /, '')}`.slice(0, 240) };
     }
   }
-  if (
-    tool === 'mcp.call' &&
-    callId &&
-    (await tx.client.query('SELECT to_regclass($1) AS name', [table('tf_mcp_actions')])).rows[0]?.name
-  ) {
+  if (tool === 'mcp.call' && callId) {
     const row = z
       .object({ tool_name: z.string() })
       .optional()
-      .parse(
-        (
-          await tx.client.query(
-            `SELECT tool_name FROM ${table('tf_mcp_actions')} WHERE id=$1 AND requester->>'membershipId'=$2`,
-            [callId, actor.membershipId],
-          )
-        ).rows[0],
-      );
+      .parse(await saved.find(mcpActionNames, callId));
     if (row) return { label: `Calling ${row.tool_name}`.slice(0, 240), brand: null };
   }
-  const handle = z.object({ handle: z.string() }).safeParse(call);
-  if (
-    (tool === 'mcp.describe' || tool === 'mcp.call') &&
-    callId &&
-    handle.success &&
-    (await tx.client.query('SELECT to_regclass($1) AS name', [table('tf_conversation_execution_steps')])).rows[0]?.name
-  ) {
-    const row = (
-      await tx.client.query(
-        `SELECT item->>'name' AS name FROM ${table('tf_conversation_execution_steps')} previous JOIN ${table('tf_conversation_tool_calls')} current ON current.turn_id=previous.turn_id CROSS JOIN LATERAL jsonb_array_elements(COALESCE(previous.output->'result'->'tools','[]'::jsonb)) item WHERE current.id=$1 AND item->>'handle'=$2 LIMIT 1`,
-        [callId, handle.data.handle],
-      )
-    ).rows[0];
+  const handle = mcpHandle.safeParse(call);
+  if ((tool === 'mcp.describe' || tool === 'mcp.call') && callId && handle.success) {
+    const row = await saved.find(mcpCatalogNames, mcpHandleKey(callId, handle.data.handle));
     const name = z.string().max(256).safeParse(row?.name);
     if (name.success)
       return { label: `${tool === 'mcp.describe' ? 'Inspecting' : 'Calling'} ${name.data}`.slice(0, 240), brand: null };
@@ -121,8 +138,10 @@ export const tableProposalSupersededCondition = (table: (name: string) => string
           OR (jsonb_typeof(np->'before')='null' AND jsonb_typeof(op->'before')='null'
             AND lower(btrim(np->'after'->>'label'))=lower(btrim(op->'after'->>'label')))))))`;
 
+const autoTablePlansVersion = 175;
+
 function autoAppliedPlans(version: number) {
-  if (version < 175)
+  if (version < autoTablePlansVersion)
     return `jsonb_array_length(p.manifest->'plans')=1 AND p.manifest#>>'{plans,0,input,kind}' IN ('schema','import')`;
   return `NOT EXISTS (SELECT 1 FROM jsonb_array_elements(p.manifest->'plans') item
       WHERE COALESCE(item#>>'{input,kind}','') NOT IN ('schema','import'))`;
@@ -146,6 +165,12 @@ export function tablePlanApprovalReceipt(table: (name: string) => string, versio
 
 export function tablePolicyReceipt(table: (name: string) => string, version: number, current = false) {
   if (version < 113) return 'false';
+  const plans =
+    version < autoTablePlansVersion
+      ? autoAppliedPlans(version)
+      : current
+        ? `(policy.mode='auto' OR ${autoAppliedPlans(version)})`
+        : 'true';
   const workspacePolicy = `EXISTS (SELECT 1 FROM ${table('tf_action_review_receipts')} receipt
     ${
       current
@@ -154,7 +179,7 @@ export function tablePolicyReceipt(table: (name: string) => string, version: num
         : ''
     }
     WHERE receipt.call_id=p.id AND receipt.conversation_id=p.conversation_id AND receipt.turn_id=p.turn_id
-    AND receipt.action='create-table' AND receipt.result->>'digest'=p.digest AND ${autoAppliedPlans(version)})`;
+    AND receipt.action='create-table' AND receipt.result->>'digest'=p.digest AND ${plans})`;
   if (version < 149) return workspacePolicy;
   return `(${workspacePolicy} OR ${tablePlanApprovalReceipt(table, version, current)})`;
 }
@@ -166,24 +191,33 @@ export function tablePolicyState(table: (name: string) => string, version: numbe
 
 export const replacedProposalDetail = 'Replaced by a revision.';
 
-async function tableProposalActivity(tx: AuthorizationTransaction, id: string): Promise<StoredToolActivity | null> {
-  const table = (name: string) => qualified(tx.schema, name);
-  if (!(await tx.client.query('SELECT to_regclass($1) AS name', [table('tf_table_proposals')])).rows[0]?.name)
-    return null;
-  const row = (
-    await tx.client.query(
-      `SELECT p.expires_at<=clock_timestamp() AS expired,jsonb_array_length(p.manifest->'plans') AS plans,
-        (SELECT decision FROM ${table('tf_table_proposal_decisions')} WHERE proposal_id=p.id) AS decision,
-        (SELECT operation FROM ${table('tf_table_proposal_controls')} WHERE proposal_id=p.id ORDER BY sequence DESC LIMIT 1) AS control,
-        r.completed,r.failed,${tableProposalSupersededCondition(table)} AS superseded,
-        ${tablePolicyState(table, Number('commonVersion' in tx && tx.commonVersion))} AS policy
-      FROM ${table('tf_table_proposals')} p
-      CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE receipt->>'status'='completed')::int AS completed,count(*) FILTER (WHERE receipt->>'status'='failed')::int AS failed
-        FROM (SELECT DISTINCT ON(table_id) receipt FROM ${table('tf_table_proposal_receipts')} WHERE proposal_id=p.id ORDER BY table_id,attempt DESC) latest) r
-      WHERE p.id=$1`,
-      [id],
-    )
-  ).rows[0];
+const savedOutput = (output: unknown) => {
+  const wrapped = z.object({ result: z.unknown() }).safeParse(output);
+  return wrapped.success ? wrapped.data.result : output;
+};
+const savedTableProposal = z.object({ id: z.uuid(), status: z.enum(['pending', 'saving']) });
+
+const tableProposals: SavedToolLookup = {
+  relation: 'tf_table_proposals',
+  keys: row => {
+    const proposal = savedTableProposal.safeParse(savedOutput(row.output));
+    return row.tool === 'tables.propose' && proposal.success ? [proposal.data.id] : [];
+  },
+  read: (table, keys, _actor, commonVersion) => ({
+    text: `SELECT p.id AS key,p.expires_at<=clock_timestamp() AS expired,jsonb_array_length(p.manifest->'plans') AS plans,
+      (SELECT decision FROM ${table('tf_table_proposal_decisions')} WHERE proposal_id=p.id) AS decision,
+      (SELECT operation FROM ${table('tf_table_proposal_controls')} WHERE proposal_id=p.id ORDER BY sequence DESC LIMIT 1) AS control,
+      r.completed,r.failed,${tableProposalSupersededCondition(table)} AS superseded,
+      ${tablePolicyState(table, commonVersion)} AS policy
+    FROM ${table('tf_table_proposals')} p
+    CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE receipt->>'status'='completed')::int AS completed,count(*) FILTER (WHERE receipt->>'status'='failed')::int AS failed
+      FROM (SELECT DISTINCT ON(table_id) receipt FROM ${table('tf_table_proposal_receipts')} WHERE proposal_id=p.id ORDER BY table_id,attempt DESC) latest) r
+    WHERE p.id=ANY($1::uuid[])`,
+    values: [keys],
+  }),
+};
+
+function tableProposalActivity(row: unknown): StoredToolActivity | null {
   const proposal = z
     .object({
       expired: z.boolean(),
@@ -356,6 +390,7 @@ export async function storedToolActivity(
   tx: AuthorizationTransaction,
   row: StoredToolRow,
   viewer: { admin?: boolean; actor?: HumanActor } = {},
+  saved: SavedToolRecords = savedToolRecords(tx, viewer.actor, []),
 ): Promise<StoredToolActivity> {
   if (row.status === 'blocked' && row.tool === 'agents.draft') {
     const choice = teamChoiceActivity(row.output);
@@ -380,14 +415,13 @@ export async function storedToolActivity(
     if (detail) return { status: 'blocked', detail };
   }
   if (row.status === 'completed' && row.tool === 'tables.propose') {
-    const result = z.object({ result: z.unknown() }).safeParse(row.output);
-    const output = result.success ? result.data.result : row.output;
+    const output = savedOutput(row.output);
     const outcome = z
       .object({ error: z.string(), reason: z.string().min(1).optional(), workflows: z.unknown().optional() })
       .safeParse(output);
     const error = outcome.success ? outcome.data.error : undefined;
     const detail =
-      error === 'invalid-arguments' && !(await resubmitted(tx, row.id))
+      error === 'invalid-arguments' && !(await saved.find(laterProposals, row.id))
         ? 'No review prepared: the request wasn’t valid.'
         : error && importPlanOutcomes.has(error) && outcome.data?.reason
           ? outcome.data.reason.slice(0, 400)
@@ -395,8 +429,10 @@ export async function storedToolActivity(
     const workflows =
       error === 'workflow-active' ? blockingWorkflowsSchema.safeParse(outcome.data?.workflows).data : undefined;
     if (detail) return { status: 'completed', detail, ...(workflows?.length ? { workflows } : {}) };
-    const proposal = z.object({ id: z.uuid(), status: z.enum(['pending', 'saving']) }).safeParse(output);
-    const activity = proposal.success ? await tableProposalActivity(tx, proposal.data.id) : null;
+    const proposal = savedTableProposal.safeParse(output);
+    const activity = proposal.success
+      ? tableProposalActivity(await saved.find(tableProposals, proposal.data.id))
+      : null;
     if (activity) return { ...activity, proposal: true };
     if (proposal.success && proposal.data.status === 'saving')
       return { status: 'blocked', detail: 'Table creation could not be verified.' };
@@ -408,7 +444,7 @@ export async function storedToolActivity(
       .safeParse(result.success ? result.data.result : row.output);
     if (failure.success) return { status: 'failed', detail: failure.data.reason.slice(0, 400) };
   }
-  const status = await savedToolStatus(tx, row, viewer.actor);
+  const status = await savedToolStatus(saved, row, viewer.actor);
   if (row.tool === 'files.read') {
     const wrapped = z.object({ result: z.unknown() }).safeParse(row.output);
     const result = z.object({ error: z.string() }).safeParse(wrapped.success ? wrapped.data.result : row.output);
@@ -424,14 +460,15 @@ export async function storedToolActivity(
   return detail ? { status, detail } : { status };
 }
 
-async function resubmitted(tx: AuthorizationTransaction, callId: string) {
-  const table = qualified(tx.schema, 'tf_conversation_tool_calls');
-  const result = await tx.client.query(
-    `SELECT 1 FROM ${table} later JOIN ${table} call ON call.id=$1 WHERE later.turn_id=call.turn_id AND later.tool='tables.propose' AND later.sequence>call.sequence LIMIT 1`,
-    [callId],
-  );
-  return Boolean(result.rowCount);
-}
+const laterProposals: SavedToolLookup = {
+  relation: 'tf_conversation_tool_calls',
+  keys: row => (row.tool === 'tables.propose' ? [row.id] : []),
+  read: (table, keys) => ({
+    text: `SELECT call.id AS key FROM ${table('tf_conversation_tool_calls')} call WHERE call.id=ANY($1::uuid[]) AND EXISTS (
+      SELECT 1 FROM ${table('tf_conversation_tool_calls')} later WHERE later.turn_id=call.turn_id AND later.tool='tables.propose' AND later.sequence>call.sequence)`,
+    values: [keys],
+  }),
+};
 
 export async function storedToolStatus(
   tx: AuthorizationTransaction,
@@ -440,15 +477,11 @@ export async function storedToolStatus(
   return (await storedToolActivity(tx, row)).status;
 }
 
-async function agentDraftStatus(
-  tx: AuthorizationTransaction,
-  actor: HumanActor,
-  callId: string,
-): Promise<StoredToolActivity['status'] | undefined> {
-  const table = (name: string) => qualified(tx.schema, name);
-  const receipt = (
-    await tx.client.query(
-      `SELECT r.outcome->>'kind' AS kind, a.status AS definition,
+const agentDrafts: SavedToolLookup = {
+  relation: 'tf_chat_authoring_drafts',
+  keys: row => (row.tool === 'agents.draft' ? [row.id] : []),
+  read: (table, keys, actor) => ({
+    text: `SELECT c.id AS key,r.outcome->>'kind' AS kind, a.status AS definition,
               r.outcome ? 'setupReceipt' AS has_setup, s.status AS setup
        FROM ${table('tf_conversation_tool_calls')} c
        JOIN ${table('tf_chat_authoring_drafts')} d ON d.id=c.id AND d.turn_id=c.turn_id
@@ -459,10 +492,12 @@ async function agentDraftStatus(
        LEFT JOIN ${table('tf_agent_setup_commands')} s ON s.id=(r.outcome->'setupReceipt'->>'commandId')::uuid
          AND s.membership_id=d.membership_id AND s.user_id=d.user_id AND s.agent_id=a.agent_id
          AND s.definition_command_id=a.id
-       WHERE c.id=$1 AND c.tool='agents.draft' AND d.membership_id=$2 AND d.user_id=$3`,
-      [callId, actor.membershipId, actor.userId],
-    )
-  ).rows[0];
+       WHERE c.id=ANY($1::uuid[]) AND c.tool='agents.draft' AND d.membership_id=$2 AND d.user_id=$3`,
+    values: [keys, actor?.membershipId, actor?.userId],
+  }),
+};
+
+function agentDraftStatus(receipt: Record<string, unknown> | undefined): StoredToolActivity['status'] | undefined {
   if (!receipt) return undefined;
   if (receipt.kind === 'dismissed') return 'cancelled';
   if (receipt.kind === 'unavailable') return 'blocked';
@@ -476,12 +511,38 @@ async function agentDraftStatus(
   return !receipt.has_setup || receipt.setup === 'saved' || receipt.setup === 'active' ? 'completed' : 'unknown';
 }
 
+const mcpActionStates: SavedToolLookup = {
+  relation: 'tf_mcp_actions',
+  keys: row => (row.tool === 'mcp.call' ? [row.id] : []),
+  read: (table, keys) => ({
+    text: `SELECT a.id AS key,r.status,c.deadline,d.decision,x.action_id AS cancelled,p.action_id AS permitted FROM ${table('tf_mcp_actions')} a LEFT JOIN ${table('tf_mcp_claims')} c ON c.action_id=a.id LEFT JOIN ${table('tf_mcp_receipts')} r ON r.action_id=a.id LEFT JOIN ${table('tf_mcp_decisions')} d ON d.action_id=a.id LEFT JOIN ${table('tf_mcp_cancellations')} x ON x.action_id=a.id LEFT JOIN ${table('tf_mcp_policy_evaluations')} p ON p.action_id=a.id WHERE a.id=ANY($1::uuid[])`,
+    values: [keys],
+  }),
+};
+
+const apiCallStates: SavedToolLookup = {
+  relation: 'tf_api_calls',
+  keys: row => (row.tool === 'api.request' ? [row.id] : []),
+  read: (table, keys) => ({
+    text: `SELECT a.id AS key,a.status,d.decision FROM ${table('tf_api_calls')} a LEFT JOIN ${table('tf_api_call_decisions')} d ON d.call_id=a.id WHERE a.id=ANY($1::uuid[])`,
+    values: [keys],
+  }),
+};
+
+const codingRunStates: SavedToolLookup = {
+  relation: 'tf_coding_runs',
+  keys: row => (row.tool === 'coding.run' ? [row.id] : []),
+  read: (table, keys) => ({
+    text: `SELECT id AS key,status,decision FROM ${table('tf_coding_runs')} WHERE id=ANY($1::uuid[])`,
+    values: [keys],
+  }),
+};
+
 async function savedToolStatus(
-  tx: AuthorizationTransaction,
+  saved: SavedToolRecords,
   row: StoredToolRow,
   actor?: HumanActor,
 ): Promise<z.infer<typeof activityStatusSchema>> {
-  const table = (name: string) => qualified(tx.schema, name);
   const result = z
     .object({ provider: z.never().optional(), result: z.unknown(), sources: z.array(z.unknown()) })
     .safeParse(row.output);
@@ -490,7 +551,7 @@ async function savedToolStatus(
     if (row.tool === 'agents.draft' && actor) {
       const draft = z.object({ status: z.enum(['saving', 'pending']) }).safeParse(output);
       if (draft.success) {
-        const current = await agentDraftStatus(tx, actor, row.id);
+        const current = agentDraftStatus(await saved.find(agentDrafts, row.id));
         if (current) return current;
         if (draft.data.status === 'saving') return 'unknown';
       }
@@ -498,42 +559,22 @@ async function savedToolStatus(
     return toolOutcomeStatus(output, row.tool);
   }
   if (row.status === 'blocked' || row.status === 'failed') return row.status;
-  if (
-    row.tool === 'mcp.call' &&
-    (await tx.client.query('SELECT to_regclass($1) AS name', [table('tf_mcp_actions')])).rows[0]?.name
-  ) {
-    const action = (
-      await tx.client.query(
-        `SELECT r.status,c.deadline,d.decision,x.action_id AS cancelled,p.action_id AS permitted FROM ${table('tf_mcp_actions')} a LEFT JOIN ${table('tf_mcp_claims')} c ON c.action_id=a.id LEFT JOIN ${table('tf_mcp_receipts')} r ON r.action_id=a.id LEFT JOIN ${table('tf_mcp_decisions')} d ON d.action_id=a.id LEFT JOIN ${table('tf_mcp_cancellations')} x ON x.action_id=a.id LEFT JOIN ${table('tf_mcp_policy_evaluations')} p ON p.action_id=a.id WHERE a.id=$1`,
-        [row.id],
-      )
-    ).rows[0];
+  if (row.tool === 'mcp.call') {
+    const action = await saved.find(mcpActionStates, row.id);
     if (action?.status === 'succeeded') return 'completed';
     if (action?.status === 'outcome-unknown') return 'unknown';
     if (action?.cancelled) return 'cancelled';
     if (action?.decision === 'reject') return 'blocked';
     if (action && !action.deadline) return action.decision === 'approve' || action.permitted ? 'queued' : 'waiting';
   }
-  if (
-    row.tool === 'api.request' &&
-    (await tx.client.query('SELECT to_regclass($1) AS name', [table('tf_api_calls')])).rows[0]?.name
-  ) {
-    const call = (
-      await tx.client.query(
-        `SELECT a.status,d.decision FROM ${table('tf_api_calls')} a LEFT JOIN ${table('tf_api_call_decisions')} d ON d.call_id=a.id WHERE a.id=$1`,
-        [row.id],
-      )
-    ).rows[0];
+  if (row.tool === 'api.request') {
+    const call = await saved.find(apiCallStates, row.id);
     if (call?.status === 'awaiting-approval') return call.decision ? 'queued' : 'waiting';
   }
   if (row.tool === 'coding.run') {
-    if ((await tx.client.query('SELECT to_regclass($1) AS name', [table('tf_coding_runs')])).rows[0]?.name) {
-      const run = (
-        await tx.client.query(`SELECT status, decision FROM ${table('tf_coding_runs')} WHERE id=$1`, [row.id])
-      ).rows[0];
-      if (run?.status === 'running') return 'running';
-      if (run?.status === 'waiting') return run.decision === 'pending' ? 'waiting' : 'queued';
-    }
+    const run = await saved.find(codingRunStates, row.id);
+    if (run?.status === 'running') return 'running';
+    if (run?.status === 'waiting') return run.decision === 'pending' ? 'waiting' : 'queued';
     if (row.status === 'waiting') return 'running';
   }
   if (

@@ -88,9 +88,6 @@ test('workspace entry through the public listener checks live membership and rem
   process.env.TULIPFARM_API_ROLE = 'requests';
   process.env.TEMPORAL_ADDRESS = '127.0.0.1:1';
   process.env.WORKSPACE_CONFIRMATION_REGISTRY_DATABASE_URL = db.login(item, 'confirmation');
-  t.mock.module('../src/workspace-mcp-catalog.ts', {
-    namedExports: { workspaceMcpCatalog: () => undefined, registerWorkspaceMcpCatalogRefresh: () => {} },
-  });
   const { buildApp } = await import('../src/app.ts');
   app = buildApp({ agentModel: null });
   let hits = 0;

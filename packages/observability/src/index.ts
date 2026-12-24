@@ -253,11 +253,6 @@ const spanAttributes = new Set([
   'entryPoint',
   'run_id',
   'dependency.endpoint',
-  'catalog.http_status',
-  'catalog.page_bytes',
-  'catalog.received_bytes',
-  'catalog.completed_pages',
-  'catalog.attempts',
   'parser.elapsedMs',
   'parser.exitCode',
   'parser.signalNumber',
@@ -307,6 +302,9 @@ const logOnlyAttributes = new Set([
   'layout.reason',
   'error.site',
   'task.id',
+  'workspace.id',
+  'conversation.id',
+  'maintenance.job_id',
   'table',
   'workspace.version',
   'source.kinds',
@@ -324,6 +322,9 @@ const logOnlyAttributes = new Set([
   'table.generation_xmin',
   'table.catalog_xmin',
   'table.current_xid',
+  'harness.name',
+  'harness.stage',
+  'harness.exit_code',
 ]);
 const errorSitePattern = /^[\w$.<>-]{1,80}@[\w.-]{1,80}:\d{1,6}( < [\w$.<>-]{1,80}@[\w.-]{1,80}:\d{1,6}){0,7}$/;
 const rowIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -380,11 +381,14 @@ function safeAttribute(key: string, value: unknown, logLine = false): boolean {
     if (key === 'stream.edge_request_id') return typeof value === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(value);
     if (key === 'stream.last_event') return safeProviderCode(value) === value;
     if (key === 'slack.event_id') return typeof value === 'string' && rowIdPattern.test(value);
-    if (key === 'task.id') return typeof value === 'string' && rowIdPattern.test(value);
+    if (['task.id', 'workspace.id', 'conversation.id', 'maintenance.job_id'].includes(key))
+      return typeof value === 'string' && rowIdPattern.test(value);
     if (key === 'github.ratelimit_resource') return typeof value === 'string' && /^[a-z_]{1,32}$/.test(value);
     if (key.startsWith('github.')) return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
     if (key === 'completion.reason') return typeof value === 'string' && value.length > 0 && value.length <= 240;
     if (key === 'layout.reason') return typeof value === 'string' && value.length > 0 && value.length <= 240;
+    if (key === 'harness.name' || key === 'harness.stage') return safeFailureCode(value);
+    if (key === 'harness.exit_code') return typeof value === 'number' && Number.isSafeInteger(value);
     if (key === 'error.site') return typeof value === 'string' && errorSitePattern.test(value);
     if (key === 'table') return typeof value === 'string' && /^(tf_[a-z0-9_]{1,60}|custom|other)$/.test(value);
     if (key === 'workspace.version') return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -432,7 +436,7 @@ function safeAttribute(key: string, value: unknown, logLine = false): boolean {
   if (key === 'authorization_lock.outcome') return (authorizationLockOutcomes as readonly unknown[]).includes(value);
   if (key.startsWith('authorization_lock.'))
     return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-  if (key === 'http.response.status_code' || key.startsWith('catalog.')) return safeDiagnosticNumber(key, value);
+  if (key === 'http.response.status_code') return safeDiagnosticNumber(key, value);
   if (key.startsWith('media.')) return safeMediaAttribute(key, value);
   return true;
 }
@@ -1563,7 +1567,6 @@ export const backgroundJobs = [
   'workspace-provisioning-dispatch',
   'onboarding-expiry',
   'abuse-expiry',
-  'mcp-catalog-refresh',
   'official-skills-sync',
   'mcp-hosted-sweep',
   'conversation-stream-expiry',
@@ -1591,6 +1594,7 @@ export const backgroundJobs = [
   'credit-alerts',
   'row-assignments',
   'chat-recall-delivery',
+  'chat-erasure',
 ] as const;
 export type BackgroundJob = (typeof backgroundJobs)[number];
 
@@ -1709,12 +1713,16 @@ export function createBackgroundJob(job: BackgroundJob, intervalSeconds: number)
 
 export type DependencyProvider = 'google' | 'github' | 'slack' | 'atlassian' | 'social' | 'mcp' | 'email' | 'turnstile';
 export type DependencyOperation = 'request' | 'oauth' | 'rpc' | 'send' | 'verify' | 'download';
+export type DependencyDiagnostics = {
+  endpoint?: DependencyEndpoint;
+  expectedStatuses?: readonly number[] | undefined;
+};
 export async function observeDependency<T>(
   provider: DependencyProvider,
   operation: DependencyOperation,
   call: () => Promise<T>,
   statusOf: (result: T) => number | undefined = () => undefined,
-  diagnostics: { endpoint?: DependencyEndpoint } = {},
+  diagnostics: DependencyDiagnostics = {},
 ): Promise<T> {
   const attributes = {
     provider,
@@ -1738,7 +1746,10 @@ export async function observeDependency<T>(
         if (typeof status === 'number' && safeDiagnosticNumber('http.response.status_code', status)) {
           statusCode = status;
         }
-        outcome = status !== undefined && status >= 400 ? 'error' : 'success';
+        outcome =
+          status !== undefined && status >= 400 && !diagnostics.expectedStatuses?.includes(status)
+            ? 'error'
+            : 'success';
         return result;
       } finally {
         const seconds = (performance.now() - start) / 1000;
@@ -1767,7 +1778,7 @@ export function observeFetch(
   provider: DependencyProvider,
   operation: DependencyOperation,
   fetcher: typeof fetch = globalThis.fetch,
-  diagnostics: { endpoint?: DependencyEndpoint } = {},
+  diagnostics: DependencyDiagnostics = {},
 ): typeof fetch {
   return (input, init) =>
     dependencyFetchContext.getStore()
@@ -2729,8 +2740,16 @@ export async function observeMedia<T>(
 }
 
 export type ToolRuntime = 'chat' | 'task' | 'slack' | 'agent';
-export type ToolOutcome = 'success' | 'error' | 'result_error' | 'waiting' | 'blocked';
-export type ToolObservation = { outcome: ToolOutcome; errorCode?: unknown; errorType?: string; issues?: unknown };
+export type ToolOutcome = 'success' | 'error' | 'result_error' | 'waiting' | 'blocked' | 'stopped';
+const endedReplyCodes: ReadonlySet<string | undefined> = new Set(['reply-stopped', 'turn-superseded']);
+export type ToolObservation = {
+  outcome: ToolOutcome;
+  errorCode?: unknown;
+  errorType?: string;
+  issues?: unknown;
+  reason?: string;
+  expected?: boolean;
+};
 
 const loggedToolFailures = new WeakSet<object>();
 export function toolFailureLogged(error: unknown) {
@@ -2767,6 +2786,8 @@ export async function observeTool<T>(
       let failure: string | undefined;
       let errorCode: string | undefined;
       let issues: string[] | undefined;
+      let reason: string | undefined;
+      let expected = false;
       let details: Partial<ReturnType<typeof errorAttributes>> = {};
       let lockUpgradeRetry = false;
       try {
@@ -2776,6 +2797,8 @@ export async function observeTool<T>(
         if (typeof observation !== 'string') {
           errorCode = telemetryErrorCode(observation.errorCode);
           if (outcome === 'result_error') issues = issueList(observation.issues);
+          reason = observation.reason;
+          expected = outcome === 'result_error' && observation.expected === true;
           if (observation.errorType !== undefined)
             failure = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(observation.errorType) ? observation.errorType : 'Error';
         }
@@ -2794,6 +2817,7 @@ export async function observeTool<T>(
         issues = issueCodes(error);
         if (typeof error === 'object' && error !== null) loggedToolFailures.add(error);
         errorCode = details['error.code'];
+        if (endedReplyCodes.has(errorCode)) outcome = 'stopped';
         span.setAttributes(details);
         throw error;
       } finally {
@@ -2815,7 +2839,7 @@ export async function observeTool<T>(
           }
           span.setAttribute('outcome', outcome);
           callMetrics('tool', tool, outcome, seconds, { tool, runtime });
-          log(failed ? 'error' : 'info', 'tool', failed ? 'call_failed' : 'call_completed', {
+          log(failed ? (expected ? 'warn' : 'error') : 'info', 'tool', failed ? 'call_failed' : 'call_completed', {
             ...attributes,
             ...details,
             outcome,
@@ -2823,6 +2847,7 @@ export async function observeTool<T>(
             ...(failed ? { 'error.code': errorCode } : {}),
             ...(failure ? { 'error.type': failure } : {}),
             ...(issues ? { 'error.issues': issues } : {}),
+            ...(failed && reason ? { 'error.reason': reason } : {}),
           });
           span.end();
         }

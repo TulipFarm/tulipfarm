@@ -5,6 +5,7 @@ import {
   AccessDenied,
   McpEgressDenied,
   SourceLimitExceeded,
+  chatErased,
   unhandledActor,
   type Actor,
   type AuthorizationTransaction,
@@ -278,7 +279,8 @@ async function sourceClosure(
               `SELECT 1 FROM ${table(tx, 'tf_conversation_attachments')} a JOIN ${table(tx, 'tf_conversation_parts')} p ON p.conversation_id=a.conversation_id AND p.message_id=a.message_id AND p.attachment_id=a.id WHERE a.id=$1 AND a.conversation_id=$2 AND a.state='bound'`,
               [source.attachmentId, source.conversationId],
             )
-          ).rowCount
+          ).rowCount &&
+          !(await chatErased(tx, source.conversationId))
         )
           throw new AccessDenied();
         append([{ kind: 'private-conversation', conversationId: source.conversationId }]);
@@ -517,14 +519,18 @@ async function sourceClosure(
   return [...retained.values()];
 }
 
+export async function mcpSourceRunner(tx: AuthorizationTransaction, sources: unknown) {
+  const { mcp } = await mcpClosure(tx, sources);
+  const inherited = [...(context.getStore() ?? []), ...mcp];
+  return <T>(operation: () => Promise<T>): Promise<T> => context.run(inherited, operation);
+}
+
 export async function withMcpSourceContext<T>(
   tx: AuthorizationTransaction,
   sources: unknown,
   operation: () => Promise<T>,
 ): Promise<T> {
-  const { mcp } = await mcpClosure(tx, sources);
-  const inherited = [...(context.getStore() ?? []), ...mcp];
-  return context.run(inherited, operation);
+  return (await mcpSourceRunner(tx, sources))(operation);
 }
 
 export function denyMcpEgress() {

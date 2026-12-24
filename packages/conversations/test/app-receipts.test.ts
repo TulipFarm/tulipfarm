@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { appReferences } from '../src/app-receipts.ts';
+import { savedToolRecords } from '../src/saved-tool-records.ts';
 
 const actor = {
   userId: '11111111-1111-4111-8111-111111111111',
@@ -19,10 +20,12 @@ test('appReferences hydrates liveUrl and published for a published public app bu
       schema: 'ws_test',
       client: {
         async query(sql: string) {
-          if (sql.includes('tf_app_builds')) return { rows: [{ status: 'succeeded' }] };
+          if (sql.includes('to_regclass')) return { rows: [{ installed: true }] };
+          if (sql.includes('tf_app_builds')) return { rows: [{ key: buildId, app_id: appId, status: 'succeeded' }] };
           return {
             rows: [
               {
+                key: appId,
                 slug: 'tulipfarm-status',
                 title: 'TulipFarm Status',
                 kind: 'public',
@@ -34,7 +37,7 @@ test('appReferences hydrates liveUrl and published for a published public app bu
         },
       },
     };
-    const refs = await appReferences(tx as never, actor as never, {
+    const refs = await appReferences(savedToolRecords(tx as never, actor, []), {
       // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
       tool: 'apps.preview.build',
       status: 'completed',

@@ -39,14 +39,14 @@ Commands:
   auth            Re-run credential discovery and update AI providers
   ollama-setup <model>  Create a separate local model for chat (uses more memory)
   promote         Promote local single-user setup to small-team HTTPS mode
-  upgrade         Pull latest images and restart
+  upgrade         Pull latest images, restart, and upgrade workspace databases
   doctor          Check Docker, permissions, and health
   reset           Stop and delete all local data and volumes (requires --confirm)
 
 Options:
   --port <n>            Local port for web UI (default: 3080)
   --no-open             Do not open the browser after startup
-  --profiles <list>     Comma-separated Compose profiles (e.g. search,browser,render)
+  --profiles <list>     Comma-separated Compose profiles (e.g. public-web,render)
   --yes, -y             Accept defaults without interactive prompts
   --reconfigure         Re-run credential wizard on start
   --build-from-source   Build images from local TulipFarm git checkout
@@ -360,6 +360,15 @@ pub async fn run_cli(argv: &[String], runtime: &CliRuntime) -> i32 {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    let unknown = home::unknown_profiles(&profiles);
+    if !unknown.is_empty() {
+        runtime.output.err(&format!(
+            "Unknown Compose profiles: {}. Valid profiles: {}.",
+            unknown.join(", "),
+            home::COMPOSE_PROFILES.join(", ")
+        ));
+        return 1;
+    }
 
     let command = parsed
         .positionals

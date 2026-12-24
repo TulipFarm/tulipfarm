@@ -61,7 +61,10 @@ function importDestinations(texts: readonly string[], tables: readonly CatalogTa
       const candidate = destination.slice(0, boundary.index).trim();
       if (candidate) candidates.push(candidate);
     }
-    const exact = candidates.sort((a, b) => b.length - a.length).find(candidate => known.has(exactName(candidate)));
+    const exact = candidates
+      .sort((a, b) => b.length - a.length)
+      .flatMap(candidate => [candidate, candidate.replace(/\s+table$/iu, '')])
+      .find(candidate => known.has(exactName(candidate)));
     return exact ? [exact] : declared ? [destination] : [];
   });
 }
@@ -155,7 +158,10 @@ const ownerTeams = async (runtime: AgentStorage, workspaceId: string, actor: Hum
       )
     : new Map<string, string>();
 
-type Definitions = { tables: { id: string; definition: { label: string; owningTeamId: string } }[] };
+type Definitions = {
+  tables: { id: string; definition: { label: string; owningTeamId: string } }[];
+  archivedTables?: readonly unknown[];
+};
 
 export async function chatTableDefinitions<T extends Definitions>(
   runtime: AgentStorage,
@@ -172,6 +178,7 @@ export async function chatTableDefinitions<T extends Definitions>(
   const rule = 'Never show the person a table ID or ask them for one.';
   if (!name) return { ...result, tables };
   if (!tables.length) {
+    if (result.archivedTables?.length) return { ...result, tables };
     const catalog = await withHuman(runtime, workspaceId, actor, 'read', catalogTables);
     const close = await closeVisibleTables(records, workspaceId, actor, catalog, name);
     sources.push(...tableSources(close));

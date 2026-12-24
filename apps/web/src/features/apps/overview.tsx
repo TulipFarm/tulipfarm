@@ -11,35 +11,36 @@ import { ChatIcon, CheckIcon, CopyIcon, ExternalLinkIcon, GlobeIcon, RefreshIcon
 import { workspaceRoute } from '@/router';
 import { appApi, appFailureMessage, type AppDetail } from './api';
 import { AppPreviewFrame } from './app-preview-frame';
-import { creditPauseNote, kindLabels, roleLabels, servingStatus, tulipfarmAddress } from './labels';
+import { AppDataAccess } from './data-access';
+import { canEdit, creditPauseNote, kindLabels, roleLabels, servingStatus, tulipfarmAddress } from './labels';
+import { publishableBuild, usePublishApp } from './publish';
 
-export function AppOverview({ app, onRefresh }: { app: AppDetail; onRefresh?: (() => Promise<void>) | undefined }) {
+export function AppOverview({ app }: { app: AppDetail }) {
   const { workspace } = workspaceRoute.useRouteContext();
   const navigate = useNavigate();
   const serving = servingStatus(app);
-  const canEdit = app.role === 'edit' || app.role === null;
+  const editor = canEdit(app);
   const hasLive = Boolean(app.liveRelease);
   const hasDraftBuild =
     // oxlint-disable-next-line tulipfarm/product-copy -- A draft state identifier, not user-facing copy.
     app.draft.state === 'preview-ready' || app.draft.state === 'live' || Boolean(app.draft.previewBuildId);
   const isBuilding = app.draft.state === 'building' || app.draft.state === 'editing';
-  const publishableBuildId =
-    // oxlint-disable-next-line tulipfarm/product-copy -- A draft state identifier, not user-facing copy.
-    app.draft.state === 'preview-ready' || app.draft.state === 'live'
-      ? app.draft.buildId
-      : (app.draft.previewBuildId ?? null);
-  const canPublish =
-    canEdit &&
-    !isBuilding &&
-    (Boolean(publishableBuildId) || app.draft.state === 'saved') &&
-    (!hasLive || app.draft.state !== 'live');
+  const publishableBuildId = publishableBuild(app);
 
   const [previewMode, setPreviewMode] = useState<'live' | 'draft'>(hasLive ? 'live' : 'draft');
   const [reloadKey, setReloadKey] = useState(0);
   const [copied, setCopied] = useState(false);
   const [openingChat, setOpeningChat] = useState(false);
-  const [publishing, setPublishing] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const {
+    publish,
+    publishing,
+    error: publishError,
+  } = usePublishApp(workspace.id, app.id, () => {
+    setPreviewMode('live');
+    setReloadKey(k => k + 1);
+  });
+  const actionError = publishError ?? chatError;
 
   const effectivePreviewMode: 'live' | 'draft' =
     previewMode === 'live' && hasLive ? 'live' : hasDraftBuild ? 'draft' : 'live';
@@ -66,7 +67,7 @@ export function AppOverview({ app, onRefresh }: { app: AppDetail; onRefresh?: ((
   const handleOpenChat = async () => {
     if (openingChat) return;
     setOpeningChat(true);
-    setActionError(null);
+    setChatError(null);
     try {
       const chatId = await appApi(workspace.id).chat(app.id);
       await navigate({
@@ -74,28 +75,9 @@ export function AppOverview({ app, onRefresh }: { app: AppDetail; onRefresh?: ((
         params: { workspaceSlug: workspace.slug, chatId },
       });
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Could not open app chat.');
+      setChatError(error instanceof Error ? error.message : 'Could not open app chat.');
     } finally {
       setOpeningChat(false);
-    }
-  };
-
-  const handlePublish = async () => {
-    if (publishing) return;
-    setPublishing(true);
-    setActionError(null);
-    try {
-      const api = appApi(workspace.id);
-      if (publishableBuildId) {
-        await api.publish(app.id, publishableBuildId);
-      } else {
-        await api.publishDraft(app.id, app.draft.revision);
-      }
-      await onRefresh?.();
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Could not publish this app.');
-    } finally {
-      setPublishing(false);
     }
   };
 
@@ -132,7 +114,13 @@ export function AppOverview({ app, onRefresh }: { app: AppDetail; onRefresh?: ((
           },
         ]
       : []),
-    { label: 'Your access', value: app.role ? roleLabels[app.role] : 'Workspace admin' },
+    app.role
+      ? { label: 'Your access', value: roleLabels[app.role] }
+      : {
+          label: 'Your access',
+          description: 'You can open this app. To change or publish it, ask an editor to give you “Can edit”.',
+          value: 'Workspace admin',
+        },
   ];
 
   return (
@@ -144,7 +132,7 @@ export function AppOverview({ app, onRefresh }: { app: AppDetail; onRefresh?: ((
         parent={{ label: 'Apps', link: <Link to="/$workspaceSlug/apps" params={{ workspaceSlug: workspace.slug }} /> }}
         actions={
           <div className="flex items-center gap-2">
-            {canEdit && (
+            {editor && (
               <Button variant="outline" size="sm" disabled={openingChat} onClick={() => void handleOpenChat()}>
                 <ChatIcon size="sm" aria-hidden="true" />
                 <span>{openingChat ? 'Opening…' : 'Edit in chat'}</span>
@@ -161,8 +149,13 @@ export function AppOverview({ app, onRefresh }: { app: AppDetail; onRefresh?: ((
                 <span>Open live</span>
               </Button>
             )}
-            {canPublish && (
-              <Button variant="default" size="sm" disabled={publishing} onClick={() => void handlePublish()}>
+            {publishableBuildId && (
+              <Button
+                variant="default"
+                size="sm"
+                disabled={publishing}
+                onClick={() => void publish(publishableBuildId)}
+              >
                 {publishing ? 'Publishing…' : 'Publish'}
               </Button>
             )}
@@ -268,9 +261,13 @@ export function AppOverview({ app, onRefresh }: { app: AppDetail; onRefresh?: ((
                 heading="h2"
                 icon={WindowIcon}
                 title="Not built yet"
-                description="Open this app in chat to build its first version and view it here."
+                description={
+                  editor
+                    ? 'Open this app in chat to build its first version and view it here.'
+                    : 'An editor of this app can build its first version in chat.'
+                }
               >
-                {canEdit && (
+                {editor && (
                   <Button variant="default" disabled={openingChat} onClick={() => void handleOpenChat()}>
                     <ChatIcon size="sm" aria-hidden="true" />
                     <span>{openingChat ? 'Opening…' : 'Edit in chat'}</span>
@@ -290,6 +287,7 @@ export function AppOverview({ app, onRefresh }: { app: AppDetail; onRefresh?: ((
             ))}
           </SettingsGroup>
         </div>
+        <AppDataAccess app={app} />
       </div>
     </>
   );

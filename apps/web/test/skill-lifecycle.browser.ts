@@ -214,6 +214,8 @@ test('people archive, restore, and delete a skill, and agents name an archived p
         if (path === `${base}/agents/${agentId}/chat`) return reply({ configured: true });
         if (path === `${base}/agents/${agentId}/linked-workflow` && method === 'GET')
           return reply({ workflow: null, legacyWorkflows: [] });
+        if (path === `${base}/settings/action-review` && method === 'GET')
+          return reply({ mode: 'ask', revision: 1, rule: null, interpretation: null, actions: [], canManage: true });
         if (path === `${base}/projects` && method === 'GET') return reply([]);
         if (path === `${base}/conversations` && method === 'GET') return reply([]);
         if (path === `${base}/conversations` && method === 'GET') return reply({ chats: [], nextCursor: null });

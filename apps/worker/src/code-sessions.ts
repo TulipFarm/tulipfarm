@@ -5,6 +5,7 @@ import type { HumanActor } from '@tulipfarm/access';
 import { temporalConnectionOptions } from '@tulipfarm/config/temporal';
 import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
 import type { ConversationRuntime } from '@tulipfarm/conversations/runtime';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { commonCompatibility, qualified } from '@tulipfarm/workspace-storage/runtime';
 import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
 import {
@@ -19,14 +20,13 @@ import {
   advanceCodeSessionStage,
   appendCodeSessionTerminalChunk,
   codeSessionCompatibility,
-  getMemberCodeSettingsInTx,
   openCodeSessionRequest,
   readCodeSessionRequestForWorker,
   readCodeSessionSystem,
   recordCodeSessionStep,
 } from '@tulipfarm/agents/code-session-store';
-import { planRequiredMessage, resolveCodingPlan, runCodingJob } from '@tulipfarm/agents/coding-runs';
-import { codingAgentLabels, type CodingAgent } from '@tulipfarm/agents/coding-run-contracts';
+import { planRequiredMessage, resolveCodingChoice, runCodingJob } from '@tulipfarm/agents/coding-runs';
+import { codingAgentLabels, codingAgents, type CodingAgent } from '@tulipfarm/agents/coding-run-contracts';
 import { codingRunServices } from './coding-runs.ts';
 import { agentDefinitionSchema } from '@tulipfarm/agents/contracts';
 import { githubChatReads } from './github-composition.ts';
@@ -234,8 +234,22 @@ export function createCodeSessionActivities(
     configuration: Exclude<ExecutionConfiguration, { mode: 'off' }>;
   },
 ): CodeSessionActivities {
+  const autoMode = (workspaceId: string) => runtime.transaction(workspaceId, commonCompatibility, tx => isAutoMode(tx));
   const services = codingRunServices(runtime);
   let reads: ReturnType<typeof githubChatReads> | undefined;
+
+  const resolveSessionChoice = async (
+    workspaceId: string,
+    membershipId: string,
+    agent: CodingAgent,
+    model?: string | null,
+  ) => {
+    const request = { workspaceId, membershipId, agents: codingAgents };
+    const choice = await resolveCodingChoice(services, { ...request, agent, model });
+    if (choice.plan || agent === 'pi' || !coding?.backend.descriptor.templates?.includes('pi')) return choice;
+    const pi = await resolveCodingChoice(services, { ...request, agent: 'pi' });
+    return pi.plan ? pi : choice;
+  };
 
   const resolveTeamGitHubToken = async (
     workspaceId: string,
@@ -339,21 +353,17 @@ export function createCodeSessionActivities(
         return { outcome, activeMs: Date.now() - startedAt };
       }
 
-      let effectiveAgent: CodingAgent = session.agent;
-      let plan = await resolveCodingPlan(services, workspaceId, session.ownerMembershipId, effectiveAgent);
-      if (!plan && effectiveAgent !== 'pi' && (coding.backend.descriptor.templates ?? []).includes('pi')) {
-        const piPlan = await resolveCodingPlan(services, workspaceId, session.ownerMembershipId, 'pi');
-        if (piPlan) {
-          effectiveAgent = 'pi';
-          plan = piPlan;
-          await appendCodeSessionTerminalChunk(runtime, workspaceId, {
-            sessionId,
-            stage,
-            stream: 'system',
-            chunk: `[${stage}] No ${codingAgentLabels[session.agent]} plan connected — falling back to built-in ${codingAgentLabels.pi}.`,
-          });
-        }
+      const choice = await resolveSessionChoice(workspaceId, session.ownerMembershipId, session.agent);
+      const effectiveAgent = choice.agent;
+      if (effectiveAgent !== session.agent) {
+        await appendCodeSessionTerminalChunk(runtime, workspaceId, {
+          sessionId,
+          stage,
+          stream: 'system',
+          chunk: `[${stage}] No ${codingAgentLabels[session.agent]} plan connected — falling back to built-in ${codingAgentLabels.pi}.`,
+        });
       }
+      const { plan } = choice;
       if (!plan) {
         const reason = planRequiredMessage(session.agent);
         await appendCodeSessionTerminalChunk(runtime, workspaceId, {
@@ -424,10 +434,6 @@ export function createCodeSessionActivities(
             ? session.sessionBranch
             : session.baseBranch;
       const commitMessage = `${session.title}\n\n${CODE_SESSION_COMMIT_TRAILER}`;
-      const memberSettings = await runtime.transaction(workspaceId, codeSessionCompatibility, tx =>
-        getMemberCodeSettingsInTx(tx, session.ownerMembershipId),
-      );
-      const configuredModel = memberSettings.agentModels[effectiveAgent] ?? null;
       const heartbeatTimer = setInterval(() => {
         Context.current().heartbeat({ stage, sessionId });
       }, 30_000);
@@ -446,8 +452,17 @@ export function createCodeSessionActivities(
             memoryMiB: machineSizes.codingMemoryMiB,
             cpuMillis: machineSizes.codingCpuMillis,
             agent: effectiveAgent,
-            model: configuredModel,
+            model: choice.model,
+            meter:
+              services.meter?.({
+                workspaceId,
+                membershipId: session.ownerMembershipId,
+                flow: { kind: 'flow', id: sessionId },
+                plan,
+                model: choice.model,
+              }) ?? null,
             planToken: plan.token,
+            piRoute: plan.piRoute,
             githubToken: github.token,
             ...(stage === 'code'
               ? {
@@ -559,7 +574,7 @@ export function createCodeSessionActivities(
         activeMs,
       });
 
-      return { outcome, activeMs };
+      return { outcome, activeMs, ...(stage === 'verify' ? { headSha: job.startSha } : {}) };
     },
 
     async openCodeSessionInboxRequest(workspaceId, sessionId, payload) {
@@ -694,15 +709,14 @@ export function createCodeSessionActivities(
           });
           continue;
         }
-        let reviewAgent: CodingAgent = reviewer.agent;
-        let plan = await resolveCodingPlan(services, workspaceId, session.ownerMembershipId, reviewAgent);
-        if (!plan && reviewAgent !== 'pi' && (coding.backend.descriptor.templates ?? []).includes('pi')) {
-          const piPlan = await resolveCodingPlan(services, workspaceId, session.ownerMembershipId, 'pi');
-          if (piPlan) {
-            reviewAgent = 'pi';
-            plan = piPlan;
-          }
-        }
+        const choice = await resolveSessionChoice(
+          workspaceId,
+          session.ownerMembershipId,
+          reviewer.agent,
+          reviewer.model,
+        );
+        const reviewAgent = choice.agent;
+        const { plan } = choice;
         if (!plan) {
           verdicts.push({
             reviewerAgent: reviewer.agent,
@@ -736,8 +750,17 @@ export function createCodeSessionActivities(
               memoryMiB: machineSizes.codingMemoryMiB,
               cpuMillis: machineSizes.codingCpuMillis,
               agent: reviewAgent,
-              model: reviewer.model ?? null,
+              model: choice.model,
+              meter:
+                services.meter?.({
+                  workspaceId,
+                  membershipId: session.ownerMembershipId,
+                  flow: { kind: 'flow', id: sessionId },
+                  plan,
+                  model: choice.model,
+                }) ?? null,
               planToken: plan.token,
+              piRoute: plan.piRoute,
               githubToken: github.token,
             },
             Context.current().cancellationSignal,
@@ -787,6 +810,8 @@ export function createCodeSessionActivities(
       return { verdicts, approved: allApproved, activeMs };
     },
 
+    codeSessionAutoMode: autoMode,
+
     async mergeCodeSessionPullRequest(workspaceId, sessionId, approval) {
       const session = await readCodeSessionSystem(runtime, workspaceId, sessionId);
       if (!approval || session.stage !== 'merging' || !session.pullRequestNumber) {
@@ -815,9 +840,17 @@ export function createCodeSessionActivities(
                 : undefined
           : undefined;
       const head = await readSessionPullHead(github.token, session);
-      const state = await readCodeSessionRequestForWorker(runtime, workspaceId, sessionId, approval.requestId);
-      const approved = approvedSessionHead(approval, state.request, session.pullRequestNumber);
-      if (state.stage !== 'merging' || !approved || head !== approved) {
+      let approved: string | null;
+      if ('auto' in approval) {
+        const auto = await autoMode(workspaceId);
+        const current = await readCodeSessionSystem(runtime, workspaceId, sessionId);
+        approved = auto && current.stage === 'merging' ? approval.headSha : null;
+      } else {
+        const state = await readCodeSessionRequestForWorker(runtime, workspaceId, sessionId, approval.requestId);
+        approved =
+          state.stage === 'merging' ? approvedSessionHead(approval, state.request, session.pullRequestNumber) : null;
+      }
+      if (!approved || head !== approved) {
         return { status: 'blocked', message: 'The pull request or approval changed. Review it again before merging.' };
       }
       const merged = await mergeSessionPull(github.token, session, approved, mergeMethod);

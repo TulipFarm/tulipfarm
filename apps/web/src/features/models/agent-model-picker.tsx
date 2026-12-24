@@ -40,14 +40,14 @@ export function AgentModelPicker({
   const catalog = useModelCatalog(workspaceId);
   const picker = (
     <ModelRead state={catalog.state} refresh={catalog.refresh} label="model catalog">
-      {({ families, imageModels }) => {
+      {({ families, imageModels, planFee }) => {
         const selected = families.find(family => family.id === value);
         const plans = families.filter(family => familyPlan(family));
         const credits = families.filter(family => !familyPlan(family));
         const options = (group: readonly ModelCatalogFamily[]) =>
           group.map(family => (
             <SelectItem key={family.id} value={family.id} disabled={!family.available}>
-              <ModelOption family={family} details />
+              <ModelOption family={family} details planFee={planFee} />
             </SelectItem>
           ));
         const unavailableHelper =

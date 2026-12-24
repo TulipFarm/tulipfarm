@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
-import type { Definition } from '@tulipfarm/workflows/contracts';
+import type { Definition, RunDetail } from '@tulipfarm/workflows/contracts';
 import { BranchIcon, RefreshIcon } from '@tulipfarm/icons';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Button } from '@tulipfarm/sprout/button';
@@ -17,7 +17,7 @@ export type WorkflowView = {
   notice?: string;
   run?: {
     label: string;
-    status: 'queued' | 'running' | 'waiting' | 'completed' | 'cancelled' | 'blocked' | 'failed' | 'skipped';
+    status: RunDetail['run']['status'];
     states: Record<string, WorkflowStepState>;
     note: string;
     task?: { stepId: string; title: string; status: string };
@@ -32,6 +32,7 @@ const runStatusVariants: Record<
   running: 'info',
   waiting: 'warning',
   completed: 'success',
+  declined: 'secondary',
   cancelled: 'secondary',
   blocked: 'destructive',
   failed: 'destructive',

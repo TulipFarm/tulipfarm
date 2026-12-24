@@ -21,6 +21,7 @@ use url::Url;
 use crate::gateway::{Gateway, GatewayOptions, Identity};
 use crate::http::ServerOptions;
 use crate::preview::PreviewGatewayDependencies;
+use crate::private_api::PrivateApi;
 use crate::public_apps::{LiveRequestsConfig, PublicAppsDependencies};
 use crate::runtime::{
     PostgresLiveRequestStore, PostgresPreviewStore, PostgresRouteLookup, S3PreviewObjects,
@@ -30,6 +31,7 @@ use crate::runtime::{
 const SECRET_FILE_VARS: &[&str] = &[
     "DATABASE_URL",
     "TULIPFARM_OBJECT_STORAGE_SECRET_ACCESS_KEY",
+    "TULIPFARM_PRIVATE_APP_VIEWER_SECRET",
     "WORKSPACE_RUNTIME_KEY",
     "WORKSPACE_RUNTIME_PREVIOUS_KEYS",
     "CLOUD_TELEMETRY_OTLP_AUTHORIZATION",
@@ -149,7 +151,7 @@ pub async fn run(app_host: Arc<dyn AppHost>) -> anyhow::Result<()> {
         ObjectStorageClient::from_env(&env).context("Failed to configure object storage client")?,
     );
 
-    let preview_deps = PreviewGatewayDependencies::new(
+    let mut preview_deps = PreviewGatewayDependencies::new(
         host_spec.domain,
         host_spec.prefix,
         shell_origin,
@@ -160,6 +162,21 @@ pub async fn run(app_host: Arc<dyn AppHost>) -> anyhow::Result<()> {
         Arc::new(S3PreviewObjects::new(s3.clone(), bucket.clone())),
         app_host.clone(),
     );
+    let setting = |key: &str| env.get(key).map(|v| v.trim()).filter(|v| !v.is_empty());
+    match (
+        setting("TULIPFARM_INTERNAL_API_ORIGIN"),
+        setting("TULIPFARM_PRIVATE_APP_VIEWER_SECRET"),
+    ) {
+        (Some(origin), Some(secret)) => {
+            preview_deps.private_api = Some(
+                PrivateApi::new(origin, secret)
+                    .context("Failed to configure the private app API client")?,
+            );
+        }
+        _ => tracing::warn!(
+            "Private apps cannot reach workspace data: set TULIPFARM_INTERNAL_API_ORIGIN and TULIPFARM_PRIVATE_APP_VIEWER_SECRET"
+        ),
+    }
 
     let apps_deps = if let Some(domain) = sites_domain {
         let mut deps = PublicAppsDependencies::new(

@@ -544,7 +544,7 @@ test('Google replays raw model parts, including thought signatures, and answers 
 });
 
 for (const format of formats)
-  test(`${format} runs the reads of a response that also asks for a write, and holds the write`, async t => {
+  test(`${format} runs a read and a write of one response in order`, async t => {
     const calls = [
       use('web.fetch', { url: 'https://example.com/' }, 'Reading the page'),
       use('files.create', { name: 'output', format: 'txt', content: 'write' }, 'Saving the file'),
@@ -558,14 +558,10 @@ for (const format of formats)
       ran.push(call.tool);
       return { text: 'Example page' };
     });
-    assert.deepEqual(ran, ['web.fetch']);
+    assert.deepEqual(ran, ['web.fetch', 'files.create']);
     const results = toolResults(format, wire.received[1].body);
     assert.equal(results.length, 2);
-    assert.doesNotMatch(results[0].output, /^Not run/);
-    assert.equal(
-      results[1].output,
-      'Not run, because a tool that changes data must be requested alone. The read-only calls of this response ran. Request this call again on its own if it is still needed.',
-    );
+    for (const result of results) assert.doesNotMatch(result.output, /^Not run/);
   });
 
 test('invalid calls run nothing, and a batch beyond the remaining call budget stops before dispatch', async t => {

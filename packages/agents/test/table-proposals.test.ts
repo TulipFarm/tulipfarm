@@ -54,7 +54,7 @@ test('review summaries use persisted table labels and the matching import source
 test('a proposal that creates a table without rows says the rows are not included', () => {
   const note = structureOnlyNote({ plans: [{ kind: 'schema', expectedRevision: null }] });
   assert.equal(note.rowsIncluded, false);
-  assert.match(note.instruction, /rows are not in this review/);
+  assert.match(note.instruction, /holds no rows/);
 });
 
 test('proposals that bring rows or change an existing table carry no structure-only note', () => {

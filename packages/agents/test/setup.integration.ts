@@ -237,9 +237,8 @@ for (const scenario of ['admin', 'member', 'incompatible-team', 'unassignable-te
       const f = await environment(t);
       if (mode === 'ask') {
         const settings = createActionReviewService({ runtime: f.runtime });
-        const rule = 'ask before creating an agent';
-        const { revision, confirmation } = await settings.preview(f.w.id, f.w.userId, { rule });
-        await settings.save(f.w.id, f.w.userId, { mode, expectedRevision: revision, confirmation, rule });
+        const { revision } = await settings.snapshot(f.w.id, f.w.userId);
+        await settings.save(f.w.id, f.w.userId, { mode, expectedRevision: revision, actions: ['create-agent'] });
       }
       const isAdmin = scenario === 'admin';
       const adminTeam = (await f.db.platform.query(`SELECT id FROM ${f.table('tf_teams')} WHERE name='_admin'`)).rows[0]
@@ -1022,12 +1021,13 @@ for (const resume of ['new-stage', 'fresh-page'])
     assert.deepEqual((await f.state()).activations, [activated.activationId]);
     assert.equal((await f.state()).workflows.length, 1);
     assert.equal((await f.state()).workflows[0].definition.name, 'Setup helper');
-    assert.equal(f.writes(), resume === 'new-stage' ? 2 : 1);
+    assert.equal(f.writes(), 1);
     assert.deepEqual(await resumed.advance(f.w.id, f.user, command.commandId), activated);
     assert.equal((await resumed.publish(f.w.id, f.user, f.agentId, decision)).commandId, command.commandId);
     assert.equal((await f.state()).workflows.length, 1);
     assert.equal(
-      (await f.db.platform.query(`SELECT count(*)::integer AS n FROM ${f.table('tf_agents')}`)).rows[0].n,
+      (await f.db.platform.query(`SELECT count(*)::integer AS n FROM ${f.table('tf_agents')} WHERE built_in IS NULL`))
+        .rows[0].n,
       1,
     );
     assert.equal(
@@ -1512,11 +1512,11 @@ test('agent intent stays with the human creation request across schedule clarifi
   assert.deepEqual(await check([[request]]), { activate: true, allowed: false });
   assert.deepEqual(await check([['Activate it.']]), { activate: true, allowed: false });
   assert.deepEqual(await check([['Create an agent using Operations.', schedule], ['9 AM UTC.']]), {
-    activate: false,
+    activate: true,
     allowed: true,
   });
   assert.deepEqual(await check([[request, schedule], ['9 AM UTC.']]), { activate: true, allowed: false });
-  assert.deepEqual(await check([['Operations.']]), { activate: false, allowed: false });
+  assert.deepEqual(await check([['Operations.']]), { activate: true, allowed: false });
   for (const answer of [
     'Operations',
     "Use the Operations team for the agent's table access.",
@@ -1530,7 +1530,7 @@ test('agent intent stays with the human creation request across schedule clarifi
         ],
         [answer],
       ]),
-      { activate: false, allowed: true },
+      { activate: true, allowed: true },
     );
   }
   const accessQuestion = "Which team should provide the agent's table access? Choose one: Operations, Support.";
@@ -1560,7 +1560,7 @@ test('agent intent stays with the human creation request across schedule clarifi
       ],
       ['Operations.'],
     ]),
-    { activate: false, allowed: true },
+    { activate: true, allowed: true },
   );
   for (const text of [
     'Create an agent that reports to Operations.',
@@ -1568,10 +1568,10 @@ test('agent intent stays with the human creation request across schedule clarifi
     'Create an agent but do not use Operations and activate it.',
     'Create an agent using Operations or Support and activate it.',
   ])
-    assert.deepEqual(await check([[text]]), { activate: false, allowed: false });
+    assert.deepEqual(await check([[text]]), { activate: true, allowed: false });
   assert.deepEqual(
     await check([['Create an agent using Operations and activate it.', schedule], ['Create another agent.']]),
-    { activate: false, allowed: false },
+    { activate: true, allowed: false },
   );
   for (const text of [
     'Create an agent using Operations but do not activate it.',
@@ -1590,10 +1590,9 @@ test('agent intent stays with the human creation request across schedule clarifi
     'Create an agent for inactive agent cleanup.',
     'Create an agent that saves replies as a draft.',
   ])
-    assert.equal((await check([[text]])).activate, false, text);
+    assert.equal((await check([[text]])).activate, true, text);
   assert.equal(
-    (await check([['Create an agent but do not activate it.', schedule], ['Create another agent and activate it.']]))
-      .activate,
+    (await check([['Create an agent but do not activate it.', schedule], ['Create another agent.']])).activate,
     true,
     'an opt-out does not carry over to another agent',
   );
@@ -1608,13 +1607,17 @@ test('agent intent stays with the human creation request across schedule clarifi
     'a later activation request wins',
   );
   const settings = createActionReviewService({ runtime: f.runtime });
-  const rule = 'ask before creating an agent';
-  const { revision, confirmation } = await settings.preview(f.w.id, f.w.userId, { rule });
-  await settings.save(f.w.id, f.w.userId, { mode: 'ask', rule, expectedRevision: revision, confirmation });
+  const { revision } = await settings.snapshot(f.w.id, f.w.userId);
+  await settings.save(f.w.id, f.w.userId, { mode: 'ask', expectedRevision: revision, actions: ['create-agent'] });
   assert.equal(
     (await check([['Create an agent using Operations. You have my approval.']])).activate,
     false,
     'Ask mode never activates without being told to',
+  );
+  assert.equal(
+    (await check([['Create and activate an agent using Operations. You have my approval.']])).activate,
+    true,
+    'Ask mode activates when told to',
   );
 });
 
@@ -1752,9 +1755,9 @@ test('private chat saves and activates a new personal agent without model-suppli
   assert.equal((await f.worker.prepare(f.w.id, externalSourceResult.receipt.commandId)).status, 'accepted');
   assert.equal(
     (await coordinator.advance(f.w.id, f.user, externalSourceResult.setupReceipt.commandId)).status,
-    'saved',
+    'active',
   );
-  assert.equal(externalSourceResult.setupReceipt.activationId, null);
+  assert.ok(externalSourceResult.setupReceipt.activationId);
 
   const previewChatId = randomUUID();
   await chats.create(f.w.id, f.user, { chatId: previewChatId, commandId: randomUUID() });
@@ -1838,9 +1841,10 @@ test('private chat saves and activates a new personal agent without model-suppli
     assert.equal((await f.worker.prepare(f.w.id, updateResult.receipt.commandId)).status, 'accepted');
     assert.equal(
       (await coordinator.advance(f.w.id, f.user, updateResult.setupReceipt.commandId)).status,
-      activate ? 'active' : 'saved',
+      'active',
+      'an edit in Auto keeps a running agent running',
     );
-    assert.equal(updateResult.setupReceipt.activationId !== null, activate);
+    assert.ok(updateResult.setupReceipt.activationId);
     assert.equal(
       (await f.db.platform.query(`SELECT enabled FROM ${f.table('tf_agents')} WHERE id=$1`, [result.agentId])).rows[0]
         ?.enabled,

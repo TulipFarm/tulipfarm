@@ -290,7 +290,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
           {
             kind: 'workflow-run-start',
             targetId: workflowId,
-            input: { workflowId, input: { leaked: 'mcp-data' } },
+            input: { workflowName: 'MCP alert workflow', input: { leaked: 'mcp-data' } },
           },
         ),
       ),
@@ -441,9 +441,14 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   await assert.rejects(tasks.history(w.id, w.userId, linked.id), AccessDenied);
   await assert.rejects(tasks.read(w.id, w.userId, linked.id), AccessDenied);
   assert.deepEqual((await tasks.list(w.id, w.userId)).tasks, []);
-  await assert.rejects(chats.history(w.id, w.userId, chatId), AccessDenied);
-  await assert.rejects(chats.read(w.id, w.userId, chatId), AccessDenied);
-  assert.deepEqual((await chats.list(w.id, w.userId, { query: 'MCP-derived' })).chats, []);
+  await db.platform.query(`UPDATE ${s}.tf_conversation_results SET sources=$2 WHERE turn_id=$1`, [
+    turnId,
+    JSON.stringify([source]),
+  ]);
+  const retainedChat = JSON.stringify(await chats.history(w.id, w.userId, chatId));
+  assert.doesNotMatch(retainedChat, /MCP private result/);
+  assert.match(retainedChat, /This reply is hidden/);
+  assert.equal((await chats.read(w.id, w.userId, chatId)).id, chatId);
   await assert.rejects(
     tasks.start(w.id, w.userId, {
       requestId: randomUUID(),

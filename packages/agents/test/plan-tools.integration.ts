@@ -127,7 +127,10 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       planId: created.result.planId,
       version: 0,
       added: ['research', 'examples', 'pricing', 'summary'],
+      lifecycle: 'active',
+      instruction: created.result.instruction,
     });
+    assert.match(created.result.instruction, /^The plan is running\./);
     assert.deepEqual(wakes, [[w.id, created.result.planId]]);
     const planId = created.result.planId;
 
@@ -150,7 +153,13 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       expectedVersion: 0,
       mutations: [{ op: 'add', task: { key: 'review', title: 'Review', dependsOn: ['summary'] } }],
     });
-    assert.deepEqual(updated.result, { planId, version: 1, added: ['review'] });
+    assert.deepEqual(updated.result, {
+      planId,
+      version: 1,
+      added: ['review'],
+      lifecycle: 'active',
+      instruction: created.result.instruction,
+    });
     assert.deepEqual(wakes.at(-1), [w.id, planId]);
     assert.equal(
       (
@@ -221,10 +230,12 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       );
       turns[otherChat] = id;
     };
+    await db.platform.query(`UPDATE ${table('tf_action_review')} SET mode='legacy' WHERE id=1`);
     await say('Approved');
     await say('Make a plan. Do not start it; I will start it myself.');
     const draft = (await call(otherChat, { ...outline, execution: 'execute' })).result;
-    assert.equal((await call(otherChat, { tool: 'plans.read' })).result.plan.lifecycle, 'draft');
+    assert.equal(draft.lifecycle, 'draft');
+    assert.match(draft.instruction, /once the person approves it/);
     let version = draft.version;
     const start = async () =>
       (await call(otherChat, { tool: 'plans.start', planId: draft.planId, expectedVersion: version })).result;
@@ -266,5 +277,40 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.equal((await start()).error, undefined);
     assert.deepEqual(await approvals(), [{ revision: 2, by: member, zone: 'UTC' }]);
     assert.equal((await call(otherChat, { tool: 'plans.read' })).result.plan.lifecycle, 'active');
+    const changed = (
+      await call(otherChat, {
+        tool: 'plans.update',
+        planId: draft.planId,
+        expectedVersion: (await call(otherChat, { tool: 'plans.read' })).result.plan.version,
+        mutations: [{ op: 'add', task: { key: 'share', title: 'Share', dependsOn: ['summary'] } }],
+      })
+    ).result;
+    assert.equal(changed.lifecycle, 'paused');
+    assert.match(changed.instruction, /must approve its new revision/);
+
+    await db.platform.query(`UPDATE ${table('tf_agent_plans')} SET lifecycle='stopped' WHERE id=$1`, [draft.planId]);
+    await db.platform.query(`UPDATE ${table('tf_action_review')} SET mode='auto' WHERE id=1`);
+    await say('Draft a plan, then start it');
+    const automatic = (await call(otherChat, { ...outline, execution: 'plan-only' })).result;
+    assert.equal(automatic.error, undefined);
+    assert.equal(automatic.lifecycle, 'draft');
+    assert.match(automatic.instruction, /needs no approval; start it when/);
+    const begun = await call(otherChat, {
+      tool: 'plans.start',
+      planId: automatic.planId,
+      expectedVersion: automatic.version,
+    });
+    assert.equal(begun.result.error, undefined, 'auto mode starts a draft without an approval');
+    const running = (await call(otherChat, { tool: 'plans.read' })).result.plan;
+    assert.equal(running.lifecycle, 'active');
+    assert.equal(
+      (
+        await db.platform.query(`SELECT 1 FROM ${table('tf_agent_plan_approvals')} WHERE plan_id=$1`, [
+          automatic.planId,
+        ])
+      ).rowCount,
+      0,
+      'auto mode never records an approval for a person',
+    );
   },
 );

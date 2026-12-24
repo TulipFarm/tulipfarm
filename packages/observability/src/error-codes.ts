@@ -15,20 +15,18 @@ const codes = new Set<string>([
   'incompatible_version',
   'updating',
   'runtime_unavailable',
-  'catalog-timeout',
   'catalog-http',
   'catalog-response',
-  'catalog-page-limit',
   'catalog-byte-limit',
-  'catalog-invalid-json',
   'catalog-invalid-schema',
-  'catalog-invalid-timestamp',
-  'catalog-cursor-loop',
   'network-failed',
   'address-denied',
   'access-denied',
   'mcp-egress-denied',
   'investigation-boundary-denied',
+  'turn-superseded',
+  'reply-stopped',
+  'github-chat-unsupported',
   'unauthorized',
   'forbidden',
   'not-found',
@@ -66,6 +64,7 @@ const codes = new Set<string>([
   'credits-unavailable',
   'project-context-too-large',
   'skill-unavailable',
+  'table-creation-failed',
   'table-creation-receipt-unattributed',
   'table-creation-owner-changed',
   'table-creation-definition-changed',
@@ -126,6 +125,7 @@ const codes = new Set<string>([
   'proposal-too-large',
   'proposal-stale',
   'proposal-storage-unavailable',
+  'proposal-unavailable',
   'table-title-immutable',
   'table-name-unavailable',
   'import-table-not-found',
@@ -219,11 +219,14 @@ const codes = new Set<string>([
   'member-selection-required',
   'member-profile-pending',
   'member-profile-failed',
+  'account-changed',
   'already-active',
   'already-disabled',
   'atlassian-unavailable',
+  'authorization-lock-upgrade',
   'code-steps-unavailable',
   'coding-steps-unavailable',
+  'decision-service-unavailable',
   'delegation-tools',
   'dependency-cycle',
   'github-repository-not-connected',
@@ -235,11 +238,17 @@ const codes = new Set<string>([
   'invalid-schedule',
   'invalid-transition',
   'knowledge-action-required',
+  'knowledge-search-unavailable',
   'message-not-found',
   'missing-specialist',
   'missing-task',
   'outside-scope',
   'plan-only',
+  'plan-criterion-unknown',
+  'plan-criterion-unproven',
+  'plan-requirement-unproven',
+  'plan-own-receipt',
+  'plan-receipt-unusable',
   'planning-budget',
   'planning-coverage',
   'planning-evidence',
@@ -257,6 +266,27 @@ const codes = new Set<string>([
   'settled-prerequisite',
   'settled-task',
   'slack-disabled',
+  'untrusted-origin',
+  'draft-unavailable',
+  'agent-not-found',
+  'task-not-found',
+  'slack-not-linked',
+  'slack-reconnect-required',
+  'slack-action-changed',
+  'slack-action-unavailable',
+  'slack-app-mismatch',
+  'slack-app-unavailable',
+  'slack-attachment-conflict',
+  'slack-channel-membership-required',
+  'slack-channels-disabled',
+  'slack-event-unavailable',
+  'slack-grants-conflict',
+  'slack-installation-unavailable',
+  'slack-linking-disabled',
+  'slack-not-found',
+  'slack-release-disabled',
+  'slack-sender-changed',
+  'slack-signature-invalid',
   'slack-unavailable',
   'table-authority-revoked',
   'table-input-invalid',
@@ -303,11 +333,13 @@ const codes = new Set<string>([
   'package-redirect-refused',
   'package-schema-invalid',
   'private-to-author',
+  'project-audience-denied',
   'project-changed',
   'project-manager-required',
   'recipe-invalid',
   'registry-unavailable',
   'reminder-not-set',
+  'revert-unavailable',
   'reminder-target',
   'secrets-unavailable',
   'sharing-too-large',
@@ -322,9 +354,18 @@ const codes = new Set<string>([
   'superseded',
   'table-ambiguous',
   'table-not-ready',
+  'table-still-applying',
   'tasks-table',
   'tasks-unavailable',
   'workflow-archived',
+  'web-not-public',
+  'web-dns',
+  'web-upstream-4xx',
+  'web-upstream-5xx',
+  'web-empty',
+  'web-timeout',
+  'web-load-failed',
+  'web-scraper-error',
   'workflow-manage-required',
   'workflow-not-archived',
   'FST_ERR_VALIDATION',
@@ -345,17 +386,11 @@ const reasons: Record<string, string> = {
   updating: 'Workspace storage is waiting for the release common migrations',
   runtime_unavailable: 'Workspace storage runtime is unavailable',
   'runtime-unavailable': 'Runtime is unavailable',
-  'catalog-timeout': 'Registry catalog refresh deadline exceeded',
   'catalog-http': 'Registry catalog returned an unsuccessful HTTP status',
   'catalog-response': 'Registry catalog response could not be read',
-  'catalog-page-limit': 'Registry catalog page limit reached',
-  'catalog-entry-limit': 'Registry catalog entry limit reached',
   'response-limit': 'MCP response byte limit reached',
   'catalog-byte-limit': 'Registry catalog byte limit reached',
-  'catalog-invalid-json': 'Registry catalog returned invalid JSON',
   'catalog-invalid-schema': 'Registry catalog response schema is invalid',
-  'catalog-invalid-timestamp': 'Registry catalog timestamp is invalid',
-  'catalog-cursor-loop': 'Registry catalog pagination cursor repeated',
   'network-failed': 'Network request failed',
   'export-timeout': 'Telemetry export timed out',
   'export-concurrency-limit': 'Telemetry export concurrency limit reached',
@@ -455,16 +490,11 @@ const exportMessages: Record<string, string> = {
 };
 const errorStages = [
   'metadata',
-  'catalog-fetch',
-  'catalog-parse',
-  'catalog-validate',
-  'catalog-page',
   'storage-connect',
   'storage-query',
   'cleanup',
   'dispatch',
   'workspace-discovery',
-  'catalog-read',
   'maintenance-connect',
   'maintenance-identity',
   'maintenance-settings',
@@ -511,19 +541,11 @@ export function safeErrorStage(value: unknown): boolean {
   return typeof value === 'string' && loggedStages.has(value);
 }
 
-const catalogFields = {
-  httpStatus: 'catalog.http_status',
-  pageBytes: 'catalog.page_bytes',
-  receivedBytes: 'catalog.received_bytes',
-  completedPages: 'catalog.completed_pages',
-  attempts: 'catalog.attempts',
-} as const;
-
 export function safeDiagnosticNumber(key: string, value: unknown): boolean {
   return (
     typeof value === 'number' &&
     Number.isSafeInteger(value) &&
-    (key === 'http.response.status_code' || key === 'catalog.http_status' ? value >= 100 && value < 600 : value >= 0)
+    (key === 'http.response.status_code' ? value >= 100 && value < 600 : value >= 0)
   );
 }
 
@@ -643,7 +665,6 @@ export function errorAttributes(error: unknown): {
       stage?: unknown;
       cause?: unknown;
       errors?: unknown;
-      catalogDiagnostics?: unknown;
       stack?: unknown;
     };
     const origin = value instanceof Error ? errorOrigin(item.stack) : undefined;
@@ -651,13 +672,6 @@ export function errorAttributes(error: unknown): {
     const stage = errorStage.get(value) ?? item.stage;
     const selectedStage = typeof stage === 'string' && stages.has(stage) ? stage : inheritedStage;
     if (selectedStage && !result['error.stage'] && !result['error.code']) result['error.stage'] = selectedStage;
-    if (item.catalogDiagnostics && typeof item.catalogDiagnostics === 'object') {
-      const diagnostics = item.catalogDiagnostics as Record<string, unknown>;
-      for (const [field, key] of Object.entries(catalogFields)) {
-        const number = diagnostics[field];
-        if (safeDiagnosticNumber(key, number) && result[key] === undefined) result[key] = number as number;
-      }
-    }
     if (result['error.type'] === 'unknown') result['error.type'] = safeErrorType(value);
     const exportHttp =
       value instanceof Error &&

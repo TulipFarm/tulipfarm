@@ -79,6 +79,10 @@ conversation whose kind no longer matches is marked `unavailable` with that reas
 Its content stays retained but unreadable; other conversations continue to sync.
 `retry` re-inspects the selection and reactivates conversations.
 
+After a pass fails with `not-linked` or `reconnect-required`, an active source is
+not due again until its owner has reader access. If the next pass fails either way
+again, it waits 10 minutes instead of 30 seconds.
+
 ## Reconciliation
 
 Each work item lists one `conversations.history` page of 20 messages for one

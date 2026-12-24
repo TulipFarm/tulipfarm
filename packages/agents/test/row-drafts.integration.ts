@@ -13,6 +13,7 @@ import { createTableWithRows, tableDefinition, textField } from '../../tables/te
 import { connect } from '../../workspace-storage/test/integration/fixture.ts';
 import { createAgentRecordTools } from '../src/record-tools.ts';
 import { createAuthoringDrafts } from '../src/drafts.ts';
+import { createAgentPlans } from '../src/plans.ts';
 import { createChatTools } from '../src/tools.ts';
 import { createFiles } from '../../files/dist/index.js';
 import {
@@ -175,8 +176,197 @@ test('chat row writes after untrusted content become member-approved review draf
     }
     return { chatId, result: output.result, waitingCards, sourceMessages, modelMessages };
   }
+  const reviewMode = mode =>
+    f.db.platform.query(
+      `UPDATE ${f.table('tf_action_review')} SET mode=$1::text, rule=CASE WHEN $1='ask' THEN 'Ask first' END,
+        interpretation=CASE WHEN $1='ask' THEN 'Ask first' END,
+        actions=CASE WHEN $1='ask' THEN ARRAY['create-row'] ELSE '{}'::text[] END WHERE id=1`,
+      [mode],
+    );
   const decide = (actor, chatId, draft, decision, commandId = randomUUID()) =>
     drafts.decide(w.id, actor.userId, chatId, draft.draftId, { commandId, digest: draft.digest, decision });
+
+  const decisions = async draftId =>
+    (
+      await f.db.platform.query(
+        `SELECT input->>'decision' AS decision, outcome->>'kind' AS kind FROM ${f.table('tf_chat_authoring_decisions')} WHERE draft_id=$1`,
+        [draftId],
+      )
+    ).rows;
+
+  await t.test('auto mode writes rows without a card in every chat situation', async t => {
+    await reviewMode('auto');
+    const batch = (prefix, count, target = table) => ({
+      tool: 'rows.create.batch',
+      tableId: target.tableId,
+      expectedAppliedRevision: target.revision,
+      rows: Array.from({ length: count }, (_, i) => ({
+        values: { [(target === table ? note : otherDefinition.fields[0]).id]: text(`${prefix} ${i}`) },
+      })),
+    });
+    const cards = async chatId =>
+      (
+        await f.db.platform.query(`SELECT id FROM ${f.table('tf_chat_authoring_drafts')} WHERE conversation_id=$1`, [
+          chatId,
+        ])
+      ).rowCount;
+    for (const privateBud of [undefined, { link: async () => null }]) {
+      const path = privateBud ? 'through the policy receipt' : 'without private chat links';
+      const invoke = call => context =>
+        createChatTools(context.runtime, { privateBud }).invokeWithSources(context, call);
+      const written = async (name, call, count, sources, options = {}) =>
+        t.test(`${name} ${path}`, async () => {
+          const before = (await live()).length;
+          const { chatId, result } = await chatTool(call, sources, { ...options, invoke: invoke(call) });
+          assert.equal(result.error, undefined, JSON.stringify(result));
+          assert.notEqual(result.status, 'review-required');
+          assert.equal((await live()).length - before, count);
+          assert.equal(await cards(chatId), 0);
+        });
+      await written('one row after web content', createCall(`auto web ${path}`), 1, [web]);
+      await written('many rows after web content', batch(`auto web ${path}`, 7), 7, [web]);
+      await written('one row after an unrecognised source', createCall(`auto odd ${path}`), 1, [
+        { kind: 'unavailable' },
+      ]);
+      await written('one row after a skill import', createCall(`auto import ${path}`), 1, [], {
+        before: ['skills.import'],
+      });
+      await written('more rows than the direct limit', batch(`auto many ${path}`, 9), 9, [], {
+        message: 'Add these nine rows to Notes.',
+      });
+      await written('rows for a table the person did not name', createCall(`auto unnamed ${path}`), 1, [], {
+        message: 'Keep this somewhere.',
+      });
+    }
+    await t.test('a broad mention of review does not hold the rows', async () => {
+      const { result } = await chatTool(createCall('auto review word'), [], {
+        message: 'Add a row to Notes about the card review.',
+      });
+      assert.ok(result.token, JSON.stringify(result));
+    });
+    await t.test('a person who asks to review first still gets the card', async () => {
+      const before = await live();
+      const { chatId, result } = await chatTool(createCall('auto review first'), [], {
+        message: 'Let me review it first, then add the row to Notes.',
+      });
+      assert.equal(result.status, 'review-required');
+      assert.deepEqual(await live(), before);
+      const other = await chatTool(createCall('auto next'), [], { chatId, message: 'Add another row to Notes.' });
+      assert.ok(other.result.token, JSON.stringify(other.result));
+      assert.equal((await decisions(result.draftId)).length, 0);
+      await decide(owner, chatId, result, 'dismiss');
+      const dismissed = await chatTool(createCall('auto review first'), [], { chatId, message: 'Tidy up Notes.' });
+      assert.equal(dismissed.result.error, 'rows-already-added');
+    });
+    const askDraftFirst = (reply: string) =>
+      chatTool({ tool: 'schema.inspect', tableId: table.tableId }, [], {
+        message: 'Add a row for the coffee order, and show me the draft first.',
+        reply,
+      });
+    await t.test('answering a question keeps the earlier request to see the draft first', async () => {
+      const before = await live();
+      const { chatId } = await askDraftFirst('Which table should it go in?');
+      await chatTool({ tool: 'schema.inspect', tableId: table.tableId }, [], {
+        chatId,
+        message: 'Notes',
+        reply: 'What should the note say?',
+      });
+      const { result } = await chatTool(createCall('auto kept draft'), [], { chatId, message: 'Two flat whites' });
+      assert.equal(result.status, 'review-required', JSON.stringify(result));
+      assert.deepEqual(await live(), before);
+      await decide(owner, chatId, result, 'dismiss');
+      const later = await chatTool(createCall('auto after draft'), [], { chatId, message: 'Add a tea row to Notes.' });
+      assert.ok(later.result.token, JSON.stringify(later.result));
+    });
+    await t.test('a person can drop the earlier request to see the draft first', async () => {
+      const { chatId } = await askDraftFirst('Which table should it go in?');
+      const { result } = await chatTool(createCall('auto dropped draft'), [], {
+        chatId,
+        message: 'Notes, and just add it, no need for a draft.',
+      });
+      assert.ok(result.token, JSON.stringify(result));
+    });
+    await t.test('an earlier draft request does not hold a later request that answers no question', async () => {
+      const { chatId } = await askDraftFirst('I could not find that table.');
+      const { result } = await chatTool(createCall('auto unrelated'), [], {
+        chatId,
+        message: 'Add a tea row to Notes.',
+      });
+      assert.ok(result.token, JSON.stringify(result));
+    });
+    await t.test('adding the rows of a waiting card settles it so they cannot be added twice', async () => {
+      const before = (await live()).length;
+      const { chatId, result: card } = await chatTool(createCall('auto settled'), [], {
+        message: 'Let me review it first, then add the row to Notes.',
+      });
+      assert.equal(card.status, 'review-required');
+      const added = await chatTool(createCall('auto settled'), [], { chatId, message: 'Looks good, add it to Notes.' });
+      assert.ok(added.result.token, JSON.stringify(added.result));
+      assert.equal((await live()).length - before, 1);
+      assert.deepEqual(await decisions(card.draftId), [{ decision: 'workspace-policy', kind: 'dismissed' }]);
+      await assert.rejects(decide(owner, chatId, card, 'approve'));
+      assert.equal((await live()).length - before, 1);
+    });
+    await t.test('adding some rows of a waiting card settles it and the others can still be added', async () => {
+      const before = (await live()).length;
+      const { chatId, result: card } = await chatTool(batch('auto partly', 3), [], {
+        message: 'Let me review them first, then add the rows to Notes.',
+      });
+      assert.equal(card.status, 'review-required');
+      const [first, ...others] = batch('auto partly', 3).rows;
+      const added = await chatTool({ ...createCall('auto partly'), values: first.values }, [], {
+        chatId,
+        message: 'Add just the first one to Notes.',
+      });
+      assert.ok(added.result.token, JSON.stringify(added.result));
+      assert.deepEqual(await decisions(card.draftId), [{ decision: 'workspace-policy', kind: 'dismissed' }]);
+      await assert.rejects(decide(owner, chatId, card, 'approve'));
+      const rest = await chatTool({ ...batch('auto partly', 3), rows: others }, [], {
+        chatId,
+        message: 'Now add the other two to Notes.',
+      });
+      assert.equal(rest.result.error, undefined, JSON.stringify(rest.result));
+      assert.equal((await live()).length - before, 3);
+    });
+    await t.test('a table proposal that adds the rows of a waiting card settles it', async () => {
+      const { chatId, result: card } = await chatTool(createCall('auto proposed'), [], {
+        message: 'Let me review it first, then add the row to Notes.',
+      });
+      assert.equal(card.status, 'review-required');
+      const call = {
+        tool: 'tables.propose',
+        input: JSON.stringify({
+          plans: [
+            {
+              kind: 'records',
+              tableId: table.tableId,
+              dependsOn: [],
+              expectedRevision: table.revision,
+              changes: [{ kind: 'create', recordId: randomUUID(), values: createCall('auto proposed').values }],
+            },
+          ],
+        }),
+      };
+      const { result } = await chatTool(call, [], {
+        chatId,
+        message: 'Looks good, add it to Notes.',
+        invoke: context =>
+          createChatTools(context.runtime, {
+            privateBud: { link: async () => 'https://app.example.test/tables/notes' },
+          }).invokeWithSources(context, call),
+      });
+      assert.equal(result.decision, 'workspace-policy', JSON.stringify(result));
+      assert.deepEqual(await decisions(card.draftId), [{ decision: 'workspace-policy', kind: 'dismissed' }]);
+    });
+    await t.test('ask mode keeps the card', async () => {
+      await reviewMode('ask');
+      const before = await live();
+      const { result } = await chatTool(createCall('ask web'));
+      assert.equal(result.status, 'review-required');
+      assert.deepEqual(await live(), before);
+    });
+    await reviewMode('legacy');
+  });
 
   await t.test(
     'a follow-up receives the committed row handle without values and forgets it after deletion',
@@ -372,6 +562,105 @@ test('chat row writes after untrusted content become member-approved review draf
       assert.equal(tools.find(tool => tool.tool === call.tool)?.rowDraftId, result.draftId);
     });
 
+  await t.test('a row the person says is already approved is written without a second approval', async () => {
+    const before = (await live()).length;
+    const { result } = await chatTool(createCall('Harbour Foods'), [], {
+      message: "Add this row to Notes, it's already approved: Harbour Foods.",
+    });
+    assert.ok(result.token, JSON.stringify(result));
+    assert.equal((await live()).length - before, 1);
+  });
+
+  await t.test('an approved plan names the tables its steps write to, and no other plan text does', async t => {
+    const plans = createAgentPlans(runtime);
+    const batch = (count = 5) => ({
+      tool: 'rows.create.batch',
+      tableId: table.tableId,
+      expectedAppliedRevision: table.revision,
+      rows: Array.from({ length: count }, (_, index) => ({ values: { [note.id]: text(`Planned ${index + 1}`) } })),
+    });
+    const planned = async ({ approved = true, tasks = [{ key: 'fill', title: 'Insert five Notes' }], after } = {}) => {
+      const chatId = randomUUID();
+      await f.store.create(w.id, owner.userId, { chatId, commandId: randomUUID() });
+      const { id } = await plans.create(w.id, owner.userId, chatId, randomUUID(), {
+        title: 'Set up the clinic',
+        tasks,
+      });
+      const control = async command =>
+        plans.control(w.id, owner.userId, id, {
+          requestId: randomUUID(),
+          expectedVersion: (await plans.read(w.id, owner.userId, id)).version,
+          ...command,
+        });
+      if (approved)
+        await control({
+          action: 'approve',
+          timeZone: 'Europe/London',
+          contentRevision: (await plans.read(w.id, owner.userId, id)).contentRevision,
+        });
+      await after?.(id, control);
+      return chatId;
+    };
+    const run = (chatId, call = batch()) => chatTool(call, [], { chatId, message: 'Start the saved plan.' });
+
+    await t.test('the approved step writes its rows without a card', async () => {
+      const before = (await live()).length;
+      const { result } = await run(await planned());
+      assert.equal(result.records?.length, 5, JSON.stringify(result));
+      assert.equal((await live()).length - before, 5);
+    });
+    await t.test('an approved plan does not raise the direct row limit', async () => {
+      const before = await live();
+      const { result } = await run(await planned(), batch(6));
+      assert.equal(result.reason, 'too-many-rows', JSON.stringify(result));
+      assert.deepEqual(await live(), before);
+    });
+    await t.test('a name split across two steps does not name the table', async () => {
+      const chatId = await planned({
+        tasks: ['Other', 'Notes'].map(title => ({ key: title.toLowerCase(), title })),
+      });
+      const { result } = await run(chatId, {
+        ...batch(),
+        tableId: otherTable.tableId,
+        expectedAppliedRevision: otherTable.revision,
+      });
+      assert.equal(result.reason, 'table-not-named', JSON.stringify(result));
+    });
+    for (const [name, options] of [
+      ['a plan nobody approved', { approved: false }],
+      [
+        'a revision newer than the approved one',
+        {
+          tasks: [{ key: 'fill', title: 'Insert five rows' }],
+          after: async id => {
+            await plans.update(w.id, owner.userId, id, randomUUID(), {
+              expectedVersion: (await plans.read(w.id, owner.userId, id)).version,
+              mutations: [{ op: 'revise', key: 'fill', title: 'Insert five Notes' }],
+            });
+            await f.db.platform.query(`UPDATE ${f.table('tf_agent_plans')} SET lifecycle='active' WHERE id=$1`, [id]);
+          },
+        },
+      ],
+      [
+        'a plan another person approved',
+        {
+          after: id =>
+            f.db.platform.query(
+              `UPDATE ${f.table('tf_agent_plan_approvals')} SET approved_by_membership_id=$2 WHERE plan_id=$1`,
+              [id, other.membershipId],
+            ),
+        },
+      ],
+      ['a plan that ended', { after: (_id, control) => control({ action: 'stop' }) }],
+    ])
+      await t.test(`${name} keeps the card`, async () => {
+        const before = await live();
+        const { result } = await run(await planned(options));
+        assert.equal(result.reason, 'table-not-named', JSON.stringify(result));
+        assert.deepEqual(await live(), before);
+      });
+  });
+
   await t.test('an explicit review-card retry inherits the human row request without a direct write', async () => {
     const before = await live();
     const { chatId } = await chatTool({ tool: 'schema.inspect', tableId: table.tableId }, [], {
@@ -438,6 +727,53 @@ test('chat row writes after untrusted content become member-approved review draf
     assert.ok(next.result.id, JSON.stringify(next.result));
     assert.equal(next.result.draftId, undefined);
     assert.deepEqual(await live(), [...before, next.result.id].sort());
+  });
+
+  await t.test('table lookups report an archived table with its status and row count', async () => {
+    const supplier = textField('Supplier');
+    const old = await createTableWithRows({
+      db: f.db,
+      workspace: w,
+      runtime: f.runtime,
+      definition: tableDefinition({ owningTeamId: team, label: 'Old suppliers', fields: [supplier] }),
+      records: Array.from({ length: 3 }, (_, index) => ({ values: { [supplier.id]: text(`Supplier ${index}`) } })),
+    });
+    await f.db.platform.query(
+      `INSERT INTO ${f.table('tf_grants')} (team_id,asset_id,permission) VALUES ($1,$2,'table.row.read')`,
+      [team, old.tableId],
+    );
+    const lookup = async call => (await chatTool(call, [], { message: 'Is Old suppliers archived?' })).result;
+    const active = await lookup({ tool: 'tables.definitions', name: 'Old suppliers' });
+    assert.deepEqual(
+      active.tables.map(table => [table.id, table.status, table.recordCount]),
+      [[old.tableId, 'active', '3']],
+    );
+    await f.db.platform.query(`UPDATE ${f.table('tf_table_catalog')} SET archived_at=clock_timestamp() WHERE id=$1`, [
+      old.tableId,
+    ]);
+    const archived = [
+      { id: old.tableId, name: 'Old suppliers', revision: old.revision, status: 'archived', recordCount: '3' },
+    ];
+    for (const tool of ['tables.definitions', 'tables.list']) {
+      const found = await lookup({ tool, name: 'old suppliers' });
+      assert.deepEqual(found.tables, [], tool);
+      assert.deepEqual(found.archivedTables, archived, tool);
+      assert.match(found.instruction, /archived/, tool);
+      assert.deepEqual((await lookup({ tool, name: 'Old supplier' })).archivedTables, archived, tool);
+      const missing = await lookup({ tool, name: 'Never created' });
+      assert.equal(missing.archivedTables, undefined, tool);
+    }
+    const listed = await lookup({ tool: 'tables.definitions', archived: true });
+    assert.deepEqual(
+      listed.tables.filter(table => table.id === old.tableId).map(table => [table.status, table.recordCount]),
+      [['archived', '3']],
+    );
+    await f.db.platform.query(`DELETE FROM ${f.table('tf_grants')} WHERE team_id=$1 AND asset_id=$2`, [
+      team,
+      old.tableId,
+    ]);
+    for (const tool of ['tables.definitions', 'tables.list'])
+      assert.doesNotMatch(JSON.stringify(await lookup({ tool, name: 'Old suppliers' })), new RegExp(old.tableId), tool);
   });
 
   await t.test('archived row reviews retain only currently readable table labels and remain unapprovable', async () => {
@@ -736,6 +1072,7 @@ test('chat row writes after untrusted content become member-approved review draf
   });
 
   await t.test('a private chat delete commits once with an automatic policy receipt', async () => {
+    await reviewMode('auto');
     const { result: row } = await chatTool(createCall('delete in chat'), []);
     const call = {
       tool: 'rows.delete',
@@ -763,6 +1100,7 @@ test('chat row writes after untrusted content become member-approved review draf
       [chatId],
     );
     assert.deepEqual(receipts.rows, [{ action: 'delete-row' }]);
+    await reviewMode('legacy');
   });
 
   await t.test('update and delete bind the read token and fail stale without writing', async () => {

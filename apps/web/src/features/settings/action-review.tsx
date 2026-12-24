@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@tulipfarm/sprout/button';
-import { Textarea } from '@tulipfarm/sprout/textarea';
-import { Label } from '@tulipfarm/sprout/label';
+import { CheckboxField } from '@tulipfarm/sprout/field';
 import {
   Select,
   SelectContent,
@@ -12,19 +11,29 @@ import {
   SelectValue,
 } from '@tulipfarm/sprout/select';
 import { SettingsGroup, SettingsRow } from '@tulipfarm/sprout/settings-list';
-import { actionReviewApi, type ReviewSettings, type ReviewPreview } from './action-review-api';
+import { reviewActions } from '@tulipfarm/workspaces/action-review-contracts';
+import { actionReviewApi, type ReviewAction, type ReviewSettings } from './action-review-api';
 import './action-review.css';
 
 const permissionModes = [
   { value: 'auto', label: 'Auto', description: 'Bud saves changes, runs code and uses connected apps without asking.' },
-  { value: 'ask', label: 'Ask for permissions', description: 'Bud asks before changes that match your prompt.' },
+  { value: 'ask', label: 'Ask for permissions', description: 'Bud asks before the changes you choose.' },
 ];
+
+const actionLabels: Record<ReviewAction, string> = {
+  'create-table': 'Creating a table',
+  'create-agent': 'Creating an agent',
+  'create-skill': 'Creating a skill',
+  'create-workflow': 'Creating a workflow',
+  'create-row': 'Adding a row',
+  'update-row': 'Updating a row',
+  'delete-row': 'Deleting a row',
+};
 
 export function ActionReviewSettings({ workspaceId, admin }: { workspaceId: string; admin: boolean }) {
   const [saved, setSaved] = useState<ReviewSettings | null>(null);
   const [mode, setMode] = useState<'auto' | 'ask'>('auto');
-  const [rule, setRule] = useState('');
-  const [preview, setPreview] = useState<ReviewPreview | null>(null);
+  const [actions, setActions] = useState<ReviewAction[]>([]);
   const [notice, setNotice] = useState('');
   const [needsReload, setNeedsReload] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -32,8 +41,7 @@ export function ActionReviewSettings({ workspaceId, admin }: { workspaceId: stri
   function fill(value: ReviewSettings) {
     setSaved(value);
     setMode(value.mode === 'ask' ? 'ask' : 'auto');
-    setRule(value.rule ?? '');
-    setPreview(null);
+    setActions(value.actions);
   }
   useEffect(() => {
     const controller = new AbortController();
@@ -58,32 +66,24 @@ export function ActionReviewSettings({ workspaceId, admin }: { workspaceId: stri
     setBusy(true);
     setNotice('');
     setNeedsReload(false);
-    const api = actionReviewApi(workspaceId);
     try {
-      if (mode === 'ask' && !preview) {
-        const result = await api.preview(rule);
-        if (result.ok) setPreview(result);
-        else setNotice(result.message);
-      } else {
-        const value = await api.save(saved, mode, rule, preview);
-        fill(value);
-        setNotice('Workspace review settings saved.');
-      }
+      fill(await actionReviewApi(workspaceId).save(saved, mode, actions));
+      setNotice('Workspace review settings saved.');
     } catch {
-      if (mode === 'ask' && !preview) {
-        setNotice('Couldn’t check your prompt. Nothing was saved. Try again.');
-      } else {
-        setNotice('Couldn’t confirm this change. Reload the saved settings before trying again.');
-        setNeedsReload(true);
-      }
+      setNotice('Couldn’t confirm this change. Reload the saved settings before trying again.');
+      setNeedsReload(true);
     } finally {
       setBusy(false);
     }
   }
+  const unchanged =
+    saved?.mode === mode &&
+    actions.length === saved.actions.length &&
+    actions.every(action => saved.actions.includes(action));
   const active =
     saved?.mode === 'legacy' ? 'No choice saved yet' : saved?.mode === 'ask' ? 'Ask for permissions' : 'Auto';
   return (
-    <SettingsGroup title="Review in private Bud chats" titleId="action-review-heading">
+    <SettingsGroup title="Permissions" titleId="action-review-heading">
       {saved ? (
         <>
           <SettingsRow
@@ -102,7 +102,6 @@ export function ActionReviewSettings({ workspaceId, admin }: { workspaceId: stri
                 onValueChange={value => {
                   if (value !== 'auto' && value !== 'ask') return;
                   setMode(value);
-                  setPreview(null);
                   setNotice('');
                 }}
               >
@@ -133,28 +132,35 @@ export function ActionReviewSettings({ workspaceId, admin }: { workspaceId: stri
                 <div className="space-y-3 p-4">
                   {mode === 'ask' && (
                     <>
-                      <Label htmlFor="bud-review-rule">Permission prompt</Label>
-                      <Textarea
-                        id="bud-review-rule"
-                        value={rule}
-                        disabled={busy}
-                        placeholder="Ask before creating tables, but not before adding rows."
-                        onChange={event => {
-                          setRule(event.target.value);
-                          setPreview(null);
-                          setNotice('');
-                        }}
-                      />
-                      {preview && (
-                        <p aria-live="polite">
-                          <strong>What your rule means: </strong>
-                          {preview.interpretation}
+                      <div role="group" aria-labelledby="bud-review-actions" className="grid gap-3">
+                        <p id="bud-review-actions" className="text-sm font-medium">
+                          Ask before
                         </p>
-                      )}
+                        {reviewActions.map(action => (
+                          <CheckboxField
+                            key={action}
+                            id={`bud-review-${action}`}
+                            label={actionLabels[action]}
+                            checked={actions.includes(action)}
+                            disabled={busy}
+                            onCheckedChange={checked => {
+                              setActions(checked ? [...actions, action] : actions.filter(item => item !== action));
+                              setNotice('');
+                            }}
+                          />
+                        ))}
+                      </div>
+                      <p className="text-sm text-muted-foreground">
+                        These choices can’t cover running code or using connected apps.
+                      </p>
+                      {!actions.length && <p className="text-sm">Choose at least one action to save.</p>}
                     </>
                   )}
-                  <Button disabled={busy || (mode === 'ask' && !rule.trim())} onClick={() => void submit()}>
-                    {busy ? 'Working…' : mode === 'ask' && !preview ? 'Check rule' : 'Confirm and save'}
+                  <Button
+                    disabled={busy || unchanged || (mode === 'ask' && !actions.length)}
+                    onClick={() => void submit()}
+                  >
+                    {busy ? 'Saving…' : 'Save'}
                   </Button>
                 </div>
               )}

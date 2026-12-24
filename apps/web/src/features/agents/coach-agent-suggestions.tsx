@@ -3,6 +3,7 @@ import { BrandIcon, type Brand } from '@tulipfarm/sprout/brand-icon';
 import { Button } from '@tulipfarm/sprout/button';
 import { MonsterAvatar } from '@tulipfarm/sprout/monster-avatar';
 import type { CoachBrand, CoachCard, CoachState } from '@tulipfarm/recommendations/coach-contracts';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { useCoach } from '@/features/coach/coach-api';
 import type { BuilderTrigger } from './builder-triggers';
 
@@ -67,6 +68,7 @@ const briefingHourFromCoach = (state: CoachState | null): { hour: number; label:
 
 const createBlueprints = (
   state: CoachState | null,
+  auto: boolean,
 ): Record<Exclude<AgentSuggestionRole, 'custom'>, AgentSuggestion> => {
   const briefing = briefingHourFromCoach(state);
   return {
@@ -75,8 +77,7 @@ const createBlueprints = (
       role: 'release-notes',
       name: 'Release Notes Agent',
       description: 'Summarizes merged PRs, highlights user-facing changes, and flags release blockers.',
-      instructions:
-        'Review recently merged pull requests and closed issues in our repositories. Group changes into Highlights, Fixes, and Breaking Changes, flag any unresolved release blockers, and draft concise release notes for review before sharing.',
+      instructions: `Review recently merged pull requests and closed issues in our repositories. Group changes into Highlights, Fixes, and Breaking Changes, flag any unresolved release blockers, and draft concise release notes${auto ? '' : ' for review before sharing'}.`,
       avatarSeed: 'suggestion-release-notes',
       brands: ['github'],
       triggerLabel: 'Fridays · 4:00 PM',
@@ -99,8 +100,7 @@ const createBlueprints = (
       role: 'support-triage',
       name: 'Support & Ticket Triage',
       description: 'Categorizes incoming requests, drafts policy-grounded replies, and escalates urgent cases.',
-      instructions:
-        'Triage incoming customer support requests by urgency and product area. Ground replies in our workspace docs, draft a clear response for human review, and escalate billing, security, or outage reports immediately to a person.',
+      instructions: `Triage incoming customer support requests by urgency and product area. Ground replies in our workspace docs, draft a clear response${auto ? '' : ' for human review'}, and escalate billing, security, or outage reports immediately to a person.`,
       avatarSeed: 'suggestion-support-triage',
       brands: ['gmail', 'slack'],
       triggerLabel: 'Direct chat',
@@ -111,8 +111,7 @@ const createBlueprints = (
       role: 'daily-brief',
       name: 'Daily Executive Brief',
       description: 'Delivers a weekday digest of key priorities, open blockers, and meeting prep.',
-      instructions:
-        'Prepare a crisp weekday briefing covering upcoming meetings, top priorities, open follow-ups, and blocked decisions. Lead with what needs a decision today and ask before sending any external messages.',
+      instructions: `Prepare a crisp weekday briefing covering upcoming meetings, top priorities, open follow-ups, and blocked decisions. Lead with what needs a decision today${auto ? '' : ' and ask before sending any external messages'}.`,
       avatarSeed: 'suggestion-daily-brief',
       brands: ['gmail', 'google-calendar'],
       triggerLabel: briefing.label,
@@ -123,8 +122,7 @@ const createBlueprints = (
       role: 'launch-copy',
       name: 'Launch Copy Agent',
       description: 'Drafts launch announcements, changelogs, and social posts in your brand voice.',
-      instructions:
-        'Help prepare product launch assets grounded in our workspace specs and positioning docs. Draft crisp changelog entries, customer emails, and social copy in our voice, and always ask for human review before publishing.',
+      instructions: `Help prepare product launch assets grounded in our workspace specs and positioning docs. Draft crisp changelog entries, customer emails, and social copy in our voice${auto ? '' : ', and always ask for human review before publishing'}.`,
       avatarSeed: 'suggestion-launch-copy',
       brands: ['google-drive'],
       triggerLabel: 'Direct chat',
@@ -135,8 +133,7 @@ const createBlueprints = (
       role: 'content-research',
       name: 'Research & Content Analyst',
       description: 'Synthesizes workspace docs and market updates into concise briefs and on-brand drafts.',
-      instructions:
-        'Research topics using our workspace knowledge and linked docs. Produce structured briefs with clear takeaways and citations, and draft copy in our brand voice for human review.',
+      instructions: `Research topics using our workspace knowledge and linked docs. Produce structured briefs with clear takeaways and citations, and draft copy in our brand voice${auto ? '' : ' for human review'}.`,
       avatarSeed: 'suggestion-content-research',
       brands: ['google-drive'],
       triggerLabel: 'Direct chat',
@@ -173,6 +170,7 @@ const choiceRoleById: Partial<Record<string, Exclude<AgentSuggestionRole, 'custo
 const cardSuggestion = (
   card: CoachCard,
   blueprints: Record<Exclude<AgentSuggestionRole, 'custom'>, AgentSuggestion>,
+  auto: boolean,
 ): AgentSuggestion | null => {
   if (card.category === 'system') {
     const mappedRole = systemRoleById[card.id];
@@ -192,7 +190,7 @@ const cardSuggestion = (
       role: 'custom',
       name: agentStep.label,
       description: card.description,
-      instructions: `${card.description}\n\nAlways cite workspace sources, ask when key context is missing, and wait for human approval before taking external actions.`,
+      instructions: `${card.description}\n\nAlways cite workspace sources${auto ? ' and ask when key context is missing' : ', ask when key context is missing, and wait for human approval before taking external actions'}.`,
       avatarSeed: `suggestion-${card.id}`,
       brands: mapBrands(card.brands),
       triggerLabel: 'Direct chat',
@@ -208,7 +206,7 @@ const cardSuggestion = (
       role: 'custom',
       name: cleanTitle.slice(0, 60) || 'Recurring Task Agent',
       description: card.description,
-      instructions: `${promptText}\n\nFollow our workspace standards, keep answers concise, and ask before making external changes.`,
+      instructions: `${promptText}\n\nFollow our workspace standards${auto ? ' and keep answers concise' : ', keep answers concise, and ask before making external changes'}.`,
       avatarSeed: `suggestion-${card.fingerprint.slice(0, 12)}`,
       brands: mapBrands(card.brands),
       triggerLabel: 'Direct chat',
@@ -220,7 +218,7 @@ const cardSuggestion = (
     const instructions =
       card.action?.kind === 'prompt'
         ? card.action.prompt
-        : `${card.description}\n\nCite workspace sources and ask for approval before taking external actions.`;
+        : `${card.description}\n\nCite workspace sources${auto ? '' : ' and ask for approval before taking external actions'}.`;
     return {
       id: card.id,
       role: 'custom',
@@ -286,8 +284,8 @@ const rankedFallbacks = (
   return scored.sort((a, b) => b.score - a.score).map(entry => entry.item);
 };
 
-export function coachAgentSuggestions(state: CoachState | null): AgentSuggestion[] {
-  const blueprints = createBlueprints(state);
+export function coachAgentSuggestions(state: CoachState | null, auto = false): AgentSuggestion[] {
+  const blueprints = createBlueprints(state, auto);
   const results: AgentSuggestion[] = [];
   const seenKeys = new Set<string>();
   const push = (suggestion: AgentSuggestion | null) => {
@@ -299,7 +297,7 @@ export function coachAgentSuggestions(state: CoachState | null): AgentSuggestion
   };
 
   for (const card of state?.cards ?? []) {
-    push(cardSuggestion(card, blueprints));
+    push(cardSuggestion(card, blueprints, auto));
   }
 
   for (const step of state?.starter ?? []) {
@@ -328,7 +326,8 @@ export function CoachAgentSuggestions({
   onSelect: (suggestion: AgentSuggestion) => void;
 }) {
   const coach = useCoach(workspaceId);
-  const suggestions = useMemo(() => coachAgentSuggestions(coach.state), [coach.state]);
+  const { auto } = useAutoReview(workspaceId);
+  const suggestions = useMemo(() => coachAgentSuggestions(coach.state, auto), [coach.state, auto]);
 
   if (suggestions.length === 0) return null;
 

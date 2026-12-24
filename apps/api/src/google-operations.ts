@@ -303,7 +303,9 @@ export function registerGoogleOperations(
       async request => {
         if (request.body !== undefined) z.never().parse(request.body);
         const p = proposal.parse(request.params);
-        return z.json().parse(await dependencies.operations.execute(p.workspaceId, user(request), p.proposalId));
+        return z
+          .json()
+          .parse(await dependencies.operations.executeForPerson(p.workspaceId, user(request), p.proposalId));
       },
     );
   });

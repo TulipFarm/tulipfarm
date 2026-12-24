@@ -19,7 +19,7 @@ import { workflowRequest } from './api';
 import { useWorkflowDefinition, useWorkflowRun } from './queries';
 import { NamedWorkflowViewer } from './named-viewer';
 import { runStepProgress, workflowRunStates } from './run-projection';
-import { inputErrorNote, runErrorNote, runNote, stepNote, stepStatusLabel } from './run-notes';
+import { declinedReceipt, inputErrorNote, runErrorNote, runNote, stepNote, stepStatusLabel } from './run-notes';
 import { extractStepFailureMessage } from './failure-guidance';
 import { startedByPerson } from './triggers';
 import { formatWorkflowTime } from './format-time';
@@ -325,7 +325,7 @@ function RunStepDetail({
   return (
     <div className="space-y-2 text-sm">
       {failure}
-      {receipt.prompt && <p>{receipt.prompt}</p>}
+      {receipt.prompt && <p className="whitespace-pre-wrap wrap-anywhere">{receipt.prompt}</p>}
       {receipt.dueAt && (
         <p>Due {new Date(receipt.dueAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</p>
       )}
@@ -386,7 +386,9 @@ function WorkflowRunSteps({
           <li key={step.stepId} className="min-w-0 space-y-1 py-2 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-medium text-foreground">{step.stepId.replaceAll('_', ' ')}</p>
-              <span className="text-xs text-muted-foreground">{stepStatusLabel(run.status, step.status)}</span>
+              <span className="text-xs text-muted-foreground">
+                {stepStatusLabel(run.status, step.status, step === declinedReceipt(run))}
+              </span>
             </div>
             {stepNote(step.output) && <p className="text-xs text-muted-foreground">{stepNote(step.output)}</p>}
             {step.output !== null && (

@@ -7,6 +7,7 @@ import { enrollmentRepair } from './tool-recovery.ts';
 
 import {
   AccessDenied,
+  ReplyStopped,
   ProjectAudienceDenied,
   currentTableRevisions,
   AuthorizationLockUpgradeError,
@@ -321,6 +322,7 @@ export const executionStepSchema = z.object({
   output: z.json().nullable(),
   tool: z.string(),
   status: z.string(),
+  before_retry: z.boolean().optional(),
 });
 export const mcpWaitSchema = z.object({
   result: z.object({ provider: z.literal('workspace-mcp'), kind: z.literal('waiting'), actionId: uuidSchema }),
@@ -486,7 +488,7 @@ export async function renewConversationReplyLease(
       AND status='processing' AND lease_until>clock_timestamp()`,
     [fence.turnId, fence.conversationId, fence.generation, fence.epoch, leaseMs],
   );
-  if (!renewed.rowCount) throw new AccessDenied();
+  if (!renewed.rowCount) throw await inactiveReplyDenial(tx, fence.turnId);
 }
 
 export const replyTimingSchema = z.object({
@@ -590,6 +592,8 @@ export function logStoppedTurn(code: string, stage: ReplyStage) {
   noteChatReplyCause(known);
 }
 
+export type EndedReply = 'turn-superseded' | 'plan-budget';
+
 export type ConversationPlanning = {
   readOnlyCall?: (call: { tool: string; method?: unknown }) => boolean;
   allowsResearch(name: string, call: unknown): boolean;
@@ -605,6 +609,7 @@ export type ConversationPlanning = {
   finish?: (
     tx: RuntimeTransaction,
     fence: ReplyFence,
+    ended?: EndedReply,
   ) => Promise<{ kind: 'continue' } | { kind: 'complete'; text?: string }>;
   failure?: (error: unknown) => { code: 'plan-budget'; instruction: string } | null;
 };
@@ -781,6 +786,40 @@ export async function head(tx: AuthorizationTransaction, conversationId: string)
       )
     ).rows[0],
   );
+}
+
+export async function replyCancelled(tx: AuthorizationTransaction, turnId: string) {
+  const turn = await tx.client.query(
+    `SELECT 1 FROM ${table(tx, 'tf_conversation_turns')} WHERE id = $1 AND status = 'cancelled'`,
+    [turnId],
+  );
+  return Boolean(turn.rowCount);
+}
+
+export async function inactiveReplyDenial(tx: AuthorizationTransaction, turnId: string) {
+  return (await replyCancelled(tx, turnId)) ? new ReplyStopped() : new AccessDenied();
+}
+
+export async function saveStatusReply(tx: RuntimeTransaction, work: ReplyWork, sequence: number, text: string) {
+  const id = randomUUID();
+  await tx.client.query(
+    `INSERT INTO ${table(tx, 'tf_conversation_messages')} (id,conversation_id,sequence,author_kind) VALUES ($1,$2,$3,'assistant')`,
+    [id, work.conversationId, sequence],
+  );
+  await tx.client.query(
+    `INSERT INTO ${table(tx, 'tf_conversation_parts')} (conversation_id,message_id,ordinal,kind,text) VALUES ($1,$2,0,'text',$3)`,
+    [work.conversationId, id, text],
+  );
+  await tx.client.query(
+    `INSERT INTO ${table(tx, 'tf_conversation_results')} (conversation_id,turn_id,message_id,sources) VALUES ($1,$2,$3,$4)`,
+    [
+      work.conversationId,
+      work.turnId,
+      id,
+      JSON.stringify([{ kind: 'private-conversation', conversationId: work.conversationId }]),
+    ],
+  );
+  return id;
 }
 
 export async function bumpSequence(tx: RuntimeTransaction, conversationId: string) {

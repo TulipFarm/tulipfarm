@@ -121,7 +121,8 @@ test('Pause, Stop, and newer messages fence business tools before the first clai
         parts: [{ kind: 'text', text: 'Check the tables.' }],
       });
       let writes = 0,
-        planId;
+        planId,
+        refusal;
       const executor = createConversationExecutor(
         f.runtime,
         async input => {
@@ -149,7 +150,7 @@ test('Pause, Stop, and newer messages fence business tools before the first clai
             [],
             { tool: 'rows.create' },
           );
-          assert.equal(result.result.error, 'access-denied');
+          refusal = result.result.error;
           return { text: 'Work is not complete.', sources: [] };
         },
         undefined,
@@ -162,6 +163,7 @@ test('Pause, Stop, and newer messages fence business tools before the first clai
         conversationPlanning,
       );
       await executor.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 });
+      assert.equal(refusal, action === 'new-message' ? 'turn-superseded' : undefined, action);
       assert.equal(writes, 0, `${action} prevents the business callback`);
       await createPlanRuntime(f.runtime).advance(w.id, planId);
       assert.equal((await plans.read(w.id, w.userId, planId)).lifecycle, action === 'stop' ? 'stopped' : 'paused');
@@ -352,7 +354,7 @@ test('new messages, Pause, and Stop wake a worker-waiting plan once', { timeout:
         (await createAgentPlans(f.runtime).read(w.id, w.userId, planId)).lifecycle,
         action === 'stop' ? 'stopped' : 'paused',
       );
-      assert.equal(await executor.process({ ...work, generation: 1 }), 'completed');
+      assert.equal(await executor.process({ ...work, generation: 1 }), next ? 'completed' : 'idle');
       if (next) assert.equal(await executor.process({ ...work, turnId: next.turnId }), 'completed');
     }
   } finally {

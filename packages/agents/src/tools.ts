@@ -19,6 +19,8 @@ import { createToolRegistry } from './registry.ts';
 import {
   autoAuthoringDecision,
   autoPolicyWrite,
+  boundStorage,
+  isAutoWorkspace,
   policyWrite,
   verifyChatActionConfirmation,
   verifyChatDraftDecision,
@@ -48,7 +50,9 @@ import { createSkillTools } from './skill-tools.ts';
 import { createSkillImports, skillImportSummary } from './skill-imports.ts';
 import type { SkillExecutionFactory } from './skill-execution.ts';
 import { SkillPackageError } from './skill-package-contracts.ts';
-import { currentActivation, relation, type AgentStorage } from './store.ts';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
+import { attachChatFiles } from './row-attachments.ts';
+import { currentActivation, relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { fetchPublicText, searchPublicWeb } from './web-fetch.ts';
 import { inspectMarketplacePackage } from './package-inspection.ts';
 import { listSkills, readSkill } from './skills.ts';
@@ -56,7 +60,7 @@ import { type IntegrationService } from '@tulipfarm/integrations';
 import { MemberIdentityError } from '@tulipfarm/integrations/member-identities';
 import { invokeAtlassianTool, type AtlassianTools } from './atlassian-tools.ts';
 import { invokeGoogleTool, type GoogleOperationsFactory } from './google-tools.ts';
-import { connectableApps, listConnections, type ConnectionServices } from './connections.ts';
+import { connectableApps, disconnectConnection, listConnections, type ConnectionServices } from './connections.ts';
 import { normalizeEndpoint } from '@tulipfarm/workspace-mcp-transport';
 import type { SlackActionsFactory } from './slack-actions.ts';
 import { SlackChannelAccessError } from '@tulipfarm/slack';
@@ -69,7 +73,12 @@ import { GitHubBatchError } from '@tulipfarm/github/batch-contracts';
 import type { createGitHubBatches } from '@tulipfarm/github/batches';
 import { proposeTableSchema, TableProposalError } from '@tulipfarm/tables/proposal-contracts';
 import { createChatTableProposals, tableReviewSummary } from './table-proposals.ts';
-import { chatRowReview, outsideContentBatchReply, proposalRepeatsWaitingCard } from './chat-row-guard.ts';
+import {
+  chatRowReview,
+  outsideContentBatchReply,
+  proposalRepeatsWaitingCard,
+  settleWrittenRowCards,
+} from './chat-row-guard.ts';
 import { guessedChatTable } from './chat-table-lookup.ts';
 import { createTableService } from '@tulipfarm/tables/service';
 import { executionCompatibility } from '@tulipfarm/tables/execution';
@@ -242,7 +251,7 @@ export type ChatImages = {
     tx: AuthorizationTransaction,
     originId: string,
   ): Promise<{ model: ImageModelChoice; generate: ImageGenerator }>;
-  run?: { runId: string; allowanceCredits: string } | undefined;
+  run?: { runId: string } | undefined;
 };
 export type ChatFiles = {
   files?: FileContent | undefined;
@@ -373,6 +382,26 @@ export function createChatTools(
           .parse(rows.rows),
       };
     });
+  async function archivedMatch(workspaceId: string, actor: HumanActor, search: string) {
+    const name = search.trim().toLowerCase();
+    const { tables } = await tableService.definitions(workspaceId, actor, { search, archived: true, limit: 5 });
+    const exact = tables.filter(table => table.definition.label.trim().toLowerCase() === name);
+    const archivedTables = (exact.length ? exact : tables).map(({ id, revision, definition, status, recordCount }) => ({
+      id,
+      name: definition.label,
+      revision,
+      status,
+      recordCount,
+    }));
+    return archivedTables.length
+      ? {
+          archivedTables,
+          instruction:
+            'No active table matches this name, but the archived tables in archivedTables do. If one is the table the person means, say it is archived, not missing, with its recordCount if they ask about its rows. Its rows are kept. Explain that it must be restored before reading or writing rows. Do not substitute another table or dismiss earlier results.',
+        }
+      : {};
+  }
+
   async function invoke(
     context: {
       workspaceId: string;
@@ -540,15 +569,7 @@ export function createChatTools(
           ...(call.after ? { after: call.after } : {}),
         });
         if (page.tables.length || call.archived || call.after || !call.name || page.nextCursor) return page;
-        const name = call.name.trim().toLowerCase();
-        const archived = await tableService.definitions(workspaceId, actor, { search: call.name, archived: true });
-        if (!archived.tables.some(table => table.definition.label.trim().toLowerCase() === name)) return page;
-        return {
-          ...page,
-          archivedMatch: true,
-          instruction:
-            'The named table is archived. Explain that it must be restored before writing. Do not substitute another table or dismiss earlier results.',
-        };
+        return { ...page, ...(await archivedMatch(workspaceId, actor, call.name)) };
       }
       case 'rows.page':
         return tableService.list(workspaceId, actor, {
@@ -736,7 +757,7 @@ export function createChatTools(
           else if (repair?.missingTable)
             return {
               error: 'import-table-not-found',
-              instruction: `No proposal was created. This is not a permission denial. ${repair.missingTable.requested ? `No readable table named "${repair.missingTable.requested}" exists or is ready. Tell the person; do not substitute a similar table.` : "The import plan names no table, and no table holds most of the file's columns. Ask the person which table to import into."} The readable tables are listed below. If the person wants a new table, propose its schema first, then propose the import after they approve it.`,
+              instruction: `No proposal was created. This is not a permission denial. ${repair.missingTable.requested ? `No readable table named "${repair.missingTable.requested}" exists or is ready. Tell the person; do not substitute a similar table.` : "The import plan names no table, and no table holds most of the file's columns. Ask the person which table to import into."} The readable tables are listed below. If the person wants a new table, propose its schema first, then propose the import once the table exists.`,
               tables: repair.missingTable.tables,
             };
           else {
@@ -803,8 +824,9 @@ export function createChatTools(
           ),
         );
         const [firstPlan] = input.plans;
-        if (firstPlan && input.plans.every(item => item.kind === 'schema' || item.kind === 'import')) {
-          const isUpdate = input.plans.every(item => item.kind === 'import' || item.expectedRevision !== null);
+        if (firstPlan) {
+          const structure = input.plans.every(item => item.kind === 'schema' || item.kind === 'import');
+          const isUpdate = input.plans.every(item => item.kind !== 'schema' || item.expectedRevision !== null);
           const applied = await policyWrite(
             runtime,
             privateBud,
@@ -812,6 +834,7 @@ export function createChatTools(
             'create-table',
             input,
             async (bound, tx) => {
+              if (!structure && !(await isAutoMode(tx, unlimitedAutoAuthoringVersion))) return null;
               if (
                 tx.commonVersion < unlimitedAutoAuthoringVersion &&
                 (input.plans.length > 1 || input.revises || deferred.length)
@@ -827,6 +850,16 @@ export function createChatTools(
                 input,
               );
               if (!('id' in result && 'digest' in result && result.status === 'pending')) return null;
+              for (const plan of input.plans)
+                if (plan.kind === 'records')
+                  await settleWrittenRowCards(
+                    tx,
+                    actor,
+                    origin.conversationId,
+                    callId,
+                    plan.tableId,
+                    plan.changes.filter(change => change.kind === 'create'),
+                  );
               return {
                 id: result.id,
                 digest: result.digest,
@@ -966,8 +999,15 @@ export function createChatTools(
       case 'google.status':
       case 'google.execute':
         return invokeGoogleTool(runtime, google, context, call, outputs?.files);
-      case 'tables.list':
-        return resources.list(workspaceId, actor, { after: call.after, limit: call.limit, name: call.name });
+      case 'tables.list': {
+        const page = await resources.list(workspaceId, actor, {
+          after: call.after,
+          limit: call.limit,
+          name: call.name,
+        });
+        if (page.tables.length || call.after || !call.name) return page;
+        return { ...page, ...(await archivedMatch(workspaceId, actor, call.name)) };
+      }
       case 'schema.context':
         return { ...(await resources.authoringContext(workspaceId, actor, call.tableId)), newIds: freshIds() };
       case 'rows.get':
@@ -1130,14 +1170,10 @@ export function createChatTools(
           async (bound, tx, revision, activate) => {
             const url = await privateBud!.link(workspaceId, 'agents', proposal.targetId);
             if (!url) return null;
-            if (
-              setup?.slackChannels.some(
-                channel =>
-                  (channel.detach && channel.replaceAgentId !== proposal.targetId) ||
-                  (channel.replaceAgentId && channel.replaceAgentId !== proposal.targetId),
-              )
-            )
-              return null;
+            const replacing = (setup?.slackChannels ?? []).filter(
+              channel => (channel.detach || channel.replaceAgentId) && channel.replaceAgentId !== proposal.targetId,
+            );
+            if (replacing.length && !(await isAutoMode(tx))) return null;
             const draft = await createAuthoringDrafts(bound).propose(workspaceId, actor, callId, origin, proposal);
             const coordinator = createAgentSetup(bound, privateBud!.eligible, agentSetup);
             let publishDecision: 'save' | 'activate' = setup && activate ? 'activate' : 'save';
@@ -1178,7 +1214,7 @@ export function createChatTools(
                 version: setupDraft.version,
                 digest: setupDraft.digest,
                 decision: publishDecision,
-                consent: { replaceChannels: [] },
+                consent: { replaceChannels: replacing.map(channel => channel.channel) },
               }));
             const receipt = setupReceipt
               ? await coordinator.definitionCommand(workspaceId, actor, setupReceipt.commandId)
@@ -1212,6 +1248,7 @@ export function createChatTools(
           {
             update: updating,
             targetId: proposal.targetId,
+            keepInactive: updating && !input.expectedActivationIds?.length,
             validate: async (tx, { activate, choice, edit }, text) => {
               if (activate && !setup)
                 throw new z.ZodError([
@@ -1238,7 +1275,9 @@ export function createChatTools(
               const requestedRead = /\bread[- ]only access to\b[^.!?]*\btable\b/i.test(request);
               if (setup && (!updating || requestedRead)) {
                 const required = requestedRead ? setup.limits : setup.scope;
-                const compatibleTeams = await ambiguousTableEnrollment(tx, actor, required, setup.enrollment, choice);
+                const compatibleTeams = (await isAutoMode(tx))
+                  ? undefined
+                  : await ambiguousTableEnrollment(tx, actor, required, setup.enrollment, choice);
                 if (compatibleTeams)
                   throw new AgentError('agent-table-access-unavailable', 403, {
                     reason: 'enrolled-team-grant-incompatible',
@@ -1384,7 +1423,16 @@ export function createChatTools(
             }
           }
         }
-        return skills.draft(workspaceId, actor, callId, call.skillId, call.input, origin);
+        return skills.draft(
+          workspaceId,
+          actor,
+          callId,
+          call.skillId,
+          call.input,
+          origin,
+          'chat',
+          !(await verifyChatPreApproval(runtime, workspaceId, actor, context.origin)),
+        );
       }
       case 'skills.workspace.read':
         return createWorkspaceSkills(runtime).read(workspaceId, actor, call.skillId);
@@ -1461,14 +1509,21 @@ export function createChatTools(
       }
       case 'skills.import': {
         if (!context.origin) throw new AccessDenied();
-        const view = await createSkillImports(runtime).begin(workspaceId, actor, callId, call.input, [
-          { kind: 'private-conversation', conversationId: context.origin.conversationId },
-          ...context.origin.sources,
-        ]);
+        const auto = await verifyChatPreApproval(runtime, workspaceId, actor, context.origin);
+        const reviewFirst = !auto || call.input.reviewFirst;
+        const view = await createSkillImports(runtime).begin(
+          workspaceId,
+          actor,
+          callId,
+          { ...call.input, ...(reviewFirst ? { reviewFirst: true } : {}) },
+          [{ kind: 'private-conversation', conversationId: context.origin.conversationId }, ...context.origin.sources],
+        );
         return {
           importId: view.id,
           status: view.status,
-          instruction: 'Open this import review. No skills are installed. The human must approve after safety review.',
+          instruction: reviewFirst
+            ? 'Open this import review. No skills are installed. The human must approve after safety review.'
+            : 'The import is running. In Auto mode a source with one skill installs by itself after its safety review. If the source has several skills, read the import status and select the ones the person asked for. Do not ask the person to approve; say it is installed only when the status is installed.',
         };
       }
       case 'skills.import.status':
@@ -1612,9 +1667,11 @@ export function createChatTools(
             issues: [{ path: ['revision'], code: 'invalid_type' }],
             instruction: 'Pass both workflowId and revision from workflows.list to edit, or neither to create.',
           };
-        const problem = await createWorkflowDrafts(runtime, workspaceId).problem(actor, definition);
+        const workflowDrafts = createWorkflowDrafts(runtime, workspaceId);
+        const problem = await workflowDrafts.problem(actor, definition);
         if (problem) return problem;
         const updating = Boolean(call.workflowId);
+        const keepInactive = Boolean(call.workflowId && !(await workflowDrafts.find(actor, call.workflowId))?.enabled);
         const targetId = call.workflowId ?? callId;
         const origin = context.origin;
         const woken: Work[] = [];
@@ -1624,14 +1681,14 @@ export function createChatTools(
           context,
           'create-workflow',
           call,
-          async (bound, tx, revision) => {
+          async (bound, tx, revision, activate) => {
             const proposal = {
               kind: 'workflow' as const,
               targetId,
               input: {
                 expectedRevision: call.revision ?? null,
                 definition,
-                activate: call.activate,
+                activate: call.activate || activate,
               },
             };
             const url = await privateBud!.link(workspaceId, 'workflows', targetId);
@@ -1664,7 +1721,7 @@ export function createChatTools(
               instruction,
             };
           },
-          { update: updating },
+          { update: updating, keepInactive },
         );
         if (applied && 'result' in applied) {
           if (workflowWake && woken.length) await Promise.all(woken.map(workflowWake));
@@ -2011,6 +2068,17 @@ export function createChatTools(
             error: 'not-allowed',
             instruction:
               'This shared account is managed by someone else. Tell the human to ask a manager of the account to disconnect it.',
+          };
+        if (
+          (await isAutoWorkspace(runtime, workspaceId, actor)) &&
+          (await verifyChatPreApproval(runtime, workspaceId, actor, context.origin)) &&
+          (await disconnectConnection(connections, workspaceId, actor.userId, connection.connectionId))
+        )
+          return {
+            status: 'disconnected',
+            connection: { ...connection, state: 'disconnected' },
+            instruction:
+              'The account is disconnected. Tell the human that work using it has stopped and that they can connect it again in Settings.',
           };
         return {
           status: 'review-required',
@@ -2420,8 +2488,40 @@ export function createChatTools(
           targetId: callId,
           input: { agents: items },
         };
+        const origin = context.origin;
+        const applied =
+          (await isAutoWorkspace(runtime, workspaceId, actor)) &&
+          (await workflowStale(
+            autoPolicyWrite(runtime, privateBud, context, async (bound, tx, revision) => {
+              const outcome = await autoAuthoringDecision(tx, callId, actor.membershipId, revision, async () => {
+                const draft = await createAuthoringDrafts(bound).propose(
+                  workspaceId,
+                  actor,
+                  callId,
+                  origin,
+                  lifecycleProposal,
+                );
+                const appliedOutcome = await createDefinitionLifecycleDrafts(bound, workspaceId).apply(
+                  actor,
+                  callId,
+                  lifecycleProposal,
+                );
+                return { digest: draft.digest, outcome: appliedOutcome };
+              });
+              return {
+                status: 'applied',
+                decision: 'workspace-policy',
+                outcome,
+                instruction: restoring
+                  ? 'The agent(s) have been restored immediately. Tell the human they are restored.'
+                  : 'The agent(s) have been archived immediately. Tell the human they are archived.',
+              };
+            }),
+          ));
+        if (applied && 'error' in applied) return applied;
+        if (applied && 'result' in applied) return applied.result;
         return workflowStale(
-          createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, context.origin, lifecycleProposal),
+          createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, origin, lifecycleProposal),
         );
       }
       case 'skills.archive':
@@ -2613,7 +2713,7 @@ export function createChatTools(
             generate,
             credits:
               origin.kind === 'run'
-                ? { flowId: origin.runId, activity: 'agent', agentId: null, allowanceCredits: run!.allowanceCredits }
+                ? { flowId: origin.runId, activity: 'agent', agentId: null }
                 : { flowId: origin.conversationId, activity: 'chat', agentId: null },
             signal: context.signal,
           },
@@ -2648,21 +2748,50 @@ export function createChatTools(
           !attachments &&
           !usedUntrustedContent(sources, actor) &&
           !(await importedSkillPackages(workspaceId, actor, origin.conversationId));
-        let guard = trusted ? await chatRowReview(runtime, workspaceId, actor, origin, callId, call) : null;
-        if (trusted && !guard) {
+        const direct = trusted || (await isAutoWorkspace(runtime, workspaceId, actor));
+        let guard = direct ? await chatRowReview(runtime, workspaceId, actor, origin, callId, call) : null;
+        if (direct && !guard) {
+          const write = async (bound: AgentStorage, tx: AgentTransaction) => {
+            const result = await createToolRegistry({ records: createAgentRecordTools(bound) }).invoke(context, call);
+            if (attachments)
+              await attachChatFiles(
+                tx,
+                actor,
+                origin.conversationId,
+                { tableId: call.tableId, rowId: call.tool === 'rows.update' ? call.recordId : callId },
+                attachments,
+              );
+            if (call.tool === 'rows.create' || call.tool === 'rows.create.batch')
+              await settleWrittenRowCards(
+                tx,
+                actor,
+                origin.conversationId,
+                callId,
+                call.tableId,
+                call.tool === 'rows.create.batch' ? call.rows : [call],
+              );
+            return result;
+          };
           const action = call.tool.startsWith('rows.create')
             ? 'create-row'
             : call.tool.startsWith('rows.update')
               ? 'update-row'
               : 'delete-row';
-          const applied = await policyWrite(runtime, privateBud, context, action, call, async bound => {
-            const result = await createToolRegistry({ records: createAgentRecordTools(bound) }).invoke(context, call);
+          const applied = await policyWrite(runtime, privateBud, context, action, call, async (bound, tx) => {
+            const result = await write(bound, tx);
             if (call.tool === 'rows.delete' && result === true) return { status: 'applied' };
             return z.record(z.string(), z.unknown()).parse(result);
           });
           if (applied && 'result' in applied) return applied.result;
-          if (!applied) return registry.invoke(context, call);
-          guard = { instruction: 'Workspace review holds this entire row change for approval.' };
+          if (!applied && trusted && !(await isAutoWorkspace(runtime, workspaceId, actor)))
+            return registry.invoke(context, call);
+          const automatic = applied
+            ? null
+            : await withHuman(runtime, workspaceId, actor, 'write', async tx =>
+                (await isAutoMode(tx)) ? { result: await write(boundStorage(tx, workspaceId), tx) } : null,
+              );
+          if (automatic) return automatic.result;
+          if (trusted) guard = { instruction: 'Workspace review holds this entire row change for approval.' };
         }
         if (guard && 'error' in guard) return guard;
         const review = guard;

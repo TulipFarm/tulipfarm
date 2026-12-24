@@ -22,8 +22,10 @@ const brands: Record<ReturnType<typeof googleDestination>, Brand> = {
 
 export function GoogleProposalSummaryCard({
   proposal,
+  auto = false,
   action,
 }: {
+  auto?: boolean;
   proposal: Awaited<ReturnType<typeof googleApi.proposals>>['proposals'][number];
   action: NonNullable<ResultCardProps['action']>;
 }) {
@@ -49,10 +51,14 @@ export function GoogleProposalSummaryCard({
                 : proposal.decision === 'reject'
                   ? 'Rejected'
                   : expired
-                    ? 'Review expired'
+                    ? auto
+                      ? 'Expired'
+                      : 'Review expired'
                     : proposal.decision === 'approve'
                       ? 'Approved · Not executed yet'
-                      : 'Waiting for review'
+                      : auto
+                        ? 'Not run yet'
+                        : 'Waiting for review'
       }
       state={
         status === 'succeeded'
@@ -94,13 +100,15 @@ export function GoogleProposalSummaryCard({
 export function GoogleResultCard({
   proposal,
   mutation,
+  auto = false,
   action,
 }: {
+  auto?: boolean;
   proposal: GoogleProposal;
   mutation?: GoogleMutation | undefined;
   action?: ResultCardProps['action'];
 }) {
-  const state = googleActionState(proposal, mutation);
+  const state = googleActionState(proposal, mutation, auto);
   const calendar = isCalendarAction(proposal.operation) ? proposal.operation : null;
   const destination = googleDestination(proposal.operation);
   const title = calendar
@@ -114,7 +122,7 @@ export function GoogleResultCard({
     <ResultCard
       title={title}
       kind={calendar ? 'Calendar' : 'Action'}
-      status={calendar && (!mutation || mutation.kind === 'idle') ? calendarActionStatus(proposal) : state.label}
+      status={calendar && (!mutation || mutation.kind === 'idle') ? calendarActionStatus(proposal, auto) : state.label}
       state={
         state.kind === 'succeeded'
           ? 'success'

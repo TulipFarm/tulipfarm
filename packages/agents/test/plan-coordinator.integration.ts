@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { AccessDenied } from '@tulipfarm/access';
+import { AccessDenied, SourceAuthorizationUnavailable } from '@tulipfarm/access';
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { settleCredits } from '@tulipfarm/workspace-storage/credits';
@@ -86,7 +86,7 @@ test(
       randomUUID(),
       {
         title: 'Verified agent setup',
-        budget: { toolCalls: 600, activeMilliseconds: 3600000, credits: 300 },
+        budget: { toolCalls: 600, activeMilliseconds: 3600000 },
         planning: {
           requirements: [{ key: 'active', description: 'An active agent', tasks: ['setup'] }],
           prerequisites: [],
@@ -138,17 +138,9 @@ test(
       AccessDenied,
     );
     assert.equal(await archive(), claimed.attemptId);
-    const admission = reserve =>
-      runtime.transaction(w.id, coordinator.compatibility, tx => coordinatorAdmission(tx, fence, { reserve }));
     assert.equal(
-      await admission(2_000_000_000_000n),
+      await runtime.transaction(w.id, coordinator.compatibility, tx => coordinatorAdmission(tx, fence)),
       claimed.attemptId,
-      '300 credits exactly fits the configured coordinator allowance',
-    );
-    await assert.rejects(
-      admission(2_000_000_000_001n),
-      /planning-budget/,
-      'one provider unit above rounds to 301 credits',
     );
     const modelUsage = step => ({
       id: `chat:${turnId}:0:1:${step}`,
@@ -228,7 +220,7 @@ test(
         attemptId: claimed.attemptId,
         report: report(denied),
       }),
-      /planning-evidence/,
+      { code: 'planning-evidence', reason: 'receipt-unusable' },
     );
     const pendingProposal = await receipt('tables.propose', { status: 'pending' });
     await coordinator.reportCoordinator(w.id, w.userId, await origin('plans.report'), {
@@ -276,7 +268,7 @@ test(
         attemptId: resumedClaim.attemptId,
         report: mixed,
       }),
-      { code: 'planning-evidence', instruction: /plans\.read/ },
+      { code: 'planning-evidence', reason: 'own-receipt', instruction: /plans\.read/ },
     );
     const reportOrigin = await origin('plans.report');
     const submitted = { planId: created.id, attemptId: resumedClaim.attemptId, report: report(checked) };
@@ -379,6 +371,61 @@ test(
       ).rows[0].count,
       2,
     );
+    await t.test('a plan opens without a report whose source the reader lost, and never shows its text', async () => {
+      assert.deepEqual(await plans.readRedacted(w.id, w.userId, created.id), view);
+      const setSources = sources =>
+        db.platform.query(`UPDATE ${table('tf_conversation_execution_steps')} SET sources=$2 WHERE call_id=$1`, [
+          checked.callId,
+          JSON.stringify(sources),
+        ]);
+      const setReason = (key, state, reason) =>
+        db.platform.query(`UPDATE ${table('tf_agent_plan_tasks')} SET state=$3,reason=$4 WHERE plan_id=$1 AND key=$2`, [
+          created.id,
+          key,
+          state,
+          reason,
+        ]);
+      await setSources([{ kind: 'table', tableId: randomUUID() }]);
+      await setReason('setup', 'failed', 'Agent is active.');
+      await setReason('verify', 'blocked', 'Waiting on "Setup", which failed: Agent is active.');
+      try {
+        await assert.rejects(plans.read(w.id, w.userId, created.id), AccessDenied);
+        const opened = await plans.readRedacted(w.id, w.userId, created.id);
+        const setup = opened.tasks.find(task => task.key === 'setup');
+        const verify = opened.tasks.find(task => task.key === 'verify');
+        assert.equal(setup.report, null);
+        assert.equal(setup.reportHidden, true);
+        assert.equal(verify.reportHidden, false);
+        assert.equal(verify.report.outcome, 'passed');
+        assert.equal(setup.reason, null);
+        assert.match(verify.reason, /^Waiting on .+, which failed\.$/);
+        const unavailable = new SourceAuthorizationUnavailable();
+        const failing = {
+          ...runtime,
+          transaction: (id, compatibility, operation) =>
+            runtime.transaction(id, compatibility, tx =>
+              operation({
+                ...tx,
+                client: {
+                  query: (sql, args) => {
+                    if (sql.includes('SELECT c.id,c.tool,c.status,s.sources,s.output')) throw unavailable;
+                    return tx.client.query(sql, args);
+                  },
+                },
+              }),
+            ),
+        };
+        await assert.rejects(
+          createAgentPlans(failing).readRedacted(w.id, w.userId, created.id),
+          error => error === unavailable,
+          'an unfinished access check is not reported as hidden work',
+        );
+      } finally {
+        await setSources([]);
+        await setReason('setup', 'completed', null);
+        await setReason('verify', 'completed', null);
+      }
+    });
 
     const partial = await plans.create(
       w.id,
@@ -876,7 +923,7 @@ test(
       randomUUID(),
       {
         title: 'Grafana alerts',
-        budget: { toolCalls: 2, activeMilliseconds: 60000, credits: 10 },
+        budget: { toolCalls: 2, activeMilliseconds: 60000 },
         planning: {
           requirements: [{ key: 'route', description: 'Route Grafana alerts to Slack.', tasks: ['configure'] }],
           prerequisites: [],
@@ -914,7 +961,7 @@ test(
       action: 'approve',
       contentRevision: paused.contentRevision,
       timeZone: 'Asia/Kolkata',
-      budget: { toolCalls: 20, activeMilliseconds: 120000, credits: 50 },
+      budget: { toolCalls: 20, activeMilliseconds: 120000 },
     });
     const resumed = await plans.read(w.id, w.userId, created.id);
     assert.equal(paused.approval, null);

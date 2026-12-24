@@ -201,15 +201,18 @@ test('a matching setup receipt preserves a saved definition when activation is b
   assert.equal(toolOutcomeStatus(draft, 'agents.draft'), 'waiting');
   assert.equal(toolOutcomeStatus({ ...draft, setupReceipt: blocked }, 'agents.draft'), 'blocked');
   const reply = (status: unknown) =>
-    unfinishedReplyFor([
-      {
-        kind: 'results',
-        results: [
-          { name: 'agents_draft', output: JSON.stringify(draft), executionStatus: 'waiting' },
-          { name: 'agents_status', output: JSON.stringify(status), readOnly: true },
-        ],
-      },
-    ]);
+    unfinishedReplyFor(
+      [
+        {
+          kind: 'results',
+          results: [
+            { name: 'agents_draft', output: JSON.stringify(draft), executionStatus: 'waiting' },
+            { name: 'agents_status', output: JSON.stringify(status), readOnly: true },
+          ],
+        },
+      ],
+      'unconfirmed',
+    );
   assert.match(reply(blocked), /instructions were saved, but setup is incomplete/);
   assert.doesNotMatch(reply(blocked), /saved failed|Nothing was changed/);
   assert.doesNotMatch(reply({ ...blocked, commandId: member }), /The agent instructions were saved/);
@@ -994,3 +997,49 @@ test('a rendered form awaiting setup input is kept instead of triggering authori
   assert.deepEqual(executed, ['agents.context']);
   assert.equal(requests.length, 2);
 });
+
+for (const permissionMode of ['auto', 'ask'] as const)
+  test(`two teams that both fit are ${permissionMode === 'auto' ? 'returned for a retry in Auto' : 'offered to the person in Ask'}`, async t => {
+    let attempts = 0;
+    const chosen = draftInput();
+    chosen.setup.enrollment = [member];
+    const { result } = await replay(
+      t,
+      [
+        { calls: [use('agents.context')] },
+        { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] },
+        ...(permissionMode === 'auto'
+          ? [
+              { calls: [use('agents.context')] },
+              { calls: [use('agents.draft', { agent: 'new', input: chosen })] },
+              { text: ready },
+            ]
+          : []),
+      ],
+      async call => {
+        if (call.tool === 'agents.context') return context;
+        if (call.tool === 'present.choice') return { status: 'cancelled' };
+        return attempts++
+          ? receipt
+          : {
+              error: 'agent-table-access-unavailable',
+              repairable: true,
+              details: {
+                reason: 'enrolled-team-grant-incompatible',
+                compatibleTeams: [
+                  { id: member, name: 'Admin' },
+                  { id: agentId, name: 'Operations' },
+                ],
+              },
+            };
+      },
+      { permissionMode },
+    );
+    assert.equal(
+      result.text,
+      permissionMode === 'auto'
+        ? ready
+        : "Which team should provide the agent's table access? Choose one: Admin, Operations.",
+    );
+    assert.equal(attempts, permissionMode === 'auto' ? 2 : 1);
+  });

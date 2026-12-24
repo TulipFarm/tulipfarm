@@ -61,6 +61,7 @@ async function saveDefinition(f, executor, actor, teamId, scope, definition) {
 test('verifyGoogleDefaults enforces manage grant for autonomousWrites and google.propose executes autonomous writes with allowlist guardrails', async () => {
   const f = await googleFixture();
   try {
+    await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='legacy' WHERE id=1`);
     await f.db.platform.query(`UPDATE ${f.table('tf_memberships')} SET role = 'admin' WHERE id = $1`, [
       f.member.membershipId,
     ]);

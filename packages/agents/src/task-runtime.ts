@@ -1066,6 +1066,7 @@ export function createTaskRuntime(
         ? await readPersonalMemoryContext(tx, owner)
         : undefined;
       const lessons = await readAgentLessonsContext(workspaceId, task.agentId);
+      const permissionMode = (await isAutoMode(tx)) ? 'auto' : 'ask';
       const buildInput = (nextPrompt: string) =>
         agentModelInputSchema.parse({
           prompt: nextPrompt,
@@ -1073,6 +1074,7 @@ export function createTaskRuntime(
           scope: task.scope,
           procedures: c.procedures,
           task: true,
+          permissionMode,
           ...(personalMemory !== undefined ? { personalMemory } : {}),
           ...(lessons ? { lessons } : {}),
           ...(catalog ? { mcp: catalog.model } : {}),

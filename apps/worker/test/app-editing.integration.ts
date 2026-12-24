@@ -324,6 +324,7 @@ test('an app chat turn edits its app, and only a turn that completes saves', { t
         builders: () => ({ command: builder.id, server: undefined }),
       },
     );
+    await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='legacy' WHERE id=1`);
     await publishing.invoke(on, {
       tool: 'apps.files.write',
       path: 'app.json',

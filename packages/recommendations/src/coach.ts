@@ -15,6 +15,7 @@ import {
   replacePersonalMemory,
 } from '@tulipfarm/conversations/personal-memory';
 import { readableWorkflow } from '@tulipfarm/workflows/authorization';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { afterCommit, qualified } from '@tulipfarm/workspace-storage/runtime';
 import { modelUsageVersion } from '@tulipfarm/workspace-storage/model-usage';
 import { publishRealtimeEvent } from '@tulipfarm/workspace-storage/realtime';
@@ -23,6 +24,7 @@ import {
   recommendationEventChannel,
   recordRecommendationChange,
 } from '@tulipfarm/workspace-storage/recommendations';
+import { withoutReviewStepsInCoach } from './auto-text.ts';
 import {
   coachCardSchema,
   coachStateSchema,
@@ -129,6 +131,7 @@ export type CoachReferralOffer = {
 };
 
 export type CoachSynthesisInput = {
+  auto?: boolean;
   referral?: CoachReferralOffer | null;
   signals: CoachSignals;
   bubblesEnabled: boolean;
@@ -2670,6 +2673,11 @@ function buildOngoingCandidates(
 }
 
 export function synthesizeCoachState(input: CoachSynthesisInput): CoachState {
+  const state = buildCoachState(input);
+  return input.auto ? withoutReviewStepsInCoach(state) : state;
+}
+
+function buildCoachState(input: CoachSynthesisInput): CoachState {
   const customAgents = input.agents.filter(agent => agent.id !== budSystemAgentId);
   const remembered = extractRememberedPreferences(input.memoryText);
   const direction = inferCoachDirection({
@@ -3020,6 +3028,7 @@ export async function readCoachState(
             WHERE i.table_id=generation.table_id
           ) stats ON true
           WHERE generation.state='active' AND c.archived_at IS NULL AND ${tableGrant}
+            AND NOT EXISTS (SELECT 1 FROM ${table('tf_system_tables')} s WHERE s.table_id=generation.table_id)
           ORDER BY generation.table_id DESC LIMIT 12`,
           member.role === 'admin' ? [] : [actor.membershipId],
         )
@@ -3172,6 +3181,7 @@ export async function readCoachState(
   const savedRecommendations = saved.status === 'ready' || refreshRow?.has_snapshot ? saved.items : [];
 
   return synthesizeCoachState({
+    auto: await isAutoMode(tx),
     signals,
     referral: usedEnough ? referral : null,
     bubblesEnabled,

@@ -8,6 +8,7 @@ import { integrationCredentialKeyring } from '@tulipfarm/integrations';
 import { createCodeSessionInTx } from '@tulipfarm/agents/code-session-store';
 import { createConversations } from '@tulipfarm/conversations';
 import { createAttachments } from '@tulipfarm/conversations/attachments';
+import { createConversationErasure } from '@tulipfarm/conversations/erasure';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { createRowAttachments } from '@tulipfarm/agents/row-attachments';
 import { pinTurnImageModels, recognitionAvailability } from '@tulipfarm/agents/image-settings';
@@ -36,6 +37,7 @@ import { registerWorkflowDispatch, workflowWake } from './workflow-dispatch.ts';
 import { createWorkflowGmailAccess } from '@tulipfarm/workflows/gmail-trigger-access';
 import { registerSkillImportDispatch } from './skill-import-dispatch.ts';
 import { createAgentEvals, registerAgentEvalDispatch } from './agent-evals.ts';
+import { createInstallationRunner } from './system-package-runner.ts';
 import { registerSystemPackageSweep } from './system-package-sweep.ts';
 import { registerGoogleHeartbeatDispatch } from './google-heartbeat-dispatch.ts';
 import { registerTableDispatch } from './table-dispatch.ts';
@@ -150,6 +152,7 @@ export function createStorageServices(app: FastifyInstance, dependencies: Storag
     rowAttachments,
     confirmation,
     systemPackages,
+    runInstallation: createInstallationRunner(app, systemPackages),
     agents: createAgentWork({
       runtime,
       agentModel: dependencies.agentModel,
@@ -177,7 +180,7 @@ export function registerStorageSweeps(
   registerAgentEvalDispatch(app, { pool, temporal, evals: createAgentEvals(runtime) });
   registerKnowledgeSweeps(app, { pool, temporal }, services.knowledge);
   registerKnowledgeDispatch(app, { pool, service: services.knowledge.service, temporal });
-  registerSystemPackageSweep(app, pool, services.systemPackages);
+  registerSystemPackageSweep(app, pool, services.systemPackages, services.runInstallation);
   registerAgentSweeps(app, pool, services.agents);
   registerGoogleHeartbeatDispatch(app, { pool, service: services.gmail, temporal });
   registerTableDispatch(app, { pool, runtime, temporal, agentWorkflows: services.agentSetup });
@@ -187,6 +190,7 @@ export function registerStorageSweeps(
     temporal,
     attachments: services.attachments,
     rowAttachments: services.rowAttachments,
+    erasure: createConversationErasure(runtime, services.chatObjects ?? null),
     replies: services.replies,
     fireFollowUps: workspaceId => services.followUps.due(workspaceId, services.conversations.send),
     expireApprovals: async workspaceId => {

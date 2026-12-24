@@ -36,7 +36,8 @@ import {
   type AppTransaction,
 } from '@tulipfarm/apps/store';
 import { listDataViews, type DataViewEntry } from '@tulipfarm/tables/data-view-store';
-import { appHarnesses, type AppHarnessKind, type AppHarnessTurnResult } from './app-coding-harness.ts';
+import type { AppHarnessKind, AppHarnessTurnResult } from './app-coding-harness.ts';
+import { codingAgents } from './coding-run-contracts.ts';
 import { activeMembers } from './members.ts';
 import { withHuman } from './saved-policy.ts';
 import type { AgentStorage, AgentTransaction } from './store.ts';
@@ -103,7 +104,7 @@ export const appToolCallSchemas = [
       .max(16_000)
       .describe('Clear coding instructions for the app harness to build or update the app.'),
     harness: z
-      .enum(appHarnesses)
+      .enum(codingAgents)
       .optional()
       .describe('Optional preferred harness (claude-code, codex, copilot, or pi); defaults to connected plan or pi.'),
   }),
@@ -529,27 +530,27 @@ export function createAppEditing(runtime: AgentStorage, options: AppEditingOptio
       initialBundle,
       signal: chat.signal,
     });
-    if (!turn.bundle || !turn.commitSha) {
-      return {
-        appId: target.appId,
-        slug: target.app.slug,
-        title: target.app.title,
-        kind: target.app.kind,
-        harness: turn.harness,
-        status: turn.status === 'completed' ? 'succeeded' : 'failed',
-        summary: turn.summary,
-        changedFiles: turn.changedFiles,
-        buildPassed: turn.buildPassed,
-        usage: turn.usage,
-        ...(turn.error ? { error: turn.error } : {}),
-      };
-    }
+    const withoutBuild = () => ({
+      appId: target.appId,
+      slug: target.app.slug,
+      title: target.app.title,
+      kind: target.app.kind,
+      harness: turn.harness,
+      status: turn.status === 'completed' ? 'succeeded' : 'failed',
+      summary: turn.summary,
+      changedFiles: turn.changedFiles,
+      buildPassed: turn.buildPassed,
+      usage: turn.usage,
+      ...(turn.error ? { error: turn.error } : {}),
+    });
+    if (!turn.bundle || !turn.commitSha) return withoutBuild();
     const saved = await saveHarnessBundle(
       action => withHuman(runtime, chat.workspaceId, chat.actor, 'read', raw => action(appTx(raw))),
       repositories,
       { workspaceId: chat.workspaceId, appId: target.appId, bundle: turn.bundle },
     );
     if (!saved.ok) return failure(saved.failure);
+    if (turn.status !== 'completed' && saved.commit === target.draft.headCommit) return withoutBuild();
     const buildId = await options.requestBuild({
       workspaceId: chat.workspaceId,
       appId: target.appId,

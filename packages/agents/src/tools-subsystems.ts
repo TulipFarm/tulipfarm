@@ -14,7 +14,12 @@ import {
   type SendApiCallOptions,
 } from '@tulipfarm/api-calls';
 import { isOwnServiceUrl, ownServiceRefusal } from './own-service.ts';
-import { planReviewRequested, verifyChatPlanApproval, verifyChatPreApproval } from './chat-action-review.ts';
+import {
+  isAutoWorkspace,
+  planReviewRequested,
+  verifyChatPlanApproval,
+  verifyChatPreApproval,
+} from './chat-action-review.ts';
 import { withHuman } from './saved-policy.ts';
 import { createAuthoringDrafts } from './drafts.ts';
 import { createFollowUps } from './follow-ups.ts';
@@ -62,6 +67,7 @@ import {
 } from './tools-catalog.ts';
 import {
   planErrorInstructions,
+  planStateInstruction,
   privateChatResults,
   taskReminderInstructions,
   taskRowAttachments,
@@ -542,7 +548,16 @@ export function createChatToolSubsystems(deps: {
         receipt = await plans.update(workspaceId, actor.userId, planId, callId, update, undefined, origin.turnId);
       }
       await wakePlan?.(workspaceId, receipt.id).catch(() => undefined);
-      return { result: { planId: receipt.id, version: receipt.version, added: receipt.added }, sources: chat };
+      const saved = await plans.read(workspaceId, actor.userId, receipt.id).catch(() => null);
+      return {
+        result: {
+          planId: receipt.id,
+          version: receipt.version,
+          added: receipt.added,
+          ...(saved ? { lifecycle: saved.lifecycle, instruction: planStateInstruction(saved) } : {}),
+        },
+        sources: chat,
+      };
     } catch (error) {
       if (error instanceof PlanGraphError)
         return {
@@ -550,6 +565,7 @@ export function createChatToolSubsystems(deps: {
             error: error.code,
             ...(error.key ? { key: error.key } : {}),
             ...(error.path ? { path: error.path } : {}),
+            ...(error.reason ? { reason: error.reason } : {}),
             instruction: `Nothing changed. ${error.instruction}`,
           },
           sources: chat,
@@ -835,7 +851,7 @@ export function createChatToolSubsystems(deps: {
             };
           });
           const sources: SourceDependency[] = [{ kind: 'table-rows', tableId: task.tableId, revision: task.revision }];
-          const isUntrusted = call.tool === 'tasks.comment' ? await untrusted() : false;
+          const isUntrusted = (await untrusted()) && !(await isAutoWorkspace(runtime, workspaceId, actor));
           if (!origin && call.tool === 'tasks.comment' && call.attachments?.length)
             throw new TaskToolError(
               'attachments-unavailable',
@@ -905,7 +921,7 @@ export function createChatToolSubsystems(deps: {
             );
             return { result, sources };
           }
-          if (await untrusted())
+          if (isUntrusted)
             return {
               result: {
                 error: 'review-unavailable',

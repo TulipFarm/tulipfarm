@@ -111,7 +111,7 @@ test(
     const scheduler = createPlanRuntime(runtime);
     const plan = await create(
       { title: 'Research', tasks: [work('a'), work('b'), work('c'), work('d'), work('e', { dependsOn: ['a'] })] },
-      { toolCalls: 30, activeMilliseconds: 600000, credits: 9 },
+      { toolCalls: 30, activeMilliseconds: 600000 },
     );
 
     const first = await scheduler.step(w.id, plan.id);
@@ -122,7 +122,7 @@ test(
       rows.map(row => row.key),
       ['a', 'b', 'c'],
     );
-    for (const row of rows) assert.deepEqual(row.allowance, { toolCalls: 10, activeMilliseconds: 200000, credits: 3 });
+    for (const row of rows) assert.deepEqual(row.allowance, { toolCalls: 10, activeMilliseconds: 200000 });
     assert.deepEqual(states(await read(plan.id)), {
       a: 'running',
       b: 'running',
@@ -137,19 +137,13 @@ test(
     assert.equal(assignment.title, 'A');
     assert.deepEqual(assignment.tools, ['web.search']);
     assert.equal(assignment.instructions, 'Research the task.');
-    assert.equal(
-      await scheduler.admitSpecialistStep(w.id, a, 20_000_000_001n, async () => true),
-      false,
-      'rounding this provider cost needs four credits, above the allowance',
-    );
     let reserved = false;
     assert.equal(
-      await scheduler.admitSpecialistStep(w.id, a, 20_000_000_000n, async () => {
+      await scheduler.admitSpecialistStep(w.id, a, async () => {
         reserved = true;
         return true;
       }),
       true,
-      'this provider cost reserves exactly three credits',
     );
     assert.equal(reserved, true);
 
@@ -324,7 +318,7 @@ test(
 
     const poor = await create(
       { title: 'Too small', tasks: [work('x'), work('y')] },
-      { toolCalls: 30, activeMilliseconds: 600000, credits: 1 },
+      { toolCalls: 1, activeMilliseconds: 600000 },
     );
     assert.deepEqual(await scheduler.step(w.id, poor.id), { kind: 'terminal', specialists: [] });
     assert.equal(await lifecycle(poor.id), 'paused');
@@ -544,14 +538,14 @@ test(
       control({
         action: 'resume',
         expectedVersion: view.version,
-        budget: { toolCalls: 10, activeMilliseconds: 1800000, credits: 300 },
+        budget: { toolCalls: 10, activeMilliseconds: 1800000 },
       }),
       planError('budget-lowered'),
     );
     await control({
       action: 'resume',
       expectedVersion: view.version,
-      budget: { toolCalls: 400, activeMilliseconds: 1800000, credits: 300 },
+      budget: { toolCalls: 400, activeMilliseconds: 1800000 },
     });
     view = await read(plan.id);
     assert.equal(view.lifecycle, 'active');

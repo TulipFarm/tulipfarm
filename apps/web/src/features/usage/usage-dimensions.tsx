@@ -82,6 +82,7 @@ const activities: Record<string, string> = {
   chat: 'Chat',
   agent: 'Agent run',
   task: 'Agent task',
+  coding: 'Coding',
   scheduled: 'Scheduled run',
   'table-search': 'Table search',
   'app-build': 'App build',

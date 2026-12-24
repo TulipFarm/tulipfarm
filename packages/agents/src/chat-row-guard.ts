@@ -1,10 +1,13 @@
 import type { HumanActor } from '@tulipfarm/access';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
+import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { withHuman } from './saved-policy.ts';
-import { relation, type AgentStorage } from './store.ts';
+import { relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { directChatRowLimit, rowsAlreadyWrittenSchema, type rowReviewReasonSchema } from './draft-contracts.ts';
 import type { z } from 'zod';
 import { namesTable } from './chat-table-lookup.ts';
-import { rowReviewPrefilter, type RowReviewTurn } from './row-review-request.ts';
+import { planApprovalVersion } from './plans.ts';
+import { draftFirstRequest, rowReviewPrefilter, type RowReviewTurn } from './row-review-request.ts';
 
 type RowReviewReason = z.infer<typeof rowReviewReasonSchema>;
 type RowsAlreadyWritten = z.infer<typeof rowsAlreadyWrittenSchema>;
@@ -161,7 +164,8 @@ export async function chatRowReview(
       instruction:
         'This reply prepared a table change, so row changes need approval on the chat card. A field change never needs new or changed rows: if values block it, show the blocked report and ask the person how to fix them instead.',
     } as const;
-    if (!label) return proposing ? changing : null;
+    const auto = await isAutoMode(tx);
+    if (!label) return proposing && !auto ? changing : null;
     const turns = (
       await tx.client.query<RowReviewTurn>(
         `SELECT CASE m.author_kind WHEN 'human' THEN 'user' ELSE 'assistant' END AS role,
@@ -180,25 +184,31 @@ export async function chatRowReview(
     ).rows;
     const texts = turns.filter(turn => turn.role === 'user').map(turn => turn.text);
     const sent = call.tool === 'rows.create' ? [{ values: call.values }] : (call.rows ?? []);
-    const held = await waitingCardRefusal(
-      tx,
-      origin.conversationId,
-      callId,
-      call.tableId,
-      call.expectedAppliedRevision,
-      label,
-      sent,
-    );
+    const direct = auto && !draftFirstRequest(turns);
+    const held = direct
+      ? null
+      : await waitingCardRefusal(
+          tx,
+          origin.conversationId,
+          callId,
+          call.tableId,
+          call.expectedAppliedRevision,
+          label,
+          sent,
+          auto,
+        );
     if (held) return held;
     if (call.tool === 'rows.create' || call.tool === 'rows.create.batch') {
       const repeated = await repeatedRows(tx, origin, callId, call.tableId, label, sent, texts.at(-1) ?? '');
       if (repeated) return repeated;
     }
-    const named = namesTable(texts, label);
+    if (direct) return null;
+    const named =
+      namesTable(texts, label) || namesTable(await approvedPlanTexts(tx, origin.conversationId, actor), label);
     const moved = named ? null : await waitingCardElsewhere(tx, origin.conversationId, callId, call.tableId, sent);
     if (moved) return moved;
-    if (proposing) return { ...changing, table: label };
-    if (rowReviewPrefilter(turns, [label]))
+    if (proposing && !auto) return { ...changing, table: label };
+    if (auto || rowReviewPrefilter(turns, [label]))
       return {
         reason: 'review-requested',
         table: label,
@@ -209,7 +219,7 @@ export async function chatRowReview(
       return {
         reason: 'table-not-named',
         table: label,
-        instruction: `The person never named the table "${label}", so this change needs approval on the chat card. Write rows only to the table they named. If that table does not exist or is not ready yet, tell them and write nothing; never use a similar table instead.`,
+        instruction: `The person never named the table "${label}" in this chat or in a plan they approved, so this change needs approval on the chat card. Write rows only to the table they named. If that table does not exist or is not ready yet, tell them and write nothing; never use a similar table instead.`,
       };
     const writes = (
       await tx.client.query<EarlierWrite & { turnId: string }>(
@@ -256,6 +266,35 @@ export async function chatRowReview(
 
 type GuardTransaction = Parameters<Parameters<typeof withHuman>[4]>[0];
 
+async function approvedPlanTexts(tx: GuardTransaction, conversationId: string, actor: HumanActor) {
+  if (tx.commonVersion < planApprovalVersion) return [];
+  return (
+    await tx.client.query<{ text: string }>(
+      `SELECT shown.text FROM ${relation(tx, 'tf_agent_plans')} p
+        JOIN ${relation(tx, 'tf_agent_plan_revisions')} r ON r.plan_id=p.id AND r.revision=p.content_revision
+        CROSS JOIN LATERAL (
+          SELECT r.snapshot->>'title' AS text
+          UNION ALL SELECT r.snapshot->>'brief'
+          UNION ALL SELECT requirement->>'description' FROM jsonb_array_elements(r.snapshot->'requirements') requirement
+          UNION ALL SELECT part FROM jsonb_array_elements(r.snapshot->'tasks') task
+            CROSS JOIN LATERAL (
+              SELECT task->>'title' AS part
+              UNION ALL SELECT task->>'brief'
+              UNION ALL SELECT jsonb_array_elements_text(task->'criteria')
+              UNION ALL SELECT spec->>'name' FROM jsonb_array_elements(COALESCE(task->'specs','[]'::jsonb)) spec
+                WHERE spec->>'kind'='table'
+            ) parts
+        ) shown
+        WHERE p.conversation_id=$1 AND p.starter_user_id=$2 AND p.starter_membership_id=$3 AND p.lifecycle='active'
+          AND shown.text IS NOT NULL AND EXISTS (
+            SELECT 1 FROM ${relation(tx, 'tf_agent_plan_approvals')} a
+            WHERE a.plan_id=p.id AND a.revision=p.content_revision AND a.approved_by_membership_id=$3
+          )`,
+      [conversationId, actor.userId, actor.membershipId],
+    )
+  ).rows.map(row => row.text);
+}
+
 const shownRepeats = 10;
 const duplicateRequest = /\b(?:duplicates?|duplicated?|copies|(?:second|another|extra) cop(?:y|ies))\b/i;
 const mentioned = (row: unknown, text: string) => {
@@ -293,7 +332,7 @@ async function repeatedRows(
         FROM ${relation(tx, 'tf_chat_authoring_drafts')} d JOIN ${relation(tx, 'tf_chat_authoring_decisions')} decision ON decision.draft_id=d.id
         WHERE d.conversation_id=$1 AND d.id<>$3 AND d.proposal->>'kind'='row' AND d.proposal->'input'->>'tableId'=$4
           AND d.proposal->'input'->>'tool' IN ('rows.create','rows.create.batch')
-          AND decision.outcome->>'kind' IN ('dismissed','rejected')`,
+          AND decision.outcome->>'kind' IN ('dismissed','rejected') AND decision.input->>'decision' IS DISTINCT FROM 'workspace-policy'`,
       [origin.conversationId, origin.turnId, callId, tableId],
     )
   ).rows;
@@ -355,6 +394,44 @@ async function repeatedRows(
     } Tell the person plainly which rows are already in the table${dismissedRows.length ? ' and which they dismissed' : ''}. Never say anything failed or was denied.`,
   };
 }
+
+const rowsOf = (input: Record<string, unknown>) => (Array.isArray(input.rows) ? input.rows : [input]);
+
+export async function settleWrittenRowCards(
+  tx: AgentTransaction,
+  actor: HumanActor,
+  conversationId: string,
+  callId: string,
+  tableId: string,
+  rows: readonly unknown[],
+) {
+  if (!rows.length || !(await isAutoMode(tx))) return;
+  const cells = (row: unknown) =>
+    Object.entries(fieldValues(record(row).values)).map(
+      ([field, value]) => `${field}:${canonicalJson(value).toLowerCase()}`,
+    );
+  const written = rows.map(row => new Set(cells(row)));
+  const waiting = (
+    await tx.client.query<{ id: string; digest: string; input: unknown }>(
+      `SELECT d.id,d.digest,d.proposal->'input' AS input FROM ${relation(tx, 'tf_chat_authoring_drafts')} d
+        WHERE d.conversation_id=$1 AND d.id<>$2 AND d.proposal->>'kind'='row' AND d.proposal->'input'->>'tableId'=$3
+          AND d.proposal->'input'->>'tool' IN ('rows.create','rows.create.batch')
+          AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_chat_authoring_decisions')} c WHERE c.draft_id=d.id)`,
+      [conversationId, callId, tableId],
+    )
+  ).rows.filter(card =>
+    rowsOf(record(card.input)).some(row => {
+      const wanted = cells(row);
+      return wanted.length > 0 && written.some(have => wanted.every(cell => have.has(cell)));
+    }),
+  );
+  for (const card of waiting)
+    await tx.client.query(
+      `INSERT INTO ${relation(tx, 'tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$1,$3,$4) ON CONFLICT DO NOTHING`,
+      [card.id, actor.membershipId, { decision: 'workspace-policy', digest: card.digest }, { kind: 'dismissed' }],
+    );
+}
+
 async function waitingCardRefusal(
   tx: GuardTransaction,
   conversationId: string,
@@ -459,6 +536,7 @@ export async function proposalRepeatsWaitingCard(
   const records = plans.filter(plan => plan.kind === 'records' && plan.expectedRevision && plan.changes?.length);
   if (!records.length) return null;
   return withHuman(runtime, workspaceId, actor, 'read', async tx => {
+    if (await isAutoMode(tx)) return null;
     for (const plan of records) {
       const label = (
         await tx.client.query<{ label: string | null }>(

@@ -5,7 +5,7 @@ import type { DraftView, WorkflowProposal } from '@tulipfarm/agents/draft-contra
 import {
   comparisonWords,
   describeGitHubTrigger,
-  describeSlackFills,
+  describeFills,
   describeSlackText,
   describeValue,
   filterPhrase,
@@ -273,8 +273,7 @@ function describeStep(step: Step, sources: TableStepSources, workspaceId: string
         ),
         detail: (
           <p>
-            Limits: {step.limits.toolCalls} tool calls, {step.limits.activeMilliseconds / 1000} seconds,{' '}
-            {step.limits.credits} Credits.
+            Limits: {step.limits.toolCalls} tool calls, {step.limits.activeMilliseconds / 1000} seconds.
           </p>
         ),
       };
@@ -313,9 +312,7 @@ function describeStep(step: Step, sources: TableStepSources, workspaceId: string
             <ReviewValues
               values={[
                 { name: 'Message', value: describeSlackText(step.text) },
-                ...(step.text.kind === 'template'
-                  ? [{ name: 'Fills in', value: describeSlackFills(step.text) ?? '' }]
-                  : []),
+                ...(step.text.kind === 'template' ? [{ name: 'Fills in', value: describeFills(step.text) }] : []),
                 {
                   name: 'Posts as',
                   value:
@@ -343,7 +340,12 @@ function describeStep(step: Step, sources: TableStepSources, workspaceId: string
         ),
       };
     case 'human':
-      return { summary: `${name}: ask for a response. “${step.prompt}”` };
+      return typeof step.prompt === 'string'
+        ? { summary: `${name}: ask for a response. “${step.prompt}”` }
+        : {
+            summary: `${name}: ask for a response. “${step.prompt.template}”`,
+            detail: <ReviewValues values={[{ name: 'Fills in', value: describeFills(step.prompt) }]} />,
+          };
     case 'delay':
       return { summary: `${name}: wait ${step.seconds} seconds` };
     case 'transform':

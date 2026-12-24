@@ -6,7 +6,7 @@ import { createWorkspaceRuntime, qualified, commonCompatibility } from '@tulipfa
 import { workspaceTableMigrations } from '../../workspaces/dist/table-migrations.js';
 import { createGoogleKnowledge, createKnowledgeSourceFailures, createLocalKnowledge } from '../dist/index.js';
 import { AccessDenied } from '@tulipfarm/access';
-import { GoogleCorpusError } from '@tulipfarm/google-workspace/corpus';
+import { createGoogleCorpusProvider, GoogleCorpusError } from '@tulipfarm/google-workspace/corpus';
 import { createFiles } from '@tulipfarm/files';
 import { keepBackedSearch } from './fake-keep.ts';
 
@@ -484,6 +484,104 @@ test('Google corpus persists through real restricted PostgreSQL and enforces rea
       );
       await assert.rejects(mail.refresh(ws.id, reader.userId, source.sourceId));
       await search.close();
+    });
+    await t.test('a mailbox sync keeps moving and backs off while Google limits each pass', async () => {
+      let allowed = 0,
+        requests = [];
+      const received = String(Date.parse('2026-01-15T00:00:00.000Z'));
+      const limited = createGoogleKnowledge({
+        runtime,
+        provider: createGoogleCorpusProvider({
+          service: {
+            status: async () => ({
+              status: 'connected',
+              ...binding,
+              email: 'owner@example.test',
+              scopes: binding.requiredScopes,
+            }),
+            withCredential: async (_fence, run) =>
+              run({ accessToken: 'fixture-token', signal: AbortSignal.timeout(10000) }),
+          },
+          providerFetch: async url => {
+            requests.push(url.pathname);
+            if (allowed-- <= 0)
+              return Response.json({ error: { errors: [{ reason: 'userRateLimitExceeded' }] } }, { status: 403 });
+            if (url.pathname.endsWith('/profile')) return Response.json({ historyId: '1' });
+            if (url.pathname.endsWith('/messages')) {
+              const start = Number(url.searchParams.get('pageToken') ?? 0);
+              const end = Math.min(100, start + Number(url.searchParams.get('maxResults')));
+              return Response.json({
+                messages: Array.from({ length: end - start }, (_, index) => ({ id: `mail${start + index}` })),
+                ...(end < 100 ? { nextPageToken: String(end) } : {}),
+              });
+            }
+            const id = url.pathname.split('/').at(-1);
+            return Response.json({
+              id,
+              threadId: id,
+              labelIds: ['INBOX'],
+              historyId: '1',
+              internalDate: received,
+              payload: {
+                partId: '',
+                mimeType: 'text/plain',
+                filename: '',
+                headers: [{ name: 'Subject', value: `Message ${id}` }],
+                body: { size: 5, data: Buffer.from('hello').toString('base64url') },
+              },
+            });
+          },
+        }),
+      });
+      allowed = 1;
+      const mailbox = await limited.configure(ws.id, ws.userId, {
+        commandId: randomUUID(),
+        selection: { kind: 'gmail', labelId: null, after: '2026-01-01', before: '2026-03-01' },
+        memberIds: [],
+      });
+      async function pass(budget) {
+        await db.platform.query(
+          `UPDATE ${table('google_refresh')} f SET next_attempt_at=f.next_attempt_at-greatest(interval '0',s.next_attempt_at-clock_timestamp()) FROM ${table('google_sources')} s WHERE s.source_id=f.source_id AND s.source_id=$1`,
+          [mailbox.sourceId],
+        );
+        await db.platform.query(
+          `UPDATE ${table('google_sources')} SET next_attempt_at=clock_timestamp() WHERE source_id=$1`,
+          [mailbox.sourceId],
+        );
+        allowed = budget;
+        requests = [];
+        const work = (await limited.due(ws.id)).find(item => item.sourceId === mailbox.sourceId);
+        assert.equal((await limited.process(work)).disposition, 'retry');
+        return (
+          await db.platform.query(
+            `SELECT cursor,failure,extract(epoch FROM next_attempt_at-clock_timestamp())::float8 AS wait FROM ${table('google_sources')} WHERE source_id=$1`,
+            [mailbox.sourceId],
+          )
+        ).rows[0];
+      }
+      const first = await pass(0);
+      assert.equal(first.failure, 'rate-limited');
+      assert.ok(first.wait > 20 && first.wait <= 30);
+      const repeated = await pass(0);
+      assert.ok(repeated.wait > 290 && repeated.wait <= 300, 'a repeated limit waits longer');
+
+      let state = repeated;
+      for (let attempt = 0; attempt < 6 && !state.cursor.page; attempt++) state = await pass(25);
+      assert.deepEqual(state.cursor.page, { pageToken: '10' });
+      assert.ok(state.wait <= 30, 'progress ends the longer wait');
+
+      await db.platform.query(
+        `UPDATE ${table('access_proofs')} SET acl_checked_at=now()-interval '6 minutes',membership_checked_at=now()-interval '6 minutes',expires_at=now()-interval '1 minute' WHERE document_id IN (SELECT id FROM ${table('documents')} WHERE source_id=$1)`,
+        [mailbox.sourceId],
+      );
+      const stopped = await pass(0);
+      assert.equal(stopped.failure, 'rate-limited');
+      assert.equal(requests.length, 1, 'a limited access check ends the pass without listing');
+
+      const complete = await pass(1000);
+      assert.ok(requests[0].endsWith('/messages'), 'the pass after a limited access check lists first');
+      assert.equal(complete.failure, null);
+      assert.equal(complete.cursor.phase, 'sweep', 'an unlimited mailbox still lists 100 messages in one pass');
     });
   } finally {
     await runtime?.close();

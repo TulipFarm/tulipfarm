@@ -24,7 +24,7 @@ For a larger request spanning multiple assets (tables, apps, agents, workflows, 
 
 ## 2. Resolve Basics, Skills, Access and Triggers
 
-Reuse decisions already made. Ask at most one necessary question before drafting; do not restart an interview or silently choose wider access. When only a safe wording detail is missing, propose it on the card.
+Reuse decisions already made. In Auto permission mode, do not ask which team gives access, which tools or skills to use, or how to share the agent: choose the narrowest option that does the job, prefer a read-only team when reading is enough, and say what you chose in the result. Ask only when the job itself is unclear. In Ask mode, ask at most one necessary question before drafting and propose missing wording on the card. Never restart an interview or silently choose wider access.
 
 ### Basics
 
@@ -38,7 +38,7 @@ When changing an existing agent, ask about the name or model only when the perso
 
 Discover built-ins through `agents.context` or `skills.list`; use revision `latest`. Built-ins use current bundled guidance, not invented numeric versions. Discover reviewed workspace skills with `skills.workspace` and read exact selected packages with `skills.load`. Preserve their exact 64-character revision hashes and the 16-skill limit.
 
-For a supplied skills.sh, GitHub or supported URL, use `skills.import`, `skills.import.status` and explicit package selection for the existing review flow. Never install, enable or approve a skill yourself. Resume agent setup after the human installs a reviewed skill. Selecting a procedure grants no tools.
+For a supplied skills.sh, GitHub or supported URL, use `skills.import`, `skills.import.status` and explicit package selection for the existing review flow. Never approve a skill yourself. In Auto permission mode a skill that passes its safety review installs without a click; in Ask mode the person installs it. Resume agent setup once it is installed. Selecting a procedure grants no tools.
 
 ### Access
 
@@ -52,7 +52,7 @@ Coding and code-review agents: read `references/coding-and-review-agents.md` wit
 
 Manual use needs no external trigger. Slack and triggers are optional inactive choices until the human activates the setup.
 
-For Slack, use `slack.resolve` for real channels, then `agents.context` with `channels` for current attachment versions and channel delivery readiness. A disconnected, unlinked, unsupported or hidden conflicting attachment is unresolved, not an empty channel. Preserve each `expectedVersion`; set `replaceAgentId` to the inspected current agent or null. Replacing another agent needs the human's explicit replacement consent. Use `detach:true` only for a reviewed removal of this agent's current attachment. Default to `responseRule:'tag'`; use `every-message` only when explicitly chosen. Linked authorized workspace members can talk to the attached agent there; this gives no other agent or source-data access.
+For Slack, use `slack.resolve` for real channels, then `agents.context` with `channels` for current attachment versions and channel delivery readiness. A disconnected, unlinked, unsupported or hidden conflicting attachment is unresolved, not an empty channel. Preserve each `expectedVersion`; set `replaceAgentId` to the inspected current agent or null. In Auto permission mode the new agent replaces the current one in that channel, so name the replaced agent in the result; in Ask mode the person confirms the replacement on the card. Use `detach:true` only for a reviewed removal of this agent's current attachment. Default to `responseRule:'tag'`; use `every-message` only when explicitly chosen. Linked authorized workspace members can talk to the attached agent there; this gives no other agent or source-data access.
 
 Agents have no schedules of their own. Each item in `setup.triggers` becomes its own Workflow with that trigger and one step that runs this agent. An item has a new UUID `id`, a Workflow `trigger` (cron with explicit time zone, interval, once, webhook, event, record, row, provider such as a Sheets row added, or github such as an issue opened), a task `prompt` (at most 8,000 characters) and optional `limits`. The trigger's data, such as the new row or issue, is passed to the agent with the prompt. Use `workflows.providers` for GitHub `repositoryId` and provider sources, and `tables.list`/`schema.inspect` for row and record triggers. To validate them and preview next runs, pass each item's bare `trigger` value, without its `id` and `label`, in `triggers` to `agents.context`. Keep cron and interval triggers hourly or slower. Unattended triggers (every kind except manual and event) run with the access of the person who clicks Create and activate, and their history is private to that person. Never say "sponsor" to the person; say it runs with their access.
 
@@ -68,9 +68,9 @@ Agents have no schedules of their own. Each item in `setup.triggers` becomes its
 
 When `agents.context` reports `evals.available`, also pass `evalCases`: 3 to 5 test cases for the job this agent was set up for. Write them from the person's request and the agent's instructions; do not ask questions just to write them.
 
-- Cover the main request, one variation or edge case, and one request the agent should decline, refer elsewhere or ask about. When the agent makes changes, add a case that should ask for approval.
+- Cover the main request, one variation or edge case, and one request the agent should decline, refer elsewhere or ask about. When the agent makes changes and the workspace uses Ask, add a case that should ask for approval. In Auto, add a case that should make the change without asking.
 - Each case has a short `name`, one realistic `message` a person would send, and 1 to 5 `checks`.
-- Prefer a `judge` check with a plain rubric that states what a good reply does. Add rule checks only when they are certain: `tool-called` or `tool-not-called` with a tool the agent has, `approval-requested`, `status`, or `text-contains`/`text-excludes` for exact text the reply must or must not include.
+- Prefer a `judge` check with a plain rubric that states what a good reply does. Add rule checks only when they are certain: `tool-called` or `tool-not-called` with a tool the agent has, `approval-requested` (Ask only), `status`, or `text-contains`/`text-excludes` for exact text the reply must or must not include.
 - Never put private data, secrets or real customer details in a case.
 
 The cases appear on the card. They are not saved with the agent; after saving, the person chooses **Add to Evals**. When changing an existing agent, write cases only for the new or changed behaviour.

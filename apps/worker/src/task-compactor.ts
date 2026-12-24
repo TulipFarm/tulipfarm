@@ -1,6 +1,6 @@
-import { inferWithSystem } from '@tulipfarm/agents/inference';
+import { inferWithSystem, pricedUsage } from '@tulipfarm/agents/inference';
 import type { TaskCompactor } from '@tulipfarm/agents/task-runtime';
-import { calculateUsageCost, estimateInputTokens, reserveModelCost, usageTokenCounts } from '@tulipfarm/config';
+import { estimateInputTokens, reserveModelCost, usageTokenCounts } from '@tulipfarm/config';
 import { recordUsage } from '@tulipfarm/extensions';
 import {
   CreditAttemptAlreadyDispatched,
@@ -51,6 +51,7 @@ export function taskCompactor(
                 maxOutputTokens,
                 date: new Date().toISOString().slice(0, 10),
               };
+              const reserved = reserveModelCost(quote);
               const admitted = await runtime.transaction(fence.workspaceId, commonCompatibility, tx =>
                 reserveCredits(tx, {
                   id,
@@ -58,7 +59,7 @@ export function taskCompactor(
                   modelId: price.modelId,
                   agentId: null,
                   activity: 'agent',
-                  providerPicoUsd: reserveModelCost(quote),
+                  providerPicoUsd: reserved,
                   pricingRevision: quote.pricingRevision,
                 }),
               );
@@ -69,7 +70,7 @@ export function taskCompactor(
                   return;
                 }
                 const { kind, ...tokens } = usage;
-                const cost = calculateUsageCost({ ...quote, usage: { kind, tokens } });
+                const cost = pricedUsage({ ...quote, usage: { kind, tokens } }, BigInt(reserved), route);
                 if (cost.kind !== 'known') return;
                 await runtime.transaction(fence.workspaceId, commonCompatibility, tx =>
                   settleCredits(tx, id, cost.providerPicoUsd),

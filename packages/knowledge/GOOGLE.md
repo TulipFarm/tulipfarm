@@ -29,10 +29,20 @@ Management actions are pause, resume, retry, and remove. Retry can rebind a newe
 integration generation for the same Google account. A different account requires
 a new source selection.
 
+After a pass fails with `not-linked` or `reconnect-required`, an active source is
+not due again until its owner has reader access. If the next pass fails either way
+again, it waits 10 minutes instead of 30 seconds.
+
+When Google rate-limits two passes in a row and no page was saved between them,
+the source waits at least 5 minutes. A rate-limited access check waits longer than
+its source, so the next pass lists pages before it checks access again.
+
 ## Reconciliation and authority
 
 This adapter uses full reconciliation rather than a changes feed. Each work item
 processes one provider page, or at most 20 unseen entries during reconciliation.
+A Gmail work item processes up to ten pages of 10 messages and saves its place
+after each page, so a rate limit keeps the pages already finished.
 Drive folder selections retain a breadth-first folder queue and the current
 provider page token in SQL. Shared drives and Gmail retain provider page tokens.
 The page checkpoint commits only after all item outcomes have been persisted.

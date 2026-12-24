@@ -11,6 +11,8 @@ import { McpPasteSignIn } from '@/features/workspace-mcp/paste-sign-in';
 import { connectionFor, mcpStatusLabel, useMcpConnect, type Ownership } from '@/features/workspace-mcp/connect';
 import { useMcpIntegration, useMcpIntegrations } from '@/features/workspace-mcp/queries';
 import { markMcpConnected, takeMcpConnected } from '@/features/workspace-mcp/sign-in';
+import { useAutoReview } from '@/features/settings/use-auto-review';
+import { workspaceRoute } from '@/router';
 import type { McpApi } from '@/features/workspace-mcp/api';
 import type { Capabilities, Integration } from '@/features/workspace-mcp/contracts';
 import { mcpPagePrefix } from '@/features/integrations/mcp-page';
@@ -183,6 +185,8 @@ function Connected({
   name: string;
   integration: Integration;
 }) {
+  const { workspace } = workspaceRoute.useRouteContext();
+  const { auto } = useAutoReview(workspace.id);
   const detail = useMcpIntegration(api, integration.id);
   const command = useMcpCommand();
   const [justConnected] = useState(() => takeMcpConnected() === integration.id);
@@ -248,7 +252,7 @@ function Connected({
           {command.state.kind === 'error'
             ? command.state.message
             : ready
-              ? `${justConnected ? `${name} is connected. ` : ''}Ask away. Anything that changes data in ${name} still asks you first.`
+              ? `${justConnected ? `${name} is connected. ` : ''}Ask away.${auto ? '' : ` Anything that changes data in ${name} still asks you first.`}`
               : live.status === 'discovering'
                 ? `Getting ${name} ready…`
                 : live.status === 'review-required'

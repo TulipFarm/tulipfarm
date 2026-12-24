@@ -15,7 +15,7 @@ import { jsonResponse, readJson } from '@/lib/http';
 import { TableRequestError } from '@/features/tables/request-state';
 import { workspaceRoute } from '@/router';
 import { ValueControl } from './table-step-controls';
-import { describeSlackFills } from './definition-description';
+import { describeFills } from './definition-description';
 
 type SlackStep = Extract<Definition['steps'][number], { kind: 'slack-message' }>;
 
@@ -113,7 +113,7 @@ export function SlackStepControls({
       {step.text.kind === 'template' ? (
         <>
           <p className="whitespace-pre-wrap">{step.text.template}</p>
-          <p className="text-sm text-muted-foreground">Fills in {describeSlackFills(step.text)}. Change it in chat.</p>
+          <p className="text-sm text-muted-foreground">Fills in {describeFills(step.text)}. Change it in chat.</p>
         </>
       ) : (
         <>

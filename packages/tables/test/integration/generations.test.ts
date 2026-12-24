@@ -175,12 +175,12 @@ ${await readFile(new URL('../../../../apps/database/migrations/0001_baseline.sql
       { kind: 'relationship', tableId: tickets.id, cardinality: 'one', recordIds: [record.id], nextCursor: null },
     );
     assert.deepEqual(await service.reverseFields(workspace.id, workspace.userId, { tableId: customers.id }), {
-      fields: [{ fieldId: reverseField, tableId: tickets.id, label: 'Tickets', cardinality: 'one' }],
+      fields: [{ fieldId: reverseField, tableId: tickets.id, label: 'Ticket', cardinality: 'one' }],
       nextCursor: null,
     });
     await assert.rejects(
       create(tickets, { ...values, [fields.title.id]: { kind: 'text', value: 'Another' } }),
-      error => error.code === '23505',
+      /table-unique-conflict/,
     );
     await assert.rejects(
       service.mutate(workspace.id, workspace.userId, {
@@ -499,7 +499,7 @@ ${await readFile(new URL('../../../../apps/database/migrations/0001_baseline.sql
     );
     await assert.rejects(
       create(groups, { [manyToOne.id]: { kind: 'relationship', tableId: tickets.id, recordIds: [record.id] } }),
-      error => error.code === '23505',
+      /table-unique-conflict/,
     );
     await assert.rejects(
       create(groups, { [many.id]: { kind: 'relationship', tableId: tickets.id, recordIds: [randomUUID()] } }),

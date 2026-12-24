@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
 import { planViewSchema } from '../../../packages/agents/src/plan-contracts.ts';
-import { startBuiltApp } from './built-app.fixture.ts';
+import { captureBuilderScreenshot, startBuiltApp } from './built-app.fixture.ts';
 import { chatCatalog } from './chat-catalog.fixture.ts';
 import { createWorkspaceFixture } from './workspace.fixture.ts';
 
@@ -222,6 +222,9 @@ test(
         'Start does not change composer intent',
       );
 
+      await reference.getByText('Store alert occurrences', { exact: true }).first().waitFor();
+      await captureBuilderScreenshot(page, 'plan-active');
+
       plan.lifecycle = 'completed';
       plan.outcome = 'completed';
       plan.version++;
@@ -251,11 +254,50 @@ test(
         };
       }
       await publish();
+      await reference.getByText('Plan verified', { exact: true }).waitFor();
+      await captureBuilderScreenshot(page, 'plan-finished');
+      const expectOneLine = async status => {
+        await reference.getByText(status, { exact: true }).waitFor();
+        assert.equal(
+          await reference.getByText('Store alert occurrences', { exact: true }).count(),
+          0,
+          'a finished plan hides its task list',
+        );
+        const boxes = await Promise.all(
+          [
+            reference.getByText(plan.title, { exact: true }),
+            reference.getByText(status, { exact: true }),
+            reference.getByRole('button', { name: 'Open plan' }),
+          ].map(part => part.boundingBox()),
+        );
+        const middles = boxes.map(box => box.y + box.height / 2);
+        assert.ok(Math.max(...middles) - Math.min(...middles) < 4, 'a finished plan stays on one line');
+      };
+      await expectOneLine('Plan verified');
       await reference.getByRole('button', { name: 'Open plan' }).click();
       await canvas.getByText('Verified', { exact: true }).first().waitFor();
       await canvas.getByRole('button', { name: /Verify first and repeat alerts/ }).click();
       await canvas.getByText('Verification details').click();
       await canvas.getByText('The repeat reused its issue.', { exact: false }).waitFor();
+
+      plan.version++;
+      plan.tasks[0].report = null;
+      plan.tasks[0].reportHidden = true;
+      plan.planning!.prerequisites = [
+        { key: 'access', title: 'Issue tracker access', tasks: ['records'], status: 'blocked', evidence: [] },
+      ];
+      plan.hiddenChecks = ['access'];
+      await publish();
+      await canvas.getByText('0/1 checks passed', { exact: false }).waitFor();
+      await canvas.getByRole('button', { name: /Store alert occurrences/ }).click();
+      await canvas.getByText('This task’s report uses sources you can’t open.', { exact: false }).waitFor();
+      const checks = canvas.getByRole('button', { name: 'Requirements & checks' });
+      if ((await checks.getAttribute('aria-expanded')) !== 'true') await checks.click();
+      await canvas.getByText('This check uses sources you can’t open.').waitFor();
+      await captureBuilderScreenshot(page, 'plan-hidden-sources');
+      await canvas.getByRole('tab', { name: 'Document' }).click();
+      await canvas.getByRole('heading', { name: 'Document unavailable' }).waitFor();
+      await canvas.getByRole('tab', { name: 'Outline' }).click();
 
       await page.setViewportSize({ width: 375, height: 812 });
       listed = [];
@@ -266,6 +308,13 @@ test(
       await publish();
       await reference.waitFor();
       assert.equal(await page.getByRole('dialog', { name: 'Canvas' }).count(), 0, 'new plans leave phone chat open');
+      await captureBuilderScreenshot(page, 'plan-finished-phone');
+      await expectOneLine('Plan verified');
+      plan.lifecycle = 'failed';
+      plan.version++;
+      plan.counts = { ...plan.counts, completed: 1, failed: 1 };
+      await publish();
+      await expectOneLine('Failed');
       await reference.getByRole('button', { name: 'Open plan' }).click();
       await page.getByRole('dialog', { name: 'Canvas' }).waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);

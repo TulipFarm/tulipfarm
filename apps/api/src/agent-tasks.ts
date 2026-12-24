@@ -362,6 +362,7 @@ export function registerAgentTasks(
     routes.get(
       `${base}/:taskId/history`,
       {
+        serializerCompiler: validation.serializerCompiler,
         schema: {
           ...schema(
             'readAgentTaskHistoryV1',

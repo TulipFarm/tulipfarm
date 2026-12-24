@@ -185,7 +185,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
           await assert.rejects(current(runId), AccessDenied);
           await assert.rejects(queue(actor, runId, 2), AccessDenied);
           await assert.rejects(executor.readResult(completed, actor), AccessDenied);
-          await assert.rejects(tasks.history(w.id, actor.userId, task.id), AccessDenied);
+          assert.equal((await tasks.history(w.id, actor.userId, task.id)).messages[0].text, 'Read protected record');
           await assert.rejects(tasks.checkSources(w.id, actor.userId, [], runId), AccessDenied);
           assert.equal(await executor.execute(pending), 'blocked');
           assert.equal((await tasks.read(w.id, actor.userId, task.id)).status, 'pending');
@@ -281,7 +281,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   );
 
   await t.test(
-    'a task reference checks the referenced agent invocation even if the receiving agent is allowed',
+    'an owned task stays usable as a source for an allowed agent after its own agent is no longer shared',
     async () => {
       await select(admin);
       const source = await start(admin);
@@ -296,8 +296,8 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       const linked = await tasks.start(w.id, admin.userId, input);
       assert.equal((await tasks.history(w.id, admin.userId, linked.id)).messages[0].text, 'Use previous task');
       await revoke();
-      await assert.rejects(tasks.start(w.id, admin.userId, { ...input, requestId: randomUUID() }), AccessDenied);
-      await assert.rejects(tasks.history(w.id, admin.userId, linked.id), AccessDenied);
+      assert.equal((await tasks.start(w.id, admin.userId, { ...input, requestId: randomUUID() })).status, 'pending');
+      assert.equal((await tasks.history(w.id, admin.userId, linked.id)).messages[0].text, 'Use previous task');
       assert.equal((await tasks.read(w.id, admin.userId, linked.id)).status, 'pending');
       await grant();
     },

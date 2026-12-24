@@ -9,7 +9,7 @@ tools: tables.definitions schema.context schema.inspect tables.propose
 
 Use this procedure when a person wants to create a table, change its fields, or archive or restore it. A table defines the shape of business data; a row is one item in it. Call `tables.propose` and follow its result. In workspaces with Auto permission mode, a single-plan schema or import returns `saving` and applies immediately: do not ask the person to approve it, and do not link to an unpublished table or say it already exists until publication completes.
 
-When this table is part of a larger multi-asset setup (such as with an app, agent, workflow, or external channel), use the planning skill and `plans.create` to track all deliverables and final verification, and prepare the table first; dependent assets come after it is approved. A proposal awaiting review does not complete the table deliverable.
+When this table is part of a larger multi-asset setup (such as with an app, agent, workflow, or external channel), use the planning skill and `plans.create` to track all deliverables and final verification, and prepare the table first; dependent assets come after it is applied. A proposal awaiting review does not complete the table deliverable.
 
 ## 1. Understand what the person needs
 
@@ -20,7 +20,7 @@ Ask only about choices that change the shape, such as the status values or who o
 ## 2. Discover what already exists
 
 1. Use the tables the runtime context matched; call `tables.definitions` when the table is not listed there, to check for a similar table, or for missing details. Read a candidate schema with `schema.inspect` before deciding to reuse it. Use `rows.page` when you need to see rows. A similar table may already exist; do not create a duplicate or change it outside the person's intent.
-2. For a new table, call `schema.context` without `tableId`. Choose the owning team the person asked for from `creation.eligibleOwningTeams`. If they named none, use the only eligible team; when several are eligible, ask which of the named ones should own the table before proposing. `creation.allowed` tells you whether any destination is eligible. When it is false, no team can own a new table for this person yet. Say so plainly, show the fields you would propose, and stop. Do not ask the person for a team name or ID, because you cannot use a team that discovery did not return.
+2. For a new table, call `schema.context` without `tableId`. Choose the owning team the person asked for from `creation.eligibleOwningTeams`. If they named none, use the only eligible team; when several are eligible and `permissionMode` is `auto`, choose the one whose name best fits the table and say which you chose; otherwise ask which of the named ones should own the table before proposing. `creation.allowed` tells you whether any destination is eligible. When it is false, no team can own a new table for this person yet. Say so plainly, show the fields you would propose, and stop. Do not ask the person for a team name or ID, because you cannot use a team that discovery did not return.
 3. `capabilities` describes only `capabilityTableId`. A false `manageSchema` with no selected table does not deny creation.
 
 ## 3. Build the proposal
@@ -60,7 +60,7 @@ Changing a field's kind:
 
 Archive and restore:
 
-- To archive, propose `{kind:"archive",tableId,expectedRevision,dependsOn:[]}`. It stays a review until approved. It is blocked while another table links to the table, or while an active workflow or agent schedule uses it.
+- To archive, propose `{kind:"archive",tableId,expectedRevision,dependsOn:[]}`. In Auto permission mode it applies at once; otherwise it stays a review until approved. It is blocked while another table links to the table, or while an active workflow or agent schedule uses it.
 - To restore, find the table with `tables.definitions` and `archived:true`, then propose the same shape with `kind:"restore"`.
 - Permanent table deletion is not supported.
 
@@ -91,23 +91,23 @@ Revisions:
 Importing a file:
 
 - An import plan needs the applied revision of an existing table, so a proposal that creates a new table cannot include its rows.
-- When the person asks to create a table from an attached file, propose the structure first. Say plainly that this review holds no rows and imports nothing. After they approve the table, prepare the file with `tables.import.file` and propose an import plan for the new table.
+- When the person asks to create a table from an attached file, propose the structure first. In Auto permission mode it applies at once, so continue in the same reply. Otherwise say plainly that this review holds no rows and imports nothing. After the table is ready, prepare the file with `tables.import.file` and propose an import plan for the new table.
 - Never call a structure-only proposal an import.
 
 ## 4. Report the result
 
-Follow the `tables.propose` result. When it returns `saving` (`decision: "workspace-policy"`), tell the person the table change is queued and applying automatically — do not ask them to review or approve it.
+Follow the `tables.propose` result. When it returns `saving` (`decision: "workspace-policy"`), tell the person the table change is queued and applying automatically — do not ask them to review or approve it. If more of the request depends on that change, call `schema.status` for the table, which waits for it, then finish the rest in the same reply.
 
 Only when `tables.propose` returns `status: "pending"` is it a review card: tell the person what the card will create or change, and ask them to review and approve it. Never supply approval yourself. Mention a review card only after `tables.propose` returned a pending proposal in this turn. If the call failed, or you did not make it, say plainly why nothing was created. Never mention a proposal version that no call returned.
 
-## 5. After approval
+## 5. After the table is applied
 
-Approving a new table creates an empty table. Do not add rows the person did not
+A new table starts empty. Do not add rows the person did not
 ask for, including example or sample rows. You may offer to add an example row
 in your own reply; write it only after the person accepts. When you do add rows,
 read them back to confirm every value saved, and tell the person what you added.
 
-Write rows only to the table the person named. If that table does not exist yet or its proposal is not approved, say so and write nothing; never use a similar table instead. For rows in an existing table, chat can use `rows.create`, `rows.create.batch`, `rows.update`, and `rows.delete` under the person's current permissions. Read `schema.inspect` once, use its field IDs and applied revision, and use one `rows.create.batch` call with every new row the person asked for. Chat writes up to 5 rows directly. More than 5 rows in one reply, rows for a table the person didn't name, and rows changed in a reply that prepares a table change need the person's approval: the call returns one review draft for the whole batch and writes nothing until they approve it on the chat card. While that card waits, row changes to the same table are refused; ask the person to approve or dismiss it. A row-tool result, not this procedure or a draft, proves what was written. Named agents keep their separate action approval rules.
+Write rows only to the table the person named. If that table does not exist yet or its proposal is not applied, say so and write nothing; never use a similar table instead. For rows in an existing table, chat can use `rows.create`, `rows.create.batch`, `rows.update`, and `rows.delete` under the person's current permissions. Read `schema.inspect` once, use its field IDs and applied revision, and use one `rows.create.batch` call with every new row the person asked for. In Auto permission mode, chat writes every row directly. Otherwise chat writes up to 5 rows directly, and more than 5 rows in one reply, rows for a table the person didn't name, and rows changed in a reply that prepares a table change need the person's approval: the call returns one review draft for the whole batch and writes nothing until they approve it on the chat card. While that card waits, row changes to the same table are refused; ask the person to approve or dismiss it. A row-tool result, not this procedure or a draft, proves what was written. Named agents keep their separate action approval rules.
 
 ## When a call fails
 

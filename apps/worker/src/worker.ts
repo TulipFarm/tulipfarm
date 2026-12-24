@@ -84,7 +84,12 @@ import { createSkillExecutionFactory } from '@tulipfarm/agents/skill-execution';
 import { startOfficialSkillsCachePoller } from '@tulipfarm/agents/official-skills-store';
 import { createChatExecution, type ChatExecution } from '@tulipfarm/agents/chat-execution';
 import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
-import { codingRunsFactory, createCodingRunActivities, createCodingRunDispatcher } from './coding-runs.ts';
+import {
+  codingRunsFactory,
+  createCodingRunActivities,
+  createCodingRunDispatcher,
+  taskCodingRunsFor,
+} from './coding-runs.ts';
 import { createPullWaits } from '@tulipfarm/workflows/github-triggers';
 import { createCodeSessionActivities } from './code-sessions.ts';
 import { createWorkflowCodingActivities, createWorkflowCodingDispatcher } from './workflow-coding-steps.ts';
@@ -101,6 +106,7 @@ import { createResourceBilling } from './resource-billing.ts';
 import { createCreditAlerts } from './credit-alerts.ts';
 import { appEditingFromEnvironment, createAppBuildDispatcher } from './app-editing-composition.ts';
 import { workerRole, workerTelemetryService } from './worker-role.ts';
+import { listenWorkerHealth } from '@tulipfarm/config/worker-health';
 import { workspaceSchemaPending } from '@tulipfarm/workspace-storage/runtime';
 
 const role = workerRole();
@@ -178,6 +184,7 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
     if (process.env[key]) throw new Error('Ordinary workers must not receive storage maintenance credentials');
   }
   const connection = await NativeConnection.connect(temporalConnectionOptions());
+  let stopHealth: Awaited<ReturnType<typeof listenWorkerHealth>>;
   let resources: ReturnType<typeof createTableAuthoringComposition> | undefined;
   let email: Awaited<ReturnType<typeof createEmailDeliveryComposition>> | undefined;
   let tasks: ReturnType<typeof createTaskComposition> | undefined;
@@ -433,13 +440,8 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
           undefined,
           modelBundles?.store,
           undefined,
-          codingDispatch
-            ? {
-                run: async input => {
-                  await codingDispatch!.startTask(input);
-                  return { kind: 'waiting' as const };
-                },
-              }
+          codingDispatch && coding
+            ? taskCodingRunsFor(coreResources.runtime, coding.backend, codingDispatch.startTask)
             : undefined,
           skillClient,
         )
@@ -754,6 +756,7 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
     ];
     await taskDispatch?.startRecovery();
     await planDispatch?.startRecovery();
+    if (worker) stopHealth = await listenWorkerHealth(process.env, () => worker.getState() === 'RUNNING');
     const stopSlotMetrics = observeTemporalSlots(() => temporalSlotReadings(workers));
     const outcomes = await Promise.allSettled(
       workers.map(current =>
@@ -766,6 +769,7 @@ async function run({ support, employee, sales, journey }: LocalBindings) {
     const failure = outcomes.find(outcome => outcome.status === 'rejected');
     if (failure?.status === 'rejected') throw failure.reason;
   } finally {
+    await stopHealth?.();
     await inboxPush?.close();
     await officialSkillsPoller?.stop();
     await rowAssignments?.close();

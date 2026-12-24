@@ -412,3 +412,88 @@ test(
     await assert.rejects(service.definition(workspace.id, reader.userId, id), AccessDenied);
   },
 );
+
+test(
+  'a waiting decision keeps the run values it started with and hides them with their source',
+  { timeout: 60000 },
+  async t => {
+    const { db, runtime, workspace, agentId } = await agentWorkspace(t);
+    let readable = true;
+    const service = createWorkflows(runtime, {
+      agentResultReadable: async () => readable,
+      agentTasks: {
+        start: async () => ({ id: randomUUID() }),
+        result: async () => ({ status: 'completed', pauseReason: null, text: 'Your refund is on its way.' }),
+      },
+    });
+    const step = (id, prompt) => ({ id, kind: 'human', prompt, timeoutSeconds: 86400 });
+    const start = async (steps, input) => {
+      const id = randomUUID(),
+        revision = randomUUID();
+      await service.save(workspace.id, workspace.userId, id, {
+        revision,
+        expectedRevision: null,
+        definition: { version: 1, name: 'Refund', triggers: [], steps },
+      });
+      await activate(service, workspace.id, workspace.userId, id, revision, true);
+      const { runId } = await service.start(workspace.id, workspace.userId, id, { requestId: randomUUID(), input });
+      const advance = () => service.advance({ workspaceId: workspace.id, runId });
+      const waiting = async () =>
+        (await service.runDetail(workspace.id, workspace.userId, id, runId)).run.steps.find(
+          item => item.status === 'waiting',
+        ).prompt;
+      const shown = async () => [
+        (await service.inboxItems(workspace.id, workspace.userId)).find(item => item.runId === runId).summary,
+        (await service.operationsOverview(workspace.id, workspace.userId)).attention.find(item => item.runId === runId)
+          .summary,
+      ];
+      return { id, runId, advance, waiting, shown };
+    };
+    const refund = await start(
+      [
+        {
+          id: 'draft',
+          kind: 'agent',
+          agentId,
+          prompt: { kind: 'literal', value: 'Draft a reply' },
+          limits: agentLimits,
+        },
+        step('approve', {
+          kind: 'template',
+          template: 'Approve a {{amount}} refund for {{customer}}? Order: {{order}}\n\n{{reply}}',
+          values: {
+            amount: { kind: 'input', path: ['amount'] },
+            customer: { kind: 'input', path: ['customer'] },
+            order: { kind: 'input', path: ['order', 'number'] },
+            reply: { kind: 'step', step: 'draft', path: ['result'] },
+          },
+        }),
+      ],
+      { amount: 1200, customer: 'Priya Nair' },
+    );
+    for (let step = 0; step < 4 && (await refund.advance()).seconds !== 86400; step++);
+    const asked = 'Approve a 1200 refund for Priya Nair? Order: (missing)\n\nYour refund is on its way.';
+    assert.equal(await refund.waiting(), asked);
+    assert.deepEqual(await refund.shown(), [asked, asked]);
+    await db.platform.query(`UPDATE "${workspace.names.schema}".tf_workflow_runs SET input=$2 WHERE id=$1`, [
+      refund.runId,
+      JSON.stringify({ amount: 9, customer: 'Someone else' }),
+    ]);
+    assert.equal((await refund.advance()).kind, 'wait');
+    assert.equal(await refund.waiting(), asked, 'The request keeps the values from when it started waiting');
+    readable = false;
+    assert.equal(await refund.waiting(), null);
+    assert.deepEqual(await refund.shown(), ['Waiting for your decision', 'Waiting for your decision']);
+    readable = true;
+    await service.respond(workspace.id, workspace.userId, refund.id, refund.runId, {
+      stepId: 'approve',
+      responseId: randomUUID(),
+      output: { approved: true },
+    });
+    assert.deepEqual(await refund.advance(), { kind: 'done' });
+
+    const fixed = await start([step('approve', 'Approve this {{refund}}?')], null);
+    await fixed.advance();
+    assert.equal(await fixed.waiting(), 'Approve this {{refund}}?');
+  },
+);

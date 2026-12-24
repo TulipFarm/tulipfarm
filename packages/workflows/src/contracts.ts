@@ -102,8 +102,8 @@ export const valueSchema = z.discriminatedUnion('kind', [
     path: z.array(z.enum(['id', 'kind'])).max(1),
   }),
 ]);
-const templatePlaceholder = /\{\{\s*([a-z][a-z0-9_]{0,47})\s*\}\}/g;
-export const slackTemplateSchema = z
+export const templatePlaceholder = /\{\{\s*([a-z][a-z0-9_]{0,47})\s*\}\}/g;
+export const textTemplateSchema = z
   .strictObject({
     kind: z.literal('template'),
     template: z.string().min(1),
@@ -124,8 +124,9 @@ export const slackTemplateSchema = z
           path: ['values', key],
         });
   });
-export const slackTextSchema = z.union([valueSchema, slackTemplateSchema]);
+export const slackTextSchema = z.union([valueSchema, textTemplateSchema]);
 export type SlackText = z.infer<typeof slackTextSchema>;
+export type TextTemplate = z.infer<typeof textTemplateSchema>;
 const requestHeaderNameSchema = z
   .string()
   .regex(/^[a-z0-9][a-z0-9-]{0,63}$/)
@@ -221,9 +222,10 @@ export const comparisonSchema = z.discriminatedUnion('op', [
   z.strictObject({ left: valueSchema, op: z.enum(['is-empty', 'not-empty']) }),
 ]);
 export type Comparison = z.infer<typeof comparisonSchema>;
-export const defaultTaskLimits = { toolCalls: 200, activeMilliseconds: 7200000, credits: 200 };
-export const maximumTaskLimits = { toolCalls: 2000, activeMilliseconds: 28800000, credits: 20000 };
-export const configurableMaximumTaskLimits = { toolCalls: 20000, activeMilliseconds: 86400000, credits: 200000 };
+export const defaultTaskLimits = { toolCalls: 200, activeMilliseconds: 7200000 };
+export const maximumTaskLimits = { toolCalls: 2000, activeMilliseconds: 28800000 };
+export const configurableMaximumTaskLimits = { toolCalls: 20000, activeMilliseconds: 86400000 };
+export const taskCreditCeilingSchema = z.number().int().min(1).max(200000).optional();
 export const agentTaskLimitsSchema = z.strictObject({
   toolCalls: z.number().int().min(1).max(configurableMaximumTaskLimits.toolCalls).default(defaultTaskLimits.toolCalls),
   activeMilliseconds: z
@@ -232,7 +234,7 @@ export const agentTaskLimitsSchema = z.strictObject({
     .min(1000)
     .max(configurableMaximumTaskLimits.activeMilliseconds)
     .default(defaultTaskLimits.activeMilliseconds),
-  credits: z.number().int().min(1).max(configurableMaximumTaskLimits.credits).default(defaultTaskLimits.credits),
+  credits: taskCreditCeilingSchema,
 });
 export const workflowCodingAgents = ['claude-code', 'codex', 'copilot', 'pi'] as const;
 export const workflowRepositorySchema = z
@@ -276,7 +278,7 @@ export const stepSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     id: name,
     kind: z.literal('human'),
-    prompt: z.string().min(1),
+    prompt: z.union([z.string().min(1), textTemplateSchema]),
     timeoutSeconds: z.number().int().min(60).max(2592000),
   }),
   z.strictObject({
@@ -468,12 +470,61 @@ export function stepGates(steps: Step[]) {
   }
   return gates;
 }
-export function nextStep(steps: Step[], outputs: Map<string, z.infer<typeof payloadSchema>>) {
+function chosenGates(steps: Step[], outputs: Map<string, z.infer<typeof payloadSchema>>) {
   const chosen = new Set<string>();
   for (const step of steps) {
     if (step.kind === 'condition' && outputs.has(step.id))
       chosen.add(`${step.id}:${conditionOutputSchema.parse(outputs.get(step.id)).matched ? 'ifMet' : 'otherwise'}`);
   }
+  return chosen;
+}
+function oppositeGate(gate: string) {
+  const [step, branch] = gate.split(':');
+  return `${step}:${branch === 'ifMet' ? 'otherwise' : 'ifMet'}`;
+}
+const declinedOutputSchema = z.object({ approved: z.literal(false) });
+function readsDecision(
+  steps: Map<string, Step>,
+  value: z.infer<typeof valueSchema>,
+  requestId: string,
+  acceptsWhole = false,
+): boolean {
+  if (value.kind !== 'step') return false;
+  const [head, ...rest] = value.path;
+  if (value.step === requestId) return head === undefined ? acceptsWhole : head === 'approved';
+  const source = steps.get(value.step);
+  if (source?.kind === 'code') return stepValues(source).some(inner => readsDecision(steps, inner, requestId, true));
+  if (source?.kind !== 'transform') return false;
+  if (head === undefined)
+    return (
+      acceptsWhole && Object.values(source.fields).some(field => readsDecision(steps, field, requestId, acceptsWhole))
+    );
+  const field = source.fields[head];
+  return (
+    field?.kind === 'step' &&
+    readsDecision(steps, { ...field, path: [...field.path, ...rest] }, requestId, acceptsWhole)
+  );
+}
+export function declinedStep(steps: Step[], outputs: Map<string, z.infer<typeof payloadSchema>>) {
+  const byId = new Map(steps.map(step => [step.id, step]));
+  const gates = stepGates(steps);
+  const chosen = chosenGates(steps, outputs);
+  return (
+    steps.find(
+      request =>
+        request.kind === 'human' &&
+        declinedOutputSchema.safeParse(outputs.get(request.id)).success &&
+        !steps.some(
+          step =>
+            step.kind === 'condition' &&
+            ![...(gates.get(step.id) ?? [])].some(gate => chosen.has(oppositeGate(gate))) &&
+            stepValues(step).some(value => readsDecision(byId, value, request.id)),
+        ),
+    ) ?? null
+  );
+}
+export function nextStep(steps: Step[], outputs: Map<string, z.infer<typeof payloadSchema>>) {
+  const chosen = chosenGates(steps, outputs);
   const gates = stepGates(steps);
   for (const [index, step] of steps.entries()) {
     if (outputs.has(step.id)) continue;
@@ -966,6 +1017,7 @@ export const statusSchema = z.enum([
   'running',
   'waiting',
   'completed',
+  'declined',
   'cancelled',
   'blocked',
   'failed',
@@ -1110,6 +1162,7 @@ export const receiptSchema = z.object({
   output: payloadSchema.nullable(),
   prompt: z.string().nullable(),
   dueAt: z.string().nullable().default(null),
+  respondedBy: workflowPersonSchema.nullable().default(null),
 });
 export const unfinishedStatuses = ['queued', 'running', 'waiting'] as const;
 export const runHistoryPageSize = 50;
@@ -1252,7 +1305,7 @@ export class ConditionIncomparable extends Error {
 }
 const numericOperand = Symbol('numeric-operand');
 type NumericOperand = { [numericOperand]: string };
-const typedValueSchema = z.discriminatedUnion('kind', [
+export const typedValueSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('numeric'), value: z.string().nullable() }),
   z.object({ kind: z.literal('single-select'), optionId: z.string().nullable() }),
   z.object({ kind: z.literal('multi-select'), optionIds: z.array(z.string()) }),

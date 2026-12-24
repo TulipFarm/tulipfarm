@@ -101,6 +101,11 @@ async function setup(t, services = connections) {
     await executor.process({ workspaceId: w.id, conversationId: chatId, turnId: sent.turnId, generation: 0 });
     return output;
   };
+  tool.mode = mode =>
+    db.platform.query(
+      `UPDATE "${w.names.schema}".tf_action_review SET mode=$1, rule=$2, interpretation=$2, actions=$3 WHERE id=1`,
+      [mode, mode === 'ask' ? 'Ask first' : null, mode === 'ask' ? ['create-table'] : []],
+    );
   tool.cards = async () =>
     (await chats.history(w.id, w.userId, chatId)).messages.flatMap(message =>
       message.tools.flatMap(item => (item.integration ? [item.integration] : [])),
@@ -150,6 +155,36 @@ test('chat lists connections without credentials and offers connect and disconne
   const review = await tool({ tool: 'integrations.disconnect', connectionId: `github:${githubId}` });
   assert.equal(review.status, 'review-required');
   assert.equal(review.connection.account, 'ada');
+});
+
+test('disconnecting an account runs at once in Auto and shows a card in Ask', async t => {
+  const calls = [];
+  const disconnect = provider => async (workspaceId, userId, id) => {
+    calls.push([provider, id]);
+  };
+  const tool = await setup(t, {
+    google: { ...connections.google, disconnect: disconnect('google') },
+    github: { ...connections.github, disconnect: disconnect('github') },
+    atlassian: { ...connections.atlassian, disconnect: disconnect('atlassian') },
+  });
+  const run = connectionId => tool({ tool: 'integrations.disconnect', connectionId });
+  for (const mode of ['ask', 'legacy']) {
+    await tool.mode(mode);
+    assert.equal((await run(`github:${githubId}`)).status, 'review-required', mode);
+  }
+  assert.deepEqual(calls, []);
+  const cards = (await tool.cards()).length;
+  assert.equal(cards, 2);
+  await tool.mode('auto');
+  assert.equal((await run(`atlassian:${sharedId}`)).error, 'not-allowed');
+  for (const id of [`github:${githubId}`, `atlassian:${trelloId}`, 'google'])
+    assert.equal((await run(id)).status, 'disconnected', id);
+  assert.deepEqual(calls, [
+    ['github', githubId],
+    ['atlassian', trelloId],
+    ['google', undefined],
+  ]);
+  assert.equal((await tool.cards()).length, cards);
 });
 
 test('chat finds remote MCP servers and offers a personal setup card', async t => {

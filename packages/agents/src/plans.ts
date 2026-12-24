@@ -7,6 +7,7 @@ import {
   type HumanActor,
   lockAndResolveHuman,
   requireTaskInvocation,
+  SourceAuthorizationUnavailable,
   uuidSchema,
 } from '@tulipfarm/access';
 import { sourceDependencySchema } from '@tulipfarm/access/source-dependencies';
@@ -15,6 +16,7 @@ import { notifyConversationChange } from '@tulipfarm/conversations/event-publish
 import { createConversations } from '@tulipfarm/conversations';
 import { boundRuntime } from './task-approval-gate.ts';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { taskTransition } from './task-telemetry.ts';
@@ -39,6 +41,7 @@ import {
   PlanGraphError,
   specialistInputSchema,
   summarizePlan,
+  tasksAwaiting,
   updatePlanSchema,
   advancePlan,
   applyPlanningPrerequisites,
@@ -132,6 +135,43 @@ export const toNode = (task: TaskRow): PlanNode => ({
   specs: task.specs,
   reason: task.reason,
 });
+
+function evidenceUnreadable(error: unknown) {
+  if (error instanceof SourceAuthorizationUnavailable) return false;
+  return error instanceof AccessDenied || (error instanceof PlanGraphError && error.code === 'planning-evidence');
+}
+
+function withoutHiddenEvidence(
+  plan: PlanRow,
+  tasks: readonly TaskRow[],
+  hiddenChecks: ReadonlySet<string>,
+  hiddenReports: ReadonlySet<string>,
+) {
+  if (!hiddenChecks.size && !hiddenReports.size) return { plan, tasks };
+  const checks = plan.planning?.prerequisites ?? [];
+  const held = checks.filter(check => hiddenChecks.has(check.key)).flatMap(check => check.tasks);
+  const derived = new Set([...held, ...tasksAwaiting(tasks.map(toNode), [...held, ...hiddenReports])]);
+  return {
+    plan: plan.planning
+      ? {
+          ...plan,
+          planning: {
+            ...plan.planning,
+            prerequisites: checks.map(check => {
+              if (!hiddenChecks.has(check.key)) return check;
+              const { reason: _reason, ...rest } = check;
+              return { ...rest, evidence: [] };
+            }),
+          },
+        }
+      : plan,
+    tasks: tasks.map(task =>
+      hiddenReports.has(task.key) || (task.state === 'blocked' && derived.has(task.key))
+        ? { ...task, reason: null }
+        : task,
+    ),
+  };
+}
 
 export async function loadTasks(tx: AgentTransaction & { commonVersion?: number }, planId: string) {
   const hasSpecs = (tx.commonVersion ?? 0) >= planTaskSpecsVersion;
@@ -629,7 +669,8 @@ export function createAgentPlans(
     return revision;
   }
   async function approvalState(tx: PlanTransaction, plan: PlanRow) {
-    if (tx.commonVersion < planApprovalVersion) return { approval: null, changesSinceApproval: [] };
+    const autoReview = await isAutoMode(tx);
+    if (tx.commonVersion < planApprovalVersion) return { approval: null, changesSinceApproval: [], autoReview };
     const approval = z
       .object({
         revision: z.number().int().positive(),
@@ -647,7 +688,7 @@ export function createAgentPlans(
           )
         ).rows[0],
       );
-    if (!approval) return { approval: null, changesSinceApproval: [] };
+    if (!approval) return { approval: null, changesSinceApproval: [], autoReview };
     const changesSinceApproval = z
       .array(
         z.object({
@@ -665,7 +706,7 @@ export function createAgentPlans(
           )
         ).rows,
       );
-    return { approval: { ...approval, approvedBy: null }, changesSinceApproval };
+    return { approval: { ...approval, approvedBy: null }, changesSinceApproval, autoReview };
   }
   async function waitingTasks(tx: AgentTransaction, plan: PlanRow, actor: HumanActor) {
     if (plan.starterUserId !== actor.userId || plan.starterMembershipId !== actor.membershipId)
@@ -686,11 +727,16 @@ export function createAgentPlans(
     tasks: readonly TaskRow[],
     specialists: readonly Specialist[],
     actor: HumanActor,
-    pause: z.infer<typeof planPauseSchema> | null = null,
+    paused: z.infer<typeof planPauseSchema> | null = null,
     waiting: ReadonlyMap<string, string> = new Map(),
-    approval: Awaited<ReturnType<typeof approvalState>> = { approval: null, changesSinceApproval: [] },
+    approval: Awaited<ReturnType<typeof approvalState>> = {
+      approval: null,
+      changesSinceApproval: [],
+      autoReview: false,
+    },
     documentRender: PlanDocumentRender | null = null,
   ): PlanView {
+    const pause = approval.autoReview && paused === 'awaiting-approval' ? 'starter' : paused;
     const nodes = applyPlanningPrerequisites(tasks.map(toNode), plan.planning ?? undefined);
     const summary = summarizePlan(nodes, plan.planning ?? undefined);
     const names = new Map(specialists.map(item => [item.key, item.name]));
@@ -715,6 +761,7 @@ export function createAgentPlans(
       document: plan.document,
       approval: approval.approval,
       awaitingApproval: pause === 'awaiting-approval',
+      autoReview: approval.autoReview,
       changesSinceApproval: approval.changesSinceApproval,
       documentRender,
       specialists: specialists.map(({ key, name, role }) => ({ key, name, role })),
@@ -746,6 +793,73 @@ export function createAgentPlans(
             : null,
       })),
     });
+  }
+
+  async function load(workspaceId: string, user: string, planId: string, hideUnreadable: boolean) {
+    let approverUserId: string | undefined;
+    const projection = await deferRemoteSourceChecks(() =>
+      transaction(workspaceId, user, async (tx, actor) => {
+        const plan = await loadPlan(tx, actor, planId, false);
+        const readable = async (evidence: z.infer<typeof planReportSchema>['checks'][number]['evidence']) => {
+          try {
+            await requirePlanEvidence(tx, actor, plan, evidence, false);
+            return true;
+          } catch (error) {
+            if (hideUnreadable && evidenceUnreadable(error)) return false;
+            throw error;
+          }
+        };
+        const hiddenChecks = new Set<string>();
+        for (const check of plan.planning?.prerequisites ?? [])
+          if (!(await readable(check.evidence))) hiddenChecks.add(check.key);
+        const reports = z.array(z.object({ key: planKeySchema, report: planReportSchema })).parse(
+          (
+            await tx.client.query(
+              `SELECT DISTINCT ON (task_key) task_key AS key,report FROM ${relation(tx, 'tf_agent_plan_attempts')}
+          WHERE plan_id=$1 AND coordinator AND report IS NOT NULL ORDER BY task_key,generation DESC`,
+              [plan.id],
+            )
+          ).rows,
+        );
+        const hiddenReports = new Set<string>();
+        for (const { key, report } of reports)
+          if (!(await readable([...report.checks, ...report.requirements].flatMap(check => check.evidence))))
+            hiddenReports.add(key);
+        const shown = withoutHiddenEvidence(plan, await loadTasks(tx, plan.id), hiddenChecks, hiddenReports);
+        const projection = view(
+          shown.plan,
+          shown.tasks,
+          await loadSpecialists(tx, plan.id),
+          actor,
+          await pauseReason(tx, plan),
+          await waitingTasks(tx, plan, actor),
+          await approvalState(tx, plan),
+          hiddenChecks.size ? null : await documentRenderState(tx, plan.id),
+        );
+        projection.hiddenChecks = [...hiddenChecks];
+        const byKey = new Map(reports.map(item => [item.key, item.report]));
+        for (const task of projection.tasks) {
+          task.reportHidden = hiddenReports.has(task.key);
+          task.report = task.reportHidden ? null : (byKey.get(task.key) ?? null);
+        }
+        if (projection.approval && options.names)
+          approverUserId = z
+            .object({ userId: z.string() })
+            .optional()
+            .parse(
+              (
+                await tx.client.query(`SELECT user_id AS "userId" FROM ${relation(tx, 'tf_memberships')} WHERE id=$1`, [
+                  projection.approval.approvedByMembershipId,
+                ])
+              ).rows[0],
+            )?.userId;
+        return projection;
+      }),
+    );
+    if (projection.approval && approverUserId && options.names)
+      projection.approval.approvedBy =
+        (await options.names([approverUserId]).catch(() => undefined))?.get(approverUserId) ?? null;
+    return projection;
   }
 
   return {
@@ -972,7 +1086,8 @@ export function createAgentPlans(
                 `SELECT 1 FROM ${relation(tx, 'tf_agent_plan_approvals')} WHERE plan_id=$1 LIMIT 1`,
                 [plan.id],
               )
-            ).rowCount
+            ).rowCount &&
+            !(await isAutoMode(tx))
           ) {
             if (plan.lifecycle === 'active') {
               const paused = nodes.map(node => ({ ...node }));
@@ -1024,8 +1139,12 @@ export function createAgentPlans(
         if (plan.version !== command.expectedVersion) throw new AgentPlanError('version-conflict');
         const revisions = tx.commonVersion >= planApprovalVersion;
         const pause = await pauseReason(tx, plan);
+        const auto = await isAutoMode(tx);
         const continues =
-          command.action === 'start' && Boolean(sourceTurnId) && plan.lifecycle === 'paused' && pause === 'progress';
+          command.action === 'start' &&
+          Boolean(sourceTurnId) &&
+          plan.lifecycle === 'paused' &&
+          (pause === 'progress' || (auto && pause === 'awaiting-approval'));
         const action = continues
           ? 'resume'
           : command.action !== 'approve'
@@ -1040,8 +1159,9 @@ export function createAgentPlans(
           if (command.contentRevision !== plan.contentRevision) throw new AgentPlanError('revision-conflict');
           if (command.budget && plan.lifecycle !== 'paused') throw new PlanGraphError('invalid-transition');
         } else if (
-          (command.action === 'start' && revisions && !continues) ||
-          (command.action === 'resume' && pause === 'awaiting-approval')
+          !auto &&
+          ((command.action === 'start' && revisions && !continues) ||
+            (command.action === 'resume' && pause === 'awaiting-approval'))
         )
           throw new AgentPlanError('approval-required');
         if ((action === 'start') !== (plan.lifecycle === 'draft') && action !== 'stop')
@@ -1077,11 +1197,7 @@ export function createAgentPlans(
             ]);
           if ((command.action === 'resume' || command.action === 'approve') && command.budget) {
             const budget = command.budget;
-            if (
-              budget.toolCalls < plan.budget.toolCalls ||
-              budget.activeMilliseconds < plan.budget.activeMilliseconds ||
-              budget.credits < plan.budget.credits
-            )
+            if (budget.toolCalls < plan.budget.toolCalls || budget.activeMilliseconds < plan.budget.activeMilliseconds)
               throw new AgentPlanError('budget-lowered');
             if (canonicalJson(budget) !== canonicalJson(plan.budget)) {
               await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_plans')} SET budget=$2 WHERE id=$1`, [
@@ -1230,63 +1346,8 @@ export function createAgentPlans(
         return receipt;
       });
     },
-    async read(workspaceId: string, user: string, planId: string) {
-      let approverUserId: string | undefined;
-      const projection = await deferRemoteSourceChecks(() =>
-        transaction(workspaceId, user, async (tx, actor) => {
-          const plan = await loadPlan(tx, actor, planId, false);
-          for (const check of plan.planning?.prerequisites ?? [])
-            await requirePlanEvidence(tx, actor, plan, check.evidence, false);
-          const projection = view(
-            plan,
-            await loadTasks(tx, plan.id),
-            await loadSpecialists(tx, plan.id),
-            actor,
-            await pauseReason(tx, plan),
-            await waitingTasks(tx, plan, actor),
-            await approvalState(tx, plan),
-            await documentRenderState(tx, plan.id),
-          );
-          const reports = z.array(z.object({ key: planKeySchema, report: planReportSchema })).parse(
-            (
-              await tx.client.query(
-                `SELECT DISTINCT ON (task_key) task_key AS key,report FROM ${relation(tx, 'tf_agent_plan_attempts')}
-          WHERE plan_id=$1 AND coordinator AND report IS NOT NULL ORDER BY task_key,generation DESC`,
-                [plan.id],
-              )
-            ).rows,
-          );
-          for (const { key, report } of reports) {
-            await requirePlanEvidence(
-              tx,
-              actor,
-              plan,
-              [...report.checks, ...report.requirements].flatMap(check => check.evidence),
-              false,
-            );
-            const task = projection.tasks.find(task => task.key === key);
-            if (task) task.report = report;
-          }
-          if (projection.approval && options.names)
-            approverUserId = z
-              .object({ userId: z.string() })
-              .optional()
-              .parse(
-                (
-                  await tx.client.query(
-                    `SELECT user_id AS "userId" FROM ${relation(tx, 'tf_memberships')} WHERE id=$1`,
-                    [projection.approval.approvedByMembershipId],
-                  )
-                ).rows[0],
-              )?.userId;
-          return projection;
-        }),
-      );
-      if (projection.approval && approverUserId && options.names)
-        projection.approval.approvedBy =
-          (await options.names([approverUserId]).catch(() => undefined))?.get(approverUserId) ?? null;
-      return projection;
-    },
+    read: (workspaceId: string, user: string, planId: string) => load(workspaceId, user, planId, false),
+    readRedacted: (workspaceId: string, user: string, planId: string) => load(workspaceId, user, planId, true),
     async results(workspaceId: string, user: string, planId: string) {
       return transaction(workspaceId, user, async (tx, actor) => {
         const plan = await loadPlan(tx, actor, planId, false);

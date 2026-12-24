@@ -20,8 +20,9 @@ In Auto, external actions, connected apps, API calls and coding runs that a
 person asks for in chat also run without a review card, unless that message asks
 to wait or preview. From migration 175, one turn may save several items of a type.
 Migration 113 preserves existing workspace behavior; only fresh workspaces start
-in Auto. Only an explicit admin save changes the revision. Ask saves require a
-preview bound to that admin, workspace, rule, interpretation, and revision.
+in Auto. Only an explicit admin save changes the revision. An Ask save
+names the actions to review and the revision it changes; the service writes the
+matching rule and interpretation. Only `actions` decides what Bud asks about.
 After an unknown save outcome, read settings again rather than blindly retrying.
 
 ## Names and entry points
@@ -137,8 +138,8 @@ Rotation closes idle old-generation pools and drains in-flight transactions befo
 Retired generations cannot be selected again during the router's lifetime.
 Transactions reset session state before reuse. Failed transactions destroy their integration.
 Shutdown rejects queued work and drains admitted work.
-Admission is work-conserving and request-first. Work started inside a background job (`createBackgroundJob`) queues separately and is admitted only while no request waits and fewer than `maxBackgroundTransactions` (default `maxConcurrentTransactions − 1`) jobs are active. To prevent starvation, a waiting job is admitted ahead of queued requests while fewer than `reservedBackgroundTransactions` jobs are active (default 1, or 0 when `maxConcurrentTransactions` is 1; it cannot exceed `maxBackgroundTransactions`). A request skips queued jobs and is rejected as `queue_full` only by its own queue of at most `maxQueue` (default 1000). Within a pool, a freed connection goes to a waiting request before a waiting job, unless the pool's jobs hold fewer connections than the reserve; jobs never get preference for a pool's last connection. A wait longer than `connectionTimeoutMs` fails as `wait_timeout`.
-The membership pre-check (`hasCurrentMember`) takes no admission slot. Pool connections and `connectionTimeoutMs` bound it.
+A transaction starts once it can take both an admission slot and one of its workspace's connections. While it waits it holds neither, so a workspace can hold at most `connectionsPerPool` slots, and one that waits for its own connections does not delay other workspaces. Admission is work-conserving and request-first. Work started inside a background job (`createBackgroundJob`) queues separately and is admitted only while no request waits and fewer than `maxBackgroundTransactions` (default `maxConcurrentTransactions − 1`) jobs are active. To prevent starvation, a waiting job is admitted ahead of queued requests while fewer than `reservedBackgroundTransactions` jobs are active (default 1, or 0 when `maxConcurrentTransactions` is 1; it cannot exceed `maxBackgroundTransactions`). A request skips queued jobs and is rejected as `queue_full` only by its own queue of at most `maxQueue` (default 1000). Within a workspace, a freed connection goes to a waiting request before a waiting job, unless the workspace's jobs hold fewer connections than the reserve; jobs never get preference for a workspace's only connection. A transaction fails as `wait_timeout` after `connectionTimeoutMs` when only its workspace's connections were taken as it started waiting, and otherwise after `waitTimeoutMs`.
+The membership pre-check (`hasCurrentMember`) takes no admission slot. The workspace's connections bound it, and a wait for one fails after `connectionTimeoutMs`.
 Hosted services may set `WORKSPACE_STORAGE_MAX_POOLS`, `WORKSPACE_STORAGE_CONNECTIONS_PER_POOL`, `WORKSPACE_STORAGE_MAX_TRANSACTIONS`, `WORKSPACE_STORAGE_MAX_BACKGROUND_TRANSACTIONS`, `WORKSPACE_STORAGE_RESERVED_BACKGROUND_TRANSACTIONS`, `WORKSPACE_STORAGE_MAX_QUEUE` and `WORKSPACE_STORAGE_IDLE_TIMEOUT_MS`; the budget formula above still applies. A hosted deployment also sets `DATABASE_CONNECTION_FLEET`; startup then checks the whole fleet, charging each service's tasks for the pools declared in `@tulipfarm/config/database-connections.json` plus their workspace pools, and the runtime counts only its own pools (`replicaCount` 1, `reservedConnections` 0).
 
 ## Delivery limits

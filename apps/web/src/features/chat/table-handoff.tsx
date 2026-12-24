@@ -9,14 +9,15 @@ import { requestSignal } from '@/lib/http';
 export type TableHandoffIntent = 'edit-table' | 'add-rows' | 'add-status';
 export type TableHandoffTarget = { id: string; label: string | null; revision: string | null };
 
-export function tableHandoffPrompt(intent: TableHandoffIntent, table: TableHandoffTarget) {
+export function tableHandoffPrompt(intent: TableHandoffIntent, table: TableHandoffTarget, auto = false) {
+  const change = auto ? 'then make the change' : 'then propose the schema change for my review';
   const name = table.label ? `the “${table.label}” table` : 'this table';
   const identity = table.revision ? `table ID ${table.id}, current revision ${table.revision}` : `table ID ${table.id}`;
   if (intent === 'add-status')
-    return `Add a single-select field named Status to ${name} (${identity}) with the options To do, In progress and Done, then propose the schema change for my review.`;
+    return `Add a single-select field named Status to ${name} (${identity}) with the options To do, In progress and Done, ${change}.`;
   return intent === 'edit-table'
-    ? `Help me change the fields of ${name} (${identity}). Read its current fields first, ask what I want to change, then propose the schema change for my review.`
-    : `Help me add rows to ${name} (${identity}). Read its current fields first, ask which rows I want to add, then prepare them for my review.`;
+    ? `Help me change the fields of ${name} (${identity}). Read its current fields first, ask what I want to change, ${change}.`
+    : `Help me add rows to ${name} (${identity}). Read its current fields first, ask which rows I want to add, ${auto ? 'then add them' : 'then prepare them for my review'}.`;
 }
 
 export type TableHandoff =
@@ -43,6 +44,7 @@ export function useTableHandoff(
   workspaceId: string,
   intent: TableHandoffIntent | null,
   tableId: string | null,
+  auto: boolean,
 ): TableHandoff | null {
   const key = intent && tableId ? `${intent}:${tableId}` : null;
   const [stored, setSession] = useState<Session>({ key, attempt: 0, settled: null, idOnly: false });
@@ -77,10 +79,11 @@ export function useTableHandoff(
   }, [workspaceId, intent, tableId, attempt]);
   if (!intent || !tableId) return null;
   if (session.idOnly)
-    return { kind: 'ready', prompt: tableHandoffPrompt(intent, { id: tableId, label: null, revision: null }) };
+    return { kind: 'ready', prompt: tableHandoffPrompt(intent, { id: tableId, label: null, revision: null }, auto) };
   const { settled } = session;
   if (!settled || settled.state.kind === 'loading') return { kind: 'loading' };
-  if (settled.state.kind === 'ready') return { kind: 'ready', prompt: tableHandoffPrompt(intent, settled.state.data) };
+  if (settled.state.kind === 'ready')
+    return { kind: 'ready', prompt: tableHandoffPrompt(intent, settled.state.data, auto) };
   if (settled.state.kind === 'unavailable') return { kind: 'unavailable' };
   return {
     kind: 'failed',

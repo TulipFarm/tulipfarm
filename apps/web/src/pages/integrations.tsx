@@ -254,28 +254,34 @@ function IntegrationsContent({ workspaceId, slug }: { workspaceId: string; slug:
         <PageHeader
           title="Integrations"
           actions={
-            view === 'yours' || mcp.capabilities ? (
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                {mcp.capabilities && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    aria-label="Add custom integration"
-                    disabled={!mcp.capabilities.integrationsEnabled}
-                    onClick={() => setSetup({})}
-                  >
-                    <AddIcon aria-hidden="true" />
-                    <span className="hidden sm:inline">Add custom integration</span>
-                  </Button>
-                )}
-                {view === 'yours' && (
-                  <Button size="sm" aria-label="Connect integration" onClick={() => setView('browse')}>
-                    <span className="sm:hidden">Connect</span>
-                    <span className="hidden sm:inline">Connect integration</span>
-                  </Button>
-                )}
-              </div>
-            ) : undefined
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                nativeButton={false}
+                render={<Link to="/$workspaceSlug/integrations/workflow-sources" params={{ workspaceSlug: slug }} />}
+              >
+                Workflow sources
+              </Button>
+              {mcp.capabilities && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label="Add custom integration"
+                  disabled={!mcp.capabilities.integrationsEnabled}
+                  onClick={() => setSetup({})}
+                >
+                  <AddIcon aria-hidden="true" />
+                  <span className="hidden sm:inline">Add custom integration</span>
+                </Button>
+              )}
+              {view === 'yours' && (
+                <Button size="sm" aria-label="Connect integration" onClick={() => setView('browse')}>
+                  <span className="sm:hidden">Connect</span>
+                  <span className="hidden sm:inline">Connect integration</span>
+                </Button>
+              )}
+            </div>
           }
           back={
             returnChat
@@ -543,13 +549,26 @@ function Registry({
   choose: (entry: CatalogEntry) => void;
   clear: () => void;
 }) {
-  const read = useMcpCatalog(api, search, '');
+  const read = useMcpCatalog(api, search);
   if (read.state.kind === 'loading')
     return (
       <div role="status" aria-label="Searching the MCP Registry" className="space-y-2">
         <Skeleton />
         <Skeleton />
       </div>
+    );
+  if (read.state.kind === 'error')
+    return (
+      <StatePanel
+        kind="error"
+        heading="h3"
+        title="Couldn’t search the MCP Registry"
+        description="Search again, or select “Add custom integration” to use the server’s URL."
+      >
+        <Button variant="outline" onClick={() => void read.refresh()}>
+          Search again
+        </Button>
+      </StatePanel>
     );
   if (read.state.kind !== 'ready') return null;
   const entries = read.state.data.entries
@@ -563,7 +582,7 @@ function Registry({
         heading="h3"
         icon={PlugIcon}
         title={`No apps match “${search}”`}
-        description="Try another name, or add the server by its URL below."
+        description="Try another name, or select “Add custom integration” to use the server’s URL."
       >
         <Button variant="outline" onClick={clear}>
           Clear search

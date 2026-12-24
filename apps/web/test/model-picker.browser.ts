@@ -38,25 +38,11 @@ try {
       let items = catalog;
       let wait = 300;
       let userId = 'ada';
-      const preferences = new Map();
-      let saveStatus = 200;
-      let saves = 0;
-      let holdSave = null;
       let holdCatalog = Promise.withResolvers();
       await page.route('**/v1/**', async route => {
         const path = new URL(route.request().url()).pathname;
         if (path.endsWith('/governance/me')) return route.fulfill({ json: membership });
         if (path.endsWith('/credits')) return route.fulfill({ json: credits });
-        if (path === '/v1/auth/update-user') {
-          saves++;
-          await delay(150);
-          await holdSave?.promise;
-          if (saveStatus === 200) preferences.set(userId, route.request().postDataJSON().lastModelFamilyId);
-          return route.fulfill({
-            status: saveStatus,
-            json: saveStatus === 200 ? { status: true } : { message: 'Could not save' },
-          });
-        }
         if (path.endsWith('/model-catalog')) {
           await delay(wait);
           await holdCatalog?.promise;
@@ -73,7 +59,6 @@ try {
                   id: userId,
                   name: 'Ada',
                   email: `${userId}@example.com`,
-                  lastModelFamilyId: preferences.get(userId) ?? null,
                 },
               }
             : path === '/v1/workspaces'
@@ -104,7 +89,6 @@ try {
         assert.notEqual(await row.getAttribute('aria-disabled'), 'true');
         assert.equal(await row.locator(`[data-brand="${brand}"] svg`).count(), 1);
       }
-      assert.equal(saves, 0, 'The automatic initial choice is not a user preference');
       const deepseek = modelOption(page, 'DeepSeek V4 Pro').locator('[data-brand="deepseek"] svg');
       assert.equal(
         await deepseek.evaluate(
@@ -112,49 +96,43 @@ try {
         ),
         true,
       );
-      holdSave = Promise.withResolvers();
+      const notice = page.getByText(/Your last model is no longer available/);
       await modelOption(page, 'Grok 4.3 Fast').click();
-      await modelPicker(page, 'Grok 4.3 Fast').waitFor();
-      assert.equal(await modelPicker(page, 'Grok 4.3 Fast').isDisabled(), true);
-      holdSave.resolve();
-      holdSave = null;
       await modelPickerSaved(page, 'Grok 4.3 Fast');
-      assert.equal(preferences.get('ada'), 'grok-fast');
       await page.reload();
       await modelPicker(page, 'Grok 4.3 Fast').waitFor();
-      assert.equal(await page.getByText(/Your last model is no longer available/).count(), 0);
+      assert.equal(await notice.count(), 0);
       await page.goto(`${origin}/other`);
-      await modelPicker(page, 'Grok 4.3 Fast').waitFor();
+      await modelPicker(page, defaultModel).waitFor();
+      assert.equal(await notice.count(), 0);
       userId = 'grace';
-      await page.reload();
+      await page.goto(`${origin}/acme`);
       await modelPicker(page, defaultModel).waitFor();
       userId = 'lin';
-      preferences.set('lin', 'retired-model');
       await page.reload();
+      await modelPicker(page, defaultModel).click();
+      await modelOption(page, 'Kimi K2.6').click();
+      await modelPickerSaved(page, 'Kimi K2.6');
+      items = catalog.filter(family => family.id !== 'kimi');
+      await page.goto(`${origin}/other`);
+      await modelPicker(page, defaultModel).waitFor();
+      assert.equal(await notice.count(), 0, 'A model never used in this workspace is not reported as lost');
+      await page.goto(`${origin}/acme`);
       await modelPicker(page, defaultModel).waitFor();
       await page
         .getByText('Your last model is no longer available. New messages use Claude Sonnet 5.', { exact: true })
         .waitFor();
       await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
-      await page.getByText(/Your last model is no longer available/).waitFor({ state: 'hidden' });
+      await notice.waitFor({ state: 'hidden' });
       await page.reload();
       await modelPicker(page, defaultModel).waitFor();
-      assert.equal(await page.getByText(/Your last model is no longer available/).count(), 0);
+      assert.equal(await notice.count(), 0);
+      items = catalog;
       userId = 'ada';
       await page.goto(`${origin}/acme`);
       await modelPicker(page, 'Grok 4.3 Fast').click();
-      saveStatus = 503;
       await modelOption(page, 'Claude Haiku 4.5').click();
       await modelPickerSaved(page, 'Claude Haiku 4.5');
-      assert.equal(await page.getByText(/Could not save your default model/).count(), 0);
-      assert.equal(await page.getByRole('button', { name: 'Retry saving default', exact: true }).count(), 0);
-      await modelPicker(page, 'Claude Haiku 4.5').waitFor();
-      assert.equal(preferences.get('ada'), 'grok-fast');
-      saveStatus = 200;
-      await modelPicker(page, 'Claude Haiku 4.5').click();
-      await modelOption(page, 'Claude Haiku 4.5').click();
-      await modelPickerSaved(page, 'Claude Haiku 4.5');
-      assert.equal(preferences.get('ada'), 'claude-haiku');
       await page.reload();
       await modelPicker(page, 'Claude Haiku 4.5').waitFor();
       const message = page.getByRole('textbox', { name: 'Message', exact: true });
@@ -188,12 +166,10 @@ try {
         .getByText('Your last model is no longer available. New messages use Claude Sonnet 5.', { exact: true })
         .waitFor();
       assert.equal(await message.innerText(), 'Keep this draft');
-      assert.equal(preferences.get('ada'), 'claude-haiku');
       items = catalog.filter(family => family.id !== 'claude-haiku');
       await notifyChange(page, workspace.id, userId, 'catalog');
       await modelPicker(page, 'Claude Haiku 4.5').waitFor({ state: 'hidden' });
       assert.equal(await page.getByText(/Claude Haiku 4.5/).count(), 0);
-      assert.equal(preferences.get('ada'), 'claude-haiku');
       userId = 'new-user';
       items = [];
       await page.goto(`${origin}/acme`);
@@ -207,7 +183,7 @@ try {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       await page.close();
       console.log(
-        `${mobile ? 'Mobile' : 'Desktop'} ${theme}: pricing, persisted user choice, workspace switching, account isolation, save recovery, unavailable preference, keyboard, search, loading, empty and retry passed.`,
+        `${mobile ? 'Mobile' : 'Desktop'} ${theme}: pricing, choice kept per workspace and person, unavailable choice, keyboard, search, loading, empty and retry passed.`,
       );
     }
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
@@ -232,7 +208,16 @@ try {
   });
   const first = '33333333-3333-4333-8333-333333333333';
   const second = '44444444-4444-4444-8444-444444444444';
+  let planFee = false;
   let subscriptions = [account(first, 'ada@example.com')];
+  const project = {
+    id: '55555555-5555-4555-8555-555555555555',
+    name: 'Launch',
+    instructions: '',
+    revision: 1,
+    archived: false,
+    manager: true,
+  };
   const sends = [];
   await page.route('**/v1/**', async route => {
     const request = route.request();
@@ -240,8 +225,12 @@ try {
     if (path.endsWith('/governance/me')) return route.fulfill({ json: membership });
     if (path.endsWith('/credits')) return route.fulfill({ json: credits });
     if (path.endsWith('/model-catalog'))
-      return route.fulfill({ json: { families: [planFamily, ...catalog], defaultChatFamilyId } });
+      return route.fulfill({
+        json: { families: [planFamily, ...catalog], defaultChatFamilyId, ...(planFee ? { planFee } : {}) },
+      });
     if (path.endsWith('/subscriptions')) return route.fulfill({ json: { subscriptions } });
+    if (path.endsWith('/projects')) return route.fulfill({ json: [project] });
+    if (path.endsWith(`/projects/${project.id}`)) return route.fulfill({ json: { project, members: [], files: [] } });
     if (request.method() === 'PUT' && /\/conversations\/[^/]+$/.test(path))
       return route.fulfill({ json: { id: path.split('/').at(-1) } });
     if (request.method() === 'PUT' && path.includes('/messages/')) {
@@ -252,7 +241,7 @@ try {
       path === '/v1/auth/get-session'
         ? {
             session: { id: 'fixture-plan', userId: 'plan' },
-            user: { id: 'plan', name: 'Ada', email: 'plan@example.com', lastModelFamilyId: 'chatgpt-astra' },
+            user: { id: 'plan', name: 'Ada', email: 'plan@example.com' },
           }
         : path === '/v1/workspaces'
           ? [workspace]
@@ -262,18 +251,43 @@ try {
     await route.fulfill({ json });
   });
   await page.goto(`${origin}/acme`);
+  await modelPicker(page, defaultModel).click();
+  await modelOption(page, 'GPT-6 Astra').first().click();
+  await page.getByRole('menu').getByText('ChatGPT plan', { exact: true }).click();
+  await modelPickerSaved(page, 'GPT-6 Astra');
+  await page.goto(`${origin}/acme/projects/${project.id}`);
+  await modelPicker(page, defaultModel).waitFor();
+  assert.equal(
+    await page.getByText(/Your last model is no longer available/).count(),
+    0,
+    'Projects never offer plan models, so a plan choice is not lost there',
+  );
+  await page.goto(`${origin}/acme`);
   const planTrigger = modelPicker(page, 'GPT-6 Astra');
   await planTrigger.waitFor();
   assert.equal((await planTrigger.innerText()).includes('ChatGPT plan'), false);
   await planTrigger.click();
   await modelOption(page, 'GPT-6 Astra').first().waitFor();
   await page.getByRole('menu').getByText('ChatGPT plan', { exact: true }).waitFor();
+  await page.getByText('Billed to your connected account', { exact: true }).waitFor();
   assert.equal(
     await page.getByRole('menu').evaluate(el => el.getBoundingClientRect().height <= 420),
     true,
     'model selector menu height is capped',
   );
   assert.equal(await page.getByText('ChatGPT account', { exact: true }).count(), 0);
+  await page.keyboard.press('Escape');
+  await page.goto(`${origin}/acme/settings/models?tab=chatgpt`);
+  await page.getByText(/^Use your ChatGPT plan .*, instead of workspace credits\.$/).waitFor();
+  planFee = true;
+  await page.reload();
+  await page
+    .getByText(/^Use your ChatGPT plan .*\. Each chat reply also costs a small fee in workspace credits\.$/)
+    .waitFor();
+  assert.equal(await page.getByText(/instead of workspace credits|no workspace credits/).count(), 0);
+  await page.goto(`${origin}/acme`);
+  await modelPicker(page, 'GPT-6 Astra').click();
+  await page.getByText('Billed to your connected account, plus a small credit fee', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   subscriptions = [account(first, 'ada@example.com'), account(second, 'ada@work.example')];
   await page.reload();

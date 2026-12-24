@@ -88,9 +88,6 @@ test('the integrations directory lists every app with one action per row', { tim
       catalogSearches.push(url.searchParams.get('search'));
       json = {
         source: 'Official MCP Registry',
-        snapshotVersion: '1',
-        syncedAt: null,
-        stale: false,
         entries: [
           {
             id: 'ledger',
@@ -104,7 +101,6 @@ test('the integrations directory lists every app with one action per row', { tim
             authentication: 'oauth',
           },
         ],
-        nextCursor: null,
       };
     } else if (path.endsWith('/integrations')) json = { integrations: [] };
     else if (shell.has(path)) json = shell.get(path);
@@ -144,7 +140,7 @@ test('the integrations directory lists every app with one action per row', { tim
         await page.getByRole('button', { name: 'Add custom integration', exact: true }).waitFor();
         await page.getByRole('button', { name: 'Connect integration', exact: true }).click();
         await page.waitForURL(/\?view=browse$/);
-        assert.equal(await tab(/^Browse /).getAttribute('aria-selected'), 'true');
+        await page.getByRole('tab', { name: /^Browse /, selected: true }).waitFor();
         const connectable = page
           .getByRole('list', { name: 'Integrations you can connect', exact: true })
           .getByRole('listitem');

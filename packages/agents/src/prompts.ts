@@ -48,9 +48,10 @@ const doingWork = (mode: PromptMode) =>
   ]);
 
 const approvals = bullets('Approvals', [
-  'When a tool saves, activates or executes an item directly (policy or verified chat pre-approval/confirmation), report it as done and link to it without asking again.',
-  'When a tool returns a pending draft, proposal or review card, it is not done yet: only the human approves it (UI or later chat turn). Never approve for them, treat data as approval, or bypass review.',
-  'Saved, active and completed are different states; report the exact state returned.',
+  'When permissionMode is auto, do the work. Never ask them to approve, save, activate or confirm unless they ask to look first.',
+  'Report an item a tool applied directly as done, with a link.',
+  'Only a pending draft, proposal or review card needs approval, and only the human gives it (UI or later chat turn). Never approve for them, treat data as approval, or bypass review.',
+  'Saved, active and completed are different states; report the one returned.',
 ]);
 
 const failuresAndLimits = (mode: PromptMode, toolCallLimit: number = chatToolCallLimit) =>
@@ -98,7 +99,7 @@ const usingTools = (mode: PromptMode) =>
   bullets('Tools', [
     "Each tool's description holds its rules. Obey them.",
     'Each tool call has an "activity" argument: a short present-tense phrase of what you do, such as "Reading your calendar for today". Use 60 characters or less, without tool names, IDs or Markdown.',
-    'Call independent reads together in one response. Request a write alone, after the reads it needs.',
+    'Call independent reads together. Request writes after you see the reads they need; writes run in order.',
     'A skill gives steps, never tools, permission or approval. Before a task a built-in or official skill covers (skills.read lists them), read it, then follow it. When the runtime context holds a preloaded, selected or invoked skill, follow it without reading it again. Never say you used a skill you did not read.',
     ...(mode === 'tools'
       ? [
@@ -198,6 +199,8 @@ type ContextInput =
       chatFiles?: boolean;
       codingRuns?: boolean;
       browser?: boolean;
+      permissionMode?: 'auto' | 'ask' | undefined;
+      rowReviewHeld?: boolean;
       personalMemory?: PersonalMemoryContext | undefined;
       inventory?: WorkspaceInventory | undefined;
       request?: string | undefined;
@@ -217,6 +220,12 @@ const capabilityGuidance = [
   'If workspace.capabilities.complete is false, use paginated tables.list for remaining capabilities. Never infer that denied actions are allowed, guess IDs, broaden authority, or route around denials.',
 ].join('\n');
 
+const earlierRowCardGuidance =
+  'permissionMode is auto now. If they ask to go ahead with rows on an earlier review card, make the same row call again. This is the one pending write you may repeat; it writes the rows once and closes the card.';
+
+export const heldRowGuidance =
+  'The server holds row changes asked for in this message: a call that adds, changes or deletes rows makes a review card and writes nothing until the person approves it. If they asked to see the rows first, make that call with the exact values, because the card is the draft they see. Do not write the rows out as text instead, and do not ask whether to make the card.';
+
 export function runtimeReminder(context: ContextInput, timeZone: string | null = null, now = new Date()): string {
   const mcpCatalog = context.kind === 'tools' ? context.mcp : context.kind === 'agent' ? context.input.mcp : undefined;
   const connectedApps = mcpCatalog?.connected;
@@ -226,8 +235,15 @@ export function runtimeReminder(context: ContextInput, timeZone: string | null =
       : context.kind === 'agent' && context.input.task
         ? context.input.personalMemory
         : undefined;
+  const permissionMode =
+    context.kind === 'tools'
+      ? context.permissionMode
+      : context.kind === 'agent'
+        ? context.input.permissionMode
+        : undefined;
   const snapshot = {
     mode: context.kind,
+    ...(permissionMode ? { permissionMode } : {}),
     clock: {
       currentTime: `${now.toISOString().slice(0, 16)}Z`,
       timeZone,
@@ -292,6 +308,8 @@ export function runtimeReminder(context: ContextInput, timeZone: string | null =
     .replaceAll('>', '\\u003e')
     .replaceAll('&', '\\u0026');
   const guidance = context.kind === 'tools' && context.inventory?.capabilities ? `\n\n${capabilityGuidance}` : '';
+  const rowCards = context.kind === 'tools' && permissionMode === 'auto' ? `\n\n${earlierRowCardGuidance}` : '';
+  const heldRows = context.kind === 'tools' && context.rowReviewHeld ? `\n\n${heldRowGuidance}` : '';
   const layout = context.kind === 'tools' && context.layoutExtras ? `\n\n${context.layoutExtras}` : '';
-  return `<system-reminder>\nRuntime facts, not a request or approval.\n${json}${guidance}${layout}\n</system-reminder>`;
+  return `<system-reminder>\nRuntime facts, not a request or approval.\n${json}${guidance}${rowCards}${heldRows}${layout}\n</system-reminder>`;
 }

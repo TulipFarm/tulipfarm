@@ -179,12 +179,6 @@ test('magic links create a session, reject replay and expiry, and sign out', asy
     }
     assert.equal((await request('/update-user', { name: '  Updated name  ' }, cookie)).status, 200);
     assert.equal((await (await request('/get-session', undefined, cookie)).json()).user.name, 'Updated name');
-    assert.equal((await request('/update-user', { lastModelFamilyId: 'grok-fast' }, cookie)).status, 200);
-    assert.equal((await (await request('/get-session', undefined, cookie)).json()).user.lastModelFamilyId, 'grok-fast');
-    for (const lastModelFamilyId of ['not-a-model', '', 'a'.repeat(200), 42]) {
-      assert.equal((await request('/update-user', { lastModelFamilyId }, cookie)).status, 400);
-    }
-    assert.equal((await (await request('/get-session', undefined, cookie)).json()).user.lastModelFamilyId, 'grok-fast');
     const replay = await auth.handler(new Request(url));
     assert.equal(new URL(replay.headers.get('location')).searchParams.get('error'), 'INVALID_TOKEN');
     const signOut = await request('/sign-out', {}, cookie);
@@ -192,7 +186,6 @@ test('magic links create a session, reject replay and expiry, and sign out', asy
     assert.deepEqual((await view()).json(), { authenticated: false, user: null, appUrl: `${origin}/` });
     assert.equal(await (await request('/get-session', undefined, cookie)).json(), null);
     assert.equal((await request('/update-user', { name: 'Signed out' }, cookie)).status, 401);
-    assert.equal((await request('/update-user', { lastModelFamilyId: 'claude-opus' }, cookie)).status, 401);
 
     await request('/sign-in/magic-link', { email, callbackURL: `${origin}/example` });
     await pool.query(
@@ -207,34 +200,6 @@ test('magic links create a session, reject replay and expiry, and sign out', asy
     assert.equal((await auth.handler(new Request(unsafe))).status, 403);
     const existing = await auth.handler(new Request(sent[2].url));
     assert.equal(existing.headers.get('location'), `${origin}/example`);
-    const returningCookie = existing.headers
-      .getSetCookie()
-      .map(value => value.split(';')[0])
-      .join('; ');
-    assert.equal(
-      (await (await request('/get-session', undefined, returningCookie)).json()).user.lastModelFamilyId,
-      'grok-fast',
-    );
-    await request('/sign-in/magic-link', { email: `other-${email}`, name: 'Other user', callbackURL: origin });
-    const other = await auth.handler(new Request(sent[3].url));
-    const otherCookie = other.headers
-      .getSetCookie()
-      .map(value => value.split(';')[0])
-      .join('; ');
-    assert.equal((await (await request('/get-session', undefined, otherCookie)).json()).user.lastModelFamilyId, null);
-    assert.equal(
-      (await request('/update-user', { lastModelFamilyId: 'claude-opus', userId: session.user.id }, otherCookie))
-        .status,
-      200,
-    );
-    assert.equal(
-      (await (await request('/get-session', undefined, returningCookie)).json()).user.lastModelFamilyId,
-      'grok-fast',
-    );
-    assert.equal(
-      (await (await request('/get-session', undefined, otherCookie)).json()).user.lastModelFamilyId,
-      'claude-opus',
-    );
     assert.equal((await pool.query('SELECT id FROM users WHERE email = $1', [email])).rowCount, 1);
   } finally {
     await pool.query("DELETE FROM verifications WHERE value::jsonb->>'email' = $1", [email]);

@@ -16,6 +16,7 @@ import {
   AccessDenied,
   currentMember,
   definitionGrantPredicate,
+  humanTableGrantPredicate,
   type HumanActor,
   lockAndResolveHuman,
   requireTablePermission,
@@ -50,6 +51,7 @@ import {
   taskRoleSchema,
   taskSharingInputSchema,
   taskSharingSchema,
+  visibleTaskSqlPredicate,
 } from '@tulipfarm/tables/task-privacy';
 import { resolveTaskWaitingRecipients } from './escalation-recipients.ts';
 import {
@@ -203,6 +205,7 @@ export type TaskKeys = z.infer<typeof taskKeysSchema>;
 export { reminderSchema, remindersSchema, TaskReminderError };
 export { reminderInputSchema } from './task-reminders.ts';
 
+export const mentionableSchema = z.object({ membershipIds: z.array(z.uuid()) });
 export const commentInputSchema = z.strictObject({
   body: z.string().trim().min(1),
   mentions: z.array(z.uuid()).max(50).default([]),
@@ -423,6 +426,29 @@ export async function requireRow(tx: AgentTransaction, actor: HumanActor, tableI
   if (!(await privateTaskVisible(tx, actor.membershipId, tableId, rowId))) throw new AccessDenied();
 }
 
+async function rowReaders(
+  tx: AgentTransaction,
+  tableId: string,
+  rowId: string,
+  among: readonly string[] | null = null,
+): Promise<string[]> {
+  const granted = await humanTableGrantPredicate(tx, {
+    membershipId: 'm.id',
+    assetId: '$1::uuid',
+    permissions: `ARRAY['table.row.read']`,
+  });
+  const visible = (await visibleTaskSqlPredicate(tx, '$1::uuid', 'm.id')) ?? 'true';
+  return (
+    await tx.client.query(
+      `SELECT m.id FROM ${relation(tx, 'tf_memberships')} m
+        WHERE m.removed_at IS NULL AND ($3::uuid[] IS NULL OR m.id=ANY($3)) AND (m.role='admin' OR ${granted})
+          AND EXISTS (SELECT 1 FROM (SELECT $2::uuid AS id) target WHERE ${visible})
+        ORDER BY m.id`,
+      [tableId, rowId, among],
+    )
+  ).rows.map(row => row.id);
+}
+
 async function threadEvent(
   tx: AgentTransaction,
   actor: HumanActor,
@@ -621,25 +647,13 @@ async function notifyMentions(
   itemId: string,
   mentions: readonly string[],
 ) {
-  const members = (
-    await tx.client.query(
-      `SELECT id,user_id FROM ${relation(tx, 'tf_memberships')} WHERE id=ANY($1::uuid[]) AND removed_at IS NULL AND id<>$2`,
-      [mentions, actor.membershipId],
-    )
-  ).rows;
-  for (const member of members) {
-    const reader: HumanActor = { kind: 'human', userId: member.user_id, membershipId: member.id };
-    const readable = await requireTablePermission(tx, reader, tableId, 'table.row.read').then(
-      () => true,
-      () => false,
-    );
-    if (!readable) continue;
-    if (!(await privateTaskVisible(tx, member.id, tableId, rowId))) continue;
-    await tx.client.query(
-      `INSERT INTO ${relation(tx, 'tf_inbox_items')}(id,membership_id,kind,table_id,row_id,source_id,summary) VALUES($1,$2,'mention',$3,$4,$5,'You were mentioned in a comment') ON CONFLICT DO NOTHING`,
-      [randomUUID(), member.id, tableId, rowId, itemId],
-    );
-  }
+  await tx.client.query(
+    `INSERT INTO ${relation(tx, 'tf_inbox_items')} AS item(id,membership_id,kind,table_id,row_id,source_id,summary)
+      SELECT gen_random_uuid(),mentioned.id,'mention',$2,$3,$4,'You were mentioned in a comment'
+        FROM unnest($1::uuid[]) AS mentioned(id) WHERE mentioned.id<>$5
+      ON CONFLICT (membership_id,kind,source_id) DO UPDATE SET resolved_at=NULL WHERE item.resolved_at IS NOT NULL`,
+    [mentions, tableId, rowId, itemId, actor.membershipId],
+  );
 }
 
 type Runtime = {
@@ -856,6 +870,12 @@ export function createRowWork(
         return readThread(tx, actor, tableId, rowId);
       }),
 
+    mentionable: (workspaceId: string, userId: string, tableId: string, rowId: string) =>
+      as(workspaceId, userId, async (tx, actor) => {
+        await requireRow(tx, actor, tableId, rowId);
+        return { membershipIds: await rowReaders(tx, tableId, rowId) };
+      }),
+
     comment: (
       workspaceId: string,
       userId: string,
@@ -890,11 +910,29 @@ export function createRowWork(
           removed.push(...change.removed);
           await deliverRowFiles(tx, tableId, rowId, actor.membershipId, change.added);
         }
+        const mentions = await rowReaders(tx, tableId, rowId, input.mentions);
+        const previous: string[] = (
+          await tx.client.query(`SELECT mentions FROM ${relation(tx, 'tf_row_thread_items')} WHERE id=$1 FOR UPDATE`, [
+            itemId,
+          ])
+        ).rows[0].mentions;
         await tx.client.query(
           `UPDATE ${relation(tx, 'tf_row_thread_items')} SET body=$2,mentions=$3,edited_at=clock_timestamp() WHERE id=$1`,
-          [itemId, input.body, input.mentions],
+          [itemId, input.body, mentions],
         );
-        await notifyMentions(tx, actor, tableId, rowId, itemId, input.mentions);
+        await tx.client.query(
+          `UPDATE ${relation(tx, 'tf_inbox_items')} SET resolved_at=clock_timestamp()
+            WHERE kind='mention' AND source_id=$1 AND resolved_at IS NULL AND NOT membership_id=ANY($2::uuid[])`,
+          [itemId, mentions],
+        );
+        await notifyMentions(
+          tx,
+          actor,
+          tableId,
+          rowId,
+          itemId,
+          mentions.filter(id => !previous.includes(id)),
+        );
         return readThread(tx, actor, tableId, rowId);
       }),
 
@@ -1486,13 +1524,14 @@ export async function postComment(
   authorAgentId?: string,
 ) {
   await requireRowWrite(tx, actor, tableId, rowId);
+  const mentions = await rowReaders(tx, tableId, rowId, input.mentions);
   await tx.client.query(
     `INSERT INTO ${relation(tx, 'tf_row_thread_items')}(id,table_id,row_id,kind,author_membership_id,author_agent_id,body,mentions) VALUES($1,$2,$3,'comment',$4,$5,$6,$7)`,
-    [id, tableId, rowId, authorAgentId ? null : actor.membershipId, authorAgentId ?? null, input.body, input.mentions],
+    [id, tableId, rowId, authorAgentId ? null : actor.membershipId, authorAgentId ?? null, input.body, mentions],
   );
   if (!authorAgentId) await autoWatchTask(tx, tableId, rowId, actor.membershipId, 'commented');
   await setRowAttachments(tx, actor.membershipId, { tableId, rowId, itemId: id }, input.attachmentIds);
-  await notifyMentions(tx, actor, tableId, rowId, id, input.mentions);
+  await notifyMentions(tx, actor, tableId, rowId, id, mentions);
   await deliverComment(tx, tableId, rowId, actor.membershipId, input.body, input.attachmentIds, authorAgentId);
   await stopReminders(tx, tableId, rowId, 'commented', actor.membershipId);
   return id;

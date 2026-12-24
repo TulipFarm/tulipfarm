@@ -124,7 +124,9 @@ test('exhausted provider failures retain a safe diagnostic reason in history', a
         );
     }
     const history = await f.store.history(w.id, w.userId, chatId);
-    assert.deepEqual(history.messages[0].turn, {
+    const { stats, ...turn } = history.messages[0].turn;
+    assert.ok(stats.durationMs >= 0);
+    assert.deepEqual(turn, {
       id: sent.turnId,
       status: 'failed',
       generation: 5,
@@ -214,7 +216,9 @@ test('unfinished replies stop automatic retries and permit explicit recovery wit
     assert.equal(calls, 1);
     const history = await f.store.history(w.id, w.userId, chatId);
     assert.equal(history.messages.length, 1, 'no empty promise is published as an answer');
-    assert.deepEqual(history.messages[0].turn, {
+    const { stats, ...turn } = history.messages[0].turn;
+    assert.ok(stats.durationMs >= 0);
+    assert.deepEqual(turn, {
       id: sent.turnId,
       status: 'failed',
       generation: 1,
@@ -267,13 +271,14 @@ test('model failures another attempt cannot fix end the reply at once; transient
       'model-refusal',
       'model-invalid-request',
       'model-output-limit',
+      'model-timeout',
     ]) {
       const { outcome, turn } = await reply(failure);
       assert.equal(outcome, 'failed', failure);
       assert.equal(turn.status, 'failed', failure);
       assert.equal(turn.errorCode, failure, failure);
     }
-    for (const failure of ['model-unavailable', 'model-rate-limit', 'model-timeout', 'model-transport']) {
+    for (const failure of ['model-unavailable', 'model-rate-limit', 'model-transport']) {
       const { outcome, turn } = await reply(failure);
       assert.equal(outcome, 'retry', failure);
       assert.equal(turn.status, 'queued', failure);

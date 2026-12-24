@@ -22,6 +22,7 @@ import {
   type ProviderData,
 } from '@/lib/atlassian';
 import { initialFields, operationDefinitions, operationKinds, parseOperation } from './operation-fields';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { ProviderResult } from './result';
 import {
   useAtlassianRecovery,
@@ -30,16 +31,17 @@ import {
   useIntegrationChanges,
 } from '@/features/integrations/queries';
 
+type ReviewState = {
+  kind: 'review';
+  request: ProposalRequest | null;
+  proposal: Proposal;
+  executionAttempted: boolean;
+  decisionUncertain: boolean;
+};
 type WriteState =
   | { kind: 'draft' }
   | { kind: 'proposal-pending' | 'proposal-uncertain' | 'proposal-rejected'; request: ProposalRequest }
-  | {
-      kind: 'review';
-      request: ProposalRequest | null;
-      proposal: Proposal;
-      executionAttempted: boolean;
-      decisionUncertain: boolean;
-    };
+  | ReviewState;
 type ReadState = { kind: 'idle' } | { kind: 'loading' } | { kind: 'error' } | { kind: 'result'; data: ProviderData };
 
 export function Operations({
@@ -61,6 +63,7 @@ export function Operations({
   const [write, setWrite] = useState<WriteState>({ kind: 'draft' });
   const recover = useAtlassianRecovery(workspaceId);
   const changes = useIntegrationChanges();
+  const mode = useAutoReview(workspaceId);
   const review = useAtlassianProposal(
     workspaceId,
     write.kind === 'review' ? write.proposal.id : '',
@@ -128,20 +131,36 @@ export function Operations({
       setBusy(null);
     }
   }
+  async function send(current: ReviewState) {
+    setWrite({ ...current, executionAttempted: true });
+    const receipt = await atlassianApi.execute(workspaceId, current.proposal.id);
+    await changes.content('atlassian');
+    setWrite({ ...current, executionAttempted: true, proposal: { ...current.proposal, receipt } });
+  }
   async function propose(request: ProposalRequest) {
     const recovering = write.kind === 'proposal-uncertain';
+    let saved: ReviewState;
     setWrite({ kind: 'proposal-pending', request });
     try {
       const proposal = await atlassianApi.propose(workspaceId, request);
       await changes.content('atlassian');
-      setWrite({ kind: 'review', request, proposal, executionAttempted: false, decisionUncertain: false });
+      const current: ReviewState = {
+        kind: 'review',
+        request,
+        proposal,
+        executionAttempted: false,
+        decisionUncertain: false,
+      };
+      setWrite(current);
+      saved = current;
     } catch (error) {
       setWrite({ kind: rejected(error) && !recovering ? 'proposal-rejected' : 'proposal-uncertain', request });
       throw error;
     }
+    if (mode.auto && !saved.proposal.decision && !saved.proposal.receipt) await send(saved);
   }
   function submit() {
-    if (!allowed || lock.current || write.kind !== 'draft') return;
+    if (!allowed || mode.loading || lock.current || write.kind !== 'draft') return;
     const parsed = parseOperation(kind, values, included);
     if (!parsed.success) {
       const fields = Object.fromEntries(
@@ -154,7 +173,7 @@ export function Operations({
     setErrors({});
     if (isWrite(parsed.data)) {
       const request = { commandId: crypto.randomUUID(), sourceId, operation: parsed.data };
-      void run('Preparing review', () => propose(request));
+      void run(mode.auto ? 'Running action' : 'Preparing review', () => propose(request));
     } else {
       const input = { sourceId, operation: parsed.data };
       if (JSON.stringify(input) === JSON.stringify(readInput)) void operationRead.refresh();
@@ -188,16 +207,11 @@ export function Operations({
       write.kind !== 'review' ||
       write.executionAttempted ||
       write.proposal.receipt ||
-      write.proposal.decision !== 'approve'
+      !(write.proposal.decision === 'approve' || (mode.auto && !write.proposal.decision))
     )
       return;
     const current = write;
-    void run('Executing approved action', async () => {
-      setWrite({ ...current, executionAttempted: true });
-      const receipt = await atlassianApi.execute(workspaceId, current.proposal.id);
-      await changes.content('atlassian');
-      setWrite({ ...current, executionAttempted: true, proposal: { ...current.proposal, receipt } });
-    });
+    void run(mode.auto ? 'Running action' : 'Executing approved action', () => send(current));
   }
   const proposal = write.kind === 'review' ? write.proposal : null;
   const receipt = proposal?.receipt;
@@ -222,7 +236,7 @@ export function Operations({
           review.state.kind === 'loading' ? 'loading' : review.state.kind === 'unavailable' ? 'unavailable' : 'error'
         }
         title="Checking saved action"
-        description="The private review is hidden until its current access and saved status are confirmed."
+        description={`The ${mode.auto ? 'saved action' : 'private review'} is hidden until its current access and saved status are confirmed.`}
       >
         <Button variant="outline" disabled={review.busy} onClick={() => void review.refresh()}>
           Check saved receipt
@@ -235,7 +249,9 @@ export function Operations({
         Run an operation
       </h3>
       <p className="text-muted-foreground">
-        Search and read run immediately. Writes require a saved review, your decision, and a separate execution action.
+        {mode.auto
+          ? 'Search, read and write run when you submit. Each write is saved with a receipt.'
+          : 'Search and read run immediately. Writes require a saved review, your decision, and a separate execution action.'}
       </p>
       <form
         className="space-y-4"
@@ -361,12 +377,23 @@ export function Operations({
             configuration above.
           </p>
         )}
-        {kind.endsWith('.delete') && <p>Deletion is permanent. Review the exact object ID before approving.</p>}
+        {kind.endsWith('.delete') && (
+          <p>
+            Deletion is permanent.{' '}
+            {mode.auto
+              ? 'Check the exact object ID before you submit.'
+              : 'Review the exact object ID before approving.'}
+          </p>
+        )}
         {kind === 'confluence.trash' && (
           <p>This moves a current page to trash. It does not purge pages or discard drafts.</p>
         )}
         <Button type="submit" disabled={!allowed || busy !== null || write.kind !== 'draft'} aria-busy={busy !== null}>
-          {writeKind ? 'Prepare write review' : read.kind === 'error' ? 'Retry read' : definition.label}
+          {writeKind && !mode.auto
+            ? 'Prepare write review'
+            : !writeKind && read.kind === 'error'
+              ? 'Retry read'
+              : definition.label}
         </Button>
       </form>
       {busy && <p role="status">{busy}…</p>}
@@ -412,18 +439,19 @@ export function Operations({
           {write.kind === 'proposal-uncertain' && (
             <div className="space-y-3">
               <p>
-                The proposal response is unconfirmed. Recovering repeats only the original proposal request with the
-                same command ID and fields. It never executes the action.
+                {mode.auto
+                  ? 'The response is unconfirmed. Trying again sends the same command ID and fields. It runs at most once.'
+                  : 'The proposal response is unconfirmed. Recovering repeats only the original proposal request with the same command ID and fields. It never executes the action.'}
               </p>
               <Button
                 variant="outline"
                 disabled={busy !== null || !available}
                 onClick={() => {
                   const request = write.request;
-                  void run('Recovering original review', () => propose(request));
+                  void run(mode.auto ? 'Running action' : 'Recovering original review', () => propose(request));
                 }}
               >
-                Recover original review
+                {mode.auto ? 'Try again' : 'Recover original review'}
               </Button>
             </div>
           )}
@@ -441,13 +469,16 @@ export function Operations({
           {write.kind === 'review' && (
             <section
               className="min-w-0 space-y-4 rounded-lg border border-border p-4"
-              aria-label="Immutable write review"
+              aria-label={mode.auto ? 'Saved action' : 'Immutable write review'}
             >
               {review.error && (
-                <p role="alert">The saved action could not refresh. Check its receipt before approving or executing.</p>
+                <p role="alert">
+                  The saved action could not refresh. Check its receipt before{' '}
+                  {mode.auto ? 'running it' : 'approving or executing'}.
+                </p>
               )}
               <h4 ref={heading} tabIndex={-1} className="sr-only">
-                Review saved action
+                {mode.auto ? 'Saved action details' : 'Review saved action'}
               </h4>
               <ResultCard
                 title={`${operationDefinitions[write.proposal.operation.kind].label} on ${write.proposal.source.name}`}
@@ -464,10 +495,14 @@ export function Operations({
                           : write.proposal.decision === 'reject'
                             ? 'Action rejected'
                             : expired
-                              ? 'Review expired'
+                              ? mode.auto
+                                ? 'Expired'
+                                : 'Review expired'
                               : write.proposal.decision === 'approve'
                                 ? 'Approved · Not executed yet'
-                                : 'Waiting for review'
+                                : mode.auto
+                                  ? 'Not run yet'
+                                  : 'Waiting for review'
                 }
                 state={
                   receipt?.status === 'succeeded'
@@ -533,17 +568,26 @@ export function Operations({
                   {JSON.stringify(write.proposal.operation, null, 2)}
                 </pre>
               </Disclosure>
-              <p>These saved fields cannot be edited. Approval authorizes only this exact action.</p>
+              <p>
+                {mode.auto
+                  ? 'These saved fields cannot be edited.'
+                  : 'These saved fields cannot be edited. Approval authorizes only this exact action.'}
+              </p>
               {expired && (
-                <p role="status">This review has expired. Check the saved receipt before preparing another action.</p>
+                <p role="status">
+                  This {mode.auto ? 'saved action' : 'review'} has expired. Check the saved receipt before preparing
+                  another action.
+                </p>
               )}
-              {!write.proposal.decision && (
+              {!write.proposal.decision && !receipt && !write.executionAttempted && (
                 <div className="flex flex-wrap gap-2">
                   <Button
-                    disabled={busy !== null || !available || reviewBlocked || expired || write.decisionUncertain}
-                    onClick={() => decide('approve')}
+                    disabled={
+                      busy !== null || !available || reviewBlocked || expired || write.decisionUncertain || mode.loading
+                    }
+                    onClick={() => (mode.auto ? execute() : decide('approve'))}
                   >
-                    Approve exact action
+                    {mode.auto ? 'Run action' : 'Approve exact action'}
                   </Button>
                   <Button
                     variant="outline"

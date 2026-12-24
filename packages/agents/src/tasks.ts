@@ -8,6 +8,8 @@ import {
   AccessDenied,
   canAccessAsset,
   deferRemoteSourceChecks,
+  SourceAuthorizationUnavailable,
+  withoutRemoteSourceChecks,
   githubTaskContext,
   type HumanActor,
   lockAndResolveHuman,
@@ -68,7 +70,7 @@ import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-read
 const columns = (tx: AgentTransaction) =>
   `id, agent_id AS "agentId", activation_id AS "activationId", definition_revision AS "definitionRevision", parent_task_id AS "parentTaskId", delegation_depth AS "delegationDepth", delegation_tools AS "delegationTools", skills, scope, limits, flow_id AS "flowId", generation, status, pause_reason AS "pauseReason", ${recordsTaskFailure(tx) ? 'failure_reason' : 'NULL::text'} AS "failureReason", active_milliseconds::text AS "activeMilliseconds", tool_calls AS "toolCalls", created_at::text AS "createdAt", CASE WHEN status='waiting-approval' AND EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_task_runs')} b JOIN ${relation(tx, 'tf_agent_tool_calls')} c ON c.run_id=b.run_id WHERE b.task_id=${relation(tx, 'tf_agent_tasks')}.id AND b.generation=${relation(tx, 'tf_agent_tasks')}.generation AND c.status='waiting' AND c.call->>'tool'='browser.handoff') THEN 'browser' END AS "waitingOn"`;
 const storedSchema = taskSummarySchema
-  .omit({ cost: true, agentLifecycle: true })
+  .omit({ cost: true, agentLifecycle: true, historyAvailable: true })
   .extend({ delegationTools: z.array(toolNameSchema).nullable() });
 type Task = z.infer<typeof storedSchema>;
 type Sources = z.infer<typeof taskSourcesSchema>;
@@ -390,7 +392,6 @@ export function createAgentTasks(
     return {
       toolCalls: Math.min(limits.toolCalls, configured.toolCalls),
       activeMilliseconds: Math.min(limits.activeMilliseconds, configured.activeMilliseconds),
-      credits: Math.min(limits.credits, configured.credits),
     };
   }
   async function insert(
@@ -510,7 +511,10 @@ export function createAgentTasks(
           journey: assignmentTable ? { tableId: assignmentTable } : input.journey,
           typed: options.ownerTyped === true && !knowledgeOrigin,
           scope,
-          limits: await clampLimits(tx, input.agentId, input.limits),
+          limits: {
+            ...(await clampLimits(tx, input.agentId, input.limits)),
+            ...(assignmentTable ? { credits: input.limits.credits } : {}),
+          },
           sources,
           ...(subagent
             ? {
@@ -651,27 +655,27 @@ export function createAgentTasks(
       }
       const scope = scopeSchema.parse(permittedScope);
       const limits = await clampLimits(tx, input.agentId, input.limits);
-      const spent = z
-        .object({ amount: z.string() })
-        .parse(
-          (
-            await tx.client.query(
-              `SELECT COALESCE(sum(COALESCE(charged,reserved)),0)::text AS amount FROM ${relation(tx, 'tf_credit_usage')} WHERE flow_id=$1`,
-              [parent.flowId],
-            )
-          ).rows[0],
-        );
-      const knowledge = await knowledgeTaskUsage(tx, parent.flowId);
-      const spentPico = BigInt(spent.amount) + BigInt(knowledge.known) + BigInt(knowledge.held);
-      const creditUnit = 1000000000000n;
-      const availableCredits = Number((BigInt(parent.limits.credits) * creditUnit - spentPico) / creditUnit);
-      const childCreditBudget = Math.min(limits.credits, availableCredits);
-      if (childCreditBudget < 1) throw new AgentTaskError('task-limit');
-      const cumulativeCreditLimit = Math.min(parent.limits.credits, Number(spentPico / creditUnit) + childCreditBudget);
+      const ceiling = parent.limits.credits;
+      if (ceiling !== undefined) {
+        const spent = z
+          .object({ amount: z.string() })
+          .parse(
+            (
+              await tx.client.query(
+                `SELECT COALESCE(sum(COALESCE(charged,reserved)),0)::text AS amount FROM ${relation(tx, 'tf_credit_usage')} WHERE flow_id=$1`,
+                [parent.flowId],
+              )
+            ).rows[0],
+          );
+        const knowledge = await knowledgeTaskUsage(tx, parent.flowId);
+        const spentPico = BigInt(spent.amount) + BigInt(knowledge.known) + BigInt(knowledge.held);
+        const creditUnit = 1000000000000n;
+        if (BigInt(ceiling) * creditUnit - spentPico < creditUnit) throw new AgentTaskError('task-limit');
+      }
       const task = await insert(tx, actor, activation, {
         agentId: input.agentId,
         scope,
-        limits: { ...limits, credits: cumulativeCreditLimit },
+        limits: { ...limits, credits: ceiling },
         text: input.text,
         sources: [
           {
@@ -749,7 +753,10 @@ export function createAgentTasks(
       if (task.status !== 'completed') throw new AgentTaskError('task-not-completed');
       await requireCapacity(tx, actor);
       await eligible(tx, actor, task.agentId, task.activationId);
-      const limits = await clampLimits(tx, task.agentId, task.limits);
+      const limits = {
+        ...(await clampLimits(tx, task.agentId, task.limits)),
+        ...(options.ownerTyped === true ? {} : { credits: task.limits.credits }),
+      };
       const last = z
         .number()
         .parse(
@@ -820,10 +827,10 @@ export function createAgentTasks(
             ).rows[0],
           );
         if (!candidate || candidate.status !== 'waiting-clarification') throw new AccessDenied();
-        const linkedRow = (await relationInstalled(tx.client, relation(tx, 'tf_row_assignments')))
+        const linkedRow = (await relationInstalled(tx.client, relation(tx, 'tf_row_assignment_runs')))
           ? (
               await tx.client.query<{ table_id: string; row_id: string }>(
-                `SELECT table_id, row_id FROM ${relation(tx, 'tf_row_assignments')} WHERE current_task_id=$1 OR last_task_id=$1 LIMIT 1`,
+                `SELECT table_id, row_id FROM ${relation(tx, 'tf_row_assignment_runs')} WHERE task_id=$1`,
                 [id],
               )
             ).rows[0]
@@ -880,11 +887,15 @@ export function createAgentTasks(
       if (
         input.limits &&
         (input.limits.toolCalls < task.limits.toolCalls ||
-          input.limits.activeMilliseconds < task.limits.activeMilliseconds ||
-          input.limits.credits < task.limits.credits)
+          input.limits.activeMilliseconds < task.limits.activeMilliseconds)
       )
         throw new AgentTaskError('continuation-conflict');
-      const limits = await clampLimits(tx, task.agentId, input.limits ?? task.limits);
+      const limits = {
+        ...(await clampLimits(tx, task.agentId, input.limits ?? task.limits)),
+        ...(options.ownerTyped === true && task.status !== 'waiting-clarification'
+          ? {}
+          : { credits: task.limits.credits }),
+      };
       const changed = await tx.client.query(
         `UPDATE ${relation(tx, 'tf_agent_tasks')} SET status='pending',limits=$2 WHERE id=$1 AND status IS DISTINCT FROM 'pending'`,
         [id, limits],
@@ -1048,7 +1059,10 @@ export function createAgentTasks(
         if (matched.length > query.limit) break;
       }
       const tasks = [];
-      for (const row of matched.slice(0, query.limit)) tasks.push(await summary(tx, row));
+      for (const row of matched.slice(0, query.limit)) {
+        const historyAvailable = await historyReadable(tx, actor, row.id);
+        tasks.push({ ...(await summary(tx, row)), ...(historyAvailable === undefined ? {} : { historyAvailable }) });
+      }
       const last =
         matched.length > query.limit ? matched[query.limit - 1] : rows.length === scanLimit ? rows.at(-1) : null;
       return {
@@ -1063,6 +1077,16 @@ export function createAgentTasks(
     id = uuidSchema.parse(id);
     const query = taskHistoryQuerySchema.parse(value);
     return reader(workspaceId, user, (tx, actor) => readHistory(tx, actor, id, query));
+  }
+  async function historyReadable(tx: AgentTransaction, actor: HumanActor, id: string) {
+    try {
+      await withoutRemoteSourceChecks(() => readHistory(tx, actor, id, taskHistoryQuerySchema.parse({})));
+      return true;
+    } catch (error) {
+      if (error instanceof SourceAuthorizationUnavailable) return undefined;
+      if (error instanceof AccessDenied) return false;
+      throw error;
+    }
   }
   async function readHistory(
     tx: AgentTransaction,

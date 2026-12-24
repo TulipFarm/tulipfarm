@@ -26,6 +26,7 @@ function runtimeForTurn(turn: { prompt: string; mode?: 'default' | 'planning'; c
     transaction: async (_wsId: string, _compat: unknown, fn: (tx: unknown) => Promise<unknown>) => {
       const tx = {
         schema: 'ws_test',
+        commonVersion: 112,
         client: {
           query: async (sql: string) => {
             if (sql.includes('tf_conversation_turns')) {

@@ -178,7 +178,7 @@ function planningFixture() {
     updatedAt: workspace.createdAt,
     outcome: verified ? 'completed' : blocked ? 'waiting' : 'active',
     pause: null,
-    budget: { toolCalls: 300, activeMilliseconds: 1800000, credits: 300 },
+    budget: { toolCalls: 300, activeMilliseconds: 1800000 },
     specialists: [],
     counts: {
       total: 5,

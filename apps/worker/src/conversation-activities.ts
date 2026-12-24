@@ -68,7 +68,7 @@ import {
   type ConversationModel,
 } from './conversation-model.ts';
 import { pausedFamilyReplacement } from '@tulipfarm/agents/model-policy';
-import { hasMcpDerivedSources, withMcpSourceContext } from '@tulipfarm/access';
+import { hasMcpDerivedSources, mcpSourceRunner } from '@tulipfarm/access';
 import { withKnowledgeSourceAuthorization } from '@tulipfarm/knowledge';
 import type { ChatFiles, KnowledgeToolsFactory } from '@tulipfarm/agents/tools';
 import { createKnowledgeTools } from './knowledge-tools-composition.ts';
@@ -82,7 +82,6 @@ import { workspaceMcpFromEnvironment } from './workspace-mcp-composition.ts';
 import type { McpExecutionFactory } from '@tulipfarm/agents/mcp-runtime';
 import { isMcpCall, mcpCallSchema } from '@tulipfarm/agents/mcp-contracts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { conversationCompactor, projectReminder } from './conversation-compactor.ts';
 import type { ConversationCompactor } from '@tulipfarm/conversations/compaction';
 import { compactionDefaults } from '@tulipfarm/config/compaction';
@@ -656,15 +655,16 @@ export function meteredReply(
               const invoke = () =>
                 createChatTools(context.runtime, {
                   ...chatToolOptions(context.runtime, call.tool),
-                  privateBud: appChat
-                    ? {
-                        eligible: request => catalogEligibility(modelEnvironment())(request),
-                        link: async (workspaceId, kind, id) => {
-                          const slug = await workspaceSlug?.(workspaceId);
-                          return slug ? `/${encodeURIComponent(slug)}/${kind}/${encodeURIComponent(id)}` : undefined;
-                        },
-                      }
-                    : undefined,
+                  privateBud: {
+                    eligible: request => catalogEligibility(modelEnvironment())(request),
+                    link: async (workspaceId, kind, id) => {
+                      const slug = await workspaceSlug?.(workspaceId);
+                      if (!slug) return undefined;
+                      const path = `/${encodeURIComponent(slug)}/${kind}/${encodeURIComponent(id)}`;
+                      if (!externalContext) return path;
+                      return webOrigin ? new URL(path, webOrigin).href : undefined;
+                    },
+                  },
                   subagents:
                     call.tool === 'agents.delegate'
                       ? createSubagentDelegation({
@@ -676,7 +676,9 @@ export function meteredReply(
                           family: chat.price.familyId,
                           meter: session.creditMeter,
                           tools: createChatTools(context.runtime, chatToolOptions(context.runtime)),
-                          offered: new Set(discoverToolNames({ kind: 'chat', earlierMessages })),
+                          offered: new Set(
+                            discoverToolNames({ kind: 'chat', earlierMessages, personalGitHub: !externalContext }),
+                          ),
                           pool: subagentPool,
                           resultBytes: resultCapBytes(replyContext.context.window) - 1024,
                           sequence: delegations++,
@@ -693,9 +695,7 @@ export function meteredReply(
                   call,
                 );
               const withSources = await context.runtime.transaction(fence.workspaceId, commonCompatibility, tx =>
-                withMcpSourceContext(tx, [...context.origin.sources, ...sources], async () =>
-                  AsyncLocalStorage.snapshot(),
-                ),
+                mcpSourceRunner(tx, [...context.origin.sources, ...sources]),
               );
               return { ...(await withSources(invoke)), receiptId: context.callId };
             },
@@ -768,6 +768,7 @@ export function meteredReply(
                   }
                 : {}),
               readPersonalMemory: personalMemory ?? readPersonalMemory,
+              permissionMode: session.permissionMode,
               readWorkspaceInventory: session.readWorkspaceInventory,
               projectInstructions: project?.instructions,
               agentDefinition: agent,
@@ -797,7 +798,7 @@ export function meteredReply(
               apps: appKind,
               workspaceApps,
               ...(previousTarget && { previousTarget }),
-              ...(externalContext ? { preloadedTools: ['slack.thread.react'] } : {}),
+              ...(externalContext ? { preloadedTools: ['slack.thread.react'], personalGitHub: false } : {}),
               ...(answerText ? { answerText } : {}),
               ...(layoutPreview ? { layoutPreview } : {}),
               progress,
@@ -816,6 +817,7 @@ export function meteredReply(
                   }
                 : {}),
               readPersonalMemory: externalContext ? undefined : (personalMemory ?? readPersonalMemory),
+              permissionMode: session.permissionMode,
               readWorkspaceInventory: session.readWorkspaceInventory,
               projectInstructions: project?.instructions,
               agentDefinition: agent,

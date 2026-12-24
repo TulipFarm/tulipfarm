@@ -26,14 +26,46 @@ import {
   googleReceiptFile,
   type GoogleMutation,
 } from './action-state';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { useOptionalCanvas } from '@/features/chat/canvas-state';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
 import { GoogleResultCard, GoogleProposalSummaryCard } from './result-card';
+
+function DirectActions({
+  proposal,
+  mutation,
+  disabled,
+  rejectDisabled,
+  onRun,
+  onReject,
+}: {
+  proposal: GoogleProposal;
+  mutation: GoogleMutation;
+  disabled: boolean;
+  rejectDisabled: boolean;
+  onRun: () => void;
+  onReject: () => void;
+}) {
+  const pending = mutation.kind === 'pending' ? mutation.action : null;
+  const label = googleExecutionLabel(proposal.operation, pending === 'execute', false);
+  return (
+    <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
+      <Button disabled={disabled} aria-busy={pending === 'execute'} onClick={onRun}>
+        {label}
+      </Button>
+      <Button variant="outline" disabled={rejectDisabled} aria-busy={pending === 'reject'} onClick={onReject}>
+        {pending === 'reject' ? 'Rejecting Google action…' : 'Reject Google action'}
+      </Button>
+      <span className="text-xs text-muted-foreground">Runs once · Can’t be undone here</span>
+    </div>
+  );
+}
 
 export function GoogleProposals({ workspaceId, available }: { workspaceId: string; available: boolean }) {
   const [cursor, setCursor] = useState<string | null>(null);
   const read = useGoogleProposals(workspaceId, cursor);
   const [selected, setSelected] = useState<string | null>(null);
+  const { auto } = useAutoReview(workspaceId);
   return (
     <section
       aria-labelledby="google-proposals-heading"
@@ -41,7 +73,7 @@ export function GoogleProposals({ workspaceId, available }: { workspaceId: strin
     >
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="google-proposals-heading" tabIndex={-1} className="text-lg font-medium">
-          Google action approvals
+          {auto ? 'Google actions' : 'Google action approvals'}
         </h2>
         <Button variant="outline" disabled={read.busy} aria-busy={read.busy} onClick={() => void read.refresh()}>
           <span aria-hidden="true" className={read.busy ? 'animate-spin motion-reduce:animate-none' : undefined}>
@@ -51,8 +83,9 @@ export function GoogleProposals({ workspaceId, available }: { workspaceId: strin
         </Button>
       </header>
       <p className="max-w-prose text-muted-foreground">
-        Actions proposed in your personal chats and agent runs appear here. Open an action to review its complete
-        payload before approving or rejecting it. Consent alone never approves a write.
+        {auto
+          ? 'Actions from your personal chats and agent runs appear here. In Auto they run without asking. An action you asked to see first waits here until you run or reject it.'
+          : 'Actions proposed in your personal chats and agent runs appear here. Open an action to review its complete payload before approving or rejecting it. Consent alone never approves a write.'}
       </p>
       <GoogleReadFeedback busy={read.busy} error={read.error} hasData={!!read.data} title="Google proposals" />
       {read.data && (
@@ -64,19 +97,25 @@ export function GoogleProposals({ workspaceId, available }: { workspaceId: strin
                   !proposal.decision && !proposal.receiptStatus && Date.parse(proposal.expiresAt) > Date.now(),
               ).length
             }{' '}
-            awaiting your review on this page{read.data.nextCursor ? '. Older actions are available below.' : '.'}
+            {auto ? 'not run yet' : 'awaiting your review'} on this page
+            {read.data.nextCursor ? '. Older actions are available below.' : '.'}
           </p>
           {!read.data.proposals.length && (
             <StatePanel
               kind="empty"
               title="No Google proposals"
-              description="Ask in personal chat for a Google action. Any proposed write will wait here for your review. Heartbeat only produces private answers and cannot propose writes."
+              description={
+                auto
+                  ? 'Ask in personal chat for a Google action. Heartbeat only produces private answers and cannot propose writes.'
+                  : 'Ask in personal chat for a Google action. Any proposed write will wait here for your review. Heartbeat only produces private answers and cannot propose writes.'
+              }
             />
           )}
           <ul className="space-y-3">
             {read.data.proposals.map(proposal => (
               <li key={proposal.id}>
                 <GoogleProposalSummaryCard
+                  auto={auto}
                   proposal={proposal}
                   action={{
                     label: 'View action',
@@ -144,6 +183,7 @@ export function GoogleProposalReview({
 }) {
   const read = useGoogleProposal(workspaceId, proposalId);
   const changes = useIntegrationChanges();
+  const review = useAutoReview(workspaceId);
   const [confirmed, setConfirmed] = useState(false);
   const canvas = useOptionalCanvas();
   const [localMutation, setLocalMutation] = useState<GoogleMutation>({ kind: 'idle' });
@@ -190,7 +230,7 @@ export function GoogleProposalReview({
     }
   }, [proposal, focusOnLoad]);
   const refused = mutation.kind === 'refused';
-  const blocked = refused || !available || read.busy || !!read.error || mutation.kind !== 'idle';
+  const blocked = refused || !available || review.loading || read.busy || !!read.error || mutation.kind !== 'idle';
   const rejectBlocked =
     !available || read.busy || !!read.error || mutation.kind === 'pending' || mutation.kind === 'uncertain';
   async function mutate(action: 'approve' | 'reject' | 'execute', exact: GoogleProposal) {
@@ -271,7 +311,7 @@ export function GoogleProposalReview({
       <dl className="grid min-w-0 gap-2 text-sm">
         <dt className="font-medium">Google account ID</dt>
         <dd className="break-all">{proposal.integration.accountId}</dd>
-        <dt className="font-medium">Approval digest</dt>
+        <dt className="font-medium">Action digest</dt>
         <dd className="break-all font-mono">{proposal.digest}</dd>
         <dt className="font-medium">Expires</dt>
         <dd>{new Date(proposal.expiresAt).toLocaleString()}</dd>
@@ -287,12 +327,13 @@ export function GoogleProposalReview({
       )}
     </>
   );
-  const state = proposal ? googleActionState(proposal, mutation) : null;
+  const state = proposal ? googleActionState(proposal, mutation, review.auto) : null;
   const receiptFile = proposal ? googleReceiptFile(proposal) : null;
+  const direct = review.auto && proposal?.decision === null;
   if (proposal && !isCalendarAction(proposal.operation) && state)
     return (
       <section aria-label="Exact Google action review" className="flex min-w-0 flex-col gap-4">
-        {variant === 'page' && <GoogleResultCard proposal={proposal} mutation={mutation} />}
+        {variant === 'page' && <GoogleResultCard proposal={proposal} mutation={mutation} auto={review.auto} />}
         <header className="flex items-center justify-between gap-3">
           <h4 ref={heading} tabIndex={-1} className="sr-only">
             Exact action review
@@ -388,7 +429,17 @@ export function GoogleProposalReview({
             </Button>
           </StatePanel>
         )}
-        {(state.kind === 'approved' || (mutation.kind === 'pending' && mutation.action === 'execute')) && (
+        {direct && (state.kind === 'review' || mutation.kind === 'pending') && (
+          <DirectActions
+            proposal={proposal}
+            mutation={mutation}
+            disabled={blocked || checking}
+            rejectDisabled={rejectBlocked || checking}
+            onRun={() => void mutate('execute', proposal)}
+            onReject={() => void mutate('reject', proposal)}
+          />
+        )}
+        {!direct && (state.kind === 'approved' || (mutation.kind === 'pending' && mutation.action === 'execute')) && (
           <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
             <Button
               disabled={blocked || checking}
@@ -400,7 +451,7 @@ export function GoogleProposalReview({
             <span className="text-xs text-muted-foreground">Runs once · Can’t be undone here</span>
           </div>
         )}
-        {(state.kind === 'review' || (mutation.kind === 'pending' && mutation.action !== 'execute')) && (
+        {!direct && (state.kind === 'review' || (mutation.kind === 'pending' && mutation.action !== 'execute')) && (
           <div className="flex flex-col gap-3 border-t border-border pt-4">
             <Label>
               <Checkbox checked={confirmed} onCheckedChange={setConfirmed} disabled={blocked || checking} />
@@ -457,7 +508,7 @@ export function GoogleProposalReview({
             Exact action review
           </h4>
           <Badge variant={mutation.kind !== 'idle' && state ? state.tone : statusTone}>
-            {mutation.kind !== 'idle' ? state?.label : calendarActionStatus(proposal)}
+            {mutation.kind !== 'idle' ? state?.label : calendarActionStatus(proposal, review.auto)}
           </Badge>
           <Button
             variant="ghost"
@@ -544,6 +595,15 @@ export function GoogleProposalReview({
               </Button>
               <span className="text-xs text-muted-foreground">Runs once · Can't be undone here</span>
             </div>
+          ) : direct ? (
+            <DirectActions
+              proposal={proposal}
+              mutation={mutation}
+              disabled={blocked}
+              rejectDisabled={rejectBlocked}
+              onRun={() => void mutate('execute', proposal)}
+              onReject={() => void mutate('reject', proposal)}
+            />
           ) : (
             <div className="flex flex-col gap-3 border-t border-border pt-4">
               <Label>
@@ -625,10 +685,10 @@ export function GoogleProposalReview({
       )}
       {proposal && (
         <>
-          <GoogleResultCard proposal={proposal} mutation={mutation} />
+          <GoogleResultCard proposal={proposal} mutation={mutation} auto={review.auto} />
           {isCalendarAction(proposal.operation) ? (
             proposal.receipt?.status === 'succeeded' ? (
-              <Disclosure title="Approved event details">
+              <Disclosure title="Event details">
                 <CalendarActionSummary operation={proposal.operation} />
               </Disclosure>
             ) : (
@@ -645,7 +705,7 @@ export function GoogleProposalReview({
               eventId={currentEventId}
             />
           )}
-          <Disclosure title="Exact payload and approval reference">{payload}</Disclosure>
+          <Disclosure title="Exact payload and reference">{payload}</Disclosure>
           {proposal.receipt ? (
             <>
               <Badge variant={proposal.receipt.status === 'succeeded' ? 'success' : 'warning'}>
@@ -663,7 +723,7 @@ export function GoogleProposalReview({
                 <Alert variant="destructive">
                   <AlertDescription>
                     Google may have completed this action. Its outcome is unknown. Inspect Google or use a read-only
-                    check. Never replay this action or approve a replacement without verifying the original outcome.
+                    check. Never replay or replace this action without verifying the original outcome.
                   </AlertDescription>
                 </Alert>
               )}
@@ -735,6 +795,15 @@ export function GoogleProposalReview({
                 Execute approved Google action
               </Button>
             </div>
+          ) : direct ? (
+            <DirectActions
+              proposal={proposal}
+              mutation={mutation}
+              disabled={blocked}
+              rejectDisabled={rejectBlocked}
+              onRun={() => void mutate('execute', proposal)}
+              onReject={() => void mutate('reject', proposal)}
+            />
           ) : (
             <>
               <Label>

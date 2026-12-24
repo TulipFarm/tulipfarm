@@ -97,7 +97,10 @@ export function chatBrowserMeter(runtime: WorkspaceRuntime) {
     });
 }
 
-const taskRow = z.object({ flow_id: z.string(), limits: z.object({ credits: z.number().int().nonnegative() }) });
+const taskRow = z.object({
+  flow_id: z.string(),
+  limits: z.object({ credits: z.number().int().nonnegative().optional() }),
+});
 
 async function task(tx: Transaction, taskId: string) {
   const row = (
@@ -114,7 +117,7 @@ export function taskBrowserMeter(runtime: WorkspaceRuntime) {
       flow: async tx => (await task(tx, run.taskId))?.flow_id,
       allowanceUsed: async tx => {
         const found = await task(tx, run.taskId);
-        if (!found) return false;
+        if (found?.limits.credits === undefined) return false;
         const { spent } = z
           .object({ spent: z.string() })
           .parse(

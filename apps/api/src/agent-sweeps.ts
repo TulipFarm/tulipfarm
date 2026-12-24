@@ -71,7 +71,7 @@ export function registerAgentSweeps(app: FastifyInstance, pool: Pool, { setup, c
             }
           }
         } catch {
-          app.log.error({ workspaceId: row.workspace_id }, 'Agent setup will retry');
+          app.log.error({ workspaceId: row.workspace_id }, 'Agent setup discovery will retry');
         }
       }
       setupAfter = rows.length < 20 ? null : (rows.at(-1)?.workspace_id ?? null);

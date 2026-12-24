@@ -215,7 +215,7 @@ export function registerAtlassianOperations(
         if (request.body !== undefined) z.never().parse(request.body);
         const { userId, operations } = context(request);
         const { workspaceId, proposalId } = proposalParams.parse(request.params);
-        return operations.execute(workspaceId, userId, proposalId);
+        return operations.executeForPerson(workspaceId, userId, proposalId);
       },
     );
   });

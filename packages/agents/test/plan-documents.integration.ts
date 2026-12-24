@@ -55,6 +55,8 @@ test(
       [callId, turnId, { tool: 'slack.resolve' }, { result: { available: true, channel: 'C_SYNTHETIC' }, sources: [] }],
     );
 
+    const reviewMode = mode => db.platform.query(`UPDATE ${table('tf_action_review')} SET mode=$1 WHERE id=1`, [mode]);
+    await reviewMode('legacy');
     const prerequisite = {
       key: 'slack',
       title: 'Slack access',
@@ -99,6 +101,15 @@ test(
     assert.deepEqual([draft.revision, draft.generation], [1, 0]);
     assert.equal(draft.job.model.approval, null);
     assert.deepEqual(draft.job.model.changes, [], 'a plan never approved lists no changes');
+    assert.deepEqual(
+      draft.job.model.prerequisites.map(({ key, title, status }) => ({ key, title, status })),
+      [{ key: 'slack', title: 'Slack access', status: 'unknown' }],
+    );
+    assert.doesNotMatch(
+      JSON.stringify(draft.job),
+      /Resolve the channel first/,
+      'the saved document leaves out the reason a check is unresolved',
+    );
 
     const approve = (revision, expectedVersion) =>
       plans.control(w.id, w.userId, created.id, {
@@ -215,5 +226,35 @@ test(
       ],
       'renderings that never finished are superseded by the newest',
     );
+
+    await reviewMode('auto');
+    view = await plans.read(w.id, w.userId, created.id);
+    await plans.update(w.id, w.userId, created.id, randomUUID(), {
+      expectedVersion: view.version,
+      document: { summary: 'Set up alert triage for two teams.' },
+    });
+    view = await plans.read(w.id, w.userId, created.id);
+    assert.equal(view.lifecycle, 'active', 'auto mode keeps an approved plan running after an edit');
+    assert.equal(view.awaitingApproval, false);
+    assert.equal(view.autoReview, true);
+    assert.equal(view.approval.revision, 3, 'auto mode records no approval');
+
+    await reviewMode('legacy');
+    await plans.update(w.id, w.userId, created.id, randomUUID(), {
+      expectedVersion: view.version,
+      document: { summary: 'Set up alert triage for three teams.' },
+    });
+    assert.equal((await plans.read(w.id, w.userId, created.id)).awaitingApproval, true);
+    await reviewMode('auto');
+    view = await plans.read(w.id, w.userId, created.id);
+    assert.equal(view.awaitingApproval, false, 'a plan that was waiting stops asking after the switch to auto');
+    await plans.control(w.id, w.userId, created.id, {
+      requestId: randomUUID(),
+      action: 'resume',
+      expectedVersion: view.version,
+    });
+    view = await plans.read(w.id, w.userId, created.id);
+    assert.equal(view.lifecycle, 'active');
+    assert.equal(view.approval.revision, 3);
   },
 );

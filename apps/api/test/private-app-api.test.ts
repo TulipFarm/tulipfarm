@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import { privateAppViewerHeader, signPrivateAppViewer, type AppId, type MembershipId } from '@tulipfarm/apps';
-import { registerPrivateAppApi } from '../src/private-app-api.ts';
+import type { ExternalApi } from '../src/external-api.ts';
+import { registerPrivateAppApi, type PrivateAppApiDependencies } from '../src/private-app-api.ts';
 
 const secret = Buffer.from('private-app-api-test-secret-key-32b');
 const baseClaim = {
@@ -15,7 +16,13 @@ const baseClaim = {
 test('private-app-api verifies HMAC viewer claims, enforces allowlist, and serves /me', async t => {
   const app = Fastify();
   let role: 'use' | 'edit' | null = 'use';
-  const forwarded: string[] = [];
+  const listed: string[] = [];
+  const api = {
+    listTables: async (principal: { userId: string }) => {
+      listed.push(principal.userId);
+      return { tables: [], nextCursor: null };
+    },
+  } as unknown as ExternalApi;
   registerPrivateAppApi(app, {
     secret,
     resolveViewer: async claim =>
@@ -29,10 +36,8 @@ test('private-app-api verifies HMAC viewer claims, enforces allowlist, and serve
             mode: claim.mode,
           }
         : null,
-    forward: async input => {
-      forwarded.push(`${input.method} ${input.subpath}`);
-      return { status: 200, body: { rows: [] } };
-    },
+    api,
+    workflows: {} as PrivateAppApiDependencies['workflows'],
   });
   t.after(() => app.close());
 
@@ -51,11 +56,11 @@ test('private-app-api verifies HMAC viewer claims, enforces allowlist, and serve
 
   const tables = await app.inject({
     method: 'GET',
-    url: '/private-app-api/tables/orders/rows',
+    url: '/private-app-api/tables',
     headers: { [privateAppViewerHeader]: token },
   });
   assert.equal(tables.statusCode, 200);
-  assert.deepEqual(forwarded, ['GET /tables/orders/rows']);
+  assert.deepEqual(listed, ['user-1']);
 
   const forbidden = await app.inject({
     method: 'GET',

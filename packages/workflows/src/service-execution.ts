@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { AccessDenied, type AuthorizationTransaction } from '@tulipfarm/access';
-import { hasGrant } from './authorization.ts';
+import { hasGrant, recordsDeclines } from './authorization.ts';
 import { log } from '@tulipfarm/observability';
 import {
   isTableStep,
@@ -13,6 +13,7 @@ import {
   resolveValue,
   runCondition,
   ConditionIncomparable,
+  declinedStep,
   nextStep,
   transform,
   runTriggerKey,
@@ -46,6 +47,7 @@ import {
   agentTextLimit,
   databaseNow,
   recordWorkflowFailure,
+  resolvePrompt,
   resolveWorkflowFailureNotification,
   table,
   triggerContext,
@@ -60,7 +62,7 @@ import {
 } from './service-helpers.ts';
 
 const snippetStepSeconds = 300;
-const snippetUnreachableSeconds = 30;
+const snippetUnreachableSeconds = 240;
 const acceptedSnippetSchema = z.object({ accepted: z.literal(true) });
 type CodeWork = { kind: 'code'; job: SnippetJob };
 type AgentWork = {
@@ -77,7 +79,7 @@ type AgentWork = {
         agentId: string;
         activationId?: string;
         text: string;
-        limits: { toolCalls: number; activeMilliseconds: number; credits: number };
+        limits: { toolCalls: number; activeMilliseconds: number; credits?: number | undefined };
       }
     | undefined;
 };
@@ -290,7 +292,8 @@ export function createWorkflowExecution(deps: {
         for (const row of rows)
           if (row.status === 'completed') outputs.set(z.string().parse(row.step_id), payloadSchema.parse(row.output));
         outputs.set(runTriggerKey, startedBy ? { id: startedBy.id, kind: startedBy.kind } : manualRunTrigger);
-        const next = nextStep(definition.steps, outputs);
+        const declined = declinedStep(definition.steps, outputs) !== null;
+        const next = declined ? null : nextStep(definition.steps, outputs);
         if (
           raw.recovery_proof &&
           ((raw.recovery_step && outputs.has(raw.recovery_step)) || (!next && raw.recovery_probe))
@@ -300,9 +303,15 @@ export function createWorkflowExecution(deps: {
           if (raw.recovery_notified) await resolveWorkflowFailureNotification(tx, workflowId);
         }
         if (!next) {
-          await tx.client.query(`UPDATE ${table(tx, 'tf_workflow_runs')} SET status='completed' WHERE id=$1`, [
-            work.runId,
-          ]);
+          const [status, error] = !declined
+            ? ['completed', null]
+            : recordsDeclines(tx)
+              ? ['declined', null]
+              : ['cancelled', 'request-declined'];
+          await tx.client.query(
+            `UPDATE ${table(tx, 'tf_workflow_runs')} SET status=$2,error=COALESCE($3,error) WHERE id=$1`,
+            [work.runId, status, error],
+          );
           await resolveWorkflowFailureNotification(tx, idSchema.parse(raw.workflow_id));
           return { kind: 'done' };
         }
@@ -892,11 +901,13 @@ export function createWorkflowExecution(deps: {
           if (due && due.getTime() - (await databaseNow(tx)).getTime() > maxWaitSeconds * 1000) {
             return failStep('wait-until-too-far');
           }
+          const prompt =
+            step.kind === 'human' ? resolvePrompt(step.prompt, payloadSchema.parse(raw.input), outputs) : null;
           const seconds = step.kind === 'delay' ? step.seconds : step.kind === 'human' ? step.timeoutSeconds : null;
           const inserted = (
             await tx.client.query(
               `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status,prompt,due_at) VALUES ($1,$2,$3,'waiting',$4,COALESCE($6::timestamptz,clock_timestamp()+$5*interval '1 second')) RETURNING EXTRACT(EPOCH FROM (due_at-clock_timestamp()))::float8 AS remaining`,
-              [work.runId, step.id, ordinal, step.kind === 'human' ? step.prompt : null, seconds, due],
+              [work.runId, step.id, ordinal, prompt, seconds, due],
             )
           ).rows[0];
           remaining = z.number().parse(inserted.remaining);

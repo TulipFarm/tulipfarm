@@ -18,7 +18,7 @@ const asset = (key, path, content) => ({
   size: Buffer.byteLength(content),
   sha256: createHash('sha256').update(content).digest('hex'),
 });
-const limits = { toolCalls: 20, activeMilliseconds: 60000, credits: 20 };
+const limits = { toolCalls: 20, activeMilliseconds: 60000 };
 function packageFor({
   name,
   title,

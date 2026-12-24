@@ -9,7 +9,7 @@ export type AppApproval =
   | { readonly state: 'requested'; readonly requestedBy: MembershipId; readonly at: string }
   | {
       readonly state: 'approved';
-      readonly approvedBy: MembershipId;
+      readonly approvedBy: MembershipId | null;
       readonly at: string;
       readonly monthlyLimitUnits: bigint | null;
     }
@@ -92,5 +92,4 @@ export const appLimits = Object.freeze({
   artifactFiles: 5_000,
   buildSeconds: 600,
   retainedReleases: 20,
-  retainedVersions: 50,
 });

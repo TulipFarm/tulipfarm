@@ -242,6 +242,7 @@ export type ToolModelMeter = (attempt: {
 }) => Promise<(usage: InferenceUsage, outcome?: { rejected: boolean }) => Promise<void>>;
 export type ToolInferenceContext = {
   layout?: boolean | { slack: { interactive: boolean } };
+  permissionMode?: 'auto' | 'ask' | undefined;
   readWorkspaceInventory?: (() => Promise<WorkspaceInventory | undefined>) | undefined;
   readPersonalMemory?: (() => Promise<PersonalMemoryContext | undefined>) | undefined;
   catalog?: () => Promise<McpModelCatalog | undefined>;
@@ -250,7 +251,7 @@ export type ToolInferenceContext = {
   priorCalls?: number;
   priorToolCalls?: readonly unknown[];
   priorFileResults?: readonly { call: unknown; result: unknown }[];
-  priorToolResults?: readonly { call: unknown; output: unknown }[];
+  priorToolResults?: readonly { call: unknown; output: unknown; beforeRetry?: boolean | undefined }[];
   readWorkspaceDirectory?: (() => Promise<unknown>) | undefined;
   priorReviewCards?: readonly ReviewCardReference[];
   reviewCards?: ((references: readonly ReviewCardReference[]) => Promise<readonly ReviewCardState[]>) | undefined;
@@ -258,6 +259,7 @@ export type ToolInferenceContext = {
   chatFiles?: boolean;
   codingRuns?: boolean;
   browser?: boolean;
+  personalGitHub?: boolean;
   apps?: AppKind | undefined;
   workspaceApps?: 'all' | 'private' | undefined;
   preloadedTools?: readonly string[];
@@ -294,7 +296,7 @@ export type ToolInferenceContext = {
   signal?: AbortSignal | undefined;
 };
 
-export type CardReceipt = Readonly<{ id?: string; status?: string }>;
+export type CardReceipt = Readonly<{ id?: string; status?: string; installsItself?: true }>;
 export type ToolResult = {
   id: string;
   name: string;
@@ -332,7 +334,6 @@ export type ToolRejection =
   | 'render-batch'
   | 'unknown-tool'
   | 'invalid-arguments'
-  | 'write-batch'
   | 'mcp-invalid'
   | 'ungrounded-outbound';
 type NativeStep =

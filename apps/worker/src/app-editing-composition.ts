@@ -3,10 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Client, Connection } from '@temporalio/client';
-import { resolveAppHarness, runAppHarnessTurn, type AppHarnessKind } from '@tulipfarm/agents/app-coding-harness';
+import { codingAgents, resolveCodingChoice } from '@tulipfarm/agents/coding-runs';
+import { runAppHarnessTurn } from '@tulipfarm/agents/app-coding-harness';
 import { createAppEditing, type AppEditing, type AppTurnOutcome } from '@tulipfarm/agents/app-tools';
 import type { ExecutionBackend, ExecutionConfiguration } from '@tulipfarm/execution-contract';
 import { loadWorkspaceMachineSizes } from '@tulipfarm/workspace-storage/machine-sizes';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import { codingRunServices } from './coding-runs.ts';
 import {
   appBuildWorkflowId,
@@ -123,12 +125,6 @@ async function ensurePublicName(
   return null;
 }
 
-const harnessPlanProviders: Partial<Record<AppHarnessKind, 'claude' | 'chatgpt' | 'copilot'>> = {
-  'claude-code': 'claude',
-  codex: 'chatgpt',
-  copilot: 'copilot',
-};
-
 export type AppCodingExecution = {
   readonly backend: ExecutionBackend;
   readonly configuration: Exclude<ExecutionConfiguration, { mode: 'off' }>;
@@ -154,31 +150,17 @@ export function workerAppEditing(
       ? {
           async runHarness(input) {
             const coding = options.coding!;
-            const [hasClaude, hasCodex, hasCopilot] = await Promise.all([
-              planServices.hasPlan(input.workspaceId, input.actor.membershipId, 'claude').catch(() => false),
-              planServices.hasPlan(input.workspaceId, input.actor.membershipId, 'chatgpt').catch(() => false),
-              planServices.hasPlan(input.workspaceId, input.actor.membershipId, 'copilot').catch(() => false),
-            ]);
-            let harness = resolveAppHarness(
-              { 'claude-code': hasClaude, codex: hasCodex, copilot: hasCopilot },
-              input.preferredHarness,
-            );
-            let harnessToken: string | undefined;
-            const provider = harnessPlanProviders[harness];
-            if (provider) {
-              const plan = await planServices
-                .plan(input.workspaceId, input.actor.membershipId, provider)
-                .catch(() => null);
-              if (plan?.token) {
-                harnessToken = plan.token;
-              } else {
-                harness = 'pi';
-              }
-            }
-            if (harness === 'pi') {
-              const env = options.env ?? process.env;
-              harnessToken = env.ANTHROPIC_API_KEY || undefined;
-            }
+            const { templates } = coding.backend.descriptor;
+            const request = {
+              workspaceId: input.workspaceId,
+              membershipId: input.actor.membershipId,
+              agents: codingAgents.filter(agent => !templates || templates.includes(agent)),
+            };
+            const preferred = input.preferredHarness
+              ? await resolveCodingChoice(planServices, { ...request, agent: input.preferredHarness })
+              : null;
+            const choice = preferred?.plan ? preferred : await resolveCodingChoice(planServices, request);
+            const harness = choice.plan ? choice.agent : 'pi';
             const machineSizes = await loadWorkspaceMachineSizes(runtime, input.workspaceId);
             return runAppHarnessTurn(coding.backend, {
               workspaceId: input.workspaceId,
@@ -191,8 +173,18 @@ export function workerAppEditing(
               memoryMiB: machineSizes.codingMemoryMiB,
               cpuMillis: machineSizes.codingCpuMillis,
               timeoutMs: 6 * 60_000,
+              meter: choice.plan
+                ? (planServices.meter?.({
+                    workspaceId: input.workspaceId,
+                    membershipId: input.actor.membershipId,
+                    flow: { kind: 'flow', id: input.conversationId },
+                    plan: choice.plan,
+                    model: choice.model,
+                  }) ?? null)
+                : null,
               ...(input.initialBundle ? { initialBundle: input.initialBundle } : {}),
-              ...(harnessToken ? { harnessToken } : {}),
+              ...(choice.plan ? { harnessToken: choice.plan.token, piRoute: choice.plan.piRoute } : {}),
+              ...(choice.plan && choice.model ? { model: choice.model } : {}),
               ...(input.signal ? { signal: input.signal } : {}),
             });
           },
@@ -232,7 +224,10 @@ export function workerAppEditing(
             if (!publicName && options.platform)
               publicName = await ensurePublicName(options.platform, transact, workspaceId, appId, current.slug);
             const admitted = await transact(workspaceId, async tx => {
-              if (current.approval.state === 'not-requested' || current.approval.state === 'requested') {
+              if (
+                (current.approval.state === 'not-requested' || current.approval.state === 'requested') &&
+                !(await isAutoMode(tx))
+              ) {
                 await tx.client.query(
                   `UPDATE ${qualified(tx.schema, 'tf_apps')}
                    SET approval_state = 'approved',

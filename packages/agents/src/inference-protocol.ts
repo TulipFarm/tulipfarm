@@ -9,13 +9,14 @@ import {
   modelCapabilitiesSchema,
   modelCallOutputTokenLimit,
   reasoningRequestFields,
+  usageTokenCounts,
   type ModelCapabilities,
   type ResolvedModel,
 } from '@tulipfarm/config';
-import { ModelCallError } from '@tulipfarm/observability';
+import { billingSource, errorSite, log, ModelCallError } from '@tulipfarm/observability';
 import { modelDecisionSchema, type DecisionRejectionInfo } from './model.ts';
 import { providerFetch } from './provider-fetch.ts';
-import { planSessionFetch, type PlanSessionProvider } from './plan-sessions.ts';
+import { planSessionFetch, type PlanSessionProvider, type OnModelActivity } from './plan-sessions.ts';
 import { type StreamTrace } from './inference-stream.ts';
 import { withoutReasoningMarkup } from './reasoning-markup.ts';
 import { modelCallTimeoutMs } from '@tulipfarm/config/timeouts';
@@ -126,6 +127,7 @@ export function dispatchProviderRequest(
   headers: Record<string, string>,
   body: string,
   signal: AbortSignal,
+  onActivity?: OnModelActivity,
 ): Promise<Response> {
   if (planSessionRoute(route)) {
     return planSessionFetch(
@@ -133,6 +135,7 @@ export function dispatchProviderRequest(
       route.provider === 'github-copilot' ? route.apiKey : (route.accessToken ?? ''),
       body,
       signal,
+      onActivity,
     );
   }
   return providerFetch(url, {
@@ -218,6 +221,51 @@ export function pricedInferenceUsage(resolution: ResolvedModel, usage: Inference
     return cost.kind === 'known' ? cost.providerPicoUsd : null;
   } catch {
     return null;
+  }
+}
+
+export function pricedUsage(
+  input: Omit<Parameters<typeof calculateUsageCost>[0], 'usage'> & {
+    usage: { kind: 'known'; tokens: Parameters<typeof usageTokenCounts>[0] };
+  },
+  worstCase: bigint,
+  attempt: { provider: string; model: string },
+): ReturnType<typeof calculateUsageCost> {
+  try {
+    return calculateUsageCost(input);
+  } catch (error) {
+    const { tokens } = input.usage;
+    const reported = (() => {
+      try {
+        const cost = calculateUsageCost({
+          ...input,
+          maxInputTokens: Number.MAX_SAFE_INTEGER,
+          maxOutputTokens: Number.MAX_SAFE_INTEGER,
+        });
+        return cost.kind === 'known' && BigInt(cost.providerPicoUsd) <= worstCase ? cost : undefined;
+      } catch {
+        return undefined;
+      }
+    })();
+    log('warn', 'activity', 'call_failed', {
+      operation: 'chat.usage-cost',
+      outcome: reported ? 'over_limit' : 'estimated',
+      'gen_ai.provider.name': attempt.provider,
+      'gen_ai.request.model': attempt.model,
+      'billing.source': billingSource(attempt.provider),
+      'gen_ai.usage.input_tokens': usageTokenCounts(tokens).inputTokens,
+      'gen_ai.usage.output_tokens': tokens.output,
+      ...(errorSite(error) ? { 'error.site': errorSite(error) } : {}),
+    });
+    if (reported) return reported;
+    return {
+      kind: 'known',
+      providerPicoUsd: worstCase.toString(),
+      pricingRevision: input.pricingRevision,
+      modelId: input.modelId,
+      date: input.date,
+      promptTokensAbove: null,
+    };
   }
 }
 
@@ -870,11 +918,13 @@ export const googleContentSchema = z.object({
 export function decision(
   route: CapableRoute,
   body: unknown,
-): { kind: 'decision'; value: unknown } | { kind: 'failure'; reason: InferenceFailure } {
+): { kind: 'decision'; value: unknown; written?: string } | { kind: 'failure'; reason: InferenceFailure } {
   const invalid = { kind: 'failure', reason: 'invalid-decision' } satisfies ReturnType<typeof decision>;
   const capabilities = routeCapabilities(route);
   const answer = (text: string) =>
-    text.trim() ? { kind: 'decision' as const, value: { decision: { kind: 'answer', text } } } : invalid;
+    text.trim()
+      ? { kind: 'decision' as const, value: { decision: { kind: 'answer', text } }, written: text.trim() }
+      : invalid;
   switch (route.provider) {
     case 'anthropic':
     case 'claude':

@@ -1,3 +1,6 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+import { tablePolicyReceipt } from '@tulipfarm/conversations/tool-activity-history';
+import { executionCompatibility } from '@tulipfarm/tables/execution';
 import { createTableProposals, type TableProposalOptions } from '@tulipfarm/tables/proposals';
 import { generationProposalData } from '@tulipfarm/tables/store';
 import { readableTableFiles, readTableSources, requireTableSources } from './table-sources.ts';
@@ -17,6 +20,7 @@ import {
   type ProposalManifest,
 } from '@tulipfarm/tables/proposal-contracts';
 import { z } from 'zod';
+import { relation, type AgentStorage } from './store.ts';
 
 const archiveBlocked = {
   'table-linked':
@@ -109,7 +113,7 @@ const planKinds = z.object({
   plans: z.array(z.object({ kind: z.string(), expectedRevision: z.string().nullable().optional() })),
 });
 const structureOnly =
-  'This review creates only the structure of the new table: it holds no rows, so approving it imports nothing. If the person asked to import a file or add rows, say plainly that the rows are not in this review. Tell them that after they approve the table, you can import the file into it as a separate review, or add the rows.';
+  'This creates only the structure of the new table: it holds no rows. If the result is applied or the table is ready and the person asked to import a file or add rows, do that now in the same reply. If a review is pending, say plainly that the rows are not in it and that you can add them after they approve the table.';
 
 export function structureOnlyNote(value: unknown) {
   const parsed = planKinds.safeParse(value);
@@ -266,4 +270,35 @@ export function createChatTableProposals(
       }
     },
   };
+}
+
+export async function waitForTableChange(
+  runtime: AgentStorage,
+  workspaceId: string,
+  conversationId: string,
+  tableId: string,
+  signal?: AbortSignal,
+) {
+  const applying = () =>
+    runtime.transaction(workspaceId, executionCompatibility, async tx => {
+      const receipts = relation(tx, 'tf_table_proposal_receipts');
+      return Boolean(
+        (
+          await tx.client.query(
+            `SELECT 1 FROM ${relation(tx, 'tf_table_proposals')} p
+            LEFT JOIN ${relation(tx, 'tf_table_proposal_decisions')} d ON d.proposal_id=p.id AND d.digest=p.digest
+            WHERE p.conversation_id=$1 AND p.expires_at>clock_timestamp()
+              AND EXISTS (SELECT 1 FROM jsonb_array_elements(p.manifest->'plans') plan WHERE plan->'input'->>'tableId'=$2)
+              AND (d.decision='approve' OR (d.decision IS NULL AND ${tablePolicyReceipt(name => relation(tx, name), tx.commonVersion, true)}))
+              AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_table_proposal_controls')} WHERE proposal_id=p.id AND operation='cancel')
+              AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_table_executions')} WHERE proposal_id=p.id AND phase='blocked')
+              AND NOT EXISTS (SELECT 1 FROM ${receipts} WHERE proposal_id=p.id AND receipt->>'status'='failed')
+              AND (SELECT count(*) FROM ${receipts} WHERE proposal_id=p.id AND receipt->>'status'='completed')<jsonb_array_length(p.manifest->'plans')
+            LIMIT 1`,
+            [conversationId, tableId],
+          )
+        ).rows.length,
+      );
+    });
+  for (let attempt = 0; attempt < 20 && (await applying()); attempt += 1) await sleep(1000, undefined, { signal });
 }

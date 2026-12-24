@@ -30,6 +30,7 @@ import {
   readStagedChanges,
   requestBuild,
   saveDraft,
+  saveHarnessBundle,
   setPreviewBuild,
   stageDraftChange,
   switchRelease,
@@ -192,14 +193,47 @@ test('two publishes admitted together go live in admission order', { timeout: 12
   assert.equal((await transact(tx => readApp(tx, app.id))).edgeVersion, 1);
 });
 
+test('Auto puts a public app live without an approval unless an admin rejected it', { timeout: 120000 }, async t => {
+  const { db, transact, admin, publicApp, build, schema } = await setup(t);
+  const publish = (app, built) =>
+    transact(tx => admitPublish(tx, { appId: app.id, requestId: randomUUID(), requestedBy: admin, buildId: built.id }));
+  const mode = value =>
+    db.platform.query(
+      `UPDATE "${schema}".tf_action_review SET mode=$1, rule=$2, interpretation=$2, actions=$3 WHERE id=1`,
+      [value, value === 'ask' ? 'Ask first' : null, value === 'ask' ? ['create-table'] : []],
+    );
+  const app = await publicApp();
+  const built = await build(app.id, 'a'.repeat(40));
+
+  await mode('ask');
+  assert.equal((await publish(app, built)).failure.code, 'approval-required');
+  await mode('auto');
+  const admitted = await publish(app, built);
+  assert.equal(admitted.operation.status, 'admitted');
+  const { operation } = await transact(tx => switchRelease(tx, admitted.operation.id));
+  const live = await transact(tx => readApp(tx, app.id));
+  assert.equal(live.liveReleaseId, operation.targetReleaseId);
+  assert.equal(live.approval.state, 'approved');
+  assert.equal(live.approval.approvedBy, null, 'no person is recorded as the approver');
+
+  const refused = await publicApp('refused');
+  const refusedBuild = await build(refused.id, 'b'.repeat(40));
+  await db.platform.query(
+    `UPDATE "${schema}".tf_apps SET approval_state='rejected', approval_by=$2, approval_at=now() WHERE id=$1`,
+    [refused.id, admin],
+  );
+  assert.equal((await publish(refused, refusedBuild)).failure.code, 'approval-required');
+});
+
 test('a repeated publish request returns its operation without a new generation', { timeout: 120000 }, async t => {
-  const { transact, admin, publicApp, approve, build, schema } = await setup(t);
+  const { db, transact, admin, publicApp, approve, build, schema } = await setup(t);
   const app = await publicApp();
   const built = await build(app.id, 'a'.repeat(40));
   const requestId = randomUUID();
   const publish = () =>
     transact(tx => admitPublish(tx, { appId: app.id, requestId, requestedBy: admin, buildId: built.id }));
 
+  await db.platform.query(`UPDATE "${schema}".tf_action_review SET mode='legacy' WHERE id=1`);
   assert.equal((await publish()).failure.code, 'approval-required');
   await approve(app.id);
   const first = await publish();
@@ -909,3 +943,44 @@ test(
     });
   },
 );
+
+test('a coding run that changes nothing keeps the saved draft as it is', { timeout: 60000 }, async t => {
+  const { transact, repositories, admin, publicApp, conversation, workspace } = await setup(t);
+  const app = await publicApp();
+  const chat = await conversation(admin);
+  const staged = await transact(tx =>
+    stageDraftChange(
+      tx,
+      {
+        appId: app.id,
+        conversationId: chat,
+        membershipId: admin,
+        path: 'index.html',
+        content: text('<h1>Orders</h1>'),
+      },
+      new Map(),
+    ),
+  );
+  const { commit: head } = await saveDraft(transact, repositories, {
+    workspaceId: workspace.id,
+    appId: app.id,
+    leaseId: staged.leaseId,
+    expectedRevision: staged.revision,
+    coAuthor,
+    endLease: true,
+  });
+  const before = await transact(tx => readDraft(tx, app.id));
+  const bundles = await transact(tx => readSourceBundles(tx, app.id));
+  const repository = await repositories.open(workspace.id, app.id, head, bundles);
+  const bundle = await repositories.exportBundle(repository, head);
+  assert.deepEqual(
+    await saveHarnessBundle(transact, repositories, { workspaceId: workspace.id, appId: app.id, bundle }),
+    {
+      ok: true,
+      commit: head,
+      revision: before.revision,
+    },
+  );
+  assert.deepEqual(await transact(tx => readSourceBundles(tx, app.id)), bundles);
+  assert.deepEqual(await transact(tx => readDraft(tx, app.id)), before);
+});

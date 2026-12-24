@@ -1,10 +1,11 @@
+import { autoModeSql } from '@tulipfarm/workspace-storage/action-review';
 import { AccessDenied, lockAuthorization } from '@tulipfarm/access';
 import { matchedInventorySources, readWorkspaceInventory } from '@tulipfarm/agents/tools';
 import type { McpExecutionFactory, McpExecutionPort } from '@tulipfarm/agents/mcp-runtime';
 import type { SlackActionsFactory } from '@tulipfarm/agents/slack-actions';
 import { archivedEvidenceTargets, requireDraftSources } from '@tulipfarm/agents/draft-sources';
 import { coordinatorReplyBudget, recordCoordinatorReplyTime } from '@tulipfarm/agents/plan-runtime';
-import type { InferenceUsage, ToolModelMeter } from '@tulipfarm/agents/inference';
+import { pricedUsage, type InferenceUsage, type ToolModelMeter } from '@tulipfarm/agents/inference';
 import {
   calculateUsageCost,
   isByokProvider,
@@ -33,7 +34,7 @@ import {
 } from '@tulipfarm/conversations/source-access';
 import { turnRequester } from '@tulipfarm/conversations/turn-requester';
 import { creditPricing, creditRates, recordUsage } from '@tulipfarm/extensions';
-import { billingSource, errorSite, log, observeChatDetail } from '@tulipfarm/observability';
+import { log, observeChatDetail } from '@tulipfarm/observability';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import {
   CreditAttemptAlreadyDispatched,
@@ -79,7 +80,7 @@ export type PlanSource = () => {
 type Hold = { id: string; held: bigint; calls: Call[] };
 type ListedModel = NonNullable<ReturnType<typeof planListModel>>;
 type Worst = { cost: bigint; units: bigint; fee: bigint };
-type Plan = { attemptId: string; remainingUnits: bigint; remainingMilliseconds: number };
+type Plan = { attemptId: string; remainingMilliseconds: number };
 
 const leaseRenewalMilliseconds = 30_000;
 const replyLeaseMilliseconds = 60_000;
@@ -438,9 +439,7 @@ export async function beginReplySession(input: {
   }
 
   async function openHold(tx: Tx, step: number, model: ConversationModel, need: Worst, bytes: number) {
-    const nextPlan = await coordinatorReplyBudget(tx, fence, need.cost);
-    let wanted = preferred(bytes);
-    if (nextPlan && nextPlan.remainingUnits < wanted) wanted = nextPlan.remainingUnits;
+    const nextPlan = await coordinatorReplyBudget(tx, fence);
     const id = hold && !hold.calls.length && hold.id === chatId(step) ? `${chatId(step)}:${holds}` : chatId(step);
     const held = await holdReplyCredits(tx, {
       id,
@@ -449,7 +448,7 @@ export async function beginReplySession(input: {
       activity: 'chat',
       pricingRevision: model.price.pricingRevision,
       minimum: need.units,
-      preferred: wanted,
+      preferred: preferred(bytes),
       planAttemptId: nextPlan?.attemptId ?? null,
     });
     if (held === null) throw new CreditAttemptAlreadyDispatched();
@@ -491,6 +490,8 @@ export async function beginReplySession(input: {
       });
       return undefined;
     });
+    const policy = await tx.client.query<{ auto: boolean }>(`SELECT ${autoModeSql(tx)} AS auto`);
+    const permissionMode = policy.rows[0]?.auto ? ('auto' as const) : ('ask' as const);
     const matchedSources = resolveInventorySources(read);
     const sources = mergeSources([...(mcp?.sources ?? []), ...matchedSources]);
     const authorized = await observeChatDetail('authorize', () =>
@@ -501,9 +502,11 @@ export async function beginReplySession(input: {
     await recoverImageHolds(tx);
     const bytes =
       input.contextBytes +
-      Buffer.byteLength(JSON.stringify([destinations, read?.inventory ?? null, mcp?.model ?? null]));
+      Buffer.byteLength(
+        JSON.stringify([destinations, read?.inventory ?? null, mcp?.model ?? null, { permissionMode }]),
+      );
     const opened = await openHold(tx, 0, chat, minimum, bytes);
-    return { destinations, read, matchedSources, mcp, authorized, recorded, opened };
+    return { destinations, read, matchedSources, mcp, authorized, recorded, opened, permissionMode };
   });
   inventoryRead = started.read;
   inventory = started.read?.inventory;
@@ -563,8 +566,7 @@ export async function beginReplySession(input: {
     const worst = worstCase(model, maxInputTokens, attempt.maxOutputTokens);
     const needCost = worst.cost;
     const need = worst.units;
-    const overPlan =
-      plan !== null && (plan.remainingUnits < consumed() + need || plan.remainingMilliseconds <= unflushed());
+    const overPlan = plan !== null && plan.remainingMilliseconds <= unflushed();
     const short = need > 0n && hold !== undefined && hold.held - consumed() < need + 1n;
     if (!hold || short || overPlan) await topUp(attempt.step, model, worst, inputBound);
     const stepId = chatId(attempt.step);
@@ -637,6 +639,7 @@ export async function beginReplySession(input: {
     },
     leaseSignal: lease.signal,
     whileLeased: <T>(reply: Promise<T>) => lease.guard(reply),
+    permissionMode: started.permissionMode,
     readWorkspaceInventory: input.inventory ? async () => inventory : undefined,
     catalog: withCatalog && requester ? async () => catalog : undefined,
     toolRan(tool: string) {
@@ -710,49 +713,4 @@ export async function beginReplySession(input: {
       lease.close();
     },
   };
-}
-
-export function pricedUsage(
-  input: Omit<Parameters<typeof calculateUsageCost>[0], 'usage'> & {
-    usage: { kind: 'known'; tokens: Parameters<typeof usageTokenCounts>[0] };
-  },
-  worstCase: bigint,
-  attempt: { provider: string; model: string },
-): ReturnType<typeof calculateUsageCost> {
-  try {
-    return calculateUsageCost(input);
-  } catch (error) {
-    const { tokens } = input.usage;
-    const reported = (() => {
-      try {
-        const cost = calculateUsageCost({
-          ...input,
-          maxInputTokens: Number.MAX_SAFE_INTEGER,
-          maxOutputTokens: Number.MAX_SAFE_INTEGER,
-        });
-        return cost.kind === 'known' && BigInt(cost.providerPicoUsd) <= worstCase ? cost : undefined;
-      } catch {
-        return undefined;
-      }
-    })();
-    log('warn', 'activity', 'call_failed', {
-      operation: 'chat.usage-cost',
-      outcome: reported ? 'over_limit' : 'estimated',
-      'gen_ai.provider.name': attempt.provider,
-      'gen_ai.request.model': attempt.model,
-      'billing.source': billingSource(attempt.provider),
-      'gen_ai.usage.input_tokens': usageTokenCounts(tokens).inputTokens,
-      'gen_ai.usage.output_tokens': tokens.output,
-      ...(errorSite(error) ? { 'error.site': errorSite(error) } : {}),
-    });
-    if (reported) return reported;
-    return {
-      kind: 'known',
-      providerPicoUsd: worstCase.toString(),
-      pricingRevision: input.pricingRevision,
-      modelId: input.modelId,
-      date: input.date,
-      promptTokensAbove: null,
-    };
-  }
 }

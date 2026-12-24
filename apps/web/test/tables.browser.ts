@@ -45,6 +45,7 @@ const memberId = randomUUID(),
   teamId = randomUUID(),
   chatId = randomUUID(),
   proposalId = randomUUID(),
+  refusedProposalId = randomUUID(),
   turnId = randomUUID(),
   tableId = randomUUID(),
   membersTableId = randomUUID();
@@ -270,6 +271,7 @@ let listStatus = 200,
   dropRecord = false,
   listDelay = 0;
 let effectsStatus = 200;
+const outcomeRequests: (string | undefined)[] = [];
 const governance = {
   actorMembershipId: memberId,
   members: [{ id: memberId, userId: 'ada', role: 'admin', name: 'Ada', email: 'ada@example.com' }],
@@ -414,8 +416,10 @@ try {
           view.status = view.cancelled ? 'cancelled' : 'approved';
         }
         json = view;
-      } else if (path.endsWith('/outcome')) json = { kind: 'proposal' };
-      else if (readStatus !== 200)
+      } else if (path.endsWith('/outcome')) {
+        outcomeRequests.push(path.split('/').at(-2));
+        json = { kind: 'proposal' };
+      } else if (readStatus !== 200)
         return route.fulfill({ status: readStatus, json: { error: 'proposal-unavailable' } });
       else if (path.endsWith('/effects')) {
         if (effectsStatus !== 200)
@@ -670,6 +674,7 @@ try {
                 status: 'completed',
                 ...(liveTurn ? { activityStatus: 'waiting' } : {}),
               },
+              { id: refusedProposalId, tool: 'tables.propose', status: 'completed', tableNotProposed: true },
             ],
           },
         ],
@@ -752,6 +757,7 @@ try {
   effectsStatus = 503;
   await card.getByRole('button', { name: 'Try again', exact: true }).click();
   await card.getByRole('button', { name: 'Apply changes', exact: true }).waitFor();
+  assert.deepEqual([...new Set(outcomeRequests)], [proposalId], 'A refused proposal is not looked up');
   assert.equal(await card.getByRole('button', { name: 'Apply changes', exact: true }).isDisabled(), true);
   await card.getByRole('button', { name: 'Approval details', exact: true }).click();
   await card.getByRole('button', { name: /^Row effects/ }).click();
@@ -779,6 +785,30 @@ try {
   if (process.env.TABLE_UI_SCREENSHOTS)
     await page.screenshot({ path: `${process.env.TABLE_UI_SCREENSHOTS}/table-review-schema.png` });
   await page.getByRole('button', { name: 'Close canvas' }).click();
+  const reviewed = view.manifest.plans[0];
+  const uniqueKeys = [{ id: randomUUID(), fieldIds: [fieldId], nulls: 'distinct' }];
+  const reviewSchema = async (before, after, name) => {
+    view.manifest.plans[0] = {
+      ...reviewed,
+      before: { ...definition, ...before },
+      after: { ...definition, ...after },
+      input: { ...reviewed.input, target: { ...definition, ...after } },
+    };
+    await page.reload();
+    await card.getByRole('button', { name: 'Apply changes', exact: true }).waitFor();
+    if (process.env.TABLE_UI_SCREENSHOTS)
+      await card.screenshot({ path: `${process.env.TABLE_UI_SCREENSHOTS}/${name}.png` });
+    return card.innerText();
+  };
+  const addedKey = await reviewSchema({}, { uniqueKeys }, 'table-review-unique-key');
+  assert.match(addedKey, /Added unique key on Subject/);
+  assert.doesNotMatch(addedKey, /No field changes/);
+  const renamed = await reviewSchema({ uniqueKeys }, { label: 'Help desk' }, 'table-review-renamed');
+  assert.match(renamed, /Renamed table Support tickets to Help desk/);
+  assert.match(renamed, /Removed unique key on Subject/);
+  assert.doesNotMatch(renamed, /No field changes/);
+  assert.match(await reviewSchema({}, {}, 'table-review-unchanged'), /No field changes/);
+  view.manifest.plans[0] = reviewed;
   liveTurn = true;
   await page.reload();
   await card.getByRole('button', { name: 'Open schema' }).waitFor();

@@ -35,6 +35,7 @@ import {
 import { createAttachments, type AttachmentBytes } from '@tulipfarm/conversations/attachments';
 import { createSlackChannelAgents } from './slack-channels.ts';
 import { slackRootSchema, slackSource } from './slack-delivery.ts';
+import { conversationPlanning, readOnlyCall } from './tools-catalog.ts';
 import {
   announceSlackRejection,
   announceSlackReplyFailure,
@@ -315,6 +316,7 @@ export function createSlackDefault(
     undefined,
     undefined,
     options.compactor,
+    { readOnlyCall, allowsResearch: conversationPlanning.allowsResearch },
   );
   async function admit(workspaceId: string, eventId: string, share: SlackFileShare | null, adopted: Set<string>) {
     return transaction(workspaceId, 'write', async tx => {

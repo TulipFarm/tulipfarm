@@ -677,7 +677,7 @@ function SourceSummary({
                   Loading agent task limits…
                 </p>
               )}
-              <ExecutionBudgetsSettings workspaceId={workspaceId} creditsPerUsd={creditsPerUsd} />
+              <ExecutionBudgetsSettings workspaceId={workspaceId} />
             </div>
           </CollapsibleContent>
         )}

@@ -1048,7 +1048,7 @@ export const workspaceModelsRoute = createRoute({
       .object({
         tab: z
           .union([
-            z.enum(['access', 'chatgpt', 'claude', 'copilot', 'keys', 'compaction', 'images']),
+            z.enum(['access', 'chatgpt', 'claude', 'copilot', 'keys', 'coding', 'compaction', 'images']),
             z.templateLiteral(['plan:', z.uuid()]),
           ])
           .optional()
@@ -1232,6 +1232,11 @@ export const integrationsRoute = createRoute({
       .parse(search),
   component: IntegrationsPage,
 });
+const workflowSourcesRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: 'integrations/workflow-sources',
+  component: lazyRouteComponent(routePage('workflowSources')),
+});
 export const integrationDetailRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: 'integrations/$integrationId',
@@ -1347,6 +1352,7 @@ export const router = createRouter({
       workspaceGrantsRoute,
       knowledgeRoute,
       integrationsRoute,
+      workflowSourcesRoute,
       integrationDetailRoute,
       tablesRoute,
       newTableRoute,

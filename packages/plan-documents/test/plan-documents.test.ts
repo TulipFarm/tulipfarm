@@ -32,7 +32,7 @@ const snapshot = (extra = {}) => ({
     task('code', { parent: 'build', title: 'Write code', criteria: ['Tests pass'] }),
     task('ship', { title: 'Ship it', dependsOn: ['build'], assignee: { kind: 'specialist', name: 'Ops' } }),
   ],
-  budget: { toolCalls: 300, activeMinutes: 30, credits: 300 },
+  budget: { toolCalls: 300, activeMinutes: 30 },
   sections,
   ...extra,
 });
@@ -158,13 +158,21 @@ test('plan graph collapses to deduplicated group edges above 40 work tasks', () 
   );
 });
 
-test('the model is an allowlist that never carries results, evidence, instructions or links', () => {
+test('the model is an allowlist that never carries results, evidence, check reasons, instructions or links', () => {
   const model = planDocumentModel(
     snapshot({
       id: 'plan-id',
       chatId: 'chat-id',
       specialists: [{ key: 'ops', instructions: 'SECRET-INSTRUCTIONS' }],
-      prerequisites: [{ key: 'p1', title: 'DNS', status: 'blocked', evidence: [{ summary: 'SECRET-EVIDENCE' }] }],
+      prerequisites: [
+        {
+          key: 'p1',
+          title: 'DNS',
+          status: 'blocked',
+          reason: 'SECRET-REASON',
+          evidence: [{ summary: 'SECRET-EVIDENCE' }],
+        },
+      ],
       tasks: [
         {
           ...task('code'),
@@ -191,9 +199,7 @@ test('the model is an allowlist that never carries results, evidence, instructio
     dependsOn: [],
     owner: 'An agent',
   });
-  assert.deepEqual(model.prerequisites, [
-    { key: 'p1', title: 'DNS', status: 'blocked', reason: null, resolution: null },
-  ]);
+  assert.deepEqual(model.prerequisites, [{ key: 'p1', title: 'DNS', status: 'blocked' }]);
 });
 
 test('changeList describes task, requirement, prerequisite, budget and section changes', () => {
@@ -221,7 +227,6 @@ test('changeList describes task, requirement, prerequisite, budget and section c
       'Removed requirement “Site is live”',
       'Prerequisite “DNS access” is now checked',
       'Changed the tool calls budget from 300 to 400',
-      'Removed the credits budget',
       'Updated the summary',
       'Added risk “Late”',
     ],
