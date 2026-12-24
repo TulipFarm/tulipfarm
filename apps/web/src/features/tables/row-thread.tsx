@@ -182,7 +182,7 @@ function CommentEditor({
     initial: item.mentions,
   });
   return (
-    <div className="relative space-y-2">
+    <div className="relative space-y-2" onBlur={mentions.onBlur}>
       {mentions.panel}
       <Textarea
         aria-expanded={mentions.open}
@@ -190,7 +190,6 @@ function CommentEditor({
         aria-controls={mentions.listId}
         aria-activedescendant={mentions.activeId}
         onSelect={mentions.track}
-        onBlur={mentions.close}
         aria-label="Edit comment"
         value={body}
         maxLength={20000}
@@ -363,6 +362,7 @@ export function RowThreadPanel({
       </ol>
       <div
         className="relative space-y-2 rounded-lg border bg-card p-3 focus-within:border-ring"
+        onBlur={mentions.onBlur}
         onDragOver={event => event.preventDefault()}
         onDrop={event => {
           if (!event.dataTransfer.files.length) return;
@@ -377,7 +377,6 @@ export function RowThreadPanel({
           aria-controls={mentions.listId}
           aria-activedescendant={mentions.activeId}
           onSelect={mentions.track}
-          onBlur={mentions.close}
           ref={commentRef}
           aria-label="Comment"
           placeholder={thread?.assignment ? 'Leave a comment, or give the agent more direction…' : 'Leave a comment…'}

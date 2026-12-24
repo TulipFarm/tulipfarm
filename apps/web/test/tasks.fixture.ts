@@ -17,6 +17,13 @@ export const agentId = '66666666-6666-4666-8666-666666666666';
 export const teammate = governance.members[1];
 export const teammatePhoto = `${base}/workspace-members/77777777-7777-4777-8777-777777777777/photos/${'b'.repeat(64)}`;
 export const outsider = { id: '33333333-3333-4333-8333-333333333335', name: 'Grant', email: 'grant@example.test' };
+export const namesake = {
+  membershipId: '33333333-3333-4333-8333-333333333336',
+  name: 'Grace Lee',
+  email: 'glee@example.test',
+  photo: null,
+  current: true,
+};
 const photoPng = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
   'base64',
@@ -57,6 +64,7 @@ export const keyOf = n => `TUL-${String(n).padStart(3, '0')}`;
 const token = '88888888-8888-4888-8888-888888888888';
 
 export function tasksApi() {
+  const mentions = { failing: false, extra: [] };
   const rows = new Map(
     [
       [1, 'Order new labels', null, null],
@@ -157,6 +165,7 @@ export function tasksApi() {
               current: true,
             },
             { membershipId: outsider.id, name: outsider.name, email: outsider.email, photo: null, current: true },
+            ...mentions.extra,
           ],
           agents: [{ id: agentId, name: 'Ops Helper', available: true }],
         });
@@ -239,7 +248,12 @@ export function tasksApi() {
         row.state = move === 'run' ? 'queued' : move === 'done' ? 'done' : null;
         return json(thread);
       }
-      if (path.endsWith('/mentionable')) return json({ membershipIds: [membership.membershipId, teammate.id] });
+      if (path.endsWith('/mentionable'))
+        return mentions.failing
+          ? json({}, 503)
+          : json({
+              membershipIds: [membership.membershipId, teammate.id, ...mentions.extra.map(item => item.membershipId)],
+            });
       const comment = path.match(/\/thread\/comments(?:\/([^/]+))?$/);
       if (comment) {
         const body = request.postDataJSON();
@@ -290,7 +304,7 @@ export function tasksApi() {
     return json({ kind: 'available', ...record(row) });
   }
 
-  return { rows, reminders, thread, writes, unhandled, route, activityOverrides };
+  return { rows, reminders, thread, writes, unhandled, route, activityOverrides, mentions };
 }
 
 export async function until(check, message, timeout = 10_000) {

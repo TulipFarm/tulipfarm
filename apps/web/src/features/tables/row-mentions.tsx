@@ -1,4 +1,5 @@
-import { useId, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
+import { useId, useRef, useState, type FocusEvent, type KeyboardEvent, type SyntheticEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { EntityAvatar } from '@tulipfarm/sprout/avatar';
 import { MentionList, MentionOption, MentionStatus } from '@tulipfarm/sprout/mention-list';
 import { CloseIcon } from '@tulipfarm/icons';
@@ -41,9 +42,14 @@ export function useRowMentions({
   const name = (id: string) => actorLabel(people, { type: 'member', id });
 
   const mention = caret === null ? null : mentionAt(text, caret);
-  const finished = (query: string) =>
-    /^\s/u.test(query) || ids.some(id => query === name(id) || query.startsWith(`${name(id)} `));
-  const wanted = mention !== null && mention.start !== dismissed && !finished(mention.query);
+  const mentioned = mention
+    ? ids.map(name).filter(label => mention.query === label || mention.query.startsWith(`${label} `))
+    : [];
+  const wanted =
+    mention !== null &&
+    mention.start !== dismissed &&
+    !/^\s/u.test(mention.query) &&
+    !mentioned.some(label => mention.query.trimEnd() === label);
   const readers = useFeatureRead({
     key: ['tables', 'row-mentionable', workspaceId, tableId, rowId] as const,
     enabled: wanted,
@@ -67,7 +73,7 @@ export function useRowMentions({
   const full = ids.length >= mentionLimit;
   const options = full ? [] : matches.slice(0, resultLimit);
   const loaded = Boolean(people && readable);
-  const open = wanted && !(loaded && !options.length && query.includes(' '));
+  const open = wanted && (options.length > 0 || (!mentioned.length && !(loaded && query.includes(' '))));
   const current = Math.min(active, Math.max(0, options.length - 1));
   const optionId = (index: number) => `${listId}-option-${index}`;
 
@@ -84,13 +90,13 @@ export function useRowMentions({
     if (!mention) return;
     const inserted = `@${member.name} `;
     const position = mention.start + inserted.length;
-    setIds([...ids, member.membershipId]);
-    setText(`${text.slice(0, mention.start)}${inserted}${text.slice(mention.end).replace(/^ /u, '')}`);
-    setCaret(position);
-    requestAnimationFrame(() => {
-      field.current?.focus();
-      field.current?.setSelectionRange(position, position);
+    flushSync(() => {
+      setIds([...ids, member.membershipId]);
+      setText(`${text.slice(0, mention.start)}${inserted}${text.slice(mention.end).replace(/^ /u, '')}`);
+      setCaret(position);
     });
+    field.current?.focus();
+    field.current?.setSelectionRange(position, position);
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -107,12 +113,18 @@ export function useRowMentions({
     return true;
   }
 
+  function onBlur(event: FocusEvent<HTMLElement>) {
+    if (!event.currentTarget.contains(event.relatedTarget)) setCaret(null);
+  }
+
+  function retry() {
+    field.current?.focus();
+    failed.forEach(read => void read.refresh());
+  }
+
   const failed = [readers, directory].filter(({ state }) => state.kind !== 'ready' && state.kind !== 'loading');
   const status = failed.length ? (
-    <MentionStatus
-      tone="error"
-      action={{ label: 'Try again', onAction: () => failed.forEach(read => void read.refresh()) }}
-    >
+    <MentionStatus tone="error" action={{ label: 'Try again', onAction: retry }}>
       Couldn’t load people. Check your connection, then try again.
     </MentionStatus>
   ) : !loaded ? (
@@ -135,7 +147,7 @@ export function useRowMentions({
     listId: open ? listId : undefined,
     activeId: open && options.length ? optionId(current) : undefined,
     track,
-    close: () => setCaret(null),
+    onBlur,
     panel: open ? (
       <div className="absolute inset-x-0 bottom-full z-50 mb-2">
         <MentionList

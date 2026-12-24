@@ -6,7 +6,7 @@ import {
   captureBrowserFailure,
   captureBuilderScreenshot,
 } from './built-app.fixture.ts';
-import { rowId, tasksApi, teammate, until } from './tasks.fixture.ts';
+import { namesake, rowId, tasksApi, teammate, until } from './tasks.fixture.ts';
 
 const server = await startBuiltApp();
 const { origin } = server;
@@ -193,7 +193,10 @@ try {
   const people = page.getByRole('listbox', { name: 'People you can mention' });
   await people.getByRole('option', { name: /Grace/ }).waitFor();
   assert.equal(await people.getByRole('option').count(), 1, 'Only people who can see the task are offered');
-  await people.locator('img').waitFor();
+  await until(
+    () => people.locator('img').evaluate(el => getComputedStyle(el).opacity === '1'),
+    'The photo has faded in',
+  );
   await captureBuilderScreenshot(page, 'task-comment-mention');
   assert.equal(await box.getAttribute('aria-expanded'), 'true');
   assert.equal(
@@ -235,6 +238,62 @@ try {
   await conversation.getByRole('button', { name: 'Save comment' }).click();
   await editor.waitFor({ state: 'detached' });
   assert.deepEqual(comments().at(-1)[1].mentions, [], 'A removed mention is not sent');
+
+  const retry = conversation.getByRole('button', { name: 'Try again' });
+  api.mentions.failing = true;
+  await page.reload();
+  await box.click();
+  await box.fill('Ask ');
+  await box.press('End');
+  await box.pressSequentially('@gr');
+  await retry.waitFor();
+  await box.press('Shift+Tab');
+  assert.ok(await retry.evaluate(el => el === document.activeElement), 'Try again can be reached from the keyboard');
+  api.mentions.failing = false;
+  await retry.press('Enter');
+  await people.getByRole('option', { name: /Grace/ }).waitFor();
+  assert.ok(await box.evaluate(el => el === document.activeElement), 'Trying again returns to the comment');
+  await page.getByRole('textbox', { name: 'Title' }).focus();
+  await people.waitFor({ state: 'detached' });
+  api.mentions.failing = true;
+  await page.reload();
+  await conversation.getByRole('button', { name: 'Edit', exact: true }).click();
+  await editor.click();
+  await editor.fill('Ask ');
+  await editor.press('End');
+  await editor.pressSequentially('@gr');
+  await retry.waitFor();
+  await editor.press('Shift+Tab');
+  assert.ok(await retry.evaluate(el => el === document.activeElement), 'Try again can be reached from the keyboard');
+  api.mentions.failing = false;
+  await retry.press('Enter');
+  await people.getByRole('option', { name: /Grace/ }).waitFor();
+  assert.ok(await editor.evaluate(el => el === document.activeElement), 'Trying again returns to the comment');
+  await conversation.getByRole('button', { name: 'Save comment' }).focus();
+  assert.equal(await people.count(), 1, 'The list stays while focus is in the comment form');
+  await page.getByRole('textbox', { name: 'Title' }).focus();
+  await people.waitFor({ state: 'detached' });
+  api.mentions.extra.push(namesake);
+  await page.reload();
+  await box.click();
+  await box.pressSequentially('Ask @Grace');
+  await people.getByRole('option', { name: /Grace Lee/ }).waitFor();
+  await box.press('Enter');
+  assert.equal(await box.inputValue(), 'Ask @Grace ');
+  await people.waitFor({ state: 'detached' });
+  await box.press('Enter');
+  assert.equal(await box.inputValue(), 'Ask @Grace \n', 'Enter after a mention does not add someone else');
+  await box.press('Backspace');
+  await box.pressSequentially('today or @Grace ');
+  assert.equal(await people.count(), 0);
+  await box.pressSequentially('L');
+  await people.getByRole('option', { name: /Grace Lee/ }).waitFor();
+  await captureBuilderScreenshot(page, 'task-comment-mention-longer-name');
+  await box.press('Enter');
+  assert.equal(await box.inputValue(), 'Ask @Grace today or @Grace Lee ');
+  await conversation.getByRole('button', { name: 'Comment', exact: true }).click();
+  await until(async () => (await box.inputValue()) === '', 'Sending clears the comment box');
+  assert.deepEqual(comments().at(-1)[1].mentions, [teammate.id, namesake.membershipId]);
 
   const before = page.url();
   await page.getByRole('button', { name: 'New task', exact: true }).click();
