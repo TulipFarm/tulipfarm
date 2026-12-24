@@ -6,6 +6,8 @@ import { GitHubCredentialRejected, githubCompatibility } from '@tulipfarm/github
 import { createGitHubReads } from '@tulipfarm/github/reads';
 import { createGitHubCorpusProvider } from '@tulipfarm/github/corpus';
 import { withGitHubSourceAuthorization } from '@tulipfarm/github/source-runtime';
+import { autoPolicyWrite } from '../../agents/dist/chat-action-review.js';
+import { createAuthoringDrafts } from '../../agents/dist/drafts.js';
 import { createConversations } from '../../conversations/dist/index.js';
 import { connect } from '../../workspace-storage/test/integration/fixture.ts';
 import { githubFixture } from './fixture.ts';
@@ -450,6 +452,176 @@ test('chat reads with a personal GitHub source neither queue behind a running re
     await f.service.disconnect(f.one.id, actor.userId, accountId);
     const after = await store.history(f.one.id, actor.userId, conversationId);
     assert.doesNotMatch(JSON.stringify(after.messages), /PRIVATE answer/);
+  } finally {
+    await worker.query('ROLLBACK').catch(() => {});
+    await worker.end();
+    globalThis.fetch = originalFetch;
+    await f.close();
+  }
+});
+
+test('draft operations with a personal GitHub source leave the chat and workspace unlocked during the GitHub check', async () => {
+  const f = await githubFixture();
+  const originalFetch = globalThis.fetch;
+  const worker = await connect(f.db.connectionString);
+  try {
+    const actor = { kind: 'human', ...f.member };
+    const conversationId = randomUUID();
+    const plain = createConversations(f.runtime);
+    await plain.create(f.one.id, actor.userId, { chatId: conversationId, commandId: randomUUID() });
+    const accountId = await f.connect();
+    const reads = createGitHubReads({
+      runtime: f.runtime,
+      accounts: f.service,
+      fetcher: async () => Response.json({ id: 1, name: 'private' }),
+    });
+    await reads.select(f.one.id, actor.userId, conversationId, { accountId, expectedVersion: 0 });
+    const sent = await plain.send(f.one.id, actor.userId, conversationId, {
+      commandId: randomUUID(),
+      messageId: randomUUID(),
+      model: 'claude-sonnet',
+      parts: [{ kind: 'text', text: 'Remember the repository.' }],
+    });
+    await f.db.platform.query(
+      `UPDATE ${f.table('tf_conversation_turns')} SET status='processing',lease_until=clock_timestamp()+interval '5 minutes' WHERE id=$1`,
+      [sent.turnId],
+    );
+    const { sources } = await reads.read(
+      f.one.id,
+      actor,
+      { conversationId, turnId: sent.turnId },
+      { kind: 'repository.read', owner: 'octocat', repo: 'private' },
+    );
+    const draftId = randomUUID();
+    const digest = 'a'.repeat(64);
+    await f.db.platform.query(
+      `INSERT INTO ${f.table('tf_conversation_tool_calls')} (id,conversation_id,turn_id,sequence,tool,status) VALUES ($1,$2,$3,1,'agents.draft','completed')`,
+      [draftId, conversationId, sent.turnId],
+    );
+    await f.db.platform.query(
+      `INSERT INTO ${f.table('tf_chat_authoring_drafts')} (id,conversation_id,turn_id,membership_id,user_id,proposal,digest,sources) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [
+        draftId,
+        conversationId,
+        sent.turnId,
+        actor.membershipId,
+        actor.userId,
+        JSON.stringify({
+          kind: 'memory',
+          input: { operation: 'restore', expectedRevision: 0, previousContent: '', content: 'Private', forgotten: '' },
+        }),
+        digest,
+        JSON.stringify(sources),
+      ],
+    );
+    const authorized = withGitHubSourceAuthorization(f.runtime, {
+      INTEGRATION_CREDENTIAL_KEY_ID: 'test',
+      INTEGRATION_CREDENTIAL_KEY: f.keyring.keys.test,
+      GITHUB_OAUTH_CLIENT_ID: f.configuration.clientId,
+      GITHUB_OAUTH_CLIENT_SECRET: f.configuration.clientSecret,
+      GITHUB_OAUTH_REDIRECT_URI: f.configuration.redirectUri,
+    });
+    const drafts = createAuthoringDrafts(authorized);
+    const whileChecking = async operation => {
+      const blocked = gate();
+      let checks = 0;
+      globalThis.fetch = async () => {
+        checks++;
+        await blocked.wait();
+        return Response.json({ id: 1, name: 'private' });
+      };
+      const pending = operation();
+      pending.catch(() => {});
+      try {
+        await promptly(Promise.race([blocked.ready, pending]));
+        await promptly(
+          worker.query(`SELECT id FROM ${f.table('tf_conversations')} WHERE id=$1 FOR UPDATE NOWAIT`, [conversationId]),
+        );
+        await promptly(f.runtime.transaction(f.one.id, githubCompatibility, tx => lockAuthorization(tx, 'write')));
+      } finally {
+        blocked.release();
+      }
+      const result = await pending;
+      assert.equal(checks, 1);
+      return result;
+    };
+    const read = () => drafts.read(f.one.id, actor.userId, conversationId, draftId);
+    assert.equal((await whileChecking(read)).status, 'stale');
+
+    await worker.query('BEGIN');
+    await worker.query(`SELECT id FROM ${f.table('tf_conversations')} WHERE id=$1 FOR UPDATE`, [conversationId]);
+    assert.equal((await promptly(read())).status, 'stale', 'a read does not wait for a running reply');
+    await worker.query('ROLLBACK');
+
+    const decision = { commandId: randomUUID(), digest, decision: 'dismiss' };
+    const decide = () => drafts.decide(f.one.id, actor.userId, conversationId, draftId, decision);
+    assert.equal((await whileChecking(decide)).kind, 'dismissed');
+    assert.equal((await decide()).kind, 'dismissed', 'a repeated decision replays');
+
+    const skillId = randomUUID();
+    const skillRevision = 'b'.repeat(64);
+    const skill = { name: 'Private steps', instructions: 'Follow the repository.', sources };
+    await f.db.platform.query(
+      `WITH s AS (INSERT INTO ${f.table('tf_workspace_skills')} (id,creator_id,saved_revision,active_revision,enabled) VALUES ($1,$2,$3,$3,true)),
+       r AS (INSERT INTO ${f.table('tf_workspace_skill_revisions')} (skill_id,revision,definition,author_id) VALUES ($1,$3,$4,$2)),
+       g AS (INSERT INTO ${f.table('tf_skill_person_grants')} (skill_id,membership_id,permission) SELECT $1,$2,unnest(ARRAY['read','use']))
+       INSERT INTO ${f.table('tf_workspace_skill_reviews')} (skill_id,revision,reviewer_id) VALUES ($1,$3,$2)`,
+      [skillId, actor.membershipId, skillRevision, JSON.stringify(skill)],
+    );
+    await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='auto' WHERE id=1`);
+    const head = 'a'.repeat(40);
+    await f.db.platform.query(`UPDATE ${f.table('tf_soul_head')} SET revision=$1 WHERE id=1`, [head]);
+    const agent = {
+      kind: 'agent',
+      targetId: randomUUID(),
+      input: {
+        expectedSoulRevision: head,
+        expectedSavedRevision: null,
+        owningTeamId: null,
+        definition: {
+          name: 'Repository helper',
+          instructions: 'Use the skill.',
+          tools: [],
+          skills: [{ id: skillId, revision: skillRevision }],
+        },
+      },
+    };
+    const origin = { conversationId, turnId: sent.turnId, sources: [] };
+    const startCall = async sequence => {
+      const callId = randomUUID();
+      await f.db.platform.query(
+        `INSERT INTO ${f.table('tf_conversation_tool_calls')} (id,conversation_id,turn_id,sequence,tool,status) VALUES ($1,$2,$3,$4,'agents.draft','running')`,
+        [callId, conversationId, sent.turnId, sequence],
+      );
+      return callId;
+    };
+    const saved = async callId =>
+      (await f.db.platform.query(`SELECT 1 FROM ${f.table('tf_chat_authoring_drafts')} WHERE id=$1`, [callId]))
+        .rowCount;
+    const automatic = callId =>
+      autoPolicyWrite(
+        authorized,
+        { link: async () => '/agent' },
+        { workspaceId: f.one.id, actor, callId, origin },
+        bound => createAuthoringDrafts(bound).propose(f.one.id, actor, callId, origin, agent),
+      );
+    const proposed = await startCall(2);
+    await whileChecking(() => drafts.propose(f.one.id, actor, proposed, origin, agent));
+    assert.equal(await saved(proposed), 1);
+    const applied = await startCall(3);
+    assert.ok(await whileChecking(() => automatic(applied)));
+    assert.equal(await saved(applied), 1);
+
+    globalThis.fetch = async () => Response.json({ message: 'Not Found' }, { status: 404 });
+    for (const [sequence, write] of [
+      [4, callId => drafts.propose(f.one.id, actor, callId, origin, agent)],
+      [5, automatic],
+    ]) {
+      const callId = await startCall(sequence);
+      await assert.rejects(write(callId), AccessDenied);
+      assert.equal(await saved(callId), 0);
+    }
+    await assert.rejects(read(), AccessDenied);
   } finally {
     await worker.query('ROLLBACK').catch(() => {});
     await worker.end();

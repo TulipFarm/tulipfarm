@@ -1539,6 +1539,7 @@ export function createChatTools(
             'create-workflow',
             call,
             async (bound, tx, revision) => {
+              woken.length = 0;
               const proposal = {
                 kind: 'workflow-activation' as const,
                 targetId: current.id,
@@ -1621,6 +1622,7 @@ export function createChatTools(
           'create-workflow',
           call,
           async (bound, tx, revision, activate) => {
+            woken.length = 0;
             const proposal = {
               kind: 'workflow' as const,
               targetId,
@@ -1717,6 +1719,7 @@ export function createChatTools(
         const woken: Work[] = [];
         const applied = await workflowStale(
           autoPolicyWrite(runtime, privateBud, context, async (bound, tx, revision) => {
+            woken.length = 0;
             const outcome = await autoAuthoringDecision(tx, callId, actor.membershipId, revision, async () => {
               const draft = await createAuthoringDrafts(bound).propose(
                 workspaceId,

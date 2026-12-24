@@ -4,6 +4,8 @@ import {
   AccessDenied,
   canAccessTable,
   currentMember,
+  deferRemoteSourceChecks,
+  flushDeferredRemoteSourceChecks,
   type HumanActor,
   lockAndResolvePrincipal,
   requireNoMcpDerived,
@@ -200,27 +202,32 @@ export function createAuthoringDrafts(
     write: boolean | string,
     operation: (tx: AgentTransaction, actor: HumanActor, bound: AgentStorage) => Promise<T>,
   ) {
-    return runtime.transaction(uuidSchema.parse(workspaceId), commonCompatibility, async tx => {
-      const exclusive =
-        typeof write === 'boolean'
-          ? write
-          : (
-              await tx.client.query(
-                `SELECT proposal->>'kind' AS kind FROM ${relation(tx, 'tf_chat_authoring_drafts')} WHERE id=$1`,
-                [write],
-              )
-            ).rows[0]?.kind?.startsWith('workflow') === true;
-      const actor = await lockAndResolvePrincipal(tx, user, exclusive ? 'write' : 'read');
-      await currentMember(tx, actor);
-      const bound: AgentStorage = {
-        transaction: async (workspace, range, action) => {
-          if (workspace !== workspaceId || tx.commonVersion < range.minimum || tx.commonVersion > range.maximum)
-            throw new AccessDenied();
-          return action(tx);
-        },
-      };
-      return operation(tx, actor, bound);
-    });
+    const run = () =>
+      runtime.transaction(uuidSchema.parse(workspaceId), commonCompatibility, async tx => {
+        const exclusive =
+          typeof write === 'boolean'
+            ? write
+            : (
+                await tx.client.query(
+                  `SELECT proposal->>'kind' AS kind FROM ${relation(tx, 'tf_chat_authoring_drafts')} WHERE id=$1`,
+                  [write],
+                )
+              ).rows[0]?.kind?.startsWith('workflow') === true;
+        const actor = await lockAndResolvePrincipal(tx, user, exclusive ? 'write' : 'read');
+        await currentMember(tx, actor);
+        const bound: AgentStorage = {
+          transactionBound: true,
+          transaction: async (workspace, range, action) => {
+            if (workspace !== workspaceId || tx.commonVersion < range.minimum || tx.commonVersion > range.maximum)
+              throw new AccessDenied();
+            return action(tx);
+          },
+        };
+        const result = await operation(tx, actor, bound);
+        flushDeferredRemoteSourceChecks();
+        return result;
+      });
+    return runtime.transactionBound ? run() : deferRemoteSourceChecks(run);
   }
   async function owned(tx: AgentTransaction, actor: HumanActor, chatId: string, lock = true) {
     if (!(await chatAccess(tx, actor, chatId, 'read', lock)).owner) throw new AccessDenied();
@@ -553,6 +560,7 @@ export function createAuthoringDrafts(
       chatReview: true,
       archivedTargets,
     });
+    flushDeferredRemoteSourceChecks();
   }
   async function load(
     tx: AgentTransaction,
@@ -1008,6 +1016,7 @@ export function createAuthoringDrafts(
     const input = draftDecisionSchema.parse(value);
     const woken: Work[] = [];
     const decided = await transaction(workspaceId, user, true, async (tx, actor, bound) => {
+      woken.length = 0;
       const receipt = await knowledgeReceipt(tx, actor, chatId, id);
       if (receipt) {
         if (receipt.digest !== input.digest) throw new AgentError('draft-conflict');
