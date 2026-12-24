@@ -230,8 +230,9 @@ test('due reminders land in the Inbox and stop on comment, done or reassignment'
 });
 
 test('assigning a task on create notifies the assignee, but not yourself', { timeout: 60000 }, async t => {
-  const { workspace: ws, s, query, teammate, member, create } = await harness(t);
+  const { workspace: ws, s, query, tableId, teammate, member, create, work } = await harness(t);
   const theirs = await create('Check the stock', { [taskFields.assignee]: member(teammate) });
+  await work.setSharing(ws.id, ws.userId, tableId, theirs.id, { visibility: 'workspace' });
   const mine = await create('Check the float', { [taskFields.assignee]: member(ws.membershipId) });
   const open = async row =>
     query(`SELECT membership_id,kind FROM ${s}.tf_inbox_items WHERE row_id=$1 AND resolved_at IS NULL`, [row.id]);
@@ -309,8 +310,18 @@ test('chat works with tasks through tasks.* tools and never as table rows', { ti
   const { revision } = await runtime.transaction(ws.id, commonCompatibility, tx => activeGeneration(tx, tableId));
   const refused = await call({ tool: 'rows.get', tableId, expectedAppliedRevision: revision, recordId: existing.id });
   assert.equal(refused.error, 'tasks-table');
+  const defined = await call({ tool: 'tables.definitions', limit: 50 });
+  assert.ok(!JSON.stringify(defined).includes(tableId), 'tables.definitions leaves out the Tasks table');
   const listedTables = await call({ tool: 'tables.list', limit: 50 });
   assert.ok(!JSON.stringify(listedTables).includes(tableId), 'tables.list leaves out the Tasks table');
+  assert.equal(listedTables.total, listedTables.tables.length);
+  for (let after; ;) {
+    const page = await call({ tool: 'tables.list', limit: 1, ...(after ? { after } : {}) });
+    assert.ok(!JSON.stringify(page).includes(tableId), 'no page of tables.list names the Tasks table');
+    assert.equal(page.total, listedTables.total, 'every page counts only the tables it can show');
+    if (!page.nextCursor) break;
+    after = page.nextCursor;
+  }
 });
 
 test('comments mention only people who can see the task and notify each person once', { timeout: 60000 }, async t => {

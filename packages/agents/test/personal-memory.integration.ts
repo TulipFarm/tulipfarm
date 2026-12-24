@@ -131,7 +131,7 @@ test(
         assert.ok(summarizeCalls.includes('handoff'));
         await memory.delete(w.id, w.userId, { expectedRevision: saved.revision });
         await exchange([{ kind: 'text', text: 'Continue after deletion' }]);
-        assert.equal(reads.at(-1).content, '');
+        assert.equal(reads.at(-1), undefined);
         for (const name of [
           'tf_conversation_turns',
           'tf_conversation_working_summaries',
@@ -172,7 +172,7 @@ test(
         ];
         const drafted = [];
         const draftExecutor = createConversationExecutor(f.runtime, async input => {
-          assert.equal((await input.readPersonalMemory()).content, '');
+          assert.equal(await input.readPersonalMemory(), undefined);
           for (const proposal of proposals) {
             const output = await input.executeTool(
               `${proposal.kind === 'skill' ? 'skills' : 'workflows'}.draft`,
@@ -210,8 +210,8 @@ test(
     );
     assert.match(seen[0].content, /PRIVATE_PREFERENCE_ONLY/);
     assert.match(seen[1].content, /UPDATED_PREFERENCE_ONLY/);
-    assert.equal(seen[2].content, '');
-    assert.ok(seen[0].revision < seen[1].revision && seen[1].revision < seen[2].revision);
+    assert.equal(seen[2], undefined);
+    assert.notEqual(seen[0].revision, seen[1].revision);
     const retained = JSON.stringify((await store.history(w.id, w.userId, chatId)).messages);
     assert.equal(retained.includes('PREFERENCE_ONLY'), false);
     assert.equal(retained.includes('OTHER_MEMBER_ONLY'), false);
@@ -261,7 +261,7 @@ test(
       syntheticContinuity(async input => {
         assert.equal(JSON.stringify(JSON.parse(input.prompt)).includes('TASK_PREFERENCE_ONLY'), false);
         if (step++ === 0) assert.match(input.personalMemory.content, /TASK_PREFERENCE_ONLY/);
-        else assert.equal(input.personalMemory.content, '');
+        else assert.equal(input.personalMemory, undefined);
         return step === 1 ? { kind: 'clarify', text: 'Continue?' } : { kind: 'answer', text: 'Task finished.' };
       }),
     );

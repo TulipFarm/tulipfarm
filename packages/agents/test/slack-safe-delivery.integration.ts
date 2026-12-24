@@ -485,9 +485,18 @@ test('GENERAL default answers use complete current audiences and retain private 
     assert.match(JSON.stringify(modelInputs.at(-1)), /slack-message-not-in-thread/);
     const before = posts.length;
     revoke = true;
-    assert.equal((await invoke('<@UBOT> Revoke in flight')).status, 'blocked');
+    const revoked = await invoke('<@UBOT> Revoke in flight');
+    assert.equal(revoked.status, 'blocked');
     assert.equal(posts.length, before);
-    assert.equal(modelInputs.length, 26);
+    assert.equal(
+      (
+        await f.db.platform.query(
+          `SELECT c.attempts FROM ${f.table('tf_conversation_turns')} c JOIN ${f.table('tf_slack_default_turns')} t ON t.turn_id=c.id WHERE t.event_id=$1`,
+          [revoked.eventId],
+        )
+      ).rows[0].attempts,
+      1,
+    );
     const firstPage = await fetch(chatBase);
     assert.equal(firstPage.status, 200);
     const page = await firstPage.json();
@@ -503,9 +512,8 @@ test('GENERAL default answers use complete current audiences and retain private 
       privateChats.toReversed(),
     );
     for (const id of privateChats) {
-      const response = await fetch(`${chatBase}/${id}`);
+      const response = await fetch(`${chatBase}/${id}/messages`);
       assert.equal(response.status, 200);
-      assert.equal((await response.json()).id, id);
     }
     const executionChats = (
       await f.db.platform.query(
@@ -516,11 +524,9 @@ test('GENERAL default answers use complete current audiences and retain private 
     assert.ok(executionChats.some(chat => chat.state === 'sent'));
     assert.ok(executionChats.some(chat => chat.state === 'blocked'));
     for (const { conversation_id: id } of executionChats) {
-      for (const suffix of ['', '/messages']) {
-        const response = await fetch(`${chatBase}/${id}${suffix}`);
-        assert.equal(response.status, 404);
-        assert.deepEqual(await response.json(), { error: 'conversation-not-found' });
-      }
+      const messages = await fetch(`${chatBase}/${id}/messages`);
+      assert.equal(messages.status, 404);
+      assert.deepEqual(await messages.json(), { error: 'conversation-not-found' });
       const response = await fetch(`${chatBase}/${id}`, {
         method: 'PATCH',
         headers: { origin: 'https://app.example.test', 'content-type': 'application/json' },

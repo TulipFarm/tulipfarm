@@ -980,7 +980,8 @@ for (const resume of ['new-stage', 'fresh-page'])
     assert.equal((await resumed.publish(f.w.id, f.user, f.agentId, decision)).commandId, command.commandId);
     assert.equal((await f.state()).workflows.length, 1);
     assert.equal(
-      (await f.db.platform.query(`SELECT count(*)::integer AS n FROM ${f.table('tf_agents')}`)).rows[0].n,
+      (await f.db.platform.query(`SELECT count(*)::integer AS n FROM ${f.table('tf_agents')} WHERE built_in IS NULL`))
+        .rows[0].n,
       1,
     );
     assert.equal(
@@ -1790,7 +1791,7 @@ test('chat full setup approves the same coordinator or continues in the builder;
   const setup = createAgentSetup(f.runtime);
   assert.equal((await setup.advance(f.w.id, f.user, outcome.setupReceipt.commandId)).status, 'active');
   const reread = await drafts.read(f.w.id, f.user, chatId, full.draftId);
-  assert.equal(reread.status, 'saved');
+  assert.equal(reread.status, 'active');
   assert.equal(reread.outcome.setupReceipt.status, 'active');
   const replayed = await drafts.decide(f.w.id, f.user, chatId, full.draftId, decision);
   assert.equal(replayed.setupReceipt.commandId, outcome.setupReceipt.commandId);

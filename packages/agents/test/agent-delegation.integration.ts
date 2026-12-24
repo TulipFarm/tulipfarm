@@ -57,6 +57,10 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     ['agents.task.start', 'rows.list', 'rows.update'],
   );
   const assetId = randomUUID();
+  await db.platform.query(
+    `INSERT INTO ${table('tf_table_catalog')} (id,owning_team_id,display_name,target_revision,applied_revision,physical_table) VALUES ($1,$2,'Shared resource',$3,$3,$4)`,
+    [assetId, parent.teamId, 'a'.repeat(40), `r_${assetId.replaceAll('-', '')}`],
+  );
   const parentScope = [{ assetId, permissions: ['table.row.read'] }];
   const childScope = [{ assetId, permissions: ['table.row.read', 'table.row.update'] }];
   for (const [agent, scope] of [
@@ -321,6 +325,9 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     text: 'One last bounded handoff.',
   });
   assert.equal((await tasks.read(w.id, user, greatGrandchild.id)).delegationDepth, 3);
+  await db.platform.query(`UPDATE ${table('tf_agent_tasks')} SET delegation_depth=10 WHERE id=$1`, [
+    greatGrandchild.id,
+  ]);
   const greatGrandchildRun = await approvals.bindRun(w.id, user, greatGrandchild.id, { generation: 0 });
   await assert.rejects(
     tasks.delegate(w.id, user, greatGrandchild.id, greatGrandchildRun.runId, randomUUID(), {

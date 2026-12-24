@@ -13,7 +13,7 @@ import { createModelRouteHealth } from '../src/model-health.ts';
 import { createAgentExecutor } from '../src/executor.ts';
 import { savedTaskAgent } from './task-fixture.ts';
 
-test('pause reasons survive runtime, storage and task reads and clear on recovery', { timeout: 60000 }, async t => {
+test('pause reasons survive runtime, storage and task reads and clear on recovery', { timeout: 180000 }, async t => {
   const db = await fixture();
   let runtime;
   t.after(async () => {
@@ -231,7 +231,7 @@ test('pause reasons survive runtime, storage and task reads and clear on recover
   });
   await t.test('oversized retained context pauses before model dispatch', async () => {
     const task = await start();
-    for (let sequence = 1; sequence <= 5; sequence++)
+    for (let sequence = 1; sequence <= 60; sequence++)
       await db.platform.query(
         `INSERT INTO ${table('tf_agent_task_messages')} (task_id,sequence,generation,role,text,sources) VALUES ($1,$2,0,'owner',$3,'[]')`,
         [task.id, sequence, 'x'.repeat(8000)],

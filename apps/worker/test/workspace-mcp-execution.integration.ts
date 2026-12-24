@@ -6,7 +6,8 @@ import { fixture } from '../../../packages/workspace-storage/test/integration/fi
 import { createWorkspaceRuntime, commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { createConversations } from '@tulipfarm/conversations';
-import { createPersonalMemoryService } from '@tulipfarm/conversations/personal-memory';
+import { configureKeepPersonalMemory, createPersonalMemoryService } from '@tulipfarm/conversations/personal-memory';
+import { fakeKeep } from '../../../packages/conversations/test/fake-keep.ts';
 import { publicNetwork } from '@tulipfarm/agents/web-fetch';
 import { createWorkspaceMcp } from '@tulipfarm/workspace-mcp';
 import {
@@ -50,19 +51,18 @@ const route = {
   model: 'claude-opus-5-5',
   apiKey: 'synthetic-model-key',
 };
-function response(decision) {
-  return Response.json({
-    model: route.model,
-    stop_reason: 'tool_use',
-    content: [{ type: 'tool_use', name: 'select_action', input: { decision } }],
-    usage: { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
-  });
-}
+const mcpToolNameIn = body => body.tools.find(tool => tool.name.startsWith('mcp_'))?.name;
+const mcpResponse = (body, text, input) =>
+  nativeResponse(
+    [{ type: 'tool_use', id: 'toolu_1', name: mcpToolNameIn(body), input: { activity: text, arguments: input } }],
+    'tool_use',
+  );
 const nativeResponse = (content, stop_reason) =>
   Response.json({ type: 'message', role: 'assistant', model: route.model, stop_reason, content, usage });
 const usage = { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
 const chatResponse = decision => Response.json(anthropicChat(decision, { model: route.model, usage }));
 async function setup(t) {
+  t.after(configureKeepPersonalMemory({ client: fakeKeep().client }));
   const db = await fixture();
   let runtime;
   t.after(async () => {
@@ -288,8 +288,8 @@ for (const orphaned of [false, true])
             chatId,
           ])
         ).rows[0].n,
-        4,
-        'two tool-loop steps, the completion check and the metered title request',
+        3,
+        'two tool-loop steps and the completion check; the title has its own activity',
       );
       const charged = (
         await f.db.platform.query(
@@ -299,11 +299,13 @@ for (const orphaned of [false, true])
       ).rows.map(row => row.model_id);
       assert.deepEqual(
         charged.map(model => model === 'claude-haiku-4-5'),
-        [false, false, false, true],
-        'the title request is charged at the title model rates',
+        [false, false, true],
+        'only the completion check is charged at the cheaper model rates',
       );
       await f.domain().setLifecycle(w.id, actor, integration.id, 'disabled');
-      await assert.rejects(chats().history(w.id, actor.userId, chatId));
+      const hidden = await chats().history(w.id, actor.userId, chatId);
+      assert.match(hidden.messages.at(-1).parts[0].text, /^This reply is hidden because an app or source it used/);
+      assert.ok(!JSON.stringify(hidden).includes('The provider returned ticket 7.'));
     },
   );
 
@@ -397,18 +399,13 @@ test(
         context = JSON.parse(body.messages.at(-1).content);
       modelCalls++;
       if (!context.results.length)
-        return response({
+        return chatResponse({
           kind: 'tool',
           text: 'Read contact',
           call: { tool: 'rows.list', tableId, expectedAppliedRevision: appliedRevision, query: { limit: 10 } },
         });
       assert.match(JSON.stringify(context), /Native secret/);
-      const handle = JSON.stringify(body).match(/"handle":\{"const":"([a-f0-9]+)"\}/)?.[1];
-      return response({
-        kind: 'tool',
-        text: 'Request consent',
-        call: { tool: 'mcp.call', handle, arguments: { text: 'Native secret' } },
-      });
+      return mcpResponse(body, 'Request consent', { text: 'Native secret' });
     });
     const step = async () => {
       const composition = createTaskComposition(f.runtime, f.factory);
@@ -789,15 +786,10 @@ test(
         context = JSON.parse(body.messages.at(-1).content);
       if (context.results.length) {
         assert.match(JSON.stringify(context), /"status":"expired"/);
-        return response({ kind: 'answer', text: 'The review expired; I will propose again if needed.' });
+        return chatResponse({ kind: 'answer', text: 'The review expired; I will propose again if needed.' });
       }
-      const handle = JSON.stringify(body).match(/"handle":\{"const":"([a-f0-9]+)"\}/)?.[1];
-      assert.ok(handle, 'exact selected handle is exposed');
-      return response({
-        kind: 'tool',
-        text: 'Request exact consent.',
-        call: { tool: 'mcp.call', handle, arguments: { text: 'Private task payload' } },
-      });
+      assert.ok(mcpToolNameIn(body), 'exact selected tool is exposed');
+      return mcpResponse(body, 'Request exact consent.', { text: 'Private task payload' });
     });
     const tasks = createAgentTasks(f.runtime, (tx, member, input) => f.domain().claimTaskSelection(tx, member, input));
     const selectionId = randomUUID();
