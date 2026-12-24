@@ -160,6 +160,11 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- Local and self-hosted Postgres no longer restarts and drops every connection
+  when Docker kills a slow health check. Both Compose files now run Postgres
+  under an init process and with room for more locks, because creating one
+  workspace used almost all of the default. Run `docker compose up -d` to
+  recreate the container; its data is kept.
 - A person named as the assignee of a new private task now gets edit access and
   an Inbox notice however the task is created: by Bud, as a subtask, in the
   table view or through the API. Before, only the New task form did this. Other
