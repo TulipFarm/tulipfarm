@@ -21,7 +21,8 @@ import { workspaceTableMigrations } from '../../../workspaces/src/table-migratio
 await registerExtension(creditAccountExtension, { app: 'worker', env: {} });
 
 test('Bud persists one private thread, consent, undo, and quiet nudges per membership', { timeout: 60000 }, async t => {
-  t.after(configureKeepPersonalMemory({ client: fakeKeep().client }));
+  const keep = fakeKeep().client;
+  t.after(configureKeepPersonalMemory({ client: keep }));
   const db = await fixture();
   let runtime;
   try {
@@ -163,6 +164,35 @@ test('Bud persists one private thread, consent, undo, and quiet nudges per membe
     assert.equal((await memory.read(w.id, w.userId)).revision, answered.revision, 'retry saves only once');
     await bud.command(w.id, w.userId, { kind: 'undo-preference', id });
     assert.equal((await memory.read(w.id, w.userId)).content, '');
+    const auto = randomUUID();
+    const autoProposal = {
+      tool: 'bud.preference.propose',
+      topic: 'role',
+      question: 'Remember your role?',
+      value: 'Support',
+    };
+    await db.platform.query(`UPDATE ${table('tf_action_review')} SET mode='auto' WHERE id=1`);
+    assert.equal((await bud.propose(w.id, actor, auto, origin, autoProposal)).status, 'saved');
+    assert.equal(
+      (await memory.read(w.id, w.userId)).content,
+      'Work role: Support',
+      'Auto saves without a card to accept',
+    );
+    assert.equal((await bud.propose(w.id, actor, auto, origin, autoProposal)).status, 'saved');
+    await bud.command(w.id, w.userId, { kind: 'undo-preference', id: auto });
+    assert.equal((await bud.propose(w.id, actor, auto, origin, autoProposal)).status, 'undone');
+    assert.equal((await memory.read(w.id, w.userId)).content, '', 'a retried call does not reverse an Undo');
+    keep.failWrite = { status: 'rejected', code: 'limit_exceeded' };
+    const unsaved = randomUUID();
+    assert.equal(
+      (await bud.propose(w.id, actor, unsaved, origin, autoProposal)).status,
+      'proposed',
+      'a preference that cannot be saved keeps its card',
+    );
+    keep.failWrite = undefined;
+    assert.equal((await memory.read(w.id, w.userId)).content, '');
+    await bud.command(w.id, w.userId, { kind: 'dismiss-preference', id: unsaved });
+    await db.platform.query(`UPDATE ${table('tf_action_review')} SET mode='legacy' WHERE id=1`);
     const proposed = randomUUID();
     await bud.propose(w.id, actor, proposed, origin, {
       tool: 'bud.preference.propose',

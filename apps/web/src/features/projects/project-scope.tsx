@@ -25,6 +25,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Label } from '@tulipfarm/sprout/label';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { Skeleton } from '@tulipfarm/sprout/skeleton';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import type { ReadState } from '@/features/tables/request-state';
 import type { Project } from './api';
 import { useProjectApi, useProjects } from './queries';
@@ -237,6 +238,7 @@ export function MoveToProjectDialog({
 }) {
   const projects = useWorkspaceProjects(workspaceId);
   const [projectId, setProjectId] = useState('');
+  const { auto } = useAutoReview(workspaceId, open);
   const [confirmed, setConfirmed] = useState(false);
   const active = projects.state.kind === 'ready' ? projects.state.data.filter(project => !project.archived) : [];
   return (
@@ -284,7 +286,7 @@ export function MoveToProjectDialog({
               className="space-y-4"
               onSubmit={event => {
                 event.preventDefault();
-                if (projectId && confirmed) {
+                if (projectId && (auto || confirmed)) {
                   onMove(projectId);
                   onOpenChange(false);
                   setProjectId('');
@@ -318,13 +320,19 @@ export function MoveToProjectDialog({
                   </ComboboxContent>
                 </Combobox>
               </div>
-              <div className="flex items-start gap-3">
-                <Checkbox id="move-confirm" checked={confirmed} onCheckedChange={setConfirmed} />
-                <Label htmlFor="move-confirm">
-                  I understand that every project member can read the full history of this chat, including earlier
-                  messages.
-                </Label>
-              </div>
+              {auto ? (
+                <p className="text-sm">
+                  Every project member can read the full history of this chat, including earlier messages.
+                </p>
+              ) : (
+                <div className="flex items-start gap-3">
+                  <Checkbox id="move-confirm" checked={confirmed} onCheckedChange={setConfirmed} />
+                  <Label htmlFor="move-confirm">
+                    I understand that every project member can read the full history of this chat, including earlier
+                    messages.
+                  </Label>
+                </div>
+              )}
               <p className="text-sm text-muted-foreground">
                 Earlier replies that used information some members cannot see stay hidden from them.
               </p>
@@ -332,7 +340,7 @@ export function MoveToProjectDialog({
                 <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
                   Cancel
                 </Button>
-                <Button type="submit" disabled={!projectId || !confirmed}>
+                <Button type="submit" disabled={!projectId || !(auto || confirmed)}>
                   Move chat
                 </Button>
               </div>

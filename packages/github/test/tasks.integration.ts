@@ -913,7 +913,7 @@ test('deferred GitHub source reverification fetches with no database lock held a
   );
 });
 
-test('a repository list rereads its repositories in parallel, and once per memo', async t => {
+test('a repository list confirms its repositories in one request, or in parallel when that fails, once per memo', async t => {
   const repository = n => ({
     url: `https://api.github.com/repos/octocat/r${n}`,
     html_url: `https://github.com/octocat/r${n}`,
@@ -931,8 +931,23 @@ test('a repository list rereads its repositories in parallel, and once per memo'
   let active = 0;
   let peak = 0;
   let rereads = 0;
-  globalThis.fetch = async url => {
+  let batches = 0;
+  let batchable = false;
+  globalThis.fetch = async (url, init) => {
     if (new URL(url).pathname === '/user/repos') return list();
+    if (new URL(url).pathname === '/graphql') {
+      batches++;
+      if (!batchable) return Response.json({ message: 'Bad gateway' }, { status: 502 });
+      const { variables } = JSON.parse(init.body);
+      return Response.json({
+        data: Object.fromEntries(
+          Array.from({ length: 20 }, (_, n) => [
+            `target${n}`,
+            { nameWithOwner: `${variables[`owner${n}`]}/${variables[`repo${n}`]}` },
+          ]),
+        ),
+      });
+    }
     rereads++;
     peak = Math.max(peak, ++active);
     await delay(5);
@@ -947,6 +962,13 @@ test('a repository list rereads its repositories in parallel, and once per memo'
   });
   await f.executor.readResult(read, f.actor);
   assert.equal(rereads, 40, 'outside a memo every check rereads GitHub');
+  batchable = true;
+  batches = 0;
+  await withRemoteSourceCheckMemo(async () => {
+    await f.executor.readResult(read, f.actor);
+    await f.executor.readResult(read, f.actor);
+  });
+  assert.deepEqual([batches, rereads], [1, 40]);
 });
 
 test('a deferred batch source refreshes its credential once, outside the rolled-back transaction, with no lock held during GitHub reads', async t => {
