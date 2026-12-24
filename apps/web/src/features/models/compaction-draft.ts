@@ -1,3 +1,4 @@
+import { sameAsChatModel } from '@tulipfarm/agents/compaction-policy-contracts';
 import type { CompactionPolicy, CompactionPolicyCommand } from './compaction-api';
 
 export type CompactionDraft = {
@@ -35,7 +36,7 @@ export function compactionErrors(
   if (target === null || target < 1 || target > 98) errors.target = 'Enter a whole percent from 1 to 98.';
   else if (trigger !== null && !errors.trigger && target >= trigger)
     errors.target = 'Enter a percent lower than the trigger.';
-  if (!usable(draft.model)) errors.model = 'Choose an available summary model.';
+  if (draft.model !== sameAsChatModel && !usable(draft.model)) errors.model = 'Choose an available summary model.';
   if (draft.fallback && !usable(draft.fallback)) errors.fallback = 'Choose an available fallback, or no fallback.';
   else if (draft.fallback && draft.fallback === draft.model)
     errors.fallback = 'Choose a different model than the summary model, or no fallback.';

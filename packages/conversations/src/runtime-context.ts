@@ -124,7 +124,8 @@ export async function loadTurnContext(
           await failTurn(tx, fence, 'compaction-unavailable');
           return null;
         }
-        const compactionPolicy = compactor ? await compactor.policy(tx) : null;
+        const turnModel = turn.responder === 'reverse-text-v1' ? loadModelCatalog().defaultModel.id : turn.responder;
+        const compactionPolicy = compactor ? await compactor.policy(tx, turnModel) : null;
         const summarySources: SourceDependency[] = [];
         if (compaction?.summary)
           try {
@@ -251,7 +252,6 @@ export async function loadTurnContext(
           : fileReferences;
         const unloadedFiles = fileParts.filter(part => cleaned.has(part.messageId));
         const turnFileParts = turnFiles ? fileParts.filter(part => !cleaned.has(part.messageId)) : [];
-        const turnModel = turn.responder === 'reverse-text-v1' ? loadModelCatalog().defaultModel.id : turn.responder;
         const imageModels = turnFiles ? await pinnedImageModels(tx, fence.turnId, turnModel, turnFiles) : null;
         const links =
           turnFiles?.links && (await linkReadsInstalled(tx))

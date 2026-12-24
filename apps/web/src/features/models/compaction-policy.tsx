@@ -1,9 +1,17 @@
 import { useCallback, useMemo, useState } from 'react';
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+} from '@tulipfarm/sprout/combobox';
 import { CheckboxField, Field } from '@tulipfarm/sprout/field';
 import { Form, FormFooter, FormSection } from '@tulipfarm/sprout/form';
 import { Input } from '@tulipfarm/sprout/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@tulipfarm/sprout/select';
 import { Textarea } from '@tulipfarm/sprout/textarea';
+import { sameAsChatModel } from '@tulipfarm/agents/compaction-policy-contracts';
 import { UnsavedChanges } from '@/features/tables/feedback';
 import { compactionApi, type CompactionPolicy, type CompactionPolicyCommand } from './compaction-api';
 import { compactionCommand, compactionDraft, compactionErrors, type CompactionDraft } from './compaction-draft';
@@ -14,6 +22,80 @@ import {
   modelSettingsSubmitState,
   useWorkspaceModelSettings,
 } from './settings-section';
+
+type Family = CompactionPolicy['budgetFamilies'][number];
+
+const sourceLabels: Record<NonNullable<Family['source']>, string> = {
+  workspace: 'Workspace model',
+  subscription: 'Coding plan',
+  byok: 'API key',
+};
+const firstChoices: Record<string, { name: string; detail?: string }> = {
+  [sameAsChatModel]: { name: 'Same as chat model', detail: 'Uses the model each chat is using' },
+  '': { name: 'No fallback' },
+};
+const detailOf = (family: Family) => (family.enabled ? sourceLabels[family.source ?? 'workspace'] : 'Unavailable');
+
+function SummaryModelPicker({
+  value,
+  first,
+  families,
+  exclude,
+  onChange,
+}: {
+  value: string;
+  first: string;
+  families: Family[];
+  exclude?: string;
+  onChange: (id: string) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const byId = new Map(families.map(family => [family.id as string, family]));
+  const nameOf = (id: string) => firstChoices[id]?.name ?? byId.get(id)?.name ?? id;
+  const needle = query.trim().toLowerCase();
+  const listed = [...families]
+    .sort((a, b) => Number(b.enabled) - Number(a.enabled))
+    .filter(family => family.id !== exclude)
+    .map(family => family.id as string);
+  const items = [first, ...(value !== first && !byId.has(value) ? [value] : []), ...listed].filter(id => {
+    const family = byId.get(id);
+    return `${nameOf(id)} ${id} ${family ? detailOf(family) : ''}`.toLowerCase().includes(needle);
+  });
+  return (
+    <Combobox<string>
+      value={value}
+      items={items}
+      filter={null}
+      itemToStringLabel={nameOf}
+      onInputValueChange={(text, details) => setQuery(details.reason === 'input-change' ? text : '')}
+      onOpenChange={open => {
+        if (!open) setQuery('');
+      }}
+      onValueChange={next => {
+        if (next !== null) onChange(next);
+      }}
+    >
+      <ComboboxInput placeholder="Search models" />
+      <ComboboxContent>
+        <ComboboxEmpty>No matching models.</ComboboxEmpty>
+        <ComboboxList>
+          {(id: string) => {
+            const family = byId.get(id);
+            const detail = family ? detailOf(family) : firstChoices[id]?.detail;
+            return (
+              <ComboboxItem key={id} value={id} disabled={id !== first && !family?.enabled}>
+                <span className="grid min-w-0">
+                  <span className="wrap-anywhere">{nameOf(id)}</span>
+                  {detail && <span className="text-xs text-muted-foreground">{detail}</span>}
+                </span>
+              </ComboboxItem>
+            );
+          }}
+        </ComboboxList>
+      </ComboboxContent>
+    </Combobox>
+  );
+}
 
 export function CompactionPolicySection({
   workspaceId,
@@ -53,7 +135,7 @@ export function CompactionPolicySection({
     );
   const policy = load.data;
   const families = policy.budgetFamilies;
-  const name = (id: string | null) => families.find(family => family.id === id)?.name ?? id;
+  const name = (id: string) => firstChoices[id]?.name ?? families.find(family => family.id === id)?.name ?? id;
   const refreshFeedback = (
     <ModelSettingsRefreshFeedback
       settingsName="compaction settings"
@@ -93,6 +175,9 @@ export function CompactionPolicySection({
       </>
     );
 
+  const planChosen = ['subscription', 'byok'].includes(
+    families.find(family => family.id === draft.model)?.source ?? 'workspace',
+  );
   const errors = compactionErrors(draft, families);
   const visible = showErrors ? errors : {};
   const invalidCount = Object.keys(errors).length;
@@ -159,48 +244,36 @@ export function CompactionPolicySection({
                 id="compaction-model"
                 label="Summary model"
                 required
-                helper="An approved budget model writes summaries and handoffs."
+                helper={
+                  draft.model === sameAsChatModel
+                    ? 'Each chat’s current model writes its summaries and handoffs.'
+                    : planChosen
+                      ? 'Used only in chats of members who can use this plan or key. Other chats use the fallback.'
+                      : 'Writes summaries and handoffs for every chat.'
+                }
                 error={visible.model}
               >
-                <Select value={draft.model} onValueChange={value => update({ model: value ?? '' })}>
-                  <SelectTrigger width="full">
-                    <SelectValue placeholder="Choose a model">{name(draft.model)}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {families.map(family => (
-                      <SelectItem key={family.id} value={family.id} disabled={!family.enabled}>
-                        {family.name}
-                        {family.enabled ? '' : ' (unavailable)'}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <SummaryModelPicker
+                  value={draft.model}
+                  first={sameAsChatModel}
+                  families={families}
+                  onChange={model => update({ model, ...(draft.fallback === model ? { fallback: '' } : {}) })}
+                />
               </Field>
               <Field
                 id="compaction-fallback"
                 label="Fallback summary model"
                 optional
-                helper="Used only when the summary model is unavailable."
+                helper="Used when the summary model is unavailable or fails."
                 error={visible.fallback}
               >
-                <Select value={draft.fallback} onValueChange={value => update({ fallback: value ?? '' })}>
-                  <SelectTrigger width="full">
-                    <SelectValue>{draft.fallback ? name(draft.fallback) : 'No fallback'}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="">No fallback</SelectItem>
-                    {families.map(family => (
-                      <SelectItem
-                        key={family.id}
-                        value={family.id}
-                        disabled={!family.enabled || family.id === draft.model}
-                      >
-                        {family.name}
-                        {family.enabled ? '' : ' (unavailable)'}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <SummaryModelPicker
+                  value={draft.fallback}
+                  first=""
+                  families={families}
+                  exclude={draft.model}
+                  onChange={fallback => update({ fallback })}
+                />
               </Field>
             </div>
             <Field
@@ -216,7 +289,6 @@ export function CompactionPolicySection({
           </FormSection>
           <FormFooter
             dirty={dirty}
-            note="Summaries use only approved budget models and never switch to a larger model."
             submit={{
               label: 'Save compaction settings',
               pendingLabel: 'Saving compaction settings…',

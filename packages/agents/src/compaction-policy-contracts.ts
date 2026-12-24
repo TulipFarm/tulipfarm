@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { modelFamilyIdSchema } from '@tulipfarm/config/model-identifier';
 
+export const sameAsChatModel = 'same-as-chat';
+
 const budgetFamilySchema = modelFamilyIdSchema;
 const outputPromptSchema = z
   .string()
@@ -28,6 +30,10 @@ function consistent<
     .refine(value => value.fallbackFamilyId !== value.modelFamilyId, {
       path: ['fallbackFamilyId'],
       message: 'Fallback must differ from the summary model',
+    })
+    .refine(value => value.fallbackFamilyId !== sameAsChatModel, {
+      path: ['fallbackFamilyId'],
+      message: 'Fallback must be a specific model',
     });
 }
 
@@ -38,6 +44,8 @@ export const compactionBudgetFamilySchema = z.object({
   id: budgetFamilySchema,
   name: z.string(),
   enabled: z.boolean(),
+  source: z.enum(['workspace', 'subscription', 'byok']).optional(),
+  provider: z.string().optional(),
 });
 export const compactionPolicySchema = z.object({
   ...settings,
@@ -47,5 +55,6 @@ export const compactionPolicySchema = z.object({
   budgetFamilies: z.array(compactionBudgetFamilySchema),
 });
 export const compactionPolicyReceiptSchema = compactionPolicySchema.extend({ requestId: z.uuid() });
+export type CompactionBudgetFamily = z.infer<typeof compactionBudgetFamilySchema>;
 export type CompactionPolicy = z.infer<typeof compactionPolicySchema>;
 export type CompactionPolicyCommand = z.infer<typeof compactionPolicyCommandSchema>;

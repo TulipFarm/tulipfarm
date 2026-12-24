@@ -10,6 +10,7 @@ import {
   type AuthorizationTransaction,
   type HumanActor,
 } from '@tulipfarm/access';
+import { loadModelCatalog } from '@tulipfarm/config';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { mergeSources, sourceDependencySchema, type SourceDependency } from './results.ts';
 import {
@@ -477,6 +478,22 @@ export async function insertStatusMessage(
   return id;
 }
 
+export async function latestChatModel(tx: AuthorizationTransaction, conversationId: string) {
+  const row = z
+    .object({ responder: z.string() })
+    .optional()
+    .parse(
+      (
+        await tx.client.query(
+          `SELECT responder FROM ${qualified(tx.schema, 'tf_conversation_turns')} WHERE conversation_id=$1
+           AND responder NOT IN ('package-install-v1','schema-revert-v1') ORDER BY accepted_sequence DESC LIMIT 1`,
+          [conversationId],
+        )
+      ).rows[0],
+    );
+  return !row || row.responder === 'reverse-text-v1' ? loadModelCatalog().defaultModel.id : row.responder;
+}
+
 export async function summarize(
   compactor: ConversationCompactor,
   fence: CompactionFence,
@@ -485,7 +502,7 @@ export async function summarize(
   covered: readonly ContextMessage[],
   continuation?: { fromChunk: number; maxChunks: number },
 ) {
-  const window = await compactor.window(families);
+  const window = await compactor.window(families, fence);
   const budget = Math.max(4096, Math.floor(window * 0.6) - 16384);
   const coveredIds = new Set(covered.map(message => message.id));
   const requesterIds = new Set(covered.filter(message => message.role === 'user').map(message => message.id));
@@ -542,7 +559,7 @@ export async function handoff(
   summary: WorkingSummary | null,
   recent: readonly ContextMessage[],
 ) {
-  const window = await compactor.window(families);
+  const window = await compactor.window(families, fence);
   const recentText = transcriptChunks(recent, Math.max(4096, Math.floor(window * 0.4))).at(-1) ?? '';
   const response = await compactor.summarize({
     fence,

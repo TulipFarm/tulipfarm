@@ -21,6 +21,7 @@ import {
   handoff,
   insertCompaction,
   insertStatusMessage,
+  latestChatModel,
   replaceWorkingSummary,
   summarize,
   stoppedRequest,
@@ -460,7 +461,8 @@ export function createConversationMaintenance(runtime: ConversationRuntime) {
           ],
         );
         current = await requireMaintenanceFence(tx, fence);
-        const policy: EffectiveCompactionPolicy = current.job.compaction_policy ?? (await compactor.policy(tx));
+        const policy: EffectiveCompactionPolicy =
+          current.job.compaction_policy ?? (await compactor.policy(tx, await latestChatModel(tx, work.conversationId)));
         if (!policy.families.length) {
           await tx.client.query(
             `UPDATE ${table(tx, 'tf_conversation_maintenance')} SET state='queued',lease_until=NULL,
