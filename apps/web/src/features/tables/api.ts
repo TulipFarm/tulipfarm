@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { apiOrigin } from '@/lib/auth';
 import { jsonResponse, readJson, responseError } from '@/lib/http';
-import { TableRequestError } from './request-state';
+import { TableRequestError, taskNotSharedMessage } from './request-state';
 import type { rowFilterOps } from './row-query';
 import {
   queryCapabilitiesSchema,
@@ -291,13 +291,15 @@ export function tableApi(workspaceId: string) {
                   ? 'These historical values are no longer recoverable. Close history and load it again to review any remaining retained values.'
                   : code === 'duplicate-key'
                     ? 'Another row already has these values in a field that must be unique. Change them, then save again.'
-                    : code === 'linked-record'
-                      ? 'A linked row is unavailable or still referenced. Review the relationship and your access.'
-                      : response.status === 400
-                        ? 'The server rejected these values. Check required fields, limits, and references.'
-                        : [403, 404].includes(response.status)
-                          ? 'This table or a referenced file is missing, or your permission changed. A workspace admin can review your access.'
-                          : 'The table request could not be confirmed. Check the current rows before trying again.';
+                    : code === 'task-not-shared'
+                      ? taskNotSharedMessage
+                      : code === 'linked-record'
+                        ? 'A linked row is unavailable or still referenced. Review the relationship and your access.'
+                        : response.status === 400
+                          ? 'The server rejected these values. Check required fields, limits, and references.'
+                          : [403, 404].includes(response.status)
+                            ? 'This table or a referenced file is missing, or your permission changed. A workspace admin can review your access.'
+                            : 'The table request could not be confirmed. Check the current rows before trying again.';
       const fieldId =
         code === 'invalid-table-values' &&
         typeof value === 'object' &&

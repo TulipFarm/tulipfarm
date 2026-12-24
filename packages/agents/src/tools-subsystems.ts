@@ -19,7 +19,7 @@ import { withHuman } from './saved-policy.ts';
 import { createAuthoringDrafts } from './drafts.ts';
 import { createFollowUps } from './follow-ups.ts';
 import { agentCompatibility, relation, type AgentStorage, type AgentTransaction } from './store.ts';
-import { markTaskPrivate, mayShareNewTask } from '@tulipfarm/tables/task-privacy';
+import { assignmentSharing, markTaskPrivate, mayShareTask } from '@tulipfarm/tables/task-privacy';
 import { recordTaskOrigin } from '@tulipfarm/tables/task-origin';
 import { createRowWork } from './row-work.ts';
 import { TaskReminderError, tasksTableId } from './task-reminders.ts';
@@ -27,6 +27,7 @@ import {
   getTask,
   listTasks,
   readableTasks,
+  taskNotSharedRefusal,
   taskOfKey,
   TaskToolError,
   taskValues,
@@ -38,7 +39,8 @@ import type { SlackActionsFactory } from './slack-actions.ts';
 import { chatFileBytes, chatJobMs, chatMachineMs, chatRunBytes, type ChatExecution } from './chat-execution.ts';
 import { readRecord } from '@tulipfarm/tables/store';
 import { formatTaskKey, taskNumberOf } from '@tulipfarm/tables/task-keys';
-import { taskFields } from '@tulipfarm/tables/tasks-table';
+import { taskFields, TaskTableError } from '@tulipfarm/tables/tasks-table';
+import { parseActorKey } from '@tulipfarm/tables/definition';
 import { canReadFileSources, createProgramOutput, machineFileSources } from '@tulipfarm/conversations/file-outputs';
 import type { FileSource } from '@tulipfarm/conversations/file-references';
 import { readChatFile, readChatFileBytes, readFetchedFile } from '@tulipfarm/conversations/turn-files';
@@ -695,6 +697,8 @@ export function createChatToolSubsystems(deps: {
           },
           sources: [],
         };
+      if (error instanceof TaskTableError && error.code === 'task-not-shared')
+        return { result: taskNotSharedRefusal, sources: [] };
       throw error;
     };
     const untrusted = async () =>
@@ -731,11 +735,28 @@ export function createChatToolSubsystems(deps: {
           const target = await read(async tx => {
             const task = effectiveCall.tool === 'tasks.create' ? null : await taskOfKey(tx, actor, effectiveCall.key);
             const tasks = task ?? (await readableTasks(tx, actor));
+            const values = await taskValues(tx, tasks.tableId, effectiveCall, { defaultToBud: true });
+            const assignee =
+              effectiveCall.tool === 'tasks.assign' && effectiveCall.assignee
+                ? parseActorKey(effectiveCall.assignee)
+                : null;
+            if (
+              task &&
+              assignee?.type === 'member' &&
+              (await assignmentSharing(tx, {
+                tableId: tasks.tableId,
+                rowId: task.record.id,
+                actor,
+                actorMembershipId: actor.membershipId,
+                assigneeMembershipId: assignee.id,
+              })) === 'refuse'
+            )
+              throw new TaskTableError('task-not-shared');
             return {
               tableId: tasks.tableId,
               revision: tasks.generation.revision,
               record: task?.record ?? null,
-              values: await taskValues(tx, tasks.tableId, effectiveCall, { defaultToBud: true }),
+              values,
             };
           });
           if (call.tool === 'tasks.update' && !Object.keys(target.values).length)
@@ -791,7 +812,7 @@ export function createChatToolSubsystems(deps: {
                   assigneeMembershipId:
                     assignee?.kind === 'actor' &&
                     assignee.actor.type === 'member' &&
-                    (await mayShareNewTask(tx, actor, tasks.tableId))
+                    (await mayShareTask(tx, actor, tasks.tableId))
                       ? assignee.actor.id
                       : null,
                 });

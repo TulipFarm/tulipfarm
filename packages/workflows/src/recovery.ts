@@ -69,6 +69,7 @@ const causes = {
   'table-row-duplicate': 'definition',
   'table-row-linked': 'definition',
   'table-row-stale': 'definition',
+  'table-task-not-shared': 'person',
   'table-unavailable': 'definition',
   'transform-input-invalid': 'definition',
   'wait-until-invalid': 'definition',

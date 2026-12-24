@@ -392,6 +392,57 @@ test(
   },
 );
 
+test('Bud shares a private task its owner assigns and refuses for anyone else', { timeout: 60000 }, async t => {
+  const { workspace: ws, s, query, runtime, tableId, teammate, create, work } = await harness(t);
+  const [editor, editorUser] = [randomUUID(), randomUUID()];
+  await query(`INSERT INTO ${s}.tf_memberships(id,user_id,role) VALUES($1,$2,'admin')`, [editor, editorUser]);
+  const [{ user_id: teammateUser }] = await query(`SELECT user_id FROM ${s}.tf_memberships WHERE id=$1`, [teammate]);
+  const chats = createConversations(runtime);
+  const tools = createChatTools(runtime);
+  const assignAs = async (userId, membershipId, key, assignee = `member:${teammate}`) => {
+    const chatId = randomUUID();
+    await chats.create(ws.id, userId, { chatId, commandId: randomUUID() });
+    const { turnId } = await chats.send(ws.id, userId, chatId, {
+      messageId: randomUUID(),
+      commandId: randomUUID(),
+      parts: [{ kind: 'text', text: 'Give this task to my teammate.' }],
+    });
+    const { result } = await tools.invokeWithSources(
+      {
+        workspaceId: ws.id,
+        actor: { kind: 'human', userId, membershipId },
+        callId: randomUUID(),
+        origin: { conversationId: chatId, turnId, sources: [] },
+      },
+      { tool: 'tasks.assign', key, assignee },
+    );
+    return result;
+  };
+  const task = await create('Send the bill');
+  const { key } = (await work.taskKeys(ws.id, ws.userId)).keys.find(item => item.rowId === task.id);
+  await work.setSharing(ws.id, ws.userId, tableId, task.id, {
+    visibility: 'restricted',
+    grants: [{ principalType: 'member', principalId: editor, role: 'write' }],
+  });
+  const notices = () => query(`SELECT membership_id AS id,kind FROM ${s}.tf_inbox_items WHERE row_id=$1`, [task.id]);
+  const grants = () => query(`SELECT principal_id AS id,role FROM ${s}.tf_task_grants WHERE row_id=$1`, [task.id]);
+
+  const refused = await assignAs(editorUser, editor, key);
+  assert.equal(refused.error, 'task-not-shared');
+  assert.match(refused.instruction, /owner must share/);
+  assert.deepEqual(await notices(), []);
+  assert.deepEqual(await grants(), [{ id: editor, role: 'write' }]);
+  assert.equal((await work.taskByKey(ws.id, ws.userId, key)).record.values[taskFields.assignee] ?? null, null);
+
+  assert.equal((await assignAs(ws.userId, ws.membershipId, key)).key, key);
+  assert.deepEqual(await notices(), [{ id: teammate, kind: 'assigned' }]);
+  assert.ok((await grants()).some(grant => grant.id === teammate && grant.role === 'write'));
+  assert.equal((await work.taskByKey(ws.id, teammateUser, key)).key, key);
+
+  assert.equal((await assignAs(editorUser, editor, key, null)).key, key, 'An editor can still remove the assignee');
+  assert.equal((await work.taskByKey(ws.id, ws.userId, key)).record.values[taskFields.assignee] ?? null, null);
+});
+
 test('comments mention only people who can see the task and notify each person once', { timeout: 60000 }, async t => {
   const { workspace: ws, s, query, tableId, teammate, create, work } = await harness(t);
   const former = randomUUID();

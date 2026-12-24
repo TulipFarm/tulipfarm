@@ -43,6 +43,7 @@ export const taskErrorCodeSchema = z.enum([
   'run-state-protected',
   'parent-cycle',
   'assignment-protected',
+  'task-not-shared',
   'tasks-unavailable',
 ]);
 export type TaskErrorCode = z.infer<typeof taskErrorCodeSchema>;

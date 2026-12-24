@@ -14,6 +14,7 @@ import {
 } from '@tulipfarm/access';
 import { activeGeneration, readableGeneration, GenerationError, identity } from '@tulipfarm/tables/store';
 import { TableError } from '@tulipfarm/tables/service-contracts';
+import { TaskTableError } from '@tulipfarm/tables/tasks-table';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { currentActivation, relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { createAgentAuthoring } from './authoring.ts';
@@ -1071,6 +1072,7 @@ export function createAuthoringDrafts(
           try {
             await applyRow(bound, tx, workspaceId, actor, chatId, id, proposal);
           } catch (error) {
+            if (error instanceof TaskTableError && error.code === 'task-not-shared') throw new AgentError(error.code);
             throw staleRowError(error) ? new AgentError('draft-stale') : error;
           }
         }

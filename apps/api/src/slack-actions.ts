@@ -56,6 +56,8 @@ const rowDraftReplies = {
   commented: 'Comment posted.',
   dismissed: 'Draft dismissed. No row was changed.',
   stale: 'The table or row changed after this draft. Nothing was changed. Ask again for a fresh draft.',
+  'not-shared':
+    'This task is private and that person can’t open it. Its owner must share it with them first. Nothing was changed.',
   decided: 'This row change was already decided. Nothing else was changed.',
 } as const;
 

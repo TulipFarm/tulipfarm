@@ -6,6 +6,7 @@ import { FileError } from '@tulipfarm/files';
 import { TableValidationError } from '@tulipfarm/tables/definition';
 import { TableError } from '@tulipfarm/tables/service-contracts';
 import { GenerationError } from '@tulipfarm/tables/store';
+import { TaskTableError } from '@tulipfarm/tables/tasks-table';
 import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import { WorkflowConflict } from '@tulipfarm/workflows';
 import { fileErrorStatus } from './files.ts';
@@ -101,6 +102,16 @@ export function publicError(error: unknown): Mapped | null {
     return { status: 404, body: problem('table-not-found') };
   if (error instanceof GenerationError)
     return { status: error.code === 'not-found' ? 404 : 409, body: problem(error.code) };
+  if (error instanceof TaskTableError)
+    return {
+      status: error.status,
+      body: problem(
+        error.code,
+        error.code === 'task-not-shared'
+          ? 'This task is private and the assignee cannot open it. The task owner must share it with them first.'
+          : undefined,
+      ),
+    };
   if (error instanceof TableError) return { status: error.status, body: problem(error.code) };
   if (error instanceof FileError) return { status: fileErrorStatus[error.code], body: problem(`file-${error.code}`) };
   if (error instanceof WorkflowConflict) return { status: 409, body: problem(error.message) };

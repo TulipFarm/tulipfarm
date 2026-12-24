@@ -160,6 +160,10 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- When the owner of a private task assigns it to someone through Bud, the table
+  view or the API, that person now gets edit access and an Inbox notice. If
+  someone else assigns it to a person who can't open it, the change is refused
+  with a message that the owner must share the task first.
 - A person named as the assignee of a new private task now gets edit access and
   an Inbox notice however the task is created: by Bud, as a subtask, in the
   table view or through the API. Before, only the New task form did this. Other
