@@ -53,6 +53,10 @@ export type AuthorizationTransaction = {
     actor: HumanActor,
     reference: { fileId: string; item?: boolean; cited?: boolean },
   ) => Promise<void>;
+  requireFileSource?: (
+    actor: HumanActor,
+    source: Extract<SourceDependency, { kind: 'library-file' | 'tulipfarm-file' }>,
+  ) => Promise<void>;
   requireWorkflowSource?: (
     actor: HumanActor,
     source: Extract<SourceDependency, { kind: 'workflow-definition' | 'workflow-provider' }>,

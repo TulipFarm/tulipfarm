@@ -167,6 +167,15 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- Approving a table or saving an agent drafted in a chat no longer fails because
+  Bud listed a folder, listed or read a file in Files, or used a file attached to
+  that chat. Both are still refused when you lose access to the file or folder,
+  or when it is moved to the trash or deleted, before the change is published.
+  When a skill made the file, a table is also refused if you lose access to
+  what the skill used before the table is applied. Workspace migration 0186
+  updates the check.
+- Tables made in a chat that used a project, a Google file or an MCP server's
+  tool list are now applied. They were approved and then failed.
 - When the owner of a private task assigns it to someone through Bud, the table
   view or the API, that person now gets edit access and an Inbox notice. If
   someone else assigns it to a person who can't open it, the change is refused

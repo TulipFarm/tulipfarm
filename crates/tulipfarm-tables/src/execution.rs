@@ -8,8 +8,9 @@ use serde_json::{Value, json};
 use tokio_postgres::Transaction;
 use tulipfarm_access::{
     AccessError, HumanActor, ImportReference, LockMode, SourceDependency, current_member,
-    lock_authorization, read_review_policy, require_no_mcp_derived, require_table_import_reference,
-    require_table_permission, require_table_sources, should_ask,
+    lock_authorization, read_review_policy, require_no_mcp_derived, require_skill_file_sources,
+    require_table_import_reference, require_table_permission, require_table_sources, should_ask,
+    skill_file_sources,
 };
 use tulipfarm_workspace_storage::{
     MaintenanceCapability, WorkspaceStorageError, escape_identifier, qualified,
@@ -1412,6 +1413,10 @@ async fn admit(
         .and_then(Value::as_str)
         .and_then(|s| Uuid::parse_str(s).ok());
     require_table_sources(tx, schema, workspace_id, &requester, &eff_sources).await?;
+    if common_version >= 186 {
+        let behind = skill_file_sources(tx, schema, &requester, &eff_sources).await?;
+        require_skill_file_sources(tx, schema, workspace_id, &requester, &behind).await?;
+    }
 
     let plan_input = plan
         .get("input")
