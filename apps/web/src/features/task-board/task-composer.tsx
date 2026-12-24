@@ -137,10 +137,16 @@ export function TaskComposer({
   const openTask = (key: string) =>
     void navigate({ to: '/$workspaceSlug/tasks/$key', params: { workspaceSlug: workspace.slug, key } });
 
+  const shouldSaveSharing =
+    sharingTouched || (!parent && (sharing.visibility !== 'restricted' || sharing.grants.length > 0));
+  const assigneeExcludedFromSharing =
+    shouldSaveSharing &&
+    sharing.visibility === 'restricted' &&
+    assignee?.type === 'member' &&
+    !sharing.grants.some(grant => grant.principalType === 'member' && grant.principalId === assignee.id);
+
   const finish = async (id: string) => {
     const problems: string[] = [];
-    const shouldSaveSharing =
-      sharingTouched || (!parent && (sharing.visibility !== 'restricted' || sharing.grants.length > 0));
     if (shouldSaveSharing)
       await taskSharingApi(workspace.id, table.id, id)
         .save(sharing)
@@ -182,6 +188,7 @@ export function TaskComposer({
       revision: table.revision,
       recordId: id,
       values: Object.fromEntries(Object.entries(values).filter(([, value]) => value !== null)),
+      ...(assigneeExcludedFromSharing && { shareWithAssignee: false as const }),
     });
     if (!saved) return;
     setFinishing(true);

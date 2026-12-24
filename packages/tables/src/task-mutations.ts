@@ -14,7 +14,7 @@ import {
 } from './tasks-table.ts';
 import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 import { allocateTaskKey, taskKeysReady } from './task-keys.ts';
-import { autoWatchTask, initializeTaskAccess, privateTaskVisible } from './task-privacy.ts';
+import { autoWatchTask, initializeTaskAccess, mayShareNewTask, privateTaskVisible } from './task-privacy.ts';
 import { taskOriginInstalled } from './task-origin.ts';
 
 type Tx = AuthorizationTransaction;
@@ -91,6 +91,7 @@ export type TaskWrite = {
   actor: unknown;
   operation: 'create' | 'update' | 'delete' | 'restore';
   system?: boolean;
+  shareWithAssignee?: boolean;
 };
 
 export type TaskPlan = {
@@ -210,6 +211,12 @@ export async function finishTaskWrite(tx: Tx, input: TaskWrite, plan: TaskPlan) 
         rowId: input.recordId,
         ownerMembershipId: writer.membershipId,
         parentRowId,
+        assigneeMembershipId:
+          next?.type === 'member' &&
+          input.shareWithAssignee !== false &&
+          (await mayShareNewTask(tx, input.actor, input.tableId))
+            ? next.id
+            : null,
       });
     }
   }

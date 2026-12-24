@@ -324,6 +324,74 @@ test('chat works with tasks through tasks.* tools and never as table rows', { ti
   }
 });
 
+test(
+  'a task Bud creates for a person from a private chat is shared with and notifies only that person',
+  { timeout: 60000 },
+  async t => {
+    const { workspace: ws, s, query, runtime, tables, tableId, teammate, create, work } = await harness(t);
+    const [{ user_id: teammateUser }] = await query(`SELECT user_id FROM ${s}.tf_memberships WHERE id=$1`, [teammate]);
+    const [viewer, viewerUser] = [randomUUID(), randomUUID()];
+    await query(`INSERT INTO ${s}.tf_memberships(id,user_id,role) VALUES($1,$2,'member')`, [viewer, viewerUser]);
+    const chatId = randomUUID();
+    const chats = createConversations(runtime);
+    await chats.create(ws.id, ws.userId, { chatId, commandId: randomUUID() });
+    const { turnId } = await chats.send(ws.id, ws.userId, chatId, {
+      messageId: randomUUID(),
+      commandId: randomUUID(),
+      parts: [{ kind: 'text', text: 'Ask the team to send the bill.' }],
+    });
+    const tools = createChatTools(runtime);
+    const createFromChat = async input => {
+      const { result } = await tools.invokeWithSources(
+        {
+          workspaceId: ws.id,
+          actor: { kind: 'human', userId: ws.userId, membershipId: ws.membershipId },
+          callId: randomUUID(),
+          origin: { conversationId: chatId, turnId, sources: [] },
+        },
+        { tool: 'tasks.create', assignee: `member:${teammate}`, ...input },
+      );
+      return { result, rowId: (await work.taskByKey(ws.id, ws.userId, result.key)).rowId };
+    };
+    const notices = rowId =>
+      query(`SELECT membership_id AS id,kind,resolved_at FROM ${s}.tf_inbox_items WHERE row_id=$1`, [rowId]);
+    const notified = [{ id: teammate, kind: 'assigned', resolved_at: null }];
+    const grants = rowId => query(`SELECT principal_id AS id,role FROM ${s}.tf_task_grants WHERE row_id=$1`, [rowId]);
+    const editor = [{ id: teammate, role: 'write' }];
+
+    const { result, rowId } = await createFromChat({
+      title: 'Send the bill',
+      reminder: { schedule: { kind: 'daily', time: '09:00' }, timeZone: 'UTC' },
+    });
+    assert.deepEqual(await notices(rowId), notified);
+    assert.deepEqual(await grants(rowId), editor);
+    assert.equal(result.reminder.set, true);
+    const detail = await work.taskByKey(ws.id, teammateUser, result.key);
+    assert.equal(detail.key, result.key);
+    assert.ok(!JSON.stringify(detail).includes(chatId), 'The task does not name the private chat');
+    await assert.rejects(chats.read(ws.id, teammateUser, chatId), 'The private chat stays private');
+
+    const parent = await create('Close the quarter');
+    await work.setSharing(ws.id, ws.userId, tableId, parent.id, {
+      visibility: 'restricted',
+      grants: [
+        { principalType: 'member', principalId: teammate, role: 'read' },
+        { principalType: 'member', principalId: viewer, role: 'read' },
+      ],
+    });
+    const { key: parentKey } = (await work.taskKeys(ws.id, ws.userId)).keys.find(item => item.rowId === parent.id);
+    const child = await createFromChat({ title: 'Send the statement', parentKey });
+    assert.deepEqual(await notices(child.rowId), notified);
+    assert.deepEqual(
+      await grants(child.rowId),
+      editor,
+      'Other people on the parent do not see a task from a private chat',
+    );
+    const { revision } = await runtime.transaction(ws.id, commonCompatibility, tx => activeGeneration(tx, tableId));
+    assert.equal(await tables.read(ws.id, viewerUser, { tableId, revision, recordId: child.rowId }), null);
+  },
+);
+
 test('comments mention only people who can see the task and notify each person once', { timeout: 60000 }, async t => {
   const { workspace: ws, s, query, tableId, teammate, create, work } = await harness(t);
   const former = randomUUID();
