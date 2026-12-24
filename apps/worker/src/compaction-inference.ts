@@ -153,7 +153,7 @@ export function compactionMeter(input: {
   const { runtime, fence, id, connection } = input;
   const { route, price } = input.model;
   const { modelId, pricingRevision, rates } = price;
-  const settled = (operation: (tx: Tx) => Promise<unknown>) =>
+  const inTransaction = (operation: (tx: Tx) => Promise<unknown>) =>
     runtime.transaction(fence.workspaceId, commonCompatibility, operation);
   return async ({ inputBytes, maxOutputTokens }) => {
     if (estimateInputTokens(inputBytes) + 4096 > price.maxInputTokens) throw new Error('compaction-ineffective');
@@ -205,8 +205,8 @@ export function compactionMeter(input: {
             )
           : null;
       if (usage.kind !== 'known' || cost?.kind !== 'known') {
-        if (connection) await settled(tx => settleReplyCredits(tx, id, []));
-        else if (usage.kind !== 'known') await settled(tx => settleCredits(tx, id, '0'));
+        if (connection) await inTransaction(tx => settleReplyCredits(tx, id, []));
+        else if (usage.kind !== 'known') await inTransaction(tx => settleCredits(tx, id, '0'));
         return;
       }
       const { kind: _kind, ...tokens } = usage;
@@ -215,7 +215,7 @@ export function compactionMeter(input: {
         ? listed && listCost({ modelId, pricingRevision }, listed, tokens)
         : providerPicoUsd;
       const counts = usageTokenCounts(tokens);
-      await settled(async tx => {
+      await inTransaction(async tx => {
         if (connection)
           await settleReplyCredits(tx, id, [
             {

@@ -34,6 +34,8 @@ const firstChoices: Record<string, { name: string; detail?: string }> = {
   [sameAsChatModel]: { name: 'Same as chat model', detail: 'Uses the model each chat is using' },
   '': { name: 'No fallback' },
 };
+const nameIn = (families: Family[]) => (id: string) =>
+  firstChoices[id]?.name ?? families.find(family => family.id === id)?.name ?? id;
 const detailOf = (family: Family) => (family.enabled ? sourceLabels[family.source ?? 'workspace'] : 'Unavailable');
 
 function SummaryModelPicker({
@@ -51,7 +53,7 @@ function SummaryModelPicker({
 }) {
   const [query, setQuery] = useState('');
   const byId = new Map(families.map(family => [family.id as string, family]));
-  const nameOf = (id: string) => firstChoices[id]?.name ?? byId.get(id)?.name ?? id;
+  const nameOf = nameIn(families);
   const needle = query.trim().toLowerCase();
   const listed = [...families]
     .sort((a, b) => Number(b.enabled) - Number(a.enabled))
@@ -135,7 +137,7 @@ export function CompactionPolicySection({
     );
   const policy = load.data;
   const families = policy.budgetFamilies;
-  const name = (id: string) => firstChoices[id]?.name ?? families.find(family => family.id === id)?.name ?? id;
+  const name = nameIn(families);
   const refreshFeedback = (
     <ModelSettingsRefreshFeedback
       settingsName="compaction settings"
