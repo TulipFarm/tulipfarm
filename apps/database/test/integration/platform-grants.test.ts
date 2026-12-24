@@ -143,9 +143,23 @@ test('bootstrap reruns preserve isolated registry grants and identity CRUD', { t
       }
     }
     process.env.WORKSPACE_STORAGE_CAPABILITY = 'isolated-v1';
-    await bootstrap(adminUrl, passwords);
+    const upgraded = { ...passwords, historyReader: randomUUID() };
+    await bootstrap(adminUrl, upgraded);
+    await owner.query(
+      'GRANT UPDATE (stage), SELECT (migration_credential) ON app.workspace_storage TO tulipfarm_history_reader',
+    );
     await bootstrap(adminUrl, passwords);
     await migrate(owner, directory);
+    const reader = await connect(
+      `postgresql://tulipfarm_history_reader:${upgraded.historyReader}@127.0.0.1:${port}/tulipfarm`,
+    );
+    clients.push(reader);
+    await reader.query('SELECT workspace_id, generation, stage, runtime_credential FROM app.workspace_storage');
+    await assert.rejects(reader.query('SELECT migration_credential FROM app.workspace_storage'), { code: '42501' });
+    await assert.rejects(reader.query('UPDATE app.workspace_storage SET stage = stage'), { code: '42501' });
+    await administrator.query('GRANT tulipfarm TO tulipfarm_history_reader');
+    await assert.rejects(bootstrap(adminUrl, upgraded), /Unexpected elevated role tulipfarm_history_reader/);
+    await administrator.query('REVOKE tulipfarm FROM tulipfarm_history_reader');
     const marker = (await owner.query('SELECT * FROM database_management.storage_capabilities')).rows;
     assert.equal(marker.length, 1);
     assert.equal(marker[0].capability, 'isolated-v1');

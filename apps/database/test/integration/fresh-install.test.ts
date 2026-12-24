@@ -22,6 +22,7 @@ const passwords = {
 test('a non-superuser admin bootstraps a fresh isolated server and scoped logins', { timeout: 120000 }, async () => {
   const container = `fresh-install-${randomUUID()}`;
   const previousCapability = process.env.WORKSPACE_STORAGE_CAPABILITY;
+  const previousReader = process.env.HISTORY_READER_PASSWORD;
   const clients = [];
   try {
     await exec('docker', [
@@ -49,6 +50,7 @@ test('a non-superuser admin bootstraps a fresh isolated server and scoped logins
     }
     const admin = database => `postgresql://postgres:disposable-admin-only@127.0.0.1:${port}/${database}`;
     process.env.WORKSPACE_STORAGE_CAPABILITY = 'isolated-v1';
+    process.env.HISTORY_READER_PASSWORD = randomUUID();
     const root = await connect(admin('postgres'));
     clients.push(root);
     await root.query("CREATE ROLE setup_master LOGIN CREATEROLE CREATEDB PASSWORD 'disposable-master-only'");
@@ -68,6 +70,22 @@ test('a non-superuser admin bootstraps a fresh isolated server and scoped logins
     const setup = await connect(master('tulipfarm'));
     clients.push(setup);
     await configureReleaseLogins(setup, 'tulipfarm', releaseLoginPasswords());
+    const reader = await connect(
+      `postgresql://tulipfarm_history_reader:${process.env.HISTORY_READER_PASSWORD}@127.0.0.1:${port}/tulipfarm`,
+    );
+    clients.push(reader);
+    await reader.query('SELECT workspace_id, generation, stage, runtime_credential FROM app.workspace_storage');
+    for (const sql of [
+      'SELECT migration_credential FROM app.workspace_storage',
+      'SELECT confirmation_credential FROM app.workspace_storage',
+      'SELECT * FROM app.users',
+      'UPDATE app.workspace_storage SET stage = stage',
+      'INSERT INTO app.workspace_storage DEFAULT VALUES',
+      'DELETE FROM app.workspace_storage',
+      'CREATE TABLE app.reader_probe (id int)',
+      'SET ROLE tulipfarm',
+    ])
+      await assert.rejects(reader.query(sql), { code: '42501' });
     await createEmailLogin(setup, 'disposable-email-password-at-least-24');
     assert.equal(await inspectEmailLogin(setup), 'retained');
     const icon = await administrator.query(
@@ -75,6 +93,8 @@ test('a non-superuser admin bootstraps a fresh isolated server and scoped logins
     );
     assert.deepEqual(icon.rows, [{ read: true, write: true }]);
   } finally {
+    if (previousReader === undefined) delete process.env.HISTORY_READER_PASSWORD;
+    else process.env.HISTORY_READER_PASSWORD = previousReader;
     await Promise.all(clients.map(client => client.end()));
     if (previousCapability === undefined) delete process.env.WORKSPACE_STORAGE_CAPABILITY;
     else process.env.WORKSPACE_STORAGE_CAPABILITY = previousCapability;

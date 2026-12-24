@@ -21,6 +21,7 @@ ARG RELEASE_COMMIT
 RUN RELEASE_VERSION=$RELEASE_VERSION RELEASE_COMMIT=$RELEASE_COMMIT node packages/build-info/generate.ts worker /out/worker-version.json
 
 FROM node:26-slim AS runtime
+RUN install -d -m 0700 -o node -g node /run/history-provider
 RUN apt-get update && apt-get install --no-install-recommends -y git ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build --chown=node:node /out/package.json ./

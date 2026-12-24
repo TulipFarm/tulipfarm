@@ -1,6 +1,14 @@
-import { githubConfiguration } from './provider.ts';
+import { configurationHash, githubConfiguration } from './provider.ts';
 import { githubReadBindings } from './read-provider.ts';
 import { githubWriteBindings } from './write-provider.ts';
+
+export function githubHistoryConfiguration(env: NodeJS.ProcessEnv) {
+  const { oauth, readBindings } = githubRuntimeConfiguration(env);
+  return {
+    GITHUB_CONFIG_HASH: oauth ? configurationHash(oauth) : 'disabled',
+    GITHUB_MCP_READ_BINDINGS: JSON.stringify(readBindings),
+  };
+}
 
 export function githubRuntimeConfiguration(env: NodeJS.ProcessEnv = process.env) {
   const oauth = githubConfiguration(env);

@@ -69,6 +69,19 @@ export async function grantApplicationAccess(
     "SELECT 1 FROM database_management.storage_capabilities WHERE capability = 'isolated-v1'",
   );
   const capability = installed.rowCount ? 'isolated-v1' : 'disabled';
+  if (
+    capability === 'isolated-v1' &&
+    (
+      await client.query(`SELECT 1 FROM pg_roles WHERE rolname = 'tulipfarm_history_reader'
+      AND current_database() = 'tulipfarm' AND to_regclass('app.workspace_storage') IS NOT NULL`)
+    ).rowCount
+  ) {
+    await client.query('REVOKE ALL ON SCHEMA app FROM tulipfarm_history_reader');
+    await client.query('REVOKE ALL ON ALL TABLES IN SCHEMA app FROM tulipfarm_history_reader');
+    await client.query('GRANT USAGE ON SCHEMA app TO tulipfarm_history_reader');
+    await client.query(`GRANT SELECT (workspace_id, generation, stage, runtime_credential)
+      ON app.workspace_storage TO tulipfarm_history_reader`);
+  }
   const applicationRoutines = [
     'app.workspace_candidates(uuid)',
     'app.prune_github_event_deliveries(integer,integer)',
@@ -219,8 +232,15 @@ export async function connect(url: string) {
   return client;
 }
 
-export async function bootstrap(adminUrl: string, passwords: { owner: string; application: string; temporal: string }) {
+export const historyReaderRole = 'tulipfarm_history_reader';
+
+export async function bootstrap(
+  adminUrl: string,
+  passwords: { owner: string; application: string; temporal: string; historyReader?: string },
+) {
   const capability = storageCapability();
+  const reader = passwords.historyReader ?? process.env.HISTORY_READER_PASSWORD;
+  if (reader !== undefined && !reader.trim()) throw new DatabaseError('Empty history reader password.');
   const admin = await connect(adminUrl);
   try {
     await admin.query('SELECT pg_advisory_lock(734128, 1)');
@@ -228,6 +248,7 @@ export async function bootstrap(adminUrl: string, passwords: { owner: string; ap
       ['tulipfarm_owner', passwords.owner],
       ['tulipfarm', passwords.application],
       ['temporal', passwords.temporal],
+      ...(reader ? [[historyReaderRole, reader]] : []),
     ]) {
       if (!name || !password) throw new Error('Missing role configuration');
       const result = await admin.query<{
@@ -236,9 +257,15 @@ export async function bootstrap(adminUrl: string, passwords: { owner: string; ap
         rolcreaterole: boolean;
         rolreplication: boolean;
         rolbypassrls: boolean;
-      }>('SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls FROM pg_roles WHERE rolname = $1', [
-        name,
-      ]);
+      }>(
+        `SELECT rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls,
+          rolname = 'tulipfarm_history_reader' AND (
+            EXISTS (SELECT FROM pg_auth_members WHERE member = r.oid)
+            OR EXISTS (SELECT FROM pg_database WHERE datdba = r.oid)
+          ) AS elevated_reader
+          FROM pg_roles r WHERE rolname = $1`,
+        [name],
+      );
       const existing = result.rows[0];
       if (existing && Object.values(existing).some(Boolean))
         throw new DatabaseError(`Unexpected elevated role ${name}. Reconcile its privileges before setup.`);
@@ -264,6 +291,10 @@ export async function bootstrap(adminUrl: string, passwords: { owner: string; ap
       await admin.query(`REVOKE ALL ON DATABASE ${escapeIdentifier(database)} FROM PUBLIC`);
     }
     await admin.query('GRANT CONNECT ON DATABASE tulipfarm TO tulipfarm');
+    if (reader) {
+      await admin.query('REVOKE ALL ON DATABASE tulipfarm FROM tulipfarm_history_reader');
+      await admin.query('GRANT CONNECT ON DATABASE tulipfarm TO tulipfarm_history_reader');
+    }
   } finally {
     await admin.end();
   }

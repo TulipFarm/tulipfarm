@@ -2,11 +2,12 @@ use crate::{
     EntryError, Store,
     conversation::authorization::{member_id, visible},
     entry::{operation_error, stored_data_error},
-    history_sources::{Authority, Checks, Context, HIDDEN, HistoryError, Policy},
+    history_sources::{Authority, Checks, Context, HIDDEN, HistoryError, MCP, Policy},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use tokio_postgres::types::Type;
 
 const FOLLOW_UPS: i32 = 27;
@@ -14,6 +15,17 @@ const FOLLOW_UP_SOURCES: i32 = 54;
 const PLAN_SWITCH: i32 = 89;
 use tulipfarm_db::WorkspaceTx;
 use uuid::Uuid;
+mod actions;
+mod assets;
+mod google;
+mod images;
+mod json;
+mod labels;
+mod lookups;
+mod outcome;
+mod presentation;
+mod receipts;
+mod research;
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -273,6 +285,8 @@ struct Row {
     origins: Vec<Value>,
     #[serde(skip)]
     replacement: Option<&'static str>,
+    #[serde(skip)]
+    hides: bool,
     calls: Vec<Value>,
     sequence: i32,
     author: String,
@@ -320,21 +334,47 @@ struct Receipt {
     status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     activity_status: Option<&'static str>,
-    activity: Option<&'static str>,
-    narration: (),
+    #[serde(skip_serializing_if = "Option::is_none")]
+    activity_detail: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    blocking_workflows: Vec<outcome::BlockingWorkflow>,
+    activity: Option<String>,
+    narration: Option<String>,
     presentation: Presentation,
-    web: (),
+    web: Option<research::Web>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    api: Option<()>,
+    api: Option<Option<actions::Api>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    execution: Option<()>,
+    execution: Option<Option<actions::Execution>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    knowledge: Option<()>,
+    browser_not_opened: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    table_not_proposed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    coding_run: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    knowledge: Option<Option<research::Knowledge>>,
+    #[serde(flatten)]
+    details: receipts::Details,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    google_proposal_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    table_proposal: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    integration: Option<actions::Integration>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    row_draft_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    waiting_row_draft: Option<outcome::WaitingDraft>,
+    #[serde(flatten)]
+    assets: assets::Assets,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    images: Option<Vec<images::Image>>,
 }
 
 #[derive(Serialize)]
 struct Presentation {
-    label: &'static str,
+    label: String,
     brand: Option<&'static str>,
 }
 
@@ -385,7 +425,7 @@ enum EventTime {
 }
 
 fn calendar(call: &Value, call_id: Uuid) -> Option<Calendar> {
-    let result = &call["result"];
+    let result = &call["output"]["result"];
     let page = &result["data"]["data"];
     if call["authorized"] != true
         || result["provider"] != "google-workspace"
@@ -493,40 +533,133 @@ struct HistoryPage {
     version: i32,
     next_before: Option<i32>,
     proposals: bool,
+    hidden: bool,
+    admin: bool,
+    saved: lookups::Saved,
+    assets: HashMap<String, assets::Assets>,
 }
 
 impl HistoryPage {
-    fn assemble(self) -> Result<Vec<u8>, EntryError> {
+    fn assemble(mut self) -> Result<Vec<u8>, EntryError> {
+        let hidden = self.hidden;
         let mut messages = Vec::with_capacity(self.rows.len());
         for row in self.rows {
             let mut tools = Vec::new();
             let mut calendar_results = Vec::new();
+            let mut drafts = row
+                .calls
+                .iter()
+                .filter_map(|call| call["rowDraftId"].as_str().map(str::to_owned))
+                .collect::<HashSet<_>>();
             for call in row.calls {
                 let id = serde_json::from_value(call["id"].clone())
                     .map_err(|_| stored_data_error("tool_call.id"))?;
-                let detailed = call["calendar"] == true && call["detailed"] == true;
-                let label = "Reading your Google Calendar data";
+                let tool = call["tool"]
+                    .as_str()
+                    .ok_or_else(|| stored_data_error("tool_call.tool"))?;
+                let status = call["status"]
+                    .as_str()
+                    .ok_or_else(|| stored_data_error("tool_call.status"))?;
+                let detailed = call["detailed"] == true;
+                let visible = detailed && !hidden;
+                let activity = if detailed {
+                    Some(outcome::activity(&call, hidden, self.admin, &self.saved))
+                } else {
+                    outcome::private_question(status, &call["output"])
+                };
+                let presentation = if visible {
+                    labels::saved(&call, &self.saved)
+                } else if detailed {
+                    labels::tool(tool, &Value::Null, None)
+                } else {
+                    Presentation {
+                        label: "Used a tool".into(),
+                        brand: None,
+                    }
+                };
+                let waiting = visible
+                    .then(|| outcome::waiting_draft(tool, &call["output"]))
+                    .flatten()
+                    .filter(|draft| drafts.insert(draft.id.clone()));
+                let mut assets = call["id"]
+                    .as_str()
+                    .and_then(|id| self.assets.remove(id))
+                    .unwrap_or_default();
                 tools.push(Receipt {
+                    blocking_workflows: std::mem::take(&mut assets.blocking_workflows),
                     id,
-                    tool: call["tool"]
-                        .as_str()
-                        .ok_or_else(|| stored_data_error("tool_call.tool"))?
-                        .into(),
-                    status: call["status"]
-                        .as_str()
-                        .ok_or_else(|| stored_data_error("tool_call.status"))?
-                        .into(),
-                    activity_status: detailed.then_some("completed"),
-                    activity: detailed.then_some(label),
-                    narration: (),
-                    presentation: Presentation {
-                        label: if detailed { label } else { "Used a tool" },
-                        brand: detailed.then_some("google-calendar"),
+                    tool: tool.into(),
+                    status: status.into(),
+                    activity_status: activity.as_ref().map(|activity| activity.status),
+                    table_proposal: activity
+                        .as_ref()
+                        .is_some_and(|activity| activity.proposal)
+                        .then_some(true),
+                    activity_detail: activity.and_then(|activity| activity.detail),
+                    waiting_row_draft: waiting,
+                    activity: if !visible || tool.starts_with("web.") || tool == "api.request" {
+                        None
+                    } else {
+                        google::activity(tool, &call["input"], call["storedActivity"].as_str())
+                            .or_else(|| call["activity"].as_str().map(String::from))
                     },
-                    web: (),
-                    api: detailed.then_some(()),
-                    execution: detailed.then_some(()),
-                    knowledge: detailed.then_some(()),
+                    narration: call["narration"]
+                        .as_str()
+                        .filter(|_| visible)
+                        .map(String::from),
+                    presentation,
+                    coding_run: (visible && tool == "coding.run" && call["codingRun"] == true)
+                        .then_some(true),
+                    images: if visible && tool == "images.generate" {
+                        row.turn.as_ref().and_then(|turn| {
+                            images::receipt(
+                                &call["input"],
+                                turn.id,
+                                status == "running",
+                                &call["savedImages"],
+                            )
+                        })
+                    } else {
+                        None
+                    },
+                    web: detailed.then(|| research::web(&call)).flatten(),
+                    api: detailed.then(|| visible.then(|| actions::api(&call)).flatten()),
+                    execution: detailed
+                        .then(|| visible.then(|| actions::execution(&call)).flatten()),
+                    knowledge: detailed.then(|| research::knowledge(&call)),
+                    integration: visible.then(|| actions::integration(&call)).flatten(),
+                    browser_not_opened: (detailed
+                        && tool.starts_with("browser.")
+                        && matches!(
+                            call["output"]["result"]["error"].as_str(),
+                            Some(
+                                "browser-busy"
+                                    | "capacity"
+                                    | "out-of-credits"
+                                    | "credit-allowance-used"
+                            )
+                        ))
+                    .then_some(true),
+                    table_not_proposed: (detailed
+                        && tool == "tables.propose"
+                        && call["output"]["result"]["error"]
+                            .as_str()
+                            .is_some_and(|s| s != "review-unavailable"))
+                    .then_some(true),
+                    google_proposal_id: call["googleProposalId"]
+                        .as_str()
+                        .filter(|_| !detailed || visible)
+                        .and_then(|s| s.parse().ok()),
+                    row_draft_id: call["rowDraftId"]
+                        .as_str()
+                        .filter(|_| !detailed || visible)
+                        .and_then(|s| s.parse().ok()),
+                    details: if visible && status == "completed" {
+                        receipts::details(tool, &call["output"]["result"])
+                    } else {
+                        Default::default()
+                    },
+                    assets,
                 });
                 if call["calendar"] == true {
                     calendar_results
@@ -575,6 +708,13 @@ impl HistoryPage {
 }
 
 impl Row {
+    fn generated(&self) -> impl Iterator<Item = Value> + '_ {
+        self.origins.iter().flat_map(|sources| match sources {
+            Value::Array(items) => items.clone(),
+            _ => vec![serde_json::json!({"kind": "unknown"})],
+        })
+    }
+
     async fn authorize(
         &mut self,
         w: &WorkspaceTx<'_>,
@@ -596,10 +736,15 @@ impl Row {
             });
         }
         if !self.sources.is_null() {
-            self.replacement = policy
-                .authorize(w, &self.sources, Context::Reply)
-                .await?
-                .or(generated);
+            if self.sources.is_array() {
+                let generated = self.generated().collect::<Vec<_>>();
+                if let Value::Array(sources) = &mut self.sources {
+                    sources.extend(generated);
+                }
+            }
+            let denied = policy.authorize(w, &self.sources, Context::Reply).await?;
+            self.hides = matches!(denied, Some(HIDDEN | MCP));
+            self.replacement = denied.or(self.replacement);
         }
         for call in &mut self.calls {
             let retained = policy
@@ -642,6 +787,7 @@ impl Store {
                 .runtime
                 .transaction_with_error(workspace, move |w| {
                     Box::pin(async move {
+                        w.tx.batch_execute("SET LOCAL jit = off").await?;
                         let member = member_id(&w, &user).await?;
                         let record =
                             w.tx.query_typed_opt(
@@ -670,6 +816,7 @@ impl Store {
                         rows.sort_unstable_by_key(|r| {
                             (r.turn_sequence.unwrap_or(r.sequence), r.sequence)
                         });
+                        let reader = user.clone();
                         let mut policy = Policy::new(
                             workspace,
                             user,
@@ -681,8 +828,35 @@ impl Store {
                         for row in &mut rows {
                             row.authorize(&w, &mut policy).await?;
                         }
+                        let hidden = rows.iter().any(|row| row.hides);
+                        let calls = || rows.iter().flat_map(|row| &row.calls);
+                        let admin = calls().any(|call| {
+                            call["tool"] == "tables.propose" && call["status"] == "blocked"
+                        }) && w
+                            .tx
+                            .query_opt(
+                                &format!(
+                                    "SELECT FROM {} WHERE id=$1 AND role='admin'",
+                                    w.table("tf_memberships")
+                                ),
+                                &[&member],
+                            )
+                            .await
+                            .map_err(|e| operation_error(w.version, e))?
+                            .is_some();
+                        let saved =
+                            lookups::Saved::load(&w, &reader, member, hidden, calls()).await?;
+                        let assets = if hidden {
+                            HashMap::new()
+                        } else {
+                            assets::load(&w, &mut policy, member, &rows, &saved).await?
+                        };
                         Ok::<_, EntryError>((
                             HistoryPage {
+                                hidden,
+                                admin,
+                                saved,
+                                assets,
                                 rows,
                                 next_before,
                                 version: w.version,
@@ -706,7 +880,83 @@ impl Store {
     }
 }
 
+fn pick(value: &str, keys: &str) -> String {
+    format!(
+        "(SELECT coalesce(jsonb_object_agg(kept.key,kept.value),'{{}}') FROM jsonb_each({value}) kept WHERE kept.key IN ({keys}))"
+    )
+}
+
+fn reduce(value: &str) -> String {
+    let status = pick("field.value", "'status'");
+    let name = pick("field.value", "'name'");
+    let item = pick("item.value", "'id','status'");
+    let list = |value: &str| {
+        format!(
+            "(SELECT coalesce(jsonb_agg(CASE WHEN jsonb_typeof(item.value)='object' THEN {item} ELSE 'false' END ORDER BY item.ordinality),'[]')
+              FROM jsonb_array_elements({value}) WITH ORDINALITY item)"
+        )
+    };
+    let fields = list("field.value");
+    let rows = list(value);
+    format!(
+        "CASE jsonb_typeof({value})
+          WHEN 'object' THEN (SELECT coalesce(jsonb_object_agg(field.key,CASE
+              WHEN field.key='data' AND jsonb_typeof(field.value)='null' THEN field.value
+              WHEN field.key IN ('data','definition') AND jsonb_typeof(field.value)<>'object' THEN 'false'
+              WHEN field.key='data' THEN {status}
+              WHEN field.key='definition' THEN {name}
+              WHEN field.key IN ('actions','records') AND jsonb_typeof(field.value)<>'array' THEN 'false'
+              WHEN field.key IN ('actions','records') THEN {fields}
+              ELSE field.value END),'{{}}')
+            FROM jsonb_each({value}) field WHERE field.key IN ('provider','category','error','code','status','state','reason','table',
+              'draftId','alreadyWritten','waitingDraftId','alreadyAdded','id','workflows','agentId','workflowId','revision','slug','title',
+              'kind','appId','buildId','published','liveUrl','version','mode','rsql','query','data','actions','records','definition'))
+          WHEN 'null' THEN {value}
+          WHEN 'array' THEN CASE WHEN g.tool='rows.page' THEN {rows} ELSE 'false' END
+          ELSE 'false' END"
+    )
+}
+
+fn output_sql() -> String {
+    format!(
+        "CASE WHEN s.output IS NULL THEN NULL WHEN jsonb_typeof(s.output)<>'object' THEN 'false'
+          WHEN g.status='blocked' OR g.tool IN ('google.read','memory.read','memory.edit','memory.forget',
+            'api.request','execution.run','integrations.connect','integrations.disconnect','integrations.mcp.connect',
+            'web.search','web.fetch','knowledge.retrieve','browser.act','browser.upload','browser.handoff','browser.signIn',
+            'knowledge.add','knowledge.update','knowledge.remove','files.create','files.list','files.read',
+            'skills.draft','skills.import','skills.import.select','skills.import.status','skills.execute',
+            'followups.schedule','followups.notify','followups.list','followups.cancel','agents.delegate') THEN s.output-'sources'
+          ELSE {} || CASE WHEN s.output ? 'result' THEN jsonb_build_object('result',{}) ELSE '{{}}' END END",
+        reduce("s.output"),
+        reduce("(s.output->'result')")
+    )
+}
+
 fn page_sql(w: &WorkspaceTx<'_>) -> String {
+    let review = if w.version >= 37 {
+        format!(
+            "g.tool='api.request' AND EXISTS(SELECT FROM {} a WHERE a.id=g.id AND a.digest IS NOT NULL)",
+            w.table("tf_api_calls")
+        )
+    } else {
+        "false".into()
+    };
+    let coding_run = if w.version >= 68 {
+        format!(
+            "g.tool='coding.run' AND EXISTS(SELECT FROM {} cr WHERE cr.id=g.id)",
+            w.table("tf_coding_runs")
+        )
+    } else {
+        "false".into()
+    };
+    let saved_images = if w.version >= 15 {
+        format!(
+            "CASE WHEN g.tool='images.generate' THEN (SELECT jsonb_object_agg(i.id,i.state) FROM {} i WHERE i.origin_kind='turn' AND i.origin_id=g.turn_id) END",
+            w.table("tf_image_generations")
+        )
+    } else {
+        "NULL".into()
+    };
     let (follow_join, follow) = if w.version >= FOLLOW_UPS {
         (
             format!(
@@ -760,6 +1010,18 @@ fn page_sql(w: &WorkspaceTx<'_>) -> String {
     } else {
         "NULL".into()
     };
+    let output = output_sql();
+    let input = format!(
+        "CASE WHEN g.tool LIKE ANY(ARRAY['google.%','atlassian.%','github.%']) OR g.tool IN ('images.generate','api.request','execution.run','web.fetch','web.search','knowledge.retrieve')
+            OR (g.tool='tables.propose' AND g.status='blocked') THEN s.call
+          WHEN jsonb_typeof(s.call)<>'object' THEN NULL
+          WHEN g.tool LIKE 'mcp.%' THEN s.call-'arguments'
+          WHEN g.tool LIKE 'rows.%' THEN {} END",
+        pick(
+            "s.call",
+            "'tool','tableId','revision','expectedAppliedRevision','recordId','query'"
+        )
+    );
     let start = "coalesce((to_jsonb(t)->>'timing_requested_at')::timestamptz,t.timing_started_at)";
     format!(
         r#"{visible}
@@ -774,9 +1036,19 @@ fn page_sql(w: &WorkspaceTx<'_>) -> String {
           'calendar',g.tool='google.read' AND s.call=jsonb_build_object('tool','google.read','operation',s.call->'operation') AND g.status='completed' AND s.output IS NOT NULL AND
              s.call->'operation'->>'kind' IN ('calendar.events.list','calendar.events.get'))
           ::jsonb || jsonb_build_object('operation',s.call->'operation',
+          'codingRun',{coding_run},'savedImages',{saved_images},'review',{review},
+          'hasOutput',s.output IS NOT NULL,'input',{input},
+          'googleProposalId',CASE WHEN g.tool='google.propose' AND g.status='completed' THEN
+            (SELECT p.id FROM {google_proposals} p WHERE p.command_id=g.id AND p.membership_id=$3 AND p.user_id=$2) END,
+          'rowDraftId',CASE WHEN g.status='completed' AND g.tool IN ('rows.create','rows.create.batch','rows.update','rows.update.batch','rows.delete','tasks.create','tasks.update','tasks.assign') THEN
+            (SELECT d.id FROM {drafts} d WHERE d.id=g.id AND d.proposal->>'kind'='row' AND d.membership_id=$3 AND d.user_id=$2
+             AND NOT EXISTS (SELECT FROM {decisions} dc WHERE dc.draft_id=d.id AND dc.outcome->>'kind'='unavailable')) END,
           'requestedAt',to_char(g.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
           'retained',s.sources,'outputSources',CASE WHEN s.output IS NULL THEN '[]'::jsonb ELSE s.output->'sources' END,
-          'result',CASE WHEN g.tool='google.read' THEN s.output->'result' END)
+          'output',{output},'storedActivity',g.activity)
+          || CASE WHEN EXISTS (SELECT FROM {calls} gc JOIN {turns} gt ON gt.id=gc.turn_id
+            WHERE gt.conversation_id=c.id AND gc.tool='google.read' AND gt.accepted_sequence<=t.accepted_sequence)
+            THEN '{{}}'::jsonb ELSE jsonb_build_object('activity',g.activity,'narration',to_jsonb(g)->>'narration') END
           ORDER BY g.created_at,g.sequence,g.id)
           FROM {calls} g LEFT JOIN {steps} s ON s.call_id=g.id AND s.turn_id=g.turn_id
           WHERE g.turn_id=t.id AND g.conversation_id=c.id),'[]'::json),
@@ -824,6 +1096,9 @@ fn page_sql(w: &WorkspaceTx<'_>) -> String {
         turns = w.table("tf_conversation_turns"),
         calls = w.table("tf_conversation_tool_calls"),
         steps = w.table("tf_conversation_execution_steps"),
+        google_proposals = w.table("tf_google_proposals"),
+        drafts = w.table("tf_chat_authoring_drafts"),
+        decisions = w.table("tf_chat_authoring_decisions"),
         requests = w.table("tf_conversation_requests"),
         responses = w.table("tf_conversation_responses"),
         approvals = w.table("tf_conversation_approval_requests"),

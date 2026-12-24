@@ -59,6 +59,20 @@ jobs:
             arch: arm64
             platform: linux/arm64
             runner: ubuntu-24.04-arm
+          - image: history-worker
+            context: .
+            dockerfile: apps/api/Dockerfile
+            target: history-worker
+            arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - image: history-worker
+            context: .
+            dockerfile: apps/api/Dockerfile
+            target: history-worker
+            arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
           - image: worker
             context: .
             dockerfile: apps/worker/Dockerfile
@@ -223,7 +237,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [api, worker, storage-maintenance, web, render-worker, browser-host, database, temporal-admin]
+        image:
+          [api, history-worker, worker, storage-maintenance, web, render-worker, browser-host, database, temporal-admin]
     steps:
       - name: Log in to GHCR
         env:

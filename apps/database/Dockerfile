@@ -11,7 +11,8 @@ COPY packages/ packages/
 COPY apps/database/ apps/database/
 RUN pnpm install --offline --frozen-lockfile --filter @tulipfarm/database... \
     && pnpm --filter '@tulipfarm/database^...' build \
-    && mkdir /setup && chown node:node /setup
+    && install -d -o node -g node /setup \
+    && install -d -m 0700 -o node -g node /api-setup /history-setup
 USER node
 ENTRYPOINT ["node", "apps/database/src/self-host-setup.ts"]
 CMD ["--out", "/setup"]

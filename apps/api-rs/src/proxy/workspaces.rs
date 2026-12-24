@@ -19,6 +19,7 @@ pub(super) struct Collection {
     key: HeaderValue,
     pub(super) store: store::Store,
     pub(super) admission: tulipfarm_admission::Admission,
+    pub(super) verifier: tulipfarm_api::messages::GitHubVerifierClient,
     actions: reqwest::Client,
 }
 
@@ -100,6 +101,9 @@ impl Collection {
             key,
             store,
             admission,
+            verifier: tulipfarm_api::messages::GitHubVerifierClient(
+                env.get("GITHUB_VERIFIER_SOCKET").map(Into::into),
+            ),
             actions: reqwest::Client::builder()
                 .default_headers([(header::ORIGIN, origin)].into_iter().collect())
                 .no_proxy()

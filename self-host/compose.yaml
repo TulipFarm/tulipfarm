@@ -82,9 +82,16 @@ x-telemetry: &telemetry
   CLOUD_TELEMETRY_JOB_SAMPLE_RATIO: ${CLOUD_TELEMETRY_JOB_SAMPLE_RATIO:-}
   CLOUD_TELEMETRY_ENVIRONMENT: ${CLOUD_TELEMETRY_ENVIRONMENT:-}
 
+x-github-worker: &github-worker
+  GITHUB_OAUTH_CLIENT_ID:
+  GITHUB_OAUTH_CLIENT_SECRET:
+  GITHUB_OAUTH_REDIRECT_URI:
+  GITHUB_MCP_READ_BINDINGS:
+  GITHUB_MCP_WRITE_BINDINGS:
+
 x-runtime: &runtime
   restart: unless-stopped
-  depends_on:
+  depends_on: &runtime-dependencies
     setup:
       condition: service_completed_successfully
     valkey:
@@ -141,6 +148,7 @@ services:
   # then writes the generated volume. Safe to rerun; every start applies new migrations.
   setup:
     image: ghcr.io/tulipfarm/tulipfarm/database:${TULIPFARM_IMAGE_TAG:-latest}
+    command: [--out, /setup, --api-out, /api-setup, --history-out, /history-setup]
     build: { context: .., dockerfile: apps/database/Dockerfile }
     depends_on:
       postgres: { condition: service_healthy }
@@ -152,6 +160,8 @@ services:
       TULIPFARM_OBJECT_STORAGE_SECRET_ACCESS_KEY: ${OBJECT_STORAGE_SECRET_ACCESS_KEY}
     volumes:
       - generated:/setup
+      - api-generated:/api-setup
+      - history-generated:/history-setup
 
   temporal-schema:
     profiles: [temporal]
@@ -258,15 +268,54 @@ services:
     volumes:
       - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
 
+  history-config:
+    image: ghcr.io/tulipfarm/tulipfarm/worker:${TULIPFARM_IMAGE_TAG:-latest}
+    build: { context: .., dockerfile: apps/worker/Dockerfile, target: worker, args: *release }
+    command: [node, dist/history-config.js]
+    network_mode: none
+    environment: *github-worker
+    volumes: [history-provider:/run/history-provider]
+
+  history-worker:
+    image: ghcr.io/tulipfarm/tulipfarm/history-worker:${TULIPFARM_IMAGE_TAG:-latest}
+    build: { context: .., dockerfile: apps/api/Dockerfile, target: history-worker }
+    restart: unless-stopped
+    depends_on:
+      setup: { condition: service_completed_successfully }
+      history-config: { condition: service_completed_successfully }
+    environment:
+      DATABASE_URL_FILE: /run/history-config/DATABASE_URL
+      WORKSPACE_STORAGE_CAPABILITY: isolated-v1
+      WORKSPACE_RUNTIME_KEY_ID: v1
+      WORKSPACE_RUNTIME_KEY_FILE: /run/history-config/WORKSPACE_RUNTIME_KEY
+      INTEGRATION_CREDENTIAL_KEY_ID: v1
+      INTEGRATION_CREDENTIAL_KEY_FILE: /run/history-config/INTEGRATION_CREDENTIAL_KEY
+      GITHUB_CONFIG_HASH_FILE: /run/history-provider/GITHUB_CONFIG_HASH
+      GITHUB_MCP_READ_BINDINGS_FILE: /run/history-provider/GITHUB_MCP_READ_BINDINGS
+      GITHUB_VERIFIER_SOCKET: /run/tulipfarm-history/verifier.sock
+    volumes:
+      - history-generated:/run/history-config:ro
+      - history-provider:/run/history-provider:ro
+      - history-socket:/run/tulipfarm-history
+    healthcheck:
+      test: [CMD, tulipfarm-history-worker, --healthcheck]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
   api:
     <<: *runtime
+    depends_on:
+      <<: *runtime-dependencies
+      history-worker: { condition: service_healthy }
     image: ghcr.io/tulipfarm/tulipfarm/api:${TULIPFARM_IMAGE_TAG:-latest}
     build: { context: .., dockerfile: apps/api/Dockerfile, target: production, args: *release }
     command: [node, --env-file=/run/tulipfarm/api.env, dist/server.js]
     extra_hosts: ['host.docker.internal:host-gateway']
-    volumes: [generated:/run/tulipfarm:ro]
+    volumes: [api-generated:/run/tulipfarm:ro, history-socket:/run/tulipfarm-history:ro]
     environment:
-      <<: [*temporal-client, *models, *flags, *telemetry, *public-web]
+      <<: [*temporal-client, *models, *flags, *telemetry, *public-web, *github-worker]
+      GITHUB_VERIFIER_SOCKET: /run/tulipfarm-history/verifier.sock
       VALKEY_URL: ${VALKEY_URL:-redis://valkey:6379}
       TEMPORAL_UI_URL: ${TEMPORAL_UI_URL-http://temporal-ui:8080}
       BETTER_AUTH_URL: ${TULIPFARM_PUBLIC_URL:?Set TULIPFARM_PUBLIC_URL}
@@ -300,7 +349,8 @@ services:
     extra_hosts: ['host.docker.internal:host-gateway']
     volumes: [generated:/run/tulipfarm:ro]
     environment:
-      <<: [*temporal-client, *models, *flags, *telemetry, *public-web]
+      <<: [*temporal-client, *models, *flags, *telemetry, *public-web, *github-worker]
+      WEB_ORIGIN: ${TULIPFARM_PUBLIC_URL}
       VALKEY_URL: ${VALKEY_URL:-redis://valkey:6379}
       BETTER_AUTH_URL: ${TULIPFARM_PUBLIC_URL:?Set TULIPFARM_PUBLIC_URL}
       API_CALL_PRIVATE_HOSTS: ${API_CALL_PRIVATE_HOSTS:-}
@@ -359,6 +409,10 @@ services:
       api: { condition: service_started }
 
 volumes:
+  api-generated:
+  history-generated:
+  history-provider:
+  history-socket:
   generated:
   huntsman-data:
   keep-data:

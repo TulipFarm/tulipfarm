@@ -66,6 +66,36 @@ pub struct Store {
 }
 
 impl Store {
+    pub async fn history_worker() -> Result<Self> {
+        let store = Self::configured()?;
+        let client = store.pool.get().await?;
+        let allowed: bool = client.query_one(
+            "SELECT NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
+              AND NOT pg_has_role(current_user,d.datdba,'MEMBER')
+              AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member=r.oid)
+              AND NOT EXISTS (
+                SELECT FROM pg_class c WHERE c.relnamespace='app'::regnamespace
+                  AND c.relkind IN ('r','v','m','p','f')
+                  AND (has_table_privilege(c.oid,'DELETE,TRUNCATE,TRIGGER')
+                    OR has_any_column_privilege(c.oid,'INSERT,UPDATE,REFERENCES')
+                    OR (c.oid <> 'app.workspace_storage'::regclass
+                      AND has_any_column_privilege(c.oid,'SELECT')))
+              )
+              AND has_schema_privilege('app','USAGE')
+              AND NOT has_schema_privilege('app','CREATE')
+              AND NOT has_database_privilege(current_database(),'CREATE')
+              AND (SELECT array_agg(attname::text ORDER BY attname)
+                   FROM pg_attribute WHERE attrelid='app.workspace_storage'::regclass
+                     AND attnum > 0 AND NOT attisdropped
+                     AND has_column_privilege(attrelid,attnum,'SELECT'))
+                  = ARRAY['generation','runtime_credential','stage','workspace_id']
+             FROM pg_roles r JOIN pg_database d ON d.datname=current_database() WHERE r.rolname=current_user",
+            &[],
+        ).await?.try_get(0)?;
+        ensure!(allowed, "restricted platform reader required");
+        Ok(store)
+    }
+
     pub fn platform_pool(&self) -> Pool {
         self.pool.clone()
     }

@@ -44,6 +44,7 @@ async-trait = "0.1"
 base64 = "0.22"
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+chrono-tz = { version = "0.10.4", features = ["case-insensitive"] }
 deadpool-postgres = "0.14"
 futures = "0.3"
 futures-util = "0.3"
@@ -55,6 +56,8 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "ring", "tls12", "native-tokio"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+indexmap = { version = "2.15", features = ["serde"] }
+jsonschema = { version = "0.67", default-features = false }
 opentelemetry = "=0.33.1"
 opentelemetry-http = { version = "=0.33.1", default-features = false }
 opentelemetry-appender-tracing = "=0.33.1"
@@ -84,6 +87,7 @@ reqwest-otlp = { package = "reqwest", version = "0.13", default-features = false
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
 rustls-pki-types = { version = "1", features = ["std"] }
+ryu-js = "1.0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

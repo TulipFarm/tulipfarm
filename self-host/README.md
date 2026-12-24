@@ -10,6 +10,30 @@ tulipfarm web
 
 See [other installation options](../README.md#other-installation-options) in the root README to run from `npx` or from source.
 
+## Private message history verifier
+
+For GitHub accounts supply these settings together from the same private environment:
+`GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`, `GITHUB_OAUTH_REDIRECT_URI`,
+`GITHUB_MCP_READ_BINDINGS` and `GITHUB_MCP_WRITE_BINDINGS`. Compose passes them to
+`api`, `worker` and the offline `history-config` job.
+Use the web origin with `/github/callback` and reviewed binding arrays. Set
+`GITHUB_APP_SLUG` there for the optional installation link. Preserve the integration
+keyring and OAuth configuration across rollout to read existing accounts and attempts.
+
+`history-config` validates the provider settings and writes only the OAuth
+configuration hash and reviewed read bindings. Leave all five GitHub variables
+unset to run without GitHub: the socket stays available, but GitHub checks
+return `Revoked` without provider calls. Partial configuration fails setup.
+After changing settings, rerun the job and recreate `history-worker`, `api` and `worker`.
+
+The API waits for `history-worker` to answer `tulipfarm-history-worker --healthcheck`.
+They share only a private socket volume at `/run/tulipfarm-history` (UID 1000,
+directory `0700`, `verifier.sock` `0600`, read-only mount on the API). Do not
+publish a port or mount `history-generated` or `history-provider` on the API.
+Back up `history-generated` along with `generated`. Upgrades create the reader
+without replacing the existing encryption keys. For external provisioning see
+[the database guide](../apps/database/README.md#history-reader).
+
 ## Before you start
 
 Start Docker with the Compose plugin on macOS or Linux. Chat also needs a model. Use a provider you configure at startup or [set up Ollama](#use-a-local-ollama-model-for-chat).

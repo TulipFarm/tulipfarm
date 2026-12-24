@@ -18,6 +18,7 @@ import {
   type SourceDependency,
 } from '@tulipfarm/access';
 import { createGitHubBatches } from './batches.ts';
+import { GitHubBatchError } from './batch-contracts.ts';
 import { githubWriteBindings } from './write-provider.ts';
 import { batchTable, batchView, loadBatch, selectionSource } from './batch-store.ts';
 import { requireGitHubOrigin } from './origin.ts';
@@ -373,7 +374,13 @@ export function withGitHubSourceAuthorization<T extends AccountRuntime>(
                   const view = await deferRemoteSourceChecks(() =>
                     outsideBatches().verify(workspaceId, actor, { taskId: source.taskId }, batchId),
                   ).catch(error => {
-                    throw accountUnavailable(error) ? new GitHubSourceUnavailable('github-unavailable') : error;
+                    if (
+                      accountUnavailable(error) ||
+                      (error instanceof GitHubBatchError &&
+                        (error.code === 'batch-conflict' || error.code === 'batch-unavailable'))
+                    )
+                      throw new GitHubSourceUnavailable('github-unavailable');
+                    throw error;
                   });
                   if (!sameBatch(view.snapshot, source)) throw new AccessDenied();
                 },
