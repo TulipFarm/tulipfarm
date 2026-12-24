@@ -19,7 +19,7 @@ import {
   withRemoteSourceCheckMemo,
   withoutGitHubSourcesBefore,
 } from '@tulipfarm/access';
-import { agentDefinitionSchema, scopeSchema, toolResultSchema } from './contracts.ts';
+import { agentDefinitionSchema, scopeSchema, taskMutationSchema, toolResultSchema } from './contracts.ts';
 import { frameworkCallSchema } from './tools-catalog.ts';
 import { effectiveAgentScope, unavailableTableMessage } from './data-scope.ts';
 import { agentModelInputSchema, DecisionParseError, modelDecisionSchema, parseModelDecision } from './model.ts';
@@ -142,10 +142,18 @@ async function taskPersonalMemoryAllowed(tx: Transaction, taskId: string, agentI
   if (!row) return true;
   return (await privateTaskOwner(tx, row.table_id, row.row_id)) !== null;
 }
+const storedDecisionSchema = z.discriminatedUnion('kind', [
+  ...modelDecisionSchema.options,
+  z.strictObject({
+    kind: z.literal('propose'),
+    text: z.string().min(1),
+    calls: z.array(taskMutationSchema).min(1).max(50),
+  }),
+]);
 const stepSchema = z.object({
   run_id: z.uuid(),
   step: z.number().int(),
-  decision: modelDecisionSchema.nullable(),
+  decision: storedDecisionSchema.nullable(),
   call_id: z.uuid().nullable(),
   proposal_id: z.uuid().nullable(),
   completed: z.boolean(),
