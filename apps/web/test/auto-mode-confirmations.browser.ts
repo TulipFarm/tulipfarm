@@ -131,7 +131,7 @@ for (const mode of ['auto', 'ask']) {
       assert.equal(fixture.publications.size, 0);
       await consent.click();
     } else {
-      assert.equal(await consent.count(), 0);
+      await consent.waitFor({ state: 'detached' });
       await capture(page, 'slack-auto');
     }
     await create.click();

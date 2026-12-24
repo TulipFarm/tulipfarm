@@ -176,6 +176,10 @@ One version identifies all apps and images of a release.
   nothing is saved until you approve it. Auto mode did not count "for me to
   review", "for me to check" or "for me to approve" as a request to wait, so Bud
   could add the rows directly or say it couldn't make a card.
+- The menu on a file's own page now has **Rename**, **Move** and **Move to
+  trash** for people who can manage the file. After moving a file to Trash, you
+  return to Files with a message and **Undo**. If it can't be moved, the page
+  stays open and says why.
 - Agent runs record what every task tool returns. A task an agent created,
   changed, commented on or read was saved or found, but the run showed the step
   as failed and the agent never saw the result.
