@@ -186,6 +186,9 @@ One version identifies all apps and images of a release.
   updates the check.
 - Tables made in a chat that used a project, a Google file or an MCP server's
   tool list are now applied. They were approved and then failed.
+- Bud can create a skill whose instructions show an example link with a
+  placeholder address. The example no longer counts as a missing file. Links to
+  files the skill doesn't contain still stop it.
 - When the owner of a private task assigns it to someone through Bud, the table
   view or the API, that person now gets edit access and an Inbox notice. If
   someone else assigns it to a person who can't open it, the change is refused
