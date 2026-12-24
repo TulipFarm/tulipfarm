@@ -608,15 +608,23 @@ const claimNegated =
   /\b(?:no|not|never|nothing|none|cannot|unable|without|instead of)\b|n['’]t\b|\b(?:can|could|would|did|was|is|are|were|has|have|will)not\b/i;
 const earlierCard = /\b(?:earlier|previous(?:ly)?|last (?:reply|message|turn)|before this)\b/i;
 
-const createdCard =
-  /\b(?:(?:(?:i|we)(?:['’]ve| have)?|have|has|were|was) (?:just |already |also |now )?(?:prepared|created|made|drafted|sent|submitted|raised|put together|set up)|here(?:['’]s| is| are))\b(?:(?!\b(?:plans?|steps?)\b).)*\b(?:cards?|reviews?|approvals?)\b/i;
-const readyCard =
-  /\bcards?\b.*\b(?:ready|now|above|below|waiting|pending)\b|\b(?:ready|waiting|pending)\b.*\bcards?\b/i;
-const awaitingReview = /\b(?:ready|waiting|awaiting|pending)\b.*\b(?:review|approv\w*)\b/i;
-const laterStep = /\b(?:when|once|after|until|unless|as soon as|before)\b/i;
-const planWork = /\b(?:plans?|steps?)\b/i;
+const createdVerb =
+  '(?:just |already |also |now )?(?:prepared|created|made|generated|drafted|sent|submitted|raised|put together|set up)';
+const createdCard = new RegExp(
+  `\\b(?:(?:i|we)(?:['’]ve| have)?|have|has|were|was) ${createdVerb}\\b(?:(?!\\b(?:plans?|steps?)\\b(?!['’]|\\s+(?:approval|review|cards?)\\b)).)*\\b(?:cards?|reviews?|approvals?)\\b|\\bcards? (?:that |which )?(?:i|we)(?:['’]ve| have)? ${createdVerb}\\b`,
+  'i',
+);
+const presentCard = /\b(?:now|already|above|below|here|remain|stay|still|open until)\b/i;
+const readyState = /\b(?:ready|waiting|awaiting|pending)\b/i;
+const futureCard =
+  /\b(?:will|would|needs?|requires?|asks?)\b|['’]ll\b|\beach\b.*\b(?:with|has|gets)\b.*\b(?:own|separate|individual)\b/i;
+const readerActs = /\byou(?:['’]ll| will| would| need| can)\b.*\bcards?\b/i;
+const draftReview = /^\s*(?:(?:the|your|this|a)\s+)?(?:(?:saved|draft|new)\s+)*(?:plan|draft)\s+is\b/i;
+const startsPlan = String.raw`[^,;:]*\b(?:start|run|begin|reach|proceed|resume|approve)`;
+const planStartBefore = new RegExp(String.raw`\b(?:when|once|after|if|until|unless|as soon as)\b${startsPlan}`, 'i');
+const planStartAfter = new RegExp(String.raw`\b(?:when|once|after|if|as soon as)\b${startsPlan}`, 'i');
 
-export function planSavedUnstarted(items: readonly LoopItem[]) {
+export function draftPlanSaved(items: readonly LoopItem[]) {
   let saved = false;
   for (const item of items)
     if (item.kind === 'results')
@@ -624,24 +632,32 @@ export function planSavedUnstarted(items: readonly LoopItem[]) {
         if (result.error || toolErrorCode(result.output)) continue;
         if (result.name === 'plans_create' || result.name === 'plans_update')
           saved = z
-            .object({ planId: z.uuid(), version: z.number().int().nonnegative() })
+            .object({ planId: z.uuid(), lifecycle: z.literal('draft') })
             .safeParse(toolResultValue(result.output)).success;
         if (result.name === 'plans_start' || result.name === 'plans_claim') saved = false;
       }
   return saved;
 }
 
+function awaitsPlanStart(text: string, clause: string) {
+  const sentence = text.split(/(?<=[.!?;])\s+|\n+/).find(part => part.includes(clause.trim()));
+  if (!sentence) return false;
+  const at = sentence.indexOf(clause.trim());
+  const attached = sentence.slice(at).split(/[,;:–—]/)[0]!;
+  return planStartAfter.test(attached) || planStartBefore.test(sentence.slice(0, at + clause.trim().length));
+}
+
 function describesPlannedCard(text: string, clause: string) {
-  if (createdCard.test(clause)) return false;
-  if (!readyCard.test(clause) && (!awaitingReview.test(clause) || planWork.test(clause))) return true;
-  const sentence = text.split(/(?<=[.!?])\s+|\n+/).find(part => part.includes(clause));
-  return sentence !== undefined && laterStep.test(sentence);
+  if (createdCard.test(clause) || presentCard.test(clause)) return false;
+  if (!cardWord.test(clause) && draftReview.test(clause)) return true;
+  if (awaitsPlanStart(text, clause)) return true;
+  return !readyState.test(clause) && !readerActs.test(clause) && futureCard.test(clause);
 }
 
 export function claimedCards(candidate: string, items: readonly LoopItem[]) {
   if (cardInReply(items)) return [];
   const claims = cardClaims(candidate);
-  return planSavedUnstarted(items) ? claims.filter(claim => !describesPlannedCard(candidate, claim)) : claims;
+  return draftPlanSaved(items) ? claims.filter(claim => !describesPlannedCard(candidate, claim)) : claims;
 }
 
 const clauses = (sentences: string[]) =>

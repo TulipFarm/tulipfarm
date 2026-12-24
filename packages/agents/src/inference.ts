@@ -205,7 +205,7 @@ import {
   proposeTool,
   unbackedImportClaim,
   claimedCards,
-  planSavedUnstarted,
+  draftPlanSaved,
   pointsToWaitingCard,
   readOnlyNativeTools,
   reviewCardReceipt,
@@ -863,7 +863,7 @@ export async function inferWithTools(
         )
     )
       return 'The plan is complete. All tasks have been verified.';
-    if (!waiting && planSavedUnstarted(items))
+    if (!waiting && draftPlanSaved(items))
       return 'The plan is saved. Nothing in this chat is waiting for your approval yet.';
     return noCardReply(waiting, card);
   };

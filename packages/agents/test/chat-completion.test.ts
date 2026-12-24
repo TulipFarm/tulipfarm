@@ -2623,7 +2623,7 @@ test('a reply with a real tool call still runs the check, and continue starts an
   assert.deepEqual(outcomes, ['continue', 'done']);
 });
 
-const savedPlanReceipt = { planId: '10000000-0000-4000-8000-000000000002', version: 1 };
+const savedPlanReceipt = { planId: '10000000-0000-4000-8000-000000000002', version: 1, lifecycle: 'draft' };
 const planItems = (...results) => [
   {
     kind: 'results',
@@ -2647,6 +2647,9 @@ test('a saved plan may describe approval cards its steps will need later', () =>
     'I prepared one step per agent, each with a separate approval card.',
     'The draft plan is ready for your review.',
     'Nothing is archived until you approve each review card.',
+    'If you decide to run the plan, the approval cards will be ready for your approval.',
+    'The approval cards appear once you start the plan.',
+    'You will get an approval card for each agent after you start the plan.',
   ]) {
     assert.equal(unbackedCardClaim(text, saved), undefined, text);
   }
@@ -2655,6 +2658,8 @@ test('a saved plan may describe approval cards its steps will need later', () =>
     [],
     planItems(['plans.create', savedPlanReceipt, true]),
     planItems(['plans.create', savedPlanReceipt], ['plans.claim', savedPlanReceipt]),
+    planItems(['plans.create', { ...savedPlanReceipt, lifecycle: 'active' }]),
+    planItems(['plans.create', savedPlanReceipt], ['plans.update', { ...savedPlanReceipt, lifecycle: 'paused' }]),
   ])
     assert.equal(unbackedCardClaim(text, items)?.status, 'continue');
 });
@@ -2664,6 +2669,17 @@ test('a saved plan does not back a claim that approval cards exist now', () => {
   for (const text of [
     'The plan is saved. The approval cards are ready.',
     'The approval cards for both steps are ready.',
+    'The draft plan is ready for your approval.',
+    'I created the plan’s two approval cards.',
+    'The archive step is awaiting your approval.',
+    'The approval cards are ready below; approve them when you’re ready.',
+    'The approval cards are ready, approve them when you start the plan.',
+    'You will need to approve the two approval cards I created.',
+    'You will see the approval cards above.',
+    'You’ll need to approve the approval cards already in this chat.',
+    'You’ll see the two approval cards I generated for you.',
+    'The approval cards are waiting for you and will remain open until you start the plan.',
+    'The approval cards stay open until you approve or dismiss them.',
     'The plan has two approval cards waiting for you.',
     'Approval cards for each step are now above.',
     'The plan is saved, and I created two approval cards.',
