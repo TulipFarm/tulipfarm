@@ -1256,8 +1256,8 @@ function madeFiles(f: Awaited<ReturnType<typeof setup>>) {
     'files.create with unusual text': chat =>
       written(chat, undefined, `${chat.id} "quoted" \\ / <b>\n\r\t\b\f\u0001\u007f é 😀 \u2028`),
     'execution.run': chat => program(chat, 'execution.run', 'chart "é".csv'),
-    'browser.act': chat => program(chat, 'browser.act', 'invoice.pdf'),
-    'browser.signIn': chat => program(chat, 'browser.signIn', 'invoice.pdf'),
+    'browser.act': chat => program(chat, 'browser.act', 'bill.pdf'),
+    'browser.signIn': chat => program(chat, 'browser.signIn', 'bill.pdf'),
     'coding.run diff': diff,
     'workspace skill': chat => skill(chat, false),
     'official skill': chat => skill(chat, true, 'out/report.txt'),
@@ -1418,9 +1418,9 @@ test('a made file is kept when its folder, its plan or its origin leaves any dou
     'downloaded to a folder known only by name, then moved': [
       true,
       async chat => {
-        const id = await made.program(chat, 'browser.act', 'invoice.pdf', {
+        const id = await made.program(chat, 'browser.act', 'bill.pdf', {
           folderId: await made.folder(),
-          folderName: 'Invoices',
+          folderName: 'Bills',
         });
         await made.move(id, null);
         return id;
