@@ -47,7 +47,7 @@ import {
   tabsFor,
 } from '@/features/integrations/integration-state';
 import { KnowledgeMeter } from '@/features/integrations/knowledge-meter';
-import { useGoogleIntegration, useIntegrationChanges } from '@/features/integrations/queries';
+import { useGoogleIntegration, useIntegrationChanges, useSlackIntegration } from '@/features/integrations/queries';
 import { SlackAccount, SlackIntegration, SlackKnowledge } from '@/features/integrations/slack';
 import { SlackBotChannels } from '@/features/integrations/slack-channels';
 import { SlackChannelContentPrototype } from '@/features/integrations/slack-channel-content-prototype';
@@ -125,7 +125,16 @@ function Detail({ app, workspaceId, slug }: { app: Integration; workspaceId: str
   const [linked, setLinked] = useState(false);
   const linkedNow = status?.kind === 'connected' || status?.kind === 'attention';
   if (status?.kind !== 'loading' && status?.kind !== 'error' && linked !== linkedNow) setLinked(linkedNow);
-  const tabs = tabsFor(app, admin).filter(name => name !== 'accounts' || app.provider !== 'github-personal' || linked);
+  const slack = useSlackIntegration(workspaceId, app.provider === 'slack');
+  const [slackManager, setSlackManager] = useState(false);
+  if (slack.state.kind === 'ready') {
+    const value = slack.state.data;
+    const manages = value !== 'unavailable' && value.canManage && value.state !== 'disconnected';
+    if (manages !== slackManager) setSlackManager(manages);
+  }
+  const tabs = tabsFor(app, admin || slackManager).filter(
+    name => name !== 'accounts' || app.provider !== 'github-personal' || linked,
+  );
   const tab: IntegrationTab = search.tab && tabs.includes(search.tab) ? search.tab : 'overview';
   const setTab = (next: IntegrationTab) =>
     void navigate({
