@@ -101,6 +101,29 @@ export async function currentTableSources(
 
 type KnowledgeDocumentSource = Extract<SourceDependency, { kind: 'knowledge-document' }>;
 
+function fileAuthorization(
+  tx: AgentTransaction,
+  requester: HumanActor,
+): Pick<AgentTransaction, 'requireFileSource' | 'requireTulipFarmFile'> {
+  const requireRequester = (actor: HumanActor) => {
+    if (actor.membershipId !== requester.membershipId || actor.userId !== requester.userId) throw new AccessDenied();
+  };
+  if ('commonVersion' in tx && Number(tx.commonVersion) < 185)
+    return {
+      async requireTulipFarmFile(actor, reference) {
+        requireRequester(actor);
+        await requireTableFiles(tx, actor, [reference.fileId]);
+      },
+    };
+  return {
+    async requireFileSource(actor, source) {
+      requireRequester(actor);
+      if (source.membershipId !== actor.membershipId) throw new AccessDenied();
+      await requireAllowedSource(tx, actor, source);
+    },
+  };
+}
+
 export function bindTableSourceAuthorization<X extends AgentTransaction & { workspaceId: string }>(
   tx: X,
   requester: HumanActor,
@@ -131,13 +154,7 @@ export function bindTableSourceAuthorization<X extends AgentTransaction & { work
         closure.filter(item => item.kind !== 'knowledge-document'),
       );
     },
-    async requireFileSource(actor, source) {
-      if (actor.membershipId !== requester.membershipId || actor.userId !== requester.userId) throw new AccessDenied();
-      if (source.membershipId !== actor.membershipId) throw new AccessDenied();
-      if (source.kind === 'library-file' && (await readableTableFiles(tx, actor, [source.fileId])).has(source.fileId))
-        return;
-      await requireAllowedSource(tx, actor, source);
-    },
+    ...fileAuthorization(tx, requester),
     async requireWorkflowSource(actor, source) {
       if (actor.membershipId !== requester.membershipId || actor.userId !== requester.userId) throw new AccessDenied();
       const row = (

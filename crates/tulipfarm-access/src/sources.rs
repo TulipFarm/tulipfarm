@@ -1,7 +1,7 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio_postgres::Transaction;
 use tulipfarm_workspace_storage::qualified;
 use uuid::Uuid;
@@ -157,6 +157,79 @@ async fn require_library_file(
         .await?
         .try_get("allowed")?;
     allowed.then_some(()).ok_or(AccessError::Denied)
+}
+
+fn checked_dependency(source: &Value) -> Option<Value> {
+    match source.get("kind").and_then(Value::as_str) {
+        Some("file" | "google-drive-file") => None,
+        Some("attachment") => Some(json!({
+            "kind": "private-conversation", "conversationId": source.get("conversationId"),
+        })),
+        Some("row-attachment") => Some(json!({"kind": "table", "tableId": source.get("tableId")})),
+        Some("task") => Some(json!({"kind": "private-task", "taskId": source.get("taskId")})),
+        _ => Some(source.clone()),
+    }
+}
+
+pub async fn with_skill_file_sources(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    sources: &[SourceDependency],
+) -> Result<Vec<SourceDependency>, AccessError> {
+    let skill_sources = qualified(schema, "tf_file_skill_sources");
+    let knowledge_fn = qualified(schema, "tf_table_knowledge_sources");
+    let mut checked = sources.to_vec();
+    let mut known: HashSet<Value> = sources.iter().cloned().collect();
+    let mut visited = HashSet::new();
+    let mut pending: VecDeque<Value> = sources.iter().cloned().collect();
+    while let Some(source) = pending.pop_front() {
+        if !visited.insert(source.clone()) {
+            continue;
+        }
+        if visited.len() > 1000 {
+            return Err(AccessError::Denied);
+        }
+        match source.get("kind").and_then(Value::as_str) {
+            Some("file" | "tulipfarm-file" | "library-file") => {
+                let file_id = uuid_field(&source, "fileId")?;
+                let Some(row) = tx
+                    .query_opt(
+                        &format!("SELECT sources FROM {skill_sources} WHERE file_id = $1"),
+                        &[&file_id],
+                    )
+                    .await?
+                else {
+                    continue;
+                };
+                let Value::Array(dependencies) = row.try_get("sources")? else {
+                    return Err(AccessError::Denied);
+                };
+                for dependency in dependencies {
+                    if let Some(source) = checked_dependency(&dependency)
+                        && known.insert(source.clone())
+                    {
+                        checked.push(source);
+                    }
+                    pending.push_back(dependency);
+                }
+            }
+            Some("knowledge-document") => {
+                let nested: Option<Value> = tx
+                    .query_one(
+                        &format!("SELECT {knowledge_fn}($1,$2,$3) AS sources"),
+                        &[&actor.membership_id, &actor.user_id, &source],
+                    )
+                    .await?
+                    .try_get("sources")?;
+                if let Some(Value::Array(items)) = nested {
+                    pending.extend(items);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(checked)
 }
 
 pub async fn require_table_sources(

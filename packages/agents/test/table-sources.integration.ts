@@ -513,6 +513,42 @@ test(
         }
     });
 
+    await t.test('losing what a skill-made file was built from is denied before and after publishing', async () => {
+      const skillId = randomUUID(),
+        invocation = randomUUID(),
+        revision = 'd'.repeat(64);
+      await f.db.platform.query(
+        `WITH skill AS (INSERT INTO ${s}.tf_workspace_skills(id,creator_id,saved_revision,active_revision,enabled) VALUES($1,$2,$3,$3,true) RETURNING id)
+        INSERT INTO ${s}.tf_workspace_skill_revisions(skill_id,revision,definition,author_id) SELECT id,$3,'{}',$2 FROM skill`,
+        [skillId, w.membershipId, revision],
+      );
+      await f.db.platform.query(
+        `INSERT INTO ${s}.tf_skill_invocations(id,membership_id,skill_id,revision,request,sources,scope) VALUES($1,$2,$3,$4,'{}','[]','{}')`,
+        [invocation, w.membershipId, skillId, revision],
+      );
+      for (const lost of ['never', 'before publishing', 'after publishing']) {
+        const input = await libraryItem('file', { creator: other });
+        await share(input, 'individual', w.membershipId);
+        const made = await libraryItem('file');
+        await f.db.platform.query(
+          `INSERT INTO ${s}.tf_file_skill_sources(file_id,invocation_id,sources) VALUES($1,$2,$3)`,
+          [made, invocation, JSON.stringify([opened(input)])],
+        );
+        const revoke = () => f.db.platform.query(`DELETE FROM ${s}.tf_file_grants WHERE item_id=$1`, [input]);
+        const proposal = await approved(`Skill output lost ${lost}`, [opened(made)]);
+        if (lost === 'before publishing') {
+          await revoke();
+          await assert.rejects(publish(w.id, proposal.id), AccessDenied);
+          continue;
+        }
+        assert.equal(await advance(w.id, proposal.id), 'publish');
+        assert.equal(await publish(w.id, proposal.id), 'ready');
+        if (lost === 'after publishing') await revoke();
+        assert.equal(await finish(proposal), lost === 'never' ? 'completed' : 'blocked');
+        if (lost !== 'never') assert.equal(await receipt(proposal), 'access-denied');
+      }
+    });
+
     await t.test('a folder cited as a read file is denied', async () => {
       const source = opened(await libraryItem('folder'));
       await assert.rejects(
@@ -619,3 +655,81 @@ test(
     });
   },
 );
+
+test('file sources keep working while a workspace is still on schema 184', { timeout: 120000 }, async t => {
+  const f = await conversationFixture(async stream => stream.slice(0, 184));
+  t.after(() => f.close());
+  const w = f.workspace,
+    s = `"${w.names.schema}"`,
+    actor = { kind: 'human', userId: w.userId, membershipId: w.membershipId },
+    other = randomUUID(),
+    chat = randomUUID(),
+    message = randomUUID(),
+    shared = randomUUID(),
+    file = randomUUID();
+  await f.db.platform.query(`INSERT INTO ${s}.tf_memberships(id,user_id,role) VALUES($1,$2,'member')`, [
+    other,
+    `user-${other}`,
+  ]);
+  await f.db.platform.query(
+    `INSERT INTO ${s}.tf_files(id,kind,name,creator_membership_id,ready) VALUES($1,'folder','Shared',$2,true)`,
+    [shared, other],
+  );
+  await f.db.platform.query(
+    `INSERT INTO ${s}.tf_files(id,parent_id,kind,name,creator_membership_id,ready,object_key,size,media_type,sha256) VALUES($1,$2,'file','Contacts.csv',$3,true,$4,1,'text/csv',$5)`,
+    [file, shared, other, randomUUID(), 'c'.repeat(64)],
+  );
+  const grant = () =>
+    f.db.platform.query(
+      `INSERT INTO ${s}.tf_file_grants(item_id,subject_kind,subject_id,role) VALUES($1,'individual',$2,'viewer')`,
+      [shared, w.membershipId],
+    );
+  await grant();
+  await f.db.platform.query(
+    `INSERT INTO ${s}.tf_conversations(id,owner_user_id,owner_membership_id) VALUES($1,$2,$3)`,
+    [chat, w.userId, w.membershipId],
+  );
+  await f.db.platform.query(
+    `INSERT INTO ${s}.tf_conversation_messages(id,conversation_id,sequence,author_kind,membership_id) VALUES($1,$2,1,'human',$3)`,
+    [message, chat, w.membershipId],
+  );
+  await f.db.platform.query(
+    `INSERT INTO ${s}.tf_conversation_parts(conversation_id,message_id,ordinal,kind,file_id) VALUES($1,$2,0,'file',$3)`,
+    [chat, message, file],
+  );
+  const listed = { kind: 'library-file', fileId: file, membershipId: w.membershipId, read: null };
+  const read = { readAt: new Date().toISOString(), sha256: 'c'.repeat(64), representation: 'text' };
+  const attached = { ...listed, kind: 'tulipfarm-file', conversationId: chat, read };
+  const allowed = source =>
+    f.runtime.transaction(w.id, { minimum: 0, maximum: 1000 }, async tx => {
+      assert.equal(tx.commonVersion, 184);
+      try {
+        await requireTableSources(bindTableSourceAuthorization(tx, actor), actor, [source]);
+        return true;
+      } catch (error) {
+        if (error instanceof AccessDenied) return false;
+        throw error;
+      }
+    });
+  const check = async () =>
+    Object.fromEntries(
+      await Promise.all(
+        Object.entries({
+          listed,
+          read: { ...listed, read },
+          attached,
+          otherChat: { ...attached, conversationId: randomUUID() },
+          folder: { ...listed, fileId: shared },
+        }).map(async ([name, source]) => [name, await allowed(source)]),
+      ),
+    );
+  const none = { listed: false, read: false, attached: false, otherChat: false, folder: false };
+  const readable = { ...none, listed: true, read: true, attached: true };
+  assert.deepEqual(await check(), readable);
+  await f.db.platform.query(`UPDATE ${s}.tf_files SET trashed_at=now() WHERE id=$1`, [shared]);
+  assert.deepEqual(await check(), none);
+  await f.db.platform.query(`UPDATE ${s}.tf_files SET trashed_at=NULL WHERE id=$1`, [shared]);
+  assert.deepEqual(await check(), readable);
+  await f.db.platform.query(`DELETE FROM ${s}.tf_file_grants WHERE item_id=$1`, [shared]);
+  assert.deepEqual(await check(), none);
+});

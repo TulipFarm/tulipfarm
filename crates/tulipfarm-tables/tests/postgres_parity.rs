@@ -72,6 +72,8 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
     let password = Uuid::new_v4().simple().to_string();
     let workspace_id = Uuid::new_v4().to_string();
     let names = workspace_names(&workspace_id)?;
+    let previous_id = Uuid::new_v4().to_string();
+    let previous_names = workspace_names(&previous_id)?;
     let db = escape_identifier(&database);
     let role = escape_identifier(&owner);
     let port = config.get_ports().first().copied().unwrap_or(5432);
@@ -648,6 +650,29 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
             names.uuid,
             &member,
             &outsider,
+            185,
+        )
+        .await?;
+        for case in skill_file_cases() {
+            skill_file_apply(
+                &mut platform,
+                &mut runtime,
+                schema,
+                &migration_url,
+                names.uuid,
+                [&member, &outsider],
+                team_id,
+                &case,
+            )
+            .await?;
+        }
+        previous_schema_edges(
+            &mut platform,
+            &platform_url,
+            &lock_config,
+            &previous_id,
+            [&member, &outsider],
+            team_id,
         )
         .await?;
         agent_grant_edges(
@@ -681,7 +706,7 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
         database_diagnostics(&mut platform, schema).await?;
         Ok::<(), Box<dyn Error + Send + Sync>>(())
     });
-    let result = tokio::time::timeout(Duration::from_secs(55), &mut setup).await;
+    let result = tokio::time::timeout(Duration::from_secs(110), &mut setup).await;
     if result.is_err() {
         setup.abort();
         let _ = setup.await;
@@ -694,6 +719,10 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
         &names.migration,
         &names.confirmation,
         &names.custom_owner,
+        &previous_names.runtime,
+        &previous_names.migration,
+        &previous_names.confirmation,
+        &previous_names.custom_owner,
     ] {
         admin
             .batch_execute(&format!("DROP ROLE IF EXISTS {}", escape_identifier(role)))
@@ -897,7 +926,9 @@ async fn library_file_edges(
     workspace_id: Uuid,
     member: &HumanActor,
     other: &HumanActor,
+    common_version: i32,
 ) -> TestResult {
+    let current = common_version >= 185;
     let files = qualified(schema, "tf_files");
     let grants = qualified(schema, "tf_file_grants");
     let shared = Uuid::new_v4();
@@ -956,7 +987,7 @@ async fn library_file_edges(
     let library = |id: Uuid, read: &Value| json!({"kind": "library-file", "fileId": id, "membershipId": member.membership_id, "read": read});
     let attached = |conversation: Uuid| json!({"kind": "tulipfarm-file", "fileId": file, "conversationId": conversation, "membershipId": member.membership_id, "read": read});
     let sources = [
-        ("listed folder", library(folder, &Value::Null), true),
+        ("listed folder", library(folder, &Value::Null), current),
         ("listed file", library(file, &Value::Null), true),
         ("read file", library(file, &read), true),
         ("attached file", attached(chat), true),
@@ -972,7 +1003,7 @@ async fn library_file_edges(
         for (state, readable) in [
             ("shared", true),
             ("trashed_at", false),
-            ("deleting_at", false),
+            ("deleting_at", !current),
             ("unshared", false),
         ] {
             let (change, undo) = match state {
@@ -991,6 +1022,8 @@ async fn library_file_edges(
             };
             platform.batch_execute(&change).await?;
             for (name, source, valid) in &sources {
+                let valid =
+                    *valid && (current || *name != "attached file" || role.ends_with("_runtime"));
                 let tx = client.transaction().await?;
                 let result = require_table_sources(
                     &tx,
@@ -1001,7 +1034,7 @@ async fn library_file_edges(
                 )
                 .await;
                 if !matches!(
-                    (&result, *valid && readable),
+                    (&result, valid && readable),
                     (Ok(()), true) | (Err(AccessError::Denied), false)
                 ) {
                     failures.push(format!("{role}: {name} ({state}): {result:?}"));
@@ -1011,6 +1044,282 @@ async fn library_file_edges(
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+    Ok(())
+}
+
+struct SkillFileCase {
+    name: &'static str,
+    nested: bool,
+    kept: bool,
+}
+
+fn skill_file_cases() -> [SkillFileCase; 4] {
+    [
+        ("source kept", false, true),
+        ("source lost", false, false),
+        ("nested source kept", true, true),
+        ("nested source lost", true, false),
+    ]
+    .map(|(name, nested, kept)| SkillFileCase { name, nested, kept })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn skill_file_apply(
+    platform: &mut Client,
+    runtime: &mut Client,
+    schema: &str,
+    migration_url: &str,
+    workspace_id: Uuid,
+    [member, other]: [&HumanActor; 2],
+    team_id: Uuid,
+    case: &SkillFileCase,
+) -> TestResult {
+    let files = qualified(schema, "tf_files");
+    let grants = qualified(schema, "tf_file_grants");
+    let [source, made, derived, skill, invocation] = [(); 5].map(|()| Uuid::new_v4());
+    let revision = "d".repeat(64);
+    for (id, creator) in [(source, other), (made, member), (derived, member)] {
+        platform
+            .execute(
+                &format!("INSERT INTO {files}(id,kind,name,creator_membership_id,ready,object_key,size,media_type,sha256) VALUES($1,'file',$2,$3,true,$4,1,'text/csv',$5)"),
+                &[&id, &id.to_string(), &creator.membership_id, &Uuid::new_v4(), &"c".repeat(64)],
+            )
+            .await?;
+    }
+    platform
+        .execute(
+            &format!("INSERT INTO {grants}(item_id,subject_kind,subject_id,role) VALUES($1,'individual',$2,'viewer')"),
+            &[&source, &member.membership_id],
+        )
+        .await?;
+    platform
+        .execute(
+            &format!(
+                "WITH skill AS (INSERT INTO {}(id,creator_id,saved_revision,active_revision,enabled) VALUES($1,$2,$3,$3,true) RETURNING id) \
+                 INSERT INTO {}(skill_id,revision,definition,author_id) SELECT id,$3,'{{}}',$2 FROM skill",
+                qualified(schema, "tf_workspace_skills"),
+                qualified(schema, "tf_workspace_skill_revisions")
+            ),
+            &[&skill, &member.membership_id, &revision],
+        )
+        .await?;
+    platform
+        .execute(
+            &format!(
+                "INSERT INTO {}(id,membership_id,skill_id,revision,request,sources,scope) VALUES($1,$2,$3,$4,'{{}}','[]','{{}}')",
+                qualified(schema, "tf_skill_invocations")
+            ),
+            &[&invocation, &member.membership_id, &skill, &revision],
+        )
+        .await?;
+    let read = |id: Uuid| {
+        json!([{"kind": "library-file", "fileId": id, "membershipId": member.membership_id,
+            "read": {"readAt": "2026-01-01T00:00:00Z", "sha256": "c".repeat(64), "representation": "text"}}])
+    };
+    platform
+        .execute(
+            &format!(
+                "WITH review AS (INSERT INTO {}(skill_id,revision,reviewer_id) VALUES($1,$2,$3) RETURNING skill_id) \
+                 INSERT INTO {}(skill_id,membership_id,permission) SELECT skill_id,$3,'read' FROM review",
+                qualified(schema, "tf_workspace_skill_reviews"),
+                qualified(schema, "tf_skill_person_grants")
+            ),
+            &[&skill, &revision, &member.membership_id],
+        )
+        .await?;
+    let built_from = |id: Uuid| {
+        let mut sources = read(id);
+        if let Some(sources) = sources.as_array_mut() {
+            sources
+                .push(json!({"kind": "workspace-skill", "skillId": skill, "revision": revision}));
+            sources.push(json!({"kind": "file", "fileId": id}));
+        }
+        sources
+    };
+    for (id, sources) in [(made, built_from(source)), (derived, built_from(made))] {
+        platform
+            .execute(
+                &format!(
+                    "INSERT INTO {}(file_id,invocation_id,sources) VALUES($1,$2,$3)",
+                    qualified(schema, "tf_file_skill_sources")
+                ),
+                &[&id, &invocation, &sources],
+            )
+            .await?;
+    }
+    let definition: TableDefinition = serde_json::from_value(json!({
+        "formatVersion": 2, "id": Uuid::new_v4(), "owningTeamId": team_id, "label": case.name,
+        "fields": [{"id": Uuid::new_v4(), "label": "Title", "kind": "text", "required": false, "maxLength": 1000}],
+        "uniqueKeys": [],
+    }))?;
+    let proposal_id = seed_sourced_proposal(
+        platform,
+        schema,
+        workspace_id,
+        member,
+        creation_plans(&[&definition])?,
+        &read(if case.nested { derived } else { made }),
+        true,
+    )
+    .await?;
+    let workspace = workspace_id.hyphenated().to_string();
+    let config = TableExecutionConfig {
+        batch_rows: 8,
+        cutover_rows: 1,
+    };
+    assert_eq!(
+        advance_table_proposal(migration_url, &workspace, proposal_id, &config).await?,
+        AdvanceOutcome::Publish,
+        "{}",
+        case.name
+    );
+    let commit = format!("{}00000000", definition.id.simple());
+    publish(runtime, schema, proposal_id, &definition, &commit).await?;
+    if !case.kept {
+        platform
+            .execute(
+                &format!("DELETE FROM {grants} WHERE item_id=$1"),
+                &[&source],
+            )
+            .await?;
+    }
+    let mut outcome = AdvanceOutcome::More;
+    for _ in 0..30 {
+        outcome = advance_table_proposal(migration_url, &workspace, proposal_id, &config).await?;
+        if !matches!(outcome, AdvanceOutcome::More | AdvanceOutcome::Wait) {
+            break;
+        }
+    }
+    let receipt: Value = platform
+        .query_one(
+            &format!(
+                "SELECT receipt FROM {} WHERE proposal_id=$1 ORDER BY attempt DESC LIMIT 1",
+                qualified(schema, "tf_table_proposal_receipts")
+            ),
+            &[&proposal_id],
+        )
+        .await?
+        .try_get("receipt")?;
+    let expected = if case.kept {
+        (AdvanceOutcome::Completed, Value::Null)
+    } else {
+        (AdvanceOutcome::Blocked, json!("access-denied"))
+    };
+    assert_eq!(
+        (outcome, receipt["code"].clone()),
+        expected,
+        "{}",
+        case.name
+    );
+    Ok(())
+}
+
+async fn previous_schema_edges(
+    platform: &mut Client,
+    platform_url: &str,
+    platform_config: &Config,
+    workspace_id: &str,
+    [member, other]: [&HumanActor; 2],
+    team_id: Uuid,
+) -> TestResult {
+    let passwords = ProvisionPasswords {
+        runtime: Uuid::new_v4().simple().to_string(),
+        migration: Uuid::new_v4().simple().to_string(),
+        confirmation: Uuid::new_v4().simple().to_string(),
+    };
+    platform
+        .batch_execute("DELETE FROM database_management.common_target")
+        .await?;
+    let names = provision_workspace(
+        platform_url,
+        workspace_id,
+        &passwords,
+        &member.user_id,
+        member.membership_id,
+        &embedded_common_migrations()[..184],
+        &NoopProvisionHooks,
+    )
+    .await?;
+    let schema = &names.schema;
+    platform
+        .execute(
+            "INSERT INTO app.workspaces(id,request_id,created_by,name,slug) SELECT $1,$2,id,'Previous',$3 FROM app.users LIMIT 1",
+            &[&names.uuid, &Uuid::new_v4(), &format!("ws-{}", names.uuid.simple())],
+        )
+        .await?;
+    platform
+        .execute(
+            "INSERT INTO app.workspace_storage(workspace_id) VALUES($1)",
+            &[&names.uuid],
+        )
+        .await?;
+    let applied: i64 = platform
+        .query_one(
+            &format!(
+                "SELECT count(*) FROM {}",
+                qualified(schema, "tf_common_migrations")
+            ),
+            &[],
+        )
+        .await?
+        .get(0);
+    assert_eq!(applied, 184);
+    platform
+        .execute(
+            &format!(
+                "INSERT INTO {}(id,user_id,role) VALUES($1,$2,'member')",
+                qualified(schema, "tf_memberships")
+            ),
+            &[&other.membership_id, &other.user_id],
+        )
+        .await?;
+    platform
+        .execute(
+            &format!(
+                "INSERT INTO {}(id,name) VALUES($1,'Support')",
+                qualified(schema, "tf_teams")
+            ),
+            &[&team_id],
+        )
+        .await?;
+    let mut runtime_config = platform_config.clone();
+    runtime_config
+        .user(&names.runtime)
+        .password(&passwords.runtime);
+    let mut runtime = connect(&runtime_config).await?;
+    let mut migration_config = platform_config.clone();
+    migration_config
+        .user(&names.migration)
+        .password(&passwords.migration);
+    let mut migration = connect(&migration_config).await?;
+    library_file_edges(
+        platform,
+        [&mut runtime, &mut migration],
+        schema,
+        names.uuid,
+        member,
+        other,
+        184,
+    )
+    .await?;
+    let (_, endpoint) = platform_url.split_once('@').ok_or("Invalid URL")?;
+    let migration_url = format!(
+        "postgresql://{}:{}@{endpoint}",
+        names.migration, passwords.migration
+    );
+    for case in skill_file_cases().into_iter().filter(|case| case.kept) {
+        skill_file_apply(
+            platform,
+            &mut runtime,
+            schema,
+            &migration_url,
+            names.uuid,
+            [member, other],
+            team_id,
+            &case,
+        )
+        .await?;
+    }
     Ok(())
 }
 
@@ -1444,8 +1753,13 @@ async fn seed_creation(
     definitions: &[&TableDefinition],
     approved: bool,
 ) -> TestResult<Uuid> {
+    let plans = creation_plans(definitions)?;
+    seed_proposal(client, schema, workspace_id, actor, plans, approved).await
+}
+
+fn creation_plans(definitions: &[&TableDefinition]) -> TestResult<Vec<Value>> {
     let empty_digest = table_proposal_digest(&json!([]))?;
-    let plans = definitions
+    Ok(definitions
         .iter()
         .map(|definition| {
             json!({
@@ -1455,8 +1769,7 @@ async fn seed_creation(
                 "freshnessDigest": empty_digest, "importSources": [],
             })
         })
-        .collect();
-    seed_proposal(client, schema, workspace_id, actor, plans, approved).await
+        .collect())
 }
 
 async fn earlier_chat_steps_advance_pins(
@@ -1523,6 +1836,27 @@ async fn seed_proposal(
     plans: Vec<Value>,
     approved: bool,
 ) -> TestResult<Uuid> {
+    seed_sourced_proposal(
+        client,
+        schema,
+        workspace_id,
+        actor,
+        plans,
+        &json!([]),
+        approved,
+    )
+    .await
+}
+
+async fn seed_sourced_proposal(
+    client: &mut Client,
+    schema: &str,
+    workspace_id: Uuid,
+    actor: &HumanActor,
+    plans: Vec<Value>,
+    sources: &Value,
+    approved: bool,
+) -> TestResult<Uuid> {
     let proposal_id = Uuid::new_v4();
     let conversation_id = Uuid::new_v4();
     let turn_id = Uuid::new_v4();
@@ -1530,7 +1864,7 @@ async fn seed_proposal(
     let manifest = json!({
         "formatVersion": 1, "id": proposal_id, "workspaceId": workspace_id,
         "requester": {"kind": "human", "userId": actor.user_id, "membershipId": actor.membership_id},
-        "conversationId": conversation_id, "turnId": turn_id, "sources": [],
+        "conversationId": conversation_id, "turnId": turn_id, "sources": sources,
         "plans": plans,
     });
     let digest = table_proposal_digest(&manifest)?;

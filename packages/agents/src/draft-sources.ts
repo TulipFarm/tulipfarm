@@ -16,7 +16,7 @@ import {
   type HumanActor,
   type SourceDependency,
 } from '@tulipfarm/access';
-import { withCurrentFileSources } from '@tulipfarm/conversations/file-references';
+import { withCurrentFileAccessOnly } from '@tulipfarm/conversations/file-references';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { relation, type AgentTransaction } from './store.ts';
 import { requireAgentPermission } from './saved-policy.ts';
@@ -201,7 +201,7 @@ export async function requireCommandDraftSources(tx: AgentTransaction, actor: Hu
     if (row.membership_id !== actor.membershipId || row.user_id !== actor.userId) throw new AccessDenied();
     await requireNoMcpDerived(tx, row.sources);
     await requireDraftSources(
-      withCurrentFileSources(tx),
+      withCurrentFileAccessOnly(tx),
       actor,
       [
         { kind: 'private-conversation', conversationId: z.uuid().parse(row.conversation_id) },

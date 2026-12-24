@@ -164,7 +164,9 @@ One version identifies all apps and images of a release.
   Bud listed a folder, listed or read a file in Files, or used a file attached to
   that chat. Both are still refused when you lose access to the file or folder,
   or when it is moved to the trash or deleted, before the change is published.
-  Workspace migration 0185 updates the check.
+  When a skill made the file, a table is also refused if you lose access to
+  what the skill used before the table is applied. Workspace migration 0185
+  updates the check.
 - Switching tabs while editing an agent no longer jumps back to the top of the
   page.
 - In Knowledge, **Add from Files** and **Add note** stay open while your entries

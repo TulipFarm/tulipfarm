@@ -66,7 +66,7 @@ export function bindFileSources<T extends AuthorizationTransaction>(tx: T): T {
   return tx;
 }
 
-export function withCurrentFileSources<T extends AuthorizationTransaction>(tx: T): T {
+export function withCurrentFileAccessOnly<T extends AuthorizationTransaction>(tx: T): T {
   return {
     ...tx,
     async requireTulipFarmFile(actor, reference) {
