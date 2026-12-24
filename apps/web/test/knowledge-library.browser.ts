@@ -37,7 +37,10 @@ after(async () => {
   }
 });
 
-async function environment(t, { entries = [], enabled = true, otherMember = false, clock = false } = {}) {
+async function environment(
+  t,
+  { entries = [], enabled = true, otherMember = false, clock = false, slow = async () => {} } = {},
+) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
   t.after(() => context.close());
   const page = await context.newPage();
@@ -62,6 +65,7 @@ async function environment(t, { entries = [], enabled = true, otherMember = fals
     trashed: false,
     role: 'manager',
   };
+  const secondFile = { ...file, id: randomUUID(), name: 'Travel policy.txt' };
   const requests = [],
     errors = [],
     unexpected = [],
@@ -82,6 +86,7 @@ async function environment(t, { entries = [], enabled = true, otherMember = fals
     const body = request.postDataJSON();
     requests.push({ path, method, body, query: url.searchParams.toString() });
     let response;
+    if (method === 'PUT') await slow(method, path);
     if (path.endsWith('/auth/get-session')) response = answer(session);
     else if (path === '/v1/user/visit') response = answer({ firstSession: false });
     else if (path === '/v1/workspaces') response = answer([workspace]);
@@ -106,7 +111,7 @@ async function environment(t, { entries = [], enabled = true, otherMember = fals
     else if (path === `${base}/knowledge/defaults`) response = answer({ enabled, items: [] });
     else if (/\/knowledge\/(github|google|slack|atlassian)\/sources$/.test(path)) response = answer({ items: [] });
     else if (path === `${base}/files/suggestions` || path === `${base}/files/recent`)
-      response = answer({ items: [file], next: null });
+      response = answer({ items: [file, secondFile], next: null });
     else if (path === `${base}/knowledge/documents`) {
       listReads++;
       const visible = otherMember ? [] : entries;
@@ -182,6 +187,7 @@ async function environment(t, { entries = [], enabled = true, otherMember = fals
       unexpected.push(`${method} ${path}`);
       response = answer({ error: 'unknown-fixture-route' }, 404);
     }
+    if (method !== 'PUT') await slow(method, path);
     await route.fulfill(response);
   });
   const initialPages = clock
@@ -456,4 +462,66 @@ test('the Learned filter shows entries Bud learned with a link to their source',
   await library.getByText('No learned entries yet').waitFor();
   await filter.getByRole('button', { name: 'All', exact: true }).click();
   await rows.getByRole('heading', { name: 'Team handbook', exact: true }).waitFor();
+});
+
+test('adds files one after another while the first is still processing', { timeout: 60000 }, async t => {
+  const slow = async method => {
+    if (method === 'PUT') await new Promise(resolve => setTimeout(resolve, 5000));
+  };
+  const { page, library, entries } = await environment(t, { slow });
+  const choose = async name => {
+    await library.getByRole('button', { name: 'Add from Files', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Add a file from Files' }).getByRole('button', { name }).click();
+    return page.getByRole('dialog', { name: `Add “${name}” to Knowledge` });
+  };
+  const watch = async (dialog, ms) => {
+    const seen = new Set();
+    for (const end = Date.now() + ms; Date.now() < end; await page.waitForTimeout(50)) {
+      const text = await dialog.innerText();
+      if (text.includes('Checking your Knowledge')) seen.add('checking');
+      else if (text.includes('Ready to add')) seen.add(/^Done$/m.test(text) ? 'ready with only Done' : 'ready');
+      else if (text.includes('Adding…')) seen.add('adding');
+      else seen.add('added');
+    }
+    return [...seen];
+  };
+  for (const name of ['Reference handbook.txt', 'Travel policy.txt']) {
+    const dialog = await choose(name);
+    const add = dialog.getByRole('button', { name: 'Add to Knowledge', exact: true });
+    await add.waitFor();
+    const opened = await watch(dialog, 5000);
+    await add.click();
+    const adding = await watch(dialog, 8000);
+    assert.deepEqual({ opened, adding }, { opened: ['ready'], adding: ['adding', 'added'] }, name);
+    await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+    await library.getByRole('heading', { name }).waitFor();
+  }
+  assert.equal(entries.length, 2);
+});
+
+test('a file already in Knowledge says so while it is processing or failed', { timeout: 60000 }, async t => {
+  const { page, library, entries, file } = await environment(t);
+  const states = [
+    [{ parsing: 'queued' }, 'Already in your Knowledge. Waiting to extract text…'],
+    [{ parsing: 'parsing' }, 'Already in your Knowledge. Extracting text…'],
+    [{ parsing: 'ocr-unavailable' }, 'Already in your Knowledge. This file has only images'],
+    [{ parsing: 'failed', canRetry: true }, 'Already in your Knowledge. Text extraction didn’t finish.'],
+    [
+      { parsing: 'failed', failure: 'encrypted' },
+      'Already in your Knowledge. This file is password-protected. Remove the password',
+    ],
+  ];
+  const missing = [];
+  for (const [state, message] of states) {
+    entries.splice(0, entries.length, entry(file.name, { kind: 'file', fileId: file.id, ...state }));
+    await library.getByRole('button', { name: 'Add from Files', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Add a file from Files' }).getByRole('button', { name: file.name }).click();
+    const dialog = page.getByRole('dialog', { name: `Add “${file.name}” to Knowledge` });
+    const done = dialog.getByRole('button', { name: 'Done', exact: true });
+    await done.waitFor();
+    if (!(await dialog.innerText()).includes(message)) missing.push(message);
+    await done.click();
+    await dialog.waitFor({ state: 'detached' });
+  }
+  assert.deepEqual(missing, []);
 });

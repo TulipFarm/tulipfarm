@@ -69,9 +69,38 @@ function fieldChanges(before: TableField, after: TableField): string[] {
   return lines;
 }
 
-function keyLabel(definition: TableDefinition, fieldIds: readonly string[]) {
-  const labels = new Map(definition.fields.map(field => [field.id as string, field.label]));
+type NamedTable = {
+  label: string;
+  fields: readonly { id: string; label: string }[];
+  uniqueKeys: readonly { id: string; fieldIds: readonly string[] }[];
+};
+
+function keyLabel(definition: NamedTable, fieldIds: readonly string[]) {
+  const labels = new Map(definition.fields.map(field => [field.id, field.label]));
   return fieldIds.map(id => labels.get(id) ?? 'a removed field').join(', ');
+}
+
+function renamed(before: NamedTable, after: NamedTable) {
+  return before.label === after.label ? [] : [`Renamed table ${before.label} to ${after.label}`];
+}
+
+function keyChanges(before: NamedTable | null, after: NamedTable) {
+  const missingFrom = (table: NamedTable | null, key: NamedTable['uniqueKeys'][number]) =>
+    !table?.uniqueKeys.some(
+      other => other.id === key.id && [...other.fieldIds].sort().join() === [...key.fieldIds].sort().join(),
+    );
+  return [
+    ...after.uniqueKeys
+      .filter(key => missingFrom(before, key))
+      .map(key => `Added unique key on ${keyLabel(after, key.fieldIds)}`),
+    ...(before?.uniqueKeys ?? [])
+      .filter(key => missingFrom(after, key))
+      .map(key => `Removed unique key on ${keyLabel(before!, key.fieldIds)}`),
+  ];
+}
+
+export function summarizeTableChange(before: NamedTable | null, after: NamedTable): string[] {
+  return [...(before ? renamed(before, after) : []), ...keyChanges(before, after)];
 }
 
 export function summarizeSchemaChange(
@@ -82,7 +111,7 @@ export function summarizeSchemaChange(
   const lines: string[] = [];
   const previous = new Map((before?.fields ?? []).map(field => [field.id as string, field]));
   if (!before) lines.push(`Created table ${after.label}`);
-  else if (before.label !== after.label) lines.push(`Renamed table ${before.label} to ${after.label}`);
+  else lines.push(...renamed(before, after));
   for (const field of after.fields) {
     const old = previous.get(field.id);
     if (!old) lines.push(`Added ${field.label} (${kindNames[field.kind]})`);
@@ -90,12 +119,7 @@ export function summarizeSchemaChange(
   }
   const next = new Set(after.fields.map(field => field.id as string));
   for (const field of before?.fields ?? []) if (!next.has(field.id)) lines.push(`Removed ${field.label}`);
-  const previousKeys = new Map((before?.uniqueKeys ?? []).map(key => [key.id as string, key]));
-  const nextKeys = new Map(after.uniqueKeys.map(key => [key.id as string, key]));
-  for (const key of after.uniqueKeys)
-    if (!previousKeys.has(key.id)) lines.push(`Added unique key on ${keyLabel(after, key.fieldIds)}`);
-  for (const key of before?.uniqueKeys ?? [])
-    if (!nextKeys.has(key.id)) lines.push(`Removed unique key on ${keyLabel(before!, key.fieldIds)}`);
+  lines.push(...keyChanges(before, after));
   const labels = new Map(after.fields.map(field => [field.id as string, field.label]));
   for (const id of recomputedFieldIds) {
     const label = labels.get(id);
