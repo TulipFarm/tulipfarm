@@ -37,6 +37,7 @@ import {
 import { agentDefinitionSchema } from './contracts.ts';
 import { requireSavedSkillSources, savedSkillSources } from './skill-sources.ts';
 import { requireOwnDefinitionSources } from './draft-sources.ts';
+import { ownerSentTurn, ownerStartedRun } from './owner-started.ts';
 import { requireNoMcpDerived } from '@tulipfarm/access';
 import { personalDefinitionSources, requirePersonalDefinitionSources } from './personal-definition-sources.ts';
 import { visiblePage } from './visible-page.ts';
@@ -59,6 +60,7 @@ export async function resolveProcedures(
   tx: AgentTransaction,
   selections: z.infer<typeof procedureSelectionsSchema> = [],
   actor?: HumanActor,
+  options: { ownMemory?: boolean; requireUse?: boolean } = {},
 ) {
   const procedures: z.infer<typeof resolvedProceduresSchema> = [];
   for (const selection of selections) {
@@ -69,7 +71,7 @@ export async function resolveProcedures(
       procedures.push(resolved);
       continue;
     }
-    if (actor) await requireSkillGrant(tx, actor, selection.id, 'use');
+    if (actor && options.requireUse !== false) await requireSkillGrant(tx, actor, selection.id, 'use');
     const row = (
       await tx.client.query(
         `SELECT d.definition FROM ${relation(tx, 'tf_workspace_skills')} s JOIN ${relation(tx, 'tf_workspace_skill_reviews')} r ON r.skill_id=s.id JOIN ${relation(tx, 'tf_workspace_skill_revisions')} d ON d.skill_id=r.skill_id AND d.revision=r.revision WHERE s.id=$1 AND s.enabled AND r.revision=$2`,
@@ -77,7 +79,7 @@ export async function resolveProcedures(
       )
     ).rows[0];
     if (!row) throw new AccessDenied();
-    await requireSavedSkillSources(tx, selection.id, selection.revision, actor);
+    await requireSavedSkillSources(tx, selection.id, selection.revision, actor, options);
     procedures.push({ ...selection, ...storedDefinitionSchema.parse(row.definition) });
   }
   return procedures;
@@ -93,16 +95,19 @@ export async function resolveRunProcedures(tx: AgentTransaction, runId: string) 
     )
   ).rows[0];
   if (!row) throw new AccessDenied();
-  await requirePersonalDefinitionSources(tx, [
-    { kind: 'agent-definition', agentId: uuidSchema.parse(row.agent_id), revision: z.string().parse(row.revision) },
-  ]);
   const actor: HumanActor = {
     kind: 'human',
     membershipId: uuidSchema.parse(row.membership_id),
     userId: z.string().parse(row.user_id),
   };
+  const ownerStarted = await ownerStartedRun(tx, actor, runId);
+  await requirePersonalDefinitionSources(
+    tx,
+    [{ kind: 'agent-definition', agentId: uuidSchema.parse(row.agent_id), revision: z.string().parse(row.revision) }],
+    ownerStarted ? actor : undefined,
+  );
   const selections = agentDefinitionSchema.parse(row.definition).skills ?? [];
-  const procedures = await resolveProcedures(tx, selections, actor);
+  const procedures = await resolveProcedures(tx, selections, actor, { ownMemory: ownerStarted });
   if (!row.task_id) return procedures;
   const pin = await pinnedLearning(tx, actor, row.task_id, runId);
   if (!pin) return procedures;
@@ -243,8 +248,9 @@ export function createWorkspaceSkills(storage: AgentStorage) {
         throw new AccessDenied();
       }
       if (current) {
-        await requireSavedSkillSources(tx, id, current.savedRevision, actor);
-        if (current.activeRevision) await requireSavedSkillSources(tx, id, current.activeRevision, actor);
+        await requireSavedSkillSources(tx, id, current.savedRevision, actor, { ownMemory: true });
+        if (current.activeRevision)
+          await requireSavedSkillSources(tx, id, current.activeRevision, actor, { ownMemory: true });
       }
       if (previous) {
         if (!replay) throw new WorkspaceSkillError('idempotency-conflict');
@@ -408,7 +414,7 @@ export function createWorkspaceSkills(storage: AgentStorage) {
       const row = await load(tx, id);
       if (!row || row.lifecycle === 'deleted') throw new AccessDenied();
       await requireSkillGrant(tx, actor, id, 'manage');
-      await requireSavedSkillSources(tx, id, row.savedRevision, actor);
+      await requireSavedSkillSources(tx, id, row.savedRevision, actor, { ownMemory: true });
       const agents = await pins(tx, id);
       const blockers: typeof agents = [];
       let hiddenAgents = 0;
@@ -442,8 +448,9 @@ export function createWorkspaceSkills(storage: AgentStorage) {
       const editor = await canManageSkill(tx, actor, id);
       const revision = editor ? row.savedRevision : row.enabled ? row.activeRevision : null;
       if (!revision) throw new AccessDenied();
-      await requireSavedSkillSources(tx, id, revision, actor);
-      if (editor && row.activeRevision) await requireSavedSkillSources(tx, id, row.activeRevision, actor);
+      await requireSavedSkillSources(tx, id, revision, actor, { ownMemory: true });
+      if (editor && row.activeRevision)
+        await requireSavedSkillSources(tx, id, row.activeRevision, actor, { ownMemory: true });
       return {
         id: row.id,
         revision,
@@ -486,14 +493,23 @@ export function createWorkspaceSkills(storage: AgentStorage) {
               )
             ).rows,
           ),
-        row => requireSavedSkillSources(tx, row.id, row.revision, actor),
+        row => requireSavedSkillSources(tx, row.id, row.revision, actor, { ownMemory: true }),
       );
       return { workspace: page.items, nextCursor: page.nextCursor };
     });
   }
-  async function resolve(workspaceId: string, user: string | HumanActor, value: unknown) {
+  async function resolve(
+    workspaceId: string,
+    user: string | HumanActor,
+    value: unknown,
+    { turnId }: { turnId?: string | undefined } = {},
+  ) {
     const selections = procedureSelectionsSchema.parse(value);
-    return transaction(workspaceId, user, false, (tx, actor) => resolveProcedures(tx, selections, actor));
+    return transaction(workspaceId, user, false, async (tx, actor) =>
+      resolveProcedures(tx, selections, actor, {
+        ownMemory: turnId ? await ownerSentTurn(tx, actor, turnId) : false,
+      }),
+    );
   }
   async function resolveRun(workspaceId: string, runId: string) {
     return storage.transaction(uuidSchema.parse(workspaceId), agentCompatibility, async tx => {
@@ -506,7 +522,7 @@ export function createWorkspaceSkills(storage: AgentStorage) {
       await requireSkillGrant(tx, actor, id, 'manage');
       const row = await load(tx, id);
       if (!row || row.lifecycle === 'deleted') throw new AccessDenied();
-      await requireSavedSkillSources(tx, id, row.savedRevision, actor);
+      await requireSavedSkillSources(tx, id, row.savedRevision, actor, { ownMemory: true });
       const personGrants = (
         await tx.client.query(
           `SELECT membership_id AS "membershipId",array_agg(permission ORDER BY permission) AS permissions FROM ${relation(tx, 'tf_skill_person_grants')} WHERE skill_id=$1 GROUP BY membership_id`,
@@ -528,8 +544,8 @@ export function createWorkspaceSkills(storage: AgentStorage) {
       await requireSkillGrant(tx, actor, id, 'manage');
       const row = await load(tx, id);
       if (!row || row.lifecycle === 'deleted') throw new AccessDenied();
-      await requireSavedSkillSources(tx, id, row.savedRevision, actor);
-      if (row.activeRevision) await requireSavedSkillSources(tx, id, row.activeRevision, actor);
+      await requireSavedSkillSources(tx, id, row.savedRevision, actor, { ownMemory: true });
+      if (row.activeRevision) await requireSavedSkillSources(tx, id, row.activeRevision, actor, { ownMemory: true });
       if (row.version !== input.version) throw new WorkspaceSkillError('version-conflict');
       const before = await definitionRecommendationAudience(tx, 'skill', id);
       if (![...input.grants, ...input.personGrants].some(grant => grant.permissions.includes('manage')))
