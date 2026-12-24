@@ -203,6 +203,10 @@ One version identifies all apps and images of a release.
   rows, or a table Bud looked up in the chat, still needs the agent to have access.
 - Bud is less likely to look at your GitHub account when you only ask for an agent
   or skill that will use GitHub later.
+- An agent you saved from a chat that listed, read or attached Files now runs
+  when you start it. Its runs stopped before the first step. A run is still
+  refused when you lose access to one of those files or folders, when it is in
+  the trash, or when another member starts it.
 - Switching tabs while editing an agent no longer jumps back to the top of the
   page.
 - In Knowledge, **Add from Files** and **Add note** stay open while your entries
