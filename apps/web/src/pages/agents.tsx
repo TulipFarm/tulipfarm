@@ -516,6 +516,7 @@ export function AgentEditPage() {
           sub: next === 'evals' && nextSub === 'lessons' ? 'lessons' : undefined,
         },
         replace: true,
+        resetScroll: false,
       }),
     [navigate, workspace.slug, agentId],
   );
