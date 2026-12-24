@@ -58,6 +58,13 @@ import {
 import { createImageSettingsService } from '@tulipfarm/agents/image-settings';
 import { createCodingSettingsService } from '@tulipfarm/agents/coding-settings';
 import {
+  coachSettingsCommandSchema,
+  coachSettingsReceiptSchema,
+  coachSettingsSchema,
+} from '@tulipfarm/agents/coach-settings-contracts';
+import { createCoachSettingsService } from '@tulipfarm/agents/coach-settings';
+import { recommendationModelLimits } from '@tulipfarm/recommendations/configuration';
+import {
   modelAvailabilityListSchema,
   modelAvailabilityCommandSchema,
   modelAvailabilityReceiptSchema,
@@ -96,6 +103,7 @@ export function registerAgents(
   const compaction = createCompactionPolicyService(dependencies.runtime, dependencies.modelFamilyEligibility);
   const images = createImageSettingsService(dependencies.runtime);
   const codingModels = createCodingSettingsService(dependencies.runtime);
+  const coachModels = createCoachSettingsService(dependencies.runtime, recommendationModelLimits);
   const { setup, chat } = dependencies.work;
   async function prepareAgentDefinitionNow(workspaceId: string, commandId: string) {
     const temporal = dependencies.temporal;
@@ -339,6 +347,24 @@ export function registerAgents(
       request => {
         const p = modelCommand.parse(request.params);
         return codingModels.commandStatus(p.workspaceId, user(request), p.requestId);
+      },
+    );
+    routes.get(
+      `${modelBase}/coach`,
+      { schema: schema('getCoachSettingsV1', workspace, coachSettingsSchema) },
+      request => coachModels.read(workspace.parse(request.params).workspaceId, user(request)),
+    );
+    routes.put(
+      `${modelBase}/coach`,
+      { schema: schema('saveCoachSettingsV1', workspace, coachSettingsReceiptSchema, coachSettingsCommandSchema) },
+      request => coachModels.save(workspace.parse(request.params).workspaceId, user(request), request.body),
+    );
+    routes.get(
+      `${modelBase}/coach/commands/:requestId`,
+      { schema: schema('getCoachSettingsCommandV1', modelCommand, coachSettingsReceiptSchema) },
+      request => {
+        const p = modelCommand.parse(request.params);
+        return coachModels.commandStatus(p.workspaceId, user(request), p.requestId);
       },
     );
     routes.get(

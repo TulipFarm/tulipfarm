@@ -10,6 +10,12 @@ One version identifies all apps and images of a release.
 
 ### Added
 
+- Workspace admins can choose the model that writes Coach's Inbox suggestions
+  in Settings → Models. The default stays the deployment's `recommendation`
+  model, and Coach returns to it when the chosen model is unavailable. The API
+  now needs the worker's `RECOMMENDATION_MAX_INPUT_BYTES`,
+  `RECOMMENDATION_MAX_OUTPUT_TOKENS` and `RECOMMENDATION_MAX_RUN_PICO_USD` to
+  offer models. Workspace migration 0184 adds the setting.
 - Workspace admins can choose any available model, including a coding plan or
   API key, to summarize long chats in Settings → Models → Compaction. Workspaces
   that never saved a choice now use **Same as chat model**, with the

@@ -16,6 +16,7 @@ import { CompactionPolicySection } from '@/features/models/compaction-policy';
 import { ModelAvailability } from '@/features/models/availability';
 import { ModelSetupLink } from '@/features/models/model-setup';
 import { CodingSettingsSection } from '@/features/models/coding-settings';
+import { CoachSettingsSection } from '@/features/models/coach-settings';
 import { ImageSettingsSection } from '@/features/models/image-settings';
 import { ProviderPanel } from '@/features/models/provider-panel';
 import { familyPlan } from '@/features/models/chatgpt-plan-api';
@@ -197,6 +198,15 @@ function WorkspaceModels({ workspaceId, userId }: { workspaceId: string; userId:
         )}
         {source === 'images' && snapshot && !concealed && (
           <ImageSettingsSection
+            key={`${workspaceId}:${snapshot.membership.membershipId}:${snapshot.membership.role}`}
+            workspaceId={workspaceId}
+            admin={admin}
+            writable={writable}
+            accessVersion={accessVersion}
+          />
+        )}
+        {source === 'coach' && snapshot && !concealed && (
+          <CoachSettingsSection
             key={`${workspaceId}:${snapshot.membership.membershipId}:${snapshot.membership.role}`}
             workspaceId={workspaceId}
             admin={admin}
