@@ -28,7 +28,12 @@ import { requireExternalRun, type ExternalRunGuard } from './external-run.ts';
 import { resolveProcedures, resolveRunProcedures } from './workspace-skills.ts';
 import { requirePersonalDefinitionSources } from './personal-definition-sources.ts';
 import { isMcpCall } from './mcp-contracts.ts';
-import { requireAgentGrant, requireAgentRunHistory, requireTeamAssignment } from '@tulipfarm/access';
+import {
+  requireAgentGrant,
+  requireAgentRunHistory,
+  requireTeamAssignment,
+  runnableAgentPredicate,
+} from '@tulipfarm/access';
 import { requireAgentPermission } from './saved-policy.ts';
 import { definitionRecommendationAudience, recordDefinitionRecommendationChanges } from './recommendations.ts';
 import type { TaskPauseReason } from './task-contracts.ts';
@@ -620,7 +625,7 @@ export function createAgentStore(storage: AgentStorage, externalGuard?: External
     if (
       !(
         await transaction.client.query(
-          `SELECT 1 FROM ${relation(transaction, 'tf_agents')} a JOIN ${relation(transaction, 'tf_agent_saved_revisions')} s ON s.agent_id = a.id WHERE a.id = $1 AND a.saved_revision IS NOT NULL AND a.deleted_at IS NULL AND s.definition_revision = $2`,
+          `SELECT 1 FROM ${relation(transaction, 'tf_agents')} a WHERE a.id = $1 AND ${await runnableAgentPredicate(transaction, 'a')} AND (a.saved_revision IS NULL OR EXISTS (SELECT 1 FROM ${relation(transaction, 'tf_agent_saved_revisions')} s WHERE s.agent_id = a.id AND s.definition_revision = $2))`,
           [activation.agent_id, activation.definition_revision],
         )
       ).rowCount
@@ -663,12 +668,7 @@ export function createAgentStore(storage: AgentStorage, externalGuard?: External
         actor,
       );
       if (task) await requireTaskInvocation(transaction, actor, activation.agent_id);
-      const managed = await transaction.client.query(
-        `SELECT 1 FROM ${relation(transaction, 'tf_agents')} WHERE id = $1 AND saved_revision IS NOT NULL`,
-        [activation.agent_id],
-      );
-      if (!managed.rowCount) throw new AccessDenied();
-      await requireTaskInvocation(transaction, actor, activation.agent_id);
+      else await requireAgentGrant(transaction, actor, activation.agent_id, 'invoke');
       const id = randomUUID();
       if (task) {
         await transaction.client.query(

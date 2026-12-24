@@ -15,6 +15,16 @@ async function send(f, chatId, text = 'Continue') {
   });
   return { workspaceId: f.workspace.id, conversationId: chatId, turnId: turn.turnId, generation: 0 };
 }
+async function createTable(f) {
+  const teamId = randomUUID(),
+    tableId = randomUUID();
+  await f.db.platform.query(`INSERT INTO ${f.table('tf_teams')} (id,name) VALUES ($1,$2)`, [teamId, teamId]);
+  await f.db.platform.query(
+    `INSERT INTO ${f.table('tf_table_catalog')} (id,owning_team_id,physical_table,display_name,target_revision) VALUES ($1,$2,$3,'Source','revision')`,
+    [tableId, teamId, `r_${tableId.replaceAll('-', '')}`],
+  );
+  return tableId;
+}
 const results = async f =>
   (
     await f.db.platform.query(
@@ -61,8 +71,8 @@ test('queued B inherits completed A lineage despite physical message order, with
   try {
     const chatId = randomUUID(),
       otherId = randomUUID();
-    const tableId = randomUUID(),
-      otherTableId = randomUUID();
+    const tableId = await createTable(f),
+      otherTableId = await createTable(f);
     for (const id of [chatId, otherId])
       await f.store.create(f.workspace.id, f.workspace.userId, { chatId: id, commandId: randomUUID() });
     const other = await send(f, otherId, 'Other request');
@@ -96,7 +106,7 @@ test('queued B inherits completed A lineage despite physical message order, with
       ],
     ]);
     const expected = [
-      { kind: 'private-conversation', conversationId: chatId },
+      { kind: 'private-conversation', conversationId: chatId, snapshot: true },
       { kind: 'table', tableId },
     ];
     assert.deepEqual(
@@ -110,7 +120,7 @@ test('queued B inherits completed A lineage despite physical message order, with
       (await f.store.history(f.workspace.id, f.workspace.userId, chatId)).messages.map(
         message => message.parts[0].text,
       ),
-      ['A', 'B', 'C', 'A answer', 'B summary'],
+      ['A', 'A answer', 'B', 'B summary', 'C'],
     );
     assert.deepEqual(
       (await executor.due(f.workspace.id)).filter(work => work.conversationId === chatId),
@@ -126,7 +136,7 @@ test('answers persist lineage atomically, inherit sources after runtime restart,
   let restarted;
   try {
     const chatId = randomUUID(),
-      tableId = randomUUID();
+      tableId = await createTable(f);
     await f.store.create(f.workspace.id, f.workspace.userId, { chatId, commandId: randomUUID() });
     const work = await send(f, chatId);
     const executor = createConversationExecutor(f.runtime, async () => ({
@@ -139,7 +149,7 @@ test('answers persist lineage atomically, inherit sources after runtime restart,
     assert.equal(await executor.process(work), 'completed');
     assert.equal(await executor.process(work), 'idle');
     const expected = [
-      { kind: 'private-conversation', conversationId: chatId },
+      { kind: 'private-conversation', conversationId: chatId, snapshot: true },
       { kind: 'table', tableId },
     ];
     assert.deepEqual(await results(f), [{ turn_id: work.turnId, sources: expected, publication: 'private' }]);
@@ -275,7 +285,7 @@ test('source receipt failure rolls back the answer and the next attempt publishe
     assert.deepEqual(await results(f), [
       {
         turn_id: work.turnId,
-        sources: [{ kind: 'private-conversation', conversationId: chatId }],
+        sources: [{ kind: 'private-conversation', conversationId: chatId, snapshot: true }],
         publication: 'private',
       },
     ]);
@@ -323,7 +333,9 @@ test('a question card adds no unknown lineage to later replies in the chat', asy
     const [resumed] = await executor.due(w.id);
     assert.equal(await executor.process(resumed), 'completed');
     assert.equal(await executor.process(await send(f, chatId, 'Make it Wednesday')), 'completed');
-    assert.deepEqual((await results(f)).at(-1).sources, [{ kind: 'private-conversation', conversationId: chatId }]);
+    assert.deepEqual((await results(f)).at(-1).sources, [
+      { kind: 'private-conversation', conversationId: chatId, snapshot: true },
+    ]);
   } finally {
     await f.close();
   }

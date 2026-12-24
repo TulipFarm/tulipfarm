@@ -82,6 +82,7 @@ type ComposerProps = {
   onSend: () => void;
   onStop?: (() => void) | undefined;
   placeholder?: string | undefined;
+  answersQuestion?: boolean;
   canSend: boolean;
   disabled?: boolean;
   sending?: boolean;
@@ -127,6 +128,7 @@ export function Composer({
   onSend,
   onStop,
   placeholder,
+  answersQuestion = false,
   canSend,
   disabled = false,
   sending = false,
@@ -267,12 +269,14 @@ export function Composer({
                   minRows={minRows}
                   ref={inputRef}
                   placeholder={
-                    questionPending
-                      ? 'Send a separate message…'
-                      : ((mode ? activeChatModeSpec(mode.value)?.placeholder : undefined) ??
-                        (persona?.value?.kind === 'agent'
-                          ? `Ask ${persona.value.agent.label} anything…`
-                          : (placeholder ?? 'Ask anything — / for commands, @ for files, agents, or people')))
+                    answersQuestion
+                      ? 'Type your answer…'
+                      : questionPending
+                        ? 'Send a separate message…'
+                        : ((mode ? activeChatModeSpec(mode.value)?.placeholder : undefined) ??
+                          (persona?.value?.kind === 'agent'
+                            ? `Ask ${persona.value.agent.label} anything…`
+                            : (placeholder ?? 'Ask anything — / for commands, @ for files, agents, or people')))
                   }
                   value={editorValue}
                   disabled={disabled || sending}

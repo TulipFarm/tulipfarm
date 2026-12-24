@@ -5,7 +5,7 @@ import { browserOffline, onReconnect } from '@/lib/online';
 import { updatingRetries, updatingRetryMs, workspaceUpdating } from '@/lib/query/policy';
 import type { ChatEdit } from './chat-edits';
 import { useChatOptimism, useConversationChanges } from './queries';
-import type { Chat, ConversationApi, ConversationCommand } from './conversation-api';
+import type { Chat, ConversationApi, ConversationCommand, SendCommand } from './conversation-api';
 import { chatSendFailedEvent, chatSendFailureProperties } from './send-failure-report';
 
 export type CommandState =
@@ -57,7 +57,27 @@ export function useConversationCommand(
     await changes.command(command);
     return pages === 'unsent' ? 'unsent' : 'missing';
   }
+  function fallBackToMessage(
+    command: Extract<ConversationCommand, { kind: 'answer' }>,
+    controller: AbortController,
+    status: number,
+  ) {
+    void changes.command(command);
+    if (!mounted.current || controller.signal.aborted) return null;
+    if (!command.otherwise)
+      failed({
+        kind: 'rejected',
+        message: 'This question is closed, so your reply was not sent. Your text is still here.',
+        status,
+        command,
+      });
+    return command.otherwise ?? null;
+  }
   async function submit(command: ConversationCommand, chat?: Chat) {
+    const message = await attempt(command, chat);
+    if (message) await attempt(message);
+  }
+  async function attempt(command: ConversationCommand, chat?: Chat): Promise<SendCommand | null | undefined> {
     if (active.current) return;
     if (browserOffline()) {
       failed({ kind: 'uncertain', command, offline: true });
@@ -71,7 +91,14 @@ export function useConversationCommand(
     try {
       for (let attempt = 1; ; attempt++) {
         try {
-          await api.command(command, controller.signal);
+          const outcome = await api.command(command, controller.signal);
+          if (
+            command.kind === 'answer' &&
+            command.otherwise !== undefined &&
+            'status' in outcome &&
+            outcome.status !== 'answered'
+          )
+            return fallBackToMessage(command, controller, 409);
           break;
         } catch (error) {
           if (!workspaceUpdating(error) || attempt >= updatingRetries || controller.signal.aborted) throw error;
@@ -91,6 +118,13 @@ export function useConversationCommand(
         error.status >= 400 &&
         error.status < 500 &&
         ![408, 429].includes(error.status);
+      if (
+        rejected &&
+        command.kind === 'answer' &&
+        command.otherwise !== undefined &&
+        [403, 404, 409].includes(error.status)
+      )
+        return fallBackToMessage(command, controller, error.status);
       if (command.kind === 'send' && (!rejected || error.status === 409) && !browserOffline()) {
         try {
           const found = await checkSend(command, controller);

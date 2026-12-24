@@ -2,11 +2,16 @@ import { createHash, randomUUID } from 'node:crypto';
 import { checkpointsInstalled, escalateCheckpoints } from './assignment-checkpoints.ts';
 import { prerequisiteHold, prerequisitesInstalled } from './assignment-prerequisites.ts';
 import { z } from 'zod';
-import { AccessDenied, definitionGrantPredicate, requireTablePermission } from '@tulipfarm/access';
+import {
+  AccessDenied,
+  agentInvocationPredicate,
+  requireTablePermission,
+  runnableAgentPredicate,
+} from '@tulipfarm/access';
 import { activeGeneration, readRecord, writeRunState } from '@tulipfarm/tables/store';
 import { formatTaskKey, taskKeysReady, taskNumberOf } from '@tulipfarm/tables/task-keys';
 import { taskFields, type RunState } from '@tulipfarm/tables/tasks-table';
-import { canWriteTask, privateTasksInstalled, resolveTaskResponders } from '@tulipfarm/tables/task-privacy';
+import { canWriteTask, resolveTaskResponders } from '@tulipfarm/tables/task-privacy';
 import { enqueueTaskOriginUpdate } from '@tulipfarm/tables/task-origin';
 import type { TableDefinition, TableValues } from '@tulipfarm/tables/definition';
 import {
@@ -32,7 +37,7 @@ import {
   type EvidenceClaim,
 } from './assignment-evidence.ts';
 import { listRowAttachments, type RowAttachment } from './row-attachments.ts';
-import { createRowClarification, parseClarificationBlock } from './task-clarifications.ts';
+import { createRowClarification, clarificationDraftFor, parseClarificationBlock } from './task-clarifications.ts';
 import {
   cancelRowWaitConditions,
   parseWaitForLine,
@@ -445,15 +450,14 @@ async function blocker(
   tx: AgentTransaction,
   row: { table_id: string; agent_id: string; sponsor_membership_id: string },
 ) {
-  const builtInColumn = await privateTasksInstalled(tx);
   const facts = z
     .object({ agent_usable: z.boolean(), user_id: z.string().nullable(), may_invoke: z.boolean().nullable() })
     .optional()
     .parse(
       (
         await tx.client.query(
-          `SELECT ((${builtInColumn ? `ag.built_in = 'bud' OR ` : ''}ag.saved_revision IS NOT NULL) AND ag.deleted_at IS NULL AND ag.enabled) AS agent_usable,m.user_id,
-            ${builtInColumn ? `(ag.built_in = 'bud' OR ${definitionGrantPredicate(tx, 'agent', 'ag.id', '$2::uuid', "'invoke'")})` : definitionGrantPredicate(tx, 'agent', 'ag.id', '$2::uuid', "'invoke'")} AS may_invoke
+          `SELECT (${await runnableAgentPredicate(tx, 'ag')} AND ag.enabled) AS agent_usable,m.user_id,
+            ${await agentInvocationPredicate(tx, 'ag', '$2::uuid')} AS may_invoke
           FROM ${relation(tx, 'tf_agents')} ag
           LEFT JOIN ${relation(tx, 'tf_memberships')} m ON m.id=$2 AND m.removed_at IS NULL
           WHERE ag.id=$1`,
@@ -745,22 +749,7 @@ export function createRowAssignments(options: {
         }
         let persistedClarification = false;
         if (state === 'waiting') {
-          const fallbackDraft =
-            !clarificationDraft && /Choose a GitHub (account|source)/i.test(rawReply)
-              ? {
-                  title: 'Select a GitHub account to continue',
-                  summary: 'Pick which GitHub account or team connection this task should use.',
-                  fields: [
-                    {
-                      id: 'github_account',
-                      kind: 'github_account' as const,
-                      label: 'GitHub account',
-                      required: true,
-                    },
-                  ],
-                }
-              : null;
-          const draft = clarificationDraft ?? fallbackDraft;
+          const draft = clarificationDraftFor(rawReply);
           if (draft) {
             const created = await createRowClarification(tx, {
               tableId: row.table_id,

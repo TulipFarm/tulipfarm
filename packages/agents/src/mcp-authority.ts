@@ -3,7 +3,7 @@ import {
   AccessDenied,
   currentMember,
   githubTaskContext,
-  protectedSourceClosure,
+  requiredSourceClosure,
   requireTaskInvocation,
   withoutGitHubSourcesBefore,
   type AuthorizationTransaction,
@@ -21,22 +21,7 @@ import { createAgentTasks } from './tasks.ts';
 import { boundRuntime, lockTask } from './task-approval-gate.ts';
 
 export const authorizeMcpSources: WorkspaceMcpOptions['authorizeSources'] = async ({ transaction, actor, sources }) => {
-  await requireDraftSources(
-    transaction,
-    actor,
-    sources,
-    new Set(),
-    undefined,
-    false,
-    true,
-    undefined,
-    undefined,
-    false,
-    false,
-    false,
-    undefined,
-    true,
-  );
+  await requireDraftSources(transaction, actor, sources, new Set(), undefined, { ownMemory: true, latestTables: true });
 };
 
 export const authorizeMcpSelection: NonNullable<WorkspaceMcpOptions['authorizeSelection']> = async ({
@@ -261,7 +246,7 @@ export async function taskMcpSources(
     if (admitted.length > 1000) throw new AccessDenied();
     for (const row of admitted) result.push(...row.source_tables.map(tableId => ({ kind: 'table' as const, tableId })));
   }
-  return mergeSources(await protectedSourceClosure(tx, result));
+  return mergeSources(await requiredSourceClosure(tx, result));
 }
 
 export const authorizeMcpOrigin: WorkspaceMcpOptions['authorizeOrigin'] = async ({

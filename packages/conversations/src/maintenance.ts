@@ -8,7 +8,7 @@ import {
   lockAuthorization,
   requirePersonalMemorySource,
   requireProtectedSource,
-  protectedSourceClosure,
+  requiredSourceClosure,
   type AuthorizationTransaction,
   type HumanActor,
 } from '@tulipfarm/access';
@@ -442,7 +442,7 @@ export function createConversationMaintenance(runtime: ConversationRuntime) {
           )
         ).rows;
         const sources = mergeSources(
-          await protectedSourceClosure(tx, [
+          await requiredSourceClosure(tx, [
             { kind: 'private-conversation', conversationId: work.conversationId },
             ...(previous ? sourceDependenciesSchema.parse(previous.sources) : []),
             ...results.flatMap(row => sourceDependenciesSchema.parse(row.sources)),

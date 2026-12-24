@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { appFailureMessage, type AppDetail } from './api';
+import { canEdit } from './labels';
 import { useAppApi, useAppChanges, useAppOperation } from './queries';
 
 export function publishableBuild(app: AppDetail): string | null {
-  if (app.role === 'use') return null;
+  if (!canEdit(app)) return null;
   const { draft } = app;
   if (draft.state === 'live' || draft.state === 'building' || draft.state === 'editing') return null;
   // oxlint-disable-next-line tulipfarm/product-copy -- A draft state identifier, not user-facing copy.

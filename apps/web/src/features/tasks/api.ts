@@ -8,11 +8,10 @@ import {
   taskMessageSchema,
   taskSummarySchema,
 } from '@tulipfarm/agents/task-contracts';
-import { taskBatchStatusSchema, taskProposalViewSchema } from '@tulipfarm/agents/task-approval-contracts';
 import { apiOrigin } from '@/lib/auth';
 import { jsonResponse, readJson } from '@/lib/http';
 import { TableRequestError } from '@/features/tables/request-state';
-export { taskStatusLabels, taskStatusLabel, taskStatusStates, taskNextStep } from './status';
+export { taskShownStatus, taskStatusLabels, taskStatusLabel, taskStatusStates, taskNextStep } from './status';
 
 export type TaskSummary = z.infer<typeof taskSummarySchema>;
 export const taskListSchema = z.object({ tasks: z.array(taskSummarySchema), nextCursor: z.string().nullable() });
@@ -24,11 +23,6 @@ export type TaskCommand =
     }
   | { kind: 'continue'; id: string; input: z.infer<typeof continueTaskSchema> }
   | { kind: 'reopen'; id: string; input: z.infer<typeof reopenTaskSchema> };
-export type TaskProposal = z.infer<typeof taskProposalViewSchema>;
-export type TaskAction =
-  | { kind: 'decision'; digest: string; decision: 'approve' | 'reject'; reason?: string }
-  | { kind: 'execute'; actionId: string }
-  | { kind: 'recover'; requestId: string; generation: number };
 export function taskApi(workspaceId: string) {
   const base = `${apiOrigin}/v1/workspaces/${workspaceId}/agent-tasks`;
   async function request(path: string, signal?: AbortSignal, body?: unknown) {
@@ -55,13 +49,11 @@ export function taskApi(workspaceId: string) {
       throw new TableRequestError(
         response.status,
         code,
-        code === 'stale-proposal'
-          ? 'A row changed since this proposal. Request a refreshed proposal and review it again.'
-          : response.status === 409
-            ? 'The task or proposal changed. Refresh its status before taking another action.'
-            : [401, 403, 404].includes(response.status)
-              ? 'This private task or its source data is unavailable to your current membership.'
-              : 'The task request could not be completed. Retry the read or check the operation status.',
+        response.status === 409
+          ? 'The task changed. Refresh its status before taking another action.'
+          : [401, 403, 404].includes(response.status)
+            ? 'This private task or its source data is unavailable to your current membership.'
+            : 'The task request could not be completed. Retry the read or check the operation status.',
       );
     }
     return value;
@@ -111,19 +103,6 @@ export function taskApi(workspaceId: string) {
       return z
         .object({ messages: z.array(taskMessageSchema), nextCursor: z.number().nullable() })
         .parse(await request(`/${id}/history?after=${after}`, signal));
-    },
-    proposals: async (id: string, signal: AbortSignal, after?: string) =>
-      z
-        .object({ proposals: z.array(taskBatchStatusSchema), nextCursor: z.string().nullable() })
-        .parse(await request(`/${id}/proposals${after ? `?after=${after}` : ''}`, signal)),
-    proposal: async (taskId: string, id: string, signal: AbortSignal) =>
-      taskProposalViewSchema.parse(await request(`/${taskId}/proposals/${id}`, signal)),
-    action: async (taskId: string, id: string, command: TaskAction) => {
-      const { kind, ...body } = command;
-      const value = await request(`/${taskId}/proposals/${id}/${kind}`, undefined, body);
-      return kind === 'recover'
-        ? { kind: 'recovered' as const, proposal: taskProposalViewSchema.parse(value) }
-        : { kind: 'status' as const, status: taskBatchStatusSchema.parse(value) };
     },
   };
 }

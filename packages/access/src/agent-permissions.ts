@@ -1,5 +1,6 @@
 import { escapeIdentifier } from 'pg';
 import { z } from 'zod';
+import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 import { AccessDenied, currentMember, type AuthorizationTransaction, type HumanActor } from './index.ts';
 
 const table = (tx: AuthorizationTransaction, name: string) =>
@@ -17,6 +18,32 @@ export function definitionGrantPredicate(
   const teams = kind === 'agent' ? 'tf_agent_grants' : 'tf_skill_team_grants';
   const people = kind === 'agent' ? 'tf_agent_person_grants' : 'tf_skill_person_grants';
   return `(EXISTS (SELECT 1 FROM ${table(tx, people)} grant_person WHERE grant_person.${column}=${id} AND grant_person.membership_id=${membership} AND (grant_person.permission=${permission} OR (${permission}='read' AND grant_person.permission='manage'))) OR EXISTS (SELECT 1 FROM ${table(tx, teams)} grant_team JOIN ${table(tx, 'tf_member_teams')} grant_member ON grant_member.team_id=grant_team.team_id WHERE grant_team.${column}=${id} AND grant_member.membership_id=${membership} AND (grant_team.permission=${permission} OR (${permission}='read' AND grant_team.permission='manage'))))`;
+}
+
+async function builtInBudPredicate(tx: AuthorizationTransaction, alias: string) {
+  return (await relationInstalled(tx.client, table(tx, 'tf_private_tasks')))
+    ? `${alias}.built_in IS NOT DISTINCT FROM 'bud'`
+    : 'FALSE';
+}
+
+export async function runnableAgentPredicate(tx: AuthorizationTransaction, alias: string) {
+  return `((${await builtInBudPredicate(tx, alias)} OR ${alias}.saved_revision IS NOT NULL) AND ${alias}.deleted_at IS NULL)`;
+}
+
+export async function agentInvocationPredicate(tx: AuthorizationTransaction, alias: string, membership: string) {
+  return `(${alias}.deleted_at IS NULL AND (${await builtInBudPredicate(tx, alias)} OR (${alias}.saved_revision IS NOT NULL AND ${definitionGrantPredicate(tx, 'agent', `${alias}.id`, membership, "'invoke'")})))`;
+}
+
+export async function canInvokeAgent(tx: AuthorizationTransaction, actor: HumanActor, agentId: string) {
+  await currentMember(tx, actor);
+  return Boolean(
+    (
+      await tx.client.query(
+        `SELECT 1 FROM ${table(tx, 'tf_agents')} a WHERE a.id=$1 AND ${await agentInvocationPredicate(tx, 'a', '$2::uuid')}`,
+        [agentId, actor.membershipId],
+      )
+    ).rowCount,
+  );
 }
 
 export async function requireAgentGrant(

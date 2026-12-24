@@ -102,11 +102,7 @@ async function assertRevocation(rows, source, revoke) {
           status !== 'running',
         );
         const history = await row.history();
-        assert.deepEqual(
-          history.messages[0].tools[0].web,
-          { status: 'failed', urls: [], failedUrls: [], widened: false },
-          `${status}/${dependency}`,
-        );
+        assert.equal(history.messages[0].tools[0].web, null, `${status}/${dependency}`);
         assert.doesNotMatch(JSON.stringify(history), /PRIVATE-MEETING|PRIVATE-REPOSITORY/);
       }
     }
@@ -204,8 +200,12 @@ test('persisted forbidden DNS suffixes and malformed provenance never expose rec
           [row.callId, { tool: 'web.fetch', url }, status === 'running' ? null : { result, sources: [] }],
         );
         const history = await row.history();
-        assert.deepEqual(history.messages[0].tools[0].web.urls, []);
-        assert.deepEqual(history.messages[0].tools[0].web.failedUrls, []);
+        assert.deepEqual(history.messages[0].tools[0].web, {
+          status: status === 'running' ? 'running' : 'failed',
+          urls: [],
+          failedUrls: [],
+          widened: false,
+        });
         assert.equal(JSON.stringify(history).includes(url), false);
       }
     }
@@ -226,7 +226,7 @@ test('persisted forbidden DNS suffixes and malformed provenance never expose rec
         continue;
       }
       const history = await row.history();
-      assert.deepEqual(history.messages[0].tools[0].web.urls, []);
+      assert.equal(history.messages[0].tools[0].web, null);
     }
   } finally {
     await f.close();

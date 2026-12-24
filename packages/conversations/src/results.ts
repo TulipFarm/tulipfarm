@@ -3,12 +3,7 @@ import { sourceDependencySchema, type SourceDependency } from '@tulipfarm/access
 import { modelFamilyIdSchema } from '@tulipfarm/config/model-identifier';
 import { modelFallbackReasons } from '@tulipfarm/config/model-fallback';
 import { replyRenderInputSchema } from './layout-contracts.ts';
-export {
-  integrationSourceDependencySchema,
-  sourceDependencySchema,
-  sourceDependenciesSchema,
-  type SourceDependency,
-} from '@tulipfarm/access';
+export { sourceDependencySchema, sourceDependenciesSchema, type SourceDependency } from '@tulipfarm/access';
 export const conversationResultSchema = z.strictObject({
   text: z.string().max(2097152),
   sources: z.array(sourceDependencySchema).max(1000),
@@ -21,7 +16,12 @@ export const conversationResultSchema = z.strictObject({
 export type ConversationResult = z.infer<typeof conversationResultSchema>;
 
 export type ReviewCardReference = { kind: 'table' | 'row'; id: string };
-export type ReviewCardState = { reference: ReviewCardReference; status: string; summary?: string };
+export type ReviewCardState = {
+  reference: ReviewCardReference;
+  status: string;
+  summary?: string;
+  createsTable?: true;
+};
 
 export function reviewCardReference(tool: string, value: unknown): ReviewCardReference | undefined {
   if (!value || typeof value !== 'object' || 'error' in value) return undefined;

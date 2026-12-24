@@ -141,8 +141,7 @@ export function createSkillExecutionFactory(bytes: FileBytes, client?: SkillClie
             sources,
             new Set(),
             context.scope.kind === 'run' ? context.scope.id : undefined,
-            false,
-            context.scope.kind === 'conversation',
+            { ownMemory: context.scope.kind === 'conversation' },
           );
         };
         const pendingOfficial = (error: string) =>
@@ -281,8 +280,7 @@ export function createSkillExecutionFactory(bytes: FileBytes, client?: SkillClie
           sources,
           new Set(),
           context.scope.kind === 'run' ? context.scope.id : undefined,
-          false,
-          context.scope.kind === 'conversation',
+          { ownMemory: context.scope.kind === 'conversation' },
         );
         return row;
       };

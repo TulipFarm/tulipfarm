@@ -124,6 +124,11 @@ export function structureOnlyNote(value: unknown) {
   return createsTable && !bringsRows ? { rowsIncluded: false as const, instruction: structureOnly } : {};
 }
 
+export const newTableVisibility = 'Everyone in its owning team will be able to see and edit it.';
+
+export const createsTable = (plan: ProposalManifest['plans'][number]) =>
+  plan.input.kind === 'schema' && plan.input.expectedRevision === null;
+
 export function tableReviewSummary(
   plans: ProposalManifest['plans'],
   attachments: readonly { attachmentId: string; filename: string }[],
@@ -143,7 +148,7 @@ export function tableReviewSummary(
     }
     if (plan.input.kind === 'records') return `Review ${plan.effectCount} row changes in ${table}.`;
     if (plan.input.kind === 'schema')
-      return `Review the structure of ${table}.${plan.input.expectedRevision === null ? ' This creates the table only; no rows are included.' : ''}`;
+      return `Review the structure of ${table}.${createsTable(plan) ? ` This creates the table only; no rows are included. ${newTableVisibility}` : ''}`;
     return `Review the ${plan.input.kind} of ${table}.`;
   });
   return `A review card is ready in this chat.\n\n${changes.join('\n\n')}\n\nNothing in this card has been applied. Review and approve it to apply these changes.`;
