@@ -313,3 +313,26 @@ test('a Slack message template shows its text and where each placeholder comes f
     ],
   );
 });
+
+test('a decision template shows its text and where each value comes from', () => {
+  const graph = workflowGraph(
+    definition([
+      {
+        id: 'approve',
+        kind: 'human',
+        prompt: {
+          kind: 'template',
+          template: 'Approve a {{amount}} refund?',
+          values: { amount: { kind: 'input', path: ['amount'] } },
+        },
+        timeoutSeconds: 86400,
+      },
+    ]),
+    labels,
+  );
+  assert.equal(graph.nodes.find(node => node.id === 'approve')?.summary, 'Approve a {{amount}} refund?');
+  assert.deepEqual(
+    graph.details.approve?.facts.find(fact => fact.label === 'Fills in'),
+    { label: 'Fills in', value: '{{amount}} from run input amount' },
+  );
+});

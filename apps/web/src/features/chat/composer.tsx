@@ -67,6 +67,7 @@ export type ComposerModel = Model & {
   unavailableReason?: string;
   plan?: PlanProvider;
   planUsage?: PlanUsage | undefined;
+  planFee?: boolean;
 };
 
 export type { ChatMode };

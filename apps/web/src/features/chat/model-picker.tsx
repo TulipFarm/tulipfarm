@@ -49,6 +49,17 @@ const sources: Record<ModelSource, { name: string; hint: string; brand: Brand | 
 
 const sourceOf = (model: ComposerModel): ModelSource => model.plan ?? 'credits';
 
+const sourceHint = (model: ComposerModel) =>
+  `${sources[sourceOf(model)].hint}${model.planFee ? ', plus a small credit fee' : ''}`;
+
+const planBilling = (groups: readonly ModelGroup[]) => {
+  const offers = groups.flatMap(group => group.offers.filter(offer => offer.plan));
+  if (!offers.some(offer => offer.planFee)) return 'Billed to your connected account';
+  return offers.every(offer => offer.planFee)
+    ? 'Billed to your connected account, plus a small credit fee'
+    : 'Billed to your connected account. Plans also have a small credit fee.';
+};
+
 const usageOf = (model: ComposerModel) =>
   model.plan && model.planUsage ? planUsageStatus(model.plan, model.planUsage) : null;
 
@@ -303,7 +314,7 @@ export function ModelPicker({ model, models, disabled, onModelChange, account }:
                       <span className="flex min-w-0 flex-col gap-0.5">
                         <span className="whitespace-nowrap">{usage?.plan ?? sources[source].name}</span>
                         <span className="text-xs whitespace-nowrap text-muted-foreground">
-                          {offer.disabled ? unavailable(offer) : (usage?.status ?? sources[source].hint)}
+                          {offer.disabled ? unavailable(offer) : (usage?.status ?? sourceHint(offer))}
                         </span>
                       </span>
                     </span>
@@ -369,7 +380,7 @@ export function ModelPicker({ model, models, disabled, onModelChange, account }:
         <TooltipContent>AI model that writes replies, and where it runs</TooltipContent>
       </Tooltip>
       <DropdownMenuContent size="menu" side="top" align="end" data-model-picker-menu="">
-        {section('Your plans', 'Billed to your connected account', planGroups)}
+        {section('Your plans', planBilling(planGroups), planGroups)}
         {planGroups.length > 0 && creditGroups.length > 0 && <DropdownMenuSeparator />}
         {section(
           planGroups.length > 0 ? 'Workspace credits' : 'Model',

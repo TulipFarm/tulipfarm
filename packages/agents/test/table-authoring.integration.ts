@@ -248,18 +248,18 @@ test('direct private Bud saves every requested table in Auto and honors a saved 
       }
     }
   }
-  const rule = 'ask before creating a table or an agent';
-  const { revision, confirmation } = await settings.preview(w.id, w.userId, { rule });
-  await settings.save(w.id, w.userId, { mode: 'ask', expectedRevision: revision, confirmation, rule });
+  const { revision } = await settings.snapshot(w.id, w.userId);
+  const authoring = await settings.save(w.id, w.userId, {
+    mode: 'ask',
+    expectedRevision: revision,
+    actions: ['create-table', 'create-agent'],
+  });
   assert.ok((await addRow('Maple')).id);
   assert.equal((await (await request('Create a table named Orders.')).invoke()).status, 'pending');
-  const rowRule = 'ask before adding rows';
-  const preview = await settings.preview(w.id, w.userId, { rule: rowRule });
   await settings.save(w.id, w.userId, {
     mode: 'ask',
-    expectedRevision: preview.revision,
-    confirmation: preview.confirmation,
-    rule: rowRule,
+    expectedRevision: authoring.revision,
+    actions: ['create-row'],
   });
   assert.ok((await addRow('Elm')).draftId);
   assert.equal(

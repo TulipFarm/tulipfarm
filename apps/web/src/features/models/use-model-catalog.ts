@@ -10,3 +10,8 @@ export function useModelCatalog(workspaceId: string) {
   const restored = useCatalogRestoration(key);
   return useFeatureRead({ key, load, enabled: restored, staleTime: freshness.catalog });
 }
+
+export function usePlanFee(workspaceId: string) {
+  const { state } = useModelCatalog(workspaceId);
+  return state.kind === 'ready' ? state.data.planFee === true : undefined;
+}
