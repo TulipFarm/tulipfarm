@@ -39,6 +39,7 @@ test('conversation writes and streamed reply text reach a realtime subscriber', 
       });
       await input.executeTool('records.lookup', false, async () => ({ result: 'next', sources: [] }), [], {
         tool: 'records.lookup',
+        page: 2,
       });
       const publisher = createReplyTextPublisher(f.runtime, input.fence, 20);
       publisher.update(0, 'Hel');
@@ -58,7 +59,7 @@ test('conversation writes and streamed reply text reach a realtime subscriber', 
     const address = { workspaceId: w.id, conversationId: chatId };
     const turn = { ...address, turnId: sent.turnId };
     assert.deepEqual(
-      received.filter(item => item.kind === 'changed'),
+      received.filter(item => item.kind === 'changed').map(({ streamId: _streamId, ...item }) => item),
       [
         { kind: 'changed', ...address },
         { kind: 'changed', ...turn },
