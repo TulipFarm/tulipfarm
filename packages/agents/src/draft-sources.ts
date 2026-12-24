@@ -204,6 +204,66 @@ export async function requireTaskDefinitionSources(
   }
 }
 
+export async function authoredSources(
+  tx: AgentTransaction,
+  definitions: readonly { kind: string }[],
+): Promise<ReadonlyMap<string, SourceDependency>> {
+  const sources = sourceDependenciesSchema.parse(
+    definitions.filter(source => source.kind === 'agent-definition' || source.kind === 'workspace-skill'),
+  );
+  if (!sources.length) return new Map();
+  return new Map(
+    (await protectedSourceClosure(tx, sources))
+      .filter(
+        source => source.kind === 'personal-memory' || (source.kind === 'github-personal' && source.origin !== 'task'),
+      )
+      .map(source => [canonicalJson(source), source]),
+  );
+}
+
+export async function runAuthoredSources(
+  tx: AgentTransaction,
+  owner: HumanActor,
+  runId: string,
+): Promise<ReadonlyMap<string, SourceDependency>> {
+  const task = z
+    .object({
+      id: z.uuid(),
+      agent_id: z.uuid(),
+      definition_revision: z.string(),
+      skills: z.array(z.object({ id: z.string(), revision: z.string() })),
+    })
+    .optional()
+    .parse(
+      (
+        await tx.client.query(
+          `SELECT t.id,t.agent_id,t.definition_revision,t.skills FROM ${relation(tx, 'tf_agent_task_runs')} b JOIN ${relation(tx, 'tf_agent_tasks')} t ON t.id=b.task_id WHERE b.run_id=$1`,
+          [runId],
+        )
+      ).rows[0],
+    );
+  if (!task || !(await ownerStartedTask(tx, owner, task.id))) return new Map();
+  const definitions: SourceDependency[] = [
+    { kind: 'agent-definition', agentId: task.agent_id, revision: task.definition_revision },
+    ...task.skills
+      .filter(skill => z.uuid().safeParse(skill.id).success)
+      .map(skill => ({ kind: 'workspace-skill' as const, skillId: skill.id, revision: skill.revision })),
+  ];
+  return authoredSources(tx, definitions);
+}
+
+export async function requireTaskResultSources(
+  tx: AgentTransaction,
+  owner: HumanActor,
+  sources: readonly SourceDependency[],
+  runId: string,
+  { execute, readOnly = false }: { execute: boolean; readOnly?: boolean },
+) {
+  const authored = await runAuthoredSources(tx, owner, runId);
+  await requireDraftSources(tx, owner, [...authored.values()], new Set(), undefined, { ownMemory: true, readOnly });
+  await requireDraftSources(tx, owner, sources, new Set(authored.keys()), execute ? runId : undefined, { readOnly });
+}
+
 export async function requireCommandDraftSources(tx: AgentTransaction, actor: HumanActor, commandId: string) {
   const rows = await tx.client.query(
     `SELECT d.sources,d.conversation_id,d.membership_id,d.user_id FROM ${relation(tx, 'tf_chat_authoring_drafts')} d JOIN ${relation(tx, 'tf_chat_authoring_decisions')} c ON c.draft_id=d.id WHERE c.outcome->>'kind'='agent' AND c.outcome->'receipt'->>'commandId'=$1`,

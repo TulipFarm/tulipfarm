@@ -8,7 +8,7 @@ import { chatSkills, ownerSentTurn } from '@tulipfarm/agents/chat-skills';
 import { createAgentStore } from '../../../packages/agents/src/store.ts';
 import { createAgentTasks } from '@tulipfarm/agents/tasks';
 import { createWorkspaceSkills, resolveRunProcedures } from '../../../packages/agents/src/workspace-skills.ts';
-import { requireTaskDefinitionSources } from '../../../packages/agents/src/draft-sources.ts';
+import { requireTaskDefinitionSources, requireTaskResultSources } from '../../../packages/agents/src/draft-sources.ts';
 import { grantAgentManager, savedTaskAgent } from '../../../packages/agents/test/task-fixture.ts';
 import { githubChatFixture } from './github-read-fixture.ts';
 
@@ -248,6 +248,71 @@ test('the owner turns on and runs an agent built from their GitHub content; nobo
   await assert.rejects(f.run(typed, activationId), AccessDenied);
   await assert.rejects(agent.activate(f.owner), AccessDenied);
 });
+
+test(
+  'a chat that has seen the agent can hand it a task, without passing on other GitHub content',
+  { timeout },
+  async t => {
+    const f = await authored(t);
+    const agent = await f.agent();
+    const { activationId } = await agent.activate(f.owner);
+    const seen = [{ kind: 'agent-definition', agentId: agent.agentId, revision: agent.revision }, f.github];
+    const tasks = createAgentTasks(f.runtime);
+    const handOver = async (turnId, sources) => {
+      const task = await tasks.start(
+        f.one.id,
+        f.owner.userId,
+        { requestId: randomUUID(), agentId: agent.agentId, text: 'Report this bug.', limits },
+        false,
+        sources,
+      );
+      await f.root(task.id, turnId);
+      return task;
+    };
+    const allowed = (runId, sources) =>
+      deferRemoteSourceChecks(() => tasks.checkSources(f.one.id, f.owner.userId, sources, runId)).then(
+        () => true,
+        error => {
+          assert.ok(error instanceof AccessDenied);
+          return false;
+        },
+      );
+
+    const task = await handOver(f.turnId, seen);
+    const runId = await f.run(task, activationId);
+    assert.equal(await allowed(runId, seen), true);
+    assert.equal(
+      await allowed(runId, [{ ...f.github, proof: { ...f.github.proof, digest: 'b'.repeat(64) } }]),
+      false,
+      'GitHub content the agent was not built from stays in the chat',
+    );
+    assert.equal(await allowed(runId, [f.memory]), false, 'memory is never handed over directly');
+    assert.equal(await allowed(runId, [...seen, f.memory]), false, 'not even alongside the agent built from it');
+    const other = { ...f.github, proof: { ...f.github.proof, digest: 'b'.repeat(64) } };
+    const saved = sources =>
+      deferRemoteSourceChecks(() =>
+        f.runtime.transaction(f.one.id, commonCompatibility, tx =>
+          requireTaskResultSources(tx, f.owner, sources, runId, { execute: true }),
+        ),
+      );
+    await saved([...seen, f.memory]);
+    await assert.rejects(saved([...seen, other]), AccessDenied, 'a GitHub result cannot carry other GitHub content');
+    const runRoot = async turnId => {
+      await f.root(task.id, turnId);
+      await f.db.platform.query(`UPDATE ${f.table('tf_agent_task_runs')} SET knowledge_root=$2 WHERE run_id=$1`, [
+        runId,
+        turnId ? { kind: 'chat', id: turnId } : null,
+      ]);
+    };
+    await runRoot(null);
+    await assert.rejects(saved(seen), AccessDenied, 'an unattended task cannot save them either');
+    assert.equal(await allowed(runId, seen), false, 'an unattended task cannot use the author’s content');
+    await runRoot(f.turnId);
+    assert.equal(await allowed(runId, seen), true);
+    await f.service.disconnect(f.one.id, f.owner.userId, f.accountId);
+    assert.equal(await allowed(runId, seen), false);
+  },
+);
 
 test('runs the owner did not start stay refused even when they act as the owner', { timeout }, async t => {
   const f = await authored(t);
