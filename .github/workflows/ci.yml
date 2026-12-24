@@ -134,6 +134,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --init
           --health-cmd "pg_isready -U postgres"
           --health-interval 3s
           --health-timeout 3s
@@ -233,6 +234,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --init
           --health-cmd "pg_isready -U postgres"
           --health-interval 3s
           --health-timeout 3s
@@ -297,6 +299,7 @@ jobs:
             pnpm --filter @tulipfarm/api run test:external-access
             pnpm --filter @tulipfarm/access exec node --test --test-concurrency=1 test/authorization-lock.integration.ts
             pnpm --filter @tulipfarm/database exec node --test --test-name-pattern='operation draft grants' test/integration/platform-grants.test.ts
+            pnpm --filter @tulipfarm/database exec node --test test/integration/compose-postgres.test.ts
             pnpm --filter @tulipfarm/workspaces exec node --test --test-concurrency=1 test/operations.integration.ts
             pnpm --filter @tulipfarm/api exec node --test --test-concurrency=1 --test-name-pattern='Rust discovery with 8 workspaces' test/workspace-discovery.integration.ts
             pnpm --filter @tulipfarm/api exec node --experimental-test-module-mocks --test --test-concurrency=1 test/workspace-entry.integration.ts
@@ -388,6 +391,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --init
           --health-cmd "pg_isready -U postgres"
           --health-interval 3s
           --health-timeout 3s

@@ -3,6 +3,7 @@ name: tulipfarm
 services:
   postgres:
     image: pgvector/pgvector:0.8.2-pg18
+    init: true
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: local-postgres
