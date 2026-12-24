@@ -386,6 +386,7 @@ test(
     await refreshEntries();
     await library.getByRole('button', { name: 'Remove New handbook', exact: true }).click();
     await dialog.getByRole('button', { name: 'Remove entry', exact: true }).click();
+    await dialog.waitFor({ state: 'detached' });
     await library.getByRole('heading', { name: 'New handbook', exact: true }).waitFor({ state: 'detached' });
     assert.equal(entries.length, 1);
     assert.equal(
@@ -524,4 +525,45 @@ test('a file already in Knowledge says so while it is processing or failed', { t
     await dialog.waitFor({ state: 'detached' });
   }
   assert.deepEqual(missing, []);
+});
+
+test('the add actions stay open while the list reloads after a change', { timeout: 60000 }, async t => {
+  let held;
+  const slow = async (method, path) => {
+    if (method === 'GET' && path.endsWith('/knowledge/documents')) await held?.promise;
+  };
+  const { page, library, file } = await environment(t, { slow });
+  await library.getByRole('button', { name: 'Add from Files', exact: true }).click();
+  const picker = page.getByRole('dialog', { name: 'Add a file from Files' });
+  await picker.getByRole('button', { name: file.name }).click();
+  const adding = page.getByRole('dialog', { name: `Add “${file.name}” to Knowledge` });
+  await adding.getByRole('button', { name: 'Add to Knowledge', exact: true }).click();
+  held = Promise.withResolvers();
+  t.after(() => held.resolve());
+  await adding.getByRole('button', { name: 'Done', exact: true }).click();
+  await adding.waitFor({ state: 'detached' });
+  await library.getByRole('status', { name: 'Loading your knowledge' }).waitFor({ timeout: 5000 });
+  await library.getByRole('button', { name: 'Add note', exact: true }).click();
+  const note = page.getByRole('dialog', { name: 'Add a note' });
+  await note.getByLabel('Title', { exact: true }).fill('Travel rules');
+  held.resolve();
+  await library.locator('h3', { hasText: file.name }).waitFor();
+  assert.equal(await note.getByLabel('Title', { exact: true }).inputValue(), 'Travel rules');
+});
+
+test('an open entry closes when the list can no longer be read', { timeout: 60000 }, async t => {
+  let blocked = false;
+  const { page, library } = await environment(t, { entries: [entry('Team handbook')] });
+  await page.route('**/knowledge/documents*', route =>
+    blocked ? route.fulfill({ status: 403, json: { error: 'forbidden' } }) : route.fallback(),
+  );
+  await library.getByRole('button', { name: 'Edit Team handbook', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit knowledge entry' });
+  await dialog.waitFor();
+  blocked = true;
+  await library
+    .getByRole('button', { name: 'Refresh entries', exact: true, includeHidden: true })
+    .evaluate(button => button.click());
+  await dialog.waitFor({ state: 'detached', timeout: 5000 });
+  assert.equal(await page.getByText('Team handbook').count(), 0);
 });
