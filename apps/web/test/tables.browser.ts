@@ -785,6 +785,30 @@ try {
   if (process.env.TABLE_UI_SCREENSHOTS)
     await page.screenshot({ path: `${process.env.TABLE_UI_SCREENSHOTS}/table-review-schema.png` });
   await page.getByRole('button', { name: 'Close canvas' }).click();
+  const reviewed = view.manifest.plans[0];
+  const uniqueKeys = [{ id: randomUUID(), fieldIds: [fieldId], nulls: 'distinct' }];
+  const reviewSchema = async (before, after, name) => {
+    view.manifest.plans[0] = {
+      ...reviewed,
+      before: { ...definition, ...before },
+      after: { ...definition, ...after },
+      input: { ...reviewed.input, target: { ...definition, ...after } },
+    };
+    await page.reload();
+    await card.getByRole('button', { name: 'Apply changes', exact: true }).waitFor();
+    if (process.env.TABLE_UI_SCREENSHOTS)
+      await card.screenshot({ path: `${process.env.TABLE_UI_SCREENSHOTS}/${name}.png` });
+    return card.innerText();
+  };
+  const addedKey = await reviewSchema({}, { uniqueKeys }, 'table-review-unique-key');
+  assert.match(addedKey, /Added unique key on Subject/);
+  assert.doesNotMatch(addedKey, /No field changes/);
+  const renamed = await reviewSchema({ uniqueKeys }, { label: 'Help desk' }, 'table-review-renamed');
+  assert.match(renamed, /Renamed table Support tickets to Help desk/);
+  assert.match(renamed, /Removed unique key on Subject/);
+  assert.doesNotMatch(renamed, /No field changes/);
+  assert.match(await reviewSchema({}, {}, 'table-review-unchanged'), /No field changes/);
+  view.manifest.plans[0] = reviewed;
   liveTurn = true;
   await page.reload();
   await card.getByRole('button', { name: 'Open schema' }).waitFor();

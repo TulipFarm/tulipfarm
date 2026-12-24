@@ -46,6 +46,14 @@ const definition = {
   ],
   uniqueKeys: [],
 };
+const ownerId = randomUUID(),
+  evidenceId = randomUUID(),
+  formerId = randomUUID(),
+  agentId = randomUUID(),
+  goneAgentId = randomUUID(),
+  fileId = randomUUID(),
+  hiddenFileId = randomUUID();
+let actorsStatus = 200;
 const records = new Map(),
   tombstones = new Map(),
   receipts = new Map(),
@@ -339,6 +347,29 @@ try {
       if (rowsStatus !== 200) return route.fulfill({ status: rowsStatus, json: { error: 'table-operation-failed' } });
       const ids = new Set((url.searchParams.get('ids') ?? '').split(','));
       json = [...records.values()].filter(row => ids.has(row.id));
+    } else if (path.endsWith('/actors')) {
+      if (actorsStatus !== 200) return route.fulfill({ status: actorsStatus, json: { error: 'actors-unavailable' } });
+      const person = (membershipId, name, current) => ({ membershipId, name, email: null, photo: null, current });
+      json = {
+        members: [person(memberId, 'Ada Lovelace', true), person(formerId, 'Hidden Harry', false)],
+        agents: [{ id: agentId, name: 'Ops Helper', available: true }],
+      };
+    } else if (path.endsWith('/files/summaries')) {
+      json = {
+        items: [
+          {
+            id: fileId,
+            kind: 'file',
+            name: 'Signed quote.pdf',
+            parentId: null,
+            creatorMembershipId: memberId,
+            mediaType: 'application/pdf',
+            size: 120,
+            trashed: false,
+            role: 'viewer',
+          },
+        ].filter(file => url.searchParams.get('ids').split(',').includes(file.id)),
+      };
     } else return route.fulfill({ status: 404, json: { error: 'unavailable' } });
     return route.fulfill({ json });
   });
@@ -1602,6 +1633,51 @@ try {
     true,
     'Read-only selection still supports export',
   );
+
+  definition.fields.push(
+    { id: ownerId, label: 'Owner', kind: 'actor', required: false, assignee: false },
+    { id: evidenceId, label: 'Evidence', kind: 'file', required: false, cardinality: 'many', access: 'independent' },
+  );
+  const actor = (type, id) => ({ [ownerId]: { kind: 'actor', actor: { type, id } } });
+  const files = fileIds => ({ [evidenceId]: { kind: 'file', fileIds } });
+  records.clear();
+  for (const [index, [subject, values]] of [
+    ['Known', { ...actor('member', memberId), ...files([fileId]) }],
+    ['Left', { ...actor('member', formerId), ...files([fileId, hiddenFileId]) }],
+    ['Agent', actor('agent', agentId)],
+    ['Gone', actor('agent', goneAgentId)],
+    ['Blank', {}],
+  ].entries()) {
+    const id = `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+    records.set(id, { id, token: randomUUID(), values: { [subjectId]: { kind: 'text', value: subject }, ...values } });
+  }
+  await renameTable('Named export');
+  await rows.getByText('Signed quote.pdf').first().waitFor();
+  const exportAll = async () => {
+    await rows.getByRole('checkbox', { name: 'Select all rows on this page' }).click();
+    const saved = page.waitForEvent('download');
+    await rows.getByRole('button', { name: 'Export selected', exact: true }).click();
+    let text = '';
+    for await (const chunk of await (await saved).createReadStream()) text += chunk.toString('utf8');
+    return text.replace('\uFEFF', '').trim().split('\r\n');
+  };
+  const named = await exportAll();
+  assert.deepEqual(named, [
+    'Subject,Notes,Priority,Owner,Evidence',
+    'Known,,,Ada Lovelace,Signed quote.pdf',
+    'Left,,,Former member,"Signed quote.pdf, File unavailable"',
+    'Agent,,,Ops Helper,',
+    'Gone,,,Deleted agent,',
+    'Blank,,,,',
+  ]);
+  actorsStatus = 403;
+  await page.reload();
+  await rows.getByText('Signed quote.pdf').first().waitFor();
+  assert.deepEqual((await exportAll()).slice(1, 4), [
+    'Known,,,Person,Signed quote.pdf',
+    'Left,,,Person,"Signed quote.pdf, File unavailable"',
+    'Agent,,,Agent,',
+  ]);
 
   assert.deepEqual(errors, []);
   console.log(
