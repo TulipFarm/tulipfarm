@@ -129,7 +129,11 @@ test('derived drafts lose visibility and save authority on disconnect; provider 
   const actor = { kind: 'human' as const, ...f.member };
   const imports = skillDraftImports(f.runtime, f.bytes);
   const decision = await reviewSkillDraft(imports, f.one.id, actor, id);
-  assert.match(JSON.stringify(await imports.read(f.one.id, actor, id)), /Use authorized private account content/);
+  const draft = await imports.read(f.one.id, actor, id);
+  assert.equal(
+    draft.candidates[0].definition.package.manifest.metadata.description,
+    'Use authorized private account content.',
+  );
   await f.service.disconnect(f.one.id, f.member.userId, accountId);
   await assert.rejects(imports.read(f.one.id, actor, id), AccessDenied);
   await assert.rejects(imports.approve(f.one.id, f.member.userId, id, decision), AccessDenied);
