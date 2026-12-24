@@ -2417,6 +2417,165 @@ test('the public listener owns conversation reads and matches Fastify history', 
     const text = (await compare(messages)).messages.at(-2).parts[0].text;
     assert.match(text, shown ? /Answer/ : /hidden/, name);
   }
+  const citedTask = async (
+    used: {
+      message?: object[];
+      earlier?: object[];
+      step?: object[];
+      result?: object;
+      tables?: string[];
+      action?: { integrationId: string; authorizationEpoch: number };
+      agent?: object;
+      owner?: { id: string; mid: string };
+      generation?: number;
+    } = {},
+  ) => {
+    const task = randomUUID();
+    const run = randomUUID();
+    const active = randomUUID();
+    const owner = used.owner ?? member;
+    const agent = await savedAgent(used.agent ?? {});
+    const { revision } = (
+      await db.platform.query(`SELECT revision FROM ${table('tf_agent_definitions')} WHERE agent_id=$1`, [
+        agent.agentId,
+      ])
+    ).rows[0];
+    const pinned = { agent_id: agent.agentId, activation_id: active, definition_revision: revision, scope: '[]' };
+    await insert('tf_agent_activations', {
+      id: active,
+      agent_id: agent.agentId,
+      definition_revision: revision,
+      scope: '[]',
+    });
+    const generation = used.generation ?? 0;
+    await insert('tf_agent_tasks', {
+      ...pinned,
+      id: task,
+      owner_user_id: owner.id,
+      owner_membership_id: owner.mid,
+      skills: '[]',
+      limits: '{}',
+      flow_id: task,
+      generation,
+    });
+    for (const [sequence, sources] of [used.earlier ?? [], used.message ?? []].entries())
+      await insert('tf_agent_task_messages', {
+        task_id: task,
+        sequence,
+        generation,
+        role: 'owner',
+        text: 'Go',
+        sources: JSON.stringify(sources),
+      });
+    if (generation)
+      await insert('tf_github_task_selection', {
+        task_id: task,
+        account_id: accountId,
+        account_generation: 1,
+        task_generation: generation,
+        context_start: 1,
+        version: 1,
+      });
+    await insert('tf_agent_runs', {
+      ...pinned,
+      id: run,
+      kind: 'delegated',
+      user_id: owner.id,
+      membership_id: owner.mid,
+      task_id: task,
+      task_generation: generation,
+    });
+    await insert('tf_agent_task_steps', {
+      task_id: task,
+      generation,
+      run_id: run,
+      step: 0,
+      completed: true,
+      source_tables: used.tables ?? [],
+      mcp_sources: JSON.stringify(
+        used.step ??
+          (generation
+            ? [{ ...github(1), conversationId: undefined, origin: 'task', taskId: task, taskGeneration: 0 }]
+            : []),
+      ),
+    });
+    if (used.result)
+      await insert('tf_agent_tool_calls', {
+        id: randomUUID(),
+        run_id: run,
+        sequence: 0,
+        call: '{"tool":"mcp.call"}',
+        status: 'completed',
+        result: used.result,
+      });
+    if (used.action) {
+      await db.databaseAdmin.query('BEGIN');
+      await db.databaseAdmin.query('SET LOCAL session_replication_role=replica');
+      await db.databaseAdmin.query(
+        `INSERT INTO ${table('tf_mcp_actions')}(id,requester,origin,integration_id,authorization_epoch,selection_version,tool_name,tool_revision,policy_version,arguments,sources,digest,requires_consent)
+         VALUES(gen_random_uuid(),'{}',$1,$2,$3,1,'read','r',1,'{}','[]','d',false)`,
+        [{ kind: 'named-task', taskId: task }, used.action.integrationId, used.action.authorizationEpoch],
+      );
+      await db.databaseAdmin.query('COMMIT');
+    }
+    return { kind: 'private-task', taskId: task };
+  };
+  const startedTask = async (used: Parameters<typeof citedTask>[0]) => ({
+    kind: 'task',
+    taskId: (await citedTask(used)).taskId,
+    throughSequence: 1,
+  });
+  const attached = { kind: 'attachment', conversationId: chat, attachmentId: randomUUID() };
+  for (const [name, cited, shown] of [
+    ['a task that used no apps', await citedTask(), true],
+    ['a task that used a usable app', await citedTask({ message: [usable] }), true],
+    ['a task told about a lost app', await citedTask({ message: [lost] }), false],
+    ['a task whose model read a lost app', await citedTask({ step: [lost] }), false],
+    ['a task whose tool returned a lost app', await citedTask({ result: { sources: [lost] } }), false],
+    ['a task that acted in a lost app', await citedTask({ action: lost }), false],
+    ['a task that acted in a usable app', await citedTask({ action: usable }), true],
+    ['a task whose agent uses a lost app', await citedTask({ agent: { sources: [lost] } }), false],
+    [
+      'a task that used an app and read a table that is gone',
+      await citedTask({ message: [usable], tables: [randomUUID()] }),
+      false,
+    ],
+    [
+      'a task that read web pages',
+      await citedTask({
+        message: [usable],
+        result: { kind: 'public-web', sources: [{ url: 'https://example.com/', title: 'Example' }] },
+      }),
+      true,
+    ],
+    [
+      'a task that started one using a usable app',
+      await citedTask({ message: [await startedTask({ message: [usable] })] }),
+      true,
+    ],
+    [
+      'a task that started one using a lost app',
+      await citedTask({ message: [await startedTask({ message: [lost] })] }),
+      false,
+    ],
+    [
+      'a task given a file while using an app',
+      await citedTask({ message: [usable, { kind: 'file', fileId: randomUUID() }] }),
+      true,
+    ],
+    ['a task given a missing attachment while using an app', await citedTask({ message: [usable, attached] }), false],
+    [
+      'a task that changed GitHub account after a lost app',
+      await citedTask({ generation: 1, earlier: [lost], message: [usable] }),
+      true,
+    ],
+    ['another member’s task', await citedTask({ message: [usable], owner: other }), false],
+    ['a missing task', { kind: 'private-task', taskId: randomUUID() }, false],
+  ] as const) {
+    await setSources([cited]);
+    const text = (await compare(messages)).messages.at(-2).parts[0].text;
+    assert.match(text, shown ? /Answer/ : /hidden/, name);
+  }
   await setOutput(output);
   for (const [name, column] of [
     ['tf_chat_authoring_decisions', 'draft_id'],

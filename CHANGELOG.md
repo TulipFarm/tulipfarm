@@ -160,6 +160,8 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- Bud's reply after handing a task to an agent no longer shows as hidden. It is
+  hidden only when you can no longer use an app or source that the task used.
 - Local and self-hosted Postgres no longer restarts and drops every connection
   when Docker kills a slow health check. Both Compose files now run Postgres
   under an init process and with room for more locks, because creating one
