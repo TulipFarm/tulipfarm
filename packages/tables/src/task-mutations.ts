@@ -14,7 +14,14 @@ import {
 } from './tasks-table.ts';
 import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 import { allocateTaskKey, taskKeysReady } from './task-keys.ts';
-import { autoWatchTask, initializeTaskAccess, privateTaskVisible } from './task-privacy.ts';
+import {
+  decideAssigneeSharing,
+  autoWatchTask,
+  initializeTaskAccess,
+  mayShareTask,
+  privateTaskVisible,
+  shareTaskWithAssignee,
+} from './task-privacy.ts';
 import { taskOriginInstalled } from './task-origin.ts';
 
 type Tx = AuthorizationTransaction;
@@ -91,6 +98,7 @@ export type TaskWrite = {
   actor: unknown;
   operation: 'create' | 'update' | 'delete' | 'restore';
   system?: boolean;
+  shareWithAssignee?: boolean;
 };
 
 export type TaskPlan = {
@@ -118,6 +126,19 @@ async function requireNoCycle(tx: Tx, tableId: string, recordId: string, parentI
     [tableId, recordId, parentId, taskFields.parent],
   );
   if (cycle.rowCount) throw new TaskTableError('parent-cycle');
+}
+
+async function shareExistingTask(tx: Tx, input: TaskWrite, writer: Writer | null, assigneeMembershipId: string) {
+  const target = { tableId: input.tableId, rowId: input.recordId, assigneeMembershipId };
+  const sharing = await decideAssigneeSharing(tx, {
+    ...target,
+    actor: input.actor,
+    actorMembershipId: writer?.membershipId ?? null,
+    mayShare: input.shareWithAssignee !== false,
+  });
+  if (sharing === 'not-needed') return;
+  if (sharing === 'refuse' || !writer) throw new TaskTableError('task-not-shared');
+  await shareTaskWithAssignee(tx, { ...target, ownerMembershipId: writer.membershipId });
 }
 
 export async function prepareTaskWrite(tx: Tx, input: TaskWrite): Promise<TaskPlan | null> {
@@ -160,6 +181,8 @@ export async function prepareTaskWrite(tx: Tx, input: TaskWrite): Promise<TaskPl
       values[taskFields.runState] = runStateValue(next?.type === 'agent' ? 'queued' : null);
   }
   if (!sameActor(previous, next) && next?.type === 'agent' && !writer) throw new TaskTableError('assignment-protected');
+  if (tasks && input.before && !input.system && next?.type === 'member' && !sameActor(previous, next))
+    await shareExistingTask(tx, input, writer, next.id);
   return { tasks, values, writer, previous, next };
 }
 
@@ -210,6 +233,12 @@ export async function finishTaskWrite(tx: Tx, input: TaskWrite, plan: TaskPlan) 
         rowId: input.recordId,
         ownerMembershipId: writer.membershipId,
         parentRowId,
+        assigneeMembershipId:
+          next?.type === 'member' &&
+          input.shareWithAssignee !== false &&
+          (await mayShareTask(tx, input.actor, input.tableId))
+            ? next.id
+            : null,
       });
     }
   }

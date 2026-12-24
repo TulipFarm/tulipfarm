@@ -11,6 +11,7 @@ import { qualified, commonCompatibility } from '@tulipfarm/workspace-storage/run
 import { TableValidationError, type TableField } from '@tulipfarm/tables/definition';
 import { createTableService } from '@tulipfarm/tables/service';
 import { TableError } from '@tulipfarm/tables/service-contracts';
+import { TaskTableError } from '@tulipfarm/tables/tasks-table';
 import { TableProposalError } from '@tulipfarm/tables/proposal-contracts';
 import { activeGeneration, GenerationError, identity, type Generation } from '@tulipfarm/tables/store';
 import {
@@ -37,7 +38,8 @@ export type TableStepFailureCode =
   | 'table-row-stale'
   | 'table-row-duplicate'
   | 'table-row-linked'
-  | 'table-output-too-large';
+  | 'table-output-too-large'
+  | 'table-task-not-shared';
 export type TableStepResult =
   | { kind: 'completed'; output: Payload }
   | { kind: 'failed'; error: TableStepFailureCode }
@@ -209,6 +211,8 @@ function classify(error: unknown): Exclude<TableStepResult, { kind: 'completed' 
   }
   if (error instanceof TableValidationError || error instanceof z.ZodError)
     return { kind: 'failed', error: 'table-input-invalid' };
+  if (error instanceof TaskTableError && error.code === 'task-not-shared')
+    return { kind: 'failed', error: 'table-task-not-shared' };
   if (error instanceof TableError) return { kind: 'failed', error: 'table-unavailable' };
   if (error instanceof TableProposalError) {
     if (error.code === 'table-input-invalid') return { kind: 'failed', error: 'table-input-invalid' };

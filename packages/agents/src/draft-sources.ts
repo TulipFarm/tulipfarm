@@ -16,12 +16,14 @@ import {
   type HumanActor,
   type SourceDependency,
 } from '@tulipfarm/access';
+import { withCurrentFileAccessOnly } from '@tulipfarm/conversations/file-references';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { relation, type AgentTransaction } from './store.ts';
 import { requireAgentPermission } from './saved-policy.ts';
 import { requirePersonalDefinitionSources } from './personal-definition-sources.ts';
 import { requireNoMcpDerived } from '@tulipfarm/access';
 import { pinnedLearning } from './learning-rollout.ts';
+import { ownerStartedTask } from './owner-started.ts';
 
 type DraftSourceOptions = {
   publicOnly?: boolean | undefined;
@@ -74,7 +76,17 @@ export async function requireDraftSources(
     if (ownMemory && source.kind === 'personal-memory') await requirePersonalMemorySource(tx, actor, source);
     else if (slackTurn && source.kind === 'shared-slack-turn') await slackTurn(source.eventId);
     else if (privateConversation && source.kind === 'private-conversation') await privateConversation(source);
-    else await requireProtectedSource(tx, actor, source, runId, publicOnly, readOnly || savedDefinition);
+    else {
+      const ownChatRead = ownMemory && source.kind === 'github-personal' && source.origin !== 'task';
+      await requireProtectedSource(
+        tx,
+        actor,
+        source,
+        ownChatRead ? undefined : runId,
+        publicOnly,
+        readOnly || savedDefinition,
+      );
+    }
     if (source.kind === 'agent-definition') {
       if (
         !archivedTargets?.has(source.agentId) &&
@@ -167,7 +179,8 @@ export async function requireTaskDefinitionSources(
         ]
       : [],
   );
-  await requireDraftSources(tx, owner, skills, new Set(), runId);
+  const ownMemory = await ownerStartedTask(tx, owner, taskId);
+  await requireDraftSources(tx, owner, skills, new Set(), runId, { ownMemory });
   const definitions = await tx.client.query(
     `SELECT d.sources,d.conversation_id FROM ${relation(tx, 'tf_chat_authoring_drafts')} d JOIN ${relation(tx, 'tf_chat_authoring_decisions')} c ON c.draft_id=d.id JOIN ${relation(tx, 'tf_agent_commands')} a ON a.id::text=c.outcome->'receipt'->>'commandId' JOIN ${relation(tx, 'tf_agent_saved_revisions')} s ON s.agent_id=a.agent_id AND s.soul_revision=a.accepted_revision WHERE a.agent_id=$1 AND s.definition_revision=$2 AND c.outcome->>'kind'='agent'`,
     [task.agent_id, task.definition_revision],
@@ -176,6 +189,7 @@ export async function requireTaskDefinitionSources(
     const sources = sourceDependenciesSchema.parse(row.sources);
     const schemas = (await protectedSourceClosure(tx, sources)).filter(source => source.kind === 'table-schema');
     await requireDraftSources(tx, owner, sources, new Set(schemas.map(source => canonicalJson(source))), runId, {
+      ownMemory,
       draftingChatId: row.conversation_id,
     });
     for (const tableId of new Set(schemas.map(source => source.tableId)))
@@ -191,6 +205,66 @@ export async function requireTaskDefinitionSources(
   }
 }
 
+export async function authoredSources(
+  tx: AgentTransaction,
+  definitions: readonly { kind: string }[],
+): Promise<ReadonlyMap<string, SourceDependency>> {
+  const sources = sourceDependenciesSchema.parse(
+    definitions.filter(source => source.kind === 'agent-definition' || source.kind === 'workspace-skill'),
+  );
+  if (!sources.length) return new Map();
+  return new Map(
+    (await protectedSourceClosure(tx, sources))
+      .filter(
+        source => source.kind === 'personal-memory' || (source.kind === 'github-personal' && source.origin !== 'task'),
+      )
+      .map(source => [canonicalJson(source), source]),
+  );
+}
+
+export async function runAuthoredSources(
+  tx: AgentTransaction,
+  owner: HumanActor,
+  runId: string,
+): Promise<ReadonlyMap<string, SourceDependency>> {
+  const task = z
+    .object({
+      id: z.uuid(),
+      agent_id: z.uuid(),
+      definition_revision: z.string(),
+      skills: z.array(z.object({ id: z.string(), revision: z.string() })),
+    })
+    .optional()
+    .parse(
+      (
+        await tx.client.query(
+          `SELECT t.id,t.agent_id,t.definition_revision,t.skills FROM ${relation(tx, 'tf_agent_task_runs')} b JOIN ${relation(tx, 'tf_agent_tasks')} t ON t.id=b.task_id WHERE b.run_id=$1`,
+          [runId],
+        )
+      ).rows[0],
+    );
+  if (!task || !(await ownerStartedTask(tx, owner, task.id))) return new Map();
+  const definitions: SourceDependency[] = [
+    { kind: 'agent-definition', agentId: task.agent_id, revision: task.definition_revision },
+    ...task.skills
+      .filter(skill => z.uuid().safeParse(skill.id).success)
+      .map(skill => ({ kind: 'workspace-skill' as const, skillId: skill.id, revision: skill.revision })),
+  ];
+  return authoredSources(tx, definitions);
+}
+
+export async function requireTaskResultSources(
+  tx: AgentTransaction,
+  owner: HumanActor,
+  sources: readonly SourceDependency[],
+  runId: string,
+  { execute, readOnly = false }: { execute: boolean; readOnly?: boolean },
+) {
+  const authored = await runAuthoredSources(tx, owner, runId);
+  await requireDraftSources(tx, owner, [...authored.values()], new Set(), undefined, { ownMemory: true, readOnly });
+  await requireDraftSources(tx, owner, sources, new Set(authored.keys()), execute ? runId : undefined, { readOnly });
+}
+
 export async function requireCommandDraftSources(tx: AgentTransaction, actor: HumanActor, commandId: string) {
   const rows = await tx.client.query(
     `SELECT d.sources,d.conversation_id,d.membership_id,d.user_id FROM ${relation(tx, 'tf_chat_authoring_drafts')} d JOIN ${relation(tx, 'tf_chat_authoring_decisions')} c ON c.draft_id=d.id WHERE c.outcome->>'kind'='agent' AND c.outcome->'receipt'->>'commandId'=$1`,
@@ -200,7 +274,7 @@ export async function requireCommandDraftSources(tx: AgentTransaction, actor: Hu
     if (row.membership_id !== actor.membershipId || row.user_id !== actor.userId) throw new AccessDenied();
     await requireNoMcpDerived(tx, row.sources);
     await requireDraftSources(
-      tx,
+      withCurrentFileAccessOnly(tx),
       actor,
       [
         { kind: 'private-conversation', conversationId: z.uuid().parse(row.conversation_id) },

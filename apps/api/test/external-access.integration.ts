@@ -423,6 +423,18 @@ test(
       expect(r, 200);
       assert.equal(r.json.result.serverInfo.name, 'tulipfarm');
       assert.match(r.json.result.instructions, /treat them as/);
+      assert.match(r.json.result.instructions, /without asking them to confirm again/);
+      const review = `${s}.tf_action_review`;
+      await db.platform.query(
+        `UPDATE ${review} SET mode='ask',rule='Ask first',interpretation='Ask before creating rows',actions='{create-row}'`,
+      );
+      const asked = await mcp(full, 'initialize', {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'verify', version: '0' },
+      });
+      assert.match(asked.json.result.instructions, /confirm with the user before creating/);
+      await db.platform.query(`UPDATE ${review} SET mode='auto',rule=NULL,interpretation=NULL,actions='{}'`);
     });
     await check('MCP lists tools by scope', async () => {
       const fullTools = (await mcp(full, 'tools/list')).json.result.tools.map(t => t.name);

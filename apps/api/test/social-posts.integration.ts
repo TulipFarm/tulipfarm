@@ -65,6 +65,9 @@ after(async () => {
 
 async function harness({ withPosts = true } = {}) {
   const ws = await db.create();
+  await db.platform.query(
+    `UPDATE ${qualified(ws.names.schema, 'tf_action_review')} SET mode='ask',rule='Ask first',interpretation='Ask before creating rows',actions='{create-row}' WHERE id=1`,
+  );
   const origin = authConfig().webOrigin;
   const admin = { cookie: 'session=admin', origin };
   const outsider = { cookie: 'session=outsider', origin };

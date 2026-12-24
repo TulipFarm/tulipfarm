@@ -66,6 +66,16 @@ export function bindFileSources<T extends AuthorizationTransaction>(tx: T): T {
   return tx;
 }
 
+export function withCurrentFileAccessOnly<T extends AuthorizationTransaction>(tx: T): T {
+  return {
+    ...tx,
+    async requireTulipFarmFile(actor, reference) {
+      if (reference.item) await fileRole(tx, actor, reference.fileId);
+      else await requireReadableFile(tx, actor, reference.fileId);
+    },
+  };
+}
+
 export function withFileSources(runtime: ConversationRuntime): ConversationRuntime {
   return {
     transaction: (workspaceId, compatibility, operation) =>

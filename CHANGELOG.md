@@ -31,6 +31,13 @@ One version identifies all apps and images of a release.
 
 ### Changed
 
+- In Auto mode, the agent, workflow, trigger and skill screens apply a saved
+  change to something already running with one press, without a review dialog
+  or a separate activation. The separate step stays when an
+  earlier saved change is not live yet. Social posts are scheduled at once with
+  no recorded approver, unless a channel needs a person's own choices; workspace
+  migration 0185 allows this. The public MCP server no longer tells clients to
+  ask for confirmation. Ask mode is unchanged.
 - Runtime model lookups, bundle IDs, pricing revisions, token-plan fallbacks
   and probes, preloader model matching, evals defaults, and browser model
   labels now resolve from the active deployment model catalog and workspace
@@ -170,6 +177,42 @@ One version identifies all apps and images of a release.
   images) and the PDFs of its plans, unless someone renamed, moved, edited,
   shared or used them. Files of chats erased before this upgrade stay, and so do
   files that built-in skills made before it.
+- Approving a table or saving an agent drafted in a chat no longer fails because
+  Bud listed a folder, listed or read a file in Files, or used a file attached to
+  that chat. Both are still refused when you lose access to the file or folder,
+  or when it is moved to the trash or deleted, before the change is published.
+  When a skill made the file, a table is also refused if you lose access to
+  what the skill used before the table is applied. Workspace migration 0186
+  updates the check.
+- Tables made in a chat that used a project, a Google file or an MCP server's
+  tool list are now applied. They were approved and then failed.
+- When the owner of a private task assigns it to someone through Bud, the table
+  view or the API, that person now gets edit access and an Inbox notice. If
+  someone else assigns it to a person who can't open it, the change is refused
+  with a message that the owner must share the task first. Agent runs get the
+  same refusal, even when the owner started them.
+- Bud's reply after handing a task to an agent no longer shows as hidden. It is
+  hidden only when you can no longer use an app or source that the task used.
+- Local and self-hosted Postgres no longer restarts and drops every connection
+  when Docker kills a slow health check. Both Compose files now run Postgres
+  under an init process and with room for more locks, because creating one
+  workspace used almost all of the default. Run `docker compose up -d` to
+  recreate the container; its data is kept.
+- A person named as the assignee of a new private task now gets edit access and
+  an Inbox notice however the task is created: by Bud, as a subtask, in the
+  table view or through the API. Before, only the New task form did this. Other
+  people still can't see the task, and a private chat behind it stays private.
+- An agent or skill that Bud writes using your own memory or your own connected
+  GitHub account can now be approved, turned on and used by you. Before, saving
+  it worked but approval failed with "Resource not found". It runs only in chats
+  and tasks you start yourself, and stops if you lose access to the GitHub
+  content or delete the chat it was made in. Other members, Slack and automatic
+  runs still can't use it.
+- Handing a task to an agent from your own private chat no longer fails because the
+  agent can't open a table whose name the chat only listed. Reading a table's
+  rows, or a table Bud looked up in the chat, still needs the agent to have access.
+- Bud is less likely to look at your GitHub account when you only ask for an agent
+  or skill that will use GitHub later.
 - Switching tabs while editing an agent no longer jumps back to the top of the
   page.
 - In Knowledge, **Add from Files** and **Add note** stay open while your entries

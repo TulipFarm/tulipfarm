@@ -520,3 +520,92 @@ test('people archive, restore, and delete a skill, and agents name an archived p
     await server.close();
   }
 });
+
+test('a saved skill version is enabled with one press, in Ask and Auto wording', { timeout: 120000 }, async () => {
+  const { workspace, session } = createWorkspaceFixture();
+  const server = await createServer({
+    root: fileURLToPath(new URL('..', import.meta.url)),
+    logLevel: 'error',
+    server: { host: '127.0.0.1', port: 0 },
+  });
+  await server.listen();
+  const origin = server.resolvedUrls.local[0].replace(/\/$/, '');
+  const browser = await chromium.launch();
+  const shots = process.env.SKILL_LIFECYCLE_SCREENSHOTS;
+  if (shots) await mkdir(shots, { recursive: true });
+  const base = `/v1/workspaces/${workspace.id}`;
+  const savedRevision = 'd'.repeat(64);
+  try {
+    for (const mode of ['ask', 'auto']) {
+      const auto = mode === 'auto';
+      const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+      page.setDefaultTimeout(15000);
+      const errors = [];
+      const reviews = [];
+      page.on('pageerror', error => errors.push(error.message));
+      const management = { id: skillId, version: 1, savedRevision, activeRevision: revision, enabled: true };
+      await page.route('**/v1/**', route => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        const method = request.method();
+        const reply = (json, status = 200) => route.fulfill({ status, json });
+        if (path === '/v1/auth/get-session') return reply(session);
+        const shell = shellRead(method, path, workspace);
+        if (path === `${base}/settings/action-review`)
+          return reply({ mode, revision: 1, rule: null, interpretation: null, actions: [], canManage: true });
+        if (shell) return route.fulfill(shell);
+        if (path === '/v1/workspaces') return reply([workspace]);
+        if (path === `/v1/workspaces/${workspace.slug}`) return reply(workspace);
+        if (path === `${base}/governance/me`)
+          return reply({
+            membershipId,
+            role: 'admin',
+            teams: [],
+            capabilities: { manageGovernance: true, canLeave: true },
+          });
+        if (path === `${base}/skills/${skillId}/review`) {
+          reviews.push(request.postDataJSON());
+          management.activeRevision = savedRevision;
+          management.version++;
+          return reply(management);
+        }
+        if (path === `${base}/skills/${skillId}`)
+          return reply({
+            id: skillId,
+            revision: savedRevision,
+            definition: { ...procedure, instructions: 'Ask for budget first.' },
+            reviewedDefinition: procedure,
+            source: 'workspace',
+            management,
+            canReview: true,
+            lifecycle: 'active',
+            canManageLifecycle: true,
+          });
+        return reply({ error: 'not-found' }, 404);
+      });
+      await page.goto(`${origin}/${workspace.slug}/skills/${skillId}`);
+      const section = page.getByRole('region', { name: auto ? 'Skill availability' : 'Skill review', exact: true });
+      const enable = section.getByRole('button', {
+        name: auto ? 'Enable saved version' : 'Review and enable',
+        exact: true,
+      });
+      await enable.waitFor();
+      if (auto) assert.doesNotMatch(await section.textContent(), /review|draft|approve/i);
+      if (shots) await page.screenshot({ path: `${shots}/skill-${mode}.png`, fullPage: true });
+      await enable.click();
+      await page
+        .getByRole('status')
+        .filter({ hasText: auto ? 'Skill enabled.' : 'Reviewed skill enabled.' })
+        .waitFor();
+      assert.equal(await page.getByRole('alertdialog').count(), 0);
+      assert.equal(reviews.length, 1);
+      assert.equal(reviews[0].revision, savedRevision);
+      if (auto) await enable.waitFor({ state: 'detached' });
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+});

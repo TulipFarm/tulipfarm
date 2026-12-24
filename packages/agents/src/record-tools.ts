@@ -39,6 +39,7 @@ import {
   agentStaleRevisionSchema,
 } from './record-contracts.ts';
 import { readableTableFiles } from './table-sources.ts';
+import { tasksTableId } from './task-reminders.ts';
 import { matchesTableName } from './chat-table-lookup.ts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { agentRowClassificationResultSchema, createRecordBatchSchema, updateRecordBatchSchema } from './contracts.ts';
@@ -206,7 +207,11 @@ export function batchRecordIds(callId: string, count: number) {
     return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
   });
 }
-export function createAgentRecordTools(runtime: AgentStorage, taskCapability?: object) {
+export function createAgentRecordTools(
+  runtime: AgentStorage,
+  taskCapability?: object,
+  options: { shareExistingTasks?: boolean } = {},
+) {
   async function run<T>(
     workspaceId: string,
     principal: string | Actor,
@@ -247,6 +252,7 @@ export function createAgentRecordTools(runtime: AgentStorage, taskCapability?: o
     createTableService(
       local(tx),
       {
+        ...options,
         readableFiles: readableRecordFiles,
         admitMutation: async (transaction, actor) => {
           switch (actor.kind) {
@@ -513,6 +519,7 @@ export function createAgentRecordTools(runtime: AgentStorage, taskCapability?: o
         limit?: number | undefined;
         name?: string | undefined;
         ids?: readonly string[] | undefined;
+        excludeTasks?: boolean | undefined;
       } = {},
     ) {
       const query = z
@@ -521,6 +528,7 @@ export function createAgentRecordTools(runtime: AgentStorage, taskCapability?: o
           limit: z.int().min(1).max(100).default(25),
           name: z.string().trim().min(1).max(200).optional(),
           ids: z.array(z.uuid()).optional(),
+          excludeTasks: z.boolean().default(false),
         })
         .parse(input);
       return runtime.transaction(workspaceId, commonCompatibility, async tx => {
@@ -528,7 +536,8 @@ export function createAgentRecordTools(runtime: AgentStorage, taskCapability?: o
         const ids = await listedTableIds(tx, actor);
         const visible = [];
         const only = query.ids && new Set(query.ids);
-        for (const id of [...new Set(ids)].filter(id => !only || only.has(id)).sort()) {
+        const hidden = query.excludeTasks ? await tasksTableId(tx) : null;
+        for (const id of [...new Set(ids)].filter(id => id !== hidden && (!only || only.has(id))).sort()) {
           if (
             !(
               await tx.client.query(
@@ -875,7 +884,7 @@ export function createAgentRecordTools(runtime: AgentStorage, taskCapability?: o
         await tx.client.query('SAVEPOINT tf_row_update_batch');
         try {
           const records = [];
-          const bound = createAgentRecordTools(local(tx));
+          const bound = createAgentRecordTools(local(tx), undefined, options);
           for (const row of batch.rows)
             records.push(
               await bound.updateRecord(

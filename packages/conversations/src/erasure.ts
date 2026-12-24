@@ -9,7 +9,7 @@ import type { AttachmentBytes } from './attachments.ts';
 import type { ConversationRuntime } from './runtime.ts';
 
 export const chatRetentionDays = 30;
-const erasureVersion = 186;
+const erasureVersion = 187;
 const batch = 5;
 
 export type ChatObjectBytes = AttachmentBytes & Pick<ExecutionObjectBytes, 'retireExecutionChunk'>;

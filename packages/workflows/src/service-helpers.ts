@@ -194,6 +194,7 @@ export const workflowInboxErrorSummaries: Record<string, string> = {
   'slack-destination-unavailable': 'Reconnect the Slack channel destination used by this workflow.',
   'human-input-expired': 'A human approval or input step timed out before receiving a response.',
   'table-input-invalid': 'A table step received missing or invalid input.',
+  'table-task-not-shared': 'A private task must be shared with its assignee by its owner first.',
   'missing-value': 'A value needed by a step is missing.',
   'wait-until-invalid': 'A wait step received an invalid date or time.',
   'agent-task-failed': 'An agent step in this workflow failed and needs attention.',

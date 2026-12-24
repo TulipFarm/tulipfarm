@@ -32,7 +32,7 @@ const accountingRuntime = {
         !rolledBack &&
         (
           await tx.client.query(
-            `SELECT 1 FROM "${tx.schema}".tf_agent_task_model_accounting a JOIN "${tx.schema}".tf_credit_usage u ON u.id=a.attempt_id::text WHERE a.task_id=$1 AND a.observation->'usage'->>'kind'='known' AND u.charged IS NOT NULL`,
+            `SELECT 1 FROM "${tx.schema}".tf_agent_task_model_accounting a JOIN "${tx.schema}".tf_credit_usage u ON u.id=a.attempt_id::text WHERE a.task_id=$1 AND NOT a.pending AND a.observation->'usage'->>'kind'='known' AND u.charged IS NOT NULL`,
             [input.lateAccountingRollback],
           )
         ).rowCount

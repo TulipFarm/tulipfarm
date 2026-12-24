@@ -5,5 +5,7 @@ globalThis.fetch = (url, init) => {
     return fetcher(`${process.env.TEST_PROVIDER_ORIGIN}/${target.hostname}${target.pathname}${target.search}`, init);
   throw new Error('Unexpected test network destination');
 };
-await import('../dist/worker.js');
+const { startWorker } = await import('../dist/worker.js');
+const stopped = startWorker();
 process.send?.('ready');
+await stopped;

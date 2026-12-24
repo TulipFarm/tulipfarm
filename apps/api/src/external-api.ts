@@ -7,6 +7,7 @@ import { recordQuerySchema, valuesSchema } from '@tulipfarm/tables/definition';
 import { executionCompatibility } from '@tulipfarm/tables/execution';
 import { createTableService } from '@tulipfarm/tables/service';
 import type { createFiles } from '@tulipfarm/files';
+import { isAutoMode } from '@tulipfarm/workspace-storage/action-review';
 import type { WorkspaceRuntime } from '@tulipfarm/workspaces/storage';
 import type { AccessTokenScope } from './access-token-secret.ts';
 import type { ExternalPrincipal } from './access-tokens.ts';
@@ -119,6 +120,9 @@ export function createExternalApi(dependencies: {
 
   return {
     scope,
+
+    autoMode: (principal: ExternalPrincipal) =>
+      runtime.transaction(principal.workspaceId, executionCompatibility, tx => isAutoMode(tx)),
 
     async listTables(
       principal: ExternalPrincipal,
