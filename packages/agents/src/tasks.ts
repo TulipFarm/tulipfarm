@@ -164,7 +164,7 @@ export function createAgentTasks(
   }
   async function eligible(tx: AgentTransaction, actor: HumanActor, agentId: string, activationId?: string) {
     const bud = isBudAgent(agentId);
-    if (!bud) await requireTaskInvocation(tx, actor, agentId);
+    await requireTaskInvocation(tx, actor, agentId);
     const savedCheck = bud
       ? (await privateTasksInstalled(tx))
         ? `g.built_in = 'bud'`
