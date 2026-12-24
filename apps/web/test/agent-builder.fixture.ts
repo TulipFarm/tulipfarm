@@ -188,6 +188,7 @@ export function agentBuilderFixture() {
       const setup = setups.get(policyAgent).setup;
       return answer({
         version: 1,
+        owningTeamId: setup.owningTeamId,
         enabled: true,
         grants: setup.policy.grants,
         personGrants: setup.policy.personGrants,

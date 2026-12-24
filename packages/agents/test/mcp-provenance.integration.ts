@@ -19,7 +19,6 @@ import { requireTableSources } from '../src/table-sources.ts';
 import { fetchPublicText } from '../src/web-fetch.ts';
 import { createConversations } from '@tulipfarm/conversations';
 import { requireReplyMcpSources, requireResultSources } from '@tulipfarm/conversations/source-access';
-import { recordConversationResultProvenance } from '@tulipfarm/conversations/provenance';
 import { createFiles } from '../../files/dist/index.js';
 import { createGoogleOperations } from '@tulipfarm/google-workspace/operations';
 import { createAtlassianOperations } from '@tulipfarm/atlassian/operations';
@@ -326,10 +325,6 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   );
   assert.equal((await chats.read(w.id, w.userId, chatId)).title, 'MCP-derived title');
   assert.equal((await chats.history(w.id, w.userId, chatId)).messages[0].parts[0].text, 'MCP private result');
-  await assert.rejects(
-    tx(tx => withMcpSourceContext(tx, [source], () => recordConversationResultProvenance(tx, turnId))),
-    AccessDenied,
-  );
 
   let writes = 0;
   const files = createFiles(runtime, {

@@ -800,14 +800,17 @@ seeded preview.
   not a selected answer. Render it as a small blue info badge;
   use a checked control and green row treatment for the actual selection.
 - Condense the idle composer while questions are pending. Restore tools on focus
-  without remounting the editor. Normal chat is a separate message, not an answer.
+  without remounting the editor. When the shown question accepts typed text, a
+  typed reply is its answer and the placeholder says so. Otherwise the reply is a
+  separate message. A reply never decides an approval.
   Remove routine request Details; keep recovery visible when needed.
 - Use one soft question-panel edge and faint answer separators. Keep request
   health below the panel only when needed, separate from the answer-action footer.
   A paused status check must not look like a paused workflow.
 - Group choices and the message composer with a 4px gap while a question is
-  pending. They share an input area, not a submission action. Follow the
-  decision-input principles.
+  pending. They share an input area. The composer submits an answer only when
+  the shown question accepts typed text; files and skills go as a separate
+  message, with a note below the composer. Follow the decision-input principles.
 - Keep Continue available for validation. Missing input shows an inline error
   and focuses the answer. External locks show their reason; uncertain writes
   retain the exact-response retry. Automatic status checks are not workflow runs.

@@ -205,6 +205,13 @@ export function usePendingQuestion() {
   return !!dock && dock.entries.length > 0 && !dock.collapsed;
 }
 
+export function useShownRequest(requestIds: readonly string[]) {
+  const dock = useContext(PendingQuestionsContext);
+  if (!dock) return null;
+  if (dock.activeId && requestIds.includes(dock.activeId)) return dock.activeId;
+  return dock.entries.filter(entry => requestIds.includes(entry.id)).at(-1)?.id ?? null;
+}
+
 export function useQuestionDockEntry(active: boolean, entry: QuestionDockEntry | null) {
   const dock = useContext(PendingQuestionsContext);
   const register = dock?.register;

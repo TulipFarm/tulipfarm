@@ -1,9 +1,11 @@
 import { Link } from '@tanstack/react-router';
 import { workspaceRoute } from '@/router';
+import { agentEditTabs, type AgentEditTab } from '@/features/agents/setup';
 import { Button } from '@tulipfarm/sprout/button';
 import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
 
+const tabName = (value: AgentEditTab) => agentEditTabs.find(tab => tab.value === value)?.label;
 const supportEmail = import.meta.env.VITE_SUPPORT_EMAIL;
 
 export function HelpPage() {
@@ -32,11 +34,14 @@ export function HelpPage() {
           <li>
             Review the agent draft in chat and save it. Saving stores the instructions; it does not turn the agent on.
           </li>
-          <li>An agent manager opens the agent’s Execution tab, turns on execution, and saves.</li>
+          <li>
+            An agent manager opens the agent’s advanced settings, turns on execution in the {tabName('execution')} tab,
+            and saves.
+          </li>
           <li>
             The agent manager activates the saved instructions. Later edits stay inactive until someone activates them.
           </li>
-          <li>The agent manager shares invoke access on the Access tab with you or one of your teams.</li>
+          <li>The agent manager shares invoke access with you or one of your teams in the {tabName('access')} tab.</li>
           <li>Start a task from the agent. Its setup checklist shows the next step and who must take it.</li>
         </ol>
         <p>
@@ -62,9 +67,9 @@ export function HelpPage() {
       <section className="max-w-prose space-y-3">
         <h2 className="text-lg font-medium">Who can see an agent or a file</h2>
         <p>
-          An agent’s Access tab lists each person and team it is shared with. Read lets them see it, invoke lets them
-          start tasks, edit lets them change its instructions, and manage lets them change access, execution, and
-          activation. Files added to your Knowledge stay private to you. Files added to a project are visible to
+          An agent’s {tabName('access')} tab lists each person and team it is shared with. Read lets them see it, invoke
+          lets them start tasks, edit lets them change its instructions, and manage lets them change access, execution,
+          and activation. Files added to your Knowledge stay private to you. Files added to a project are visible to
           everyone in that project. Being a workspace admin does not add access.
         </p>
       </section>
@@ -101,9 +106,10 @@ export function HelpPage() {
       <section className="max-w-prose space-y-3">
         <h2 className="text-lg font-medium">Files and integrations</h2>
         <p>
-          Personal chat files are stored for download. Tasks can read selected UTF-8 text, CSV, JSON, and Markdown files
-          up to 16,000 bytes. Personal Google accounts stay private; administrator workflow inputs have a different
-          audience and setup.
+          Personal chat files are stored for download. Tasks can read selected files up to 10 MB, including text, PDFs,
+          Office documents, and images. A long file may be cut to fit the model, and images depend on the model. Tasks
+          cannot read audio or video. Personal Google accounts stay private; administrator workflow inputs have a
+          different audience and setup.
         </p>
         <Button
           variant="outline"

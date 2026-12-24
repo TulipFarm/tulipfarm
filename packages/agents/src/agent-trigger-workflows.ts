@@ -10,12 +10,13 @@ import {
   type Work,
 } from '@tulipfarm/workflows/contracts';
 import type { GitHubSubscriptions } from '@tulipfarm/workflows/github-triggers';
-import { nextOccurrence } from '@tulipfarm/workflows/schedule';
+import { cronRunsCloserThan, nextOccurrence } from '@tulipfarm/workflows/schedule';
 import { afterCommit } from '@tulipfarm/workspace-storage/runtime';
 import { AccessDenied, uuidSchema, type HumanActor } from '@tulipfarm/access';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { AgentError } from './saved-contracts.ts';
 import {
+  agentTriggerMinimumMinutes,
   agentWorkflowTriggerId,
   storedAgentSetupDraftSchema,
   unattendedTrigger,
@@ -46,8 +47,6 @@ export function agentSetupTriggerId(workflowTriggerId: string) {
 
 export class LinkedWorkflowConflict extends Error {}
 
-export const agentTriggerMinimumMinutes = 30;
-
 function nextRun(trigger: Extract<Trigger, { kind: 'interval' | 'cron' }>, now: Date) {
   try {
     const occurrence = nextOccurrence(trigger, now);
@@ -63,15 +62,13 @@ export function previewAgentTriggerCadence(
   now = new Date(),
 ) {
   const scheduled = { ...trigger, id: trigger.kind };
-  const allowed =
+  const nextRunAt = nextRun(scheduled, now);
+  const tooClose =
     scheduled.kind === 'interval'
-      ? scheduled.minutes >= agentTriggerMinimumMinutes
-      : (() => {
-          const first = new Date(nextRun(scheduled, new Date('2024-01-01T00:00:00.000Z')));
-          return new Date(nextRun(scheduled, first)).getTime() - first.getTime() >= agentTriggerMinimumMinutes * 60000;
-        })();
-  if (!allowed) throw new AgentError('task-schedule-interval', 400);
-  return { trigger, nextRunAt: nextRun(scheduled, now) };
+      ? scheduled.minutes < agentTriggerMinimumMinutes
+      : cronRunsCloserThan(scheduled, agentTriggerMinimumMinutes, now);
+  if (tooClose) throw new AgentError('task-schedule-interval', 400);
+  return { trigger, nextRunAt };
 }
 
 export function requireAgentTriggerCadence(trigger: AgentTrigger) {

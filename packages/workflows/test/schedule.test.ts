@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { calendarOccurrences, missedOccurrences, nextCronOccurrences, nextOccurrence } from '../src/schedule.ts';
+import {
+  calendarOccurrences,
+  cronRunsCloserThan,
+  missedOccurrences,
+  nextCronOccurrences,
+  nextOccurrence,
+} from '../src/schedule.ts';
 import { triggerVariantSchema } from '../src/contracts.ts';
 
 test('cron uses IANA timezones and skips missed occurrences instead of replaying a backlog', () => {
@@ -24,6 +30,37 @@ test('cron uses IANA timezones and skips missed occurrences instead of replaying
   );
   assert.throws(() => nextOccurrence({ kind: 'cron', expression: '0 25 * * *', timezone: 'UTC' }, new Date()));
   assert.throws(() => nextOccurrence({ kind: 'cron', expression: '0 9 * * *', timezone: 'Not/AZone' }, new Date()));
+});
+
+test('the shortest gap between any two runs decides how close a cron schedule runs', () => {
+  const from = new Date('2026-12-24T00:00:00.000Z');
+  const close = (expression, timezone = 'UTC') => cronRunsCloserThan({ expression, timezone }, 30, from);
+  for (const expression of [
+    '*/10 * * * *',
+    '5,50 * * * *',
+    '0,31,59 9 * * *',
+    '0,45 9-10 * * 1',
+    '0,45 0,23 * * *',
+    '0,45 0,23 1,31 * *',
+    '0,45 0,23 28,29 2 *',
+    '0,45 0,23 1 * 1',
+  ])
+    assert.equal(close(expression), true, expression);
+  for (const expression of [
+    '*/30 * * * *',
+    '5,35 * * * *',
+    '0 * * * *',
+    '0 9 * * 1-5',
+    '0,45 9,11 * * *',
+    '0,45 0,23 * * 1',
+    '0,45 0,23 1 * *',
+    '0,30 0,23 * * *',
+  ])
+    assert.equal(close(expression), false, expression);
+  assert.equal(close('0,45 1,3 * * *', 'America/New_York'), true, 'clocks going forward join 1:45 and 3:00');
+  assert.equal(close('0,45 1,3 * * *'), false);
+  assert.equal(close('0,45 9,11 * * *', 'America/New_York'), false);
+  assert.equal(close('*/30 * * * *', 'Australia/Lord_Howe'), false);
 });
 
 test('calendar expansion preserves interval phase, half-open boundaries and explicit truncation', () => {

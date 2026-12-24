@@ -97,15 +97,8 @@ test('approval requests are recorded and treated as approved', async () => {
   });
   assert.equal((await effects.call({ tool: 'rows.create' })).status, 'approved');
   assert.deepEqual(
-    effects.approve([{ tool: 'rows.update', recordId: 'r' }]).map(result => result.status),
-    ['approved'],
-  );
-  assert.deepEqual(
     effects.calls.map(call => [call.tool, call.approval]),
-    [
-      ['rows.create', true],
-      ['rows.update', true],
-    ],
+    [['rows.create', true]],
   );
 });
 

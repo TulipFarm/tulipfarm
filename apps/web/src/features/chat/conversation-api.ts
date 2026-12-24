@@ -251,29 +251,31 @@ export type ConversationPart =
 export type CompactionDetail = z.infer<typeof compactionDetailSchema>;
 export type CompactionPart = z.infer<typeof compactionPartSchema>;
 export type MaintenanceView = z.infer<typeof maintenanceViewSchema>;
+export type SendCommand = {
+  kind: 'send';
+  chatId: string;
+  commandId: string;
+  messageId: string;
+  model?: string;
+  planConnectionId?: string;
+  parts: ConversationPart[];
+  timeZone?: string;
+  mode?: ConversationTurnMode;
+  code?: CodeSessionStartInput;
+  app?: {
+    appId?: string;
+    title?: string;
+    visibility?: 'private' | 'public';
+    harness?: 'claude-code' | 'codex' | 'copilot' | 'pi';
+  };
+};
 export type ConversationCommand =
   | ({ kind: 'draft-decision'; chatId: string; draftId: string } & z.infer<typeof draftDecisionSchema>)
-  | InteractionCommand
+  | Exclude<InteractionCommand, { kind: 'answer' }>
+  | (Extract<InteractionCommand, { kind: 'answer' }> & { otherwise?: SendCommand | null })
   | { kind: 'create'; chatId: string; commandId: string; projectId?: string | null; agentId?: string | null }
   | { kind: 'move'; chatId: string; commandId: string; projectId: string }
-  | {
-      kind: 'send';
-      chatId: string;
-      commandId: string;
-      messageId: string;
-      model?: string;
-      planConnectionId?: string;
-      parts: ConversationPart[];
-      timeZone?: string;
-      mode?: ConversationTurnMode;
-      code?: CodeSessionStartInput;
-      app?: {
-        appId?: string;
-        title?: string;
-        visibility?: 'private' | 'public';
-        harness?: 'claude-code' | 'codex' | 'copilot' | 'pi';
-      };
-    }
+  | SendCommand
   | ({ kind: 'layout-action'; chatId: string; commandId: string; replyId: string } & Omit<
       LayoutActionRequest,
       'commandId'
