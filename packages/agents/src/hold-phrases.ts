@@ -35,13 +35,18 @@ const beforeActing = String.raw`(?:first(?=\s*(?:[.,;:!?)]|$)|\s+(?:and|then|bef
 const aLook = String.raw`(?:(?:take|have|get)\s+)?a\s+(?:quick\s+|closer\s+|good\s+)?look`;
 const inspect = String.raw`(?:see|review|check|read|look|approve|confirm|${aLook})`;
 
+const waived = String.raw`\b(?:no\s+need(?:\s+for\s+you)?\s+to|needn['’]t|(?:don['’]t|do\s+not|never)(?:\s+(?:need|have|bother)(?:\s+to)?)?)\s+`;
+const joinedAsk = String.raw`(?:[,;]\s*|\b(?:and|but)\s+)(?:please\s+)?ask\s+before\s+`;
+const askBeforeAnyChange = new RegExp(String.raw`${joinedAsk}(?:you\b|\w+ing\b)`, 'i');
+
 const waitForPerson = new RegExp(
   [
     String.raw`\blet\s+(?:me|us)\s+${aLook}\b[^.!?\n]*\b${beforeActing}`,
     String.raw`\bI(?:['’]d|\s+would)?\s+(?:want|need|like)\s+(?:to\s+)?${aLook}\b[^.!?\n]*\b${beforeActing}`,
-    String.raw`\b(?:I(?:['’]ll|\s+will)|(?:can|could|may)\s+(?:I|we))\s+${inspect}\b[^.!?\n]*\b${beforeActing}`,
-    String.raw`\brun\s+(?:it|this|that|them|the\s+[\w-]+)\s+(?:by|past)\s+(?:me|us)\b`,
-    String.raw`(?:^|[.,;!?\n]\s*|\b(?:and|but)\s+)(?:please\s+)?ask\s+before\s+(?:you\b|\w+ing\b)`,
+    String.raw`\b(?:I(?:['’]ll|\s+will)|(?:can|could|may)\s+(?:I|we))\s+${inspect}\b[^.!?\n,;]*\b${beforeActing}`,
+    String.raw`(?<!${waived})\brun\s+(?:it|this|that|them|the\s+[\w-]+)\s+(?:by|past)\s+(?:me|us)\b`,
+    String.raw`(?:^|[.!?\n]\s*)(?:please\s+)?ask\s+before\s+(?:you\b|\w+ing\b)`,
+    String.raw`${joinedAsk}(?:you\s+)?(?:creat|sav|build|mak|apply|activat)\w*\b`,
     String.raw`\b(?:let\s+(?:me|us)\s+(?:see|review|check|read|look|approve|confirm)|(?:wait|hold)\s+for\s+(?:me|my)|(?:check|confirm)\s+with\s+(?:me|us)|ask\s+(?:me|us)\s+(?:first|before)|for\s+(?:my|our)\s+(?:review|approval|confirmation))\b`,
     String.raw`\b(?:show|send|give|tell)\s+(?:me|us|it\s+to\s+me)\b[^.!?\n]*\b${beforeActing}`,
     String.raw`\bI(?:['’]d|\s+would)?\s+(?:want|need|like|have)\s+to\s+(?:see|review|check|read|look|approve|confirm)\b[^.!?\n]*\b${beforeActing}`,
@@ -105,6 +110,7 @@ const waitsForPerson = (text: string) => {
   const own = withoutBuiltBehavior(spoken(text));
   return (
     waitForPerson.test(own) ||
+    (!builtKind.test(text) && askBeforeAnyChange.test(own)) ||
     conditionalApprovalPhrase.test(
       own
         .replace(checkedInOrOut, ' ')

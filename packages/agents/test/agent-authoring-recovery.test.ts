@@ -121,6 +121,49 @@ for (const [decision, status] of [
     }
   });
 
+for (const [settled, status, instruction] of [
+  ['accepted', 'applied', /save finished/],
+  ['failed', 'failed', /did not finish/],
+  ['preparing', 'saving', /still being saved/],
+])
+  test(`a draft confirmed in chat reports its ${settled} save only after checking it`, async t => {
+    const draftId = '55555555-5555-4555-8555-555555555555';
+    const command = { commandId: member, agentId, status: 'preparing', savedRevision: null };
+    const executed = [];
+    const { result, requests } = await replay(
+      t,
+      [{ calls: [use('drafts.decide', { draftId, decision: 'save' })] }, { text: 'Here is where the agent stands.' }],
+      async call => {
+        executed.push(call.tool);
+        if (call.tool !== 'agents.status')
+          return {
+            draftId,
+            decision: 'save',
+            status: 'applied',
+            outcome: { kind: 'agent', receipt: command },
+            url: `/sample/agents/${agentId}`,
+            instruction: 'The pending card has been applied.',
+          };
+        assert.deepEqual(call, { tool: 'agents.status', commandId: member, setup: false });
+        if (settled === 'preparing' || executed.length < 3) return command;
+        return { ...command, status: settled, savedRevision: settled === 'accepted' ? revision : null };
+      },
+      {
+        messages: [{ role: 'user', text: 'Save it. Do not activate it.' }],
+        completion: { status: 'completed', reason: 'Reported.' },
+        builtinSkills: [],
+      },
+    );
+    assert.equal(executed.filter(tool => tool === 'drafts.decide').length, 1);
+    assert.ok(executed.filter(tool => tool === 'agents.status').length >= 2);
+    const shown = requests[1].messages.find(message => message.role === 'tool').content;
+    const seen = JSON.parse(shown.slice(shown.indexOf('{')));
+    assert.equal(seen.status, status);
+    assert.equal(seen.outcome.receipt.status, settled);
+    assert.match(seen.instruction, instruction);
+    assert.match(result.text, /where the agent stands/);
+  });
+
 test('activation follows the original setup past definition acceptance without another write', async t => {
   const setup = {
     commandId: '33333333-3333-4333-8333-333333333333',
@@ -406,9 +449,10 @@ test('one validation repair remains after forced context and draft preparation',
   assert.equal(requests.length, 5);
 });
 
-test('a missing progress label and empty limits do not spend the one draft repair', async t => {
+test('a missing progress label does not spend the one draft repair', async t => {
   const input = draftInput();
   input.setup.scope = [{ assetId: agentId, permissions: ['table.row.read'] }];
+  input.setup.limits = input.setup.scope;
   const unlabelled = (tool, args = {}) => {
     const call = use(tool, args);
     delete call.input.activity;
@@ -437,6 +481,7 @@ test('a missing progress label and empty limits do not spend the one draft repai
 
 for (const [name, agent, limits] of [
   ['partial limits on a new agent', 'new', [{ assetId: member, permissions: ['table.row.read'] }]],
+  ['empty limits on a new agent', 'new', []],
   ['empty limits on an existing agent', { id: agentId, savedRevision: revision }, []],
 ])
   test(`${name} are returned for correction instead of being widened`, async t => {

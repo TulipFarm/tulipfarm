@@ -365,6 +365,42 @@ function draftTarget(input: unknown) {
   return target.data.agent === 'new' ? 'new' : target.data.agent.id;
 }
 
+const saveCheckDelays = [0, 2000, 4000, 6000];
+const activationCheckDelays = [0, 2000, 4000, 4000, 5000, 5000, 10000, 10000, 10000, 10000];
+const confirmedAgentSaveSchema = z.looseObject({
+  status: z.literal('applied'),
+  outcome: z.object({
+    kind: z.literal('agent'),
+    receipt: agentCommandStatusSchema,
+    setupReceipt: agentSetupReceiptSchema.optional(),
+  }),
+});
+const confirmedSaveOutcome = (
+  status: z.infer<typeof agentCommandStatusSchema>['status'] | z.infer<typeof agentSetupReceiptSchema>['status'],
+  saved: boolean,
+) => {
+  if (status === 'active')
+    return { status: 'applied', instruction: 'The agent is saved and active. Confirm that and link to it.' };
+  if (status === 'saved' || status === 'accepted')
+    return { status: 'applied', instruction: 'The save finished. Confirm that and link to the agent.' };
+  if (status === 'preparing')
+    return {
+      status: 'saving',
+      instruction:
+        'The agent is still being saved. Say that it is still saving and that its card shows the result. Do not say it is saved.',
+    };
+  return saved
+    ? {
+        status,
+        instruction:
+          'The agent instructions were saved, but setup is incomplete. Explain that, link to the agent and do not claim it is active.',
+      }
+    : {
+        status: 'failed',
+        instruction: 'The save did not finish. Tell the person and do not claim the agent was saved.',
+      };
+};
+
 export async function inferWithTools(
   route: InferenceRoute,
   messages: readonly ChatTurn[],
@@ -389,8 +425,8 @@ export async function inferWithTools(
   const latest = [...messages].reverse().find(turn => turn.role === 'user');
   const sourceTurns = sourceMessages.map(textTurn);
   const buildRequested = asksToBuild(sourceTurns);
-  const rowReviewAllowed =
-    buildRequested !== 'only' && (tools?.permissionMode !== 'auto' || Boolean(draftFirstRequest(sourceTurns)));
+  const lookFirst = Boolean(draftFirstRequest(sourceTurns));
+  const rowReviewAllowed = buildRequested !== 'only' && (tools?.permissionMode !== 'auto' || lookFirst);
   let rowReviewCandidate = rowReviewAllowed ? rowReviewPrefilter(sourceTurns) : undefined;
   let request = rowReviewCandidate ?? (latest ? textTurn(latest).text : '');
   let rowReviewRequested = false;
@@ -846,9 +882,7 @@ export async function inferWithTools(
       const command = save.setupReceipt ?? save.receipt;
       pendingSave = undefined;
       const activationId = save.setupReceipt?.activationId;
-      const delays = activationId
-        ? [0, 2000, 4000, 4000, 5000, 5000, 10000, 10000, 10000, 10000]
-        : [0, 2000, 4000, 6000];
+      const delays = activationId ? activationCheckDelays : saveCheckDelays;
       if (activationId) report('tool', 'Activating agent');
       for (const delay of delays) {
         if (calls >= toolCallLimit) break;
@@ -2005,6 +2039,7 @@ export async function inferWithTools(
                 browser: tools?.browser ?? false,
                 permissionMode: tools?.permissionMode,
                 rowReviewHeld: Boolean(rowReviewCandidate),
+                lookFirst,
                 personalMemory,
                 inventory,
                 request: matchRequest,
@@ -3143,6 +3178,33 @@ export async function inferWithTools(
       error,
       providerId: call.providerId,
     });
+    const finishConfirmedSave = async (call: FrameworkCall, value: unknown) => {
+      if (call.tool !== 'drafts.decide' || call.decision === 'dismiss') return value;
+      const confirmed = confirmedAgentSaveSchema.safeParse(value).data;
+      if (!confirmed) return value;
+      const { receipt, setupReceipt } = confirmed.outcome;
+      let command = setupReceipt ?? receipt;
+      const { commandId, agentId } = command;
+      const activationId = setupReceipt?.activationId;
+      for (const delay of activationId ? activationCheckDelays : saveCheckDelays) {
+        if (command.status !== 'preparing' || calls >= toolCallLimit) break;
+        if (delay) await sleep(delay, undefined, { signal: tools?.signal });
+        tools?.signal?.throwIfAborted();
+        calls++;
+        const checked = await execute(
+          { tool: 'agents.status', commandId, setup: Boolean(setupReceipt) },
+          activationId ? 'Checking activation status' : 'Checking agent status',
+        );
+        const current = (setupReceipt ? agentSetupReceiptSchema : agentCommandStatusSchema).safeParse(checked).data;
+        if (!current || current.commandId !== commandId || current.agentId !== agentId) break;
+        command = current;
+      }
+      return {
+        ...confirmed,
+        ...confirmedSaveOutcome(command.status, Boolean(command.savedRevision)),
+        outcome: { kind: 'agent', ...(setupReceipt ? { setupReceipt: command } : { receipt: command }) },
+      };
+    };
     const executedResult = (native: NativeCall, call: FrameworkCall, value: unknown): ToolResult => {
       fileJob.record(call, value);
       if (call.tool === 'plans.create')
@@ -3647,7 +3709,10 @@ export async function inferWithTools(
           continue;
         }
         const { value, shown } = toolResultImages(
-          await execute(entry.call, entry.activity, entry === narrated ? narration : undefined),
+          await finishConfirmedSave(
+            entry.call,
+            await execute(entry.call, entry.activity, entry === narrated ? narration : undefined),
+          ),
         );
         const waiting = mcpExecutionResultSchema.safeParse(value);
         if (waiting.success && waiting.data.kind === 'waiting') throw new Error('mcp-wait-not-persisted');

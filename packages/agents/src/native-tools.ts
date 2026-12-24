@@ -104,7 +104,6 @@ function draftArguments(value: unknown, context?: AgentDraftContext) {
   if (object(input.setup)) {
     const setup = { ...input.setup };
     for (const key of ['prompt', 'runLimits']) if (setup[key] === null) delete setup[key];
-    if (value.agent === 'new' && Array.isArray(setup.limits) && !setup.limits.length) setup.limits = setup.scope;
     input.setup = setup;
     for (const key of ['expectedWorkflowRevision', 'expectedWorkflowGeneration'] as const)
       if (input[key] === undefined && context) input[key] = context[key];
