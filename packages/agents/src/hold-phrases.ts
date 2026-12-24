@@ -42,6 +42,8 @@ const waitForPerson = new RegExp(
   'i',
 );
 
+const personChecks = String.raw`(?<!\bsend\w*\b[^.!?\n]{0,80})(?<!(?:\b(?:no|not|never|without)|n['’]t)\b[^.!?\n,;]{0,60})(?<!\b(?:eas|hard|simpl|quick|fast|clear|better|long|enough|necessary|needed|required)\w*\s+)\bfor\s+(?:me|us)\s+to\s+(?:review|check|approve|confirm|look\s+(?:at|over))(?:\s+(?:it|this|that|them|these|those))?`;
+
 const preview = new RegExp(
   [
     String.raw`(?:^|[.!?\n]\s*)(?:please\s+)?(?:preview|dry[\s-]run)\b`,
@@ -52,6 +54,8 @@ const preview = new RegExp(
     String.raw`\b(?:don['’]t|do\s+not)\s+(?:save|create|publish|apply|commit|persist|add|insert|update|change|delete|build|make)\b[^.!?\n,]*\byet\b`,
     String.raw`\b(?:review|approve|confirm)\s+(?:it|this|that)\s+(?:first|before)\b`,
     String.raw`(?<!\bsend\w*\b[^.!?\n]{0,80})\bfor\s+(?:review|approval|confirmation)(?=\s+first\b|\s*(?:[.,!]|$))`,
+    String.raw`${personChecks}(?=\s*(?:[.,;:!?)]|$)|\s+(?:first|before|and|then|so)\b)`,
+    String.raw`\b(?:draft|prepare|propose|rows?|records?|entries)\b[^.!?\n]*${personChecks}(?=\s+(?:in|on|to)\b)`,
   ].join('|'),
   'i',
 );

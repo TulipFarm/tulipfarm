@@ -47,7 +47,9 @@ import { chatToolCallLimit } from '@tulipfarm/conversations/contracts';
 import { newTableVisibility } from './table-proposals.ts';
 import { reviewCardReference, type ReviewCardReference, type ReviewCardState } from '@tulipfarm/conversations/results';
 import {
+  asksToChangeFields,
   draftFirstRequest,
+  mentionsFieldChange,
   mentionsTable,
   rowReviewMatches,
   asksToBuild,
@@ -382,8 +384,11 @@ export async function inferWithTools(
   const latest = [...messages].reverse().find(turn => turn.role === 'user');
   const sourceTurns = sourceMessages.map(textTurn);
   const buildRequested = asksToBuild(sourceTurns);
-  const rowReviewAllowed =
-    buildRequested !== 'only' && (tools?.permissionMode !== 'auto' || Boolean(draftFirstRequest(sourceTurns)));
+  let fieldsOnly = asksToChangeFields(sourceTurns);
+  let rowReviewAllowed =
+    buildRequested !== 'only' &&
+    !fieldsOnly &&
+    (tools?.permissionMode !== 'auto' || Boolean(draftFirstRequest(sourceTurns)));
   let rowReviewCandidate = rowReviewAllowed ? rowReviewPrefilter(sourceTurns) : undefined;
   let request = rowReviewCandidate ?? (latest ? textTurn(latest).text : '');
   let rowReviewRequested = false;
@@ -733,7 +738,10 @@ export async function inferWithTools(
     if (rowReviewRequested && !rowReviewMade() && !rowReviewClarification(text, items)) {
       const written = writtenRows(items);
       const held = heldBackWrites(items)[0];
-      const otherCard = otherCardInReply(items);
+      const otherCard =
+        otherCardInReply(items) ||
+        (mentionsFieldChange(request) &&
+          reviewStates.some(state => state.status === 'pending' && state.reference.kind === 'table'));
       return completeReply(
         held
           ? [written, heldBackReply(held, request)].filter(Boolean).join(' ')
@@ -1821,6 +1829,20 @@ export async function inferWithTools(
             noteSkillPreload('chat', dedupedOfficial, matchedIds, ordered);
           }
         }
+        if (
+          !fieldsOnly &&
+          inventory &&
+          asksToChangeFields(
+            sourceTurns,
+            inventory.tables.map(table => table.name),
+          )
+        ) {
+          fieldsOnly = true;
+          rowReviewAllowed = false;
+          rowReviewCandidate = undefined;
+          rowReviewIntentChecked = true;
+          request = fileRequest;
+        }
         if (rowReviewAllowed && !rowReviewCandidate) {
           rowReviewCandidate = rowReviewPrefilter(
             sourceTurns,
@@ -2700,8 +2722,8 @@ export async function inferWithTools(
         };
       if (tableCheckNeeded) {
         if (intentChecked) {
-          rowWriteRequested = checked.rowWriteRequested === true;
-          smallRowBatchRequested = checked.smallRowBatchRequested === true;
+          rowWriteRequested = !fieldsOnly && checked.rowWriteRequested === true;
+          smallRowBatchRequested = !fieldsOnly && checked.smallRowBatchRequested === true;
         }
         const correction = localCorrection ?? tableStateUnchecked;
         if (correction) checked = { ...checked, ...correction };

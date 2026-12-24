@@ -167,6 +167,14 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- When you ask Bud to change a table's fields and show you the change first,
+  such as making a field unique, the chat now ends with the card for that change
+  or a reply about it. It used to end by saying no review card could be prepared
+  and no rows were changed.
+- "Draft three rows for me to review" now makes a card in Auto mode too, and
+  nothing is saved until you approve it. Auto mode did not count "for me to
+  review", "for me to check" or "for me to approve" as a request to wait, so Bud
+  could add the rows directly or say it couldn't make a card.
 - Agent runs record what every task tool returns. A task an agent created,
   changed, commented on or read was saved or found, but the run showed the step
   as failed and the agent never saw the result.

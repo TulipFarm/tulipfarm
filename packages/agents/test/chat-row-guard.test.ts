@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { earlierRowWrites, namesTable, waitingCardChange } from '../src/chat-row-guard.ts';
-import { asksToBuild, draftFirstRequest, rowReviewPrefilter } from '../src/row-review-request.ts';
+import { asksToBuild, asksToChangeFields, draftFirstRequest, rowReviewPrefilter } from '../src/row-review-request.ts';
 
 test('row review prefilter needs row context, including a known table name', () => {
   for (const text of ['Review my quarterly plan.', 'Draft an email.', 'Look up the weather.', 'Check my calendar.'])
@@ -100,6 +100,41 @@ test('building something that changes rows later is told apart from asking for r
     'Update the app status in Quotes and show me first.',
   ])
     assert.equal(kind(text), undefined, text);
+});
+
+test('changing the fields of a table is told apart from changing its rows', () => {
+  const fields = text => asksToChangeFields([{ role: 'user', text }], ['Customers', 'Order items']);
+  for (const text of [
+    'Make Name unique in the Customers table. Show me the change for review first.',
+    'Make Name and Email required in Customers, and let me review it first.',
+    'Make Name unique in Customers so no two rows share a name. Show me first.',
+    'Name must be unique in Customers. Do not change any rows. Show me before you save it.',
+    'Don’t allow duplicate names in Customers. Show me the change first.',
+    'Make Name unique in Order items. Show me the change for review first.',
+    'Add a Phone field to Customers for my review.',
+    'Add a column called Region to Customers, but don’t save it until I approve.',
+    'Rename the Name field in Customers to Company, and show me the draft first.',
+    'Remove the Fax column from Customers after I approve.',
+    'Change the Status column in Customers to a choice field. Show me first.',
+    'Add High to the Priority options in Customers for my review.',
+    'Rename the Customers table to Clients, but show me first.',
+  ])
+    assert.equal(fields(text), true, text);
+  for (const text of [
+    'Draft three rows for me to review in Customers.',
+    'Set Status to Required for Harbour Foods in Customers. Show me first.',
+    'Change the Status field to Done for Harbour Foods in Customers. Show me first.',
+    'Remove the duplicates from Customers, but show me first.',
+    'Add Harbour Foods to Customers for my review.',
+    'Remove Harbour Foods from the Name column in Customers. Show me first.',
+    'Make Name unique in Customers and add Harbour Foods. Show me first.',
+    'Make Name unique in Customers, then set the status of Harbour Foods to Done for my review.',
+    'Add a Region field to Customers and fill it in for each customer. Show me first.',
+    'Make Name unique in Customers. Also draft three rows for me to review.',
+    'Add a unique name to every row in Customers for my review.',
+    'Add a Region field to Customers with the value North for all customers. Show me first.',
+  ])
+    assert.equal(fields(text), false, text);
 });
 
 test('only the immediately preceding unbacked assistant proposal continues a row review', () => {
