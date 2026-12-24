@@ -32,7 +32,7 @@ export async function actorDirectory(tx: AgentTransaction, actor: HumanActor): P
         `SELECT a.id,a.display_name AS name,${await agentInvocationPredicate(tx, 'a', '$1::uuid')} AS available
           FROM ${relation(tx, 'tf_agents')} a
           WHERE ${await runnableAgentPredicate(tx, 'a')} AND a.enabled
-          ORDER BY ${builtInColumn ? `(a.built_in = 'bud') DESC,` : ''}lower(a.display_name),a.id`,
+          ORDER BY ${builtInColumn ? `(a.built_in IS NOT DISTINCT FROM 'bud') DESC,` : ''}lower(a.display_name),a.id`,
         [actor.membershipId],
       )
     ).rows,

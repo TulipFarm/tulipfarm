@@ -299,6 +299,24 @@ try {
   await page.getByRole('button', { name: 'New task', exact: true }).click();
   await page.getByRole('dialog', { name: 'New task' }).waitFor();
   assert.equal(page.url(), before, 'New task stays on the current page');
+
+  let directoryDown = true;
+  await page.route('**/actors', route =>
+    directoryDown ? route.fulfill({ status: 503, json: { error: 'actors-unavailable' } }) : route.fallback(),
+  );
+  await page.goto(`${origin}/acme/tasks`);
+  await page.evaluate(() => indexedDB.databases().then(all => all.forEach(db => indexedDB.deleteDatabase(db.name))));
+  await page.reload();
+  await page.getByRole('button', { name: 'New task', exact: true }).click();
+  const composer = page.getByRole('dialog', { name: 'New task' });
+  await composer.getByRole('button', { name: 'Assignee: Assignee' }).click();
+  await page.getByText('People and agents could not be loaded.').waitFor();
+  await captureBuilderScreenshot(page, 'assignee-load-failed');
+  directoryDown = false;
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.getByRole('option', { name: teammate.name, exact: true }).first().click();
+  await composer.getByRole('button', { name: `Assignee: ${teammate.name}` }).waitFor();
+  await captureBuilderScreenshot(page, 'assignee-recovered');
   assert.deepEqual(errors, [], 'No browser runtime errors');
   console.log('Tasks board moves cards by meaning and refuses the rest.');
 } catch (error) {

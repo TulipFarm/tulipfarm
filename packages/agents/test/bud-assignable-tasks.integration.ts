@@ -65,6 +65,43 @@ async function setup(t: test.TestContext) {
   };
 }
 
+test('an agent the person cannot run is listed as unavailable without failing the directory', async t => {
+  const { runtime, workspace, query, s } = await setup(t);
+  const agentId = randomUUID();
+  const revision = 'a'.repeat(40);
+  const definitionRevision = 'b'.repeat(64);
+  await query(`INSERT INTO ${s}.tf_agents(id,enabled,display_name) VALUES($1,true,'Unshared agent')`, [agentId]);
+  await query(`INSERT INTO ${s}.tf_agent_definitions(agent_id,revision,definition) VALUES($1,$2,'{}')`, [
+    agentId,
+    definitionRevision,
+  ]);
+  const command = randomUUID();
+  await query(
+    `INSERT INTO ${s}.tf_agent_commands(id,agent_id,membership_id,user_id,request_id,input) VALUES($1,$2,$3,$4,$5,'{}')`,
+    [command, agentId, workspace.membershipId, workspace.userId, randomUUID()],
+  );
+  await query(
+    `INSERT INTO ${s}.tf_soul_revisions(revision,agent_command_id,bundle_key,bundle_sha256) VALUES($1,$2,'k','s')`,
+    [revision, command],
+  );
+  await query(
+    `INSERT INTO ${s}.tf_agent_saved_revisions(agent_id,soul_revision,definition_revision,projection) VALUES($1,$2,$3,'{}')`,
+    [agentId, revision, definitionRevision],
+  );
+  await query(`UPDATE ${s}.tf_agents SET saved_revision=$2 WHERE id=$1`, [agentId, revision]);
+  const read = async () =>
+    (await createActorDirectory(runtime).read(workspace.id, workspace.userId, commonCompatibility)).agents;
+  assert.deepEqual(await read(), [
+    { id: budAgentId, name: 'Bud', available: true },
+    { id: agentId, name: 'Unshared agent', available: false },
+  ]);
+  await query(`INSERT INTO ${s}.tf_agent_person_grants(agent_id,membership_id,permission) VALUES($1,$2,'invoke')`, [
+    agentId,
+    workspace.membershipId,
+  ]);
+  assert.equal((await read()).find(agent => agent.id === agentId)?.available, true);
+});
+
 test('built-in Bud is assignable, starts runs without saved-agent setup, and stays out of saved agents list', async t => {
   const { runtime, workspace, tableId, tableRevision, tables } = await setup(t);
   const actors = createActorDirectory(runtime);

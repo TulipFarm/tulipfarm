@@ -21,7 +21,9 @@ export function definitionGrantPredicate(
 }
 
 async function builtInBudPredicate(tx: AuthorizationTransaction, alias: string) {
-  return (await relationInstalled(tx.client, table(tx, 'tf_private_tasks'))) ? `${alias}.built_in='bud'` : 'FALSE';
+  return (await relationInstalled(tx.client, table(tx, 'tf_private_tasks')))
+    ? `${alias}.built_in IS NOT DISTINCT FROM 'bud'`
+    : 'FALSE';
 }
 
 export async function runnableAgentPredicate(tx: AuthorizationTransaction, alias: string) {
