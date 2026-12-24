@@ -19,7 +19,7 @@ import {
   withRemoteSourceCheckMemo,
   withoutGitHubSourcesBefore,
 } from '@tulipfarm/access';
-import { agentDefinitionSchema, recordConflict, scopeSchema, toolResultSchema } from './contracts.ts';
+import { agentDefinitionSchema, scopeSchema, toolResultSchema } from './contracts.ts';
 import { frameworkCallSchema } from './tools-catalog.ts';
 import { effectiveAgentScope, unavailableTableMessage } from './data-scope.ts';
 import { agentModelInputSchema, DecisionParseError, modelDecisionSchema, parseModelDecision } from './model.ts';
@@ -51,7 +51,6 @@ export type { BrowserMeter } from './browser-tools.ts';
 import type { SkillExecutionFactory } from './skill-execution.ts';
 import { createAgentTasks } from './tasks.ts';
 import { createTaskApprovals } from './task-approvals.ts';
-import { TaskRecordConflict } from './task-approval-contracts.ts';
 import { boundRuntime, lockTask, taskOutputAllowed } from './task-approval-gate.ts';
 import { resolveRunProcedures, createWorkspaceSkills } from './workspace-skills.ts';
 import { matchingProcedure } from './skill-learning.ts';
@@ -1665,8 +1664,6 @@ export function createTaskRuntime(
           }
           let persistedDecision = decision;
           let callId: string | null = null,
-            proposalId: string | null = null,
-            conflicted = false,
             incomplete = false;
           if (decision.kind === 'tool') {
             if (!taskReadAdmitted(c.definition, decision.call)) throw new AccessDenied();
@@ -1729,48 +1726,6 @@ export function createTaskRuntime(
               calls.push({ ...selected, id });
             }
             persistedDecision = { ...decision, calls };
-          } else if (decision.kind === 'propose') {
-            if (c.task.toolCalls + decision.calls.length > c.task.limits.toolCalls) {
-              await failGeneration(tx, generation, 'tool-limit');
-              await pause(
-                tx,
-                taskId,
-                c.task.generation,
-                'limit.toolCalls',
-                'The proposed batch exceeds the remaining tool limit. Increase the limit before continuing.',
-              );
-              return;
-            }
-            try {
-              const proposal = await createTaskApprovals(c.local).propose(workspaceId, c.owner.userId, taskId, {
-                requestId: claim.attempt.id,
-                generation: c.task.generation,
-                calls: decision.calls,
-              });
-              proposalId = proposal.id;
-              await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_tasks')} SET status=$2 WHERE id=$1`, [
-                taskId,
-                (await isAutoMode(tx)) ? 'pending' : 'waiting-approval',
-              ]);
-            } catch (error) {
-              if (!(error instanceof TaskRecordConflict)) throw error;
-              conflicted = true;
-              const sequence = z
-                .number()
-                .parse(
-                  (
-                    await tx.client.query(
-                      `SELECT COALESCE(max(sequence)+1,0)::integer AS sequence FROM ${relation(tx, 'tf_agent_tool_calls')} WHERE run_id=$1`,
-                      [c.runId],
-                    )
-                  ).rows[0]?.sequence,
-                );
-              for (const [n, index] of error.calls.entries())
-                await tx.client.query(
-                  `INSERT INTO ${relation(tx, 'tf_agent_tool_calls')} (id,run_id,sequence,call,status,result) VALUES ($1,$2,$3,$4,'failed',$5)`,
-                  [randomUUID(), c.runId, sequence + n, decision.calls[index], recordConflict],
-                );
-            }
           } else {
             if (
               decision.kind === 'answer' &&
@@ -1810,19 +1765,12 @@ export function createTaskRuntime(
           if (outputBlocked && decision.kind === 'answer') {
             persistedDecision = { ...decision, text: finalMessageText };
           }
-          if (!conflicted) await message(tx, taskId, c.task.generation, finalMessageText, claim.reads);
+          await message(tx, taskId, c.task.generation, finalMessageText, claim.reads);
           if (incomplete && !continuing)
             await pause(tx, taskId, c.task.generation, recordsTaskFailure(tx) ? 'decision' : 'model', rejectedPause);
           await tx.client.query(
-            `UPDATE ${relation(tx, 'tf_agent_task_steps')} SET decision=$3,call_id=$4,proposal_id=$5,completed=$6 WHERE run_id=$1 AND step=$2 AND decision IS NULL`,
-            [
-              c.runId,
-              claim.step,
-              JSON.stringify(persistedDecision),
-              callId,
-              proposalId,
-              decision.kind === 'answer' || conflicted,
-            ],
+            `UPDATE ${relation(tx, 'tf_agent_task_steps')} SET decision=$3,call_id=$4,completed=$5 WHERE run_id=$1 AND step=$2 AND decision IS NULL`,
+            [c.runId, claim.step, JSON.stringify(persistedDecision), callId, decision.kind === 'answer'],
           );
           await recordWinner(tx, generation, claim.attempt);
           await tx.client.query('RELEASE SAVEPOINT task_decision');

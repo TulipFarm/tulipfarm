@@ -23,7 +23,7 @@ const taskNextSteps: Record<TaskSummary['status'], string> = {
   pending: 'The agent is working. You can leave this page and return to check progress.',
   completed: 'Review the result below. Send a follow-up to continue this task.',
   'waiting-clarification': 'The agent needs your answer. Read its question and reply below.',
-  'waiting-approval': 'Review the proposed changes below. Nothing in an unapproved batch can run.',
+  'waiting-approval': 'Review the request below. Nothing runs until you approve it.',
   paused:
     'This task is paused and keeps its progress. Read the latest update, then reply below when you want it to continue.',
   failed:

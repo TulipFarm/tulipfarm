@@ -268,6 +268,7 @@ export function parseNativeAgentDecision(
 
 export function parseModelDecision(value: unknown, input: Parameters<AgentModel>[0]) {
   const decision = modelDecisionSchema.parse(value);
+  if (decision.kind === 'propose') throw new Error('tool-not-admitted');
   const calls =
     decision.kind === 'tool' ? [decision.call] : decision.kind === 'tools' ? decision.calls.map(item => item.call) : [];
   for (const call of calls) {
@@ -315,11 +316,6 @@ export function parseModelDecision(value: unknown, input: Parameters<AgentModel>
       }
     }
   }
-  if (
-    decision.kind === 'propose' &&
-    (!input.task || decision.calls.some(call => !input.definition.tools.includes(call.tool)))
-  )
-    throw new Error('tool-not-admitted');
   return decision;
 }
 export class ModelUnavailable extends Error {

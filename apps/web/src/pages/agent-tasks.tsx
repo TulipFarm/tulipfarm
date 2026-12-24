@@ -3,8 +3,6 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
 import { workspaceRoute, agentTaskRoute } from '@/router';
 import { Button } from '@tulipfarm/sprout/button';
-import { Field } from '@tulipfarm/sprout/field';
-import { Textarea } from '@tulipfarm/sprout/textarea';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { Status } from '@tulipfarm/sprout/status';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@tulipfarm/sprout/accordion';
@@ -22,16 +20,10 @@ import {
   useTasks,
   useTaskDetail,
   useTaskHistory,
-  useTaskProposals,
-  useTaskProposal,
   useTaskAttachment,
   useTaskSlackActions,
   taskAcceptsMessage,
-  taskPending as pending,
 } from '@/features/tasks/queries';
-import { useTableWrite } from '@/features/tables/use-table-write';
-import { WriteFeedback } from '@/features/tables/feedback';
-import { formatTableValue } from '@/features/tables/definition-view';
 import type { ReadState } from '@/features/tables/request-state';
 import {
   taskApi,
@@ -39,8 +31,6 @@ import {
   taskStatusLabel,
   taskStatusStates,
   taskNextStep,
-  type TaskAction,
-  type TaskProposal,
   type TaskSummary,
 } from '@/features/tasks/api';
 import { TaskComposer } from '@/features/tasks/composer';
@@ -121,7 +111,7 @@ export function AgentTasksPage() {
     <PageContent>
       <PageHeader
         title="Agent runs"
-        description="Private runs you started directly with an agent, plus their history and pending changes."
+        description="Private runs you started directly with an agent, plus their history."
         actions={
           <Button
             variant="outline"
@@ -195,7 +185,7 @@ export function AgentTasksPage() {
                 kind="empty"
                 icon={TasksIcon}
                 title="No agent runs yet"
-                description="Hand a piece of work to an active agent and follow it here. You review any proposed table changes before they run."
+                description="Hand a piece of work to an active agent and follow it here. It changes table rows directly, within the access you gave it."
                 sample={<AgentTasksSample />}
               >
                 <Button
@@ -408,13 +398,6 @@ function TaskDetail({ workspace, taskId }: { workspace: { id: string; slug: stri
                 workspaceId={workspace.id}
                 taskId={taskId}
                 revision={`${task.status}/${task.toolCalls}/${task.activeMilliseconds}`}
-              />
-              <TaskProposals
-                key={`proposals/${taskId}`}
-                api={api}
-                taskId={taskId}
-                generation={task.generation}
-                running={pending(task)}
               />
               <TaskSlackActions workspaceId={workspace.id} taskId={taskId} refresh={read.refresh} />
               {task.suggestedSkill && (
@@ -806,246 +789,4 @@ function RetainedFile({
       </Button>
     </div>
   );
-}
-
-function TaskProposals({
-  api,
-  taskId,
-  generation,
-  running,
-}: {
-  api: ReturnType<typeof taskApi>;
-  taskId: string;
-  generation: number;
-  running: boolean;
-}) {
-  const [after, setAfter] = useState<string>();
-  const [selected, setSelected] = useState<string>();
-  const read = useTaskProposals(api, taskId, after, running);
-  if (read.state.kind === 'ready' && !read.state.error && !after && read.state.data.proposals.length === 0) return null;
-  return (
-    <section className="space-y-4">
-      <h2 className="text-lg font-medium">Proposed table changes</h2>
-      <TaskRead state={read.state} refresh={read.refresh}>
-        {data => (
-          <>
-            {data.proposals.length ? (
-              <ul className="space-y-3">
-                {data.proposals.map(proposal => (
-                  <li key={proposal.id} className="space-y-2 break-all">
-                    <p>
-                      {proposal.actions.length} changes ·{' '}
-                      {proposal.superseded
-                        ? 'Superseded'
-                        : proposal.decision === 'approve'
-                          ? 'Approved'
-                          : proposal.decision === 'reject'
-                            ? 'Rejected'
-                            : 'Needs your review'}
-                    </p>
-                    <p>
-                      {proposal.actions.filter(action => action.status === 'completed').length} completed ·{' '}
-                      {proposal.actions.filter(action => action.status === 'failed').length} failed ·{' '}
-                      {proposal.actions.filter(action => action.status === 'unattempted').length} unattempted
-                    </p>
-                    <Button variant="outline" onClick={() => setSelected(proposal.id)}>
-                      Review batch {proposal.id.slice(0, 8)}
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-sm text-muted-foreground">No table changes have been proposed.</p>
-            )}
-            <nav className="flex gap-2">
-              {after && (
-                <Button variant="outline" onClick={() => setAfter(undefined)}>
-                  First proposal page
-                </Button>
-              )}
-              {data.nextCursor && (
-                <Button variant="outline" onClick={() => setAfter(data.nextCursor ?? undefined)}>
-                  Next proposal page
-                </Button>
-              )}
-            </nav>
-          </>
-        )}
-      </TaskRead>
-      {selected && (
-        <BatchReview
-          key={selected}
-          api={api}
-          taskId={taskId}
-          proposalId={selected}
-          generation={generation}
-          changed={read.refresh}
-          recovered={id => {
-            setSelected(id);
-            void read.refresh();
-          }}
-        />
-      )}
-    </section>
-  );
-}
-
-function BatchReview({
-  api,
-  taskId,
-  proposalId,
-  generation,
-  changed,
-  recovered,
-}: {
-  api: ReturnType<typeof taskApi>;
-  taskId: string;
-  proposalId: string;
-  generation: number;
-  changed: () => Promise<void>;
-  recovered: (id: string) => void;
-}) {
-  const read = useTaskProposal(api, taskId, proposalId);
-  const [notice, setNotice] = useState('');
-  const [reason, setReason] = useState('');
-  const write = useTableWrite(
-    (command: TaskAction) => api.action(taskId, proposalId, command),
-    result => {
-      setNotice('Operation confirmed. Review the current action outcomes below.');
-      void changed();
-      if (result.kind === 'recovered') recovered(result.proposal.id);
-      else void read.refresh();
-    },
-  );
-  const busy = write.state.kind === 'sending' || write.state.kind === 'uncertain';
-  return (
-    <section aria-label="Exact batch review" className="space-y-4 border-t pt-6">
-      <TaskRead state={read.state} refresh={read.refresh}>
-        {proposal => {
-          const blocked = busy || read.state.kind !== 'ready' || read.state.refreshing || !!read.state.error;
-          const undecided = proposal.status.decision === null && !proposal.status.superseded;
-          const next = proposal.status.actions.find(action => action.status !== 'completed');
-          return (
-            <>
-              <h3 className="text-base font-medium">Review exact changes</h3>
-              <p>
-                Only you can approve this batch. Approval grants no additional permissions. Row changes invalidate this
-                proposal.
-              </p>
-              <ol className="space-y-5">
-                {proposal.actions.map(action => (
-                  <li key={action.id} className="space-y-2 break-all">
-                    <h4 className="font-medium">
-                      {action.call.tool} · {action.tableName}
-                    </h4>
-                    <p className="text-sm">Record {action.recordId}</p>
-                    <dl className="space-y-2">
-                      {action.fields.map(field => (
-                        <div key={field.id}>
-                          <dt className="font-medium">{field.label}</dt>
-                          <dd className="grid gap-2 sm:grid-cols-2">
-                            <div>
-                              Before
-                              <pre className="whitespace-pre-wrap break-all">
-                                {displayValue(action, 'before', field.id)}
-                              </pre>
-                            </div>
-                            <div>
-                              After
-                              <pre className="whitespace-pre-wrap break-all">
-                                {displayValue(action, 'after', field.id)}
-                              </pre>
-                            </div>
-                          </dd>
-                        </div>
-                      ))}
-                    </dl>
-                    <p>
-                      Status: {proposal.status.actions.find(status => status.id === action.id)?.status ?? 'unattempted'}
-                    </p>
-                  </li>
-                ))}
-              </ol>
-              {proposal.status.superseded ? (
-                <p>This proposal was superseded. It cannot authorize further writes.</p>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {undecided && (
-                    <>
-                      <div className="w-full">
-                        <Field
-                          id={`reject-reason-${proposal.id}`}
-                          label="Reason for rejecting"
-                          optional
-                          counter={`${reason.length} / 500`}
-                          helper="The agent learns from this for everyone who runs it. Leave out names, links and numbers."
-                        >
-                          <Textarea
-                            rows={2}
-                            maxLength={500}
-                            value={reason}
-                            onChange={event => setReason(event.target.value)}
-                          />
-                        </Field>
-                      </div>
-                      <Button
-                        disabled={blocked}
-                        onClick={() =>
-                          void write.submit({ kind: 'decision', digest: proposal.digest, decision: 'approve' })
-                        }
-                      >
-                        Approve exact batch
-                      </Button>
-                      <Button
-                        variant="outline"
-                        disabled={blocked}
-                        onClick={() =>
-                          void write.submit({
-                            kind: 'decision',
-                            digest: proposal.digest,
-                            decision: 'reject',
-                            ...(reason.trim() ? { reason: reason.trim() } : {}),
-                          })
-                        }
-                      >
-                        Reject batch
-                      </Button>
-                    </>
-                  )}
-                  {proposal.status.decision === 'approve' && next?.status === 'unattempted' && (
-                    <Button
-                      disabled={blocked}
-                      onClick={() => void write.submit({ kind: 'execute', actionId: next.id })}
-                    >
-                      Execute next approved change
-                    </Button>
-                  )}
-                  {next && proposal.status.decision !== 'reject' && (
-                    <Button
-                      variant="outline"
-                      disabled={blocked}
-                      onClick={() => void write.submit({ kind: 'recover', requestId: crypto.randomUUID(), generation })}
-                    >
-                      Refresh unfinished changes
-                    </Button>
-                  )}
-                </div>
-              )}
-              {!next && <p role="status">All changes in this batch are completed.</p>}
-            </>
-          );
-        }}
-      </TaskRead>
-      {notice && <p role="status">{notice}</p>}
-      <WriteFeedback
-        state={write.state}
-        checkStatus={() => void read.refresh()}
-        retry={command => void write.submit(command)}
-      />
-    </section>
-  );
-}
-function displayValue(action: TaskProposal['actions'][number], side: 'before' | 'after', fieldId: string) {
-  const record = action[side];
-  return record === null ? 'No row' : formatTableValue(record.values[fieldId], action, fieldId);
 }

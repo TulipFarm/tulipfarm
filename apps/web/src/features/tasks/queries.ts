@@ -5,7 +5,7 @@ import { TableRequestError, type ReadState } from '@/features/tables/request-sta
 import { agentApi, type AgentDetail } from '@/features/agents/api';
 import { useAgentDetail, combineAgentReads } from '@/features/agents/queries';
 import type { conversationApi } from '@/features/chat/conversation-api';
-import { taskApi, type TaskSummary, type TaskProposal } from './api';
+import { taskApi, type TaskSummary } from './api';
 import { taskKeys } from './keys';
 
 export { taskKeys };
@@ -28,14 +28,6 @@ export const taskReads = {
   history: (api: Api, id: string, after = -1) => ({
     key: taskKeys.history(id, after),
     load: (signal: AbortSignal) => api.history(id, signal, after),
-  }),
-  proposals: (api: Api, id: string, after?: string) => ({
-    key: taskKeys.proposalPage(id, after),
-    load: (signal: AbortSignal) => api.proposals(id, signal, after),
-  }),
-  proposal: (api: Api, id: string, proposalId: string) => ({
-    key: taskKeys.proposal(id, proposalId),
-    load: (signal: AbortSignal) => api.proposal(id, proposalId, signal),
   }),
 };
 
@@ -157,14 +149,7 @@ export function useTaskDetail(api: Api, id: string) {
         void change({
           keys: [
             ...(previous
-              ? [
-                  taskKeys.context(id),
-                  taskKeys.history(id),
-                  taskKeys.proposals(id),
-                  taskKeys.slack(id),
-                  taskKeys.lists,
-                  taskKeys.sources,
-                ]
+              ? [taskKeys.context(id), taskKeys.history(id), taskKeys.slack(id), taskKeys.lists, taskKeys.sources]
               : []),
             ...creditKeys,
           ],
@@ -203,40 +188,6 @@ export function useTaskIdentity(
       await Promise.all([history.refresh(), ...(lifecycle === 'active' ? [agent.refresh()] : [])]);
     },
   };
-}
-export function useTaskProposals(api: Api, id: string, after: string | undefined, running: boolean) {
-  return useFeatureRead({ ...taskReads.proposals(api, id, after), pollWhile: () => running });
-}
-export function useTaskProposal(api: Api, id: string, proposalId: string) {
-  const client = useQueryClient(),
-    scope = useFeatureScope();
-  const { change } = useFeatureChanges();
-  const key = taskKeys.proposal(id, proposalId);
-  return useFeatureRead<TaskProposal>({
-    ...taskReads.proposal(api, id, proposalId),
-    pollWhile: proposal =>
-      proposal.status.decision === 'approve' &&
-      !proposal.status.superseded &&
-      proposal.status.actions.some(action => action.status === 'unattempted'),
-    load: async signal => {
-      const proposal = await api.proposal(id, proposalId, signal);
-      signal.throwIfAborted();
-      const previous = client.getQueryData<TaskProposal>(featureKey(scope, key));
-      const completed = proposal.status.actions
-        .filter(action => action.status === 'completed')
-        .map(action => action.id)
-        .sort()
-        .join(',');
-      const prior = previous?.status.actions
-        .filter(action => action.status === 'completed')
-        .map(action => action.id)
-        .sort()
-        .join(',');
-      if (completed && completed !== prior)
-        void change({ keys: [taskKeys.summary(id), taskKeys.context(id), taskKeys.lists, ['tables'], ...creditKeys] });
-      return proposal;
-    },
-  });
 }
 export function useTaskSlackActions(api: ReturnType<typeof agentApi>, id: string) {
   return useFeatureRead({ key: taskKeys.slack(id), load: signal => api.slackTaskActions(id, signal) });
@@ -311,11 +262,6 @@ export function useTaskApi(workspaceId: string) {
             void change({ keys: [['models', 'catalog']] });
           throw error;
         }
-      },
-      action: async (...args: Parameters<Api['action']>) => {
-        const result = await api.action(...args);
-        void change({ keys: [...taskChangeKeys(args[0]), ...(args[2].kind === 'execute' ? [['tables']] : [])] });
-        return result;
       },
     };
   }, [workspaceId, change]);

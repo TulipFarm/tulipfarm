@@ -4,7 +4,6 @@ import { planListItemSchema, planViewSchema } from '@tulipfarm/agents/plan-contr
 import { definitionSharingCandidatesSchema } from '@tulipfarm/agents/saved-contracts';
 import { agentLinkedWorkflowSchema } from '@tulipfarm/agents/setup-contracts';
 import { skillHistoryPageSchema, skillProvenanceSchema } from '@tulipfarm/agents/skill-import-contracts';
-import { taskBatchStatusSchema } from '@tulipfarm/agents/task-approval-contracts';
 import { taskMessageSchema } from '@tulipfarm/agents/task-contracts';
 import { skillSharingSchema } from '@tulipfarm/agents/workspace-skill-contracts';
 import { fileDetailsSchema, fileSharingSnapshotSchema, fileVersionsSchema } from '@tulipfarm/files/contracts';
@@ -63,19 +62,6 @@ export const persistedPanelReads: PersistedRead[] = [
     limit: large,
     match: under(literal('tasks'), literal('detail'), id, literal('history'), z.strictObject({ after: z.literal(-1) })),
     schema: taskHistory,
-  },
-  {
-    name: 'task-proposals',
-    limit: recent,
-    match: under(
-      literal('tasks'),
-      literal('detail'),
-      id,
-      literal('proposals'),
-      literal('list'),
-      z.strictObject({ after: z.null() }),
-    ),
-    schema: z.object({ proposals: z.array(taskBatchStatusSchema), nextCursor: z.string().nullable() }),
   },
   {
     name: 'workflow-runs',

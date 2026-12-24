@@ -21,6 +21,7 @@ import { createModelRouteHealth } from '../src/model-health.ts';
 import { createTaskApprovals, createTaskApprovalDecision } from '../src/task-approvals.ts';
 import { createAgentExecutor } from '../src/executor.ts';
 import { savedTaskAgent } from './task-fixture.ts';
+import { storeTaskProposal } from './stored-proposal-fixture.ts';
 import { createAuth } from '../../../apps/api/dist/auth.js';
 import { encryptCredential } from '../../workspaces/src/credentials.ts';
 import { nativeReply, useCall } from './native-fixture.ts';
@@ -225,11 +226,7 @@ test(
       requestTimes.push(performance.now());
       const decision = await choose(context);
       const selected =
-        decision.kind === 'tool'
-          ? { calls: [useCall(decision.call, decision.text)] }
-          : decision.kind === 'propose'
-            ? { calls: decision.calls.map(call => useCall(call, decision.text)) }
-            : { text: decision.text };
+        decision.kind === 'tool' ? { calls: [useCall(decision.call, decision.text)] } : { text: decision.text };
       const result = nativeReply('anthropic', selected);
       result.model = body.model;
       result.usage = { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
@@ -384,65 +381,46 @@ test(
       },
     );
 
-    await t.test('approval waits stop discovery churn, then resume once with competing APIs', async () => {
+    await t.test('stored approvals stop discovery churn, then resume once with competing APIs', async () => {
+      const next = await tasks.start(w.id, user, {
+        requestId: randomUUID(),
+        agentId: agent.agentId,
+        scope,
+        text: 'Clean the private contact.',
+      });
+      const proposal = await storeTaskProposal({
+        db,
+        table,
+        runtime,
+        workspaceId: w.id,
+        user,
+        taskId: next.id,
+        calls: [{ ...update, expectedToken: (await records.getRecord(w.id, user, tableId, revision, recordId)).token }],
+      });
       choose = async context => {
-        if (!context.results.length) return { kind: 'tool', text: 'PRIVATE_DECISION_CANARY', call: get };
-        if (!context.results.some(result => result.call.tool === 'rows.update'))
-          return {
-            kind: 'propose',
-            text: 'Change to Alice.',
-            calls: [
-              {
-                ...update,
-                expectedToken: context.results.findLast(result => result.call.tool === 'rows.get').result.token,
-              },
-            ],
-          };
         assert.equal(context.results.at(-1).result.values[fieldId].value, 'Alice');
         return { kind: 'answer', text: 'PRIVATE_COMPLETION_CANARY' };
       };
       const worker = await startWorker(),
         api = await startApi(),
         otherApi = await startApi();
-      const next = await startHttp(api, 'Clean the private contact.');
-      await until(
-        () => state(next.id),
-        value => value.status === 'waiting-clarification',
-      );
-      assert.deepEqual(await progress(w.id, next.id), { kind: 'waiting' });
-      const waitingRun = (await handle(next.id).describe()).runId;
-      await delay(4500);
-      assert.equal((await handle(next.id).describe()).runId, waitingRun);
-      const history = await tasks.history(w.id, user, next.id),
-        reply = {
-          requestId: randomUUID(),
-          expectedGeneration: 0,
-          expectedSequence: history.messages.at(-1).sequence,
-          text: 'Use title case.',
-        };
-      await Promise.all([
-        commandHttp(api, next.id, 'continue', reply),
-        commandHttp(otherApi, next.id, 'continue', reply),
-      ]);
+      await wake(next.id);
       await until(
         () => state(next.id),
         value => value.status === 'waiting-approval',
       );
       assert.deepEqual(await progress(w.id, next.id), { kind: 'waiting' });
       const approvalRun = (await handle(next.id).describe()).runId;
-      assert.equal(approvalRun, waitingRun);
       await delay(4500);
       assert.equal((await handle(next.id).describe()).runId, approvalRun);
       assert.equal(
         (await records.getRecord(w.id, user, tableId, revision, recordId)).values[fieldId].value,
         'PRIVATE_RECORD_CANARY',
       );
-      const proposalId = (await approvals.list(w.id, user, next.id)).proposals[0].id;
-      const proposal = await approvals.read(w.id, user, next.id, proposalId);
       const decision = { digest: proposal.digest, decision: 'approve' };
       await Promise.all([
-        commandHttp(api, next.id, `proposals/${proposalId}/decision`, decision),
-        commandHttp(otherApi, next.id, `proposals/${proposalId}/decision`, decision),
+        commandHttp(api, next.id, `proposals/${proposal.id}/decision`, decision),
+        commandHttp(otherApi, next.id, `proposals/${proposal.id}/decision`, decision),
       ]);
       await until(
         () => state(next.id),
@@ -750,9 +728,13 @@ test(
         scope,
         text: 'Review the exact update.',
       });
-      choose = async () => ({
-        kind: 'propose',
-        text: 'Change to Alice.',
+      const original = await storeTaskProposal({
+        db,
+        table,
+        runtime,
+        workspaceId: w.id,
+        user,
+        taskId: next.id,
         calls: [{ ...update, expectedToken: (await records.getRecord(w.id, user, tableId, revision, recordId)).token }],
       });
       const worker = await startWorker(),
@@ -764,12 +746,6 @@ test(
       );
       await stop(api.child);
       await stop(worker.child, 'SIGTERM');
-      const original = await approvals.read(
-        w.id,
-        user,
-        next.id,
-        (await approvals.list(w.id, user, next.id)).proposals[0].id,
-      );
       await decide(w.id, user, next.id, original.id, { digest: original.digest, decision: 'approve' });
       await records.updateRecord(
         w.id,
