@@ -11,7 +11,7 @@ const ownerSentTurns = (tx: AgentTransaction) => `SELECT t.id FROM ${relation(tx
   WHERE c.kind='private' AND c.project_id IS NULL AND c.deleted_at IS NULL
     AND c.owner_membership_id=$2 AND c.owner_user_id=$3
     AND m.author_kind='human' AND m.membership_id=$2
-    AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_follow_ups')} f WHERE f.fired_message_id=m.id)
+    AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_follow_ups')} f WHERE f.id=m.id OR f.fired_message_id=m.id)
     AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_slack_default_turns')} s WHERE s.conversation_id=c.id)
     AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_slack_dm_roots')} s WHERE s.conversation_id=c.id)`;
 
@@ -93,10 +93,7 @@ export async function chatListedTables(
       CROSS JOIN LATERAL jsonb_array_elements(m.sources) source
       WHERE source->>'kind'='table-schema'
         AND NOT EXISTS (SELECT 1 FROM calls WHERE status='completed' AND output IS NULL)
-        AND NOT EXISTS (
-          SELECT 1 FROM calls
-            WHERE output->'sources' @> jsonb_build_array(jsonb_build_object('tableId',source->>'tableId'))
-        )`,
+        AND NOT EXISTS (SELECT 1 FROM calls WHERE strpos(lower(output::text),lower(source->>'tableId'))>0)`,
     [runId, actor.membershipId, actor.userId],
   );
   return new Set(rows.rows.map(row => String(row.id)));

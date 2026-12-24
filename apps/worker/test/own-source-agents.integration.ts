@@ -336,9 +336,10 @@ test(
     const listed = await table();
     const lookedUp = await table();
     const unlisted = await table();
+    const repaired = await table();
     await f.db.platform.query(
       `INSERT INTO ${f.table('tf_conversation_model_sources')} (turn_id,epoch,step,sources) VALUES ($1,99,0,$2)`,
-      [f.turnId, JSON.stringify([listed, lookedUp])],
+      [f.turnId, JSON.stringify([listed, lookedUp, repaired])],
     );
     const step = change =>
       f.unchecked(client =>
@@ -348,6 +349,9 @@ test(
       );
     await step(
       `jsonb_set(output,'{sources}',output->'sources'||'[{"kind":"table-rows","tableId":"${lookedUp.tableId}","revision":"r"}]')`,
+    );
+    await step(
+      `jsonb_set(output,'{result}','{"error":"invalid-arguments","importPlan":{"tableId":"${repaired.tableId}"},"fields":[{"label":"Salary"}]}')`,
     );
     const tasks = createAgentTasks(f.runtime);
     const task = await f.start(agent.agentId);
@@ -361,6 +365,7 @@ test(
     ]);
     await check(listed);
     await assert.rejects(check(lookedUp), AccessDenied, 'a table Bud read in the chat');
+    await assert.rejects(check(repaired), AccessDenied, 'a table described in a tool result without a source');
     await assert.rejects(check(unlisted), AccessDenied, 'a table the chat never listed');
     await assert.rejects(check({ ...listed, kind: 'table-rows' }), AccessDenied, 'rows always need agent access');
 
@@ -454,6 +459,10 @@ test('runs the owner did not start stay refused even when they act as the owner'
     [randomUUID(), f.owner.membershipId, f.owner.userId, f.chatId, f.turnId],
   );
   await refused(followUp, 'a scheduled follow-up runs without the owner');
+  await f.db.platform.query(
+    `UPDATE ${f.table('tf_follow_ups')} SET id=fired_message_id,fired_message_id=NULL,status='claimed'`,
+  );
+  await refused(followUp, 'a follow-up is still scheduled before its message is recorded as sent');
   await f.db.platform.query(`DELETE FROM ${f.table('tf_follow_ups')}`);
   await f.run(followUp, activationId);
 
