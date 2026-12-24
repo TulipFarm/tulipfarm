@@ -1493,7 +1493,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
           await app.close();
         }
       });
-      await t.test('request timeout respects remaining deadline and keeps late usage without a decision', async () => {
+      await t.test('request timeout respects remaining deadline and leaves a late answer free', async () => {
         let lateDone;
         const late = new Promise(resolve => {
           lateDone = resolve;
@@ -1519,10 +1519,10 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         await chat.processTurn(workspaceId, id);
         assert.ok(performance.now() - started < 2000);
         await late;
-        for (let i = 0; i < 50 && (await attempts(id))[0].usage.kind !== 'known'; i++) await delay(20);
+        await delay(1000);
         const rows = await attempts(id);
         assert.equal(rows.length, 1);
-        assert.equal(rows[0].usage.kind, 'known');
+        assert.equal(rows[0].outcome.chargedPicoUsd, '0');
         assert.equal((await chat.read(workspaceId, ownerUserId, agentId, id)).text, null);
         await chat.processTurn(workspaceId, id);
         assert.equal((await attempts(id)).length, 1);
