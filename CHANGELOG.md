@@ -10,6 +10,10 @@ One version identifies all apps and images of a release.
 
 ### Added
 
+- Workspace admins can choose any available model, including a coding plan or
+  API key, to summarize long chats in Settings → Models → Compaction. Workspaces
+  that never saved a choice now use **Same as chat model**, with the
+  deployment's `compaction` model as the fallback.
 - Each person can choose an output style for Bud's replies in account
   settings. Workspace migration 0128 adds the setting.
 - An extension can charge workspaces for storage and compute in credits by

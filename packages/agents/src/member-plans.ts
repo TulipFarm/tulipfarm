@@ -87,7 +87,7 @@ export function findCandidateModel(candidate: SubscriptionCandidate, targetModel
   return null;
 }
 
-export async function memberPlans(input: {
+type MemberPlanInput = {
   provider: PlanProvider;
   credentials: PlanCredentials | null;
   subscriptions: Subscriptions;
@@ -97,29 +97,33 @@ export async function memberPlans(input: {
   familyId?: string | null;
   preferredConnectionId?: string | null;
   ownerOnly?: boolean;
-}) {
-  const { credentials, subscriptions, workspaceId } = input;
+};
+
+export async function memberPlanCandidates(input: MemberPlanInput): Promise<SubscriptionCandidate[]> {
+  if (!input.credentials) return [];
   const targetLower = input.model.toLowerCase();
   const requiredPrefix = input.familyId ? planModelOfFamily(input.familyId)?.connectionPrefix : undefined;
-  const candidates: SubscriptionCandidate[] = credentials
-    ? (
-        await subscriptions.eligible(
-          workspaceId,
-          input.provider,
-          input.caller,
-          'chat',
-          input.preferredConnectionId ?? null,
-        )
-      ).filter(candidate => {
-        if (input.ownerOnly && (!input.caller || candidate.ownerMembershipId !== input.caller)) return false;
-        if (requiredPrefix && !candidate.connectionId.replaceAll('-', '').toLowerCase().startsWith(requiredPrefix)) {
-          return false;
-        }
-        const disabled = candidate.disabled.some(slug => slug === input.model || slug.toLowerCase() === targetLower);
-        if (disabled) return false;
-        return !candidate.models.length || findCandidateModel(candidate, input.model) !== null;
-      })
-    : [];
+  const eligible = await input.subscriptions.eligible(
+    input.workspaceId,
+    input.provider,
+    input.caller,
+    'chat',
+    input.preferredConnectionId ?? null,
+  );
+  return eligible.filter(candidate => {
+    if (input.ownerOnly && (!input.caller || candidate.ownerMembershipId !== input.caller)) return false;
+    if (requiredPrefix && !candidate.connectionId.replaceAll('-', '').toLowerCase().startsWith(requiredPrefix)) {
+      return false;
+    }
+    const disabled = candidate.disabled.some(slug => slug === input.model || slug.toLowerCase() === targetLower);
+    if (disabled) return false;
+    return !candidate.models.length || findCandidateModel(candidate, input.model) !== null;
+  });
+}
+
+export async function memberPlans(input: MemberPlanInput) {
+  const { credentials, subscriptions, workspaceId } = input;
+  const candidates = await memberPlanCandidates(input);
   let current: {
     candidate: SubscriptionCandidate;
     token: string;

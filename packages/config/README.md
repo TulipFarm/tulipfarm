@@ -149,6 +149,13 @@ catalog`. `loadModelCatalog(env)` returns the served catalog and
   model, that feature is off. `compaction`, `review`, `plan`, `heartbeat` and
   `public-guide` use the default model; the public guide still needs an Azure
   chat-completions route.
+- **Chat summaries.** A workspace's summary model starts as the chat's current
+  model, with the `compaction` model as the fallback. Admins can choose any
+  model the workspace offers, or one on a coding plan or API key they can use.
+  A plan or key writes a summary only where that chat's member may use it;
+  Slack and project chats use only ones shared with the workspace. Otherwise
+  the fallback writes it. Automatic recaps, memory and agent tasks never use a
+  plan or key; tasks that follow the chat model use the `compaction` model.
 - **Context window.** `limits.maxInputTokens` is the window a chat reply fits
   in. Fit is estimated in tokens (the provider's reported prompt tokens, or a
   quarter of the request bytes). A reply never fails on its size: at the

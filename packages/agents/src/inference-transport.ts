@@ -675,14 +675,28 @@ export async function inferWithSystem(
   meter?: (attempt: {
     inputBytes: number;
     maxOutputTokens: number;
-  }) => Promise<(usage: InferenceUsage) => Promise<void>>,
+  }) => Promise<(usage: InferenceUsage, outcome?: { rejected: boolean }) => Promise<void>>,
   usagePolicy: 'reported' | 'estimated-fallback' = 'estimated-fallback',
 ): Promise<string> {
   return withChatModelRequest('compaction', async () => {
     const parsed = inferenceRouteSchema.safeParse(route);
     if (!parsed.success) throw new ModelRequestNotDispatched();
     const config = parsed.data;
-    if (isPlanRoute(config)) throw new ModelCallError(memberRequired(config.provider), { outputStarted: false });
+    if (isPlanRoute(config)) {
+      const text = await sendChatRequest(
+        config,
+        0,
+        meter,
+        observeChatDetailSync('serialize', () => chatRequest(config, messages, system)),
+        body => {
+          const answer = textResponseSchema.safeParse(body);
+          const value = answer.success && answer.data.trim() ? answer.data : undefined;
+          return { value, failed: value === undefined || nativeStep(config, body).kind === 'failure' };
+        },
+      );
+      if (text === undefined) throw new Error('model-invalid-response');
+      return text;
+    }
     const { headers, url, body } = observeChatDetailSync('serialize', () => chatRequest(config, messages, system));
     const serialized = serializeChatRequest(body);
     const onUsage = await observeChatDetail('reserve', async () =>

@@ -14,6 +14,7 @@ import { Separator } from '@tulipfarm/sprout/separator';
 import { MessageActions } from '@tulipfarm/sprout/message-actions';
 import { MessageResponse } from '@tulipfarm/sprout/message-response';
 import { useFeatureRead, useFeatureScope } from '@/lib/query';
+import { modelName } from '@/features/models/model-name';
 import { useModelCatalog } from '@/features/models/use-model-catalog';
 import { compactionFailure, compactionNote, compactionTitle, compactionUsage } from './compaction-copy';
 import { conversationKeys } from './queries';
@@ -170,10 +171,7 @@ function CompactionDialog({
   const scope = useFeatureScope();
   const catalog = useModelCatalog(scope.kind === 'workspace' ? scope.workspaceId : '').state;
   const familyName: FamilyName = id =>
-    id === null
-      ? null
-      : ((catalog.kind === 'ready' ? catalog.data.families.find(family => family.id === id)?.displayName : undefined) ??
-        'An approved summary model');
+    id === null ? null : modelName(catalog.kind === 'ready' ? catalog.data.families : undefined, id);
   const detail = load.kind === 'ready' ? load.detail : null;
   const handoff = detail?.handoff ?? null;
   return (

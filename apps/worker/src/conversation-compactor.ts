@@ -1,27 +1,29 @@
-import { inferWithSystem, measureToolRequest, pricedUsage } from '@tulipfarm/agents/inference';
+import { inferWithSystem, measureToolRequest } from '@tulipfarm/agents/inference';
+import { pausedFamilyReplacement } from '@tulipfarm/agents/model-availability';
 import { filterCompactionMessages } from '@tulipfarm/agents/decisions';
 import { effectiveCompactionPolicy } from '@tulipfarm/agents/compaction-policy';
-import { renewConversationReplyLease, type ConversationRuntime } from '@tulipfarm/conversations/runtime';
+import {
+  renewConversationReplyLease,
+  type ConversationRuntime,
+  type ReplyFence,
+} from '@tulipfarm/conversations/runtime';
 import type { ChatMessage, ConversationCompactor } from '@tulipfarm/conversations/compaction';
 import { projectContextReminder, type ProjectContext } from '@tulipfarm/conversations/project-context';
 import { requireCurrentConversationSources } from '@tulipfarm/conversations/source-access';
-import { estimateInputTokens, reserveModelCost, usageTokenCounts } from '@tulipfarm/config';
-import type { ConversationModel } from './conversation-model.ts';
-import { recordUsage } from '@tulipfarm/extensions';
-import {
-  CreditAttemptAlreadyDispatched,
-  CreditsExhausted,
-  reserveCredits,
-  settleCredits,
-} from '@tulipfarm/workspace-storage/credits';
+import { estimateInputTokens, isPlanProvider } from '@tulipfarm/config';
+import { modelFallbackReason } from '@tulipfarm/config/model-fallback';
+import { chatReplyModel, conversationFamilyPaused, type ConversationModel } from './conversation-model.ts';
+import { compactionMeter, compactionPlans, planFallbackReason, type PlanConnection } from './compaction-inference.ts';
+import { turnCaller } from './member-plans.ts';
+import { CreditAttemptAlreadyDispatched, CreditsExhausted } from '@tulipfarm/workspace-storage/credits';
 import { AccessDenied, lockAuthorization } from '@tulipfarm/access';
-import { commonCompatibility, StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
+import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import { readConversationInventory, type ConversationInventoryReads } from './conversation-inventory.ts';
 import { requireMaintenanceFence, maintenanceCompatibility } from '@tulipfarm/conversations/maintenance';
 import type { MaintenanceFence } from '@tulipfarm/conversations/maintenance-contracts';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import { z } from 'zod';
-import { observeChatDetail } from '@tulipfarm/observability';
+import { modelCallReason, observeChatDetail } from '@tulipfarm/observability';
 import { setTimeout as delay } from 'node:timers/promises';
 
 export function projectReminder(project: ProjectContext | undefined): ChatMessage[] {
@@ -145,11 +147,19 @@ export function conversationCompactor(
   runtime: ConversationRuntime,
   resolve: (family: string) => ConversationModel | null,
   inventoryReads?: ConversationInventoryReads,
+  options: { sharedPlansOnly?: boolean } = {},
 ): ConversationCompactor {
+  const summaryPlans = compactionPlans(runtime, options.sharedPlansOnly ?? false);
   return {
-    async policy(tx) {
-      const policy = await effectiveCompactionPolicy(tx as Parameters<typeof effectiveCompactionPolicy>[0]);
-      return { ...policy, families: policy.families.filter(family => resolve(family) !== null) };
+    async policy(context, chatModel) {
+      const tx = context as Parameters<typeof effectiveCompactionPolicy>[0];
+      const replacement = chatModel ? await pausedFamilyReplacement(tx, chatModel, conversationFamilyPaused) : null;
+      const followed = chatModel ? chatReplyModel(replacement ?? chatModel)?.price.familyId : undefined;
+      const policy = await effectiveCompactionPolicy(tx, followed);
+      return {
+        ...policy,
+        families: policy.families.filter(family => !conversationFamilyPaused(family) && resolve(family) !== null),
+      };
     },
     async measure({ fence, model, messages, project, generateTitle, timeZone }) {
       const resolved = resolve(model);
@@ -176,15 +186,23 @@ export function conversationCompactor(
         window: resolved.price.maxInputTokens,
       };
     },
-    async window(families) {
-      const windows = families.flatMap(family => {
+    async window(families, fence) {
+      const windows: number[] = [];
+      for (const family of families) {
         const resolved = resolve(family);
-        return resolved ? [resolved.price.maxInputTokens] : [];
-      });
+        if (!resolved) continue;
+        const { maxInputTokens } = resolved.price;
+        windows.push(
+          ...(fence && isPlanProvider(resolved.route.provider)
+            ? await summaryPlans.windows(fence, resolved)
+            : [maxInputTokens]),
+        );
+      }
       return windows.length ? Math.min(...windows) : 100000;
     },
     async summarize({ fence, purpose, step, system, messages, families, accepts = () => true }) {
       let failure: unknown = new Error('compaction-model-unavailable');
+      let requester: string | null | undefined;
       const maintenance = 'kind' in fence && fence.kind === 'maintenance' ? fence : null;
       const steps = maintenance ? maintenanceSteps(runtime, maintenance, purpose, step) : null;
       const progress = await steps?.load(accepts);
@@ -198,74 +216,53 @@ export function conversationCompactor(
       for (const family of queue) {
         const resolved = resolve(family);
         if (!resolved) continue;
-        const { route, price } = resolved;
         const attempt = rejections(family);
         const id = maintenance
           ? `compact-maintenance:${maintenance.jobId}:${purpose}:${step}:${family}${attempt ? `:${attempt}` : ''}`
           : `compact:${'turnId' in fence ? fence.turnId : ''}:${fence.generation}:${fence.epoch}:${purpose}:${step}:${family}`;
-        let text: string;
-        try {
-          text = await inferWithSystem(
-            { ...route, maxOutputTokens: price.maxOutputTokens },
+        const authorize = async (tx: Parameters<Parameters<typeof runtime.transaction>[2]>[0]) =>
+          observeChatDetail('authorize', async () => {
+            await lockAuthorization(tx);
+            if (maintenance) await requireMaintenanceFence(tx, maintenance);
+            else if ('turnId' in fence) {
+              await requireCurrentConversationSources(tx, fence.conversationId, fence.turnId);
+              await renewConversationReplyLease(tx, fence);
+            }
+          });
+        const generate = (model: ConversationModel, callId: string, connection: PlanConnection | null) =>
+          inferWithSystem(
+            { ...model.route, maxOutputTokens: model.price.maxOutputTokens },
             system,
             messages,
-            async ({ inputBytes, maxOutputTokens }) => {
-              if (estimateInputTokens(inputBytes) + 4096 > price.maxInputTokens)
-                throw new Error('compaction-ineffective');
-              const maxInputTokens = Math.min(inputBytes + 4096, price.maxInputTokens);
-              const quote = {
-                modelId: price.modelId,
-                pricingRevision: price.pricingRevision,
-                rates: price.rates,
-                maxInputTokens,
-                maxOutputTokens,
-                date: new Date().toISOString().slice(0, 10),
-              };
-              const reserved = reserveModelCost(quote);
-              const admitted = await runtime.transaction(fence.workspaceId, commonCompatibility, async tx => {
-                await observeChatDetail('authorize', async () => {
-                  await lockAuthorization(tx);
-                  if (maintenance) await requireMaintenanceFence(tx, maintenance);
-                  else if ('turnId' in fence) {
-                    await requireCurrentConversationSources(tx, fence.conversationId, fence.turnId);
-                    await renewConversationReplyLease(tx, fence);
-                  }
-                });
-                return reserveCredits(tx, {
-                  id,
-                  flowId: fence.conversationId,
-                  modelId: price.modelId,
-                  agentId: null,
-                  activity: 'chat',
-                  providerPicoUsd: reserved,
-                  pricingRevision: quote.pricingRevision,
-                });
-              });
-              if (!admitted) throw new CreditAttemptAlreadyDispatched();
-              return async usage => {
-                if (usage.kind !== 'known') {
-                  await runtime.transaction(fence.workspaceId, commonCompatibility, tx => settleCredits(tx, id, '0'));
-                  return;
-                }
-                const { kind, ...tokens } = usage;
-                const cost = pricedUsage({ ...quote, usage: { kind, tokens } }, BigInt(reserved), route);
-                if (cost.kind !== 'known') return;
-                await runtime.transaction(fence.workspaceId, commonCompatibility, tx =>
-                  settleCredits(tx, id, cost.providerPicoUsd),
-                );
-                void recordUsage({
-                  workspaceId: fence.workspaceId,
-                  flowId: fence.conversationId,
-                  modelId: price.modelId,
-                  agentId: null,
-                  activity: 'chat',
-                  ...usageTokenCounts(tokens),
-                  providerPicoUsd: cost.providerPicoUsd,
-                  at: new Date(),
-                });
-              };
-            },
+            compactionMeter({
+              runtime,
+              fence,
+              id: callId,
+              model,
+              authorize,
+              membershipId: requester ?? null,
+              connection,
+              fallback:
+                connection?.switched || family !== families[0]
+                  ? {
+                      reason: connection?.switched
+                        ? planFallbackReason(resolved.route.provider, connection.switched.failure)
+                        : (modelFallbackReason(modelCallReason(failure)) ?? null),
+                      fromModel: resolve(families[0]!)?.price.modelId ?? families[0]!,
+                      fromConnection: connection?.switched?.from ?? null,
+                    }
+                  : null,
+            }),
           );
+        let text: string;
+        try {
+          requester ??= maintenance ? null : await turnCaller(runtime, fence as ReplyFence);
+          if (!isPlanProvider(resolved.route.provider)) text = await generate(resolved, id, null);
+          else {
+            const answer = maintenance ? null : await summaryPlans.answer(fence, resolved, id, generate);
+            if (answer === null) continue;
+            text = answer;
+          }
         } catch (error) {
           if (
             error instanceof CreditsExhausted ||

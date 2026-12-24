@@ -8,7 +8,7 @@ import {
 } from '@tulipfarm/memory-postgres';
 import { recordRecommendationChange } from '@tulipfarm/workspace-storage/recommendations';
 import type { MaintenanceFence } from './maintenance-contracts.ts';
-import type { ConversationCompactor, EffectiveCompactionPolicy } from './compaction.ts';
+import { latestChatModel, type ConversationCompactor, type EffectiveCompactionPolicy } from './compaction.ts';
 import { personalMemoryMode, PersonalMemoryUnavailable } from './keep-personal-memory.ts';
 import { lastDirectMemoryChange, lockMemoryLearning, memoryLearningInstalled } from './memory-learning.ts';
 import {
@@ -114,7 +114,7 @@ export async function reconcileMaintenanceMemory(
       return { kind: 'done' } as const;
     }
     await repository(tx).saveProgress([fence.jobId, chunk, step, revision, manualAt, null]);
-    const policy = current.policy ?? (await compactor.policy(tx));
+    const policy = current.policy ?? (await compactor.policy(tx, await latestChatModel(tx, fence.conversationId)));
     return {
       kind: 'generate',
       memory: await memoryForModel(keep),
