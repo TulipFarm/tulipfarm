@@ -6,7 +6,8 @@ use std::{
     time::Duration,
 };
 use tulipfarm_access::{
-    AccessError, HumanActor, can_access_table, chat_erased, require_table_sources,
+    AccessError, HumanActor, TableAccess, TablePermission, chat_erased, require_table_sources,
+    table_access,
 };
 use tulipfarm_db::WorkspaceTx;
 use uuid::Uuid;
@@ -1367,6 +1368,13 @@ pub(crate) enum Context {
     Receipt,
     Result,
     Dependency,
+    ReplyDependency,
+}
+
+impl Context {
+    fn nested(self) -> bool {
+        matches!(self, Self::Dependency | Self::ReplyDependency)
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1468,6 +1476,8 @@ pub(crate) struct Policy {
     pub checks: Checks,
     cache: HashMap<(Context, Value), Option<&'static str>>,
     derived: HashMap<Value, Option<Derived>>,
+    tables: HashMap<Uuid, Option<TableAccess>>,
+    installed: HashMap<&'static str, bool>,
 }
 
 type Derived = Vec<(Option<Uuid>, Vec<Value>)>;
@@ -1531,13 +1541,6 @@ fn viewed_agent_or_chat(source: &Value, chat: Option<Uuid>) -> bool {
         })
 }
 
-async fn installed(w: &WorkspaceTx<'_>, name: &str) -> Result<bool, EntryError> {
-    Ok(w.tx
-        .query_one("SELECT to_regclass($1) IS NOT NULL", &[&w.table(name)])
-        .await?
-        .try_get(0)?)
-}
-
 fn allowed(result: Result<(), AccessError>, version: i32) -> Result<bool, EntryError> {
     match result {
         Ok(()) => Ok(true),
@@ -1567,7 +1570,60 @@ impl Policy {
             checks,
             cache: HashMap::new(),
             derived: HashMap::new(),
+            tables: HashMap::new(),
+            installed: HashMap::new(),
         }
+    }
+
+    async fn installed(
+        &mut self,
+        w: &WorkspaceTx<'_>,
+        name: &'static str,
+    ) -> Result<bool, EntryError> {
+        if let Some(installed) = self.installed.get(name) {
+            return Ok(*installed);
+        }
+        let installed =
+            w.tx.query_one("SELECT to_regclass($1) IS NOT NULL", &[&w.table(name)])
+                .await?
+                .try_get(0)?;
+        self.installed.insert(name, installed);
+        Ok(installed)
+    }
+
+    pub(crate) async fn load_tables(
+        &mut self,
+        w: &WorkspaceTx<'_>,
+        sources: impl Iterator<Item = &Value>,
+    ) -> Result<(), EntryError> {
+        let missing: HashSet<Uuid> = sources
+            .filter(|source| {
+                matches!(
+                    source["kind"].as_str(),
+                    Some("table" | "table-rows" | "table-schema")
+                )
+            })
+            .filter_map(|source| Uuid::parse_str(source["tableId"].as_str()?).ok())
+            .filter(|id| !self.tables.contains_key(id))
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let ids: Vec<Uuid> = missing.into_iter().collect();
+        let mut access = match table_access(w.tx, w.schema, &self.actor, &ids).await {
+            Ok(access) => access,
+            Err(error) => {
+                allowed(Err(error), w.version)?;
+                HashMap::new()
+            }
+        };
+        self.tables
+            .extend(ids.into_iter().map(|id| (id, access.remove(&id))));
+        Ok(())
+    }
+
+    fn keeps_old_versions(&self, context: Context) -> bool {
+        !self.project && matches!(context, Context::Reply | Context::ReplyDependency)
     }
 
     pub(crate) async fn authorize(
@@ -1580,12 +1636,7 @@ impl Policy {
             return Ok(Some(HIDDEN));
         };
         let retained_reply = context == Context::Reply;
-        let context =
-            if context == Context::Reply && items.iter().any(|v| v["kind"] == "mcp-integration") {
-                Context::Receipt
-            } else {
-                context
-            };
+        self.load_tables(w, items.iter()).await?;
         let mut denial = None;
         for item in items {
             let reason = self.item(w, item, context).await?;
@@ -1605,6 +1656,9 @@ impl Policy {
             && !(self.project && denial.is_some())
             && !self.app_sources_allowed(w, items).await?
         {
+            denial = Some(MCP);
+        }
+        if retained_reply && !self.project && denial == Some(HIDDEN) {
             denial = Some(MCP);
         }
         Ok(denial)
@@ -1651,12 +1705,13 @@ impl Policy {
         {
             return Ok(true);
         }
+        self.load_tables(w, required.iter()).await?;
         let mut allowed = self.owned_chat(w, self.chat, true).await?;
         for item in &required {
             let context = if item["kind"] == "personal-memory" {
                 Context::Receipt
             } else {
-                Context::Dependency
+                Context::ReplyDependency
             };
             allowed &= self.item(w, item, context).await?.is_none();
         }
@@ -1700,7 +1755,7 @@ impl Policy {
     }
 
     async fn derived_sources(
-        &self,
+        &mut self,
         w: &WorkspaceTx<'_>,
         source: &Value,
     ) -> Result<Option<Derived>, EntryError> {
@@ -1716,7 +1771,7 @@ impl Policy {
                 let Some(file) = id("fileId") else {
                     return Ok(None);
                 };
-                if installed(w, "tf_file_skill_sources").await? {
+                if self.installed(w, "tf_file_skill_sources").await? {
                     found =
                         w.tx.query(
                             &format!(
@@ -1745,7 +1800,7 @@ impl Policy {
                 if found.is_empty() {
                     return Ok(None);
                 }
-                if installed(w, "tf_chat_authoring_drafts").await? {
+                if self.installed(w, "tf_chat_authoring_drafts").await? {
                     found.extend(
                         w.tx.query(
                             &format!(
@@ -1765,7 +1820,7 @@ impl Policy {
                 let Some(workflow) = id("workflowId") else {
                     return Ok(None);
                 };
-                if installed(w, "tf_chat_authoring_drafts").await? {
+                if self.installed(w, "tf_chat_authoring_drafts").await? {
                     found = w
                         .tx
                         .query(
@@ -1804,7 +1859,7 @@ impl Policy {
                 if found.is_empty() {
                     return Ok(None);
                 }
-                if installed(w, "tf_chat_authoring_drafts").await? {
+                if self.installed(w, "tf_chat_authoring_drafts").await? {
                     found.extend(
                         w.tx.query(
                             &format!(
@@ -1828,7 +1883,7 @@ impl Policy {
                 let Some(chat) = id("conversationId") else {
                     return Ok(None);
                 };
-                if installed(w, "tf_conversation_model_sources").await? {
+                if self.installed(w, "tf_conversation_model_sources").await? {
                     found.extend(
                         w.tx.query(
                             &format!(
@@ -1845,7 +1900,7 @@ impl Policy {
                         .await?,
                     );
                 }
-                if installed(w, "tf_conversation_results").await? {
+                if self.installed(w, "tf_conversation_results").await? {
                     found.extend(
                         w.tx.query(
                             &format!(
@@ -1857,7 +1912,7 @@ impl Policy {
                         .await?,
                     );
                 }
-                if installed(w, "tf_mcp_actions").await? {
+                if self.installed(w, "tf_mcp_actions").await? {
                     found.extend(
                         w.tx.query(
                             &format!(
@@ -1942,6 +1997,7 @@ impl Policy {
             let Some(Value::Array(children)) = row.try_get::<_, Option<Value>>(1)? else {
                 return Ok(Some(KNOWLEDGE));
             };
+            self.load_tables(w, children.iter()).await?;
             total += children.len();
             if total > 10000 {
                 return Ok(Some(KNOWLEDGE));
@@ -2022,8 +2078,8 @@ impl Policy {
         context: Context,
     ) -> Result<Option<&'static str>, EntryError> {
         let member = self.actor.membership_id;
-        let project =
-            (self.project || context == Context::Result) && context != Context::Dependency;
+        let project = (self.project || context == Context::Result) && !context.nested();
+        let keeps_old_versions = self.keeps_old_versions(context);
         let mut denial = HIDDEN;
         let ok = match source {
             Source::KnowledgeDocument(_) => false,
@@ -2036,12 +2092,12 @@ impl Policy {
                 binding,
             } => {
                 denial = MCP;
-                !project && (context == Context::Reply || (membership_id == member &&
+                !project && membership_id == member &&
                     w.tx.query_opt(&format!(
                         "SELECT FROM {} s JOIN {} a ON a.id=s.account_id
                          WHERE s.id=$1 AND a.id=$2 AND s.membership_id=$3 AND s.enabled
-                           AND a.state='active' AND a.generation=$4 AND a.grants_version=$5
-                           AND a.expires_at>clock_timestamp()
+                           AND (($7 AND a.state IN ('active','refreshing')) OR (a.state='active' AND a.generation=$4
+                             AND a.grants_version=$5 AND a.expires_at>clock_timestamp()))
                            AND s.binding=(CASE WHEN pg_input_is_valid($6::text,'jsonb') THEN $6::text END)::jsonb
                            AND ((a.ownership='personal' AND a.owner_membership_id=$3)
                              OR (a.ownership='business' AND (
@@ -2051,17 +2107,17 @@ impl Policy {
                         w.table("tf_atlassian_sources"),w.table("tf_atlassian_accounts"),
                         w.table("tf_atlassian_account_member_grants"),w.table("tf_atlassian_account_team_grants"),
                         w.table("tf_member_teams")),
-                        &[&source_id,&account_id,&member,&generation,&grants_version,&binding]).await?.is_some()))
+                        &[&source_id,&account_id,&member,&generation,&grants_version,&binding,&keeps_old_versions]).await?.is_some()
             }
             Source::PublicWeb { url } => url.len() <= 2048 && url::Url::parse(&url).is_ok(),
             Source::PersonalMemory { membership_id } => {
-                context != Context::Dependency && !project && membership_id == member
+                !context.nested() && !project && membership_id == member
             }
             Source::PrivateConversation {
                 conversation_id,
                 snapshot,
             } => {
-                if context == Context::Dependency {
+                if context.nested() {
                     snapshot != Some(false) && self.owned_chat(w, conversation_id, false).await?
                 } else {
                     conversation_id == self.chat
@@ -2193,7 +2249,7 @@ impl Policy {
                 required_permissions,
                 read_proof,
             } => {
-                let versions = Some((generation, grants_version));
+                let versions = (!keeps_old_versions).then_some((generation, grants_version));
                 if let Some(inv) = investigation {
                     if context == Context::Result {
                         return Ok(Some(REVOKED));
@@ -2437,7 +2493,7 @@ impl Policy {
     }
 
     async fn local(
-        &self,
+        &mut self,
         w: &WorkspaceTx<'_>,
         local: Local,
         project: bool,
@@ -2460,43 +2516,36 @@ impl Policy {
         if project && !project_allowed {
             return Ok(false);
         }
+        let keeps_old_versions = self.keeps_old_versions(context);
         match local {
+            Local::WorkspaceSkill { skill_id, .. } if keeps_old_versions => {
+                return Ok(w.tx.query_opt(&format!("SELECT FROM {} s WHERE s.id=$1 AND s.deleted_at IS NULL
+                    AND (EXISTS(SELECT FROM {} WHERE skill_id=s.id AND membership_id=$2 AND permission IN ('read','manage'))
+                    OR EXISTS(SELECT FROM {} g JOIN {} t ON t.team_id=g.team_id WHERE g.skill_id=s.id AND t.membership_id=$2 AND g.permission IN ('read','manage')))",
+                    w.table("tf_workspace_skills"),w.table("tf_skill_person_grants"),w.table("tf_skill_team_grants"),w.table("tf_member_teams")),
+                    &[&skill_id,&self.actor.membership_id]).await?.is_some());
+            }
             Local::Table { table_id }
             | Local::TableRows { table_id, .. }
             | Local::TableSchema { table_id, .. } => {
-                let valid = match local {
-                    Local::TableRows { ref revision, .. }
-                    | Local::TableSchema { ref revision, .. } => {
-                        let column = if matches!(local, Local::TableRows { .. }) {
-                            "applied_revision"
-                        } else {
-                            "target_revision"
-                        };
-                        w.tx.query_opt(
-                            &format!(
-                                "SELECT FROM {} WHERE id=$1 AND {column}::text=$2",
-                                w.table("tf_table_catalog")
-                            ),
-                            &[&table_id, revision],
-                        )
-                        .await?
-                        .is_some()
-                    }
-                    _ => true,
+                let source = serde_json::json!({"kind": "table", "tableId": table_id});
+                self.load_tables(w, std::iter::once(&source)).await?;
+                let Some(Some(table)) = self.tables.get(&table_id) else {
+                    return Ok(false);
                 };
-                if !valid {
-                    return Ok(false);
-                }
-                if project
-                    && !allowed(
-                        can_access_table(w.tx, w.schema, &self.actor, table_id, "table.row.read")
-                            .await
-                            .and_then(|ok| ok.then_some(()).ok_or(AccessError::Denied)),
-                        w.version,
-                    )?
-                {
-                    return Ok(false);
-                }
+                let current = keeps_old_versions
+                    || match &local {
+                        Local::TableRows { revision, .. } => {
+                            table.applied_revision.as_ref() == Some(revision)
+                        }
+                        Local::TableSchema { revision, .. } => table.target_revision == *revision,
+                        _ => true,
+                    };
+                let read = table.permissions.contains(&TablePermission::RowRead);
+                let manage = !project
+                    && matches!(local, Local::TableSchema { .. })
+                    && table.permissions.contains(&TablePermission::SchemaManage);
+                return Ok(current && (read || manage));
             }
             Local::McpIntegration {
                 integration_id,

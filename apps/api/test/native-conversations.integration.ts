@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import { connect as dial, createServer as listenTcp, type AddressInfo } from 'node:net';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -570,10 +571,39 @@ test('the public listener owns conversation reads and matches Fastify history', 
   for (const user of [member, other])
     await db.platform.query(`INSERT INTO ${memberships}(id,user_id,role) VALUES($1,$2,'member')`, [user.mid, user.id]);
   await markWorkspaceReady(db.platform, item.id);
+  let roundTrips = 0;
+  const database = new URL(db.login(item));
+  const { hostname: databaseHost, port: databasePort } = database;
+  const wire = listenTcp(client => {
+    const server = dial(Number(databasePort), databaseHost);
+    let waiting = false;
+    client.on('data', data => {
+      if (!waiting) roundTrips++;
+      waiting = true;
+      server.write(data);
+    });
+    server.on('data', data => {
+      waiting = false;
+      client.write(data);
+    });
+    for (const [socket, peer] of [
+      [client, server],
+      [server, client],
+    ] as const) {
+      socket.setNoDelay(true);
+      socket.on('close', () => peer.destroy());
+      socket.on('error', () => peer.destroy());
+    }
+  });
+  wire.listen(0, '127.0.0.1');
+  await once(wire, 'listening');
+  t.after(() => wire.close());
+  database.hostname = '127.0.0.1';
+  database.port = String((wire.address() as AddressInfo).port);
   await db.platform.query('UPDATE app.workspace_storage SET runtime_credential=$2 WHERE workspace_id=$1', [
     item.id,
     encryptCredential(
-      db.login(item),
+      database.href,
       { workspaceId: item.id, generation: 1, capability: 'runtime' },
       { key, keyId: 'test' },
     ),
@@ -631,6 +661,20 @@ test('the public listener owns conversation reads and matches Fastify history', 
     if (status === 429) assert.deepEqual(data, { error: 'rate-limit-exceeded' });
     return data;
   }
+  const note = 'This reply is hidden because an app or source it used was removed or you can no longer access it.';
+  const comparePersonalHidden = async () => {
+    const options = { headers: { origin, cookie: member.cookie } };
+    const expected = await (await fetch(baseline + messages, options)).json();
+    const actual = await (await history(messages, options)).json();
+    const reply = expected.messages.at(-2).parts[0];
+    assert.equal(reply.text, 'This reply is hidden because it uses information you cannot access.');
+    reply.text = note;
+    delete expected.digest;
+    const { digest, ...page } = actual;
+    assert.equal(digest, createHash('sha256').update(JSON.stringify(page)).digest('hex'));
+    assert.deepEqual(page, expected);
+    return actual;
+  };
   async function compare(path: string, status = 200, cookie = member.cookie, method = 'GET', extra = {}) {
     assert.equal(path.split('?')[0].endsWith('/messages'), true);
     const options = { headers: { origin, cookie, ...extra }, method };
@@ -867,6 +911,168 @@ test('the public listener owns conversation reads and matches Fastify history', 
   for (const before of ['52', '1', '2147483647']) await compare(`${messages}?before=${before}`);
   for (const before of ['bad', '0', '01', '2147483648', '2&before=3'])
     await compare(`${messages}?before=${before}`, 400);
+  {
+    const [readers, managers, strangers] = [randomUUID(), randomUUID(), randomUUID()];
+    const [applied, target] = ['a'.repeat(40), 'b'.repeat(40)];
+    await db.platform.query(
+      `INSERT INTO ${table('tf_teams')}(id,name) VALUES($1,'readers'),($2,'managers'),($3,'strangers')`,
+      [readers, managers, strangers],
+    );
+    await db.platform.query(
+      `INSERT INTO ${table('tf_member_teams')}(team_id,membership_id,role) VALUES($1,$3,'member'),($2,$3,'member')`,
+      [readers, managers, member.mid],
+    );
+    await db.platform.query(
+      `INSERT INTO ${table('tf_grants')}(team_id,asset_id,permission)
+       VALUES($1,$1,'table.row.read'),($2,$2,'table.schema.manage'),($3,$3,'table.row.read')`,
+      [readers, managers, strangers],
+    );
+    const add = async (team: string, count: number): Promise<string[]> =>
+      (
+        await db.platform.query(
+          `INSERT INTO ${table('tf_table_catalog')}(id,owning_team_id,physical_table,display_name,target_revision,applied_revision)
+           SELECT id,$1,'source_'||replace(id::text,'-',''),'Records',$2,$3
+           FROM (SELECT gen_random_uuid() id FROM generate_series(1,$4)) ids RETURNING id`,
+          [team, target, applied, count],
+        )
+      ).rows.map(row => row.id);
+    const readable = await add(readers, 64);
+    const [managed] = await add(managers, 1);
+    const [foreign] = await add(strangers, 1);
+    const rows = (tableId: string, revision = applied) => ({ kind: 'table-rows', tableId, revision });
+    const schema = (tableId: string, revision = target) => ({ kind: 'table-schema', tableId, revision });
+    const catalog = { kind: 'mcp-integration', integrationId: randomUUID(), authorizationEpoch: 1, catalog: true };
+    const [savedSkill, project, callId] = [randomUUID(), randomUUID(), randomUUID()];
+    const skill = (skillId: string) => ({ kind: 'workspace-skill', skillId, revision: 'c'.repeat(64) });
+    await db.databaseAdmin.query('BEGIN');
+    await db.databaseAdmin.query('SET LOCAL session_replication_role=replica');
+    await db.databaseAdmin.query(
+      `INSERT INTO ${table('tf_workspace_skill_revisions')}(skill_id,revision,definition,author_id) VALUES($1,$2,'{"sources":[]}',$3)`,
+      [savedSkill, 'c'.repeat(64), member.mid],
+    );
+    await db.databaseAdmin.query('COMMIT');
+    await db.platform.query(
+      `INSERT INTO ${table('tf_projects')}(id,name,creator_membership_id) VALUES($1,'Records',$2)`,
+      [project, member.mid],
+    );
+    await db.platform.query(
+      `INSERT INTO ${table('tf_project_members')}(project_id,membership_id,role) VALUES($1,$2,'member')`,
+      [project, member.mid],
+    );
+    const stepRows = table('tf_conversation_execution_steps');
+    await db.platform.query(
+      `WITH c AS (
+        INSERT INTO ${table('tf_conversation_tool_calls')}(id,conversation_id,turn_id,sequence,tool,status)
+        SELECT $1,$2,id,1,'files.create','completed'
+        FROM ${table('tf_conversation_turns')} WHERE conversation_id=$2 AND accepted_sequence=51 RETURNING *)
+       INSERT INTO ${stepRows}(call_id,turn_id,call,sources,output)
+       SELECT id,turn_id,jsonb_build_object('tool',tool),'[]',$3 FROM c`,
+      [callId, chat, { result: { file: { id: callId } }, sources: [] }],
+    );
+    const setReply = (sources: object[]) =>
+      db.platform.query(`UPDATE ${results} SET sources=$2 WHERE conversation_id=$1`, [chat, JSON.stringify(sources)]);
+    const setReceipt = (sources: object[]) =>
+      db.platform.query(`UPDATE ${stepRows} SET sources=$2 WHERE call_id=$1`, [callId, JSON.stringify(sources)]);
+    const setProject = (id: string | null) =>
+      db.platform.query(`UPDATE ${table('tf_conversations')} SET project_id=$2 WHERE id=$1`, [chat, id]);
+    const privateReplyShown = async () => {
+      const response = await history(messages, { headers: { origin, cookie: member.cookie } });
+      assert.equal(response.status, 200);
+      const text = (await response.json()).messages.at(-2).parts[0].text;
+      if (text !== note) assert.match(text, /Answer/);
+      return text !== note;
+    };
+    const replyShown = async () => !JSON.stringify(await compare(messages)).includes('This reply is hidden');
+    const receiptShown = async () => (await compare(messages)).messages.at(-3).tools[0].fileId === callId;
+    const shown = async (sources: object[]) => {
+      await setReply(sources);
+      const privateReply = await privateReplyShown();
+      await setProject(project);
+      const projectReply = await replyShown();
+      await setProject(null);
+      await setReply([]);
+      await setReceipt(sources);
+      const receipt = await receiptShown();
+      await setReceipt([]);
+      return { privateReply, projectReply, receipt };
+    };
+    const trips = async (
+      sources: object[],
+      set: (sources: object[]) => Promise<unknown>,
+      visible: () => Promise<boolean>,
+    ) => {
+      await set(sources);
+      assert.equal(await visible(), true);
+      const start = roundTrips;
+      const response = await history(messages, { headers: { origin, cookie: member.cookie } });
+      assert.equal(response.status, 200);
+      await response.text();
+      const count = roundTrips - start;
+      await set([]);
+      return count;
+    };
+    for (const [name, sources, privateReply, projectReply, receipt] of [
+      ['rows of a readable table', [rows(readable[0])], true, true, true],
+      ['schema of a readable table', [schema(readable[0])], true, true, true],
+      ['schema of a manage-only table', [schema(managed)], true, false, true],
+      ['rows of a manage-only table', [rows(managed)], false, false, false],
+      ['table without a grant', [schema(foreign)], false, false, false],
+      [
+        'one forbidden table among readable ones',
+        [...readable.map(id => rows(id)), rows(foreign)],
+        false,
+        false,
+        false,
+      ],
+      ['old row revision', [rows(readable[0], target)], true, false, false],
+      ['old schema revision', [schema(readable[0], applied)], true, false, false],
+      ['deleted table', [rows(randomUUID())], false, false, false],
+      ['removed skill with a saved revision', [skill(savedSkill)], false, false, false],
+      ['unknown skill', [skill(randomUUID())], false, false, false],
+      ['unavailable app beside a readable table', [catalog, rows(readable[0])], false, false, false],
+    ] as const)
+      assert.deepEqual(await shown([...sources]), { privateReply, projectReply, receipt }, name);
+    for (const [name, set, visible] of [
+      ['receipt', setReceipt, receiptShown],
+      ['personal reply', setReply, privateReplyShown],
+    ] as const) {
+      const one = await trips([schema(readable[0])], set, visible);
+      const many = await trips(
+        readable.flatMap(id => [schema(id), rows(id)]),
+        set,
+        visible,
+      );
+      t.diagnostic(`${name} database round trips: 1 table source ${one}, 128 table sources ${many}`);
+      assert.ok(many <= one + 1, `${name}: ${many} round trips for 128 table sources, ${one} for one`);
+    }
+    await db.platform.query(`DELETE FROM ${table('tf_grants')} WHERE team_id=$1`, [readers]);
+    assert.deepEqual(
+      await shown([rows(readable[0])]),
+      { privateReply: false, projectReply: false, receipt: false },
+      'revoked grant',
+    );
+    await db.databaseAdmin.query('BEGIN');
+    await db.databaseAdmin.query('SET LOCAL session_replication_role=replica');
+    await db.databaseAdmin.query(
+      `INSERT INTO ${table('tf_workspace_skills')}(id,creator_id,saved_revision,enabled) VALUES($1,$2,$3,false)`,
+      [savedSkill, member.mid, 'c'.repeat(64)],
+    );
+    await db.databaseAdmin.query(
+      `INSERT INTO ${table('tf_skill_person_grants')}(skill_id,membership_id,permission) VALUES($1,$2,'read')`,
+      [savedSkill, member.mid],
+    );
+    await db.databaseAdmin.query('COMMIT');
+    await setReply([skill(savedSkill)]);
+    assert.equal(await privateReplyShown(), true, 'disabled skill');
+    await db.databaseAdmin.query(`UPDATE ${table('tf_workspace_skills')} SET deleted_at=now() WHERE id=$1`, [
+      savedSkill,
+    ]);
+    assert.equal(await privateReplyShown(), false, 'deleted skill');
+    await setReply([]);
+    await db.platform.query(`DELETE FROM ${stepRows} WHERE call_id=$1`, [callId]);
+    await db.platform.query(`DELETE FROM ${table('tf_conversation_tool_calls')} WHERE id=$1`, [callId]);
+    await compare(messages);
+  }
   const calls = table('tf_conversation_tool_calls');
   const turns = table('tf_conversation_turns');
   const steps = table('tf_conversation_execution_steps');
@@ -984,8 +1190,8 @@ test('the public listener owns conversation reads and matches Fastify history', 
       await db.platform.query(`SELECT id FROM ${turns} WHERE conversation_id=$1 AND accepted_sequence=51`, [chat])
     ).rows[0].id;
     const cases = await seedReceipts(db.databaseAdmin, table, { chat, turn, member });
-    const receipts = async (view: string) => {
-      const { tools } = (await compare(messages)).messages.at(-3);
+    const receipts = async (view: string, page = compare(messages)) => {
+      const { tools } = (await page).messages.at(-3);
       assert.equal(tools.length, cases.length, view);
       return new Map(tools.map(tool => [tool.id, tool]));
     };
@@ -1008,7 +1214,7 @@ test('the public listener owns conversation reads and matches Fastify history', 
       chat,
       JSON.stringify([missing]),
     ]);
-    for (const receipt of (await receipts('hidden')).values())
+    for (const receipt of (await receipts('hidden', comparePersonalHidden())).values())
       for (const key of [
         'rowView',
         'rowChange',
@@ -1334,11 +1540,14 @@ test('the public listener owns conversation reads and matches Fastify history', 
   await db.platform.query(`UPDATE ${integrations} SET generation=1 WHERE id=$1`, [integrationId]);
   await retain([atlas]);
   await setSources([atlas]);
-  const standalone = await compare(messages);
-  assert.match(standalone.messages.at(-2).parts[0].text, /Answer/);
+  const standalone = await protectedPage();
+  assert.match(standalone.messages.at(-2).parts[0].text, /an app or source it used was removed/);
   assert.equal(label(standalone), 'Used a tool');
   await db.platform.query(`INSERT INTO ${atlasGrants} VALUES($1,$2)`, [atlas.accountId, team]);
   assert.notEqual(label(await compare(messages)), 'Used a tool');
+  await setSources([{ ...atlas, generation: 2, grantsVersion: 2 }]);
+  assert.match(await answer(), /Answer/);
+  await setSources([atlas]);
   await db.platform.query(`UPDATE ${integrations} SET generation=2 WHERE id=$1`, [integrationId]);
   await retain([]);
   const documents = table('tf_knowledge_documents');
@@ -2440,7 +2649,7 @@ test('the public listener owns conversation reads and matches Fastify history', 
   await setSources([google], followUps);
   await compare(messages);
   await setSources([{ kind: 'unknown' }], followUps);
-  const hidden = await compare(messages);
+  const hidden = await comparePersonalHidden();
   assert.equal(hidden.messages.at(-3).followUp.instruction, 'Follow-up unavailable');
   assert.equal(hidden.messages.at(-3).tools[0].presentation.label, 'Used a tool');
   assert.doesNotMatch(JSON.stringify(hidden), /Answer/);
