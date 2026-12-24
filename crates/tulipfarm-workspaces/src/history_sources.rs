@@ -2076,29 +2076,30 @@ impl Policy {
     }
 
     async fn task_sources(
-        &self,
+        &mut self,
         w: &WorkspaceTx<'_>,
         task: Uuid,
         through: Option<i32>,
     ) -> Result<Option<Derived>, EntryError> {
-        let (generation, start): (i32, i32) = if installed(w, "tf_github_task_selection").await? {
-            match w
-                .tx
-                .query_opt(
-                    &format!(
-                        "SELECT task_generation,context_start FROM {} WHERE task_id=$1",
-                        w.table("tf_github_task_selection")
-                    ),
-                    &[&task],
-                )
-                .await?
-            {
-                Some(row) => (row.try_get(0)?, row.try_get(1)?),
-                None => (0, 0),
-            }
-        } else {
-            (0, 0)
-        };
+        let (generation, start): (i32, i32) =
+            if self.installed(w, "tf_github_task_selection").await? {
+                match w
+                    .tx
+                    .query_opt(
+                        &format!(
+                            "SELECT task_generation,context_start FROM {} WHERE task_id=$1",
+                            w.table("tf_github_task_selection")
+                        ),
+                        &[&task],
+                    )
+                    .await?
+                {
+                    Some(row) => (row.try_get(0)?, row.try_get(1)?),
+                    None => (0, 0),
+                }
+            } else {
+                (0, 0)
+            };
         let Some(row) =
             w.tx.query_opt(
                 &format!(
@@ -2128,7 +2129,7 @@ impl Policy {
             return Ok(None);
         }
         if !saved
-            && !(installed(w, "tf_private_tasks").await?
+            && !(self.installed(w, "tf_private_tasks").await?
                 && w.tx
                     .query_opt(
                         &format!(
@@ -2178,7 +2179,7 @@ impl Policy {
                 &[&task, &generation],
             )
             .await?;
-        let actions = if installed(w, "tf_mcp_actions").await? {
+        let actions = if self.installed(w, "tf_mcp_actions").await? {
             w.tx.query(
                 &format!(
                     "SELECT jsonb_build_array(jsonb_build_object('kind','mcp-integration',
