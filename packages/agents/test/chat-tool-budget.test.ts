@@ -164,6 +164,61 @@ test('a resumed turn keeps the write failures it already had', () => {
   assert.equal(guard.writeFailuresSpent, true);
 });
 
+const skipped = { status: 'skipped', executed: false, error: 'repeated-tool-failure' };
+const saveTable = name => ({ tool: 'schema.save', tableId: 'leads', name });
+
+test('a skipped write is neither a failure nor progress, and can still be requested', () => {
+  const guard = createChatToolGuard();
+  for (let i = 0; i < 3; i++) {
+    guard.round();
+    guard.record(saveTable('A'), `Untrusted tool result for schema.save: ${JSON.stringify(skipped)}`);
+  }
+  assert.equal(guard.writeFailuresSpent, false);
+  assert.equal(guard.duplicate(saveTable('A')), false);
+  assert.equal(guard.stalled, true, 'a loop of skipped writes still stops');
+  const resumed = createChatToolGuard(
+    [saveTable('A'), saveTable('B')],
+    [
+      { call: saveTable('A'), output: skipped },
+      { call: saveTable('B'), output: skipped },
+    ],
+  );
+  assert.equal(resumed.writeFailuresSpent, false);
+  assert.equal(resumed.duplicate(saveTable('A')), false);
+});
+
+test('a write that ran before an identical skipped one keeps its receipt', () => {
+  const guard = createChatToolGuard(
+    [saveTable('A'), saveTable('A')],
+    [
+      { call: saveTable('A'), output: { status: 'saved' } },
+      { call: saveTable('A'), output: skipped },
+    ],
+  );
+  assert.equal(guard.duplicate(saveTable('A')), true);
+});
+
+test('a successful write clears the earlier failures of that tool only', () => {
+  const guard = createChatToolGuard();
+  guard.record(saveTable('A'), '{"error":"invalid-arguments"}');
+  guard.record({ tool: 'rows.create', tableId: 'leads' }, '{"error":"invalid-values"}');
+  guard.record(saveTable('B'), '{"status":"saved"}');
+  guard.record(saveTable('C'), '{"error":"invalid-arguments"}');
+  assert.equal(guard.writeFailuresSpent, false);
+  guard.record({ tool: 'rows.create', tableId: 'people' }, '{"error":"invalid-values"}');
+  assert.equal(guard.writeFailuresSpent, true);
+});
+
+test('Retry forgets earlier failures but not the writes that ran', () => {
+  const failed = name => ({ call: saveTable(name), output: { error: 'invalid-arguments' }, beforeRetry: true });
+  const guard = createChatToolGuard([saveTable('A'), saveTable('B')], [failed('A'), failed('B')]);
+  assert.equal(guard.writeFailuresSpent, false);
+  assert.equal(guard.duplicate(saveTable('A')), true);
+  guard.record(saveTable('C'), '{"error":"invalid-arguments"}');
+  guard.record(saveTable('D'), '{"error":"invalid-arguments"}');
+  assert.equal(guard.writeFailuresSpent, true);
+});
+
 test('a write that fails twice stops the turn, and a failure is not progress', () => {
   const guard = createChatToolGuard();
   const save = name => ({ tool: 'schema.save', tableId: 'leads', name });

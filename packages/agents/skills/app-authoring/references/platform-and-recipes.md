@@ -31,6 +31,12 @@ Choose `command` for pure static/client-side apps (landing pages, calculators, s
 
 Public apps never access workspace tables directly from the browser. A `server` app reads or mutates workspace table rows **only** through explicitly approved data views, and **only while answering a visitor's HTTP request**:
 
+You can't create, share or approve a data view. When the app needs one, name the table, the fields, the row rules and the actions it needs, and tell the user to open the app's page (Apps, then the app) and use its **Data access** section:
+
+1. An editor of the app selects **Create data view**, then **Share with this app**. They need Manage schema on the table, plus each row action the view allows.
+2. A workspace admin selects **Approve** there. Editors who aren't admins can't approve.
+3. An editor or a workspace admin can select **Stop sharing** at any time, which ends the app's access at once.
+
 - **Endpoint:** `POST ${process.env.TULIPFARM_API_URL}/v1/app-data/views/<viewId>/<operation>`
 - **Required headers:**
   - `content-type: application/json`
@@ -43,7 +49,7 @@ Public apps never access workspace tables directly from the browser. A `server` 
     - Update: `{ "parameters": { ... }, "kind": "update", "recordId": "<uuid>", "expectedToken": "<record.token>", "values": { ... } }`
     - Delete: `{ "parameters": { ... }, "kind": "delete", "recordId": "<uuid>", "expectedToken": "<record.token>" }`
 - **Error & blocker handling:**
-  - Inspect `apps.status` for available views, fields, parameters, and `blockers`. Views with blockers cannot serve traffic until a workspace human approves them — render a clear, friendly fallback state rather than crashing.
+  - Inspect `apps.status` for available views, fields, parameters, and `blockers`. Views with blockers cannot serve traffic until they are shared and approved in **Data access** — render a clear, friendly fallback state rather than crashing.
   - Handle `401` (visitor request closed) and `403` (view does not allow the operation) gracefully with plain end-user messages; never leak raw stack traces or internal IDs to visitors.
 
 ## 3. Private workspace app API

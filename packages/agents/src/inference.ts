@@ -23,6 +23,7 @@ import { automaticAgentSaveSchema, inactiveAgentReply } from './draft-contracts.
 import { agentSetupReceiptSchema } from './setup-contracts.ts';
 import { agentCommandStatusSchema } from './saved-contracts.ts';
 import { estimateInputTokens } from '@tulipfarm/config';
+import { modelReplyTotalTimeoutMs } from '@tulipfarm/config/timeouts';
 import {
   fallbackEligibleClasses,
   log,
@@ -181,10 +182,9 @@ import {
   unfinishedReplyFor,
   appUnchangedReply,
   agentAuthoringRefusal,
-  isAppDraftFileWrite,
   batchesWithReads,
-  writeAlone,
-  writeHeld,
+  afterIncomplete,
+  alreadyRan,
   completionCheckSchema,
   completionCheckSchemaBytes,
   completionDecision,
@@ -460,7 +460,6 @@ export async function inferWithTools(
   const guard = createChatToolGuard(tools?.priorToolCalls, tools?.priorToolResults);
   let apiStopped = false;
   let corrections = 0;
-  let writeBatchCorrections = 0;
   let rejectionsSpent = false;
   let lastRejection: ToolRejection | undefined;
   let completionCorrections = 0;
@@ -854,6 +853,7 @@ export async function inferWithTools(
     target = config,
     settled?: (measure: RequestMeasure, usage: InferenceUsage) => void,
     previous?: Parameters<ToolModelMeter>[0]['previous'],
+    replyLimit?: { totalMs: number },
   ) => {
     signal?.throwIfAborted();
     try {
@@ -879,6 +879,7 @@ export async function inferWithTools(
         settled,
         signal,
         renderer?.name === replyRenderToolName && !appChat ? tools?.layoutPreview : undefined,
+        replyLimit,
       );
     } catch (error) {
       signal?.throwIfAborted();
@@ -1050,8 +1051,12 @@ export async function inferWithTools(
       recordModelFallback('not_eligible', primary, target, reason);
       return recoverInTurn(call, failed, failure, giveUp, invalid);
     }
-    if ('error' in failed && available(config) && isPlanRoute(config) && transientModelErrors.has(failure.errorClass)) {
-      const retried = await retryPlan(call, failure.errorClass, invalid);
+    if (
+      'error' in failed &&
+      available(config) &&
+      (failure.errorClass === 'timeout' || (isPlanRoute(config) && transientModelErrors.has(failure.errorClass)))
+    ) {
+      const retried = await retryOnce(call, failure.errorClass, invalid);
       if ('value' in retried && (outputProduced || !invalid?.(retried.value))) return retried.value;
       first = retried;
       failed = retried;
@@ -1064,7 +1069,14 @@ export async function inferWithTools(
       reason = 'error' in retried ? modelFallbackReason(modelCallReason(retried.error)) : undefined;
       if (!eligible()) {
         recordModelFallback('not_eligible', primary, target, reason);
-        return recoverInTurn(call, failed, failure, giveUp, invalid);
+        return recoverInTurn(
+          call,
+          failed,
+          failure,
+          giveUp,
+          invalid,
+          failure.errorClass === 'timeout' ? [fallback] : undefined,
+        );
       }
     }
     let result: T;
@@ -1075,7 +1087,7 @@ export async function inferWithTools(
       const secondFailure = modelCallDiagnostics(second);
       if (!secondFailure) throw second;
       holdRoute(fallback, secondFailure);
-      if (transientModelErrors.has(secondFailure.errorClass))
+      if (failure.errorClass !== 'timeout' && transientModelErrors.has(secondFailure.errorClass))
         return recoverInTurn(call, { error: second }, secondFailure, giveUp, invalid, [config, fallback]);
       return giveUp();
     }
@@ -1087,7 +1099,7 @@ export async function inferWithTools(
     recordModelFallback('used', primary, target, reason);
     return result;
   }
-  async function retryPlan<T>(
+  async function retryOnce<T>(
     call: (target: typeof config) => Promise<T>,
     errorClass: ModelErrorClass,
     invalid?: (value: T) => boolean,
@@ -1187,16 +1199,16 @@ export async function inferWithTools(
     });
     throw failed.error;
   }
-  let heldWrites: ToolResult[] = [];
+  let heldResults: ToolResult[] = [];
   const answer = (results: readonly ToolResult[], ...after: LoopItem[]) => {
     const response = [...items].reverse().find(item => item.kind === 'model');
     const order = new Map<string, number>(
       (response?.kind === 'model' ? response.calls : []).map((call, index) => [call.id, index]),
     );
-    const all = [...results, ...heldWrites].sort(
+    const all = [...results, ...heldResults].sort(
       (a, b) => (order.get(a.id) ?? order.size) - (order.get(b.id) ?? order.size),
     );
-    heldWrites = [];
+    heldResults = [];
     items.push({ kind: 'results', results: all }, ...after);
   };
   const reject = (
@@ -1996,6 +2008,7 @@ export async function inferWithTools(
                   : undefined;
             },
             previous,
+            { totalMs: modelReplyTotalTimeoutMs },
           );
         }, unusableStep);
       };
@@ -3099,7 +3112,8 @@ export async function inferWithTools(
       };
     };
     guard.round();
-    heldWrites = [];
+    heldResults = [];
+    let firstUnloaded = Infinity;
     const active = activeCatalog;
     let stepCalls = selected.calls;
     if (selected.calls.some(call => call.name === toolSearchName)) {
@@ -3133,11 +3147,13 @@ export async function inferWithTools(
         }),
       );
       stepCalls = selected.calls.filter(call => call.name !== toolSearchName && offered.has(call.name));
+      const unloaded = selected.calls.findIndex(call => call.name !== toolSearchName && !offered.has(call.name));
+      if (unloaded >= 0) firstUnloaded = unloaded;
       if (!stepCalls.length) {
         answer(searched);
         continue;
       }
-      heldWrites.push(...searched);
+      heldResults.push(...searched);
     }
     if (stepCalls.some(call => call.name === toolResultReadName)) {
       const readInBatch = new Set<string>();
@@ -3166,7 +3182,7 @@ export async function inferWithTools(
         answer(rereads);
         continue;
       }
-      heldWrites.push(...rereads);
+      heldResults.push(...rereads);
       stepCalls = others;
     }
     if (stepCalls.some(call => call.name === skillsReadName)) {
@@ -3195,7 +3211,7 @@ export async function inferWithTools(
           answer(answers);
           continue;
         }
-        heldWrites.push(...answers);
+        heldResults.push(...answers);
       }
     }
     if (stepCalls.some(call => call.name === 'agents_draft')) activeBuiltinSkills.add('agent-authoring');
@@ -3278,7 +3294,7 @@ export async function inferWithTools(
         });
         lastRejection = 'invalid-arguments';
         if (corrections++ >= 2) rejectionsSpent = true;
-        heldWrites.push(
+        heldResults.push(
           ...resolved.flatMap(({ native, resolved }) =>
             resolved.ok ? [] : [result(native, `${resolved.error} The other calls of this response ran.`, true)],
           ),
@@ -3299,29 +3315,15 @@ export async function inferWithTools(
     let valid = resolved.flatMap(({ native, resolved }) =>
       resolved.ok ? [{ native, call: resolved.call, activity: resolved.activity }] : [],
     );
-    const appDraftBatch = valid.length > 1 && valid.every(({ call }) => isAppDraftFileWrite(call));
-    if (selected.calls.length > 1 && !appDraftBatch && valid.some(({ call }) => !batchesWithReads(call))) {
-      const reads = valid.filter(({ call }) => batchesWithReads(call));
-      if (!reads.length) {
-        reject(
-          valid.map(({ native }) => result(native, writeAlone, true)),
-          'write-batch',
-          valid.map(({ call }) => call.tool),
-        );
+    const waits = ({ native, call }: (typeof valid)[number]) =>
+      !batchesWithReads(call) && selected.calls.indexOf(native) > firstUnloaded;
+    if (valid.some(waits)) {
+      heldResults.push(...valid.filter(waits).map(({ native }) => result(native, afterIncomplete, true)));
+      valid = valid.filter(entry => !waits(entry));
+      if (!valid.length) {
+        answer([]);
         continue;
       }
-      log('warn', 'activity', 'call_failed', {
-        operation: 'chat.tool-rejected',
-        'error.type': 'write-batch',
-        tool: [...new Set(valid.flatMap(({ call }) => (batchesWithReads(call) ? [] : [call.tool])))].sort().join(','),
-        attempt: writeBatchCorrections + 1,
-      });
-      lastRejection = 'write-batch';
-      if (writeBatchCorrections++ >= 2) rejectionsSpent = true;
-      heldWrites.push(
-        ...valid.flatMap(({ native, call }) => (batchesWithReads(call) ? [] : [result(native, writeHeld, true)])),
-      );
-      valid = reads;
     }
     const mcpFailure = valid.find(({ call }) => {
       if (!isMcpCall(call)) return false;
@@ -3377,17 +3379,13 @@ export async function inferWithTools(
         continue;
       }
       log('warn', 'activity', 'call_failed', { operation: 'chat.tool-budget', 'error.type': 'duplicate-tool' });
-      answer([
-        result(
-          only.native,
-          'Not run. This exact action already has a receipt in this turn. Use its existing result or a read-only status tool. A receipt is not proof of success; do not repeat a pending, failed, or uncertain action.',
-          true,
-        ),
-      ]);
+      answer([result(only.native, alreadyRan, true)]);
       continue;
     }
-    const calendar = only && valid.length === 1 ? calendarTextTarget(only.call) : null;
-    if (only && calendar) {
+    let calendarRejected = false;
+    for (const entry of valid) {
+      const calendar = guard.duplicate(entry.call) ? null : calendarTextTarget(entry.call);
+      if (!calendar) continue;
       const key = JSON.stringify(calendar.target);
       let binding = calendarBindings.get(key);
       if (!binding && tools?.decisions?.calendarTextFastPath) {
@@ -3433,16 +3431,22 @@ export async function inferWithTools(
       const mismatches = calendarTextMismatches(binding, calendar.fields);
       if (mismatches.length) {
         if (corrections++ >= 2) return finish(calendarTextRecovery);
-        answer([
-          result(
-            only.native,
-            `The Calendar proposal was rejected before execution or review. Copy each expected literal exactly and include each requested rewritten field. Do not repeat earlier completed tools. ${JSON.stringify(mismatches)}`,
-            true,
+        calendarRejected = true;
+        answer(
+          valid.map(({ native }) =>
+            native !== entry.native
+              ? result(native, afterIncomplete, true)
+              : result(
+                  native,
+                  `The Calendar proposal was rejected before execution or review. Copy each expected literal exactly and include each requested rewritten field. Do not repeat earlier completed tools. ${JSON.stringify(mismatches)}`,
+                  true,
+                ),
           ),
-        ]);
-        continue;
+        );
+        break;
       }
     }
+    if (calendarRejected) continue;
     calls += valid.length;
     fileJob.prepare(valid.map(entry => entry.native.name));
     const work = valid.filter(({ native }) => isWorkTool(native.name));
@@ -3455,21 +3459,21 @@ export async function inferWithTools(
     if (narration) carried = '';
     const outputs: ToolResult[] = [];
     const images: ToolResultImages[] = [];
-    if (valid.some(entry => entry.call.tool === 'api.request')) {
+    const hasWrite = valid.some(entry => !batchesWithReads(entry.call));
+    if (valid.length === 1 || hasWrite || valid.some(entry => entry.call.tool === 'api.request')) {
+      let incomplete = false;
       for (const entry of valid) {
+        if (incomplete) {
+          outputs.push(result(entry.native, afterIncomplete, true));
+          continue;
+        }
         if (guard.apiLimitReached || guard.apiFailuresSpent) break;
         if (entry.call.tool === 'api.request' && guard.refused(entry.call)) {
           apiStopped = true;
           break;
         }
         if (guard.duplicate(entry.call)) {
-          outputs.push(
-            result(
-              entry.native,
-              'Not run. This exact action already has a receipt in this turn. Use its existing result or a read-only status tool. A receipt is not proof of success; do not repeat a pending, failed, or uncertain action.',
-              true,
-            ),
-          );
+          outputs.push(result(entry.native, alreadyRan, true));
           continue;
         }
         const { value, shown } = toolResultImages(
@@ -3481,23 +3485,8 @@ export async function inferWithTools(
         outputs.push(output);
         guard.record(entry.call, output.output);
         if (shown) images.push(shown);
+        incomplete = hasWrite && output.executionStatus !== 'completed';
       }
-    } else if (appDraftBatch) {
-      for (const entry of valid) {
-        const { value, shown } = toolResultImages(
-          await execute(entry.call, entry.activity, entry === narrated ? narration : undefined),
-        );
-        outputs.push(executedResult(entry.native, entry.call, value));
-        if (shown) images.push(shown);
-      }
-    } else if (valid.length === 1 && only) {
-      const { value, shown } = toolResultImages(
-        await execute(only.call, only.activity, only === narrated ? narration : undefined),
-      );
-      const waiting = mcpExecutionResultSchema.safeParse(value);
-      if (waiting.success && waiting.data.kind === 'waiting') throw new Error('mcp-wait-not-persisted');
-      outputs.push(executedResult(only.native, only.call, value));
-      if (shown) images.push(shown);
     } else {
       const pending = valid.entries();
       let stopped = false;
@@ -3518,9 +3507,8 @@ export async function inferWithTools(
       };
       const settled = await Promise.allSettled([run(), run()]);
       for (const outcome of settled) if (outcome.status === 'rejected') throw outcome.reason;
-    }
-    if (!valid.some(entry => entry.call.tool === 'api.request'))
       for (const [index, entry] of valid.entries()) guard.record(entry.call, outputs[index]!.output);
+    }
     answer(cap(outputs, step), ...imagesTurn(images));
     if (work.length) toolRounds++;
   }

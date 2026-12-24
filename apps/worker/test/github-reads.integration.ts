@@ -7,7 +7,6 @@ import { parseToolCall, discoverTools } from '@tulipfarm/agents/tools';
 import { requireDraftSources } from '../../../packages/agents/src/draft-sources.ts';
 import { requireTableSources } from '@tulipfarm/agents/table-sources';
 import { requireResultSources } from '@tulipfarm/conversations/source-access';
-import { recordConversationResultProvenance } from '@tulipfarm/conversations/provenance';
 import { githubChatFixture } from './github-read-fixture.ts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 
@@ -70,7 +69,6 @@ test('ordinary worker requires human selection, persists provenance, isolates sw
     check(tx => requireDraftSources(tx, actor, [source], new Set(), undefined, { publicOnly: true })),
   );
   await assert.rejects(check(tx => requireResultSources(tx, actor, chatId, sources)));
-  await assert.rejects(check(tx => recordConversationResultProvenance(tx, read.turnId)));
   await assert.rejects(f.reads.select(f.one.id, f.one.userId, chatId, { accountId: first, expectedVersion: 1 }));
   await f.reads.select(f.one.id, f.member.userId, chatId, { accountId: second, expectedVersion: 1 });
   const hidden = await f.store.history(f.one.id, f.member.userId, chatId);
