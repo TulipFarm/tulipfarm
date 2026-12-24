@@ -38,7 +38,7 @@ export async function archivedEvidenceTargets(
      WHERE d.conversation_id=$2 AND d.membership_id=$3 AND d.user_id=$4
        AND d.proposal->>'kind'='agent-archive' AND a.outcome->>'kind'='agent-archive'
        AND d.proposal->'input'->'agents' @> jsonb_build_array(jsonb_build_object('id',g.id))
-       AND a.outcome->'agentIds' ? g.id::text`,
+       AND a.outcome->'agentIds' ? g.id::text AND g.archived_at <= a.created_at`,
     [ids, chatId, actor.membershipId, actor.userId],
   );
   return new Set(rows.map(row => row.id));
@@ -229,16 +229,15 @@ export async function requireCommandDraftSources(tx: AgentTransaction, actor: Hu
   for (const row of rows.rows) {
     if (row.membership_id !== actor.membershipId || row.user_id !== actor.userId) throw new AccessDenied();
     await requireNoMcpDerived(tx, row.sources);
+    const conversationId = z.uuid().parse(row.conversation_id);
+    const sources = sourceDependenciesSchema.parse(row.sources);
     await requireDraftSources(
       tx,
       actor,
-      [
-        { kind: 'private-conversation', conversationId: z.uuid().parse(row.conversation_id) },
-        ...sourceDependenciesSchema.parse(row.sources),
-      ],
+      [{ kind: 'private-conversation', conversationId }, ...sources],
       new Set(),
       undefined,
-      { ownMemory: true },
+      { ownMemory: true, archivedTargets: await archivedEvidenceTargets(tx, actor, conversationId, sources) },
     );
   }
 }

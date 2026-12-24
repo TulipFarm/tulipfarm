@@ -829,6 +829,55 @@ test('unchanged activation uses the accepted definition even with an unrelated w
   );
 });
 
+test('another manager can activate an unchanged agent that was saved from a private chat', async t => {
+  const f = await environment(t);
+  const service = createAgentSetup(f.runtime);
+  const original = await f.input();
+  original.setup.policy.personGrants.push({ membershipId: f.w.membershipId, permissions: ['read', 'edit', 'manage'] });
+  const first = await service.saveDraft(f.w.id, f.user, f.agentId, original);
+  const save = await service.publish(f.w.id, f.user, f.agentId, f.decision(first));
+  await f.accept(service, save);
+  const saved = await service.advance(f.w.id, f.user, save.commandId);
+  const chats = createConversations(f.runtime),
+    chatId = randomUUID(),
+    draftId = randomUUID();
+  await chats.create(f.w.id, f.user, { chatId, commandId: randomUUID() });
+  const sent = await chats.send(f.w.id, f.user, chatId, {
+    messageId: randomUUID(),
+    commandId: randomUUID(),
+    parts: [{ kind: 'text', text: 'Save this agent.' }],
+  });
+  const definition = await service.definitionCommand(f.w.id, f.user, save.commandId);
+  await f.db.platform.query(
+    `INSERT INTO ${f.table('tf_conversation_tool_calls')} (id,conversation_id,turn_id,sequence,tool,status) VALUES ($1,$2,$3,1,'agents.draft','completed')`,
+    [draftId, chatId, sent.turnId],
+  );
+  await f.db.platform.query(
+    `INSERT INTO ${f.table('tf_chat_authoring_drafts')} (id,conversation_id,turn_id,membership_id,user_id,proposal,digest,sources) VALUES ($1,$2,$3,$4,$5,'{}',$6,'[]')`,
+    [draftId, chatId, sent.turnId, f.member, f.user, 'a'.repeat(64)],
+  );
+  await f.db.platform.query(
+    `INSERT INTO ${f.table('tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$3,'{}',$4)`,
+    [draftId, f.member, randomUUID(), { kind: 'agent', receipt: { commandId: definition.commandId } }],
+  );
+  const state = await f.state();
+  const next = await service.saveDraft(
+    f.w.id,
+    f.w.userId,
+    f.agentId,
+    await f.input({
+      expectedSavedRevision: saved.savedRevision,
+      expectedPolicyVersion: state.agent.policy_version,
+      expectedActivationIds: state.activations,
+      setup: original.setup,
+    }),
+  );
+  const command = await service.publish(f.w.id, f.w.userId, f.agentId, f.decision(next));
+  const own = await service.definitionCommand(f.w.id, f.w.userId, command.commandId);
+  assert.equal((await f.worker.prepare(f.w.id, own.commandId)).status, 'accepted');
+  assert.equal((await service.advance(f.w.id, f.w.userId, command.commandId)).status, 'active');
+});
+
 test('an archived target does not occupy the setup queue after definition acceptance', async t => {
   const f = await environment(t);
   const service = createAgentSetup(f.runtime);

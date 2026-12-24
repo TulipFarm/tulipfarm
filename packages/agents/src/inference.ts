@@ -359,6 +359,12 @@ export const completionStatusObserver = new AsyncLocalStorage<
   (status: 'completed' | 'waiting' | 'refused' | 'blocked' | 'continue') => void
 >();
 
+function draftTarget(input: unknown) {
+  const target = z.object({ agent: z.union([z.literal('new'), z.object({ id: z.uuid() })]) }).safeParse(input);
+  if (!target.success) return;
+  return target.data.agent === 'new' ? 'new' : target.data.agent.id;
+}
+
 export async function inferWithTools(
   route: InferenceRoute,
   messages: readonly ChatTurn[],
@@ -1351,6 +1357,7 @@ export async function inferWithTools(
   let authoringRecoveryAttempted = false;
   let authoringRecoveryRounds = 0;
   const authoringContexts = new Map<string, z.infer<typeof agentDraftContextSchema>>();
+  const authoringContextTargets = new Set<string>();
   let authoringRepairAttempted = false;
   let authoringDraftInvalid = false;
   let authoringDraftBlocker: string | undefined;
@@ -3188,6 +3195,7 @@ export async function inferWithTools(
         if (!value || typeof value !== 'object' || 'error' in value) authoringFailure = 'context';
         else {
           authoringContextRead = true;
+          authoringContextTargets.add(call.agentId ?? 'new');
           const snapshot = agentDraftContextSchema.safeParse(value);
           if (snapshot.success) authoringContexts.set(call.agentId ?? 'new', snapshot.data);
         }
@@ -3250,6 +3258,7 @@ export async function inferWithTools(
                 authoringRepairTools.push('agents_read');
               authoringContextRead = false;
               authoringContexts.delete(call.agent === 'new' ? 'new' : call.agent.id);
+              authoringContextTargets.delete(call.agent === 'new' ? 'new' : call.agent.id);
             }
             authoringRepairTools.push('agents_draft');
           } else {
@@ -3391,11 +3400,8 @@ export async function inferWithTools(
       continue;
     }
     const resolved = stepCalls.map(call => {
-      const target = z.object({ agent: z.union([z.literal('new'), z.object({ id: z.uuid() })]) }).safeParse(call.input);
-      const context =
-        call.name === 'agents_draft' && target.success
-          ? authoringContexts.get(target.data.agent === 'new' ? 'new' : target.data.agent.id)
-          : undefined;
+      const target = call.name === 'agents_draft' ? draftTarget(call.input) : undefined;
+      const context = target ? authoringContexts.get(target) : undefined;
       return { native: call, resolved: active.resolve(call, context) };
     });
     if (resolved.some(entry => !entry.resolved.ok)) {
@@ -3415,7 +3421,9 @@ export async function inferWithTools(
           return finish(authoringStoppedReply(), true);
         }
         authoringRepairAttempted = true;
-        if (!authoringContextRead) authoringRepairTools.push('agents_context');
+        const target = draftTarget(invalidDraft.native.input);
+        if (target ? !authoringContextTargets.has(target) : !authoringContextRead)
+          authoringRepairTools.push('agents_context');
         authoringRepairTools.push('agents_draft');
         authoringRecovering = false;
         answer(

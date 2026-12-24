@@ -343,10 +343,22 @@ export function createAgentSetup(
         current.owning_team_id === draft.input.setup.owningTeamId
       ) {
         const accepted = await tx.client.query<{ id: string }>(
-          `SELECT id FROM ${relation(tx, 'tf_agent_commands')}
-           WHERE agent_id=$1 AND accepted_revision=$2 AND status='accepted'
-             AND input->'definition'=$3::jsonb ORDER BY id LIMIT 1`,
-          [agentId, draft.input.expectedSavedRevision, JSON.stringify(draft.input.setup.definition)],
+          `SELECT c.id FROM ${relation(tx, 'tf_agent_commands')} c
+           WHERE c.agent_id=$1 AND c.accepted_revision=$2 AND c.status='accepted'
+             AND c.input->'definition'=$3::jsonb
+             AND NOT EXISTS (
+               SELECT 1 FROM ${relation(tx, 'tf_chat_authoring_drafts')} d
+               JOIN ${relation(tx, 'tf_chat_authoring_decisions')} a ON a.draft_id=d.id
+               WHERE a.outcome->>'kind'='agent' AND a.outcome->'receipt'->>'commandId'=c.id::text
+                 AND (d.membership_id<>$4 OR d.user_id<>$5)
+             ) ORDER BY c.id LIMIT 1`,
+          [
+            agentId,
+            draft.input.expectedSavedRevision,
+            JSON.stringify(draft.input.setup.definition),
+            actor.membershipId,
+            actor.userId,
+          ],
         );
         definitionId = accepted.rows[0]?.id;
       }

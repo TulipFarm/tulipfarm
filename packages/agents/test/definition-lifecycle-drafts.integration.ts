@@ -8,7 +8,7 @@ import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations
 import { createConversations } from '../../conversations/src/index.ts';
 import { createConversationExecutor } from '../../conversations/src/runtime.ts';
 import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
-import { requireDraftSources } from '../src/draft-sources.ts';
+import { requireCommandDraftSources, requireDraftSources } from '../src/draft-sources.ts';
 import { createAuthoringDrafts } from '../src/drafts.ts';
 import { createAgentExecutor } from '../src/executor.ts';
 import { requirePlanEvidence } from '../src/plan-evidence.ts';
@@ -148,6 +148,10 @@ for (const mode of ['full-auto', 'legacy'])
     await agents.archive(w.id, admin, elsewhere.agentId);
     const unrelated = await tool({ tool: 'skills.restore', skillIds: [skillId] }, [archivedElsewhere]);
     assert.equal(unrelated.status, undefined);
+    await agents.archive(w.id, admin, agentId);
+    const afterLaterArchive = await tool({ tool: 'skills.restore', skillIds: [skillId] }, [seen]);
+    assert.equal(afterLaterArchive.status, undefined, 'an older archive receipt must not cover a later archive');
+    await agents.restore(w.id, admin, agentId);
     await settle(await tool({ tool: 'agents.restore', agentIds: [elsewhere.agentId] }, [archivedElsewhere]));
     assert.deepEqual((await listed()).sort(), [agentId, other.agentId, elsewhere.agentId].sort());
   });
@@ -165,6 +169,44 @@ test('restoring an archived agent still needs the delete permission', async t =>
     [agentId, w.membershipId],
   );
   assert.equal((await tool({ tool: 'agents.restore', agentIds: [agentId] }, [seen])).error, 'agent-delete-required');
+});
+
+test('an agent saved from a chat keeps the evidence of an agent archived in that chat', async t => {
+  const { db, w, runtime, chatId, tool, table } = await setup(t);
+  const me = { kind: 'human', userId: w.userId, membershipId: w.membershipId };
+  const created = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+  const { agentId } = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+  await db.platform.query(
+    `INSERT INTO ${table('tf_agent_person_grants')} (agent_id,membership_id,permission) VALUES ($1,$2,'delete')`,
+    [agentId, w.membershipId],
+  );
+  const { rows } = await db.platform.query(`SELECT saved_revision FROM ${table('tf_agents')} WHERE id=$1`, [agentId]);
+  const seen = { kind: 'agent-definition', agentId, revision: rows[0].saved_revision };
+  assert.equal((await tool({ tool: 'agents.archive', agentIds: [agentId] }, [seen])).status, 'applied');
+  const turn = await db.platform.query(`SELECT id FROM ${table('tf_conversation_turns')} WHERE conversation_id=$1`, [
+    chatId,
+  ]);
+  const draftId = await draftedIn(db, table, {
+    agentId: created.agentId,
+    author: me,
+    conversationId: chatId,
+    turnId: turn.rows[0].id,
+    sources: [seen],
+    sequence: 2,
+  });
+  const decision = await db.platform.query(
+    `SELECT outcome FROM ${table('tf_chat_authoring_decisions')} WHERE draft_id=$1`,
+    [draftId],
+  );
+  const recheck = () =>
+    runtime.transaction(w.id, commonCompatibility, tx =>
+      requireCommandDraftSources(tx, me, decision.rows[0].outcome.receipt.commandId),
+    );
+  await recheck();
+  const agents = createSavedAgentService(runtime);
+  await agents.restore(w.id, me, agentId);
+  await agents.archive(w.id, me, agentId);
+  await assert.rejects(recheck(), AccessDenied);
 });
 
 test('an agent archive or restore card in Ask points only to the card', async t => {
@@ -348,7 +390,7 @@ test('chat archives and restores workspace skills only after approval, and refus
   assert.deepEqual(await listed(true), []);
 });
 
-async function draftedIn(db, table, { agentId, author, conversationId, turnId, sources }) {
+async function draftedIn(db, table, { agentId, author, conversationId, turnId, sources, sequence = 1 }) {
   const command = (
     await db.platform.query(
       `UPDATE ${table('tf_agent_commands')} c SET accepted_revision=a.saved_revision FROM ${table('tf_agents')} a
@@ -358,8 +400,8 @@ async function draftedIn(db, table, { agentId, author, conversationId, turnId, s
   ).rows[0].id;
   const draftId = randomUUID();
   await db.platform.query(
-    `INSERT INTO ${table('tf_conversation_tool_calls')} (id,conversation_id,turn_id,sequence,tool,status) VALUES ($1,$2,$3,1,'agents.draft','completed')`,
-    [draftId, conversationId, turnId],
+    `INSERT INTO ${table('tf_conversation_tool_calls')} (id,conversation_id,turn_id,sequence,tool,status) VALUES ($1,$2,$3,$4,'agents.draft','completed')`,
+    [draftId, conversationId, turnId, sequence],
   );
   await db.platform.query(
     `INSERT INTO ${table('tf_chat_authoring_drafts')} (id,conversation_id,turn_id,membership_id,user_id,proposal,digest,sources) VALUES ($1,$2,$3,$4,$5,'{}',$6,$7)`,
