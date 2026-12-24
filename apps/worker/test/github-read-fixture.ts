@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { githubFixture } from '../../../packages/github/test/fixture.ts';
 import { createGitHubReads } from '@tulipfarm/github/reads';
 import { createConversations } from '@tulipfarm/conversations';
+import { memorySkillBytes } from '../../../packages/agents/test/skill-draft-fixture.ts';
 import { createConversationActivities } from '../src/conversation-activities.ts';
 import { withGitHubSourceAuthorization } from '@tulipfarm/github/source-runtime';
 import {
@@ -48,6 +49,7 @@ export async function githubChatFixture(options) {
   };
   const store = createConversations(f.runtime);
   const reads = createGitHubReads({ runtime: f.runtime, accounts: f.service });
+  const bytes = memorySkillBytes();
   async function chat() {
     const id = randomUUID();
     await store.create(f.one.id, f.member.userId, { chatId: id, commandId: randomUUID() });
@@ -62,7 +64,10 @@ export async function githubChatFixture(options) {
     };
   }
   async function processReply(chatId, turnId) {
-    return createConversationActivities(f.runtime).processConversationReply({
+    return createConversationActivities(f.runtime, undefined, {
+      attachments: bytes,
+      snapshots: bytes,
+    }).processConversationReply({
       workspaceId: f.one.id,
       conversationId: chatId,
       turnId,
@@ -82,6 +87,7 @@ export async function githubChatFixture(options) {
     ...f,
     store,
     reads,
+    bytes,
     chat,
     decide,
     process: processReply,

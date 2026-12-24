@@ -165,6 +165,12 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
           eventRequests: 0,
           commands: [],
           question: null,
+          questions: [],
+          answers: [],
+          answerOutcomes: [],
+          sends: [],
+          approval: null,
+          decisions: [],
           sendGate: null,
         };
         streams.set(chatId, state);
@@ -197,6 +203,42 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
               return;
             }
             status = state.events.status;
+          } else if (state.questions.some(question => path.includes(`/requests/${question.id}`))) {
+            const question = state.questions.find(question => path.includes(`/requests/${question.id}`));
+            if (request.method() === 'GET') json = question;
+            else {
+              const responseId = path.split('/').at(-1),
+                body = request.postDataJSON(),
+                outcome = state.answerOutcomes.shift();
+              state.answers.push({ requestId: question.id, responseId, ...body });
+              if (outcome === 'conflict') question.status = 'cancelled';
+              else if (outcome === 'expired') question.status = 'expired';
+              else if (outcome !== 'unsaved') {
+                question.status = 'answered';
+                question.response ??= { id: responseId, answer: body.answer, createdAt: new Date().toISOString() };
+              }
+              if (state.questions.every(question => question.status !== 'pending'))
+                history[0].turn = { id: turnId, generation: 1, status: 'queued' };
+              if (outcome === 'lost' || outcome === 'unsaved') {
+                await route.abort();
+                return;
+              }
+              if (outcome === 'conflict') status = 409;
+              else
+                json = {
+                  requestId: question.id,
+                  revision: 1,
+                  status: question.status,
+                  responseId: question.response?.id ?? null,
+                };
+            }
+          } else if (state.approval && path.includes(`/approvals/${state.approval.id}`)) {
+            if (request.method() !== 'GET') state.decisions.push(request.postDataJSON());
+            json = state.approval;
+          } else if (request.method() === 'PUT' && path.includes(`/conversations/${chatId}/uploads/`)) {
+            const content = path.endsWith('/content');
+            if (!content) state.upload = { id: path.split('/').at(-1), ...request.postDataJSON() };
+            json = { ...state.upload, state: content ? 'ready' : 'reserved', expiresAt: '2099-01-01T00:00:00Z' };
           } else if (state.question && path.includes(`/requests/${state.question.id}`)) {
             if (request.method() === 'GET') json = state.question;
             else {
@@ -213,6 +255,7 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
           } else if (request.method() === 'PUT' && path.includes(`/conversations/${chatId}/messages/`)) {
             if (state.sendGate) await state.sendGate;
             const body = request.postDataJSON();
+            state.sends.push(body);
             const messageId = path.split('/').at(-1);
             const queued = { id: randomUUID(), generation: 0, status: 'queued' };
             history.push({
@@ -1031,6 +1074,245 @@ test('chat reply streaming and polling fallback in Chromium', { timeout: 240000 
         assert.equal(await queuedNotice.count(), 0);
       },
     );
+
+    const ask = ({ state, history, turnId }, prompt, answerSchema) => {
+      const question = {
+        id: randomUUID(),
+        turnId,
+        revision: 1,
+        prompt,
+        expiresAt: '2099-01-01T00:00:00Z',
+        answerSchema,
+        status: 'pending',
+        response: null,
+      };
+      state.questions.push(question);
+      history[0].turn.status = 'waiting';
+      history.push({
+        id: randomUUID(),
+        sequence: history.length + 1,
+        author: 'assistant',
+        createdAt: new Date().toISOString(),
+        parts: [{ kind: 'request', requestId: question.id }],
+        turn: null,
+      });
+      return question;
+    };
+    const days = allowText => ({
+      kind: 'choices',
+      multiple: false,
+      ...(allowText ? { allowText } : {}),
+      choices: [
+        { id: 'monday', label: 'Monday' },
+        { id: 'tuesday', label: 'Tuesday' },
+      ],
+    });
+    const composer = page => ({
+      box: page.getByLabel('Message', { exact: true }),
+      send: page.getByRole('button', { name: 'Send message', exact: true }),
+      separate: page.locator('[data-placeholder="Send a separate message…"]'),
+      answer: page.locator('[data-placeholder="Type your answer…"]'),
+    });
+    const nothingQueued = async (page, state) => {
+      assert.deepEqual(state.sends, []);
+      assert.equal(await page.getByText(/This message will be answered/).count(), 0);
+      assert.equal(await page.getByRole('button', { name: 'Remove queued message', exact: true }).count(), 0);
+    };
+
+    for (const [name, answerSchema] of [
+      ['choice', days(true)],
+      ['text', { kind: 'text' }],
+    ])
+      for (const reload of [false, true])
+        await scenario(
+          `a typed reply answers a waiting ${name} question${reload ? ' after reload' : ''}`,
+          async context => {
+            const { page, state, open } = context;
+            const reply = 'Neither day works. Use Friday at 3 pm, then invite Lena and send her the agenda first.';
+            const question = ask(context, 'Which day works?', answerSchema);
+            await open();
+            const dock = page.getByRole('region', { name: 'Which day works?', exact: true });
+            await dock.waitFor();
+            if (reload) {
+              await page.reload();
+              await dock.waitFor();
+            }
+            const { box, send, separate, answer } = composer(page);
+            await screenshot(page, `reply-${name}-waiting`);
+            await box.fill(reply);
+            await send.click();
+            await screenshot(page, `reply-${name}-sent`);
+            await page.locator('[data-slot="choice-summary"]').getByText(reply, { exact: true }).waitFor();
+            assert.deepEqual(
+              state.answers.map(item => [item.requestId, item.answer]),
+              [[question.id, { kind: 'text', text: reply }]],
+            );
+            await page.getByRole('button', { name: 'Stop reply', exact: true }).waitFor();
+            assert.equal(await page.getByRole('radio').count(), 0);
+            assert.equal(await page.locator('[data-slot="question-dock"]').isVisible(), false);
+            await nothingQueued(page, state);
+            assert.equal(await box.innerText().then(text => text.trim()), '');
+            await screenshot(page, `reply-${name}-answered`);
+            question.status = 'pending';
+            question.response = null;
+            context.history[0].turn.status = 'waiting';
+            await page.reload();
+            await dock.waitFor();
+            await answer.waitFor();
+            assert.equal(await separate.count(), 0);
+            await page.getByRole('button', { name: 'Minimize question', exact: true }).click();
+            await answer.waitFor();
+          },
+        );
+
+    await scenario('a typed reply answers only the question that is shown', async context => {
+      const { page, state, open } = context;
+      const day = ask(context, 'Which day works?', days(true));
+      const place = ask(context, 'Where should we meet?', days(true));
+      ask(context, 'Which week works?', days(false));
+      await open();
+      await page.getByRole('region', { name: 'Which day works?', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Next question', exact: true }).click();
+      await page.getByRole('region', { name: 'Where should we meet?', exact: true }).waitFor();
+      const { box, send, separate } = composer(page);
+      await box.fill('At the north office.');
+      await send.click();
+      await page.getByRole('region', { name: 'Which day works?', exact: true }).waitFor();
+      await box.fill('Friday.');
+      await send.click();
+      await page.getByRole('region', { name: 'Which week works?', exact: true }).waitFor();
+      assert.deepEqual(
+        state.answers.map(item => [item.requestId, item.answer.text]),
+        [
+          [place.id, 'At the north office.'],
+          [day.id, 'Friday.'],
+        ],
+      );
+      await nothingQueued(page, state);
+      await separate.waitFor();
+      await box.fill('Also prepare the agenda.');
+      await send.click();
+      await page.getByRole('button', { name: 'Remove queued message', exact: true }).waitFor();
+      assert.equal(state.answers.length, 2);
+      assert.deepEqual(
+        state.sends.map(item => item.parts[0].text),
+        ['Also prepare the agenda.'],
+      );
+    });
+
+    await scenario('a reply with a file stays a separate message and keeps the file', async context => {
+      const { page, state, open } = context;
+      const question = ask(context, 'Which day works?', days(true));
+      await open();
+      await page.getByRole('region', { name: 'Which day works?', exact: true }).waitFor();
+      const { box, send } = composer(page);
+      await page
+        .locator('form[aria-label="Message composer"] input[type="file"]')
+        .setInputFiles({ name: 'agenda.txt', mimeType: 'text/plain', buffer: Buffer.from('Agenda') });
+      await box.fill('Use this agenda.');
+      await page
+        .getByText('Answers can’t include files or skills, so this will be sent as a separate message.', {
+          exact: true,
+        })
+        .waitFor();
+      await screenshot(page, 'reply-with-file');
+      await send.click();
+      await page.getByRole('button', { name: 'Remove queued message', exact: true }).waitFor();
+      assert.deepEqual(
+        state.sends.map(item => item.parts.map(part => part.kind)),
+        [['text', 'attachment']],
+      );
+      assert.deepEqual(state.answers, []);
+      assert.equal(question.status, 'pending');
+    });
+
+    for (const outcome of ['conflict', 'expired'])
+      await scenario(
+        `a reply to a question that closed first (${outcome}) is sent once as a message`,
+        async context => {
+          const { page, state, open } = context;
+          ask(context, 'Which day works?', days(true));
+          state.answerOutcomes = [outcome];
+          await open();
+          await page.getByRole('region', { name: 'Which day works?', exact: true }).waitFor();
+          const { box, send } = composer(page);
+          await box.fill('Friday works.');
+          await send.click();
+          await page.getByRole('button', { name: 'Remove queued message', exact: true }).waitFor();
+          await delay(500);
+          assert.equal(state.answers.length, 1);
+          assert.deepEqual(
+            state.sends.map(item => item.parts.map(part => part.text)),
+            [['Friday works.']],
+          );
+          assert.equal(await page.getByText('Friday works.', { exact: true }).count(), 1);
+          assert.equal(await box.innerText().then(text => text.trim()), '');
+        },
+      );
+
+    for (const outcome of ['lost', 'unsaved'])
+      await scenario(`a reply whose answer was ${outcome} retries the same answer`, async context => {
+        const { page, state, open } = context;
+        ask(context, 'Which day works?', days(true));
+        state.answerOutcomes = [outcome];
+        await open();
+        await page.getByRole('region', { name: 'Which day works?', exact: true }).waitFor();
+        const { box, send } = composer(page);
+        await box.fill('Friday works.');
+        await send.click();
+        const retry = page.getByRole('button', { name: 'Try again', exact: true });
+        await retry.waitFor();
+        assert.match(await box.innerText(), /Friday works\./);
+        await retry.click();
+        await page.locator('[data-slot="choice-summary"]').getByText('Friday works.', { exact: true }).waitFor();
+        await retry.waitFor({ state: 'detached' });
+        assert.equal(state.answers.length, 2);
+        assert.deepEqual(state.answers[0], state.answers[1]);
+        await nothingQueued(page, state);
+      });
+
+    await scenario('a typed reply never decides a waiting approval', async context => {
+      const { page, state, history, turnId, open } = context;
+      history[0].turn.status = 'waiting';
+      state.approval = {
+        id: randomUUID(),
+        turnId,
+        revision: 1,
+        prompt: 'Remove the unused field?',
+        expiresAt: '2099-01-01T00:00:00Z',
+        resolution: null,
+        action: {
+          kind: 'table-migration',
+          migrationId: randomUUID(),
+          tableId: randomUUID(),
+          planDigest: 'a'.repeat(64),
+          expectedAppliedRevision: null,
+          effect: { kind: 'drop-field', tableId: randomUUID(), fieldId: randomUUID(), rowCount: 4 },
+        },
+      };
+      history.push({
+        id: randomUUID(),
+        sequence: 2,
+        author: 'assistant',
+        createdAt: new Date().toISOString(),
+        parts: [{ kind: 'approval', approvalId: state.approval.id }],
+        turn: null,
+      });
+      await open();
+      const approve = page.getByRole('button', { name: 'Approve action', exact: true });
+      await approve.waitFor();
+      const { box, send, answer } = composer(page);
+      assert.equal(await answer.count(), 0);
+      await box.fill('Yes, approve it.');
+      await send.click();
+      await page.getByRole('button', { name: 'Remove queued message', exact: true }).waitFor();
+      assert.deepEqual(
+        state.sends.map(item => item.parts[0].text),
+        ['Yes, approve it.'],
+      );
+      assert.deepEqual([state.answers, state.decisions], [[], []]);
+      assert.equal(await approve.isEnabled(), true);
+    });
 
     await scenario(
       'removing a queued message leaves the waiting turn alone',
