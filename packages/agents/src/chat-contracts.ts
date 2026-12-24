@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { toolPresentationSchema, activityStatusSchema } from '@tulipfarm/conversations/tool-activity';
 import { modelUsageSchema } from '@tulipfarm/config/model-usage';
-import { definitionRevisionSchema, scopeSchema, toolCallSchema, toolResultSchema } from './contracts.ts';
+import { definitionRevisionSchema, scopeSchema, toolResultSchema } from './contracts.ts';
+import { toolNameSchema } from './tool-capabilities.ts';
 
 const modelIdentitySchema = z.object({
   familyId: z.string(),
@@ -73,7 +74,7 @@ export const chatReceiptSchema = z.object({
 });
 export const chatStatusSchema = chatReceiptSchema.extend({
   text: z.string().nullable(),
-  call: z.union([toolCallSchema, z.null()]),
+  call: z.object({ tool: toolNameSchema }).catchall(z.unknown()).nullable(),
   presentation: toolPresentationSchema.optional(),
   activityStatus: activityStatusSchema.optional(),
   execution: z
