@@ -29,7 +29,7 @@ const receiptSchema = z.object({
 type Runtime = TableProposalOptions['runtime'];
 type Transaction = Parameters<TableProposalOptions['requireSources']>[0];
 
-export function createRecordRequests(runtime: Runtime) {
+export function createRecordRequests(runtime: Runtime, options: { direct?: boolean } = {}) {
   async function allowed(tx: Transaction, actor: HumanActor, tableId: string, receipt: z.infer<typeof receiptSchema>) {
     await requireTablePermission(tx, actor, tableId, receipt.permission);
     if (receipt.result.kind === 'expired') return;
@@ -99,7 +99,7 @@ export function createRecordRequests(runtime: Runtime) {
           };
           const records = createTableService(
             scoped,
-            { readableFiles: humanReadableTableFiles },
+            { readableFiles: humanReadableTableFiles, ...(options.direct ? { direct: true } : {}) },
             executionCompatibility,
           );
           const memberMutation = mutation.kind === 'member-photo' || mutation.kind === 'member-repair';

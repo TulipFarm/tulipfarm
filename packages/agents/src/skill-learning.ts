@@ -45,6 +45,7 @@ export async function repeatedProcedures(tx: AgentTransaction) {
       WHERE t.status='completed' AND t.parent_task_id IS NULL AND t.delegation_tools IS NULL
         AND t.created_at >= (SELECT started_at FROM rollout)
         AND EXISTS (SELECT 1 FROM ${relation(tx, 'tf_agent_task_messages')} m WHERE m.task_id=t.id AND m.sequence=0 AND m.typed)
+        AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_row_assignment_runs')} a WHERE a.task_id=t.id)
         AND c.status='completed' AND c.call->>'tool'='api.request' AND c.call->>'method'='GET'
         AND NOT EXISTS (
           SELECT 1 FROM ${relation(tx, 'tf_agent_task_runs')} other
@@ -163,7 +164,8 @@ export async function matchingProcedure(
     await tx.client.query<{ text: string; created: string }>(
       `SELECT m.text,t.created_at::text AS created FROM ${relation(tx, 'tf_agent_tasks')} t
      JOIN ${relation(tx, 'tf_agent_task_messages')} m ON m.task_id=t.id AND m.sequence=0 AND m.typed
-     WHERE t.id=$1 AND t.owner_membership_id=$2 AND t.parent_task_id IS NULL AND t.delegation_tools IS NULL`,
+     WHERE t.id=$1 AND t.owner_membership_id=$2 AND t.parent_task_id IS NULL AND t.delegation_tools IS NULL
+       AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_row_assignment_runs')} a WHERE a.task_id=t.id)`,
       [taskId, actor.membershipId],
     )
   ).rows[0];

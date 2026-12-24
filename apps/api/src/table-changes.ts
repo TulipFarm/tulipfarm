@@ -84,7 +84,7 @@ export function registerTableChanges(
     { readableFiles: humanReadableTableFiles },
     executionCompatibility,
   );
-  const recordRequests = createRecordRequests(dependencies.runtime);
+  const recordRequests = createRecordRequests(dependencies.runtime, { direct: true });
   const historyActorSchema = z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('human'), userId: z.string() }),
     z.object({ kind: z.literal('agent'), agentId: z.string() }),

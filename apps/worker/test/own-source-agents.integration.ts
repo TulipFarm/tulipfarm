@@ -10,6 +10,11 @@ import { createAgentTasks } from '@tulipfarm/agents/tasks';
 import { createWorkspaceSkills, resolveRunProcedures } from '../../../packages/agents/src/workspace-skills.ts';
 import { requireTaskDefinitionSources, requireTaskResultSources } from '../../../packages/agents/src/draft-sources.ts';
 import { grantAgentManager, savedTaskAgent } from '../../../packages/agents/test/task-fixture.ts';
+import { createRowAssignments } from '../../../packages/agents/src/row-assignments.ts';
+import { activeGeneration } from '@tulipfarm/tables/store';
+import { taskFields } from '@tulipfarm/tables/tasks-table';
+import { setTaskSharing } from '@tulipfarm/tables/task-privacy';
+import { createRecordRequests } from '../../api/src/table-record-requests.ts';
 import { githubChatFixture } from './github-read-fixture.ts';
 
 const timeout = 300_000;
@@ -474,4 +479,120 @@ test('runs the owner did not start stay refused even when they act as the owner'
     ),
   );
   await assert.rejects(f.recheck(slackRun.runId), AccessDenied, 'a Slack mention is not an owner run');
+});
+
+test('a task the owner assigns on their own board counts as started by the owner', { timeout }, async t => {
+  const f = await authored(t);
+  const agent = await f.agent();
+  const { activationId } = await agent.activate(f.owner);
+  const tasks = createAgentTasks(f.runtime);
+  const query = async (sql, values) => (await f.db.platform.query(sql, values)).rows;
+  const [{ id: tableId }] = await query(
+    `SELECT core_definition->>'id' AS id FROM ${f.table('tf_system_tables')} WHERE kind='tasks'`,
+  );
+  const transaction = work => f.runtime.transaction(f.one.id, commonCompatibility, work);
+  const { revision } = await transaction(tx => activeGeneration(tx, tableId));
+  const board = createRecordRequests(f.runtime, { direct: true });
+  const woken = [];
+  const assignments = createRowAssignments({
+    runtime: f.runtime,
+    start: (...input) => tasks.startForAssignment(...input),
+    pause: async () => {},
+    wake: async (_workspaceId, taskId) => woken.push(taskId),
+  });
+  const write = (requests, user, mutation) =>
+    requests.mutate(f.one.id, user, { requestId: randomUUID(), mutation: { tableId, revision, ...mutation } });
+  const assigned = (requests = board, user = f.owner.userId) =>
+    write(requests, user, {
+      kind: 'create',
+      recordId: randomUUID(),
+      values: {
+        [taskFields.title]: { kind: 'text', value: 'Report this bug' },
+        [taskFields.assignee]: { kind: 'actor', actor: { type: 'agent', id: agent.agentId } },
+      },
+    });
+  const started = async row => {
+    woken.length = 0;
+    await assignments.step(f.one.id);
+    assert.equal(woken.length, 1);
+    const [task] = await query(`SELECT id,generation FROM ${f.table('tf_agent_tasks')} WHERE id=$1`, [woken[0]]);
+    await query(`UPDATE ${f.table('tf_row_assignments')} SET run_state='stopped' WHERE row_id=$1`, [row.id]);
+    return task;
+  };
+  const share = (row, visibility) =>
+    transaction(tx =>
+      setTaskSharing(tx, {
+        tableId,
+        rowId: row.id,
+        actorMembershipId: f.owner.membershipId,
+        visibility,
+        workspaceRole: 'write',
+        grants: [],
+      }),
+    );
+  const item = (row, author, event) =>
+    query(
+      `INSERT INTO ${f.table('tf_row_thread_items')} (id,table_id,row_id,kind,author_membership_id,author_agent_id,body,event) VALUES ($1,$2,$3,$4,$5,$6,'Look at this',$7)`,
+      [
+        randomUUID(),
+        tableId,
+        row.id,
+        event ? 'event' : 'comment',
+        author.membershipId ?? null,
+        author.agentId ?? null,
+        event ?? null,
+      ],
+    );
+
+  const mine = await assigned();
+  await item(mine, f.owner);
+  const task = await started(mine);
+  await f.run(task, activationId);
+  await share(mine, 'workspace');
+  assert.equal((await tasks.read(f.one.id, f.owner.userId, task.id)).id, task.id);
+  assert.ok((await tasks.history(f.one.id, f.owner.userId, task.id)).messages.length);
+  await assert.rejects(tasks.read(f.one.id, f.admin.userId, task.id), AccessDenied);
+
+  const cases = {
+    'the external API': [createRecordRequests(f.runtime), async () => {}],
+    'a shared task': [board, row => share(row, 'workspace')],
+    'another member’s comment': [board, row => item(row, f.admin)],
+    'outside content that woke the agent': [
+      board,
+      row => item(row, agent, { kind: 'wait_condition_matched', untrusted: true }),
+    ],
+    'a change by someone else after it was assigned': [
+      board,
+      row =>
+        write(createRecordRequests(f.runtime), f.admin.userId, {
+          kind: 'update',
+          recordId: row.id,
+          expectedToken: row.token,
+          values: { [taskFields.title]: { kind: 'text', value: 'Do something else' } },
+        }).then(
+          () => assert.fail('a restricted task is closed to other members'),
+          () =>
+            query(
+              `INSERT INTO ${f.table('tf_table_row_history_data')} (id,table_id,row_id,generation_id,token,actor,operation,field_ids,values)
+               SELECT gen_random_uuid(),table_id,row_id,generation_id,token,$2,'update','{}',values FROM ${f.table('tf_table_row_history_data')} WHERE row_id=$1 LIMIT 1`,
+              [row.id, { kind: 'human', ...f.admin }],
+            ),
+        ),
+    ],
+    'a Slack task': [
+      board,
+      row =>
+        f.unchecked(client =>
+          client.query(
+            `INSERT INTO ${f.table('tf_task_origin_channels')} (table_id,row_id,conversation_id,channel_kind,slack_installation_id,slack_generation,slack_channel,slack_thread_ts,creator_membership_id) VALUES ($1,$2,$3,'slack',$4,1,'C1','1.000001',$5)`,
+            [tableId, row.id, f.chatId, randomUUID(), f.owner.membershipId],
+          ),
+        ),
+    ],
+  };
+  for (const [name, [requests, change]] of Object.entries(cases)) {
+    const row = await assigned(requests);
+    await change(row);
+    await assert.rejects(f.run(await started(row), activationId), AccessDenied, name);
+  }
 });

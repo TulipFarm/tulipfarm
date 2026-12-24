@@ -40,7 +40,7 @@ import type { Journey } from './learning-contracts.ts';
 import { matchingProcedure } from './skill-learning.ts';
 import { boundRuntime } from './task-approval-gate.ts';
 import { authoredSources, runAuthoredSources, requireTaskDefinitionSources } from './draft-sources.ts';
-import { chatListedTables } from './owner-started.ts';
+import { chatListedTables, ownerAssignedRow } from './owner-started.ts';
 import { bindFileSources } from '@tulipfarm/conversations/file-references';
 import {
   AgentTaskError,
@@ -484,7 +484,7 @@ export function createAgentTasks(
     guard?: (tx: AgentTransaction) => Promise<void>,
     knowledgeOrigin?: KnowledgeRootOrigin,
     chatTools?: readonly string[],
-    assignmentTable?: string,
+    assignment?: { tableId: string; rowId: string },
   ) {
     const input = startTaskSchema.parse(value);
     if (input.journey && knowledgeOrigin) throw new AccessDenied();
@@ -530,12 +530,14 @@ export function createAgentTasks(
         const unavailable = await unavailableTableMessage(tx, actor, requested, scope);
         const task = await insert(tx, actor, activation, {
           ...input,
-          journey: assignmentTable ? { tableId: assignmentTable } : input.journey,
-          typed: options.ownerTyped === true && !knowledgeOrigin,
+          journey: assignment ? { tableId: assignment.tableId } : input.journey,
+          typed: assignment
+            ? await ownerAssignedRow(tx, actor, { ...assignment, agentId: input.agentId })
+            : options.ownerTyped === true && !knowledgeOrigin,
           scope,
           limits: {
             ...(await clampLimits(tx, input.agentId, input.limits)),
-            ...(assignmentTable ? { credits: input.limits.credits } : {}),
+            ...(assignment ? { credits: input.limits.credits } : {}),
           },
           sources,
           ...(subagent
@@ -1026,7 +1028,13 @@ export function createAgentTasks(
       )
     )
       return;
-    await sourcesAllowed(tx, actor, [{ kind: 'task', taskId: id, throughSequence: row?.sequence }, ...retained]);
+    const authored = await authoredSources(tx, retained);
+    const others: Sources = [];
+    for (const source of retained)
+      if (source.kind === 'personal-memory' && authored.has(canonicalJson(source)))
+        await requirePersonalMemorySource(tx, actor, source);
+      else others.push(source);
+    await sourcesAllowed(tx, actor, [{ kind: 'task', taskId: id, throughSequence: row?.sequence }, ...others]);
   }
   async function list(workspaceId: string, user: string, value: unknown = {}) {
     const query = taskListQuerySchema.parse(value);
@@ -1233,8 +1241,11 @@ export function createAgentTasks(
     delegate,
     readResult,
     requireSources,
-    startForAssignment: (workspaceId: string, user: string, value: unknown, tableId: string) =>
-      start(workspaceId, user, value, true, [], undefined, undefined, undefined, z.uuid().parse(tableId)),
+    startForAssignment: (workspaceId: string, user: string, value: unknown, tableId: string, rowId: string) =>
+      start(workspaceId, user, value, true, [], undefined, undefined, undefined, {
+        tableId: z.uuid().parse(tableId),
+        rowId: z.uuid().parse(rowId),
+      }),
     startForWorkflow: (
       workspaceId: string,
       user: string,

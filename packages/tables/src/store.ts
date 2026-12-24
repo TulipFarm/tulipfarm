@@ -760,6 +760,7 @@ type MutationInput = {
   restoration?: Restoration;
   system?: boolean;
   shareWithAssignee?: boolean;
+  direct?: boolean;
 };
 
 export async function persistMutation(tx: GenerationTransaction, input: MutationInput) {
@@ -773,6 +774,7 @@ export async function persistMutation(tx: GenerationTransaction, input: Mutation
     operation: input.operation,
     ...(input.system ? { system: true } : {}),
     ...(input.shareWithAssignee === false ? { shareWithAssignee: false } : {}),
+    ...(input.direct ? { direct: true } : {}),
   };
   const plan = await prepareTaskWrite(tx, write);
   if (plan) input = { ...input, values: plan.values };

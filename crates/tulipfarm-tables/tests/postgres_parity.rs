@@ -702,6 +702,15 @@ async fn real_migrations_support_admin_and_team_table_lifecycle() -> TestResult 
             &setup_workspace,
         )
         .await?;
+        wide_workspace_creation(
+            &mut platform,
+            schema,
+            &migration_url,
+            names.uuid,
+            &admin_actor,
+            team_id,
+        )
+        .await?;
         advance_timeout_recovery(
             &mut platform,
             &mut runtime,
@@ -2394,6 +2403,145 @@ async fn drop_first_connection(
         }
     });
     Ok(port)
+}
+
+async fn distant_database(upstream: String) -> TestResult<u16> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    tokio::spawn(async move {
+        while let Ok((client, _)) = listener.accept().await {
+            let Ok(server) = TcpStream::connect(&upstream).await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let (mut from_client, mut to_client) = client.into_split();
+                let (mut from_server, mut to_server) = server.into_split();
+                let requests = async {
+                    let mut chunk = vec![0u8; 65536];
+                    while let Ok(size @ 1..) = from_client.read(&mut chunk).await {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                        if to_server.write_all(&chunk[..size]).await.is_err() {
+                            break;
+                        }
+                    }
+                    let _ = to_server.shutdown().await;
+                };
+                let _ = tokio::join!(requests, tokio::io::copy(&mut from_server, &mut to_client));
+            });
+        }
+    });
+    Ok(port)
+}
+
+async fn wide_workspace_creation(
+    platform: &mut Client,
+    schema: &str,
+    migration_url: &str,
+    workspace_id: Uuid,
+    actor: &HumanActor,
+    team_id: Uuid,
+) -> TestResult {
+    let t = |name: &str| qualified(schema, name);
+    let person = actor.membership_id;
+    let revision = "d".repeat(64);
+    let mut sources = Vec::new();
+    let (mut tables, mut agents, mut skills) = (Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..150 {
+        let [table, agent, skill] = [(); 3].map(|()| Uuid::new_v4());
+        sources.push(json!({"kind": "table-schema", "tableId": table, "revision": revision}));
+        sources.push(json!({"kind": "agent-definition", "agentId": agent, "revision": revision}));
+        sources.push(json!({"kind": "workspace-skill", "skillId": skill, "revision": revision}));
+        tables.push(table.to_string());
+        agents.push(agent.to_string());
+        skills.push(skill.to_string());
+    }
+    let ids = |values: &[String]| format!("unnest('{{{}}}'::uuid[]) AS id", values.join(","));
+    let (tables, agents, skills) = (ids(&tables), ids(&agents), ids(&skills));
+    platform
+        .batch_execute(&format!(
+            "BEGIN; \
+             INSERT INTO {}(id,owning_team_id,physical_table,display_name,target_revision) SELECT id,'{team_id}','wide_'||replace(id::text,'-',''),'Wide','{revision}' FROM {tables}; \
+             INSERT INTO {all}(id,owning_team_id,display_name) SELECT id,'{team_id}','Wide agent' FROM {agents}; \
+             INSERT INTO {}(agent_id,revision,definition) SELECT id,'{revision}','{{}}' FROM {agents}; \
+             INSERT INTO {saved}(agent_id,soul_revision,definition_revision,projection) SELECT id,h.revision,'{revision}','{{}}' FROM {agents} CROSS JOIN (SELECT revision FROM {} WHERE id=1) h; \
+             UPDATE {all} a SET saved_revision=s.soul_revision FROM {saved} s WHERE s.agent_id=a.id AND a.display_name='Wide agent'; \
+             INSERT INTO {}(agent_id,membership_id,permission) SELECT id,'{person}','read' FROM {agents} ON CONFLICT DO NOTHING; \
+             INSERT INTO {}(id,creator_id,saved_revision,active_revision,enabled) SELECT id,'{person}','{revision}','{revision}',true FROM {skills}; \
+             INSERT INTO {}(skill_id,revision,definition,author_id) SELECT id,'{revision}','{{}}','{person}' FROM {skills}; \
+             INSERT INTO {}(skill_id,revision,reviewer_id) SELECT id,'{revision}','{person}' FROM {skills}; \
+             INSERT INTO {}(skill_id,membership_id,permission) SELECT id,'{person}','read' FROM {skills} ON CONFLICT DO NOTHING; \
+             COMMIT",
+            t("tf_table_catalog"),
+            t("tf_agent_definitions"),
+            t("tf_soul_head"),
+            t("tf_agent_person_grants"),
+            t("tf_workspace_skills"),
+            t("tf_workspace_skill_revisions"),
+            t("tf_workspace_skill_reviews"),
+            t("tf_skill_person_grants"),
+            all = t("tf_agents"),
+            saved = t("tf_agent_saved_revisions"),
+        ))
+        .await?;
+    let upstream: Config = migration_url.parse()?;
+    let Host::Tcp(host) = &upstream.get_hosts()[0] else {
+        return Err("Expected a TCP host".into());
+    };
+    let port = upstream.get_ports()[0];
+    let distant = distant_database(format!("{host}:{port}")).await?;
+    let url = migration_url.replacen(&format!(":{port}/"), &format!(":{distant}/"), 1);
+    let config = TableExecutionConfig {
+        batch_rows: 8,
+        cutover_rows: 1,
+    };
+    let workspace = workspace_id.hyphenated().to_string();
+    let missing = Uuid::new_v4();
+    let missing_revision = "0".repeat(64);
+    let refused = [
+        json!({"kind": "table-schema", "tableId": missing, "revision": revision}),
+        json!({"kind": "agent-definition", "agentId": missing, "revision": revision}),
+        json!({"kind": "agent-definition", "agentId": sources[1]["agentId"], "revision": missing_revision}),
+        json!({"kind": "workspace-skill", "skillId": missing, "revision": revision}),
+        json!({"kind": "workspace-skill", "skillId": sources[2]["skillId"], "revision": missing_revision}),
+    ];
+    for extra in std::iter::once(None).chain(refused.into_iter().map(Some)) {
+        let definition: TableDefinition = serde_json::from_value(json!({
+            "formatVersion": 2, "id": Uuid::new_v4(), "owningTeamId": team_id, "label": "Wide table",
+            "fields": [{"id": Uuid::new_v4(), "label": "Title", "kind": "text", "required": false, "maxLength": 1000}],
+            "uniqueKeys": [],
+        }))?;
+        let plans = creation_plans(&[&definition])?;
+        let mut carried = sources.clone();
+        carried.extend(extra.clone());
+        let proposal_id = seed_sourced_proposal(
+            platform,
+            schema,
+            workspace_id,
+            actor,
+            plans,
+            &json!(carried),
+            true,
+        )
+        .await?;
+        let outcome = advance_table_proposal(&url, &workspace, proposal_id, &config).await?;
+        if extra.is_none() {
+            assert_eq!(outcome, AdvanceOutcome::Publish);
+        } else {
+            assert_eq!(outcome, AdvanceOutcome::Blocked, "{extra:?}");
+            let code: String = platform
+                .query_one(
+                    &format!(
+                        "SELECT error_code FROM {} WHERE proposal_id=$1",
+                        t("tf_table_executions")
+                    ),
+                    &[&proposal_id],
+                )
+                .await?
+                .get(0);
+            assert_eq!(code, "access-denied", "{extra:?}");
+        }
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]

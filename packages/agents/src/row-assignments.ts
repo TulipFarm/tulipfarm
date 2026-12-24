@@ -51,6 +51,7 @@ const defaultAgentConcurrency = 3;
 const defaultWorkspaceConcurrency = 10;
 const claimTimeoutSeconds = 120;
 const maxWakeDays = 30;
+const ownerTypedVersion = 105;
 const pauseReasons: Record<string, string> = {
   user: 'Paused by a person',
   'limit.toolCalls': 'Run limit reached',
@@ -81,6 +82,7 @@ type Starter = (
     sources: RowFileSource[];
   },
   tableId: string,
+  rowId: string,
 ) => Promise<{ id: string }>;
 type Pauser = (workspaceId: string, userId: string, taskId: string) => Promise<unknown>;
 
@@ -180,10 +182,10 @@ export async function rowTitle(tx: AgentTransaction, tableId: string, rowId: str
   };
 }
 
-async function loadAgentDefaults(tx: AgentTransaction, agentId: string) {
+async function loadAgentSetup(tx: AgentTransaction, agentId: string) {
   const row = (
     await tx.client.query(
-      `SELECT d.definition
+      `SELECT d.definition,a.scope
        FROM ${relation(tx, 'tf_agent_activations')} a
        JOIN ${relation(tx, 'tf_agent_definitions')} d
          ON d.agent_id = a.agent_id AND d.revision = a.definition_revision
@@ -192,9 +194,15 @@ async function loadAgentDefaults(tx: AgentTransaction, agentId: string) {
        LIMIT 1`,
       [agentId],
     )
-  ).rows[0] as { definition?: unknown } | undefined;
+  ).rows[0] as { definition?: unknown; scope?: unknown } | undefined;
   const parsed = agentDefinitionSchema.safeParse(row?.definition);
-  return parsed.success ? (parsed.data.defaults ?? null) : null;
+  const scope = z.array(z.object({ assetId: z.string(), permissions: z.array(z.string()) })).safeParse(row?.scope);
+  return {
+    defaults: parsed.success ? (parsed.data.defaults ?? null) : null,
+    readsTable: (tableId: string) =>
+      scope.success &&
+      scope.data.some(entry => entry.assetId === tableId && entry.permissions.includes('table.row.read')),
+  };
 }
 
 type RowFileSource = { kind: 'row-attachment'; tableId: string; attachmentId: string };
@@ -262,7 +270,8 @@ async function runBrief(
     ...files.description,
     ...[...items].reverse().flatMap(item => files.comments.get(item.id) ?? []),
   ]).slice(0, briefFiles);
-  const defaults = agentId ? await loadAgentDefaults(tx, agentId) : null;
+  const setup = agentId ? await loadAgentSetup(tx, agentId) : null;
+  const defaults = setup?.defaults ?? null;
   const defaultLines: string[] = [];
   if (defaults?.context) defaultLines.push(`- Default context: ${defaults.context.slice(0, 1200)}`);
   if (defaults?.githubRepository) defaultLines.push(`- Default GitHub repository: ${defaults.githubRepository}`);
@@ -286,7 +295,10 @@ async function runBrief(
     thread.length ? 'Row thread, oldest first:' : 'The row thread is empty.',
     ...thread,
     '',
-    'The row and its thread are your only memory between runs. Use your table tools to read or edit the row when you have access.',
+    'The row and its thread are your only memory between runs.',
+    setup && !setup.readsTable(tableId)
+      ? 'You cannot open this table, so do not call table tools for this table or row. Work from the fields and thread above; your reply and STATUS line still update the row.'
+      : 'Use your table tools to read or edit the row when you have access.',
     ...(taskKey
       ? [
           `To delegate a subtask to another agent and be notified when it needs input or finishes, call tasks.create with parentKey "${taskKey}" and assignee "agent:<id>". To answer a subtask that is waiting for input, call tasks.comment with that subtask's key.`,
@@ -1097,6 +1109,7 @@ export function createRowAssignments(options: {
             limits: { ...defaultTaskLimits, ...(claimed.credits === undefined ? {} : { credits: claimed.credits }) },
           },
           claimed.tableId,
+          claimed.rowId,
         );
       } catch (error) {
         const code = error instanceof Error ? ('code' in error ? String(error.code) : error.name) : '';
@@ -1159,7 +1172,8 @@ export async function deliverComment(
     authorLabel = name ? `agent ${name}` : `agent ${authorAgentId}`;
   }
   const text = `New comment on the row from ${authorLabel}:\n${body.slice(0, 20000)}${attachmentIds.length ? `\n[files: ${attachmentIds.join(', ')}, attached to this message]` : ''}`;
-  if (await sendToWorkingTask(tx, tableId, rowId, text, attachmentIds)) return true;
+  if (await sendToWorkingTask(tx, tableId, rowId, text, attachmentIds, authorAgentId ? undefined : authorMembershipId))
+    return true;
   return wakeRow(tx, tableId, rowId);
 }
 
@@ -1177,7 +1191,18 @@ export async function deliverRowFiles(
     rowId,
     `Member ${membershipId} added files to the row.\n[files: ${attachmentIds.join(', ')}, attached to this message]`,
     attachmentIds,
+    membershipId,
   );
+}
+
+async function startedByOwner(tx: AgentTransaction, taskId: string) {
+  if (!('commonVersion' in tx) || Number(tx.commonVersion) < ownerTypedVersion) return false;
+  return !!(
+    await tx.client.query(
+      `SELECT 1 FROM ${relation(tx, 'tf_agent_task_messages')} WHERE task_id=$1 AND sequence=0 AND typed`,
+      [taskId],
+    )
+  ).rowCount;
 }
 
 async function sendToWorkingTask(
@@ -1186,6 +1211,7 @@ async function sendToWorkingTask(
   rowId: string,
   text: string,
   attachmentIds: readonly string[],
+  memberId?: string,
 ) {
   const working = z
     .object({ current_task_id: z.uuid() })
@@ -1201,17 +1227,19 @@ async function sendToWorkingTask(
   if (!working) return false;
   await lockTask(tx, working.current_task_id);
   const task = z
-    .object({ generation: z.number() })
+    .object({ generation: z.number(), owner_membership_id: z.uuid() })
     .optional()
     .parse(
       (
         await tx.client.query(
-          `SELECT generation FROM ${relation(tx, 'tf_agent_tasks')} WHERE id=$1 AND status='pending'`,
+          `SELECT generation,owner_membership_id FROM ${relation(tx, 'tf_agent_tasks')} WHERE id=$1 AND status='pending'`,
           [working.current_task_id],
         )
       ).rows[0],
     );
   if (!task) return false;
+  if (memberId && memberId !== task.owner_membership_id && (await startedByOwner(tx, working.current_task_id)))
+    return false;
   await tx.client.query(
     `INSERT INTO ${relation(tx, 'tf_agent_task_messages')}(task_id,sequence,generation,role,text,sources)
     SELECT $1,COALESCE(max(sequence)+1,0),$2,'owner',$3,$4 FROM ${relation(tx, 'tf_agent_task_messages')} WHERE task_id=$1`,

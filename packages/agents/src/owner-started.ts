@@ -2,6 +2,7 @@ import type { HumanActor } from '@tulipfarm/access';
 import { relation, type AgentTransaction } from './store.ts';
 
 const compatibility = { minimum: 105 };
+const assignmentVersion = 148;
 
 const supported = (tx: AgentTransaction) => 'commonVersion' in tx && Number(tx.commonVersion) >= compatibility.minimum;
 
@@ -19,6 +20,41 @@ export async function ownerSentTurn(tx: AgentTransaction, actor: HumanActor, tur
   if (!supported(tx)) return false;
   return !!(await tx.client.query(`${ownerSentTurns(tx)} AND t.id=$1`, [turnId, actor.membershipId, actor.userId]))
     .rowCount;
+}
+
+export async function ownerAssignedRow(
+  tx: AgentTransaction,
+  actor: HumanActor,
+  row: { tableId: string; rowId: string; agentId: string },
+): Promise<boolean> {
+  if (!('commonVersion' in tx) || Number(tx.commonVersion) < assignmentVersion) return false;
+  return !!(
+    await tx.client.query(
+      `WITH assigned AS (
+        SELECT i.id,i.author_membership_id,i.created_at,i.event FROM ${relation(tx, 'tf_row_thread_items')} i
+          WHERE i.table_id=$1 AND i.row_id=$2 AND i.kind='event' AND i.event->>'type' IN ('assigned','reassigned','unassigned')
+          ORDER BY i.created_at DESC,i.id DESC LIMIT 1
+      )
+      SELECT 1 FROM assigned e
+        JOIN ${relation(tx, 'tf_row_assignments')} a ON a.table_id=$1 AND a.row_id=$2
+        JOIN ${relation(tx, 'tf_task_access')} s ON s.table_id=$1 AND s.row_id=$2
+      WHERE e.event->>'direct'='true' AND e.author_membership_id=$4
+        AND a.agent_id=$3 AND a.sponsor_membership_id=$4
+        AND s.owner_membership_id=$4 AND s.visibility='restricted'
+        AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_task_grants')} g WHERE g.table_id=$1 AND g.row_id=$2)
+        AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_task_origin_channels')} o
+          WHERE o.table_id=$1 AND o.row_id=$2 AND o.channel_kind='slack')
+        AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_row_thread_items')} i
+          WHERE i.table_id=$1 AND i.row_id=$2 AND i.created_at>=e.created_at AND i.id<>e.id AND i.deleted_at IS NULL
+            AND ((i.author_membership_id=$4 OR i.author_agent_id=$3) IS NOT TRUE OR i.event->>'untrusted'='true'))
+        AND NOT EXISTS (SELECT 1 FROM ${relation(tx, 'tf_table_row_history')} h
+          LEFT JOIN ${relation(tx, 'tf_agent_runs')} r ON h.actor->>'kind'='agent' AND r.id::text=h.actor->>'runId'
+          WHERE h.table_id=$1 AND h.row_id=$2 AND h.created_at>=e.created_at AND h.operation<>'transform'
+            AND (h.actor->>'kind'='system' OR (h.actor->>'kind'='human' AND h.actor->>'membershipId'=$4::text)
+              OR r.agent_id=$3) IS NOT TRUE)`,
+      [row.tableId, row.rowId, row.agentId, actor.membershipId],
+    )
+  ).rowCount;
 }
 
 export async function ownerStartedTask(tx: AgentTransaction, actor: HumanActor, taskId: string): Promise<boolean> {

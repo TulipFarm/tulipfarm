@@ -167,6 +167,20 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- A task assigned to an agent that can't open the task's table no longer fails
+  with `authority-revoked`. The agent answers from the task itself and says it
+  can't open the table. This affected every task assigned to Bud that made it
+  look at a table.
+- An agent drafted from your own memory, chats or GitHub content now runs when
+  you assign it a task on the board. Before, only tasks started from chat or
+  the agent's page ran. This does not cover a task that is shared, or that someone
+  else assigned, changed or commented on.
+- You can open the result of your own run when the agent carries your memory
+  and GitHub content. When a run can't be opened, the page no longer tells its
+  owner that only the owner can view it.
+- Creating a table no longer ends in `execution-timeout` in a workspace with
+  many tables, agents and skills. Each step now checks access to all of them
+  together instead of one at a time.
 - Agent runs record what every task tool returns. A task an agent created,
   changed, commented on or read was saved or found, but the run showed the step
   as failed and the agent never saw the result.

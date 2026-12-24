@@ -7,8 +7,8 @@ use tulipfarm_workspace_storage::qualified;
 use uuid::Uuid;
 
 use crate::{
-    AccessError, HumanActor, LockMode, can_access_table, current_member, lock_authorization,
-    require_table_creation,
+    AccessError, HumanActor, LockMode, TablePermission, current_member, lock_authorization,
+    require_table_creation, table_access,
 };
 
 pub type SourceDependency = Value;
@@ -294,6 +294,9 @@ pub async fn require_table_sources(
     let workflow_fn = qualified(schema, "tf_table_workflow_source");
     let ws_str = workspace_id.hyphenated().to_string().to_lowercase();
 
+    let mut tables = Vec::new();
+    let mut agents = Vec::new();
+    let mut skills = Vec::new();
     for source in sources {
         let Some(kind) = source.get("kind").and_then(Value::as_str) else {
             return Err(AccessError::Denied);
@@ -332,24 +335,7 @@ pub async fn require_table_sources(
                 }
             }
             "table" | "table-rows" | "table-schema" => {
-                let table_id = uuid_field(source, "tableId")?;
-                let catalog = qualified(schema, "tf_table_catalog");
-                let exists = tx
-                    .query_opt(
-                        &format!("SELECT 1 FROM {catalog} WHERE id = $1"),
-                        &[&table_id],
-                    )
-                    .await?;
-                if exists.is_none() {
-                    return Err(AccessError::Denied);
-                }
-                let can_read =
-                    can_access_table(tx, schema, actor, table_id, "table.row.read").await?;
-                let can_manage = kind == "table-schema"
-                    && can_access_table(tx, schema, actor, table_id, "table.schema.manage").await?;
-                if !can_read && !can_manage {
-                    return Err(AccessError::Denied);
-                }
+                tables.push((uuid_field(source, "tableId")?, kind == "table-schema"));
             }
             "project" => {
                 if !role_reads(tx, schema, &["tf_project_members"]).await? {
@@ -372,50 +358,16 @@ pub async fn require_table_sources(
                 }
             }
             "agent-definition" => {
-                let agent_id = uuid_field(source, "agentId")?;
-                let revision = str_field(source, "revision")?;
-                crate::require_agent_definition_read(tx, schema, actor, agent_id).await?;
-                let saved_revisions = qualified(schema, "tf_agent_saved_revisions");
-                let rev_exists = tx
-                    .query_opt(
-                        &format!(
-                            "SELECT 1 FROM {saved_revisions} WHERE agent_id = $1 AND (soul_revision = $2 OR definition_revision = $2)"
-                        ),
-                        &[&agent_id, &revision],
-                    )
-                    .await?;
-                if rev_exists.is_none() {
-                    return Err(AccessError::Denied);
-                }
+                agents.push((
+                    uuid_field(source, "agentId")?,
+                    str_field(source, "revision")?,
+                ));
             }
             "workspace-skill" => {
-                let skill_id = uuid_field(source, "skillId")?;
-                let revision = str_field(source, "revision")?;
-                current_member(tx, schema, actor).await?;
-                let skills = qualified(schema, "tf_workspace_skills");
-                let reviews = qualified(schema, "tf_workspace_skill_reviews");
-                let person_grants = qualified(schema, "tf_skill_person_grants");
-                let team_grants = qualified(schema, "tf_skill_team_grants");
-                let member_teams = qualified(schema, "tf_member_teams");
-                let row = tx
-                    .query_opt(
-                        &format!(
-                            "SELECT s.enabled FROM {skills} s \
-                             JOIN {reviews} r ON r.skill_id = s.id \
-                             WHERE s.id = $1 AND r.revision = $2 \
-                               AND (EXISTS (SELECT 1 FROM {person_grants} gp WHERE gp.skill_id = s.id AND gp.membership_id = $3 AND gp.permission IN ('read', 'manage')) \
-                                 OR EXISTS (SELECT 1 FROM {team_grants} gt JOIN {member_teams} gm ON gm.team_id = gt.team_id WHERE gt.skill_id = s.id AND gm.membership_id = $3 AND gt.permission IN ('read', 'manage')))"
-                        ),
-                        &[&skill_id, &revision, &actor.membership_id],
-                    )
-                    .await?;
-                let Some(row) = row else {
-                    return Err(AccessError::Denied);
-                };
-                let enabled: bool = row.try_get("enabled")?;
-                if !enabled {
-                    return Err(AccessError::Denied);
-                }
+                skills.push((
+                    uuid_field(source, "skillId")?,
+                    str_field(source, "revision")?,
+                ));
             }
             "private-task" => {
                 if !role_reads(tx, schema, &["tf_agent_tasks"]).await? {
@@ -626,9 +578,7 @@ pub async fn require_table_sources(
                         .as_str()
                         .and_then(|s| Uuid::parse_str(s).ok())
                         .ok_or(AccessError::Denied)?;
-                    if !can_access_table(tx, schema, actor, tid, "table.row.read").await? {
-                        return Err(AccessError::Denied);
-                    }
+                    tables.push((tid, false));
                 }
             }
             _ => {
@@ -645,7 +595,108 @@ pub async fn require_table_sources(
             }
         }
     }
-    Ok(())
+    require_tables(tx, schema, actor, &tables).await?;
+    require_agent_definitions(tx, schema, actor, &agents).await?;
+    require_workspace_skills(tx, schema, actor, &skills).await
+}
+
+async fn require_tables(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    tables: &[(Uuid, bool)],
+) -> Result<(), AccessError> {
+    if tables.is_empty() {
+        return Ok(());
+    }
+    let mut ids: Vec<Uuid> = tables.iter().map(|(id, _)| *id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let access = table_access(tx, schema, actor, &ids).await?;
+    let readable = tables.iter().all(|(id, schema_only)| {
+        access.get(id).is_some_and(|table| {
+            table.permissions.contains(&TablePermission::RowRead)
+                || (*schema_only && table.permissions.contains(&TablePermission::SchemaManage))
+        })
+    });
+    if readable {
+        Ok(())
+    } else {
+        Err(AccessError::Denied)
+    }
+}
+
+async fn require_agent_definitions(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    agents: &[(Uuid, &str)],
+) -> Result<(), AccessError> {
+    if agents.is_empty() {
+        return Ok(());
+    }
+    current_member(tx, schema, actor).await?;
+    let (ids, revisions): (Vec<Uuid>, Vec<&str>) = agents.iter().copied().unzip();
+    let readable: bool = tx
+        .query_one(
+            &format!(
+                "SELECT bool_and( \
+                   EXISTS (SELECT 1 FROM {} a WHERE a.id = w.id AND a.saved_revision IS NOT NULL \
+                     AND (EXISTS (SELECT 1 FROM {} gp WHERE gp.agent_id = a.id AND gp.membership_id = $1 AND gp.permission IN ('read', 'manage')) \
+                       OR EXISTS (SELECT 1 FROM {} gt JOIN {} gm ON gm.team_id = gt.team_id WHERE gt.agent_id = a.id AND gm.membership_id = $1 AND gt.permission IN ('read', 'manage')))) \
+                   AND EXISTS (SELECT 1 FROM {} r WHERE r.agent_id = w.id AND (r.soul_revision = w.revision OR r.definition_revision = w.revision))) \
+                 FROM unnest($2::uuid[], $3::text[]) AS w(id, revision)",
+                qualified(schema, "tf_agents"),
+                qualified(schema, "tf_agent_person_grants"),
+                qualified(schema, "tf_agent_grants"),
+                qualified(schema, "tf_member_teams"),
+                qualified(schema, "tf_agent_saved_revisions"),
+            ),
+            &[&actor.membership_id, &ids, &revisions],
+        )
+        .await?
+        .try_get(0)?;
+    if readable {
+        Ok(())
+    } else {
+        Err(AccessError::Denied)
+    }
+}
+
+async fn require_workspace_skills(
+    tx: &Transaction<'_>,
+    schema: &str,
+    actor: &HumanActor,
+    skills: &[(Uuid, &str)],
+) -> Result<(), AccessError> {
+    if skills.is_empty() {
+        return Ok(());
+    }
+    current_member(tx, schema, actor).await?;
+    let (ids, revisions): (Vec<Uuid>, Vec<&str>) = skills.iter().copied().unzip();
+    let readable: bool = tx
+        .query_one(
+            &format!(
+                "SELECT bool_and(EXISTS (SELECT 1 FROM {} s JOIN {} r ON r.skill_id = s.id \
+                   WHERE s.id = w.id AND r.revision = w.revision AND s.enabled \
+                     AND (EXISTS (SELECT 1 FROM {} gp WHERE gp.skill_id = s.id AND gp.membership_id = $1 AND gp.permission IN ('read', 'manage')) \
+                       OR EXISTS (SELECT 1 FROM {} gt JOIN {} gm ON gm.team_id = gt.team_id WHERE gt.skill_id = s.id AND gm.membership_id = $1 AND gt.permission IN ('read', 'manage'))))) \
+                 FROM unnest($2::uuid[], $3::text[]) AS w(id, revision)",
+                qualified(schema, "tf_workspace_skills"),
+                qualified(schema, "tf_workspace_skill_reviews"),
+                qualified(schema, "tf_skill_person_grants"),
+                qualified(schema, "tf_skill_team_grants"),
+                qualified(schema, "tf_member_teams"),
+            ),
+            &[&actor.membership_id, &ids, &revisions],
+        )
+        .await?
+        .try_get(0)?;
+    if readable {
+        Ok(())
+    } else {
+        Err(AccessError::Denied)
+    }
 }
 
 pub async fn current_table_sources(
@@ -860,7 +911,9 @@ mod tests {
                 );
                 CREATE TABLE "{schema}".tf_table_catalog (
                     id uuid PRIMARY KEY,
-                    owning_team_id uuid NOT NULL
+                    owning_team_id uuid NOT NULL,
+                    applied_revision text,
+                    target_revision text NOT NULL DEFAULT ''
                 );
                 CREATE TABLE "{schema}".tf_projects (
                     id uuid PRIMARY KEY,
