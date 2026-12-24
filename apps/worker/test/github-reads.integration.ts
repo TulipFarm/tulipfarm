@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { AccessDenied, remoteSourceCheckLimits } from '@tulipfarm/access';
-import { createAuthoringDrafts } from '@tulipfarm/agents/drafts';
 import { parseToolCall, discoverTools } from '@tulipfarm/agents/tools';
+import { reviewSkillDraft, skillDraftImports } from '../../../packages/agents/test/skill-draft-fixture.ts';
 import { requireDraftSources } from '../../../packages/agents/src/draft-sources.ts';
 import { requireTableSources } from '@tulipfarm/agents/table-sources';
 import { requireResultSources } from '@tulipfarm/conversations/source-access';
@@ -36,7 +36,7 @@ test('ordinary worker requires human selection, persists provenance, isolates sw
   const read = await f.send(chatId);
   assert.equal(read.status, 'completed');
   assert.equal(JSON.stringify(f.modelRequests[kept]).includes('No account yet.'), true);
-  assert.ok(f.providerCalls.length > 1);
+  assert.equal(f.providerCalls.length, 1);
   const sources = (
     await f.db.platform.query(`SELECT sources FROM ${f.table('tf_conversation_results')} WHERE turn_id=$1`, [
       read.turnId,
@@ -92,11 +92,17 @@ test('ordinary worker requires human selection, persists provenance, isolates sw
   f.decide([call]);
   await f.send(chatId);
   assert.equal(f.providerCalls.length, count);
-  assert.equal(f.modelRequests.length, models);
+  const revoked = JSON.stringify(f.modelRequests.slice(models));
+  assert.match(revoked, /access-denied/);
+  assert.doesNotMatch(revoked, /Private account content|Second account result|selected GitHub account returned/);
   assert.equal(JSON.stringify(f.modelRequests).includes('synthetic-access-token'), false);
   assert.throws(() => parseToolCall({ ...call, accountId: first }, { kind: 'chat' }));
-  assert.throws(() => parseToolCall(call, { kind: 'agent', tools: ['github.personal.read'] }));
-  assert.equal(discoverTools({ kind: 'agent', tools: ['github.personal.read'] }).length, 0);
+  assert.throws(() => parseToolCall(call, { kind: 'agent', tools: [] }), AccessDenied);
+  assert.deepEqual(parseToolCall(call, { kind: 'agent', tools: ['github.personal.read'] }), call);
+  assert.deepEqual(
+    discoverTools({ kind: 'agent', tools: ['github.personal.read'] }).map(({ name }) => name),
+    ['github.personal.read'],
+  );
 });
 test('derived drafts lose visibility and save authority on disconnect; provider 401 invalidates credentials', async t => {
   const f = await githubChatFixture();
@@ -104,12 +110,11 @@ test('derived drafts lose visibility and save authority on disconnect; provider 
   const accountId = await f.connect(),
     chatId = await f.chat();
   await f.reads.select(f.one.id, f.member.userId, chatId, { accountId, expectedVersion: 0 });
-  const skillId = randomUUID();
   f.decide([
     call,
     {
       tool: 'skills.draft',
-      skillId,
+      skillId: 'new',
       input: {
         expectedVersion: 0,
         definition: {
@@ -122,23 +127,15 @@ test('derived drafts lose visibility and save authority on disconnect; provider 
   ]);
   const result = await f.send(chatId);
   assert.equal(result.status, 'completed');
-  const row = (
-    await f.db.platform.query(`SELECT id FROM ${f.table('tf_chat_authoring_drafts')} WHERE conversation_id=$1`, [
-      chatId,
-    ])
-  ).rows[0];
-  const drafts = createAuthoringDrafts(f.runtime);
-  const draft = await drafts.read(f.one.id, f.member.userId, chatId, row.id);
-  assert.equal(draft.proposal.input.definition.instructions, 'Private account content');
+  const { id } = (await f.db.platform.query(`SELECT id FROM ${f.table('tf_skill_imports')}`)).rows[0];
+  const actor = { kind: 'human' as const, ...f.member };
+  const imports = skillDraftImports(f.runtime, f.bytes);
+  const decision = await reviewSkillDraft(imports, f.one.id, actor, id);
+  assert.match(JSON.stringify(await imports.read(f.one.id, actor, id)), /Use authorized private account content/);
   await f.service.disconnect(f.one.id, f.member.userId, accountId);
-  await assert.rejects(drafts.read(f.one.id, f.member.userId, chatId, row.id));
-  await assert.rejects(
-    drafts.decide(f.one.id, f.member.userId, chatId, row.id, {
-      commandId: randomUUID(),
-      digest: draft.digest,
-      decision: 'save',
-    }),
-  );
+  await assert.rejects(imports.read(f.one.id, actor, id), AccessDenied);
+  await assert.rejects(imports.approve(f.one.id, f.member.userId, id, decision), AccessDenied);
+  assert.equal((await f.db.platform.query(`SELECT 1 FROM ${f.table('tf_skill_import_decisions')}`)).rowCount, 0);
   const rejected = await f.connect(456),
     otherChat = await f.chat();
   await f.reads.select(f.one.id, f.member.userId, otherChat, { accountId: rejected, expectedVersion: 0 });
@@ -218,7 +215,7 @@ test('a chat stops reading through an account turned off for chats and moves to 
   assert.equal((await f.send(chatId)).status, 'completed');
   assert.equal(f.providerCalls.length, calls);
 });
-test('the chat lists the selected account repositories and explains a withheld search page', async t => {
+test('the chat lists the selected account repositories and withholds a search page once its fresh read expires', async t => {
   const f = await githubChatFixture();
   t.after(() => f.close());
   await f.connect(123);
@@ -252,11 +249,18 @@ test('the chat lists the selected account repositories and explains a withheld s
     false,
   );
   assert.match(JSON.stringify(f.modelRequests.at(-1)), /octocat\/private/);
-  f.decide(
-    [{ tool: 'github.personal.read', operation: { kind: 'repository.search', query: 'stars:>1' } }],
-    'Withheld.',
-  );
+  const search = { tool: 'github.personal.read', operation: { kind: 'repository.search', query: 'stars:>1' } };
+  f.decide([search], 'Found.');
   assert.equal((await f.send(chatId, 'Search repositories.')).status, 'completed');
+  assert.match(JSON.stringify(f.modelRequests.at(-1)), /octocat\/elsewhere/);
+  const reuse = remoteSourceCheckLimits.reuseMilliseconds;
+  t.after(() => {
+    remoteSourceCheckLimits.reuseMilliseconds = reuse;
+  });
+  remoteSourceCheckLimits.reuseMilliseconds = 0;
+  const expiredChat = await f.chat();
+  f.decide([search], 'Withheld.');
+  assert.equal((await f.send(expiredChat, 'Search repositories.')).status, 'completed');
   const reply = JSON.stringify(f.modelRequests.at(-1));
   assert.match(reply, /source-access-revoked/);
   assert.match(reply, /repository\.list/);
