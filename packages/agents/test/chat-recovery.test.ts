@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { inferWithTools } from '../src/inference.ts';
-import { nativeReply, selectReply, use } from './native-fixture.ts';
+import { completionReply, isCompletionRequest, nativeReply, selectReply, toolResults, use } from './native-fixture.ts';
 import { containsToolEnvelope } from '../src/tool-text.ts';
 
 const route = { provider: 'anthropic', endpoint: 'https://api.anthropic.com/', model: 'fixture', apiKey: 'synthetic' };
@@ -185,12 +185,7 @@ test('each rejected tool request is logged, and after three the reply ends in pl
   const replies = [
     nativeReply('anthropic', { calls: [use('rows.create', { tableId: 'not a table' })] }),
     nativeReply('anthropic', { calls: [{ ...use('rows.create', {}), name: 'secret_customer_tool' }] }),
-    nativeReply('anthropic', {
-      calls: [
-        use('rows.create', { tableId, expectedAppliedRevision: 'a'.repeat(40), values: {} }),
-        use('rows.create', { tableId, expectedAppliedRevision: 'b'.repeat(40), values: {} }),
-      ],
-    }),
+    nativeReply('anthropic', { calls: [use('rows.delete', { tableId: 'not a table' })] }),
     nativeReply('anthropic', { text: 'I could not add the ticket.' }),
   ];
   const requests = [];
@@ -209,13 +204,12 @@ test('each rejected tool request is logged, and after three the reply ends in pl
     [
       ['warn', 'activity', 'invalid-arguments', 'rows_create', 1],
       ['warn', 'activity', 'unknown-tool', 'unknown', 2],
-      ['warn', 'activity', 'write-batch', 'rows.create', 3],
+      ['warn', 'activity', 'invalid-arguments', 'rows_delete', 3],
     ],
   );
   assert.ok(Array.isArray(lines[0]['error.issues']) && lines[0]['error.issues'].length > 0);
   assert.ok(lines[0]['error.issues'].some(issue => issue.startsWith('tableId:')));
   assert.equal(lines[1]['error.issues'], undefined);
-  assert.equal(lines[2]['error.issues'], undefined);
   assert.doesNotMatch(JSON.stringify(lines), /secret_customer_tool|not a table/);
 });
 
@@ -280,11 +274,78 @@ test('apps.list batches with read tools and app draft file edits batch sequentia
     'apps.files.write:app.json',
     'apps.files.write:index.html',
     'apps.files.delete:old.js',
+    'apps.files.write:style.css',
+    'apps.create',
   ]);
-  assert.deepEqual(
-    rejections.map(line => [line['error.type'], line.tool]),
-    [['write-batch', 'apps.create,apps.files.write']],
+  assert.deepEqual(rejections, []);
+});
+
+const nameField = '20000000-0000-4000-8000-000000000002';
+const row = name =>
+  use('rows.create', {
+    tableId,
+    expectedAppliedRevision: 'a'.repeat(40),
+    values: { [nameField]: { kind: 'text', value: name } },
+  });
+
+async function runBatch(t, calls, outcome) {
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const body = JSON.parse(options.body);
+    if (isCompletionRequest(body)) return Response.json(completionReply('anthropic'));
+    requests.push(body);
+    return Response.json(nativeReply('anthropic', requests.length === 1 ? { calls } : { text: 'Stopped there.' }));
+  });
+  const ran = [];
+  await inferWithTools(
+    route,
+    [{ role: 'user', text: 'Add these rows.' }],
+    async call => {
+      ran.push(call.values?.[nameField]?.value ?? call.tool);
+      return outcome(call);
+    },
+    undefined,
+    false,
+    null,
+    { preloadedTools: ['rows.create'] },
   );
+  return { ran, results: toolResults('anthropic', requests[1]).map(result => result.output) };
+}
+
+for (const [name, output] of [
+  ['fails', { error: 'invalid-values' }],
+  ['waits for approval', { status: 'waiting-approval' }],
+  ['has an unknown outcome', { status: 'outcome-unknown' }],
+  ['is skipped', { status: 'skipped', executed: false }],
+])
+  test(`a batch stops at the first write that ${name}`, async t => {
+    const { ran, results } = await runBatch(
+      t,
+      [use('schema.inspect', { tableId }), row('Ada'), row('Grace'), row('Alan')],
+      call => (call.values?.[nameField]?.value === 'Grace' ? output : { status: 'created' }),
+    );
+    assert.deepEqual(ran, ['schema.inspect', 'Ada', 'Grace']);
+    assert.equal(results.length, 4);
+    assert.doesNotMatch(results.slice(0, 3).join(), /Not run/);
+    assert.match(results[3], /^Not run, because an earlier call in this response did not complete/);
+  });
+
+test('a batch never runs the same write twice', async t => {
+  const { ran, results } = await runBatch(t, [row('Ada'), row('Ada'), row('Grace')], () => ({ status: 'created' }));
+  assert.deepEqual(ran, ['Ada', 'Grace']);
+  assert.match(results[1], /already has a receipt/);
+});
+
+test('a write waits when an earlier call in its response was not loaded yet', async t => {
+  const { ran, results } = await runBatch(
+    t,
+    [use('tools.search', { query: 'apps' }), use('apps.create', { title: 'Status', kind: 'public' }), row('Ada')].map(
+      (call, index) => (index ? call : { ...call, name: 'tools_search', input: { query: 'apps' } }),
+    ),
+    () => ({ status: 'created' }),
+  );
+  assert.deepEqual(ran, []);
+  assert.match(results[2], /^Not run, because an earlier call in this response did not complete/);
 });
 
 test('aborting the reply stops its pending model request and rejects with the abort reason', async t => {

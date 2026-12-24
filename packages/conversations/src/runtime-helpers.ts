@@ -321,6 +321,7 @@ export const executionStepSchema = z.object({
   output: z.json().nullable(),
   tool: z.string(),
   status: z.string(),
+  before_retry: z.boolean().optional(),
 });
 export const mcpWaitSchema = z.object({
   result: z.object({ provider: z.literal('workspace-mcp'), kind: z.literal('waiting'), actionId: uuidSchema }),

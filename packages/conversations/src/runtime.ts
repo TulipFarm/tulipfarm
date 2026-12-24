@@ -762,7 +762,13 @@ export function createConversationExecutor(
             priorToolResults: source.executionSteps.flatMap(step =>
               step.output === null
                 ? []
-                : [{ call: step.call, output: protectedOutputSchema.parse(step.output).result }],
+                : [
+                    {
+                      call: step.call,
+                      output: protectedOutputSchema.parse(step.output).result,
+                      beforeRetry: step.before_retry,
+                    },
+                  ],
             ),
             readWorkspaceDirectory: async () => {
               if (!interactiveChat) return undefined;
