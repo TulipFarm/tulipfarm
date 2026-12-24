@@ -82,6 +82,8 @@ async function setup(admission) {
   return { ...f, w, skills, conversations, replies, hooks, skill, enable, chat, send, process, messages, results };
 }
 
+const withoutStats = ({ stats: _stats, ...turn }) => turn;
+
 test(
   'agent authoring stays resolved across clarification until another skill is selected',
   { timeout: 60000 },
@@ -476,14 +478,14 @@ test(
         'the procedure follows the request and is never treated as text the requester wrote',
       );
       const [human, reply] = await f.messages(chatId);
-      assert.deepEqual(human.turn, { id: sent.turnId, status: 'completed', generation: 0, epoch: 1 });
+      assert.deepEqual(withoutStats(human.turn), { id: sent.turnId, status: 'completed', generation: 0, epoch: 1 });
       assert.deepEqual(reply.parts, [
         { kind: 'skill-use', skillId, revision, name: 'Qualify lead' },
         { kind: 'text', text: answer },
       ]);
       assert.deepEqual(await f.results(chatId), [
         [
-          { kind: 'private-conversation', conversationId: chatId },
+          { kind: 'private-conversation', conversationId: chatId, snapshot: true },
           { kind: 'workspace-skill', skillId, revision },
         ],
       ]);
@@ -519,13 +521,13 @@ test(
         kind: 'skill',
         skillId: 'agent-authoring',
         revision: '2',
-        name: 'Set up an agent for review',
+        name: 'Create and configure an agent',
       });
       assert.deepEqual(response.parts[0], {
         kind: 'skill-use',
         skillId: 'agent-authoring',
         revision: '2',
-        name: 'Set up an agent for review',
+        name: 'Create and configure an agent',
       });
       const current = readSkill('agent-authoring');
       assert.deepEqual(JSON.parse(f.replies[3].messages[1].text.split('\n')[2]), {
@@ -535,7 +537,7 @@ test(
       });
       assert.deepEqual(
         await f.results(builtIn),
-        [[{ kind: 'private-conversation', conversationId: builtIn }]],
+        [[{ kind: 'private-conversation', conversationId: builtIn, snapshot: true }]],
         'a built-in skill records no workspace source',
       );
 
@@ -671,7 +673,7 @@ test(
       assert.equal(await f.process(chatId, sent), 'stale');
       assert.equal(f.replies.length, 0, 'the model is not called');
       assert.deepEqual(
-        (await f.messages(chatId)).map(message => message.turn),
+        (await f.messages(chatId)).map(message => withoutStats(message.turn)),
         [{ id: sent.turnId, status: 'failed', generation: 0, epoch: 1, errorCode: 'skill-unavailable' }],
       );
 
@@ -698,7 +700,7 @@ test(
       assert.equal(await f.process(during, pending), 'stale');
       assert.equal(f.replies.length, 2);
       assert.deepEqual(
-        (await f.messages(during)).map(message => ({ author: message.author, turn: message.turn })),
+        (await f.messages(during)).map(message => ({ author: message.author, turn: withoutStats(message.turn) })),
         [
           {
             author: 'human',

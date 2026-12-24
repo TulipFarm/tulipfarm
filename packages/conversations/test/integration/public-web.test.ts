@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { conversationFixture } from '../fixture.ts';
 import { createConversations } from '../../src/index.ts';
 import { createConversationExecutor } from '../../src/runtime.ts';
+import { conversationPlanning } from '../../../agents/src/tools-catalog.ts';
 import { createChatTools } from '../../../agents/src/tools.ts';
 import { respondToConversation } from '../../../../apps/worker/src/conversation-responder.ts';
 import {
@@ -41,42 +42,52 @@ test(
     });
     try {
       await f.store.create(f.workspace.id, f.workspace.userId, { chatId, commandId: randomUUID() });
-      const executor = createConversationExecutor(f.runtime, input =>
-        respondToConversation(
-          { provider: 'anthropic', endpoint: 'https://api.anthropic.com/', model: 'fixture', apiKey: 'synthetic' },
-          input.messages,
-          (call, sources, activity) =>
-            input.executeTool(
-              call.tool,
-              true,
-              async () => {
-                peak = Math.max(peak, ++active);
-                if (++started === 2) bothStarted.resolve();
-                await release.promise;
-                active--;
-                const failed = call.url === urls[1];
-                const source = { url: call.url, title: 'Article', description: '', publishedAt: null };
-                return {
-                  result: {
-                    kind: 'public-web',
-                    status: failed ? 'failed' : 'success',
-                    sources: failed ? [] : [source],
-                    pages: failed
-                      ? [{ status: 'failed', url: call.url, error: 'Page unavailable.' }]
-                      : [{ status: 'read', ...source, text: 'Article content' }],
-                    window: 'any',
-                    widened: false,
-                    retrievedAt: new Date().toISOString(),
-                    untrusted: true,
-                  },
-                  sources: failed ? [] : [{ kind: 'public-web', url: call.url }],
-                };
-              },
-              sources,
-              call,
-              activity,
-            ),
-        ),
+      const executor = createConversationExecutor(
+        f.runtime,
+        input =>
+          respondToConversation(
+            { provider: 'anthropic', endpoint: 'https://api.anthropic.com/', model: 'fixture', apiKey: 'synthetic' },
+            input.messages,
+            (call, sources, activity) =>
+              input.executeTool(
+                call.tool,
+                true,
+                async () => {
+                  peak = Math.max(peak, ++active);
+                  if (++started === 2) bothStarted.resolve();
+                  await release.promise;
+                  active--;
+                  const failed = call.url === urls[1];
+                  const source = { url: call.url, title: 'Article', description: '', publishedAt: null };
+                  return {
+                    result: {
+                      kind: 'public-web',
+                      status: failed ? 'failed' : 'success',
+                      sources: failed ? [] : [source],
+                      pages: failed
+                        ? [{ status: 'failed', url: call.url, error: 'Page unavailable.' }]
+                        : [{ status: 'read', ...source, text: 'Article content' }],
+                      window: 'any',
+                      widened: false,
+                      retrievedAt: new Date().toISOString(),
+                      untrusted: true,
+                    },
+                    sources: failed ? [] : [{ kind: 'public-web', url: call.url }],
+                  };
+                },
+                sources,
+                call,
+                activity,
+              ),
+          ),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        conversationPlanning,
       );
       const sent = await f.store.send(f.workspace.id, f.workspace.userId, chatId, {
         commandId: randomUUID(),
@@ -112,7 +123,7 @@ test(
         [sent.turnId],
       );
       assert.deepEqual(stored.rows[0].sources, [
-        { kind: 'private-conversation', conversationId: chatId },
+        { kind: 'private-conversation', conversationId: chatId, snapshot: true },
         ...[urls[0], urls[2], urls[3]].map(url => ({ kind: 'public-web', url })),
       ]);
     } finally {

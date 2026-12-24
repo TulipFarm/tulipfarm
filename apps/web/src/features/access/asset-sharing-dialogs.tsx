@@ -48,6 +48,7 @@ import { WorkflowSharing } from '@/features/workflows/sharing';
 import { SharingDialog as FileSharingDialog } from '@/features/files/sharing';
 import { filesApi } from '@/features/files/api';
 import { appApi, appFailureMessage, type AppGrantee, type AppRole, type AppSummary } from '@/features/apps/api';
+import { canEdit } from '@/features/apps/labels';
 import { useAppChanges, useAppGrants } from '@/features/apps/queries';
 import { skillApi } from '@/features/skills/api';
 import { SkillSharing } from '@/features/skills/sharing';
@@ -691,8 +692,8 @@ function AppShareDialog({
 }) {
   const api = useMemo(() => appApi(workspaceId), [workspaceId]);
   const appChanges = useAppChanges();
-  const canEdit = app.role === 'edit' || app.role === null;
-  const grantsRead = useAppGrants(workspaceId, app.id, canEdit);
+  const editor = canEdit(app);
+  const grantsRead = useAppGrants(workspaceId, app.id, editor);
   const [filterQuery, setFilterQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -800,21 +801,21 @@ function AppShareDialog({
           <SheetDescription>Choose which people and teams can open or edit this app.</SheetDescription>
         </SheetHeader>
         <SheetBody>
-          {!canEdit && (
+          {!editor && (
             <StatePanel
               kind="unavailable"
               heading="h3"
               title="You can’t manage access to this app"
-              description="Only editors of this app and workspace admins can change who has access."
+              description="Only editors of this app can change who has access."
             />
           )}
-          {canEdit && grantsRead.state.kind === 'loading' && (
+          {editor && grantsRead.state.kind === 'loading' && (
             <div role="status" className="space-y-3">
               <Skeleton />
               <Skeleton />
             </div>
           )}
-          {canEdit && grantsRead.state.kind === 'error' && (
+          {editor && grantsRead.state.kind === 'error' && (
             <StatePanel
               kind="error"
               heading="h3"
@@ -826,7 +827,7 @@ function AppShareDialog({
               </Button>
             </StatePanel>
           )}
-          {canEdit && grantsRead.state.kind === 'ready' && (
+          {editor && grantsRead.state.kind === 'ready' && (
             <div className="space-y-5">
               {pickerOptions.length > 0 && (
                 <AudiencePicker
@@ -855,8 +856,8 @@ function AppShareDialog({
                   kind="team"
                   entityId={governance.adminTeamId ?? 'admins'}
                   name="Workspace admins"
-                  subtitle="Can edit all workspace apps"
-                  action={<span className="text-xs text-muted-foreground">Can edit</span>}
+                  subtitle="Can open every app. They need “Can edit” to change one."
+                  action={<span className="text-xs text-muted-foreground">Can open</span>}
                 />
                 {rows.map(row => (
                   <AccessListRow

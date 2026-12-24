@@ -10,6 +10,6 @@
 ## Common Root Causes & Remediations
 
 - **Build or recipe failure**: Cite the exact build ID, commit, failure code, and message from `apps.builds`, plus the offending line from `apps.files.read`. Load `app-authoring` and use `apps.code.run` (or targeted `apps.files.write` for a trivial fix) to repair and rebuild.
-- **Blocked Data View**: `apps.status` shows a Data View with non-empty `blockers` (for example, awaiting human approval or invalid table field). Explain the exact blocker; only humans can approve Data Views.
+- **Blocked Data View**: `apps.status` shows a Data View with non-empty `blockers` (for example, awaiting human approval or invalid table field). Explain the exact blocker. An editor shares a Data View and a workspace admin approves it, both in **Data access** on the app's page; you can't do either.
 - **Data View 401 / 403 at runtime**: Verify the app forwards `TulipFarm-Request` header inside an active visitor request (`401` means outside request) and that the Data View allows the requested action/fields (`403`).
 - **Draft built but not live**: `draft` is `built` while `live` is null or on an older release. Explain that the user needs to publish the new build explicitly.
