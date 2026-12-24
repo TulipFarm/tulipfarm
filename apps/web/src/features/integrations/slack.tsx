@@ -32,12 +32,22 @@ export async function slackInstallUrl(workspaceId: string) {
 export async function startSlackInstall(workspaceId: string) {
   window.location.assign(await slackInstallUrl(workspaceId));
 }
-async function revokeSlack(workspaceId: string, action: 'disconnect' | 'unlink') {
-  const response = await jsonResponse(`${apiOrigin}/v1/workspaces/${workspaceId}/slack/${action}`, {
-    method: 'POST',
-    signal: requestSignal(),
-  });
-  if (!response.ok) throw new IntegrationRequestError(response.status);
+function useSlackRevoke(workspaceId: string) {
+  const changes = useIntegrationChanges();
+  return async (action: 'disconnect' | 'unlink', failure: string, onRevoked?: () => void) => {
+    try {
+      const response = await jsonResponse(`${apiOrigin}/v1/workspaces/${workspaceId}/slack/${action}`, {
+        method: 'POST',
+        signal: requestSignal(),
+      });
+      if (!response.ok) return failure;
+    } catch {
+      return failure;
+    }
+    onRevoked?.();
+    await changes.authority('slack');
+    return null;
+  };
 }
 type State =
   | { kind: 'loading' }
@@ -50,7 +60,7 @@ export function SlackIntegration({ workspaceId }: { workspaceId: string }) {
   const read = useSlackIntegration(workspaceId);
   const [command, setCommand] = useState<'opening' | 'error' | null>(null);
   const [disconnected, setDisconnected] = useState(false);
-  const changes = useIntegrationChanges();
+  const revoke = useSlackRevoke(workspaceId);
   const confirm = useConfirmation();
   const state: State = command
     ? { kind: command }
@@ -84,16 +94,8 @@ export function SlackIntegration({ workspaceId }: { workspaceId: string }) {
         </ul>
       ),
       action: 'Disconnect Slack',
-      run: async () => {
-        try {
-          await revokeSlack(workspaceId, 'disconnect');
-        } catch {
-          return 'Could not confirm that Slack was disconnected. Try again.';
-        }
-        setDisconnected(true);
-        await changes.authority('slack');
-        return null;
-      },
+      run: () =>
+        revoke('disconnect', 'Could not confirm that Slack was disconnected. Try again.', () => setDisconnected(true)),
     });
   }
   return (
@@ -193,7 +195,7 @@ export function SlackIntegration({ workspaceId }: { workspaceId: string }) {
 
 export function SlackAccount({ workspaceId, knowledge = true }: { workspaceId: string; knowledge?: boolean }) {
   const read = useSlackIntegration(workspaceId);
-  const changes = useIntegrationChanges();
+  const revoke = useSlackRevoke(workspaceId);
   const confirm = useConfirmation();
   if (read.state.kind === 'loading')
     return (
@@ -238,15 +240,7 @@ export function SlackAccount({ workspaceId, knowledge = true }: { workspaceId: s
       description:
         'TulipFarm will no longer know who you are in Slack, so agents there can’t act for you. Nobody else is affected. You can link it again at any time.',
       action: 'Unlink',
-      run: async () => {
-        try {
-          await revokeSlack(workspaceId, 'unlink');
-        } catch {
-          return 'Could not confirm that your Slack account was unlinked. Try again.';
-        }
-        await changes.authority('slack');
-        return null;
-      },
+      run: () => revoke('unlink', 'Could not confirm that your Slack account was unlinked. Try again.'),
     });
   }
   return (
