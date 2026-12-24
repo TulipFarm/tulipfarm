@@ -226,6 +226,24 @@ export function mentionsTable(text: string, table: string) {
   return new RegExp(tablePattern(table), 'iu').test(text);
 }
 
+const answeredForm = z.object({
+  answer: z.union([
+    z.object({ kind: z.literal('text'), text: z.string() }),
+    z.object({ kind: z.literal('choices'), choiceIds: z.array(z.string()) }),
+  ]),
+  answer_schema: z.object({ choices: z.array(z.object({ id: z.string(), label: z.string() })).default([]) }),
+});
+
+export function formAnswer(call: unknown, output: unknown) {
+  if (!z.object({ tool: z.literal('present.choice') }).safeParse(call).success) return [];
+  const form = answeredForm.safeParse(output);
+  if (!form.success) return [];
+  const { answer, answer_schema } = form.data;
+  return answer.kind === 'text'
+    ? [answer.text]
+    : answer_schema.choices.filter(choice => answer.choiceIds.includes(choice.id)).map(choice => choice.label);
+}
+
 export function rowReviewMatches(request: string, input: unknown, table?: string) {
   if (table && !mentionsTable(request, table)) return false;
   if (!input || typeof input !== 'object') return false;

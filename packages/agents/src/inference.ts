@@ -49,6 +49,7 @@ import {
   mentionsTable,
   rowReviewMatches,
   asksToBuild,
+  formAnswer,
   rowReviewPrefilter,
   tableCreationRequest as tableRequest,
 } from './row-review-request.ts';
@@ -534,7 +535,9 @@ export async function inferWithTools(
   const reviewReferences = new Map(
     (tools?.priorReviewCards ?? []).map(reference => [`${reference.kind}:${reference.id}`, reference]),
   );
+  const formAnswers = (tools?.priorToolResults ?? []).flatMap(({ call, output }) => formAnswer(call, output));
   const matchingRowInput = (value: unknown) => {
+    const asked = [request, ...formAnswers].join('\n');
     const input = z.object({ tableId: z.string() }).loose().safeParse(value);
     if (!input.success || !rowReviewMatches(request, input.data)) return false;
     const inspected = items
@@ -545,10 +548,10 @@ export async function inferWithTools(
         return table.success ? [table.data] : [];
       });
     const named = [
-      ...namedInventoryTables(request, inventory),
-      ...inspected.filter(table => mentionsTable(request, table.name)),
+      ...namedInventoryTables(asked, inventory),
+      ...inspected.filter(table => mentionsTable(asked, table.name)),
     ];
-    return named.some(table => table.id === input.data.tableId);
+    return !named.length || named.some(table => table.id === input.data.tableId);
   };
   const matchingRowReceipt = (result: ToolResult) => {
     if (!rowReviewReceipt(result, items)) return false;
