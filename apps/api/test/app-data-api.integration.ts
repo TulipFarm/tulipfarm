@@ -12,6 +12,7 @@ import {
   requestHandleKey,
   signRequestHandle,
 } from '@tulipfarm/apps/store';
+import { TaskTableError } from '@tulipfarm/tables/tasks-table';
 import { appDataLookupPool, registerAppData } from '../src/app-data.ts';
 import { authConfig } from '../src/auth.ts';
 import { createIdentityPool } from '../src/identity-pool.ts';
@@ -37,7 +38,7 @@ test('an app server reaches an approved view only while a visitor request is ope
   const handles = requestHandleKey({ WORKSPACE_RUNTIME_KEY_ID: 'app-data', WORKSPACE_RUNTIME_KEY: 'cd'.repeat(32) });
   let queries = 0;
   const counted = { query: (...args) => (queries++, pool.query(...args)) };
-  const build = async (limits, platform = counted, appKeys = null) => {
+  const build = async (limits, platform = counted, appKeys = null, tables = service) => {
     const app = Fastify({ trustProxy: true });
     const perAddress = process.env.API_RATE_LIMIT_PER_MINUTE;
     process.env.API_RATE_LIMIT_PER_MINUTE = '5';
@@ -54,7 +55,7 @@ test('an app server reaches an approved view only while a visitor request is ope
           lookups: platform,
           handles,
           appKeys,
-          tables: service,
+          tables,
           limits,
         }),
       { prefix: '/v1' },
@@ -63,8 +64,8 @@ test('an app server reaches an approved view only while a visitor request is ope
     await app.ready();
     return app;
   };
-  const serve = async (limits, platform, appKeys) =>
-    (await build(limits, platform, appKeys)).listen({ host: '127.0.0.1', port: 0 });
+  const serve = async (limits, platform, appKeys, tables) =>
+    (await build(limits, platform, appKeys, tables)).listen({ host: '127.0.0.1', port: 0 });
   const address = await serve();
 
   const approvedView = async app => {
@@ -302,6 +303,23 @@ test('an app server reaches an approved view only while a visitor request is ope
     ])
       statuses.push((await attempt()).status);
     assert.deepEqual(statuses, [200, 429, 401, 403]);
+  });
+
+  await t.test('an assignment the task owner must share first says so', async () => {
+    const server = await serve(undefined, undefined, undefined, {
+      ...service,
+      mutateThroughView: async () => {
+        throw new TaskTableError('task-not-shared');
+      },
+    });
+    const body = { ...ada, kind: 'create', recordId: randomUUID(), values: {} };
+    assert.deepEqual(outcome(await call(await open(), 'mutate', body, nat, viewId, server)), {
+      status: 409,
+      body: {
+        error: 'task-not-shared',
+        message: 'This task is private and the assignee cannot open it. The task owner must share it with them first.',
+      },
+    });
   });
 
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));

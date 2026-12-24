@@ -350,11 +350,11 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
           assert.equal(
             (await owner.query(`SELECT charged FROM ${table('tf_credit_usage')} WHERE id=$1`, [unknown.id])).rows[0]
               .charged,
-            null,
+            '0',
           );
-          assert.ok(
-            BigInt((await owner.query(`SELECT available FROM ${table('tf_credit_account')}`)).rows[0].available) <
-              BigInt(before),
+          assert.equal(
+            (await owner.query(`SELECT available FROM ${table('tf_credit_account')}`)).rows[0].available,
+            before,
           );
         },
       );
@@ -1344,11 +1344,19 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
             await readFile(new URL('../../config/catalog/models.json', import.meta.url), 'utf8'),
           ).models;
           const pick = id => shipped.find(model => model.id === id);
+          const planModel = {
+            ...pick('gpt-luna'),
+            id: 'chatgpt-luna',
+            roles: [],
+            routes: [{ provider: 'chatgpt', model: 'gpt-6-luna' }],
+            pricing: 'unmetered',
+            fallback: null,
+          };
           const served = loadModelCatalog({
             ANTHROPIC_API_KEY: 'synthetic-key',
             MODEL_CATALOG: JSON.stringify({
               version: 1,
-              models: [{ ...pick('claude-opus'), default: true, fallback: null }, pick('chatgpt-luna')],
+              models: [{ ...pick('claude-opus'), default: true, fallback: null }, planModel],
             }),
           });
           const plan = servedModelBundle({ models: [served.model('chatgpt-luna')] }).bundle;
@@ -1443,6 +1451,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         const require = createRequire(new URL('../../../apps/api/package.json', import.meta.url));
         const Fastify = require('fastify');
         const { registerAgents } = await import('../../../apps/api/src/agents.ts');
+        const { createAgentWork } = await import('../../../apps/api/src/agent-sweeps.ts');
         const { authConfig } = await import('../../../apps/api/src/auth.ts');
         const settings = { ...config(async () => unavailable), defaultFamily: () => 'claude-opus' };
         const chat = createAgentChat(runtime, settings);
@@ -1452,7 +1461,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         registerAgents(app, {
           runtime,
           pool: owner,
-          agentModel: settings,
+          work: createAgentWork({ runtime, agentModel: settings }),
           auth: {
             api: { getSession: async ({ headers }) => ({ user: { id: headers.get('x-test-user') ?? ownerUserId } }) },
           },
@@ -1484,7 +1493,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
           await app.close();
         }
       });
-      await t.test('request timeout respects remaining deadline and keeps late usage without a decision', async () => {
+      await t.test('request timeout respects remaining deadline and leaves a late answer free', async () => {
         let lateDone;
         const late = new Promise(resolve => {
           lateDone = resolve;
@@ -1510,10 +1519,10 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         await chat.processTurn(workspaceId, id);
         assert.ok(performance.now() - started < 2000);
         await late;
-        for (let i = 0; i < 50 && (await attempts(id))[0].usage.kind !== 'known'; i++) await delay(20);
+        await delay(1000);
         const rows = await attempts(id);
         assert.equal(rows.length, 1);
-        assert.equal(rows[0].usage.kind, 'known');
+        assert.equal(rows[0].outcome.chargedPicoUsd, '0');
         assert.equal((await chat.read(workspaceId, ownerUserId, agentId, id)).text, null);
         await chat.processTurn(workspaceId, id);
         assert.equal((await attempts(id)).length, 1);

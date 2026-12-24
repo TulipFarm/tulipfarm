@@ -175,10 +175,9 @@ for (const mode of ['interrupt', 'parent exit'])
         for (let attempt = 0; attempt < 100; attempt++) {
           try {
             descendant = Number(await readFile(pidFile, 'utf8'));
-            break;
-          } catch {
-            await delay(25);
-          }
+          } catch {}
+          if (descendant) break;
+          await delay(25);
         }
         assert.ok(descendant, output);
         const closed = once(wrapper, 'close');

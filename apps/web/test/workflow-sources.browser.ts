@@ -267,6 +267,7 @@ test('people manage only the sources they are allowed to', { timeout: 120000 }, 
 
 test('an agent trigger leads to the same page, which recovers when it cannot load', { timeout: 120000 }, async t => {
   const { origin, context, page, state, shot } = await openApp(t);
+  await context.addInitScript(() => Object.defineProperty(globalThis, 'indexedDB', { value: undefined }));
   const fixture = agentBuilderFixture();
   await context.route('**/v1/**', route => {
     const request = route.request();

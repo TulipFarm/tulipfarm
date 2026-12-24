@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { apiOrigin } from '@/lib/auth';
 import { jsonResponse, readJson, responseError } from '@/lib/http';
-import { TableRequestError } from '@/features/tables/request-state';
+import { TableRequestError, taskNotSharedMessage } from '@/features/tables/request-state';
 import { createPageReuse, readPageWindow, type PageReuse } from './page-reuse';
 
 export const chatSchema = z.object({
@@ -66,6 +66,7 @@ function requestError(status: number, code: string, path: string, interaction: b
       code,
       'Your workspace has no available credits. Ask a workspace admin to check credits. Your draft is retained.',
     );
+  if (code === 'task-not-shared') return new TableRequestError(status, code, taskNotSharedMessage);
   if (code === 'project-archived')
     return new TableRequestError(
       status,

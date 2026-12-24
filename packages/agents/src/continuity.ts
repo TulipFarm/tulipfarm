@@ -273,7 +273,7 @@ export async function attemptAccounting(tx: AgentTransaction, attemptId: string)
 
 export async function failGeneration(tx: AgentTransaction, generation: Generation, reason: string) {
   await tx.client.query(
-    `UPDATE ${relation(tx, 'tf_model_attempts')} SET status='abandoned',finished_at=clock_timestamp(),outcome='{"kind":"failure","reason":"abandoned"}' WHERE run_id=$1 AND generation=$2 AND status='running'`,
+    `UPDATE ${relation(tx, 'tf_model_attempts')} SET status='abandoned',finished_at=clock_timestamp(),outcome=COALESCE(outcome,'{}'::jsonb) || '{"kind":"failure","reason":"abandoned"}' WHERE run_id=$1 AND generation=$2 AND status='running'`,
     [generation.run_id, generation.generation],
   );
   await tx.client.query(
@@ -379,7 +379,7 @@ export async function claimAttempt(
   if (previous?.status === 'running') {
     if (previous.lease_until > now && generation.deadline > now) return null;
     await tx.client.query(
-      `UPDATE ${relation(tx, 'tf_model_attempts')} SET status='abandoned',finished_at=clock_timestamp(),outcome='{"kind":"failure","reason":"abandoned"}' WHERE id=$1 AND status='running'`,
+      `UPDATE ${relation(tx, 'tf_model_attempts')} SET status='abandoned',finished_at=clock_timestamp(),outcome=COALESCE(outcome,'{}'::jsonb) || '{"kind":"failure","reason":"abandoned"}' WHERE id=$1 AND status='running'`,
       [previous.id],
     );
     previous.status = 'abandoned';

@@ -180,7 +180,7 @@ export function createAgentSetup(
     if (current) await requireAgentPermission(tx, actor, agentId, permission);
     else await requireAgentCreation(tx, actor, input.setup.owningTeamId);
     await requireSharedMcpSlots(tx, input.setup.definition);
-    await resolveProcedures(tx, input.setup.definition.skills, actor);
+    await resolveProcedures(tx, input.setup.definition.skills, actor, { ownMemory: true });
     if (permission !== 'read')
       await requireTableEnrollment(tx, actor, input.setup.enrollment, input.setup.scope, agentId);
     await requireNoMcpDerived(

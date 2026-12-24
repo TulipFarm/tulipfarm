@@ -93,7 +93,7 @@ export async function invokeAgentChatTool(input: {
       instruction: `${call.tool} requires an active direct chat conversation and cannot run in this background runtime.`,
     };
   }
-  const tools = createChatTools(runtime, { ...chatTools, telemetryRuntime });
+  const tools = createChatTools(runtime, { ...chatTools, telemetryRuntime, shareExistingTasks: false });
   const { result } = await tools.invokeWithSources({ workspaceId, actor, callId, agentId }, call);
   return result;
 }

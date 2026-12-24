@@ -173,7 +173,9 @@ async function queryPage(tx: TableTransaction, generation: store.Generation, que
 
 const baseSchema = z.object({ tableId: tableIdSchema, revision: revisionSchema, recordId: recordIdSchema });
 export const mutationSchema = z.discriminatedUnion('kind', [
-  baseSchema.extend({ kind: z.literal('create'), values: valuesSchema }).strict(),
+  baseSchema
+    .extend({ kind: z.literal('create'), values: valuesSchema, shareWithAssignee: z.boolean().optional() })
+    .strict(),
   baseSchema.extend({ kind: z.literal('update'), expectedToken: z.uuid(), values: valuesSchema }).strict(),
   baseSchema.extend({ kind: z.literal('delete'), expectedToken: z.uuid() }).strict(),
   baseSchema
@@ -206,6 +208,7 @@ const createBatchSchema = z.strictObject({
     .max(100),
 });
 export type RecordAccessHooks = {
+  shareExistingTasks?: boolean;
   readableFiles: (tx: TableTransaction, actor: Actor, fileIds: readonly string[]) => Promise<ReadonlySet<string>>;
   admitMutation?: (tx: TableTransaction, actor: Actor, mutation: RecordMutation) => Promise<void>;
 };
@@ -432,6 +435,9 @@ export function createTableService(
         ? { restoration: { historyId: mutation.historyId, version: mutation.version } }
         : {}),
       ...(mutation.kind === 'update' ? { writtenFieldIds: Object.keys(mutation.values) } : {}),
+      ...((mutation.kind === 'create' ? mutation.shareWithAssignee : hooks.shareExistingTasks) === false
+        ? { shareWithAssignee: false }
+        : {}),
     });
   }
 

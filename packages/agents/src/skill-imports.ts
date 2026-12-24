@@ -299,7 +299,7 @@ export function createSkillImports(
       ).rows;
       const items = [];
       for (const row of rows.slice(0, 20)) {
-        await requireSavedSkillSources(tx, skillId, row.revision, actor);
+        await requireSavedSkillSources(tx, skillId, row.revision, actor, { ownMemory: true });
         const { report: _report, ...provenance } = skillProvenanceSchema.parse(row.provenance);
         items.push({ revision: row.revision, createdAt: row.created_at.toISOString(), provenance });
       }

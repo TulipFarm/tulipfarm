@@ -9,9 +9,13 @@ import { activeGeneration } from '@tulipfarm/tables/store';
 import { taskFields } from '@tulipfarm/tables/tasks-table';
 import { createConversations } from '../../conversations/src/index.ts';
 import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
+import { createAgentExecutor } from '../src/executor.ts';
 import { createRowWork } from '../src/row-work.ts';
+import { createTaskApprovalDecision, createTaskApprovals } from '../src/task-approvals.ts';
 import { createTaskUpkeep } from '../src/task-reminders.ts';
+import { createAgentTasks } from '../src/tasks.ts';
 import { createChatTools } from '../src/tools.ts';
+import { savedTaskAgent } from './task-fixture.ts';
 
 async function harness(t) {
   const db = await fixture();
@@ -78,6 +82,7 @@ async function harness(t) {
       )
     ).map(item => `${item.schedule}:${item.status}:${item.stop_reason ?? ''}`);
   return {
+    db,
     workspace,
     s,
     query,
@@ -94,6 +99,16 @@ async function harness(t) {
     reminder,
     stops,
   };
+}
+
+const rowPermissions = ['table.row.read', 'table.row.create', 'table.row.update'];
+async function grantTasks({ query, s, tableId }, teamId) {
+  for (const permission of rowPermissions)
+    await query(`INSERT INTO ${s}.tf_grants(team_id,asset_id,permission) VALUES($1,$2,$3)`, [
+      teamId,
+      tableId,
+      permission,
+    ]);
 }
 
 const inAnHour = () => new Date(Date.now() + 3600_000).toISOString();
@@ -230,8 +245,9 @@ test('due reminders land in the Inbox and stop on comment, done or reassignment'
 });
 
 test('assigning a task on create notifies the assignee, but not yourself', { timeout: 60000 }, async t => {
-  const { workspace: ws, s, query, teammate, member, create } = await harness(t);
+  const { workspace: ws, s, query, tableId, teammate, member, create, work } = await harness(t);
   const theirs = await create('Check the stock', { [taskFields.assignee]: member(teammate) });
+  await work.setSharing(ws.id, ws.userId, tableId, theirs.id, { visibility: 'workspace' });
   const mine = await create('Check the float', { [taskFields.assignee]: member(ws.membershipId) });
   const open = async row =>
     query(`SELECT membership_id,kind FROM ${s}.tf_inbox_items WHERE row_id=$1 AND resolved_at IS NULL`, [row.id]);
@@ -309,8 +325,254 @@ test('chat works with tasks through tasks.* tools and never as table rows', { ti
   const { revision } = await runtime.transaction(ws.id, commonCompatibility, tx => activeGeneration(tx, tableId));
   const refused = await call({ tool: 'rows.get', tableId, expectedAppliedRevision: revision, recordId: existing.id });
   assert.equal(refused.error, 'tasks-table');
+  const defined = await call({ tool: 'tables.definitions', limit: 50 });
+  assert.ok(!JSON.stringify(defined).includes(tableId), 'tables.definitions leaves out the Tasks table');
   const listedTables = await call({ tool: 'tables.list', limit: 50 });
   assert.ok(!JSON.stringify(listedTables).includes(tableId), 'tables.list leaves out the Tasks table');
+  assert.equal(listedTables.total, listedTables.tables.length);
+  for (let after; ;) {
+    const page = await call({ tool: 'tables.list', limit: 1, ...(after ? { after } : {}) });
+    assert.ok(!JSON.stringify(page).includes(tableId), 'no page of tables.list names the Tasks table');
+    assert.equal(page.total, listedTables.total, 'every page counts only the tables it can show');
+    if (!page.nextCursor) break;
+    after = page.nextCursor;
+  }
+});
+
+test(
+  'a task Bud creates for a person from a private chat is shared with and notifies only that person',
+  { timeout: 60000 },
+  async t => {
+    const { workspace: ws, s, query, runtime, tables, tableId, teammate, create, work } = await harness(t);
+    const [{ user_id: teammateUser }] = await query(`SELECT user_id FROM ${s}.tf_memberships WHERE id=$1`, [teammate]);
+    const [viewer, viewerUser] = [randomUUID(), randomUUID()];
+    await query(`INSERT INTO ${s}.tf_memberships(id,user_id,role) VALUES($1,$2,'member')`, [viewer, viewerUser]);
+    const chatId = randomUUID();
+    const chats = createConversations(runtime);
+    await chats.create(ws.id, ws.userId, { chatId, commandId: randomUUID() });
+    const { turnId } = await chats.send(ws.id, ws.userId, chatId, {
+      messageId: randomUUID(),
+      commandId: randomUUID(),
+      parts: [{ kind: 'text', text: 'Ask the team to send the bill.' }],
+    });
+    const tools = createChatTools(runtime);
+    const createFromChat = async input => {
+      const { result } = await tools.invokeWithSources(
+        {
+          workspaceId: ws.id,
+          actor: { kind: 'human', userId: ws.userId, membershipId: ws.membershipId },
+          callId: randomUUID(),
+          origin: { conversationId: chatId, turnId, sources: [] },
+        },
+        { tool: 'tasks.create', assignee: `member:${teammate}`, ...input },
+      );
+      return { result, rowId: (await work.taskByKey(ws.id, ws.userId, result.key)).rowId };
+    };
+    const notices = rowId =>
+      query(`SELECT membership_id AS id,kind,resolved_at FROM ${s}.tf_inbox_items WHERE row_id=$1`, [rowId]);
+    const notified = [{ id: teammate, kind: 'assigned', resolved_at: null }];
+    const grants = rowId => query(`SELECT principal_id AS id,role FROM ${s}.tf_task_grants WHERE row_id=$1`, [rowId]);
+    const editor = [{ id: teammate, role: 'write' }];
+
+    const { result, rowId } = await createFromChat({
+      title: 'Send the bill',
+      reminder: { schedule: { kind: 'daily', time: '09:00' }, timeZone: 'UTC' },
+    });
+    assert.deepEqual(await notices(rowId), notified);
+    assert.deepEqual(await grants(rowId), editor);
+    assert.equal(result.reminder.set, true);
+    const detail = await work.taskByKey(ws.id, teammateUser, result.key);
+    assert.equal(detail.key, result.key);
+    assert.ok(!JSON.stringify(detail).includes(chatId), 'The task does not name the private chat');
+    await assert.rejects(chats.read(ws.id, teammateUser, chatId), 'The private chat stays private');
+
+    const parent = await create('Close the quarter');
+    await work.setSharing(ws.id, ws.userId, tableId, parent.id, {
+      visibility: 'restricted',
+      grants: [
+        { principalType: 'member', principalId: teammate, role: 'read' },
+        { principalType: 'member', principalId: viewer, role: 'read' },
+      ],
+    });
+    const { key: parentKey } = (await work.taskKeys(ws.id, ws.userId)).keys.find(item => item.rowId === parent.id);
+    const child = await createFromChat({ title: 'Send the statement', parentKey });
+    assert.deepEqual(await notices(child.rowId), notified);
+    assert.deepEqual(
+      await grants(child.rowId),
+      editor,
+      'Other people on the parent do not see a task from a private chat',
+    );
+    const { revision } = await runtime.transaction(ws.id, commonCompatibility, tx => activeGeneration(tx, tableId));
+    assert.equal(await tables.read(ws.id, viewerUser, { tableId, revision, recordId: child.rowId }), null);
+  },
+);
+
+test('Bud shares a private task its owner assigns and refuses for anyone else', { timeout: 60000 }, async t => {
+  const h = await harness(t);
+  const { workspace: ws, s, query, runtime, tableId, teammate, create, work } = h;
+  const [editor, editorUser, teamId] = [randomUUID(), randomUUID(), randomUUID()];
+  await query(`INSERT INTO ${s}.tf_memberships(id,user_id,role) VALUES($1,$2,'member')`, [editor, editorUser]);
+  await query(`INSERT INTO ${s}.tf_teams(id,name) VALUES($1,'Task editors')`, [teamId]);
+  await query(`INSERT INTO ${s}.tf_member_teams(membership_id,team_id) VALUES($1,$2)`, [editor, teamId]);
+  await grantTasks(h, teamId);
+  const [{ user_id: teammateUser }] = await query(`SELECT user_id FROM ${s}.tf_memberships WHERE id=$1`, [teammate]);
+  const chats = createConversations(runtime);
+  const tools = createChatTools(runtime);
+  const assignAs = async (userId, membershipId, key, assignee = `member:${teammate}`) => {
+    const chatId = randomUUID();
+    await chats.create(ws.id, userId, { chatId, commandId: randomUUID() });
+    const { turnId } = await chats.send(ws.id, userId, chatId, {
+      messageId: randomUUID(),
+      commandId: randomUUID(),
+      parts: [{ kind: 'text', text: 'Give this task to my teammate.' }],
+    });
+    const { result } = await tools.invokeWithSources(
+      {
+        workspaceId: ws.id,
+        actor: { kind: 'human', userId, membershipId },
+        callId: randomUUID(),
+        origin: { conversationId: chatId, turnId, sources: [] },
+      },
+      { tool: 'tasks.assign', key, assignee },
+    );
+    return result;
+  };
+  const task = await create('Send the bill');
+  const { key } = (await work.taskKeys(ws.id, ws.userId)).keys.find(item => item.rowId === task.id);
+  await work.setSharing(ws.id, ws.userId, tableId, task.id, {
+    visibility: 'restricted',
+    grants: [{ principalType: 'member', principalId: editor, role: 'write' }],
+  });
+  const notices = () => query(`SELECT membership_id AS id,kind FROM ${s}.tf_inbox_items WHERE row_id=$1`, [task.id]);
+  const grants = () => query(`SELECT principal_id AS id,role FROM ${s}.tf_task_grants WHERE row_id=$1`, [task.id]);
+
+  const refused = await assignAs(editorUser, editor, key);
+  assert.equal(refused.error, 'task-not-shared');
+  assert.match(refused.instruction, /owner must share/);
+  assert.deepEqual(await notices(), []);
+  assert.deepEqual(await grants(), [{ id: editor, role: 'write' }]);
+  assert.equal((await work.taskByKey(ws.id, ws.userId, key)).record.values[taskFields.assignee] ?? null, null);
+
+  assert.equal((await assignAs(ws.userId, ws.membershipId, key)).key, key);
+  assert.deepEqual(await notices(), [{ id: teammate, kind: 'assigned' }]);
+  assert.ok((await grants()).some(grant => grant.id === teammate && grant.role === 'write'));
+  assert.equal((await work.taskByKey(ws.id, teammateUser, key)).key, key);
+
+  assert.equal((await assignAs(editorUser, editor, key, null)).key, key, 'An editor can still remove the assignee');
+  assert.equal((await work.taskByKey(ws.id, ws.userId, key)).record.values[taskFields.assignee] ?? null, null);
+});
+
+test('an agent run cannot share a private task by assigning it', { timeout: 90000 }, async t => {
+  const h = await harness(t);
+  const { db, workspace: ws, s, query, runtime, tables, tableId, teammate, member, work } = h;
+  const runner = { kind: 'human', userId: randomUUID(), membershipId: randomUUID() };
+  await query(`INSERT INTO ${s}.tf_memberships(id,user_id,role) VALUES($1,$2,'member')`, [
+    runner.membershipId,
+    runner.userId,
+  ]);
+  const tools = ['rows.get', 'rows.update', 'rows.update.batch', 'tasks.assign'];
+  const agent = await savedTaskAgent(db, ws, runtime, runner.userId, runner.membershipId, [], tools);
+  await grantTasks(h, agent.teamId);
+  const scope = [{ assetId: tableId, permissions: rowPermissions }];
+  await query(`UPDATE ${s}.tf_agent_activations SET scope=$2 WHERE id=$1`, [agent.activationId, JSON.stringify(scope)]);
+  const executor = createAgentExecutor({ runtime });
+  await executor.configure(
+    ws.id,
+    { kind: 'human', userId: ws.userId, membershipId: ws.membershipId },
+    { agentId: agent.agentId, version: 0, enabled: true, teamIds: [agent.teamId], limits: scope },
+  );
+  const { revision } = await runtime.transaction(ws.id, commonCompatibility, tx => activeGeneration(tx, tableId));
+  const base = { tableId, expectedAppliedRevision: revision };
+  const assigned = { [taskFields.assignee]: member(teammate) };
+  const change = (row, values) => ({ recordId: row.id, expectedToken: row.token, values });
+  const createAs = async (userId, title) => {
+    const row = await tables.mutate(ws.id, userId, {
+      tableId,
+      revision,
+      kind: 'create',
+      recordId: randomUUID(),
+      values: { [taskFields.title]: { kind: 'text', value: title } },
+    });
+    if (userId !== runner.userId)
+      await work.setSharing(ws.id, userId, tableId, row.id, {
+        visibility: 'restricted',
+        grants: [{ principalType: 'member', principalId: runner.membershipId, role: 'write' }],
+      });
+    return row;
+  };
+  const state = async rows => ({
+    rows: await Promise.all(
+      rows.map(row => tables.read(ws.id, runner.userId, { tableId, revision, recordId: row.id })),
+    ),
+    grants: await query(
+      `SELECT row_id,principal_id FROM ${s}.tf_task_grants WHERE row_id=ANY($1::uuid[]) ORDER BY row_id`,
+      [rows.map(row => row.id)],
+    ),
+    notices: await query(`SELECT membership_id FROM ${s}.tf_inbox_items WHERE row_id=ANY($1::uuid[])`, [
+      rows.map(row => row.id),
+    ]),
+  });
+  const callIn = async ({ runId }, sequence, call) => {
+    const ids = { workspaceId: ws.id, runId, callId: randomUUID() };
+    await executor.queueCall(ws.id, runner, { runId, callId: ids.callId, sequence, call });
+    const status = await executor.execute(ids);
+    return { status, result: (await executor.readResult(ids, runner)).result };
+  };
+  const calls = {
+    'tasks.assign': async (_other, task) => ({
+      tool: 'tasks.assign',
+      key: (await work.taskKeys(ws.id, runner.userId)).keys.find(item => item.rowId === task.id).key,
+      assignee: `member:${teammate}`,
+    }),
+    'rows.update': (_other, task) => ({ tool: 'rows.update', ...base, ...change(task, assigned) }),
+    'rows.update.batch': (other, task) => ({
+      tool: 'rows.update.batch',
+      ...base,
+      rows: [change(other, { [taskFields.title]: { kind: 'text', value: 'Book two vans' } }), change(task, assigned)],
+    }),
+  };
+  for (const [who, userId] of [
+    ['the task owner', runner.userId],
+    ['an editor', ws.userId],
+  ])
+    for (const [tool, build] of Object.entries(calls))
+      await t.test(`${tool} run for ${who}`, async () => {
+        const rows = [await createAs(userId, 'Book the van'), await createAs(userId, 'Send the bill')];
+        const before = await state(rows);
+        const run = await executor.startDelegated(ws.id, runner, { activationId: agent.activationId, scope });
+        const { status, result } = await callIn(run, 0, await build(...rows));
+        assert.deepEqual(await state(rows), before, 'A refused assignment changes nothing');
+        assert.equal(status, 'completed');
+        assert.equal(result.error, 'task-not-shared');
+        assert.match(result.instruction, /owner must share/);
+        const next = await callIn(run, 1, { tool: 'rows.get', ...base, recordId: rows[1].id });
+        assert.equal(next.status, 'completed', 'The run continues after a refusal');
+      });
+  await t.test('a change the owner approved for the run', async () => {
+    const task = await createAs(runner.userId, 'Send the bill');
+    const before = await state([task]);
+    const started = await createAgentTasks(runtime).start(ws.id, runner.userId, {
+      requestId: randomUUID(),
+      agentId: agent.agentId,
+      text: 'Assign the bill',
+      scope,
+    });
+    const proposal = await createTaskApprovals(runtime).propose(ws.id, runner.userId, started.id, {
+      requestId: randomUUID(),
+      generation: 0,
+      calls: [{ tool: 'rows.update', ...base, ...change(task, assigned) }],
+    });
+    await createTaskApprovalDecision({
+      runtime,
+      resolveConfirmationCredential: async () => db.login(ws, 'confirmation'),
+    })(ws.id, runner.userId, started.id, proposal.id, { digest: proposal.digest, decision: 'approve' });
+    const ids = { workspaceId: ws.id, runId: proposal.runId, callId: proposal.actions[0].id };
+    const status = await executor.execute(ids);
+    assert.deepEqual(await state([task]), before);
+    assert.equal(status, 'failed');
+    const [{ result }] = await query(`SELECT result FROM ${s}.tf_agent_tool_calls WHERE id=$1`, [ids.callId]);
+    assert.equal(result.error, 'task-not-shared');
+  });
 });
 
 test('comments mention only people who can see the task and notify each person once', { timeout: 60000 }, async t => {

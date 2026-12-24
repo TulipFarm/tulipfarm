@@ -87,7 +87,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         },
       });
     }
-    const targetTask = taskIds.indexOf([...taskIds].sort().at(-1));
+    const targetTask = 0;
     const targetSkill = skillIds.indexOf([...skillIds].sort().at(-1));
     assert.equal(
       (await tasks.list(w.id, user)).tasks.some(task => task.id === taskIds[targetTask]),
@@ -126,7 +126,8 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     await db.platform.query(`DELETE FROM ${table('tf_agent_grants')} WHERE agent_id=$1 AND permission='invoke'`, [
       agent.agentId,
     ]);
-    assert.deepEqual((await tasks.list(w.id, user, { search: 'Catalog task' })).tasks, []);
+    assert.equal((await tasks.list(w.id, user, { search: 'Catalog task' })).tasks.length, 25);
+    assert.deepEqual((await tasks.list(w.id, stranger, { search: 'Catalog task' })).tasks, []);
     assert.equal((await tasks.list(w.id, user)).tasks.length, 25);
   } finally {
     await runtime?.close();

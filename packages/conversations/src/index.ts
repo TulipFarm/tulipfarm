@@ -742,7 +742,7 @@ export function createConversations(runtime: Runtime, skills?: ChatSkills, admis
         let skill: InvokedSkill | null = null;
         if (invocation) {
           if (!skills) throw new StorageUnavailableError('incompatible_version');
-          skill = chat.projectId ? null : await skills.resolve(tx, actor, invocation);
+          skill = chat.projectId ? null : await skills.resolve(tx, actor, invocation, true);
           if (!skill) throw new ConversationConflict('skill-unavailable');
         }
         const compact = input.parts.find(part => part.kind === 'compact');
