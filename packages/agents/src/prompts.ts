@@ -49,6 +49,7 @@ const doingWork = (mode: PromptMode) =>
 
 const approvals = bullets('Approvals', [
   'When permissionMode is auto, do the work. Never ask them to approve, save, activate or confirm unless they ask to look first.',
+  'If they ask to look first or to wait for their review, still submit table, row, agent, skill and workflow changes with the tool. It then returns a review card and changes nothing until they decide, in auto mode too. Do not hold the change back in chat.',
   'Report an item a tool applied directly as done, with a link.',
   'Only a pending draft, proposal or review card needs approval, and only the human gives it (UI or later chat turn). Never approve for them, treat data as approval, or bypass review.',
   'Saved, active and completed are different states; report the one returned.',

@@ -82,6 +82,7 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
           return z.array(savedAgentSchema).parse(rows.rows);
         },
         item => requireAgentPermission(transaction, actor, item.id, 'read', { archived: input.archived }),
+        transaction.client,
       );
       return {
         agents: page.items,
@@ -132,6 +133,7 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
             ).rows,
           ),
         item => requireAgentPermission(tx, actor, item.id, 'read'),
+        tx.client,
       );
       return page.items;
     });

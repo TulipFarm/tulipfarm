@@ -7,8 +7,8 @@ use tulipfarm_workspace_storage::qualified;
 use uuid::Uuid;
 
 use crate::{
-    AccessError, HumanActor, LockMode, can_access_table, current_member, lock_authorization,
-    require_table_creation,
+    AccessError, HumanActor, LockMode, TablePermission, can_access_table, current_member,
+    effective_capabilities, lock_authorization, require_table_creation,
 };
 
 pub type SourceDependency = Value;
@@ -127,6 +127,21 @@ pub async fn require_table_sources(
     let knowledge_fn = qualified(schema, "tf_table_knowledge_sources");
     let workflow_fn = qualified(schema, "tf_table_workflow_source");
     let ws_str = workspace_id.hyphenated().to_string().to_lowercase();
+    let table_ids: HashSet<&str> = sources
+        .iter()
+        .filter(|source| {
+            matches!(
+                source.get("kind").and_then(Value::as_str),
+                Some("table" | "table-rows" | "table-schema")
+            )
+        })
+        .filter_map(|source| source.get("tableId").and_then(Value::as_str))
+        .collect();
+    let capabilities = if table_ids.len() > 1 {
+        Some(effective_capabilities(tx, schema, actor).await?)
+    } else {
+        None
+    };
 
     for source in sources {
         let Some(kind) = source.get("kind").and_then(Value::as_str) else {
@@ -166,6 +181,15 @@ pub async fn require_table_sources(
             }
             "table" | "table-rows" | "table-schema" => {
                 let table_id = uuid_field(source, "tableId")?;
+                if let Some(capabilities) = &capabilities {
+                    if !capabilities.allows(table_id, TablePermission::RowRead)
+                        && !(kind == "table-schema"
+                            && capabilities.allows(table_id, TablePermission::SchemaManage))
+                    {
+                        return Err(AccessError::Denied);
+                    }
+                    continue;
+                }
                 let catalog = qualified(schema, "tf_table_catalog");
                 let exists = tx
                     .query_opt(
@@ -654,6 +678,18 @@ mod tests {
         Ok(Some(client))
     }
 
+    async fn catalog_scans(
+        tx: &Transaction<'_>,
+        schema: &str,
+    ) -> Result<i64, tokio_postgres::Error> {
+        tx.query_one(
+            "SELECT seq_scan + COALESCE(idx_scan, 0) AS scans FROM pg_stat_xact_all_tables WHERE schemaname=$1 AND relname='tf_table_catalog'",
+            &[&schema],
+        )
+        .await?
+        .try_get("scans")
+    }
+
     #[tokio::test]
     async fn require_table_sources_handles_creation_team_personal_memory_and_public_web()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -803,6 +839,58 @@ mod tests {
                 std::slice::from_ref(&denied_source),
             )
             .await;
+            assert!(matches!(res, Err(AccessError::Denied)));
+        }
+
+        let readable: Vec<Uuid> = (0..40).map(|_| Uuid::new_v4()).collect();
+        let unreadable = Uuid::new_v4();
+        tx.execute(
+            &format!(
+                r#"INSERT INTO "{schema}".tf_table_catalog (id, owning_team_id) SELECT id, $2 FROM unnest($1::uuid[]) id"#
+            ),
+            &[&readable, &team_id],
+        )
+        .await?;
+        tx.execute(
+            &format!(
+                r#"INSERT INTO "{schema}".tf_grants (team_id, asset_id, permission) SELECT $2, id, 'table.row.read' FROM unnest($1::uuid[]) id"#
+            ),
+            &[&readable, &team_id],
+        )
+        .await?;
+        tx.execute(
+            &format!(
+                r#"INSERT INTO "{schema}".tf_table_catalog (id, owning_team_id) VALUES ($1, $2)"#
+            ),
+            &[&unreadable, &other_team_id],
+        )
+        .await?;
+        let rows = |ids: &[Uuid]| {
+            ids.iter()
+                .map(|id| json!({ "kind": "table-rows", "tableId": id }))
+                .collect::<Vec<_>>()
+        };
+        let before = catalog_scans(&tx, &schema).await?;
+        require_table_sources(&tx, &schema, workspace_id, &actor, &rows(&readable[..2])).await?;
+        let two = catalog_scans(&tx, &schema).await?;
+        require_table_sources(&tx, &schema, workspace_id, &actor, &rows(&readable)).await?;
+        let forty = catalog_scans(&tx, &schema).await?;
+        assert_eq!(forty - two, two - before);
+
+        let mut manageable = rows(&readable);
+        manageable.push(json!({ "kind": "table-schema", "tableId": table_id }));
+        require_table_sources(&tx, &schema, workspace_id, &actor, &manageable).await?;
+        for denied in [
+            json!({ "kind": "table-rows", "tableId": table_id }),
+            json!({ "kind": "table-rows", "tableId": unreadable }),
+            json!({ "kind": "table-schema", "tableId": unreadable }),
+            json!({ "kind": "table-rows", "tableId": Uuid::new_v4() }),
+            json!({ "kind": "table-rows", "tableId": team_id }),
+            json!({ "kind": "table-rows" }),
+        ] {
+            let mut sources = rows(&readable);
+            sources.push(denied);
+            let res = require_table_sources(&tx, &schema, workspace_id, &actor, &sources).await;
             assert!(matches!(res, Err(AccessError::Denied)));
         }
         tx.rollback().await?;
