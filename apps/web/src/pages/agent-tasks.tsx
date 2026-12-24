@@ -649,16 +649,27 @@ function TaskStageAndActions({
                     </GitHubChatResponse>
                   </div>
                 )}
-                {task.question?.taskKey && (
+                {task.question && (
                   <div>
                     <Button
                       size="sm"
                       nativeButton={false}
                       render={
-                        <Link to="/$workspaceSlug/tasks/$key" params={{ workspaceSlug, key: task.question.taskKey }} />
+                        task.question.taskKey ? (
+                          <Link
+                            to="/$workspaceSlug/tasks/$key"
+                            params={{ workspaceSlug, key: task.question.taskKey }}
+                          />
+                        ) : (
+                          <Link
+                            to="/$workspaceSlug/tables/$tableId"
+                            params={{ workspaceSlug, tableId: task.question.tableId }}
+                            search={{ row: task.question.rowId }}
+                          />
+                        )
                       }
                     >
-                      Answer in the task
+                      {task.question.taskKey ? 'Answer in the task' : 'Answer in the table row'}
                     </Button>
                   </div>
                 )}

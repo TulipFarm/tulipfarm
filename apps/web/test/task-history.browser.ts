@@ -360,7 +360,7 @@ test('runs for assigned rows are named after the row, with or without a task key
 
 test('a run that ended with a question waits for an answer and links to its form', { timeout: 60000 }, async t => {
   const run = assignedRun({ table: 'Tasks', key: 'task TUL-042, ', title: 'Renew the venue contract' });
-  run.task.question = { taskKey: 'TUL-042' };
+  run.task.question = { taskKey: 'TUL-042', tableId: randomUUID(), rowId: randomUUID() };
   run.reply = '**Need two details**\n\nWhich venue and which date should I book?\n\n- Venue\n- Date';
   const { page, home } = await assignedRunsPage(t, [run]);
   await page.goto(`${home}/agent-tasks`);
@@ -376,6 +376,23 @@ test('a run that ended with a question waits for an answer and links to its form
     await update.getByRole('link', { name: 'Answer in the task', exact: true }).getAttribute('href'),
     /\/tasks\/TUL-042$/,
   );
+});
+
+test('a question about a row without a task key links to the row in its table', { timeout: 60000 }, async t => {
+  const run = assignedRun({ table: 'Leads', key: '', title: 'Call back the florist' });
+  const [tableId, rowId] = [randomUUID(), randomUUID()];
+  run.task.agentLifecycle = 'active';
+  run.task.question = { taskKey: null, tableId, rowId };
+  run.reply = '**Which number?**\n\nShould I call the shop or the owner?';
+  const { page, home } = await assignedRunsPage(t, [run]);
+  await page.goto(`${home}/agent-tasks/${run.task.id}`);
+  const update = page.getByRole('region', { name: 'Latest task update', exact: true });
+  await update.getByText('Read its question below, then answer it in the table row to continue.').waitFor();
+  await captureBuilderScreenshot(page, 'run-question-row');
+  const href = await update.getByRole('link', { name: 'Answer in the table row', exact: true }).getAttribute('href');
+  const link = new URL(href, home);
+  assert.ok(link.pathname.endsWith(`/tables/${tableId}`));
+  assert.equal(link.searchParams.get('row'), rowId);
 });
 
 test('task outcomes come first and connected-tool controls match the task state', { timeout: 180000 }, async t => {

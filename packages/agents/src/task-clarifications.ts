@@ -126,7 +126,7 @@ export function clarificationDraftFor(reply: string): TaskClarificationDraft | n
 export async function openTaskQuestion(
   tx: AgentTransaction,
   taskId: string,
-): Promise<{ taskKey: string | null } | null> {
+): Promise<{ taskKey: string | null; tableId: string; rowId: string } | null> {
   if (!(await relationInstalled(tx.client, relation(tx, 'tf_row_assignment_runs')))) return null;
   const run = z
     .object({ table_id: z.uuid(), row_id: z.uuid(), settled: z.boolean(), text: z.string().nullable() })
@@ -154,7 +154,7 @@ export async function openTaskQuestion(
   )
     return null;
   const number = await taskNumberOf(tx, run.table_id, run.row_id);
-  return { taskKey: number === null ? null : formatTaskKey(number) };
+  return { taskKey: number === null ? null : formatTaskKey(number), tableId: run.table_id, rowId: run.row_id };
 }
 
 async function listGitHubAccountChoices(tx: AgentTransaction, actor: HumanActor): Promise<GitHubAccountChoice[]> {

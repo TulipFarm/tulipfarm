@@ -169,9 +169,12 @@ test('multi-recipient escalation notifies both founders, lets non-sponsor founde
   ]);
   const tasks = createAgentTasks(runtime);
   const run = () => tasks.read(workspace.id, founder1.userId, createdTaskId);
-  assert.deepEqual((await run()).question, { taskKey }, 'the run waits as soon as it asks');
+  const question = { taskKey, tableId, rowId: row.id };
+  assert.deepEqual((await run()).question, question, 'the run waits as soon as it asks');
   await engine.step(workspace.id);
-  assert.deepEqual((await run()).question, { taskKey }, 'the run waits while the form is open');
+  assert.deepEqual((await run()).question, question, 'the run waits while the form is open');
+  await query(`DELETE FROM ${s}.tf_task_keys WHERE row_id=$1`, [row.id]);
+  assert.deepEqual((await run()).question, { ...question, taskKey: null }, 'a row without a key can still be found');
   assert.equal((await run()).status, 'completed');
   const { messages } = await tasks.history(workspace.id, founder1.userId, createdTaskId);
   assert.equal(

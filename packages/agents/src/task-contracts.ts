@@ -121,7 +121,7 @@ export const taskSummarySchema = taskReceiptSchema.extend({
   pauseReason: taskPauseReasonSchema.nullish(),
   failureReason: taskFailureReasonSchema.nullish(),
   waitingOn: z.enum(['browser']).nullish(),
-  question: z.object({ taskKey: z.string().nullable() }).optional(),
+  question: z.object({ taskKey: z.string().nullable(), tableId: uuidSchema, rowId: uuidSchema }).optional(),
   agentId: uuidSchema,
   agentLifecycle: z.enum(['active', 'deleted', 'archived']).default('active'),
   activationId: uuidSchema,
