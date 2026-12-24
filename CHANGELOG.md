@@ -173,6 +173,10 @@ One version identifies all apps and images of a release.
   finished table. If an attempt is interrupted, the reply says the change has
   not finished yet and points to its card.
   Before, the chat kept saying the table was still pending.
+- The menu on a file's own page now has **Rename**, **Move** and **Move to
+  trash** for people who can manage the file. After moving a file to Trash, you
+  return to Files with a message and **Undo**. If it can't be moved, the page
+  stays open and says why.
 - Agent runs record what every task tool returns. A task an agent created,
   changed, commented on or read was saved or found, but the run showed the step
   as failed and the agent never saw the result.
