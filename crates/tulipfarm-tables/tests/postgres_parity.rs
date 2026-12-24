@@ -1816,6 +1816,26 @@ async fn source_kind_edges(
             }
         }
     }
+    for item in &kinds {
+        let submitted = json!([{"kind": "skill-file-source", "source": item.source}]);
+        let actual = source_kind_apply(
+            platform,
+            runtime,
+            schema,
+            migration_url,
+            [workspace_id, team_id],
+            member,
+            &submitted,
+            "",
+        )
+        .await?;
+        if actual != (AdvanceOutcome::Blocked, json!("access-denied")) {
+            mismatches.push(format!(
+                "{} submitted as skill-file-source: {actual:?}",
+                item.name
+            ));
+        }
+    }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
     Ok(())
 }

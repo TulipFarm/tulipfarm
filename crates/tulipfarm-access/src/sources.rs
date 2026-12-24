@@ -299,7 +299,8 @@ pub async fn require_table_sources(
             return Err(AccessError::Denied);
         };
         match kind {
-            "github-personal" | "shared-slack-turn" | "unknown" | "unavailable" => {
+            "github-personal" | "shared-slack-turn" | "skill-file-source" | "unknown"
+            | "unavailable" => {
                 return Err(AccessError::Denied);
             }
             "public-web" => {}
