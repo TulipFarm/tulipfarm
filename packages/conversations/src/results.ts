@@ -12,6 +12,7 @@ export const conversationResultSchema = z.strictObject({
   fallbackOwnPlan: z.literal(true).optional(),
   layout: replyRenderInputSchema.optional(),
   layoutFailed: z.literal(true).optional(),
+  savingTables: z.array(z.string()).optional(),
 });
 export type ConversationResult = z.infer<typeof conversationResultSchema>;
 
@@ -21,6 +22,7 @@ export type ReviewCardState = {
   status: string;
   summary?: string;
   createsTable?: true;
+  partlyFinished?: true;
 };
 
 export function reviewCardReference(tool: string, value: unknown): ReviewCardReference | undefined {
@@ -48,6 +50,18 @@ export function conversationResult(value: string | ConversationResult): Conversa
   return conversationResultSchema.parse(
     typeof value === 'string' ? { text: value, sources: [{ kind: 'unknown' }] } : value,
   );
+}
+
+export const tableChangeUpdatePrefix = 'Update: the table change';
+
+export function tableChangeUpdate(statuses: readonly string[]) {
+  if (statuses.includes('interrupted'))
+    return `${tableChangeUpdatePrefix} has not finished yet. Check its card for its current state.`;
+  if (statuses.every(status => status === 'completed')) return `${tableChangeUpdatePrefix} has now finished.`;
+  if (statuses.some(status => status === 'completed' || status === 'partial'))
+    return `${tableChangeUpdatePrefix} only partly finished. Check its card for details.`;
+  if (statuses.includes('failed')) return `${tableChangeUpdatePrefix} failed. Check its card for details.`;
+  return `${tableChangeUpdatePrefix} did not finish. Check its card for details.`;
 }
 
 export function mergeSources(sources: readonly SourceDependency[]): SourceDependency[] {
