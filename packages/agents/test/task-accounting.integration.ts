@@ -171,13 +171,24 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     }
   };
   const waitFor = async predicate => {
-    for (let n = 0; n < 200; n++) {
+    for (let n = 0; n < 1200; n++) {
       if (await predicate()) return;
       await delay(25);
     }
     assert.fail('boundary not reached');
   };
   const engine = createTaskRuntime(runtime, model);
+  const accounting = async id =>
+    (
+      await db.platform.query(
+        `SELECT pending,observation->'usage'->>'kind' AS usage FROM ${table('tf_agent_task_model_accounting')} WHERE task_id=$1`,
+        [id],
+      )
+    ).rows[0];
+  const lateUsageSettled = async id => {
+    const row = await accounting(id);
+    return row.usage === 'known' && !row.pending;
+  };
   const heldReservation = async id =>
     (await db.platform.query(`SELECT reserved FROM ${table('tf_credit_usage')} WHERE flow_id=$1`, [id])).rows[0]
       .reserved;
@@ -278,7 +289,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     const original = (
       await db.platform.query(`SELECT charged::text FROM ${table('tf_credit_usage')} WHERE id=$1`, [attempt.id])
     ).rows[0];
-    assert.equal(original.charged, '1000000000000');
+    assert.equal(original.charged, '0');
     assert.ok(Number((await state(task.id)).activeMilliseconds) >= 180);
     assert.equal(
       (await tasks.history(w.id, user, task.id)).messages.some(
@@ -301,7 +312,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
             !rollback &&
             (
               await tx.client.query(
-                `SELECT 1 FROM ${table('tf_credit_usage')} WHERE flow_id=$1 AND charged IS NOT NULL`,
+                `SELECT 1 FROM ${table('tf_agent_task_model_accounting')} WHERE task_id=$1 AND NOT pending AND observation->'usage'->>'kind'='known'`,
                 [task.id],
               )
             ).rowCount
@@ -331,10 +342,8 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     response.resolve(success({ kind: 'answer', text: 'Lost late decision.' }));
     await waitFor(() => rollback);
     await delay(50);
-    assert.deepEqual((await state(task.id)).cost, {
-      chargedCreditUnits: '0',
-      heldCreditUnits: await heldReservation(task.id),
-    });
+    assert.deepEqual(await accounting(task.id), { pending: true, usage: 'known' });
+    assert.deepEqual((await state(task.id)).cost, { chargedCreditUnits: '0', heldCreditUnits: '0' });
     let dispatches = 0;
     const discovery = createTaskRecovery({
       runtime,
@@ -348,8 +357,9 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     });
     await discovery.recoverAgentTaskPage(w.id);
     await discovery.recoverAgentTaskPage(w.id);
+    assert.deepEqual(await accounting(task.id), { pending: false, usage: 'known' });
     const settled = await state(task.id);
-    assert.deepEqual(settled.cost, { chargedCreditUnits: '1000000000000', heldCreditUnits: '0' });
+    assert.deepEqual(settled.cost, { chargedCreditUnits: '0', heldCreditUnits: '0' });
     assert.equal(settled.status, 'paused');
     assert.equal(settled.toolCalls, 0);
     assert.equal(providerCalls, 1);
@@ -450,7 +460,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         assert.equal(
           (await db.platform.query(`SELECT charged::text FROM ${table('tf_credit_usage')} WHERE id=$1`, [attempt]))
             .rows[0].charged,
-          '1000000000000',
+          '0',
         );
         assert.notEqual((await progress(w.id, task.id)).kind, 'accounting');
         await recovering.process(w.id, task.id);
@@ -540,7 +550,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       await recovery.process(w.id, task.id);
       const settled = await state(task.id);
       assert.equal(settled.status, 'pending');
-      assert.deepEqual(settled.cost, { chargedCreditUnits: '1000000000000', heldCreditUnits: '0' });
+      assert.deepEqual(settled.cost, { chargedCreditUnits: '0', heldCreditUnits: '0' });
       assert.equal(
         (
           await db.platform.query(
@@ -604,6 +614,40 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     );
     assert.deepEqual(await progress(w.id, task.id), { kind: 'waiting' });
     assert.equal((await engine.pending(w.id)).includes(task.id), false);
+  });
+  await t.test('a call settled after its lease expired releases its hold once', async () => {
+    await delay(1100);
+    const task = await start({ limits: { toolCalls: 10, credits: 100, activeMilliseconds: 60000 } });
+    const entered = Promise.withResolvers(),
+      release = Promise.withResolvers();
+    const running = createTaskRuntime(runtime, {
+      ...model,
+      infer: async () => {
+        entered.resolve();
+        await release.promise;
+        throw new Error('no answer');
+      },
+    }).process(w.id, task.id);
+    await entered.promise;
+    const { id, run_id } = (
+      await db.platform.query(
+        `UPDATE ${table('tf_model_attempts')} SET lease_until=clock_timestamp()-interval '1 second' WHERE run_id=(SELECT run_id FROM ${table('tf_agent_task_runs')} WHERE task_id=$1) RETURNING id,run_id`,
+        [task.id],
+      )
+    ).rows[0];
+    release.resolve();
+    await running;
+    const { observeTaskModel, recoverTaskModelUsage } = await import('../src/task-model-accounting.ts');
+    await runtime.transaction(w.id, commonCompatibility, async tx => {
+      await observeTaskModel(tx, id, success({ kind: 'answer', text: 'Late.' }), 60000);
+      await recoverTaskModelUsage(tx, model, task.id);
+    });
+    assert.equal(await lateUsageSettled(task.id), true);
+    assert.equal(
+      (await db.platform.query(`SELECT spent_pico_usd FROM ${table('tf_model_generations')} WHERE run_id=$1`, [run_id]))
+        .rows[0].spent_pico_usd,
+      '0',
+    );
   });
   await t.test('slow approved effect commits once, pauses, and excludes human wait', async () => {
     const task = await start();
@@ -700,7 +744,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.equal(await executor.execute(ids), 'completed');
     assert.equal((await state(task.id)).activeMilliseconds, charged);
   });
-  await t.test('SIGKILL after durable usage observation recovers original credits and duration once', async () => {
+  await t.test('SIGKILL after durable usage observation releases held credits and recovers duration once', async () => {
     const task = await start({ limits: { toolCalls: 10, credits: 100, activeMilliseconds: 60000 } });
     const child = spawn({ taskId: task.id, registry: db.connectionString, route, settlementKill: true });
     t.after(() => kill(child));
@@ -724,7 +768,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     await db.platform.query(`UPDATE ${table('tf_agent_tasks')} SET status='paused' WHERE id=$1`, [task.id]);
     assert.ok((await engine.pending(w.id)).includes(task.id));
     await Promise.all([engine.process(w.id, task.id), engine.process(w.id, task.id)]);
-    assert.deepEqual((await state(task.id)).cost, { chargedCreditUnits: '1000000000000', heldCreditUnits: '0' });
+    assert.deepEqual((await state(task.id)).cost, { chargedCreditUnits: '0', heldCreditUnits: '0' });
     assert.equal((await state(task.id)).activeMilliseconds, observation.observed_milliseconds);
     assert.equal((await state(task.id)).status, 'paused');
     assert.equal(
@@ -738,7 +782,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
           [task.id],
         )
       ).rows[0].spent_pico_usd,
-      '80000000',
+      '0',
     );
     assert.equal((await engine.pending(w.id)).includes(task.id), false);
     await engine.process(w.id, task.id);
@@ -1017,7 +1061,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     await engine.process(w.id, task.id);
     assert.equal((await state(task.id)).activeMilliseconds, charged);
   });
-  await t.test('late settlement corrects both ledgers once and never queues a call', async () => {
+  await t.test('a late answer stays free in both ledgers and never queues a call', async () => {
     await delay(1100);
     const release = Promise.withResolvers(),
       entered = Promise.withResolvers();
@@ -1035,9 +1079,9 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       running = createTaskRuntime(runtime, lateModel).process(w.id, task.id);
     await entered.promise;
     await running;
-    assert.equal((await state(task.id)).cost.heldCreditUnits, await heldReservation(task.id));
+    assert.deepEqual((await state(task.id)).cost, { chargedCreditUnits: '0', heldCreditUnits: '0' });
     release.resolve();
-    await waitFor(async () => (await state(task.id)).cost.heldCreditUnits === '0');
+    await waitFor(() => lateUsageSettled(task.id));
     const attempt = (
       await db.platform.query(
         `SELECT a.* FROM ${table('tf_model_attempts')} a JOIN ${table('tf_agent_task_runs')} r ON r.run_id=a.run_id WHERE r.task_id=$1`,
@@ -1049,14 +1093,14 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         const generation = await latestGeneration(tx, attempt.run_id);
         await settleAttempt(tx, lateModel, generation, attempt, returned);
       });
-    assert.deepEqual((await state(task.id)).cost, { chargedCreditUnits: '1000000000000', heldCreditUnits: '0' });
+    assert.deepEqual((await state(task.id)).cost, { chargedCreditUnits: '0', heldCreditUnits: '0' });
     assert.equal(
       (
         await db.platform.query(`SELECT spent_pico_usd FROM ${table('tf_model_generations')} WHERE run_id=$1`, [
           attempt.run_id,
         ])
       ).rows[0].spent_pico_usd,
-      '80000000',
+      '0',
     );
     assert.equal(await queuedCalls(task.id), 0);
   });
@@ -1118,7 +1162,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     let budget = '10000000000000';
     const entered = Promise.withResolvers(),
       release = Promise.withResolvers(),
-      task = await start();
+      task = await start({ limits: { toolCalls: 10, credits: 100, activeMilliseconds: 60000 } });
     const running = createTaskRuntime(runtime, {
       ...model,
       budgetPicoUsd: () => budget,
@@ -1300,9 +1344,9 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     await entered.promise;
     await running;
     release.resolve();
-    await waitFor(async () => (await state(task.id)).cost.heldCreditUnits === '0');
+    await waitFor(() => lateUsageSettled(task.id));
     assert.equal(failed, true);
-    assert.deepEqual((await state(task.id)).cost, { chargedCreditUnits: '1000000000000', heldCreditUnits: '0' });
+    assert.deepEqual((await state(task.id)).cost, { chargedCreditUnits: '0', heldCreditUnits: '0' });
     assert.equal(await queuedCalls(task.id), 0);
   });
 });

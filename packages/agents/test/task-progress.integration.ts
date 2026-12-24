@@ -594,7 +594,7 @@ test(
           value => value.status === 'paused',
         );
         const pausedRun = (await handle(next.id).describe()).runId;
-        assert.deepEqual((await state(next.id)).cost, { chargedCreditUnits: '0', heldCreditUnits: '20000000000000' });
+        assert.deepEqual((await state(next.id)).cost, { chargedCreditUnits: '0', heldCreditUnits: '0' });
         release.resolve({ kind: 'answer', text: 'PRIVATE_LOST_ACCOUNTING_DECISION' });
         await until(
           () => worker.messages,
@@ -602,12 +602,19 @@ test(
         );
         await stop(api.child);
         await stop(otherApi.child);
-        const settled = await until(
-          () => state(next.id),
-          value => value.cost.heldCreditUnits === '0',
+        await until(
+          async () =>
+            (
+              await db.platform.query(
+                `SELECT pending,observation->'usage'->>'kind' AS usage FROM ${table('tf_agent_task_model_accounting')} WHERE task_id=$1`,
+                [next.id],
+              )
+            ).rows[0],
+          value => value.usage === 'known' && !value.pending,
           80000,
         );
-        assert.deepEqual(settled.cost, { chargedCreditUnits: '1000000000000', heldCreditUnits: '0' });
+        const settled = await state(next.id);
+        assert.deepEqual(settled.cost, { chargedCreditUnits: '0', heldCreditUnits: '0' });
         assert.equal(settled.status, 'paused');
         assert.equal(settled.toolCalls, 0);
         assert.deepEqual(await calls(next.id), []);
