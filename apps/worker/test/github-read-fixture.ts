@@ -33,7 +33,8 @@ export async function githubChatFixture(options) {
   const originalFetch = globalThis.fetch;
   const providerCalls = [],
     modelRequests = [];
-  let provider = async () => Response.json({ name: 'private-repository', description: 'Private account content' });
+  let provider = async () =>
+    Response.json({ name: 'private-repository', full_name: 'octocat/private', description: 'Private account content' });
   let choose = () => ({ kind: 'answer', text: 'Ready. Select a GitHub account to begin.' });
   globalThis.fetch = async (url, init) => {
     if (String(url).startsWith('https://api.github.com/') || String(url).startsWith('https://uploads.github.com/')) {

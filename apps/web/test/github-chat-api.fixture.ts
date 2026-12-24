@@ -1,8 +1,49 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { authenticatedFixture } from '../../api/test/auth-fixture.ts';
 import { rustFront } from '../../api/test/rust-front.ts';
 import { markWorkspaceReady } from '../../../packages/workspace-storage/test/integration/fixture.ts';
 import { encryptCredential } from '../../../packages/workspaces/src/credentials.ts';
+
+async function githubProvider() {
+  const server = createServer(async (request, response) => {
+    try {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const origin = request.url.startsWith('/mcp/') ? 'https://api.githubcopilot.com' : 'https://api.github.com';
+      const { host: _, 'content-length': __, connection: ___, ...headers } = request.headers;
+      const result = await globalThis.fetch(origin + request.url, {
+        method: request.method,
+        headers,
+        redirect: 'error',
+        ...(chunks.length ? { body: Buffer.concat(chunks).toString() } : {}),
+      });
+      response.writeHead(result.status, Object.fromEntries(result.headers));
+      response.end(Buffer.from(await result.arrayBuffer()));
+    } catch {
+      response.destroy();
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return server;
+}
+
+async function entryLogin(db) {
+  const url = new URL(db.connectionString);
+  url.username = `entry_${randomUUID().replaceAll('-', '')}`;
+  url.password = randomUUID();
+  const role = `"${url.username}"`;
+  await db.databaseAdmin.query(`CREATE ROLE ${role} LOGIN PASSWORD '${url.password}';
+ GRANT CONNECT ON DATABASE "${url.pathname.slice(1)}" TO ${role};
+ GRANT USAGE ON SCHEMA app TO ${role};
+ GRANT SELECT,INSERT,UPDATE ON app.users,app.sessions TO ${role};
+ GRANT DELETE ON app.sessions TO ${role};
+ GRANT SELECT,INSERT,UPDATE,DELETE ON app.verifications,app.accounts,app.api_rate_limits TO ${role};
+ GRANT SELECT ON app.workspaces,app.workspace_storage TO ${role}`);
+  return { url, drop: () => db.databaseAdmin.query(`DROP OWNED BY ${role}; DROP ROLE ${role}`) };
+}
 
 export async function githubChatApi(fixture) {
   const key = { keyId: 'github-browser', key: randomBytes(32) };
@@ -31,8 +72,20 @@ export async function githubChatApi(fixture) {
     ]);
     async function start(app) {
       let front;
-      app.addHook('onClose', async () => front?.close());
-      front = await rustFront(app, f.db.connectionString);
+      const provider = await githubProvider();
+      const login = await entryLogin(f.db);
+      app.addHook('onClose', async () => {
+        await front?.close();
+        provider.closeAllConnections();
+        provider.close();
+        await login.drop();
+      });
+      process.env.GITHUB_FIXTURE_PORT = String(provider.address().port);
+      try {
+        front = await rustFront(app, login.url.href);
+      } finally {
+        delete process.env.GITHUB_FIXTURE_PORT;
+      }
       return (request, url) =>
         front.inject({
           url,
