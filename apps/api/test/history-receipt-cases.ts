@@ -375,13 +375,7 @@ export async function seedReceipts(
     unresolved: 'unknown',
   }).map(([state, activityStatus]) => [
     state,
-    labelled(
-      `mcp-${state}`,
-      'mcp.call',
-      { handle: 'h1' },
-      { activityStatus, ...label('Calling quotes.pay') },
-      running,
-    ),
+    labelled(`mcp-${state}`, 'mcp.call', { handle: 'h1' }, { activityStatus, ...label('Calling quotes.pay') }, running),
   ]);
   const request = { method: 'POST', url: 'https://api.example.test/' };
   const apis = ['waiting', 'queued'].map(activityStatus =>
