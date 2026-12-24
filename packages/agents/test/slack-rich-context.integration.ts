@@ -180,13 +180,14 @@ for (const edited of [false, true])
     });
   });
 
-test('a default Slack reply reads web pages together and keeps reading after one fails', async () => {
+test('a default Slack reply keeps reading after a failed page but stops writing after an unclear result', async () => {
   const messages = [
     { user: 'UJOHN', ts: '1.000001', text: 'Here are the three release notes' },
     { user: 'UREQUESTER', ts: '2.000001', text: '<@UBOT> Summarize the three release notes' },
   ];
   await withSlackThread(messages, async ({ f, options, channels, posts, accept }) => {
     const read = [];
+    const written = [];
     let active = 0,
       peak = 0;
     const defaults = createSlackDefault({
@@ -227,6 +228,20 @@ test('a default Slack reply reads web pages together and keeps reading after one
           };
           await Promise.all(['one', 'two'].map(fetchPage));
           await fetchPage('three');
+          await Promise.all(
+            ['first', 'second'].map(path =>
+              executeTool(
+                'api.request',
+                true,
+                async () => {
+                  written.push(path);
+                  throw new Error('The connection closed');
+                },
+                [],
+                { tool: 'api.request', method: 'POST', url: `https://example.com/${path}` },
+              ),
+            ),
+          );
           return { text: `Read ${read.join(', ')}.`, sources: [] };
         },
     });
@@ -235,6 +250,7 @@ test('a default Slack reply reads web pages together and keeps reading after one
     assert.equal(await defaults.process(work), 'sent');
     assert.deepEqual(read, ['one', 'two', 'three']);
     assert.equal(peak, 2);
+    assert.deepEqual(written, ['first']);
     assert.match(posts[0].text, /Read one, two, three\./);
   });
 });
