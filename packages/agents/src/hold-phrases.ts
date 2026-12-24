@@ -32,8 +32,16 @@ const pronoun = String.raw`(?:it|this|that|them|these|those|anything)`;
 export const withoutBuiltBehavior = (text: string) => (builtKind.test(text) ? text.replace(builtBehavior, ' ') : text);
 const beforeActing = String.raw`(?:first(?=\s*(?:[.,;:!?)]|$)|\s+(?:and|then|before|so|please)\b)|before(?=\s*(?:[.,;:!?)]|$)|\s+(?:you|it|that|this|they|we|any\w*|\w+ing)\b))`;
 
+const aLook = String.raw`(?:(?:take|have|get)\s+)?a\s+(?:quick\s+|closer\s+|good\s+)?look`;
+const inspect = String.raw`(?:see|review|check|read|look|approve|confirm|${aLook})`;
+
 const waitForPerson = new RegExp(
   [
+    String.raw`\blet\s+(?:me|us)\s+${aLook}\b[^.!?\n]*\b${beforeActing}`,
+    String.raw`\bI(?:['’]d|\s+would)?\s+(?:want|need|like)\s+(?:to\s+)?${aLook}\b[^.!?\n]*\b${beforeActing}`,
+    String.raw`\b(?:I(?:['’]ll|\s+will)|(?:can|could|may)\s+(?:I|we))\s+${inspect}\b[^.!?\n]*\b${beforeActing}`,
+    String.raw`\brun\s+(?:it|this|that|them|the\s+[\w-]+)\s+(?:by|past)\s+(?:me|us)\b`,
+    String.raw`(?:^|[.,;!?\n]\s*|\b(?:and|but)\s+)(?:please\s+)?ask\s+before\s+(?:you\b|\w+ing\b)`,
     String.raw`\b(?:let\s+(?:me|us)\s+(?:see|review|check|read|look|approve|confirm)|(?:wait|hold)\s+for\s+(?:me|my)|(?:check|confirm)\s+with\s+(?:me|us)|ask\s+(?:me|us)\s+(?:first|before)|for\s+(?:my|our)\s+(?:review|approval|confirmation))\b`,
     String.raw`\b(?:show|send|give|tell)\s+(?:me|us|it\s+to\s+me)\b[^.!?\n]*\b${beforeActing}`,
     String.raw`\bI(?:['’]d|\s+would)?\s+(?:want|need|like|have)\s+to\s+(?:see|review|check|read|look|approve|confirm)\b[^.!?\n]*\b${beforeActing}`,

@@ -753,6 +753,81 @@ async fn table_read_grant_edges(
     }
     let row_reader = &readers[0];
     let schema_reader = &readers[1];
+    let second_id = Uuid::new_v4();
+    let ungranted_id = Uuid::new_v4();
+    for (id, granted) in [(second_id, true), (ungranted_id, false)] {
+        platform
+            .execute(
+                &format!(
+                    "INSERT INTO {catalog} (id, owning_team_id, physical_table, display_name, target_revision) SELECT $1, owning_team_id, $3, $3, target_revision FROM {catalog} WHERE id = $2",
+                    catalog = qualified(schema, "tf_table_catalog")
+                ),
+                &[&id, &table_id, &format!("extra_{}", id.simple())],
+            )
+            .await?;
+        if granted {
+            platform
+                .execute(
+                    &format!(
+                        "INSERT INTO {assets} (team_id, asset_id, permission) SELECT team_id, $1, permission FROM {assets} WHERE asset_id = $2 AND team_id IN (SELECT team_id FROM {teams} WHERE membership_id = ANY($3))",
+                        assets = qualified(schema, "tf_grants"),
+                        teams = qualified(schema, "tf_member_teams"),
+                    ),
+                    &[
+                        &id,
+                        &table_id,
+                        &vec![row_reader.membership_id, schema_reader.membership_id],
+                    ],
+                )
+                .await?;
+        }
+    }
+    let missing_id = Uuid::new_v4();
+    let several = |kind: &str, ids: &[Uuid]| {
+        ids.iter()
+            .map(|id| json!({"kind": kind, "tableId": id}))
+            .collect::<Vec<_>>()
+    };
+    let tx = runtime.transaction().await?;
+    for (actor, kind, ids, allowed) in [
+        (admin, "table-schema", vec![table_id, second_id], true),
+        (admin, "table-rows", vec![table_id, second_id], true),
+        (row_reader, "table-schema", vec![table_id, second_id], true),
+        (row_reader, "table-rows", vec![table_id, second_id], true),
+        (
+            schema_reader,
+            "table-schema",
+            vec![table_id, second_id],
+            true,
+        ),
+        (
+            schema_reader,
+            "table-rows",
+            vec![table_id, second_id],
+            false,
+        ),
+        (outsider, "table-schema", vec![table_id, second_id], false),
+        (
+            row_reader,
+            "table-rows",
+            vec![table_id, ungranted_id],
+            false,
+        ),
+        (row_reader, "table-rows", vec![table_id, missing_id], false),
+        (admin, "table-rows", vec![table_id, missing_id], false),
+    ] {
+        let mut each = true;
+        for id in &ids {
+            each &= require_table_sources(&tx, schema, workspace_id, actor, &several(kind, &[*id]))
+                .await
+                .is_ok();
+        }
+        let together =
+            require_table_sources(&tx, schema, workspace_id, actor, &several(kind, &ids)).await;
+        assert_eq!(each, allowed, "one at a time: {kind} {ids:?}");
+        assert_eq!(together.is_ok(), allowed, "together: {kind} {ids:?}");
+    }
+    tx.commit().await?;
     let tx = runtime.transaction().await?;
     for (actor, schema_allowed, rows_allowed) in [
         (admin, true, true),
@@ -858,6 +933,17 @@ async fn table_read_grant_edges(
             workspace_id,
             row_reader,
             &[json!({"kind": "table-rows", "tableId": table_id})]
+        )
+        .await,
+        Err(AccessError::Denied)
+    ));
+    assert!(matches!(
+        require_table_sources(
+            &tx,
+            schema,
+            workspace_id,
+            row_reader,
+            &several("table-rows", &[table_id, second_id])
         )
         .await,
         Err(AccessError::Denied)

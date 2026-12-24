@@ -469,11 +469,24 @@ export function withGitHubSourceAuthorization<T extends AccountRuntime>(
             }
             checked.add(key);
           };
+        const shared = (mode: 'snapshot' | 'access'): ReturnType<typeof check> => {
+          const run = check(mode);
+          const pending = new Map<string, Promise<void>>();
+          return (actor, source) => {
+            const key = JSON.stringify([actor, source]);
+            let current = pending.get(key);
+            if (!current) {
+              current = run(actor, source).finally(() => pending.delete(key));
+              pending.set(key, current);
+            }
+            return current;
+          };
+        };
         let teamSourceCheck: ReturnType<typeof createTeamGitHubSourceCheck> | undefined;
         const guarded: typeof tx & AuthorizationTransaction = {
           ...tx,
-          requireGitHubSource: check('snapshot'),
-          requireGitHubSourceAccess: check('access'),
+          requireGitHubSource: shared('snapshot'),
+          requireGitHubSourceAccess: shared('access'),
           requireTeamGitHubSource: (actor, source) => {
             teamSourceCheck ??= createTeamGitHubSourceCheck({
               runtime: bound,

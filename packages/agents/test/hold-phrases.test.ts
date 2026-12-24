@@ -14,6 +14,14 @@ test('a request to wait is a hold wherever the person puts it', () => {
     'Add row: Priya, but only after I approve.',
     'Add row: Priya once I confirm.',
     'Add row: Priya after I check it.',
+    "Create a Tickets table. I'd like a look first.",
+    'Create a Tickets table. I want to take a look first.',
+    'Create a Tickets table, but let me have a look first.',
+    'Create a Tickets table. Let me take a look before you do it.',
+    'Create a Tickets table. I will review before it goes live.',
+    'Create a Tickets table. Run it by me first.',
+    'Create a Tickets table. Can I see it first?',
+    'Create a Tickets table. Please ask before applying.',
   ])
     assert.equal(asksForPreview(text), true, text);
   for (const text of [
@@ -32,6 +40,12 @@ test('ordinary words inside the content are not a hold', () => {
     'Create a reminder for when I check out of the hotel.',
     'Create an agent that answers email. It should wait for my approval before sending.',
     'Add a task: preview first.',
+    'Create a Tickets table with a look and feel column.',
+    'Take a look at the Orders table first, then create a Tickets table like it.',
+    'Create a Tickets table so I can see open tickets first.',
+    'Create a Tickets table so I can review tickets before each meeting.',
+    'Create an agent that should ask before applying changes.',
+    "I'll review the budget before the meeting, add it to tasks.",
   ])
     assert.equal(asksForPreview(text), false, text);
 });
