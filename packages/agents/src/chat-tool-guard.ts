@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
+import { enrollmentRepair } from '@tulipfarm/conversations/tool-recovery';
 import { z } from 'zod';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { createApiCallGuard } from './api-call-guard.ts';
-import { readOnlyCall, type FrameworkCall } from './tools.ts';
+import { frameworkCallSchema, readOnlyCall, type FrameworkCall } from './tools.ts';
 
 const repeatableTools = new Set<string>(['tables.import.file']);
 // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
@@ -26,11 +27,19 @@ export function createChatToolGuard(
   priorResults: readonly { call: unknown; output: unknown }[] = [],
 ) {
   const writes = new Set<string>();
+  const index = priorResults.length === priorCalls.length ? enrollmentRepair(priorResults) : -1;
+  const repairIndex =
+    index >= 0 &&
+    fingerprint(priorCalls[index]) === fingerprint(priorResults[index]?.call) &&
+    fingerprint(priorCalls[index + 1]) === fingerprint(priorResults[index + 1]?.call)
+      ? index
+      : -1;
   const wrote = (call: { tool: string }) => {
     if (!rerunAfterWrite.has(call.tool)) for (const tool of rerunAfterWrite) writes.delete(fingerprint({ tool }));
     writes.add(fingerprint(call));
   };
-  for (const value of priorCalls) {
+  for (const [index, value] of priorCalls.entries()) {
+    if (index === repairIndex) continue;
     const call = z.object({ tool: z.string() }).passthrough().parse(value);
     if (!repeatable(call)) wrote(call);
   }
@@ -49,6 +58,11 @@ export function createChatToolGuard(
   }
   let idleRounds = 0;
   return {
+    enrollmentDraft() {
+      if (repairIndex < 0) return;
+      const call = frameworkCallSchema.safeParse(priorCalls[repairIndex]).data;
+      if (call?.tool === 'agents.draft' && !writes.has(fingerprint(call))) return call;
+    },
     get writeFailuresSpent() {
       return [...writeFailures.values()].some(count => count >= 2);
     },

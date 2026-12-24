@@ -59,6 +59,10 @@
       "types": "./dist/personal-memory.d.ts",
       "default": "./dist/personal-memory.js"
     },
+    "./tool-recovery": {
+      "types": "./dist/tool-recovery.d.ts",
+      "default": "./dist/tool-recovery.js"
+    },
     "./tool-activity": {
       "types": "./dist/tool-activity.d.ts",
       "default": "./dist/tool-activity.js"

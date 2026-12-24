@@ -59,6 +59,7 @@ import {
   requireProjectAudience,
   protectedOutputSchema,
   canRetryRolledBackWrite,
+  enrollmentRepairId,
   rolledBackWriteResult,
   readableDrafts,
   renewConversationReplyLease,
@@ -186,7 +187,10 @@ export function createTurnToolExecutor(deps: {
       }),
     );
   const recovery = turnToolRecovery(planning?.readOnlyCall);
+  const repairId = enrollmentRepairId(source.executionSteps);
   for (const receipt of source.priorTools) {
+    if (repairId && receipt.id === repairId && receipt.status === 'blocked' && receipt.tool === 'agents.draft')
+      continue;
     const step = source.executionSteps.find(step => step.call_id === receipt.id);
     if (step && canRetryRolledBackWrite(source.continued, step)) continue;
     recovery.restore(receipt.tool, receipt.status, step?.call, step?.output);
@@ -466,7 +470,7 @@ export function createTurnToolExecutor(deps: {
       }
       if (stop)
         return await guarded(async tx => {
-          await planning?.authorizeTool?.(tx, fence, name, callId);
+          await planning?.authorizeTool?.(tx, fence, name, callId, call);
           return { result: stop, sources: [] };
         }, 'read');
       if (name === 'present.choice') {
@@ -576,7 +580,7 @@ export function createTurnToolExecutor(deps: {
       if (external) {
         const context = await guarded(async (tx, context) => {
           await receipt(tx, 'running');
-          await planning?.authorizeTool?.(tx, fence, name, callId);
+          await planning?.authorizeTool?.(tx, fence, name, callId, call);
           const guardedRuntime: ConversationRuntime = {
             transaction: async (workspace, range, action) =>
               runAuthorizedTransaction(
@@ -604,7 +608,7 @@ export function createTurnToolExecutor(deps: {
                         ...currentSources,
                       ]);
                       if (chat.context && externalContext) await externalContext(current, fence, currentSources);
-                      await planning?.authorizeTool?.(current, fence, name, callId);
+                      await planning?.authorizeTool?.(current, fence, name, callId, call);
                       flushDeferredRemoteSourceChecks();
                       return action(current);
                     }),
@@ -718,7 +722,7 @@ export function createTurnToolExecutor(deps: {
           () =>
             guarded(
               async (tx, context) => {
-                await planning?.authorizeTool?.(tx, fence, name, callId);
+                await planning?.authorizeTool?.(tx, fence, name, callId, call);
                 return observeChatTool(() => operation(context));
               },
               'read',
@@ -735,7 +739,7 @@ export function createTurnToolExecutor(deps: {
       return await guarded(async (tx, context) => {
         awaitingCommit = false;
         insideWrite = true;
-        await planning?.authorizeTool?.(tx, fence, name, callId);
+        await planning?.authorizeTool?.(tx, fence, name, callId, call);
         let result = await observeChatTool(() => operation(context));
         const review = z
           .object({

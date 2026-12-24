@@ -25,6 +25,7 @@ const cardStateSchema = z.enum(['completed', 'running', 'failed', 'cancelled', '
 const undecided = new Set(['waiting', 'running', 'queued', 'unknown']);
 
 export type SettledApproval = {
+  turnId: string;
   task: string;
   title: string;
   applied: number;
@@ -130,6 +131,7 @@ export async function settledPlanApprovals(
     const declined = outcomes.filter(outcome => outcome === 'cancelled').length;
     const replaced = outcomes.filter(outcome => outcome === 'replaced').length;
     settled.push({
+      turnId: item.turnId,
       task: item.task,
       title: item.title,
       applied,

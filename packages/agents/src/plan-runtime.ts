@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   AccessDenied,
+  ToolExecutionError,
   deferRemoteSourceChecks,
   lockAuthorization,
   withRemoteSourceCheckBudget,
@@ -167,7 +168,7 @@ function share(total: number, parts: number) {
 export async function coordinatorAdmission(
   tx: AgentTransaction & { commonVersion: number },
   fence: ReplyFence,
-  input: { tool?: string; reserve?: bigint } = {},
+  input: { tool?: string; reserve?: bigint; requiresClaim?: boolean } = {},
 ) {
   return (await admitCoordinator(tx, fence, input))?.id ?? null;
 }
@@ -197,29 +198,36 @@ export async function recordCoordinatorReplyTime(tx: AgentTransaction, attemptId
 async function admitCoordinator(
   tx: AgentTransaction & { commonVersion: number },
   fence: ReplyFence,
-  input: { tool?: string; reserve?: bigint },
+  input: { tool?: string; reserve?: bigint; requiresClaim?: boolean },
 ) {
   if (tx.commonVersion < planCompatibility.minimum) return null;
   const binding = z
-    .object({ linked: z.boolean(), lifecycle: planLifecycleSchema.nullable(), newer: z.boolean() })
+    .object({
+      linked: z.boolean(),
+      coordinatedPlan: uuidSchema.nullable(),
+      lifecycle: planLifecycleSchema.nullable(),
+      newer: z.boolean(),
+    })
     .optional()
     .parse(
       (
         await tx.client.query(
-          `SELECT p.id IS NOT NULL AS linked,p.lifecycle,
+          `SELECT p.id IS NOT NULL AS linked,p.lifecycle,CASE WHEN p.planning IS NOT NULL THEN p.id END AS "coordinatedPlan",
       EXISTS (SELECT 1 FROM ${relation(tx, 'tf_conversation_turns')} n
         WHERE n.conversation_id=t.conversation_id AND n.accepted_sequence>t.accepted_sequence) AS newer
       FROM ${relation(tx, 'tf_conversation_turns')} t LEFT JOIN LATERAL (
-        SELECT id,lifecycle FROM ${relation(tx, 'tf_agent_plans')}
-        WHERE id=t.plan_id OR source_turn_id=t.id AND execution='execute'
+        SELECT id,lifecycle,planning FROM ${relation(tx, 'tf_agent_plans')}
+        WHERE id=t.plan_id OR source_turn_id=t.id AND (execution='execute' OR ($5 AND lifecycle='draft'))
         ORDER BY (id=t.plan_id) DESC NULLS LAST,created_at DESC,id DESC LIMIT 1) p ON true
       WHERE t.id=$1 AND t.conversation_id=$2 AND t.generation=$3 AND t.attempt_epoch=$4
         AND t.status='processing' AND t.lease_until>clock_timestamp()`,
-          [fence.turnId, fence.conversationId, fence.generation, fence.epoch],
+          [fence.turnId, fence.conversationId, fence.generation, fence.epoch, input.requiresClaim === true],
         )
       ).rows[0],
     );
   if (!binding || (binding.newer && (binding.linked || input.tool?.startsWith('plans.')))) throw new AccessDenied();
+  if (input.requiresClaim && binding.lifecycle === 'draft')
+    throw new ToolExecutionError('Conflict', 'plan-approval-required');
   if (
     binding.linked &&
     binding.lifecycle !== 'active' &&
@@ -257,6 +265,8 @@ async function admitCoordinator(
         )
       ).rows[0],
     );
+  if (input.requiresClaim && binding.coordinatedPlan && (!row?.open || row.planId !== binding.coordinatedPlan))
+    throw new ToolExecutionError('Conflict', 'plan-claim-required');
   if (!row) return null;
   if (row.status === 'cancelled' && input.tool !== 'plans.read') throw new AccessDenied();
   if (!row.open && row.lifecycle === 'completed') return null;
@@ -926,17 +936,55 @@ export function createPlanRuntime(
     const messageId = randomUUID();
     await tx.client.query('SAVEPOINT plan_continuation');
     try {
-      const { turnId } = await createConversations(boundRuntime(tx, workspaceId)).send(
-        workspaceId,
-        actor.userId,
-        plan.chatId,
-        {
-          commandId: messageId,
-          messageId,
-          mode: 'normal',
-          parts: [{ kind: 'text', text: `Continue the plan. Approval results: ${outcomes.join('; ')}.` }],
-        },
+      const conversations = createConversations(boundRuntime(tx, workspaceId));
+      const failed = await tx.client.query<{ id: string; generation: number; confirmed: boolean }>(
+        `SELECT t.id,t.generation,t.plan_id=$2 AND t.error_code='transient-failure'
+          AND (SELECT c.tool='agents.list' AND c.status='blocked'
+            FROM ${relation(tx, 'tf_conversation_tool_calls')} c
+            WHERE c.turn_id=t.id ORDER BY c.sequence DESC LIMIT 1)
+          AND EXISTS (SELECT 1 FROM ${relation(tx, 'tf_conversation_tool_calls')} c
+            WHERE c.turn_id=t.id AND c.tool='agents.archive')
+          AND NOT EXISTS (
+            SELECT 1 FROM ${relation(tx, 'tf_conversation_tool_calls')} c
+            WHERE c.turn_id=t.id AND NOT (
+              (c.tool IN ('plans.claim','plans.report') AND c.status='completed')
+              OR (c.tool='agents.list' AND c.status IN ('completed','blocked'))
+              OR (c.tool='agents.archive' AND c.status='completed' AND EXISTS (
+                SELECT 1 FROM ${relation(tx, 'tf_chat_authoring_drafts')} d
+                JOIN ${relation(tx, 'tf_chat_authoring_decisions')} r ON r.draft_id=d.id AND r.membership_id=d.membership_id
+                JOIN ${relation(tx, 'tf_conversation_execution_steps')} s ON s.call_id=d.id AND s.turn_id=t.id
+                JOIN ${relation(tx, 'tf_agent_plan_attempts')} a ON a.id=s.plan_attempt_id AND a.plan_id=$2 AND a.turn_id=t.id
+                JOIN unnest($3::uuid[],$6::text[]) approved(turn_id,task) ON approved.turn_id=a.turn_id AND approved.task=a.task_key
+                WHERE d.id=c.id AND d.turn_id=t.id AND d.conversation_id=$1 AND d.membership_id=$4 AND d.user_id=$5
+                  AND d.proposal->>'kind'='agent-archive' AND r.outcome->>'kind'='agent-archive'
+                  AND a.coordinator AND a.status='yielded' AND a.turn_generation=t.generation
+                  AND a.report->'checks' @> jsonb_build_array(jsonb_build_object('evidence',jsonb_build_array(jsonb_build_object('callId',d.id))))
+              ))
+            )
+          ) AS confirmed
+         FROM ${relation(tx, 'tf_conversation_turns')} t
+         WHERE t.conversation_id=$1 AND t.status='failed' ORDER BY t.accepted_sequence FOR UPDATE OF t`,
+        [
+          plan.chatId,
+          plan.id,
+          settled.map(item => item.turnId),
+          actor.membershipId,
+          actor.userId,
+          settled.map(item => item.task),
+        ],
       );
+      if (failed.rows.some(turn => !turn.confirmed)) throw new AccessDenied();
+      for (const turn of failed.rows)
+        await conversations.cancel(workspaceId, actor.userId, plan.chatId, turn.id, {
+          commandId: randomUUID(),
+          expectedGeneration: turn.generation,
+        });
+      const { turnId } = await conversations.send(workspaceId, actor.userId, plan.chatId, {
+        commandId: messageId,
+        messageId,
+        mode: 'normal',
+        parts: [{ kind: 'text', text: `Continue the plan. Approval results: ${outcomes.join('; ')}.` }],
+      });
       await tx.client.query(`UPDATE ${relation(tx, 'tf_conversation_turns')} SET plan_id=$2 WHERE id=$1`, [
         turnId,
         plan.id,
@@ -1075,13 +1123,14 @@ export function createPlanRuntime(
       [plan.id, version, JSON.stringify(changes)],
     );
     await notifyPlanChange(tx, workspaceId, plan);
-    return version;
+    return { version, lifecycle };
   }
   const coordinatorReceiptSchema = z.object({
     planId: uuidSchema,
     attemptId: uuidSchema,
     task: z.string(),
     version: z.number().int(),
+    lifecycle: z.literal('completed').optional(),
   });
   async function coordinatorCommand(tx: AgentTransaction, planId: string, requestId: string, command: unknown) {
     const digest = createHash('sha256').update(canonicalJson(command)).digest('hex');
@@ -1182,7 +1231,7 @@ export function createPlanRuntime(
         );
         task.state = 'running';
         task.reason = null;
-        const version = await coordinatorChange(tx, workspaceId, plan, before, nodes);
+        const { version } = await coordinatorChange(tx, workspaceId, plan, before, nodes);
         return recorded.save({ planId: plan.id, attemptId, task: task.key, version });
       });
     },
@@ -1195,19 +1244,33 @@ export function createPlanRuntime(
         if (recorded.prior) return recorded.prior;
         if (plan.lifecycle !== 'active') throw new AgentPlanError('plan-closed');
         if (!plan.planning) throw new PlanGraphError('planning-required');
-        const attempt = z
-          .object({ task: z.string(), sequence: z.number().int() })
-          .optional()
-          .parse(
-            (
-              await tx.client.query(
-                `SELECT task_key AS task,claim_sequence AS sequence FROM ${relation(tx, 'tf_agent_plan_attempts')}
-          WHERE id=$1 AND plan_id=$2 AND coordinator AND settled_at IS NULL AND turn_id=$3 AND turn_generation=$4 AND turn_epoch=$5`,
-                [command.attemptId, plan.id, origin.turnId, origin.generation, origin.epoch],
-              )
-            ).rows[0],
+        const attempts = relation(tx, 'tf_agent_plan_attempts');
+        const open = await tx.client.query(
+          `SELECT id,task_key AS task,claim_sequence AS sequence FROM ${attempts}
+           WHERE plan_id=$1 AND coordinator AND settled_at IS NULL AND turn_id=$2 AND turn_generation=$3 AND turn_epoch=$4 LIMIT 2`,
+          [plan.id, origin.turnId, origin.generation, origin.epoch],
+        );
+        if (open.rows.length !== 1) throw new AccessDenied();
+        const attempt = z.object({ id: uuidSchema, task: z.string(), sequence: z.number().int() }).parse(open.rows[0]);
+        if (attempt.id !== command.attemptId) {
+          if (attempt.task !== plan.planning.verificationTask || command.report.outcome !== 'passed')
+            throw new AccessDenied();
+          const evidenceIds = [
+            ...new Set(
+              [...command.report.checks, ...command.report.requirements].flatMap(check =>
+                check.evidence.map(item => item.callId),
+              ),
+            ),
+          ];
+          if (!evidenceIds.length) throw new AccessDenied();
+          const bound = await tx.client.query(
+            `SELECT call_id FROM ${relation(tx, 'tf_conversation_execution_steps')}
+             WHERE turn_id=$1 AND plan_attempt_id=$2 AND call_id=ANY($3::uuid[])
+               AND NOT EXISTS (SELECT 1 FROM ${attempts} WHERE id=$4)`,
+            [origin.turnId, attempt.id, evidenceIds, command.attemptId],
           );
-        if (!attempt) throw new AccessDenied();
+          if (bound.rows.length !== evidenceIds.length) throw new AccessDenied();
+        }
         const before = applyPlanningPrerequisites((await loadTasks(tx, plan.id)).map(toNode), plan.planning);
         const nodes = before.map(node => ({ ...node })),
           task = nodes.find(node => node.key === attempt.task);
@@ -1234,17 +1297,23 @@ export function createPlanRuntime(
           unknown: { attempt: 'failed' as const, task: 'failed' as const },
         }[command.report.outcome];
         await tx.client.query(`UPDATE ${relation(tx, 'tf_agent_plan_attempts')} SET report=$2 WHERE id=$1`, [
-          command.attemptId,
+          attempt.id,
           command.report,
         ]);
-        await settle(tx, command.attemptId, coordinatorOutcome.attempt, {
+        await settle(tx, attempt.id, coordinatorOutcome.attempt, {
           result: command.report.summary,
           sources,
         });
         task.state = coordinatorOutcome.task;
         task.reason = command.report.outcome === 'passed' ? null : command.report.summary.slice(0, planLimits.reason);
-        const version = await coordinatorChange(tx, workspaceId, plan, before, nodes);
-        return recorded.save({ planId: plan.id, attemptId: command.attemptId, task: task.key, version });
+        const { version, lifecycle } = await coordinatorChange(tx, workspaceId, plan, before, nodes);
+        return recorded.save({
+          planId: plan.id,
+          attemptId: attempt.id,
+          task: task.key,
+          version,
+          ...(lifecycle === 'completed' ? { lifecycle } : {}),
+        });
       });
     },
     async due(workspaceId: string, after?: string) {

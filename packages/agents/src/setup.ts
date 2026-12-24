@@ -334,8 +334,24 @@ export function createAgentSetup(
             )
           ).rows[0],
         );
-      const definition = earlier
-        ? await createAgentAuthoring(bound, eligible).commandStatus(workspaceId, actor, earlier.definition_command_id)
+      let definitionId = earlier?.definition_command_id;
+      if (
+        !definitionId &&
+        input.decision === 'activate' &&
+        draft.input.expectedSavedRevision &&
+        current?.saved_revision === draft.input.expectedSavedRevision &&
+        current.owning_team_id === draft.input.setup.owningTeamId
+      ) {
+        const accepted = await tx.client.query<{ id: string }>(
+          `SELECT id FROM ${relation(tx, 'tf_agent_commands')}
+           WHERE agent_id=$1 AND accepted_revision=$2 AND status='accepted'
+             AND input->'definition'=$3::jsonb ORDER BY id LIMIT 1`,
+          [agentId, draft.input.expectedSavedRevision, JSON.stringify(draft.input.setup.definition)],
+        );
+        definitionId = accepted.rows[0]?.id;
+      }
+      const definition = definitionId
+        ? await createAgentAuthoring(bound, eligible).commandStatus(workspaceId, actor, definitionId)
         : await createAgentAuthoring(bound, eligible).save(workspaceId, actor, agentId, {
             requestId: input.requestId,
             expectedSoulRevision: draft.input.expectedSoulRevision,
@@ -558,15 +574,16 @@ export function createAgentSetup(
   }
   async function pending(workspaceId: string) {
     return runtime.transaction(workspaceId, { minimum: 1, maximum: commonCompatibility.maximum }, async tx =>
-      z
-        .array(z.object({ id: uuidSchema, user_id: z.string() }))
-        .parse(
-          (
-            await tx.client.query(
-              `SELECT id,user_id FROM ${relation(tx, 'tf_agent_setup_commands')} WHERE status='preparing' ORDER BY created_at,id LIMIT 20`,
-            )
-          ).rows,
-        ),
+      z.array(z.object({ id: uuidSchema, user_id: z.string() })).parse(
+        (
+          await tx.client.query(
+            `SELECT c.id,c.user_id FROM ${relation(tx, 'tf_agent_setup_commands')} c
+               WHERE c.status='preparing' AND NOT EXISTS (
+                 SELECT 1 FROM ${relation(tx, 'tf_agents')} a WHERE a.id=c.agent_id AND a.deleted_at IS NOT NULL
+               ) ORDER BY c.created_at,c.id LIMIT 20`,
+          )
+        ).rows,
+      ),
     );
   }
   async function linkedWorkflow(workspaceId: string, user: string | HumanActor, agentIdInput: string) {

@@ -1,7 +1,7 @@
 import { apiCallResultSchema } from '@tulipfarm/api-calls/contracts';
 import { z } from 'zod';
 import { publicWebResultSchema } from '@tulipfarm/conversations/contracts';
-import { AccessDenied, type HumanActor, type SourceDependency } from '@tulipfarm/access';
+import { AccessDenied, sourceDependenciesSchema, type HumanActor, type SourceDependency } from '@tulipfarm/access';
 import { requiredScopes } from '@tulipfarm/google-workspace/operations';
 import { googleOperationSchema } from '@tulipfarm/google-workspace/operation-contracts';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
@@ -248,8 +248,21 @@ export async function resultSources(
   call: FrameworkCall | McpProvenanceCall,
   result: unknown,
   actor?: HumanActor,
+  conversationId?: string,
 ): Promise<SourceDependency[]> {
   switch (call.tool) {
+    case 'drafts.decide': {
+      if (!actor || !conversationId) throw new AccessDenied();
+      if (z.object({ error: z.string() }).safeParse(result).success) return [];
+      const { rows } = await tx.client.query(
+        `SELECT d.sources FROM ${relation(tx, 'tf_chat_authoring_drafts')} d
+         JOIN ${relation(tx, 'tf_chat_authoring_decisions')} a ON a.draft_id=d.id AND a.membership_id=d.membership_id
+         WHERE d.id=$1 AND d.conversation_id=$2 AND d.membership_id=$3 AND d.user_id=$4`,
+        [call.draftId, conversationId, actor.membershipId, actor.userId],
+      );
+      if (!rows[0]) throw new AccessDenied();
+      return sourceDependenciesSchema.parse(rows[0].sources);
+    }
     case 'mcp.call':
     case 'mcp.search':
     case 'mcp.describe':
@@ -380,6 +393,8 @@ export async function resultSources(
     case 'agents.run':
       return [];
     case 'agents.read':
+      if (z.strictObject({ id: z.literal(call.agentId), archived: z.literal(true) }).safeParse(result).success)
+        return [];
       return [
         {
           kind: 'agent-definition',
@@ -533,7 +548,6 @@ export async function resultSources(
       return [];
     case 'bud.preference.ask':
     case 'bud.preference.propose':
-    case 'drafts.decide':
     case 'present.choice':
     case 'secrets.request':
     case 'secrets.list':

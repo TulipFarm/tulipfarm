@@ -6,6 +6,51 @@ import type { ConversationPlanning } from './runtime-helpers.ts';
 import { readOnlyTool } from './tool-errors.ts';
 import { toolOutcomeStatus } from './tool-activity.ts';
 
+export const enrollmentPrompt = "Which team should provide the agent's table access?";
+const blockedEnrollment = z.object({
+  call: z.object({
+    tool: z.literal('agents.draft'),
+    input: z.object({ setup: z.object({ enrollment: z.tuple([z.string()]) }) }),
+  }),
+  output: z.object({
+    error: z.literal('agent-table-access-unavailable'),
+    repairable: z.literal(true),
+    details: z.object({
+      reason: z.literal('enrolled-team-grant-incompatible'),
+      compatibleTeams: z.array(z.object({ id: z.string() })).min(2),
+    }),
+  }),
+});
+const enrollmentAnswer = z.object({
+  call: z.object({
+    tool: z.literal('present.choice'),
+    prompt: z.literal(enrollmentPrompt),
+    choices: z.array(z.object({ id: z.string(), label: z.string() })),
+  }),
+  output: z.object({
+    status: z.literal('answered'),
+    answer: z.object({ kind: z.literal('choices'), choiceIds: z.tuple([z.string()]) }),
+  }),
+});
+
+export function enrollmentRepair(results: readonly { call: unknown; output: unknown }[]) {
+  const response = enrollmentAnswer.safeParse(results.at(-1)).data;
+  if (!response) return -1;
+  const blocked = blockedEnrollment.safeParse(results.at(-2)).data;
+  if (!blocked) return -1;
+  const [team] = response.output.answer.choiceIds;
+  const index = results.length - 2;
+  const key = identity('agents.draft', results[index]?.call);
+  if (
+    team !== blocked.call.input.setup.enrollment[0] ||
+    response.call.choices.filter(option => option.id === team).length !== 1 ||
+    !blocked.output.details.compatibleTeams.some(option => option.id === team) ||
+    results.slice(0, index).some(entry => identity('agents.draft', entry.call) === key)
+  )
+    return -1;
+  return index;
+}
+
 const outcome = z.object({
   rolledBack: z.boolean().optional(),
   result: z.object({

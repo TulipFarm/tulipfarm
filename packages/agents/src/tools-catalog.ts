@@ -642,8 +642,15 @@ export const conversationPlanning: ConversationPlanning = {
       ].includes(call.tool)
     );
   },
-  async authorizeTool(tx, fence, name, callId) {
-    const attemptId = await coordinatorAdmission(tx, fence, { tool: name });
+  async authorizeTool(tx, fence, name, callId, input) {
+    const method =
+      name === 'api.request'
+        ? z.object({ tool: z.literal('api.request'), method: z.string() }).safeParse(input).data?.method
+        : undefined;
+    const attemptId = await coordinatorAdmission(tx, fence, {
+      tool: name,
+      requiresClaim: !name.startsWith('plans.') && name !== 'present.choice' && !readOnlyCall({ tool: name, method }),
+    });
     if (attemptId && !name.startsWith('plans.'))
       await tx.client.query(
         `UPDATE ${relation(tx, 'tf_conversation_execution_steps')}
@@ -786,9 +793,9 @@ const descriptions: Record<ToolName, string> = {
   'projects.draft':
     'Create, rename, change the instructions of, archive or restore a project. To create, give name and optional instructions. To change one, give projectId with the exact revision from projects.read and only the fields to change; archived=true archives and archived=false restores, and only a project manager can change a project. In Auto permission mode, changes apply immediately; only a pending card requires human approval.',
   'agents.archive':
-    'Archive 1–20 saved agents the human may delete, using IDs from agents.list. Archiving hides the agent, turns it off, ends its activations and archives the Workflows created for its triggers; its team, sharing and history stay, and agents.restore can bring it back turned off. In Auto permission mode, this applies immediately; only a pending card requires human approval.',
+    'Propose archiving 1–20 saved agents the human may delete, using IDs from agents.list. Archiving hides the agent, turns it off, ends its activations and archives the Workflows created for its triggers; its team, sharing and history stay, and agents.restore can bring it back turned off. The person must approve the card, even in Auto mode.',
   'agents.restore':
-    'Restore 1–20 archived agents, using IDs from agents.list with archived=true. Restored agents come back turned off with no activations, and the trigger Workflows their archive took down come back disabled; a manager turns them on and activates them again. In Auto permission mode, this applies immediately; only a pending card requires human approval.',
+    'Propose restoring 1–20 archived agents, using IDs from agents.list with archived=true. Restored agents come back turned off with no activations, and the trigger Workflows their archive took down come back disabled; a manager turns them on and activates them again. The person must approve the card, even in Auto mode.',
   'agents.read':
     'Read one visible saved-agent definition, including its saved and definition revisions, before drafting a revision. Returns no execution history, private draft, or activation change. Use agents.list to find an ID.',
   'agents.runs':

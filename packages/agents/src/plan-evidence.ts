@@ -3,7 +3,7 @@ import type { HumanActor } from '@tulipfarm/access';
 import { sourceDependencySchema } from '@tulipfarm/access/source-dependencies';
 import { bindFileSources } from '@tulipfarm/conversations/file-references';
 import { toolOutcomeStatus } from '@tulipfarm/conversations/tool-activity';
-import { requireDraftSources } from './draft-sources.ts';
+import { archivedEvidenceTargets, requireDraftSources } from './draft-sources.ts';
 import { PlanGraphError, type planEvidenceSchema } from './plan-contracts.ts';
 import { relation, type AgentTransaction } from './store.ts';
 
@@ -94,6 +94,21 @@ export async function requirePlanEvidence(
     throw new PlanGraphError('planning-evidence');
   }
   const sources = receipts.flatMap(receipt => [...receipt.sources, ...receipt.output!.sources]);
-  await requireDraftSources(bindFileSources(tx), actor, sources, undefined, undefined, false, true);
+  const archivedTargets = await archivedEvidenceTargets(tx, actor, plan.chatId, sources);
+  await requireDraftSources(
+    bindFileSources(tx),
+    actor,
+    sources,
+    undefined,
+    undefined,
+    false,
+    true,
+    undefined,
+    undefined,
+    false,
+    false,
+    false,
+    archivedTargets,
+  );
   return sources;
 }

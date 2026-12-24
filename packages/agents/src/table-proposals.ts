@@ -142,7 +142,7 @@ export function tableReviewSummary(
       return `Review the structure of ${table}.${plan.input.expectedRevision === null ? ' This creates the table only; no rows are included.' : ''}`;
     return `Review the ${plan.input.kind} of ${table}.`;
   });
-  return `A review card is ready in this chat.\n\n${changes.join('\n\n')}\n\nNothing in this card has been applied. Review and approve it to apply these changes.`;
+  return `I prepared a review card for these changes.\n\n${changes.join('\n\n')}\n\nNothing is written to the table without your approval. Check the card for the current status.`;
 }
 
 const keptValues =

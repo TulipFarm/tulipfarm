@@ -82,10 +82,20 @@ export function unfinishedReplyFor(items: readonly LoopItem[]): string {
   let incompleteSetup = false;
   let missingLookup = false;
   let onlyLookup = true;
+  let skippedQuestion = false;
   for (const item of items)
     if (item.kind === 'results')
       for (const result of item.results) {
         let code = toolErrorCode(result.output);
+        if (
+          result.name === nativeToolName('present.choice') &&
+          !result.error &&
+          !code &&
+          z.object({ status: z.literal('cancelled') }).safeParse(toolResultValue(result.output)).success
+        ) {
+          skippedQuestion = true;
+          continue;
+        }
         if (!result.error && result.executionStatus !== 'skipped') {
           if (result.name === nativeToolName('agents.draft')) {
             const save = automaticAgentSaveSchema.safeParse(toolResultValue(result.output)).data;
@@ -116,6 +126,8 @@ export function unfinishedReplyFor(items: readonly LoopItem[]): string {
   if (onlyLookup && missingLookup && !changed)
     return 'I found no visible table matching the lookup. Check the table ID or share its name so I can look again.';
   const failed = [...outcomes].filter((entry): entry is [string, string] => entry[1] !== undefined);
+  if (skippedQuestion && !changed && !savedAgent && !failed.length)
+    return 'The question was skipped. I stopped without making changes.';
   const codes = new Set(failed.map(([, code]) => code));
   const cause = (code: string) =>
     code === 'internal-error'

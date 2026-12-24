@@ -33,12 +33,12 @@ import { listAgentRuns, readAgentRun } from './agent-run-diagnostics.ts';
 import { listKnowledgeSources } from './knowledge-source-diagnostics.ts';
 import { createAgentAuthoring } from './authoring.ts';
 import { createSavedAgentService } from './saved-service.ts';
-import { requireAgentPermission, savedAgentCompatibility, withHuman } from './saved-policy.ts';
+import { archivedAgent, requireAgentPermission, savedAgentCompatibility, withHuman } from './saved-policy.ts';
 import { deferNewTablePlans, repairImportPlans, tableNameKey } from './import-plan-repair.ts';
 import { repairProposalShape } from './proposal-repair.ts';
 import { agentDefinitionSchema } from './contracts.ts';
 import { AgentError } from './saved-contracts.ts';
-import { ambiguousTableEnrollment } from './data-scope.ts';
+import { ambiguousTableEnrollment, requestedTableRead } from './data-scope.ts';
 import { memoryError } from './memory-drafts.ts';
 import { createAuthoringDrafts } from './drafts.ts';
 import { agentModelContext } from './model-availability.ts';
@@ -1082,6 +1082,7 @@ export function createChatTools(
         return readAgentRun(runtime, workspaceId, actor, call);
       case 'agents.read':
         return withHuman(runtime, workspaceId, actor, 'read', async (tx, human) => {
+          if (await archivedAgent(tx, human, call.agentId)) return { id: call.agentId, archived: true };
           await requireAgentPermission(tx, human, call.agentId, 'read');
           const row = z
             .object({
@@ -1106,28 +1107,27 @@ export function createChatTools(
         const input = evalCases?.length ? { ...rest, evalCases } : rest;
         const origin = context.origin;
         const updating = call.agent !== 'new';
+        if (!updating && input.setup) {
+          input.expectedPolicyVersion ??= 0;
+          input.expectedActivationIds ??= [];
+          input.expectedWorkflowRevision ??= null;
+          input.expectedWorkflowGeneration ??= null;
+        }
         const proposal = {
           kind: 'agent' as const,
           ...(call.agent === 'new'
             ? { targetId: randomUUID(), input: { ...input, expectedSavedRevision: null } }
             : { targetId: call.agent.id, input: { ...input, expectedSavedRevision: call.agent.savedRevision } }),
         };
-        const setup = input.setup;
+        const setup = input.setup && { ...input.setup };
+        if (setup) proposal.input.setup = setup;
         const applied = await policyWrite(
           runtime,
           privateBud,
           context,
           'create-agent',
           call,
-          async (bound, tx, revision, activate, choice) => {
-            if (setup && !updating) {
-              const compatibleTeams = await ambiguousTableEnrollment(tx, actor, setup.scope, setup.enrollment, choice);
-              if (compatibleTeams)
-                throw new AgentError('agent-table-access-unavailable', 403, {
-                  reason: 'enrolled-team-grant-incompatible',
-                  compatibleTeams,
-                });
-            }
+          async (bound, tx, revision, activate) => {
             const url = await privateBud!.link(workspaceId, 'agents', proposal.targetId);
             if (!url) return null;
             if (
@@ -1209,7 +1209,67 @@ export function createChatTools(
                 'Link to the agent. Check agents.status with the setup command and setup=true when present, otherwise the definition command. Do not repeat the save. Report activation only when setup is active. A blocked setup can still have a saved definition.',
             });
           },
-          { update: updating, keepInactive: updating && !input.expectedActivationIds?.length },
+          {
+            update: updating,
+            targetId: proposal.targetId,
+            validate: async (tx, { activate, choice, edit }, text) => {
+              if (activate && !setup)
+                throw new z.ZodError([
+                  { code: 'custom', path: ['input', 'setup'], message: 'Activation requires a complete setup.' },
+                ]);
+              if (activate && !edit && call.agent !== 'new') {
+                await requireAgentPermission(tx, actor, call.agent.id, 'manage');
+                const match = await tx.client.query(
+                  `SELECT 1 FROM ${relation(tx, 'tf_agents')} a
+                   JOIN ${relation(tx, 'tf_agent_saved_revisions')} s ON s.agent_id=a.id AND s.soul_revision=a.saved_revision
+                   JOIN ${relation(tx, 'tf_agent_definitions')} d ON d.agent_id=s.agent_id AND d.revision=s.definition_revision
+                   WHERE a.id=$1 AND a.saved_revision=$2 AND a.owning_team_id IS NOT DISTINCT FROM $3
+                     AND d.definition=$4::jsonb AND a.deleted_at IS NULL`,
+                  [call.agent.id, call.agent.savedRevision, input.owningTeamId, JSON.stringify(input.definition)],
+                );
+                if (!match.rowCount)
+                  return {
+                    error: 'definition-changed',
+                    instruction:
+                      'No changes were made. Read the saved agent again and use its unchanged definition for activation.',
+                  };
+              }
+              const request = choice.includes('\n') ? choice.slice(0, choice.lastIndexOf('\n')) : text;
+              const requestedRead = /\bread[- ]only access to\b[^.!?]*\btable\b/i.test(request);
+              if (setup && (!updating || requestedRead)) {
+                const required = requestedRead ? setup.limits : setup.scope;
+                const compatibleTeams = await ambiguousTableEnrollment(tx, actor, required, setup.enrollment, choice);
+                if (compatibleTeams)
+                  throw new AgentError('agent-table-access-unavailable', 403, {
+                    reason: 'enrolled-team-grant-incompatible',
+                    compatibleTeams,
+                  });
+                if (requestedRead && (setup.scope.length || (!updating && activate))) {
+                  const scope = await requestedTableRead(
+                    tx,
+                    actor,
+                    request,
+                    choice,
+                    setup.limits,
+                    setup.enrollment,
+                    setup.scope,
+                  );
+                  if (scope) {
+                    setup.scope = scope;
+                    return;
+                  }
+                }
+              }
+              if (requestedRead)
+                throw new z.ZodError([
+                  {
+                    code: 'custom',
+                    path: ['input', 'setup', 'scope'],
+                    message: 'The scope must match only the requested table and read permission.',
+                  },
+                ]);
+            },
+          },
         );
         if (applied && 'result' in applied) return applied.result;
         return createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, origin, proposal);
@@ -1237,6 +1297,12 @@ export function createChatTools(
           };
           return { error: verified.reason, draftId: call.draftId, instruction: instructions[verified.reason] };
         }
+        if (call.decision !== 'dismiss' && ['agent-archive', 'agent-restore'].includes(verified.proposalKind))
+          return {
+            error: 'card-required',
+            draftId: call.draftId,
+            instruction: 'Ask the person to approve the action on its review card.',
+          };
         const authoringDrafts = createAuthoringDrafts(
           runtime,
           modelFamilyEligibility ?? privateBud?.eligible,
@@ -2354,38 +2420,8 @@ export function createChatTools(
           targetId: callId,
           input: { agents: items },
         };
-        const origin = context.origin;
-        const applied = await workflowStale(
-          autoPolicyWrite(runtime, privateBud, context, async (bound, tx, revision) => {
-            const outcome = await autoAuthoringDecision(tx, callId, actor.membershipId, revision, async () => {
-              const draft = await createAuthoringDrafts(bound).propose(
-                workspaceId,
-                actor,
-                callId,
-                origin,
-                lifecycleProposal,
-              );
-              const appliedOutcome = await createDefinitionLifecycleDrafts(bound, workspaceId).apply(
-                actor,
-                callId,
-                lifecycleProposal,
-              );
-              return { digest: draft.digest, outcome: appliedOutcome };
-            });
-            return {
-              status: 'applied',
-              decision: 'workspace-policy',
-              outcome,
-              instruction: restoring
-                ? 'The agent(s) have been restored immediately. Tell the human they are restored.'
-                : 'The agent(s) have been archived immediately. Tell the human they are archived.',
-            };
-          }),
-        );
-        if (applied && 'error' in applied) return applied;
-        if (applied && 'result' in applied) return applied.result;
         return workflowStale(
-          createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, origin, lifecycleProposal),
+          createAuthoringDrafts(runtime).propose(workspaceId, actor, callId, context.origin, lifecycleProposal),
         );
       }
       case 'skills.archive':

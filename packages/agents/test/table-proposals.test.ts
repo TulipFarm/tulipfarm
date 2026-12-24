@@ -35,7 +35,9 @@ test('review summaries use persisted table labels and the matching import source
   assert.match(summary, /Import 9 row changes into "Orders" from "orders.csv"/);
   assert.match(summary, /structure of "Customers".*no rows are included/);
   assert.doesNotMatch(summary, /wrong.csv/);
-  assert.match(summary, /Nothing in this card has been applied/);
+  assert.doesNotMatch(summary, /Nothing in this card has been applied|Review and approve/i);
+  assert.match(summary, /current status/i);
+  assert.match(summary, /nothing is written.*without your approval/i);
   const integration = tableReviewSummary(
     [
       {

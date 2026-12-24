@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { closeUnavailableDraft } from './activity.ts';
 
 import { z } from 'zod';
+import { enrollmentRepair } from './tool-recovery.ts';
 
 import {
   AccessDenied,
@@ -337,6 +338,22 @@ const rolledBackWrite = z.object({
   result: z.strictObject({ error: z.literal(rolledBackWriteResult.error) }),
 });
 
+export function enrollmentRepairId(steps: readonly z.infer<typeof executionStepSchema>[]) {
+  if (
+    steps.at(-1)?.tool !== 'present.choice' ||
+    steps.at(-1)?.status !== 'completed' ||
+    steps.at(-2)?.tool !== 'agents.draft' ||
+    steps.at(-2)?.status !== 'blocked'
+  )
+    return;
+  const index = enrollmentRepair(
+    steps.map(step => ({
+      call: step.call,
+      output: z.object({ result: z.unknown() }).safeParse(step.output).data?.result,
+    })),
+  );
+  return steps[index]?.call_id;
+}
 export function canRetryRolledBackWrite(continued: boolean, step: z.infer<typeof executionStepSchema>) {
   return continued && step.status === 'failed' && step.call !== null && rolledBackWrite.safeParse(step.output).success;
 }
@@ -576,7 +593,13 @@ export function logStoppedTurn(code: string, stage: ReplyStage) {
 export type ConversationPlanning = {
   readOnlyCall?: (call: { tool: string; method?: unknown }) => boolean;
   allowsResearch(name: string, call: unknown): boolean;
-  authorizeTool?: (tx: RuntimeTransaction, fence: ReplyFence, name: string, callId: string) => Promise<void>;
+  authorizeTool?: (
+    tx: RuntimeTransaction,
+    fence: ReplyFence,
+    name: string,
+    callId: string,
+    call?: unknown,
+  ) => Promise<void>;
   recordToolTime?: (tx: RuntimeTransaction, callId: string, elapsedMilliseconds: number) => Promise<void>;
   context?: (tx: RuntimeTransaction, fence: ReplyFence) => Promise<string | null>;
   finish?: (
@@ -631,16 +654,18 @@ export async function readableDrafts(tx: RuntimeTransaction, fence: ReplyFence, 
       ).rows,
     );
   let readable = 0;
+  const agentDraftIds: string[] = [];
   for (const draft of rows)
     try {
       await requireChatReviewSources(tx, actor, draft.sources, draft.kind === 'row');
+      if (draft.kind === 'agent' && draft.turn_id !== fence.turnId) agentDraftIds.push(draft.id);
       readable++;
     } catch (error) {
       if (error instanceof SourceAuthorizationUnavailable) throw error;
       if (!(error instanceof AccessDenied)) throw error;
       await closeUnavailableDraft(tx, { ...fence, turnId: draft.turn_id }, actor, draft.id);
     }
-  return { readable, unavailable: rows.length - readable };
+  return { readable, unavailable: rows.length - readable, agentDraftIds };
 }
 
 export async function loadRootConversation(

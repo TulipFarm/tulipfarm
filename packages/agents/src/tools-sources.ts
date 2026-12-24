@@ -424,7 +424,7 @@ export function createInvokeWithSources(deps: {
         sources.push(...(await providerSources(tx, context.actor, { tool: 'atlassian.proposal', proposalId: id })));
       }
       if (call.tool.startsWith('google.') && !sources.length) throw new AccessDenied();
-      sources.push(...(await resultSources(tx, call, result, context.actor)));
+      sources.push(...(await resultSources(tx, call, result, context.actor, context.origin?.conversationId)));
       sources.push(...(await personalDefinitionSources(tx, sources)));
       const ownMemory = !!context.origin?.sources.some(
         source => source.kind === 'personal-memory' && source.membershipId === context.actor.membershipId,

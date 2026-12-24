@@ -45,6 +45,7 @@ import {
   modelPartText,
   needsGeneratedTitle,
   priorHistorySchema,
+  readableDrafts,
   protectedOutputSchema,
   skillUnavailable,
   staged,
@@ -660,6 +661,10 @@ export async function loadTurnContext(
           priorTools,
           continued,
           openGoogleProposals,
+          pendingAuthoring:
+            !chat.slack && !chat.context && !chat.standalone && !agent && messages.length > 1
+              ? await readableDrafts(tx, fence, chat.requester)
+              : null,
           tableProposals,
           operation,
           inherited,

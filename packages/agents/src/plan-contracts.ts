@@ -440,7 +440,7 @@ const instructions: Record<PlanGraphErrorCode, string> = {
   'planning-prerequisite':
     'Name real affected tasks and provide evidence for a verified prerequisite or a reason it remains unresolved.',
   'planning-evidence':
-    'Report every criterion and original requirement with real authorized receipts. Missing or unresolved evidence is not success.',
+    'Use authorized receipts from after the current plans.claim for every criterion and original requirement. If a receipt predates the claim, run a fresh read now and cite its new call ID. For archived agents use agents.list with archived:true. Never repeat a write or resubmit stale evidence.',
   'planning-budget': 'The plan has no available allowance. Pause work; only the starter can raise its budget.',
   'plan-only':
     'Plan mode permits research and a plan-only draft. It cannot start work or change a plan that is executing.',

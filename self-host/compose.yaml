@@ -100,6 +100,7 @@ x-temporal-env: &temporal-env # Loads the generated Temporal database login, the
 services:
   postgres:
     image: pgvector/pgvector:0.8.2-pg18
+    init: true
     restart: unless-stopped
     environment:
       POSTGRES_USER: postgres

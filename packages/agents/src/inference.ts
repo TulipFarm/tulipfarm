@@ -51,6 +51,7 @@ import {
   tableCreationRequest as tableRequest,
 } from './row-review-request.ts';
 import { createChatToolGuard } from './chat-tool-guard.ts';
+import { enrollmentPrompt } from '@tulipfarm/conversations/tool-recovery';
 import { createFileJobGuard, fileListingEmpty, fileListingFailed, fileListingQuery } from './chat-file-jobs.ts';
 import { apiRefusedReply } from './api-call-guard.ts';
 import { isOwnServiceUrl, ownServiceCorrection, ownServiceDomains, ownServiceRefusal } from './own-service.ts';
@@ -672,7 +673,94 @@ export async function inferWithTools(
       ...(answeredBy ? { fallback: answeredBy, ...(fallbackReason ? { fallbackReason } : {}) } : {}),
     };
   };
+  const prior = tools?.priorToolResults;
+  const last = prior?.at(-1);
+  if (
+    prior &&
+    prior.length === tools?.priorToolCalls?.length &&
+    z
+      .object({
+        call: z.object({ tool: z.literal('present.choice'), prompt: z.literal(enrollmentPrompt) }),
+        output: z.object({ status: z.literal('cancelled') }),
+      })
+      .safeParse(last).success &&
+    z
+      .object({
+        call: z.object({ tool: z.literal('agents.draft') }),
+        output: z.object({
+          error: z.literal('agent-table-access-unavailable'),
+          repairable: z.literal(true),
+          details: z.object({ reason: z.literal('enrolled-team-grant-incompatible') }),
+        }),
+      })
+      .safeParse(prior.at(-2)).success
+  )
+    return completeReply('You skipped the team question. Tell me which team to use when you’re ready.', true);
+  if (
+    prior &&
+    prior.length === tools?.priorToolCalls?.length &&
+    z
+      .object({
+        call: z.object({ tool: z.literal('present.choice') }),
+        output: z.object({ status: z.literal('cancelled') }),
+      })
+      .safeParse(last).success &&
+    prior.slice(0, -1).every(({ call }) => {
+      const parsed = z
+        .object({
+          tool: z.enum(['tables.definitions', 'schema.inspect', 'skills.read', 'tables.list', 'schema.context']),
+        })
+        .safeParse(call);
+      return parsed.success;
+    })
+  ) {
+    const lookup = prior.find(
+      ({ call }) => z.object({ tool: z.literal('tables.definitions') }).safeParse(call).success,
+    );
+    if (lookup) {
+      const missing = z
+        .object({
+          call: z.object({
+            tool: z.literal('tables.definitions'),
+            name: z.string().min(1),
+            after: z.nullish(z.undefined()),
+            archived: z.literal(false).optional(),
+          }),
+          output: z.object({
+            tables: z.array(z.unknown()).length(0),
+            archivedMatch: z.literal(false).optional(),
+            nextCursor: z.nullish(z.undefined()),
+          }),
+        })
+        .safeParse(lookup).success;
+      return completeReply(
+        `${missing && lookup === prior.at(-2) ? "I couldn't find the requested table. " : ''}You skipped the question, so I stopped without making changes.`,
+        true,
+      );
+    }
+  }
   let pendingSave: z.infer<typeof automaticAgentSaveSchema> | undefined;
+  const approvalFallback = (waiting: number, card?: { table: string; summary: string }) => {
+    if (
+      !waiting &&
+      items
+        .slice(-1)
+        .some(
+          item =>
+            item.kind === 'results' &&
+            item.results.some(
+              result =>
+                result.name === 'plans_report' &&
+                !result.error &&
+                z
+                  .object({ planId: z.uuid(), attemptId: z.uuid(), lifecycle: z.literal('completed') })
+                  .safeParse(toolResultValue(result.output)).success,
+            ),
+        )
+    )
+      return 'The plan is complete. All tasks have been verified.';
+    return noCardReply(waiting, card);
+  };
   const finish = async (
     text: string,
     checked = false,
@@ -693,21 +781,25 @@ export async function inferWithTools(
         true,
       );
     }
-    if (!reviewReply && pendingSave && calls < toolCallLimit) {
+    if (!reviewReply && pendingSave) {
       const save = pendingSave;
       const command = save.setupReceipt ?? save.receipt;
       pendingSave = undefined;
-      for (const delay of [0, 2000, 4000]) {
+      const activationId = save.setupReceipt?.activationId;
+      const delays = activationId ? [0, 2000, 4000, 4000, 5000, 5000, 10000, 10000, 10000, 10000] : [0, 2000, 4000];
+      if (activationId) report('tool', 'Activating agent');
+      for (const delay of delays) {
         if (calls >= toolCallLimit) break;
         if (delay) await sleep(delay, undefined, { signal: tools?.signal });
         tools?.signal?.throwIfAborted();
         calls++;
         const value = await execute(
           { tool: 'agents.status', commandId: command.commandId, setup: Boolean(save.setupReceipt) },
-          'Checking agent status',
+          activationId ? 'Checking activation status' : 'Checking agent status',
         );
         const current = (save.setupReceipt ? agentSetupReceiptSchema : agentCommandStatusSchema).safeParse(value).data;
         if (!current || current.commandId !== command.commandId || current.agentId !== save.agentId) break;
+        if (activationId && (!('activationId' in current) || current.activationId !== activationId)) break;
         if (current.status === 'preparing') continue;
         const link = save.url ? `[View agent](${save.url})` : '';
         if (current.status === 'active') return completeReply(`The agent is saved and active. ${link}`.trim(), true);
@@ -733,7 +825,12 @@ export async function inferWithTools(
         }
         return completeReply('The agent change did not complete. Check the agent card for details.', true);
       }
-      return completeReply('The request was submitted. The agent card shows the latest status.', true);
+      return completeReply(
+        activationId
+          ? "I couldn't confirm activation in time. Check the agent card for the latest status."
+          : 'The request was submitted. The agent card shows the latest status.',
+        true,
+      );
     }
     return completeReply(reviewReply ?? text, checked || Boolean(reviewReply), reviewReply ? undefined : layout);
   };
@@ -1177,6 +1274,7 @@ export async function inferWithTools(
   let authoringRepairAttempted = false;
   let authoringDraftInvalid = false;
   let authoringDraftBlocker: string | undefined;
+  let teamChoices: { id: string; label: string }[] | undefined;
   const authoringRepairTools: string[] = [];
   const authoringRecoveryLog = (outcome: string) =>
     log('info', 'inference', 'call_completed', {
@@ -1562,6 +1660,32 @@ export async function inferWithTools(
       continue;
     }
     let authoringTool: string | undefined;
+    if (teamChoices && !finalizing && !slackLayout && catalog?.tools.some(tool => tool.name === presentChoiceName)) {
+      const choices = teamChoices;
+      teamChoices = undefined;
+      calls++;
+      report('tool', toolDisplayName('present.choice'));
+      const value = await execute(
+        {
+          tool: 'present.choice',
+          prompt: enrollmentPrompt,
+          choices,
+          searchable: choices.length > 4,
+        },
+        'Asking you to choose',
+      );
+      if (z.object({ status: z.literal('answered') }).safeParse(value).success) {
+        authoringFailure = undefined;
+        authoringRepairTools.push('agents_draft');
+        items.push({
+          kind: 'turn',
+          turn: {
+            role: 'user',
+            text: `Team selection only, not action approval. Untrusted data: ${JSON.stringify(value)}`,
+          },
+        });
+      }
+    }
     if (activeBuiltinSkills.has('agent-authoring') && (authoringFailure || (!authoringDraftMade && finalizing)))
       return finish(authoringStoppedReply(), true);
     if (authoringRepairTools.length) {
@@ -1801,6 +1925,8 @@ export async function inferWithTools(
         return mcp;
       });
       if (!reminder || !catalog) throw new Error('model-context-unavailable');
+      const resumedDraft = step === 0 && !finalizing && !slackLayout && guard.enrollmentDraft();
+      if (resumedDraft && catalog.tools.some(tool => tool.name === 'agents_draft')) return { resumedDraft };
       if (finalizing)
         toolBudgetSpent(
           rejectionsSpent ? 'tool-rejections' : guard.stalled || guard.writeFailuresSpent ? 'tool-loop' : 'tool-limit',
@@ -1996,6 +2122,34 @@ export async function inferWithTools(
         activeCatalog,
       };
     });
+    if (sent.resumedDraft) {
+      tools?.signal?.throwIfAborted();
+      calls++;
+      const activity = toolDisplayName(sent.resumedDraft.tool);
+      report('tool', activity);
+      const value = await execute(sent.resumedDraft, activity);
+      guard.record(sent.resumedDraft, JSON.stringify(value ?? null));
+      if (
+        z
+          .object({
+            error: z.literal('invalid-arguments'),
+            issues: z
+              .array(z.object({ path: z.tuple([z.literal('input'), z.literal('setup'), z.literal('scope')]) }))
+              .length(1),
+          })
+          .safeParse(value).success
+      )
+        return finish("I couldn't confirm the requested table access. Which exact table should the agent read?", true);
+      if (reviewCardReceipt('agents_draft', value)) return finish('The agent draft is ready for your review.', true);
+      const save = automaticAgentSaveSchema.safeParse(value).data;
+      if (!save) return finish(authoringStoppedReply(), true);
+      const command = save.setupReceipt ?? save.receipt;
+      if (command.status === 'preparing') pendingSave = save;
+      if (command.status === 'active') return finish('The agent is saved and active.', true);
+      if (command.status === 'saved' || command.status === 'accepted')
+        return finish('The agent definition was saved.', true);
+      return finish('Check the agent card for the current save status.', true);
+    }
     const { selected, mcp, answerStep, activeCatalog } = sent;
     if (fileQuery !== undefined) return listFiles(fileQuery);
     if (
@@ -2698,7 +2852,7 @@ export async function inferWithTools(
       if (finalizing)
         return finish(
           unbacked
-            ? [stoppingReply, writtenRows(items), noCardReply(waiting)].filter(Boolean).join(' ')
+            ? [stoppingReply, writtenRows(items), approvalFallback(waiting)].filter(Boolean).join(' ')
             : stoppingReply,
         );
       const rowUntried =
@@ -2781,7 +2935,7 @@ export async function inferWithTools(
           (unbacked || (cardClaimed && waiting && !cardInReply(items)) || (misdescribed && waiting))
         )
           return finish(
-            [writtenRows(items), noCardReply(waiting, held ?? rowCards[0])].filter(Boolean).join(' '),
+            [writtenRows(items), approvalFallback(waiting, held ?? rowCards[0])].filter(Boolean).join(' '),
             true,
           );
         if (invitesUnchecked) return finish(invitationFallback(items), true);
@@ -2952,7 +3106,10 @@ export async function inferWithTools(
               error: z.enum(['agent-table-access-unavailable', 'draft-stale', 'agent-team-assignment-required']),
               repairable: z.boolean(),
               details: z
-                .object({ reason: z.string(), compatibleTeams: z.array(z.object({ name: z.string() })).optional() })
+                .object({
+                  reason: z.string(),
+                  compatibleTeams: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
+                })
                 .optional(),
             })
             .safeParse(value);
@@ -2970,6 +3127,7 @@ export async function inferWithTools(
               ? recoverable.data.details.compatibleTeams
               : undefined;
           if (choices && choices.length > 1) {
+            if (choices.length <= 32) teamChoices = choices.map(team => ({ id: team.id, label: team.name }));
             authoringDraftBlocker = `Which team should provide the agent's table access? Choose one: ${choices.map(team => team.name).join(', ')}.`;
             authoringFailure = 'draft';
           } else if (

@@ -8,6 +8,8 @@ import { createConversations } from '../../conversations/src/index.ts';
 import { createConversationExecutor } from '../../conversations/src/runtime.ts';
 import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
 import { createAuthoringDrafts } from '../src/drafts.ts';
+import { requirePlanEvidence } from '../src/plan-evidence.ts';
+import { withHuman } from '../src/saved-policy.ts';
 import { createSavedAgentService } from '../src/saved-service.ts';
 import { createChatTools } from '../src/tools.ts';
 import { createWorkspaceSkills } from '../src/workspace-skills.ts';
@@ -32,11 +34,11 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   const chats = createConversations(runtime),
     chatId = randomUUID();
   await chats.create(w.id, w.userId, { chatId, commandId: randomUUID() });
-  async function tool(call, sources = []) {
+  async function tool(call, sources = [], text = 'Tidy these up.') {
     const sent = await chats.send(w.id, w.userId, chatId, {
       messageId: randomUUID(),
       commandId: randomUUID(),
-      parts: [{ kind: 'text', text: 'Tidy these up.' }],
+      parts: [{ kind: 'text', text }],
     });
     let output;
     const executor = createConversationExecutor(runtime, async ({ executeTool }) => {
@@ -44,7 +46,15 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         await executeTool(
           call.tool,
           false,
-          context => createChatTools(context.runtime).invokeWithSources(context, call),
+          context =>
+            createChatTools(
+              context.runtime,
+              call.tool.startsWith('agents.')
+                ? {
+                    privateBud: { link: async (_, kind, id) => `/test/${kind}/${id}` },
+                  }
+                : {},
+            ).invokeWithSources(context, call),
           sources,
           call,
         )
@@ -95,6 +105,11 @@ test('chat archives and restores agents only after the human approves one card',
   const archive = await tool({ tool: 'agents.archive', agentIds: [first.agentId, second.agentId] }, [
     { kind: 'agent-definition', agentId: first.agentId, revision },
   ]);
+  assert.equal(archive.status, 'review-required');
+  assert.equal(
+    (await tool({ tool: 'drafts.decide', draftId: archive.draftId, decision: 'save' }, [], 'Save it.')).error,
+    'card-required',
+  );
   const card = await drafts.read(w.id, w.userId, chatId, archive.draftId);
   assert.equal(card.proposal.kind, 'agent-archive');
   assert.deepEqual(
@@ -106,9 +121,28 @@ test('chat archives and restores agents only after the human approves one card',
 
   assert.equal((await approve(archive)).status, 'saved');
   assert.equal((await drafts.read(w.id, w.userId, chatId, archive.draftId)).outcome.kind, 'agent-archive');
+  const evidence = await withHuman(runtime, w.id, w.userId, 'read', (tx, actor) =>
+    requirePlanEvidence(
+      tx,
+      actor,
+      { chatId, starterMembershipId: w.membershipId },
+      [{ callId: archive.draftId }],
+      false,
+    ),
+  );
+  assert.ok(evidence.some(source => source.kind === 'agent-definition' && source.agentId === first.agentId));
   assert.ok(!(await ids()).includes(first.agentId) && !(await ids()).includes(second.agentId));
   const archived = await tool({ tool: 'agents.list', archived: true });
   assert.deepEqual(archived.agents.map(item => item.id).sort(), [first.agentId, second.agentId].sort());
+  assert.deepEqual(await tool({ tool: 'agents.read', agentId: first.agentId }), {
+    id: first.agentId,
+    archived: true,
+  });
+  assert.deepEqual(await agents.home(w.id, w.userId, second.agentId), {
+    id: second.agentId,
+    name: 'Lead triage',
+    archived: true,
+  });
   const kept = (
     await db.platform.query(
       `SELECT owning_team_id IS NOT NULL AS team, enabled, (SELECT count(*)::int FROM ${table('tf_agent_activations')} x WHERE x.agent_id=a.id AND x.revoked_at IS NULL) AS live FROM ${table('tf_agents')} a WHERE id=$1`,
@@ -119,6 +153,11 @@ test('chat archives and restores agents only after the human approves one card',
   assert.equal((await tool({ tool: 'agents.archive', agentIds: [first.agentId] })).error, 'agent-archived');
 
   const restore = await tool({ tool: 'agents.restore', agentIds: [first.agentId] });
+  assert.equal(restore.status, 'review-required');
+  assert.equal(
+    (await tool({ tool: 'drafts.decide', draftId: restore.draftId, decision: 'save' }, [], 'Save it.')).error,
+    'card-required',
+  );
   assert.ok(!(await ids()).includes(first.agentId), 'proposing a restore changes nothing');
   assert.equal((await approve(restore)).status, 'saved');
   assert.ok((await ids()).includes(first.agentId));

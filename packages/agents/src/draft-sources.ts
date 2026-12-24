@@ -20,6 +20,27 @@ import { requirePersonalDefinitionSources } from './personal-definition-sources.
 import { requireNoMcpDerived } from '@tulipfarm/access';
 import { pinnedLearning } from './learning-rollout.ts';
 
+export async function archivedEvidenceTargets(
+  tx: AgentTransaction,
+  actor: HumanActor,
+  chatId: string,
+  sources: readonly SourceDependency[],
+) {
+  const ids = sources.flatMap(source => (source.kind === 'agent-definition' ? [source.agentId] : []));
+  if (!ids.length) return;
+  const { rows } = await tx.client.query<{ id: string }>(
+    `SELECT g.id FROM ${relation(tx, 'tf_chat_authoring_drafts')} d
+     JOIN ${relation(tx, 'tf_chat_authoring_decisions')} a ON a.draft_id=d.id AND a.membership_id=d.membership_id
+     JOIN ${relation(tx, 'tf_agents')} g ON g.id=ANY($1::uuid[]) AND g.archived_at IS NOT NULL
+     WHERE d.conversation_id=$2 AND d.membership_id=$3 AND d.user_id=$4
+       AND d.proposal->>'kind'='agent-archive' AND a.outcome->>'kind'='agent-archive'
+       AND d.proposal->'input'->'agents' @> jsonb_build_array(jsonb_build_object('id',g.id))
+       AND a.outcome->'agentIds' ? g.id::text`,
+    [ids, chatId, actor.membershipId, actor.userId],
+  );
+  return new Set(rows.map(row => row.id));
+}
+
 export async function requireDraftSources(
   tx: AgentTransaction,
   actor: HumanActor,

@@ -46,7 +46,14 @@ import { useConversationList } from '@/features/chat/queries';
 import type { ConversationApi } from '@/features/chat/conversation-api';
 import { AgentArchive, AgentDelete } from '@/features/agents/delete';
 import { AgentActivations } from '@/features/agents/activations';
-import { useAgentApi, useAgents, useAgentDetail, useAgentPage, useAgentPolicy } from '@/features/agents/queries';
+import {
+  agentKeys,
+  useAgentApi,
+  useAgents,
+  useAgentDetail,
+  useAgentPage,
+  useAgentPolicy,
+} from '@/features/agents/queries';
 import { Disclosure } from '@/components/disclosure';
 import { AgentSlackChannel } from '@/features/agents/slack-channel';
 import { useCatalogNavigation } from '@/lib/use-catalog-navigation';
@@ -547,15 +554,13 @@ function AgentChatHome({
 }) {
   const api = useAgentApi(workspaceId);
   const navigate = useNavigate();
-  const [snapshot, setSnapshot] = useState<{ context: AgentContext; detail: AgentDetail | null } | null>(null);
-  const read = useAgentPage(api, id, false);
-  if (
-    read.state.kind === 'ready' &&
-    (snapshot?.context !== read.state.data.context || snapshot?.detail !== read.state.data.detail)
-  )
-    setSnapshot(read.state.data);
+  const read = useFeatureRead({
+    key: [...agentKeys.detail(id), 'home'],
+    load: signal => api.home(id, signal),
+  });
   const ready = read.state.kind === 'ready';
-  const detail = snapshot?.detail ?? null;
+  const home = read.state.kind === 'ready' ? read.state.data : null;
+  const detail = home && !('archived' in home) ? home : null;
   const can = (capability: string) => !!detail?.capabilities.includes(capability);
   const editable = !!detail && canEditAgent(detail.capabilities);
   const policy = useAgentPolicy(api, id, ready && can('manage'));
@@ -633,7 +638,8 @@ function AgentChatHome({
           label: 'Back to agents',
           link: <Link to="/$workspaceSlug/agents" params={{ workspaceSlug: slug }} />,
         }}
-        title={ready && detail ? detail.name : 'Agent'}
+        title={home?.name ?? 'Agent'}
+        description={home && 'archived' in home ? 'Archived' : undefined}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {ready && detail && can('invoke') && (

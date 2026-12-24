@@ -8,6 +8,7 @@ import { settleCredits } from '@tulipfarm/workspace-storage/credits';
 import { fixture, loadPlatformBaseline } from '../../workspace-storage/test/integration/fixture.ts';
 import { createConversations } from '@tulipfarm/conversations';
 import { createAgentPlans, resumeOwnerEndedPlans } from '../src/plans.ts';
+import { conversationPlanning } from '../src/tools-catalog.ts';
 import {
   coordinatorAdmission,
   createPlanRuntime,
@@ -111,6 +112,19 @@ test(
       turnId,
     );
     const old = await receipt('agents.read', { active: true });
+    const fence = { workspaceId: w.id, conversationId: chatId, turnId, generation: 0, epoch: 1 };
+    const archive = () =>
+      runtime.transaction(w.id, coordinator.compatibility, tx =>
+        coordinatorAdmission(tx, fence, { tool: 'agents.archive', requiresClaim: true }),
+      );
+    await assert.rejects(archive(), /plan-claim-required/);
+    const api = method =>
+      runtime.transaction(w.id, coordinator.compatibility, tx =>
+        conversationPlanning.authorizeTool(tx, fence, 'api.request', randomUUID(), { tool: 'api.request', method }),
+      );
+    await api('GET');
+    await api('HEAD');
+    await assert.rejects(api('POST'), /plan-claim-required/);
     const claimOrigin = await origin('plans.claim');
     const command = { planId: created.id, task: 'setup', expectedVersion: 0 };
     const claimed = await coordinator.claimCoordinator(w.id, w.userId, claimOrigin, command);
@@ -123,7 +137,7 @@ test(
       coordinator.claimCoordinator(w.id, w.userId, { ...claimOrigin, epoch: 2 }, command),
       AccessDenied,
     );
-    const fence = { workspaceId: w.id, conversationId: chatId, turnId, generation: 0, epoch: 1 };
+    assert.equal(await archive(), claimed.attemptId);
     const admission = reserve =>
       runtime.transaction(w.id, coordinator.compatibility, tx => coordinatorAdmission(tx, fence, { reserve }));
     assert.equal(
@@ -229,6 +243,7 @@ test(
     let view = await plans.read(w.id, w.userId, created.id);
     assert.equal(view.tasks.find(task => task.key === 'setup').state, 'waiting-approval');
     assert.equal(view.outcome, 'waiting');
+    await assert.rejects(archive(), /plan-claim-required/);
     assert.equal(
       (
         await db.platform.query(`SELECT status FROM ${table('tf_agent_plan_attempts')} WHERE id=$1`, [
@@ -323,14 +338,34 @@ test(
       }),
       /planning-evidence/,
     );
-    await coordinator.reportCoordinator(w.id, w.userId, await origin('plans.report'), {
+    const finalReport = {
       planId: created.id,
-      attemptId: verify.attemptId,
+      attemptId: randomUUID(),
       report: {
         ...report(finalEvidence),
         requirements: [{ key: 'active', outcome: 'passed', evidence: [finalEvidence] }],
       },
-    });
+    };
+    await assert.rejects(
+      coordinator.reportCoordinator(w.id, w.userId, await origin('plans.report'), finalReport),
+      AccessDenied,
+    );
+    await db.platform.query(
+      `UPDATE ${table('tf_conversation_execution_steps')} SET plan_attempt_id=$1 WHERE call_id=$2`,
+      [verify.attemptId, finalEvidence.callId],
+    );
+    await assert.rejects(
+      coordinator.reportCoordinator(w.id, w.userId, await origin('plans.report'), {
+        ...finalReport,
+        attemptId: resumedClaim.attemptId,
+      }),
+      AccessDenied,
+    );
+    const finalOrigin = await origin('plans.report');
+    const completed = await coordinator.reportCoordinator(w.id, w.userId, finalOrigin, finalReport);
+    assert.equal(completed.attemptId, verify.attemptId);
+    assert.equal(completed.lifecycle, 'completed');
+    assert.deepEqual(await coordinator.reportCoordinator(w.id, w.userId, finalOrigin, finalReport), completed);
     view = await plans.read(w.id, w.userId, created.id);
     assert.equal(view.lifecycle, 'completed');
     assert.equal(view.counts.completed, 2);
@@ -644,6 +679,161 @@ test(
     assert.equal((await read()).pause, 'starter');
   },
 );
+
+test('archive continuation retires a failed read only with a matching durable decision', async t => {
+  const db = await fixture();
+  t.after(() => db.close());
+  await loadPlatformBaseline(db.platform);
+  const w = await db.create(await workspaceTableMigrations());
+  const runtime = createWorkspaceRuntime({
+    replicaCount: 1,
+    reservedConnections: 2,
+    databaseConnectionBudget: 20,
+    resolveCredential: async () => ({ workspaceId: w.id, generation: 1, connectionString: db.login(w) }),
+  });
+  t.after(() => runtime.close());
+  for (const scenario of ['completed list', 'later call', 'new generation', 'unrelated failure', 'blocked list']) {
+    await t.test(scenario, () => archiveScenario(scenario, db, w, runtime));
+  }
+});
+
+async function archiveScenario(scenario: string, db, w, runtime) {
+  const table = name => `"${w.names.schema}".${name}`;
+  const conversations = createConversations(runtime);
+  const chatId = randomUUID();
+  await conversations.create(w.id, w.userId, { chatId, commandId: randomUUID() });
+  const { turnId } = await conversations.send(w.id, w.userId, chatId, {
+    commandId: randomUUID(),
+    messageId: randomUUID(),
+    parts: [{ kind: 'text', text: 'Archive the agent after review.' }],
+  });
+  const query = (sql, args) => db.platform.query(sql, args);
+  await query(
+    `UPDATE ${table('tf_conversation_turns')} SET status='processing',attempt_epoch=1,lease_until=clock_timestamp()+interval '60 seconds' WHERE id=$1`,
+    [turnId],
+  );
+  const plans = createAgentPlans(runtime);
+  const coordinator = createPlanRuntime(runtime);
+  const plan = await plans.create(
+    w.id,
+    w.userId,
+    chatId,
+    randomUUID(),
+    {
+      title: 'Archive the agent',
+      budget: { toolCalls: 20, activeMilliseconds: 60000, credits: 10 },
+      planning: {
+        requirements: [{ key: 'archived', description: 'Agent archived', tasks: ['archive'] }],
+        prerequisites: [],
+        verificationTask: 'verify',
+      },
+      tasks: [
+        { key: 'archive', title: 'Archive agent', criteria: ['Archived'], assignee: { kind: 'coordinator' } },
+        {
+          key: 'verify',
+          title: 'Verify archive',
+          criteria: ['No longer active'],
+          dependsOn: ['archive'],
+          assignee: { kind: 'coordinator' },
+        },
+      ],
+    },
+    turnId,
+  );
+  const record = async (sequence, tool, status = 'completed') => {
+    const callId = randomUUID();
+    await query(
+      `INSERT INTO ${table('tf_conversation_tool_calls')} (id,conversation_id,turn_id,sequence,tool,status) VALUES ($1,$2,$3,$4,$5,$6)`,
+      [callId, chatId, turnId, sequence, tool, status],
+    );
+    await query(
+      `INSERT INTO ${table('tf_conversation_execution_steps')} (call_id,turn_id,call,sources,output) VALUES ($1,$2,$3,'[]',$4)`,
+      [callId, turnId, { tool }, { result: { status: 'review-required' }, sources: [] }],
+    );
+    return { conversationId: chatId, turnId, generation: 0, epoch: 1, callId };
+  };
+  const claim = await coordinator.claimCoordinator(w.id, w.userId, await record(1, 'plans.claim'), {
+    planId: plan.id,
+    task: 'archive',
+    expectedVersion: 0,
+  });
+  const { callId } = await record(2, 'agents.archive');
+  const agentId = randomUUID();
+  await query(`UPDATE ${table('tf_conversation_execution_steps')} SET plan_attempt_id=$2 WHERE call_id=$1`, [
+    callId,
+    claim.attemptId,
+  ]);
+  await query(
+    `INSERT INTO ${table('tf_chat_authoring_drafts')} (id,conversation_id,turn_id,membership_id,user_id,proposal,digest,sources) VALUES ($1,$2,$3,$4,$5,$6,$7,'[]')`,
+    [
+      callId,
+      chatId,
+      turnId,
+      w.membershipId,
+      w.userId,
+      { kind: 'agent-archive', targetId: callId, input: { agents: [{ id: agentId, name: 'Helper' }] } },
+      'a'.repeat(64),
+    ],
+  );
+  await coordinator.reportCoordinator(w.id, w.userId, await record(3, 'plans.report'), {
+    planId: plan.id,
+    attemptId: claim.attemptId,
+    report: {
+      outcome: 'waiting-approval',
+      summary: 'Waiting for archive approval.',
+      checks: [{ criterion: 0, outcome: 'waiting-approval', evidence: [{ callId, summary: 'Pending archive.' }] }],
+    },
+  });
+  await record(4, 'agents.list', scenario === 'completed list' ? 'completed' : 'blocked');
+  if (scenario === 'later call') await record(5, 'agents.list');
+  if (scenario === 'new generation')
+    await query(`UPDATE ${table('tf_conversation_turns')} SET generation=generation+1 WHERE id=$1`, [turnId]);
+  if (scenario === 'unrelated failure') {
+    await query(`UPDATE ${table('tf_conversation_turns')} SET status='cancelled',lease_until=NULL WHERE id=$1`, [
+      turnId,
+    ]);
+    const other = await conversations.send(w.id, w.userId, chatId, {
+      commandId: randomUUID(),
+      messageId: randomUUID(),
+      parts: [{ kind: 'text', text: 'Another request.' }],
+    });
+    await query(
+      `UPDATE ${table('tf_conversation_turns')} SET status='failed',error_code='transient-failure' WHERE id=$1`,
+      [other.turnId],
+    );
+  } else {
+    await query(
+      `UPDATE ${table('tf_conversation_turns')} SET status='failed',plan_id=$2,lease_until=NULL,error_code='transient-failure' WHERE id=$1`,
+      [turnId, plan.id],
+    );
+  }
+  const states = async () =>
+    (
+      await query(
+        `SELECT status FROM ${table('tf_conversation_turns')} WHERE conversation_id=$1 ORDER BY accepted_sequence`,
+        [chatId],
+      )
+    ).rows.map(row => row.status);
+  await coordinator.step(w.id, plan.id);
+  const initial = scenario === 'unrelated failure' ? ['cancelled', 'failed'] : ['failed'];
+  assert.deepEqual(await states(), initial);
+  await query(
+    `INSERT INTO ${table('tf_chat_authoring_decisions')} (draft_id,membership_id,command_id,input,outcome) VALUES ($1,$2,$3,'{}',$4)`,
+    [callId, w.membershipId, randomUUID(), { kind: 'agent-archive', agentIds: [agentId] }],
+  );
+  await coordinator.step(w.id, plan.id);
+  const expected = scenario === 'blocked list' ? ['cancelled', 'queued'] : initial;
+  assert.deepEqual(await states(), expected);
+  await coordinator.step(w.id, plan.id);
+  assert.deepEqual(await states(), expected);
+  const dispatch = await query(
+    `SELECT t.plan_id,o.dispatched_at FROM ${table('tf_conversation_turns')} t
+     JOIN ${table('tf_conversation_outbox')} o ON o.turn_id=t.id
+     WHERE t.conversation_id=$1 AND t.status='queued'`,
+    [chatId],
+  );
+  assert.deepEqual(dispatch.rows, scenario === 'blocked list' ? [{ plan_id: plan.id, dispatched_at: null }] : []);
+}
 
 test(
   'resuming a plan cancels its blocking failed turn so the resume reply is dispatched at the head of the queue',

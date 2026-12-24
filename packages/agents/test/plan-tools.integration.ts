@@ -191,6 +191,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.deepEqual(read.result.results, [{ key: 'examples', result: 'Three examples.' }]);
     assert.deepEqual(read.result.withheld, ['pricing']);
     assert.deepEqual(read.sources, [chatSource, chatSource]);
+    assert.equal(read.result.plan.lifecycle, 'active');
 
     let sequence = 1;
     const reply = () =>
@@ -221,7 +222,9 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       turns[otherChat] = id;
     };
     await say('Approved');
-    const draft = (await call(otherChat, { ...outline, execution: 'plan-only' })).result;
+    await say('Make a plan. Do not start it; I will start it myself.');
+    const draft = (await call(otherChat, { ...outline, execution: 'execute' })).result;
+    assert.equal((await call(otherChat, { tool: 'plans.read' })).result.plan.lifecycle, 'draft');
     let version = draft.version;
     const start = async () =>
       (await call(otherChat, { tool: 'plans.start', planId: draft.planId, expectedVersion: version })).result;

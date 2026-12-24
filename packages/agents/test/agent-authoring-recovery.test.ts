@@ -121,6 +121,48 @@ for (const [decision, status] of [
     }
   });
 
+test('activation follows the original setup past definition acceptance without another write', async t => {
+  const setup = {
+    commandId: '33333333-3333-4333-8333-333333333333',
+    agentId,
+    version: 1,
+    digest: 'b'.repeat(64),
+    status: 'preparing',
+    savedRevision: null,
+    activationId: '44444444-4444-4444-8444-444444444444',
+    error: null,
+  };
+  let writes = 0;
+  let reads = 0;
+  const { result } = await replay(
+    t,
+    [
+      { calls: [use('agents.context')] },
+      { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] },
+      { text: 'The agent is being saved.' },
+    ],
+    async call => {
+      if (call.tool === 'agents.context') return context;
+      if (call.tool === 'agents.draft') {
+        writes++;
+        return {
+          decision: 'workspace-policy',
+          status: 'saving',
+          agentId,
+          receipt: { commandId: member, agentId, status: 'accepted', savedRevision: revision },
+          setupReceipt: setup,
+        };
+      }
+      assert.deepEqual(call, { tool: 'agents.status', commandId: setup.commandId, setup: true });
+      return ++reads < 4 ? setup : { ...setup, status: 'active', savedRevision: revision };
+    },
+    { completion: { status: 'waiting', reason: 'The agent is being saved.' } },
+  );
+  assert.match(result.text, /saved and active/i);
+  assert.equal(writes, 1);
+  assert.equal(reads, 4);
+});
+
 test('a matching setup receipt preserves a saved definition when activation is blocked', async t => {
   const setup = {
     commandId: '33333333-3333-4333-8333-333333333333',
@@ -171,6 +213,53 @@ test('a matching setup receipt preserves a saved definition when activation is b
   assert.match(reply(blocked), /instructions were saved, but setup is incomplete/);
   assert.doesNotMatch(reply(blocked), /saved failed|Nothing was changed/);
   assert.doesNotMatch(reply({ ...blocked, commandId: member }), /The agent instructions were saved/);
+});
+
+test('skipping a missing table question ends the lookup without another model request', async t => {
+  const lookup = { tool: 'tables.definitions', name: 'Missing' };
+  const choice = { tool: 'present.choice', prompt: 'Did you mean another table?' };
+  const { result, requests } = await replay(t, [], async () => assert.fail('no further tools'), {
+    builtinSkills: [],
+    priorToolCalls: [lookup, choice],
+    priorToolResults: [
+      { call: lookup, output: { tables: [] } },
+      { call: choice, output: { status: 'cancelled' } },
+    ],
+  });
+  assert.equal(requests.length, 0);
+  assert.match(result.text, /skipped/i);
+  assert.doesNotMatch(result.text, /ran out of steps/i);
+});
+
+test('Skip does not report an earlier miss after a successful table lookup', async t => {
+  const lookup = { tool: 'tables.definitions', name: 'Orders' };
+  const choice = { tool: 'present.choice', prompt: 'Which rows?' };
+  const { result, requests } = await replay(t, [], async () => assert.fail('no further tools'), {
+    builtinSkills: [],
+    priorToolCalls: [lookup, lookup, choice],
+    priorToolResults: [
+      { call: lookup, output: { tables: [] } },
+      { call: lookup, output: { tables: [{ name: 'Orders' }] } },
+      { call: choice, output: { status: 'cancelled' } },
+    ],
+  });
+  assert.equal(requests.length, 0);
+  assert.match(result.text, /skipped/i);
+  assert.doesNotMatch(result.text, /couldn't find|missing table/i);
+});
+
+test('a skipped clarification preserves a confirmed missing-table result', () => {
+  const reply = unfinishedReplyFor([
+    {
+      kind: 'results',
+      results: [
+        { name: 'schema_inspect', output: JSON.stringify({ error: 'table-not-found' }), readOnly: true },
+        { name: 'present_choice', output: JSON.stringify({ status: 'cancelled' }), readOnly: true },
+      ],
+    },
+  ]);
+  assert.match(reply, /no visible table/i);
+  assert.doesNotMatch(reply, /ran out of steps/i);
 });
 
 for (const model of ['grok-4.3', 'Kimi-K2.6'])
@@ -307,6 +396,95 @@ test('a dispatched validation error returns field paths for one repair without r
   );
   assert.equal(result.text, ready);
   assert.equal(attempts, 2);
+});
+
+test('skipping a blocked team choice ends the turn without asking again or saving', async t => {
+  const draft = { tool: 'agents.draft', agent: 'new', input: draftInput() };
+  const choice = { tool: 'present.choice', prompt: "Which team should provide the agent's table access?" };
+  const blocked = {
+    error: 'agent-table-access-unavailable',
+    repairable: true,
+    details: { reason: 'enrolled-team-grant-incompatible' },
+  };
+  const { result, requests } = await replay(t, [], async () => assert.fail('no further tools'), {
+    priorToolCalls: [draft, choice],
+    priorToolResults: [
+      { call: draft, output: blocked },
+      { call: choice, output: { status: 'cancelled' } },
+    ],
+  });
+  assert.equal(requests.length, 0);
+  assert.match(result.text, /skipped/i);
+});
+
+test('matching enrollment resumes the exact blocked draft without asking the model to retry', async t => {
+  const input = draftInput();
+  input.setup.enrollment = [member];
+  const draft = { tool: 'agents.draft', agent: 'new', input };
+  const teams = [
+    { id: member, name: 'Operations' },
+    { id: agentId, name: 'Admin' },
+  ];
+  const choice = {
+    tool: 'present.choice',
+    prompt: "Which team should provide the agent's table access?",
+    choices: teams.map(team => ({ id: team.id, label: team.name })),
+    searchable: false,
+  };
+  const blocked = {
+    error: 'agent-table-access-unavailable',
+    repairable: true,
+    details: { reason: 'enrolled-team-grant-incompatible', compatibleTeams: teams },
+  };
+  const calls = [];
+  const { result, requests } = await replay(
+    t,
+    [],
+    async call => {
+      calls.push(call);
+      return receipt;
+    },
+    {
+      priorToolCalls: [draft, choice],
+      priorToolResults: [
+        { call: draft, output: blocked },
+        { call: choice, output: { status: 'answered', answer: { kind: 'choices', choiceIds: [member] } } },
+      ],
+    },
+  );
+  assert.deepEqual(calls, [draft]);
+  assert.equal(requests.length, 0);
+  assert.match(result.text, /review/i);
+});
+
+test('ambiguous agent enrollment presents the compatible teams without selecting one', async t => {
+  const calls = [];
+  const teams = [
+    { id: 'admin', name: 'Admin' },
+    { id: 'ops', name: 'Operations' },
+  ];
+  await replay(
+    t,
+    [{ calls: [use('agents.context')] }, { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] }],
+    async call => {
+      calls.push(call);
+      if (call.tool === 'agents.context') return context;
+      if (call.tool === 'present.choice') return { status: 'cancelled' };
+      return {
+        error: 'agent-table-access-unavailable',
+        repairable: true,
+        details: { reason: 'enrolled-team-grant-incompatible', compatibleTeams: teams },
+      };
+    },
+  );
+  assert.deepEqual(
+    calls.map(call => call.tool),
+    ['agents.context', 'agents.draft', 'present.choice'],
+  );
+  assert.deepEqual(
+    calls.at(-1).choices,
+    teams.map(team => ({ id: team.id, label: team.name })),
+  );
 });
 
 for (const error of ['agent-table-access-unavailable', 'agent-team-assignment-required', 'draft-stale'])

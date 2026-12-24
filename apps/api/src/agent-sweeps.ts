@@ -64,7 +64,11 @@ export function registerAgentSweeps(app: FastifyInstance, pool: Pool, { setup, c
         try {
           for (const command of await setup.pending(row.workspace_id)) {
             if (stopped()) return;
-            await setup.advance(row.workspace_id, command.user_id, command.id);
+            try {
+              await setup.advance(row.workspace_id, command.user_id, command.id);
+            } catch {
+              app.log.error({ workspaceId: row.workspace_id, commandId: command.id }, 'Agent setup will retry');
+            }
           }
         } catch {
           app.log.error({ workspaceId: row.workspace_id }, 'Agent setup will retry');

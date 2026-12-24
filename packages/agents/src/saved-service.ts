@@ -22,7 +22,7 @@ import {
   replaceAgentActivationSchema,
   savedAgentSchema,
 } from './saved-contracts.ts';
-import { requireAgentPermission, withHuman } from './saved-policy.ts';
+import { archivedAgent, requireAgentPermission, withHuman } from './saved-policy.ts';
 export { requireAgentPermission } from './saved-policy.ts';
 import { createAgentStore, currentActivation, relation, type AgentStorage, type AgentTransaction } from './store.ts';
 import { visiblePage } from './visible-page.ts';
@@ -137,6 +137,12 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
     });
   }
 
+  async function home(workspaceId: string, user: string, agentId: string) {
+    const archived = await withHuman(runtime, workspaceId, user, 'read', (tx, actor) =>
+      archivedAgent(tx, actor, uuidSchema.parse(agentId)),
+    );
+    return archived ?? detail(workspaceId, user, agentId);
+  }
   async function detail(workspaceId: string, user: string, agentIdInput: string) {
     if (!readProjection) throw new AgentError('projection-reader-unavailable', 503);
     const agentId = uuidSchema.parse(agentIdInput);
@@ -546,6 +552,7 @@ export function createSavedAgentService(runtime: AgentStorage, readProjection?: 
     list,
     recent,
     detail,
+    home,
     context,
     sharingCandidates,
     policy,
