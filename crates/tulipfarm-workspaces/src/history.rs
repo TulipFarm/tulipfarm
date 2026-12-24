@@ -183,6 +183,13 @@ enum Part {
     CodeSession {
         session_id: Uuid,
     },
+    Layout {
+        text: String,
+        layout: Value,
+    },
+    LayoutAction {
+        action: Value,
+    },
 }
 
 fn clean(text: String) -> String {
@@ -205,6 +212,7 @@ fn part(p: &Value, assistant: bool) -> Option<Part> {
     let text = || p["text"].as_str().map(String::from);
     let id = |k: &str| Uuid::parse_str(p[k].as_str()?).ok();
     let string = |k: &str| p[k].as_str().map(String::from);
+    let object = |k: &str| p[k].is_object().then(|| p[k].clone());
     Some(match p["kind"].as_str()? {
         "text" => Part::Text {
             text: if assistant { clean(text()?) } else { text()? },
@@ -273,6 +281,18 @@ fn part(p: &Value, assistant: bool) -> Option<Part> {
         "code-session" => Part::CodeSession {
             session_id: id("code_session_id")?,
         },
+        "layout" => Part::Layout {
+            text: text()?,
+            layout: object("layout")?,
+        },
+        "layout-action" => {
+            let mut action = object("layout_action")?;
+            action
+                .as_object_mut()?
+                .entry("context")
+                .or_insert_with(|| serde_json::json!({}));
+            Part::LayoutAction { action }
+        }
         _ => return None,
     })
 }

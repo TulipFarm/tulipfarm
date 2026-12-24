@@ -718,8 +718,13 @@ test('the public listener owns conversation reads and matches Fastify history', 
       assert.equal(value, '');
       return;
     }
-    const data = JSON.parse(value);
-    assert.deepEqual(data, JSON.parse(body));
+    const [data, reference] = [value, body].map(text => JSON.parse(text));
+    if (data.messages?.some((m: any) => m.parts.some((p: any) => p.kind.startsWith('layout')))) {
+      const page = value.replace(/,"digest":"[a-f0-9]{64}"\}$/, '}');
+      assert.equal(data.digest, createHash('sha256').update(page).digest('hex'));
+      data.digest = reference.digest;
+    }
+    assert.deepEqual(data, reference);
     return data;
   }
   const chats = table('tf_conversations');
@@ -909,6 +914,84 @@ test('the public listener owns conversation reads and matches Fastify history', 
   assert.equal(metadata.pinned, true);
   assert.equal((await compare(messages)).nextBefore, 4);
   for (const before of ['52', '1', '2147483647']) await compare(`${messages}?before=${before}`);
+  {
+    const parts = table('tf_conversation_parts');
+    const at = `conversation_id=$1 AND message_id=(SELECT id FROM ${table('tf_conversation_messages')} WHERE conversation_id=$1 AND sequence=$2)`;
+    const saved = (
+      await db.platform.query(`SELECT message_id,text FROM ${parts} WHERE ${at.replace('$2', '52')}`, [chat])
+    ).rows[0];
+    const createSurface = {
+      surfaceId: saved.message_id,
+      catalogId: 'sprout/basic@2',
+      components: [
+        { id: 'root', component: 'Column', children: ['plan', 'go'] },
+        {
+          id: 'plan',
+          component: 'Embed',
+          '@catalogId': 'tulipfarm/chat@2',
+          ref: { kind: 'plan', planId: randomUUID() },
+        },
+        {
+          id: 'go',
+          component: 'Button',
+          text: 'Go 🌷',
+          '@accessibility': { label: 'Go' },
+          action: {
+            event: {
+              name: 'go',
+              context: { zebra: 1, a: 1.5, big: 1e21, 10: true, 2: null, nested: { b: 2, a: [1] } },
+            },
+          },
+        },
+      ],
+      dataModel: { zebra: [1, 0.1, -0], a: { second: 2, first: 'one' } },
+    };
+    const layout = {
+      protocol: 'a2ui/1.0',
+      placement: 'chat',
+      title: 'Plan saved',
+      summary: 'Draft plan saved, not started.',
+      messages: [
+        { version: '1.0', createSurface },
+        { version: '1.0', updateDataModel: { surfaceId: saved.message_id, path: '/a', value: { longer: 1, b: 2 } } },
+      ],
+      slack: { blocks: [{ type: 'section', text: { type: 'mrkdwn', text: 'Plan' } }] },
+    };
+    for (const value of [layout, { ...layout, slack: undefined, notice: 'layout-failed' }]) {
+      await db.platform.query(`UPDATE ${parts} SET kind='layout',text=$3,layout=$4 WHERE ${at}`, [
+        chat,
+        52,
+        'Draft plan saved, not started.\n\n[plan]',
+        JSON.stringify(value),
+      ]);
+      const shown = (await compare(messages)).messages.at(-2).parts[0];
+      assert.deepEqual(shown.layout, JSON.parse(JSON.stringify(value)));
+    }
+    for (const extra of [
+      {},
+      { context: { zebra: 1, a: 'x' } },
+      { context: { zebra: 1, a: 'x' }, labels: { zebra: 'Zebra', a: 'A' } },
+    ]) {
+      const action = {
+        messageId: saved.message_id,
+        name: 'go',
+        sourceComponentId: 'go',
+        ...extra,
+      };
+      await db.platform.query(`UPDATE ${parts} SET kind='layout-action',text=NULL,layout_action=$3 WHERE ${at}`, [
+        chat,
+        53,
+        JSON.stringify(action),
+      ]);
+      const shown = (await compare(messages)).messages.at(-1).parts[0];
+      assert.deepEqual(shown, { kind: 'layout-action', action: { context: {}, ...action } });
+    }
+    await db.platform.query(`UPDATE ${parts} SET kind='text',text=$3,layout=NULL WHERE ${at}`, [chat, 52, saved.text]);
+    await db.platform.query(`UPDATE ${parts} SET kind='text',text='hello 🌷',layout_action=NULL WHERE ${at}`, [
+      chat,
+      53,
+    ]);
+  }
   for (const before of ['bad', '0', '01', '2147483648', '2&before=3'])
     await compare(`${messages}?before=${before}`, 400);
   {
