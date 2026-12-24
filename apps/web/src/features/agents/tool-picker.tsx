@@ -441,6 +441,11 @@ export function AgentToolPicker({
                                 </Button>
                               )}
                             </div>
+                            {app.key === 'tables' && app.change.length > 0 && (
+                              <p className="text-sm text-muted-foreground">
+                                In agent runs, row changes are saved right away without a review.
+                              </p>
+                            )}
                             <CustomActions
                               app={{ ...app, read: reads, change: changes }}
                               value={value}

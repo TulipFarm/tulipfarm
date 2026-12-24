@@ -27,8 +27,6 @@ test('first pages of panels persist; later pages, filters and cursors stay memor
   assert.equal(saved(runs({ status: 'failed', triggerId: null, pages: 1 })), null);
   assert.equal(saved(['tasks', 'detail', id, 'history', { after: -1 }]), 'task-history');
   assert.equal(saved(['tasks', 'detail', id, 'history', { after: 40 }]), null);
-  assert.equal(saved(['tasks', 'detail', id, 'proposals', 'list', { after: null }]), 'task-proposals');
-  assert.equal(saved(['tasks', 'detail', id, 'proposals', 'list', { after: 'cursor' }]), null);
   assert.equal(saved(['skills', id, 'history', 'revision', 0]), 'skill-history');
   assert.equal(saved(['skills', id, 'history', 'revision', 20]), null);
   assert.equal(saved(['models', 'membership']), null);

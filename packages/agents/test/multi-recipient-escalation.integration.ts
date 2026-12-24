@@ -11,6 +11,7 @@ import { setTaskSharing } from '@tulipfarm/tables/task-privacy';
 import { fixture, loadPlatformBaseline } from '../../workspace-storage/test/integration/fixture.ts';
 import { createRowAssignments } from '../src/row-assignments.ts';
 import { createTaskClarifications } from '../src/task-clarifications.ts';
+import { formatTaskKey } from '@tulipfarm/tables/task-keys';
 import { createAgentTasks } from '../src/tasks.ts';
 
 test('multi-recipient escalation notifies both founders, lets non-sponsor founder answer & resume, denies third member, and resolves sibling inbox items', async t => {
@@ -108,6 +109,8 @@ test('multi-recipient escalation notifies both founders, lets non-sponsor founde
     },
   });
 
+  const [{ number }] = await query(`SELECT number FROM ${s}.tf_task_keys WHERE row_id=$1`, [row.id]);
+  const taskKey = formatTaskKey(Number(number));
   await runtime.transaction(workspace.id, commonCompatibility, tx =>
     setTaskSharing(tx, {
       tableId,
@@ -160,8 +163,24 @@ test('multi-recipient escalation notifies both founders, lets non-sponsor founde
     `INSERT INTO ${s}.tf_agent_task_messages(task_id,sequence,generation,role,text,sources) VALUES($1,1,0,'agent',$2,'[]')`,
     [createdTaskId, replyText],
   );
-  await query(`UPDATE ${s}.tf_agent_tasks SET status='completed' WHERE id=$1`, [createdTaskId]);
+  await query(`UPDATE ${s}.tf_agent_tasks SET status='completed',limits=$2 WHERE id=$1`, [
+    createdTaskId,
+    JSON.stringify({ toolCalls: 100, activeMilliseconds: 300000, credits: 100 }),
+  ]);
+  const tasks = createAgentTasks(runtime);
+  const run = () => tasks.read(workspace.id, founder1.userId, createdTaskId);
+  const question = { taskKey, tableId, rowId: row.id };
+  assert.deepEqual((await run()).question, question, 'the run waits as soon as it asks');
   await engine.step(workspace.id);
+  assert.deepEqual((await run()).question, question, 'the run waits while the form is open');
+  await query(`DELETE FROM ${s}.tf_task_keys WHERE row_id=$1`, [row.id]);
+  assert.deepEqual((await run()).question, { ...question, taskKey: null }, 'a row without a key can still be found');
+  assert.equal((await run()).status, 'completed');
+  const { messages } = await tasks.history(workspace.id, founder1.userId, createdTaskId);
+  assert.equal(
+    messages.at(-1).text,
+    'OUTCOME: waiting\nREASON: Need founder approval on refund amount\n\n**Approve refund**\n\nCustomer requested a full refund.\n\n- Decision',
+  );
 
   const openInbox = await query(
     `SELECT membership_id, kind, resolved_at FROM ${s}.tf_inbox_items WHERE row_id = $1 ORDER BY membership_id`,
@@ -190,6 +209,7 @@ test('multi-recipient escalation notifies both founders, lets non-sponsor founde
     'web',
   );
   assert.equal(answered.status, 'answered');
+  assert.equal((await run()).question, undefined, 'an answered run no longer waits');
   const [{ run_state: stateAfterAnswer }] = await query(
     `SELECT run_state FROM ${s}.tf_row_assignments WHERE row_id = $1`,
     [row.id],
@@ -210,7 +230,6 @@ test('multi-recipient escalation notifies both founders, lets non-sponsor founde
     'All sibling Inbox items should be resolved once answered',
   );
 
-  const tasks = createAgentTasks(runtime);
   const waitingTaskId = randomUUID();
   const flowId = randomUUID();
   await query(

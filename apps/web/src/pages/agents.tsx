@@ -33,6 +33,7 @@ import { AgentEditor } from '@/features/agents/editor';
 import { AgentPolicy } from '@/features/agents/policy';
 import { RepositoryAccess } from '@/features/agents/repository-access';
 import { AgentTriggerWorkflows } from '@/features/agents/agent-workflows';
+import { useAgentSetupDraft } from '@/features/agents/setup-draft';
 import { AgentTriggersBar } from '@/features/agents/agent-triggers-bar';
 import { AgentEvals } from '@/features/agents/evals';
 import { AgentLessons } from '@/features/agents/lessons';
@@ -64,8 +65,7 @@ import { Badge } from '@tulipfarm/sprout/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@tulipfarm/sprout/tabs';
 import { AgentBuilder } from '@/features/agents/builder';
 import { continueChatDraft, useBuilderInitial } from '@/features/agents/builder-initial';
-import { useFeatureRead } from '@/lib/query';
-import { failedWrite, TableRequestError, type WriteState } from '@/features/tables/request-state';
+import { failedWrite, type WriteState } from '@/features/tables/request-state';
 
 export function AgentsPage() {
   const { workspace, user } = workspaceRoute.useRouteContext();
@@ -603,7 +603,7 @@ function AgentChatHome({
                 title: 'Execution is turned off',
                 description: 'Turn execution on before starting a new conversation with this agent.',
                 action: editable
-                  ? { label: 'Turn on execution', tab: 'access' as const, target: 'agent-policy' }
+                  ? { label: 'Turn on execution', tab: 'execution' as const, target: 'agent-enable-execution' }
                   : undefined,
               }
             : null;
@@ -849,6 +849,8 @@ function AgentEditWorkspace({
     );
   };
 
+  const policy = useAgentPolicy(api, id, ready && can('manage'));
+  const policyLoaded = policy.state.kind === 'ready';
   useEffect(() => {
     if (!ready || !window.location.hash) return;
     const target = window.location.hash.slice(1);
@@ -857,9 +859,8 @@ function AgentEditWorkspace({
       if (document.getElementById(target)) jumpTo(target);
     });
     return () => cancelAnimationFrame(frame);
-  }, [ready, active]);
+  }, [ready, active, policyLoaded]);
 
-  const policy = useAgentPolicy(api, id, ready && can('manage'));
   const execution: ExecutionCheck = !can('manage')
     ? 'hidden'
     : policy.state.kind === 'ready'
@@ -1232,17 +1233,7 @@ function AgentEditWorkspace({
 }
 
 function ContinueAgentSetup({ api, id, slug }: { api: ReturnType<typeof agentApi>; id: string; slug: string }) {
-  const read = useFeatureRead({
-    key: ['agents', 'setup-draft', id],
-    load: async signal => {
-      try {
-        return await api.setupDraft(id, signal);
-      } catch (error) {
-        if (error instanceof TableRequestError && error.code === 'setup-draft-not-found') return null;
-        throw error;
-      }
-    },
-  });
+  const read = useAgentSetupDraft(api, id);
   return (
     <AgentRead state={read.state} refresh={read.refresh}>
       {draft =>

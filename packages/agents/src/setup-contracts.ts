@@ -4,6 +4,8 @@ import { agentDefinitionSchema, definitionRevisionSchema, scopeSchema, taskLimit
 import { agentPolicySchema, soulRevisionSchema } from './saved-contracts.ts';
 import { agentTaskLimitsSchema, triggerVariantSchema, type TriggerVariant } from '@tulipfarm/workflows/contracts';
 
+export const agentTriggerMinimumMinutes = 30;
+
 export function tableAccessEnrollment(
   teams: readonly {
     id: string;

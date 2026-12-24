@@ -21,6 +21,7 @@ import { createModelRouteHealth } from '../src/model-health.ts';
 import { createTaskApprovals, createTaskApprovalDecision } from '../src/task-approvals.ts';
 import { createAgentExecutor } from '../src/executor.ts';
 import { savedTaskAgent } from './task-fixture.ts';
+import { storeTaskProposal } from './stored-proposal-fixture.ts';
 import { createAuth } from '../../../apps/api/dist/auth.js';
 import { encryptCredential } from '../../workspaces/src/credentials.ts';
 import { nativeReply, useCall } from './native-fixture.ts';
@@ -80,6 +81,8 @@ test(
       INTEGRATION_CREDENTIAL_KEY: '33'.repeat(32),
       EMAIL_DELIVERY_KEY_ID: 'test',
       EMAIL_DELIVERY_KEY: '44'.repeat(32),
+      MODEL_CATALOG: modelCatalogOf(['claude-opus']),
+      ANTHROPIC_API_KEY: 'synthetic-only',
     };
     const db = await fixture();
     let runtime, identity, provider, connection;
@@ -160,11 +163,14 @@ test(
       true,
     );
     assert.deepEqual(await createTaskProgress(runtime)(w.id, randomUUID()), { kind: 'terminal' });
+    await db.platform.query(`UPDATE ${table('tf_action_review')} SET mode='legacy' WHERE id=1`);
     await db.platform.query(`INSERT INTO ${table('tf_memberships')} (id,user_id,role) VALUES ($1,$2,'member')`, [
       member,
       user,
     ]);
-    const agent = await savedTaskAgent(db, w, runtime, user, member, [], ['rows.get', 'rows.update']);
+    const agent = await savedTaskAgent(db, w, runtime, user, member, [], ['rows.get', 'rows.update'], undefined, {
+      escalationPolicy: { rules: 'Escalate when the owner has to answer first.' },
+    });
     const name = textField(),
       fieldId = name.id,
       recordId = randomUUID(),
@@ -211,7 +217,8 @@ test(
       values: { [fieldId]: text('Alice') },
     };
     const requests = [],
-      requestTimes = [];
+      requestTimes = [],
+      questions = new Set();
     let choose = async context =>
       context.results.length
         ? { kind: 'answer', text: 'PRIVATE_COMPLETION_CANARY' }
@@ -220,16 +227,19 @@ test(
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks));
+      if (request.url === '/decisions') {
+        const escalate = { noul: questions.has(body.state.agentOutput) ? 1 : 0, confidence: 1 };
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ answers: body.questions.escalate ? { escalate } : {} }));
+        return;
+      }
       const context = JSON.parse(body.messages.at(-1).content);
       requests.push(context);
       requestTimes.push(performance.now());
       const decision = await choose(context);
+      if (decision.kind === 'clarify') questions.add(decision.text);
       const selected =
-        decision.kind === 'tool'
-          ? { calls: [useCall(decision.call, decision.text)] }
-          : decision.kind === 'propose'
-            ? { calls: decision.calls.map(call => useCall(call, decision.text)) }
-            : { text: decision.text };
+        decision.kind === 'tool' ? { calls: [useCall(decision.call, decision.text)] } : { text: decision.text };
       const result = nativeReply('anthropic', selected);
       result.model = body.model;
       result.usage = { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
@@ -281,12 +291,16 @@ test(
           PATH: originalEnv.PATH,
           MODEL_CATALOG: modelCatalogOf(['claude-opus']),
           ANTHROPIC_API_KEY: 'synthetic-only',
+          TYPESAFE_API_KEY: 'synthetic-only',
+          INTEGRATION_CREDENTIAL_KEY_ID: process.env.INTEGRATION_CREDENTIAL_KEY_ID,
+          INTEGRATION_CREDENTIAL_KEY: process.env.INTEGRATION_CREDENTIAL_KEY,
           TASK_PROGRESS_INPUT: JSON.stringify({
             address: process.env.TEMPORAL_ADDRESS,
             queue: process.env.TEMPORAL_TASK_QUEUE,
             workspaceId: w.id,
             runtime: db.login(w),
             provider: `http://127.0.0.1:${provider.address().port}/v1/messages`,
+            decisions: `http://127.0.0.1:${provider.address().port}/decisions`,
             holdFirst,
             lateAccountingRollback,
           }),
@@ -384,24 +398,13 @@ test(
       },
     );
 
-    await t.test('approval waits stop discovery churn, then resume once with competing APIs', async () => {
-      choose = async context => {
-        if (!context.results.length) return { kind: 'tool', text: 'PRIVATE_DECISION_CANARY', call: get };
-        if (!context.results.some(result => result.call.tool === 'rows.update'))
-          return {
-            kind: 'propose',
-            text: 'Change to Alice.',
-            calls: [
-              {
-                ...update,
-                expectedToken: context.results.findLast(result => result.call.tool === 'rows.get').result.token,
-              },
-            ],
-          };
-        assert.equal(context.results.at(-1).result.values[fieldId].value, 'Alice');
-        return { kind: 'answer', text: 'PRIVATE_COMPLETION_CANARY' };
-      };
-      const worker = await startWorker(),
+    await t.test('a clarification stops discovery churn, then resumes once with competing APIs', async () => {
+      choose = async context =>
+        context.history.some(message => message.text === 'Use title case.')
+          ? { kind: 'answer', text: 'PRIVATE_COMPLETION_CANARY' }
+          : { kind: 'clarify', text: 'Which case should I use?' };
+      const before = requests.length,
+        worker = await startWorker(),
         api = await startApi(),
         otherApi = await startApi();
       const next = await startHttp(api, 'Clean the private contact.');
@@ -413,36 +416,72 @@ test(
       const waitingRun = (await handle(next.id).describe()).runId;
       await delay(4500);
       assert.equal((await handle(next.id).describe()).runId, waitingRun);
-      const history = await tasks.history(w.id, user, next.id),
-        reply = {
-          requestId: randomUUID(),
-          expectedGeneration: 0,
-          expectedSequence: history.messages.at(-1).sequence,
-          text: 'Use title case.',
-        };
+      assert.equal(requests.length - before, 1);
+      const reply = {
+        requestId: randomUUID(),
+        expectedGeneration: 0,
+        expectedSequence: (await tasks.history(w.id, user, next.id)).messages.at(-1).sequence,
+        text: 'Use title case.',
+      };
       await Promise.all([
         commandHttp(api, next.id, 'continue', reply),
         commandHttp(otherApi, next.id, 'continue', reply),
       ]);
       await until(
         () => state(next.id),
+        value => value.status === 'completed',
+      );
+      await handle(next.id).result();
+      assert.equal(requests.length - before, 2);
+      const { messages } = await tasks.history(w.id, user, next.id);
+      assert.equal(messages.filter(message => message.text === reply.text).length, 1);
+      assert.equal(messages.at(-1).text, 'PRIVATE_COMPLETION_CANARY');
+      await assertPrivateHistory(next.id);
+      await stop(api.child);
+      await stop(otherApi.child);
+      await stop(worker.child, 'SIGTERM');
+    });
+
+    await t.test('stored approvals stop discovery churn, then resume once with competing APIs', async () => {
+      const next = await tasks.start(w.id, user, {
+        requestId: randomUUID(),
+        agentId: agent.agentId,
+        scope,
+        text: 'Clean the private contact.',
+      });
+      const proposal = await storeTaskProposal({
+        db,
+        table,
+        runtime,
+        workspaceId: w.id,
+        user,
+        taskId: next.id,
+        calls: [{ ...update, expectedToken: (await records.getRecord(w.id, user, tableId, revision, recordId)).token }],
+      });
+      choose = async context => {
+        assert.equal(context.results.at(-1).result.values[fieldId].value, 'Alice');
+        return { kind: 'answer', text: 'PRIVATE_COMPLETION_CANARY' };
+      };
+      const worker = await startWorker(),
+        api = await startApi(),
+        otherApi = await startApi();
+      await wake(next.id);
+      await until(
+        () => state(next.id),
         value => value.status === 'waiting-approval',
       );
       assert.deepEqual(await progress(w.id, next.id), { kind: 'waiting' });
       const approvalRun = (await handle(next.id).describe()).runId;
-      assert.equal(approvalRun, waitingRun);
       await delay(4500);
       assert.equal((await handle(next.id).describe()).runId, approvalRun);
       assert.equal(
         (await records.getRecord(w.id, user, tableId, revision, recordId)).values[fieldId].value,
         'PRIVATE_RECORD_CANARY',
       );
-      const proposalId = (await approvals.list(w.id, user, next.id)).proposals[0].id;
-      const proposal = await approvals.read(w.id, user, next.id, proposalId);
       const decision = { digest: proposal.digest, decision: 'approve' };
       await Promise.all([
-        commandHttp(api, next.id, `proposals/${proposalId}/decision`, decision),
-        commandHttp(otherApi, next.id, `proposals/${proposalId}/decision`, decision),
+        commandHttp(api, next.id, `proposals/${proposal.id}/decision`, decision),
+        commandHttp(otherApi, next.id, `proposals/${proposal.id}/decision`, decision),
       ]);
       await until(
         () => state(next.id),
@@ -750,9 +789,13 @@ test(
         scope,
         text: 'Review the exact update.',
       });
-      choose = async () => ({
-        kind: 'propose',
-        text: 'Change to Alice.',
+      const original = await storeTaskProposal({
+        db,
+        table,
+        runtime,
+        workspaceId: w.id,
+        user,
+        taskId: next.id,
         calls: [{ ...update, expectedToken: (await records.getRecord(w.id, user, tableId, revision, recordId)).token }],
       });
       const worker = await startWorker(),
@@ -764,12 +807,6 @@ test(
       );
       await stop(api.child);
       await stop(worker.child, 'SIGTERM');
-      const original = await approvals.read(
-        w.id,
-        user,
-        next.id,
-        (await approvals.list(w.id, user, next.id)).proposals[0].id,
-      );
       await decide(w.id, user, next.id, original.id, { digest: original.digest, decision: 'approve' });
       await records.updateRecord(
         w.id,

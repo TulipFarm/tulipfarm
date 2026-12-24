@@ -213,7 +213,7 @@ test('pause reasons survive runtime, storage and task reads and clear on recover
     await engine.process(w.id, task.id);
     await paused(task, 'limit.steps');
   });
-  await t.test('oversized read and proposal batches name the tool limit', async () => {
+  await t.test('oversized read batches name the tool limit', async () => {
     for (const decision of [
       {
         kind: 'tools',
@@ -222,16 +222,6 @@ test('pause reasons survive runtime, storage and task reads and clear on recover
           { activity: 'First read', call: { tool: 'tables.list' } },
           { activity: 'Second read', call: { tool: 'tables.list' } },
         ],
-      },
-      {
-        kind: 'propose',
-        text: 'Write twice.',
-        calls: Array.from({ length: 2 }, () => ({
-          tool: 'rows.create',
-          tableId: randomUUID(),
-          expectedAppliedRevision: 'a'.repeat(40),
-          values: {},
-        })),
       },
     ]) {
       const task = await start({ toolCalls: 1 });
