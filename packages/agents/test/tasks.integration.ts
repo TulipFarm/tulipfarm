@@ -7,6 +7,8 @@ import { createWorkspaceRuntime, commonCompatibility } from '@tulipfarm/workspac
 import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations';
 import { reserveCredits, settleCredits } from '@tulipfarm/workspace-storage/credits';
 import { fixture, connect, denied } from '../../workspace-storage/test/integration/fixture.ts';
+import { createWorkflows } from '@tulipfarm/workflows';
+import { activate } from '../../workflows/test/commands.fixture.ts';
 import { createAgentTasks } from '../src/tasks.ts';
 import { createWorkspaceSkills } from '../src/workspace-skills.ts';
 import { savedTaskAgent } from './task-fixture.ts';
@@ -79,6 +81,166 @@ test('task pages and request search stay newest first across timestamp ties and 
     expected.slice(2),
   );
   assert.equal(remainder.nextCursor, null);
+});
+
+test('runs are titled by what started them, only as far as their owner can read', { timeout: 120000 }, async t => {
+  const db = await fixture();
+  let runtime;
+  t.after(async () => {
+    await runtime?.close();
+    await db.close();
+  });
+  const w = await db.create(await workspaceTableMigrations());
+  runtime = createWorkspaceRuntime({
+    replicaCount: 1,
+    reservedConnections: 2,
+    databaseConnectionBudget: 20,
+    resolveCredential: async id => ({ workspaceId: id, generation: 1, connectionString: db.login(w) }),
+  });
+  const table = name => `"${w.names.schema}".${name}`;
+  const { agentId } = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+  const tasks = createAgentTasks(runtime);
+  const workflows = createWorkflows(runtime, {
+    agentTasks: {
+      start: (workspaceId, user, value) => tasks.startForWorkflow(workspaceId, user, { ...value, sources: [] }),
+      result: async () => ({ status: 'pending', pauseReason: null }),
+    },
+  });
+  const finish = id => db.platform.query(`UPDATE ${table('tf_agent_tasks')} SET status='completed' WHERE id=$1`, [id]);
+  async function startRequest(text) {
+    const task = await tasks.start(w.id, w.userId, { requestId: randomUUID(), agentId, text });
+    await finish(task.id);
+    return task.id;
+  }
+  async function saveWorkflow(name, { owned, triggers = [], step }) {
+    const id = randomUUID(),
+      revision = randomUUID();
+    await workflows.save(w.id, w.userId, id, {
+      revision,
+      expectedRevision: null,
+      definition: {
+        version: 1,
+        name,
+        triggers,
+        steps: [
+          { id: 'run_agent', kind: 'agent', agentId, limits: { toolCalls: 1, activeMilliseconds: 6000 }, ...step },
+        ],
+      },
+    });
+    if (owned) await db.platform.query(`UPDATE ${table('tf_workflows')} SET agent_id=$2 WHERE id=$1`, [id, agentId]);
+    await activate(workflows, w.id, w.userId, id, revision, true);
+    return id;
+  }
+  async function startWorkflow(id, triggerId = null) {
+    const { runId } = await workflows.start(w.id, w.userId, id, { requestId: randomUUID(), input: {} });
+    if (triggerId)
+      await db.platform.query(
+        `UPDATE ${table('tf_workflow_runs')} SET trigger_id=$2,request_key='event:'||id WHERE id=$1`,
+        [runId, triggerId],
+      );
+    await workflows.advance({ workspaceId: w.id, runId });
+    const { rows } = await db.platform.query(
+      `SELECT output->>'taskId' AS id FROM ${table('tf_workflow_steps')} WHERE run_id=$1`,
+      [runId],
+    );
+    await finish(rows[0].id);
+    return rows[0].id;
+  }
+  async function shown(id) {
+    const { title } = await tasks.read(w.id, w.userId, id);
+    const listed = (await tasks.list(w.id, w.userId)).tasks.find(task => task.id === id);
+    assert.equal(listed.title, title, 'the list and the run page show one title');
+    return title;
+  }
+
+  const triggered = await saveWorkflow('Fern', {
+    owned: true,
+    triggers: [
+      { id: 'signup', kind: 'webhook', label: 'New signup' },
+      { id: 'hourly', kind: 'interval', minutes: 60 },
+      { id: 'mornings', kind: 'cron', expression: '0 9 * * *', timezone: 'UTC' },
+      { id: 'deploys', kind: 'event', name: 'deploy_finished' },
+    ],
+    step: {
+      prompt: { kind: 'literal', value: 'Run your instructions for this trigger.' },
+      context: { kind: 'input', path: [] },
+      triggerContext: true,
+    },
+  });
+  const digest = await saveWorkflow('Weekly digest', {
+    step: { prompt: { kind: 'literal', value: 'Step 2 of 3. Use the rows you were given.' } },
+  });
+  const labelled = await startWorkflow(triggered, 'signup');
+  const unlabelled = [];
+  for (const trigger of ['hourly', 'mornings', 'deploys', null])
+    unlabelled.push(await startWorkflow(triggered, trigger));
+  const step = await startWorkflow(digest);
+
+  await t.test('trigger runs use the trigger label, then the agent name', async () => {
+    assert.equal(await shown(labelled), 'New signup');
+    for (const id of unlabelled) assert.equal(await shown(id), 'Private assistant');
+  });
+  await t.test('a workflow step uses the workflow name instead of the prompt its author wrote', async () => {
+    assert.equal(await shown(step), 'Weekly digest');
+    assert.deepEqual(
+      (await tasks.recent(w.id, w.userId)).map(item => item.name),
+      ['Weekly digest', 'Private assistant', 'Private assistant'],
+    );
+  });
+  await t.test('runs can be found by the title they show', async () => {
+    const found = await tasks.list(w.id, w.userId, { search: 'new SIGNUP' });
+    assert.deepEqual(
+      found.tasks.map(task => task.id),
+      [labelled],
+    );
+    const named = await tasks.list(w.id, w.userId, { search: 'weekly DIGEST' });
+    assert.deepEqual(
+      named.tasks.map(task => task.id),
+      [step],
+    );
+  });
+  await t.test('assigned rows, plan tasks and typed requests use their own words', async () => {
+    const row = `You are Fern, assigned to a row in the table "Tasks" (task TUL-042, table ${randomUUID()}, row ${randomUUID()}). Work on it now.\n\nRow fields:\n- Title: Renew the venue contract`;
+    assert.equal(await shown(await startRequest(row)), 'Renew the venue contract');
+    assert.equal(
+      await shown(await startRequest('Plan task: Compare venues\n\nList three venues.\n\nDone when:\n- Prices known')),
+      'Compare venues',
+    );
+    assert.equal(await shown(await startRequest('Find a\n  florist')), 'Find a florist');
+  });
+  await t.test('an existing run without a workflow link never falls back to the trigger prompt', async () => {
+    await db.platform.query(`UPDATE ${table('tf_workflow_steps')} SET output=NULL WHERE output->>'taskId'=ANY($1)`, [
+      [unlabelled[0]],
+    ]);
+    assert.equal(await shown(unlabelled[0]), 'Private assistant');
+  });
+  await t.test('another step output that names a run cannot retitle it', async () => {
+    const request = await startRequest('My own request');
+    const forged = randomUUID();
+    await db.platform.query(
+      `INSERT INTO ${table('tf_workflow_runs')} (id,workflow_id,revision,request_key,membership_id,input) SELECT $1::uuid,workflow_id,id,'manual:'||$1::text,$3,'{}' FROM ${table('tf_workflow_revisions')} WHERE workflow_id=$2`,
+      [forged, digest, w.membershipId],
+    );
+    await db.platform.query(
+      `INSERT INTO ${table('tf_workflow_steps')} (run_id,step_id,ordinal,status,output) VALUES ($1,'other',0,'completed',$2)`,
+      [forged, { taskId: request }],
+    );
+    assert.equal(await shown(request), 'My own request');
+  });
+  await t.test('losing workflow access hides its name and trigger label', async () => {
+    await db.platform.query(`DELETE FROM ${table('tf_workflow_grants')} WHERE workflow_id=ANY($1)`, [
+      [triggered, digest],
+    ]);
+    assert.equal(await shown(labelled), 'Private assistant');
+    assert.equal(await shown(step), 'Private assistant');
+    assert.deepEqual((await tasks.list(w.id, w.userId, { search: 'Weekly digest' })).tasks, []);
+  });
+  await t.test('losing agent access as well leaves a plain title', async () => {
+    for (const grants of ['tf_agent_grants', 'tf_agent_person_grants'])
+      await db.platform.query(`DELETE FROM ${table(grants)} WHERE agent_id=$1`, [agentId]);
+    assert.equal(await shown(labelled), 'Agent run');
+    assert.equal(await shown(step), 'Agent run');
+  });
 });
 
 test('request search resumes after its bounded scan even when a batch has no matches', async t => {

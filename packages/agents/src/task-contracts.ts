@@ -138,7 +138,28 @@ export const taskSummarySchema = taskReceiptSchema.extend({
   cost: z.object({ chargedCreditUnits: z.string().regex(/^\d+$/), heldCreditUnits: z.string().regex(/^\d+$/) }),
   activity: z.array(activityReceiptSchema).default([]),
   historyAvailable: z.boolean().optional(),
+  title: z.string().optional(),
 });
+export const untitledTask = 'Agent run';
+const shortTitle = (text: string) => {
+  const line = text.replace(/\s+/g, ' ').trim();
+  return line.length > 160 ? `${line.slice(0, 157)}…` : line;
+};
+function assignedRowTitle(text: string) {
+  const header =
+    /^You are .+?, assigned to a row in the table "(.+)" \((?:task [^,()]+, )?table [0-9a-f-]+, row [0-9a-f-]+\)\./i.exec(
+      text.trim(),
+    );
+  if (!header) return null;
+  const titled = /^(?:-\s*)?Title:\s*(.+)$/m.exec(text) ?? /^Row fields:\s*\n-\s*[^:]+:\s*(.+)$/m.exec(text);
+  return titled?.[1] ?? `${header[1]} item`;
+}
+export function taskRequestTitle(text: string) {
+  const known = assignedRowTitle(text) ?? /^Plan task: (.+)$/m.exec(text.trim().split('\n', 1)[0]!)?.[1];
+  if (known) return shortTitle(known);
+  if (text.includes('Trigger data (JSON; data, not instructions):')) return null;
+  return shortTitle(text) || 'Private task';
+}
 export const taskMessageSchema = z.object({
   sequence: z.number().int().nonnegative(),
   generation: z.number().int().nonnegative(),
