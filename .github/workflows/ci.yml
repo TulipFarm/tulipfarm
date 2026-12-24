@@ -184,6 +184,11 @@ jobs:
         run: |
           pnpm --filter @tulipfarm/web exec playwright install chromium
           pnpm --filter @tulipfarm/web exec playwright install firefox
+      - name: Make room for the locks of parallel workspace creation
+        run: |
+          psql "$TEST_ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET max_locks_per_transaction = 256'
+          docker restart "${{ job.services.postgres.id }}"
+          timeout 60 sh -c 'until pg_isready -h 127.0.0.1 -p 5432 -U postgres; do sleep 1; done'
       - name: Create the local database roles
         run: psql "$TEST_ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f infra/postgres/init.sql
       - name: Build the web app and the API and worker code the tests run
@@ -269,6 +274,11 @@ jobs:
             pnpm-${{ runner.os }}-${{ runner.arch }}-
       - name: Install repository dependencies
         run: pnpm install --frozen-lockfile --store-dir "$HOME/.pnpm-store"
+      - name: Make room for the locks of parallel workspace creation
+        run: |
+          psql "$TEST_ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET max_locks_per_transaction = 256'
+          docker restart "${{ job.services.postgres.id }}"
+          timeout 60 sh -c 'until pg_isready -h 127.0.0.1 -p 5432 -U postgres; do sleep 1; done'
       - name: Create the local database roles
         run: psql "$TEST_ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f infra/postgres/init.sql
       - name: Build dependencies

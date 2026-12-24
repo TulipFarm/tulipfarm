@@ -162,8 +162,9 @@ One version identifies all apps and images of a release.
 
 - Local and self-hosted Postgres no longer restarts and drops every connection
   when Docker kills a slow health check. Both Compose files now run Postgres
-  under an init process. Run `docker compose up -d` to recreate the container;
-  its data is kept.
+  under an init process and with room for more locks, because creating one
+  workspace used almost all of the default. Run `docker compose up -d` to
+  recreate the container; its data is kept.
 - Switching tabs while editing an agent no longer jumps back to the top of the
   page.
 - In Knowledge, **Add from Files** and **Add note** stay open while your entries
