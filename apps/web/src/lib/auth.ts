@@ -1,5 +1,5 @@
 import { createAuthClient } from 'better-auth/react';
-import { inferAdditionalFields, magicLinkClient } from 'better-auth/client/plugins';
+import { magicLinkClient } from 'better-auth/client/plugins';
 import { resolveApiOrigin } from './api-origin';
 import { workspaceSlugError } from './workspace-slug';
 import { invitationTokenSchema } from '@tulipfarm/workspaces/invitation-token';
@@ -10,10 +10,7 @@ export const apiOrigin =
 export const authClient = createAuthClient({
   baseURL: apiOrigin,
   basePath: '/v1/auth',
-  plugins: [
-    magicLinkClient(),
-    inferAdditionalFields({ user: { lastModelFamilyId: { type: 'string', required: false } } }),
-  ],
+  plugins: [magicLinkClient()],
   fetchOptions: {
     credentials: 'include',
     customFetchImpl: (input, init) => takeEarlySession(input, init) ?? fetch(input, init),

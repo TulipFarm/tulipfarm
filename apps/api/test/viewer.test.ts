@@ -42,7 +42,6 @@ test('viewer distinguishes signed-out visitors from a minimal signed-in profile'
       email: 'mira@example.test',
       image: null,
       canonicalEmail: 'private-email',
-      lastModelFamilyId: 'private-model',
     },
     session: { id: 'private-session', token: 'private-token', ipAddress: 'private-ip' },
   };

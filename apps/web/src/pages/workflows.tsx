@@ -1366,7 +1366,7 @@ function WorkflowPage({
                                   <AgentStepStatus output={step.output} />
                                   {step.prompt && (
                                     <>
-                                      <p className="font-medium">{step.prompt}</p>
+                                      <p className="font-medium whitespace-pre-wrap wrap-anywhere">{step.prompt}</p>
                                       <HumanResponse
                                         disabled={
                                           blocked ||

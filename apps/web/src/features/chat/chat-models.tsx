@@ -1,19 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import type { ModelCatalogFamily } from '@tulipfarm/config/model-catalog';
+import type { ModelCatalog, ModelCatalogFamily } from '@tulipfarm/config/model-catalog';
+import { planModelOfFamily } from '@tulipfarm/config/plan-models';
 import { Button } from '@tulipfarm/sprout/button';
 import { ArrowUpRightIcon } from '@tulipfarm/icons';
 import { useModelCatalog } from '@/features/models/use-model-catalog';
-import { authClient } from '@/lib/auth';
 import type { ComposerModel } from './composer';
 import { familyCost } from '@/features/models/family-cost';
 import { modelBrand } from '@/features/models/model-brand';
 import { modelLogo } from '@/features/models/model-logo';
 import { ModelSetupLink, noModelsConfigured } from '@/features/models/model-setup';
+import { isByokProvider } from '@/features/models/byok-plan-api';
 import { familyPlan } from '@/features/models/chatgpt-plan-api';
 import { planUsageStatus } from './plan-usage';
 
-function composerModel(family: ModelCatalogFamily, defaultChatFamilyId?: string | null): ComposerModel {
+function composerModel(
+  family: ModelCatalogFamily,
+  { defaultChatFamilyId, planFee = false }: Pick<ModelCatalog, 'defaultChatFamilyId' | 'planFee'> = {},
+): ComposerModel {
+  const plan = familyPlan(family);
   return {
     id: family.id,
     label: family.displayName,
@@ -23,7 +28,7 @@ function composerModel(family: ModelCatalogFamily, defaultChatFamilyId?: string 
     speed: family.speed,
     quality: family.quality,
     isDefault: Boolean(defaultChatFamilyId && family.id === defaultChatFamilyId),
-    ...(familyPlan(family) ? { plan: familyPlan(family)!, planUsage: family.planUsage ?? undefined } : {}),
+    ...(plan ? { plan, planUsage: family.planUsage ?? undefined, planFee: planFee && !isByokProvider(plan) } : {}),
     disabled: !family.available,
     ...(!family.available
       ? {
@@ -44,17 +49,27 @@ function dismissedNotice(workspaceId: string) {
   }
 }
 
+const lastModelKey = (workspaceId: string, userId: string) => `tulipfarm:last-model:${workspaceId}:${userId}`;
+
+function storedLastModel(key: string) {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 export function useChatModels(
   workspaceId: string,
-  user: Pick<typeof authClient.$Infer.Session.user, 'lastModelFamilyId'>,
+  user: { id: string },
   preferWorkspaceDefault = false,
   options: { plans?: boolean } = {},
 ) {
   const catalog = useModelCatalog(workspaceId);
   const [selected, setSelected] = useState<ComposerModel | null>(null);
-  const [preferenceSave, setPreferenceSave] = useState<'idle' | 'saving'>('idle');
+  const [picked, setPicked] = useState<{ key: string; id: string } | null>(null);
   const [acknowledged, setAcknowledged] = useState(() => dismissedNotice(workspaceId));
-  const saving = useRef(false);
+  const selectedIn = useRef(workspaceId);
   const defaultRequested = useRef(false);
   const defaultApplied = useRef(false);
   const { state } = catalog;
@@ -63,7 +78,8 @@ export function useChatModels(
     () => (state.kind === 'ready' ? state.data.families.filter(family => plans || !familyPlan(family)) : []),
     [state, plans],
   );
-  const saved = user.lastModelFamilyId ?? null;
+  const key = lastModelKey(workspaceId, user.id);
+  const saved = useMemo(() => (picked?.key === key ? picked.id : storedLastModel(key)), [picked, key]);
   useEffect(() => {
     if (preferWorkspaceDefault) defaultRequested.current = true;
     if (state.kind !== 'ready') return;
@@ -74,20 +90,23 @@ export function useChatModels(
       families.find(family => family.id === state.data.defaultChatFamilyId && family.available) ??
       families.find(family => family.available);
     const first = (!startDefault && savedFamily?.available ? savedFamily : undefined) ?? workspaceDefault;
-    setSelected(current => {
+    const switched = selectedIn.current !== workspaceId;
+    selectedIn.current = workspaceId;
+    setSelected(previous => {
+      const current = switched ? null : previous;
       if (!startDefault && current && listed(current.id)?.available) return current;
       const replacement = current ? workspaceDefault : first;
       return replacement ? composerModel(replacement) : null;
     });
     if (startDefault) defaultApplied.current = true;
-  }, [state, families, saved, preferWorkspaceDefault]);
+  }, [workspaceId, state, families, saved, preferWorkspaceDefault]);
   useEffect(() => setAcknowledged(dismissedNotice(workspaceId)), [workspaceId]);
-  const defaultChatFamilyId = state.kind === 'ready' ? state.data.defaultChatFamilyId : null;
+  const readyCatalog = state.kind === 'ready' ? state.data : undefined;
   const current = families.find(family => family.id === selected?.id);
-  const model = state.kind === 'unavailable' ? null : current ? composerModel(current, defaultChatFamilyId) : selected;
+  const model = state.kind === 'unavailable' ? null : current ? composerModel(current, readyCatalog) : selected;
   const ready = state.kind === 'ready';
   const choices = families
-    .map(family => composerModel(family, defaultChatFamilyId))
+    .map(family => composerModel(family, readyCatalog))
     .sort(
       (a, b) =>
         Number(!!a.disabled) - Number(!!b.disabled) ||
@@ -95,32 +114,26 @@ export function useChatModels(
         Number(!a.isDefault) - Number(!b.isDefault),
     );
   const savedUnavailable =
-    ready && !!saved && saved !== acknowledged && !families.some(family => family.id === saved && family.available);
-  async function savePreference(id: string) {
-    if (saving.current) return;
-    saving.current = true;
-    setPreferenceSave('saving');
-    try {
-      await authClient.updateUser({ lastModelFamilyId: id }, { signal: AbortSignal.timeout(15_000) });
-    } catch {
-    } finally {
-      setPreferenceSave('idle');
-      saving.current = false;
-    }
-  }
+    ready &&
+    !!saved &&
+    saved !== acknowledged &&
+    (plans || !planModelOfFamily(saved)) &&
+    !families.some(family => family.id === saved && family.available);
   return {
     ...catalog,
     model,
-    preferenceSave,
-    choices: ready && preferenceSave !== 'saving' ? choices : [],
+    choices: ready ? choices : [],
     replacedModel: savedUnavailable && model && !model.disabled && model.id !== saved ? model.label : null,
     usable: ready && !!current?.available,
     select: (id: string) => {
       const family = families.find(item => item.id === id && item.available);
-      if (ready && family && !saving.current) {
+      if (ready && family) {
         setSelected(composerModel(family));
         setAcknowledged(saved);
-        void savePreference(id);
+        setPicked({ key, id });
+        try {
+          window.localStorage.setItem(key, id);
+        } catch {}
       }
     },
     sent: () => {
@@ -140,10 +153,11 @@ type ChatModels = ReturnType<typeof useChatModels>;
 
 export function useChatModelFor(models: ChatModels, chatModel: string | null, chatId: string): ChatModels {
   const [picked, setPicked] = useState<{ chatId: string; id: string; over: string | null } | null>(null);
-  const families = models.state.kind === 'ready' ? models.state.data.families : [];
+  const readyCatalog = models.state.kind === 'ready' ? models.state.data : undefined;
+  const families = readyCatalog?.families ?? [];
   const id = picked?.chatId === chatId && picked.over === chatModel ? picked.id : chatModel;
   const family = id ? families.find(item => item.id === id && item.available) : undefined;
-  const model = useMemo(() => (family ? composerModel(family) : null), [family]);
+  const model = useMemo(() => (family ? composerModel(family, readyCatalog) : null), [family, readyCatalog]);
   const { select } = models;
   return useMemo(() => {
     const choose = (next: string) => {

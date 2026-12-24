@@ -1507,6 +1507,16 @@ test('observeTool logs one rich failure record and marks thrown errors as logged
     async () => 'failed',
     () => ({ outcome: 'result_error', errorCode: 'private user text' }),
   );
+  const audience = Object.assign(new Error('Access denied'), {
+    name: 'AccessDenied',
+    code: 'project-audience-denied',
+  });
+  await assert.rejects(
+    observeTool('files.read', 'chat', async () => {
+      throw audience;
+    }),
+    e => e === audience,
+  );
   t.mock.restoreAll();
   assert.equal(toolFailureLogged(denied), true);
   assert.equal(toolFailureLogged(invalid), true);
@@ -1523,6 +1533,7 @@ test('observeTool logs one rich failure record and marks thrown errors as logged
       ['knowledge.read', 'error', 'result_error', 'knowledge-unavailable', 'knowledge-unavailable'],
       ['skills.execute', 'error', 'result_error', 'execution-outcome-unknown', 'execution-outcome-unknown'],
       ['web.fetch', 'error', 'result_error', 'unclassified', 'unclassified'],
+      ['files.read', 'error', 'error', 'AccessDenied', 'project-audience-denied'],
     ],
   );
   assert.ok(records.every(record => typeof record.duration_ms === 'number'));

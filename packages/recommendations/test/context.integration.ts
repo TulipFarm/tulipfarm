@@ -297,4 +297,6 @@ test('memory that cannot be reached leaves personalization unknown, not missing'
     recommend(signals).items.some(item => item.id === 'personalize-bud'),
     false,
   );
+  assert.equal(signals.table, null, 'built-in tables are not the first business table');
+  assert.ok(recommend(signals).items.some(item => item.id === 'create-table'));
 });

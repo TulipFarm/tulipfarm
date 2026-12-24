@@ -66,7 +66,7 @@ export function googleError(error: unknown): string {
     if (error.code === 'operation-expired')
       return 'This proposal expired. Check its status before asking for a new proposal.';
     if (error.code === 'operation-revision-required')
-      return 'This action cannot run because it was saved without a required Google revision. Ask for a new proposal before approving or executing it.';
+      return 'This action cannot run because it was saved without a required Google revision. Ask for a new proposal.';
     if (error.code === 'operation-target-stale')
       return 'This action cannot run because the Google file changed after review. Ask for a new proposal based on the latest file state.';
     if (error.code === 'operation-unguarded-update')

@@ -31,7 +31,7 @@ import type { registerAuth } from './auth.ts';
 import { requestBoundaryError } from './security.ts';
 import { modelAvailability } from '@tulipfarm/agents/model-policy';
 import { catalogPlans, flaggedOffModels } from '@tulipfarm/agents/model-availability';
-import { creditPricing } from '@tulipfarm/extensions';
+import { creditPricing, creditRates } from '@tulipfarm/extensions';
 
 export type ModelCatalogEligibility = (input: {
   workspaceId: string;
@@ -260,6 +260,7 @@ function projectCatalog(
         });
       }),
     defaultChatFamilyId: catalog.defaultModel.id,
+    ...(creditRates().plan > 0n ? { planFee: true } : {}),
   };
 }
 

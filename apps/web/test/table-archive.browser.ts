@@ -43,7 +43,7 @@ async function routeApi(page) {
     if (path === '/v1/auth/get-session')
       return json({
         session: { id: 'fixture-session', userId: 'ada' },
-        user: { id: 'ada', name: 'Ada', email: 'ada@example.com', lastModelFamilyId: null },
+        user: { id: 'ada', name: 'Ada', email: 'ada@example.com' },
       });
     if (path === '/v1/workspaces') return json([workspace]);
     if (path === '/v1/workspaces/acme') return json(workspace);

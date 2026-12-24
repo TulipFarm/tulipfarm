@@ -7,6 +7,7 @@ import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations
 import { createTableService } from '@tulipfarm/tables/service';
 import { activeGeneration } from '@tulipfarm/tables/store';
 import { taskFields } from '@tulipfarm/tables/tasks-table';
+import { setTaskSharing } from '@tulipfarm/tables/task-privacy';
 import { fixture, loadPlatformBaseline } from '../../workspace-storage/test/integration/fixture.ts';
 import { createRowAssignments } from '../src/row-assignments.ts';
 import { createTaskClarifications } from '../src/task-clarifications.ts';
@@ -110,6 +111,18 @@ test('multi-recipient escalation notifies both founders, lets non-sponsor founde
 
   const [{ number }] = await query(`SELECT number FROM ${s}.tf_task_keys WHERE row_id=$1`, [row.id]);
   const taskKey = formatTaskKey(Number(number));
+  await runtime.transaction(workspace.id, commonCompatibility, tx =>
+    setTaskSharing(tx, {
+      tableId,
+      rowId: row.id,
+      actorMembershipId: founder1.membershipId,
+      visibility: 'workspace',
+      workspaceRole: 'write',
+      grants: [],
+    }),
+  );
+
+  await query(`DELETE FROM ${s}.tf_task_watchers WHERE row_id=$1`, [row.id]);
 
   const woken = [];
   let createdTaskId = null;

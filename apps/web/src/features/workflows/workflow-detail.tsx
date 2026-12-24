@@ -325,7 +325,7 @@ function RunStepDetail({
   return (
     <div className="space-y-2 text-sm">
       {failure}
-      {receipt.prompt && <p>{receipt.prompt}</p>}
+      {receipt.prompt && <p className="whitespace-pre-wrap wrap-anywhere">{receipt.prompt}</p>}
       {receipt.dueAt && (
         <p>Due {new Date(receipt.dueAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</p>
       )}

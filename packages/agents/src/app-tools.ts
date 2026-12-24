@@ -36,7 +36,8 @@ import {
   type AppTransaction,
 } from '@tulipfarm/apps/store';
 import { listDataViews, type DataViewEntry } from '@tulipfarm/tables/data-view-store';
-import { appHarnesses, type AppHarnessKind, type AppHarnessTurnResult } from './app-coding-harness.ts';
+import type { AppHarnessKind, AppHarnessTurnResult } from './app-coding-harness.ts';
+import { codingAgents } from './coding-run-contracts.ts';
 import { activeMembers } from './members.ts';
 import { withHuman } from './saved-policy.ts';
 import type { AgentStorage, AgentTransaction } from './store.ts';
@@ -103,7 +104,7 @@ export const appToolCallSchemas = [
       .max(16_000)
       .describe('Clear coding instructions for the app harness to build or update the app.'),
     harness: z
-      .enum(appHarnesses)
+      .enum(codingAgents)
       .optional()
       .describe('Optional preferred harness (claude-code, codex, copilot, or pi); defaults to connected plan or pi.'),
   }),

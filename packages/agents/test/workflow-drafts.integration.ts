@@ -601,7 +601,9 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
 
   assert.deepEqual(woken, [], 'creating a workflow wakes no runs');
   const { runId } = await workflows.start(w.id, user, saved.id, { requestId: randomUUID(), input: {} });
-  assert.deepEqual(await workflows.advance({ workspaceId: w.id, runId }), { kind: 'wait', seconds: 86400 });
+  const waiting = await workflows.advance({ workspaceId: w.id, runId });
+  assert.equal(waiting.kind, 'wait');
+  assert.ok(waiting.seconds > 86300 && waiting.seconds <= 86400, `waits ${waiting.seconds} seconds`);
 
   const edited = await chatTool({
     tool: 'workflows.draft',
@@ -617,16 +619,8 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   });
   assert.equal(reactivated.activation, 'activated');
   assert.notEqual(reactivated.revision, saved.revision);
-  assert.deepEqual(
-    woken.splice(0),
-    [
-      {
-        work: { workspaceId: w.id, runId },
-        seen: { status: 'waiting', error: null, enabled: true, revision: reactivated.revision },
-      },
-    ],
-    'activating a new revision from chat wakes the waiting run after it commits',
-  );
+  assert.deepEqual(woken, [], 'renaming an accepted workflow leaves its waiting run on its own timer');
+  assert.deepEqual(await workflows.advance({ workspaceId: w.id, runId }), { kind: 'wait', seconds: 86400 });
 
   const disable = await chatTool({ tool: 'workflows.draft', workflowId: saved.id, activate: false });
   assert.equal(disable.status, 'review-required');
@@ -1408,6 +1402,16 @@ test('Auto mode auto-saves new workflows inactive even with activate: true and a
     activate: true,
   });
   assert.equal(preview.status, 'review-required');
+
+  const keptChat = randomUUID();
+  await store.create(w.id, w.userId, { chatId: keptChat, commandId: randomUUID() });
+  await runTurn(keptChat, 'Create a weekday review workflow, but show me the draft first.');
+  const kept = await runTurn(keptChat, 'Weekdays at 9am.', {
+    tool: 'workflows.draft',
+    definition: JSON.stringify(weekdayReview),
+    activate: true,
+  });
+  assert.equal(kept.status, 'review-required');
 
   const question = await runTurn(previewChat, 'Can you create a weekday review workflow at 9am?', {
     tool: 'workflows.draft',

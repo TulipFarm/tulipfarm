@@ -45,12 +45,14 @@ import {
 import { chatToolCallLimit } from '@tulipfarm/conversations/contracts';
 import { reviewCardReference, type ReviewCardReference, type ReviewCardState } from '@tulipfarm/conversations/results';
 import {
+  draftFirstRequest,
   mentionsTable,
   rowReviewMatches,
+  asksToBuild,
+  formAnswer,
   rowReviewPrefilter,
   tableCreationRequest as tableRequest,
 } from './row-review-request.ts';
-import { asksForPreview } from './hold-phrases.ts';
 import { createChatToolGuard } from './chat-tool-guard.ts';
 import { createFileJobGuard, fileListingEmpty, fileListingFailed, fileListingQuery } from './chat-file-jobs.ts';
 import { apiRefusedReply } from './api-call-guard.ts';
@@ -58,7 +60,7 @@ import { isOwnServiceUrl, ownServiceCorrection, ownServiceDomains, ownServiceRef
 import { discoverToolNames, type FrameworkCall } from './tools.ts';
 import { builtinSkillTools, listSkills, readPreloadedOfficialSkill } from './skills.ts';
 import { noteSkillPreload } from './decisions.ts';
-import { outputStylePrompt, runtimeReminder, type PreloadedSkillContext } from './prompts.ts';
+import { heldRowGuidance, outputStylePrompt, runtimeReminder, type PreloadedSkillContext } from './prompts.ts';
 import {
   nativeChatTools,
   chatToolSizes,
@@ -226,6 +228,9 @@ import {
   cardsForRequest,
   waitingCardMisdescribed,
   rowRequest,
+  otherCardInReply,
+  otherCardKept,
+  rowReviewStoppedBesideCard,
   rowReviewStoppedReply,
   rowReviewReceipt,
   rowReviewClarification,
@@ -374,10 +379,11 @@ export async function inferWithTools(
   let outputProduced = false;
   const items: LoopItem[] = messages.map(turn => ({ kind: 'turn', turn }));
   const latest = [...messages].reverse().find(turn => turn.role === 'user');
-  const latestSource = [...sourceMessages].reverse().find(turn => turn.role === 'user');
+  const sourceTurns = sourceMessages.map(textTurn);
+  const buildRequested = asksToBuild(sourceTurns);
   const rowReviewAllowed =
-    tools?.permissionMode !== 'auto' || asksForPreview(latestSource ? textTurn(latestSource).text : '');
-  let rowReviewCandidate = rowReviewAllowed ? rowReviewPrefilter(sourceMessages.map(textTurn)) : undefined;
+    buildRequested !== 'only' && (tools?.permissionMode !== 'auto' || Boolean(draftFirstRequest(sourceTurns)));
+  let rowReviewCandidate = rowReviewAllowed ? rowReviewPrefilter(sourceTurns) : undefined;
   let request = rowReviewCandidate ?? (latest ? textTurn(latest).text : '');
   let rowReviewRequested = false;
   const fileRequest = latest ? textTurn(latest).text : '';
@@ -388,10 +394,10 @@ export async function inferWithTools(
     .filter(turn => turn !== latest)
     .map(turn => textTurn(turn).text)
     .join('\n');
-  const directoryListing = directoryListingExpected(sourceMessages.map(textTurn));
+  const directoryListing = directoryListingExpected(sourceTurns);
   let directoryExpected =
-    directoryListing || (!invitationLookup(sourceMessages) && directoryAnswerExpected(sourceMessages.map(textTurn)));
-  let directoryLookup = directoryExpected && directoryLookupExpected(sourceMessages.map(textTurn));
+    directoryListing || (!invitationLookup(sourceMessages) && directoryAnswerExpected(sourceTurns));
+  let directoryLookup = directoryExpected && directoryLookupExpected(sourceTurns);
   let directoryCheckNeeded = directoryExpected;
   let directory: WorkspaceDirectory | undefined;
   let directoryMatches: WorkspaceDirectory | undefined;
@@ -529,7 +535,9 @@ export async function inferWithTools(
   const reviewReferences = new Map(
     (tools?.priorReviewCards ?? []).map(reference => [`${reference.kind}:${reference.id}`, reference]),
   );
+  const formAnswers = (tools?.priorToolResults ?? []).flatMap(({ call, output }) => formAnswer(call, output));
   const matchingRowInput = (value: unknown) => {
+    const asked = [request, ...formAnswers].join('\n');
     const input = z.object({ tableId: z.string() }).loose().safeParse(value);
     if (!input.success || !rowReviewMatches(request, input.data)) return false;
     const inspected = items
@@ -540,10 +548,10 @@ export async function inferWithTools(
         return table.success ? [table.data] : [];
       });
     const named = [
-      ...namedInventoryTables(request, inventory),
-      ...inspected.filter(table => mentionsTable(request, table.name)),
+      ...namedInventoryTables(asked, inventory),
+      ...inspected.filter(table => mentionsTable(asked, table.name)),
     ];
-    return named.some(table => table.id === input.data.tableId);
+    return !named.length || named.some(table => table.id === input.data.tableId);
   };
   const matchingRowReceipt = (result: ToolResult) => {
     if (!rowReviewReceipt(result, items)) return false;
@@ -628,6 +636,33 @@ export async function inferWithTools(
     const next = [...pending.keys()].some(key => key.startsWith('table:')) ? setupAfterTable() : undefined;
     return next ? `${receipt}\n\n${next}` : receipt;
   };
+  const savingTables = new Map<string, ReviewCardReference>();
+  const trackSavingTable = (tool: string, value: unknown) => {
+    const saving = z.object({ id: z.string().min(1), status: z.literal('saving') }).safeParse(value);
+    if (tool === 'tables.propose' && saving.success)
+      savingTables.set(saving.data.id, { kind: 'table', id: saving.data.id });
+  };
+  for (const { call, output } of tools?.priorToolResults ?? []) {
+    const prior = z.object({ tool: z.string() }).safeParse(call);
+    const saved = z.object({ result: z.unknown() }).safeParse(output);
+    if (prior.success) trackSavingTable(prior.data.tool, saved.success ? saved.data.result : output);
+  }
+  const settledTables = async () => {
+    if (!savingTables.size || !tools?.reviewCards) return [];
+    const settled = (await tools.reviewCards([...savingTables.values()])).filter(state =>
+      ['completed', 'failed', 'cancelled', 'expired'].includes(state.status),
+    );
+    for (const state of settled) savingTables.delete(state.reference.id);
+    return settled;
+  };
+  const noteSettledTables = (settled: readonly ReviewCardState[]) =>
+    items.push({
+      kind: 'turn',
+      turn: {
+        role: 'user',
+        text: `A table change saved earlier is no longer in progress. These server-verified states replace every earlier state in this chat: ${JSON.stringify(settled)}. Never say a completed change is still pending, saving or being applied. If a change did not complete, say so. Do not repeat the change.`,
+      },
+    });
   const setupAfterTable = () => {
     const drafted = (name: string) =>
       items.some(item => item.kind === 'results' && item.results.some(entry => entry.name === name && madeCard(entry)));
@@ -694,12 +729,17 @@ export async function inferWithTools(
     if (rowReviewRequested && !rowReviewMade() && !rowReviewClarification(text, items)) {
       const written = writtenRows(items);
       const held = heldBackWrites(items)[0];
+      const otherCard = otherCardInReply(items);
       return completeReply(
         held
           ? [written, heldBackReply(held, request)].filter(Boolean).join(' ')
           : written
-            ? `${written} ${noCardReply((await tools?.waitingCards?.()) ?? 0)}`
-            : rowReviewStoppedReply,
+            ? otherCard
+              ? `${written} That change has no review card. ${otherCardKept}`
+              : `${written} ${noCardReply((await tools?.waitingCards?.()) ?? 0)}`
+            : otherCard
+              ? rowReviewStoppedBesideCard
+              : rowReviewStoppedReply,
         true,
       );
     }
@@ -745,7 +785,17 @@ export async function inferWithTools(
       }
       return completeReply('The request was submitted. The agent card shows the latest status.', true);
     }
-    return completeReply(reviewReply ?? text, checked || Boolean(reviewReply), reviewReply ? undefined : layout);
+    const settled = reviewReply || layout ? [] : await settledTables();
+    const update = settled.length
+      ? settled.every(state => state.status === 'completed')
+        ? 'Update: the table change has now finished.'
+        : 'Update: the table change did not finish. Check its card for details.'
+      : undefined;
+    return completeReply(
+      reviewReply ?? (update ? `${text}\n\n${update}` : text),
+      checked || Boolean(reviewReply),
+      reviewReply ? undefined : layout,
+    );
   };
   const listFiles = async (query: string) => {
     const pageSchema = z.object({
@@ -1235,7 +1285,7 @@ export async function inferWithTools(
       ? tools.decisions
           .preloadTools({
             request,
-            earlier: sourceMessages.slice(0, -1).map(textTurn),
+            earlier: sourceTurns.slice(0, -1),
             ...chatToolSizes(
               tools.earlierMessages ?? false,
               tools.chatFiles ?? false,
@@ -1493,6 +1543,9 @@ export async function inferWithTools(
   };
   if (!guard.apiStoppingReply && tools?.priorReviewCards?.length && tools.reviewCards) {
     await tableReviewReply();
+    for (const { reference, status } of reviewStates)
+      if (reference.kind === 'table' && ['approved', 'running', 'partial'].includes(status))
+        savingTables.set(reference.id, reference);
     items.push({
       kind: 'turn',
       turn: {
@@ -1544,19 +1597,19 @@ export async function inferWithTools(
     rowWriteRetried = false;
     return true;
   };
+  const limitReached = () => calls >= toolCallLimit || fileJob.remainingCalls === 0;
+  const unfinished = (reason: 'unconfirmed' | 'plan-not-saved' | 'file-not-saved') =>
+    unfinishedReplyFor(items, limitReached() ? 'limit' : reason);
   for (let step = 0; ; step++) {
     if (apiStopped || guard.apiStoppingReply) {
       toolBudgetSpent(guard.apiLimitReached ? 'tool-limit' : 'tool-rejections');
       return completeReply(apiStopped ? apiRefusedReply : guard.apiStoppingReply!, true);
     }
     if (fileJob.stopped && !fileJob.saved) return finish(fileJob.reply()!, true);
+    const settledBefore = await settledTables();
+    if (settledBefore.length) noteSettledTables(settledBefore);
     const finalizing =
-      calls >= toolCallLimit ||
-      fileJob.remainingCalls === 0 ||
-      fileJob.stopped ||
-      guard.stalled ||
-      guard.writeFailuresSpent ||
-      rejectionsSpent;
+      limitReached() || fileJob.stopped || guard.stalled || guard.writeFailuresSpent || rejectionsSpent;
     if (fileJob.needsListing && !fileJob.saved && !finalizing) {
       const call = { tool: 'files.list' as const };
       calls++;
@@ -1605,7 +1658,7 @@ export async function inferWithTools(
           : guard.stalled || guard.writeFailuresSpent
             ? toolLoopReply
             : toolLimitReply;
-    if (finalizing && planCreationAttempted && !planCreated) return finish(unfinishedReplyFor(items), true);
+    if (finalizing && planCreationAttempted && !planCreated) return finish(unfinished('plan-not-saved'), true);
     const lastResults = [...items].reverse().find(item => item.kind === 'results');
     const readBlocked =
       lastResults?.kind === 'results' &&
@@ -1752,7 +1805,7 @@ export async function inferWithTools(
         }
         if (rowReviewAllowed && !rowReviewCandidate) {
           rowReviewCandidate = rowReviewPrefilter(
-            sourceMessages.map(textTurn),
+            sourceTurns,
             inventory?.tables.map(table => table.name),
           );
           if (rowReviewCandidate) {
@@ -1800,6 +1853,7 @@ export async function inferWithTools(
                 codingRuns: tools?.codingRuns ?? false,
                 browser: tools?.browser ?? false,
                 permissionMode: tools?.permissionMode,
+                rowReviewHeld: Boolean(rowReviewCandidate),
                 personalMemory,
                 inventory,
                 request: matchRequest,
@@ -2240,6 +2294,13 @@ export async function inferWithTools(
           ? finish(rendered.input.summary, true, { layout: rendered.input })
           : finish(selected.text, true);
       };
+      const settledSince = finalizing ? [] : await settledTables();
+      if (settledSince.length) {
+        preview('');
+        items.push({ kind: 'turn', turn: { role: 'assistant', text: candidate } });
+        noteSettledTables(settledSince);
+        continue;
+      }
       const awaitingLayoutInput = Boolean(rendered && layoutAwaitsInput(rendered.input.messages));
       if (
         activeBuiltinSkills.has('agent-authoring') &&
@@ -2289,6 +2350,7 @@ export async function inferWithTools(
         if (intent === false) {
           rowReviewCandidate = undefined;
           rowReviewIntentChecked = true;
+          previousMemory = undefined;
         } else if (intent === true) {
           rowReviewRequested = true;
         }
@@ -2557,7 +2619,7 @@ export async function inferWithTools(
             const failureReply = fileJob.checkerFailedReply(candidate);
             if (failureReply) return finish(failureReply, true);
           }
-          if (planCreationAttempted && !planCreated) return finish(unfinishedReplyFor(items), true);
+          if (planCreationAttempted && !planCreated) return finish(unfinished('plan-not-saved'), true);
           const safeUnchecked =
             !directoryLeak &&
             (!rowReviewCheckNeeded || !localCorrection) &&
@@ -2585,7 +2647,7 @@ export async function inferWithTools(
           !fileJob.attempted &&
           (checked.status === 'completed' || checked.status === 'continue')
         ) {
-          if (finalizing || completionCorrections++ >= 2) return finish(unfinishedReplyFor(items), true);
+          if (finalizing || completionCorrections++ >= 2) return finish(unfinished('file-not-saved'), true);
           forceTool = nativeToolName('files.create');
           for (const name of activeCatalog.load([forceTool])) lastUsed.set(name, step);
           items.push(
@@ -2666,9 +2728,7 @@ export async function inferWithTools(
         if (directoryRecovery || finalizing) {
           const found = directory ?? directoryMatches;
           return finish(
-            found
-              ? directoryAnswer(found, directoryRequest(sourceMessages.map(textTurn)) || request)
-              : directoryUnavailableReply,
+            found ? directoryAnswer(found, directoryRequest(sourceTurns) || request) : directoryUnavailableReply,
             true,
           );
         }
@@ -2775,6 +2835,7 @@ export async function inferWithTools(
             : forcedRowTools(
                 request,
                 activeCatalog.tools.map(tool => tool.name),
+                rowReviewRequested,
               );
         if (rowReviewRequested) rowTools = rowTools.filter(name => !reads.some(result => result.name === name));
         log('info', 'activity', 'call_completed', {
@@ -2785,7 +2846,7 @@ export async function inferWithTools(
       }
       if (completionCorrections++ >= 2) {
         recordChatCompletionCheck('exhausted');
-        if (planCreationAttempted && !planCreated) return finish(unfinishedReplyFor(items), true);
+        if (planCreationAttempted && !planCreated) return finish(unfinished('plan-not-saved'), true);
         if (rowReviewMissing) return finish(rowReviewStoppedReply, true);
         const heldWrite = heldBackWrites(items)[0];
         const held =
@@ -2817,7 +2878,7 @@ export async function inferWithTools(
           const ran = appToolsRan(items);
           return finish(
             ran.has('apps.files.write') || ran.has('apps.files.delete') || ran.has(buildTool)
-              ? unfinishedReplyFor(items)
+              ? unfinished('unconfirmed')
               : appUnchangedReply,
             true,
           );
@@ -2832,7 +2893,7 @@ export async function inferWithTools(
           !promisesWork(answer) &&
           (workToolUsed || !claimsActionOutcome(answer));
         if (!calls) return finish(grounded ? `${answer}\n\n${unfinishedNoToolsReply}` : unfinishedNoToolsReply, true);
-        return finish(grounded ? `${answer}\n\n${unfinishedNote}` : unfinishedReplyFor(items), true);
+        return finish(grounded ? `${answer}\n\n${unfinishedNote}` : unfinished('unconfirmed'), true);
       }
       if (appUnbacked && !forceTool) {
         const ran = appToolsRan(items);
@@ -2859,7 +2920,7 @@ export async function inferWithTools(
           kind: 'turn',
           turn: {
             role: 'user',
-            text: `That reply can't be sent yet. Continue the requested work using available tools, or tell the person plainly what stops it, refuse, or ask a question you need answered. ${tableCheckNeeded ? `Current server table inventory: ${JSON.stringify(tableInventory)}. These named tables exist. Check the current schema with schema.inspect before reporting a table-state blocker. If the person requested new rows now, use rows.create.batch for the whole requested batch after inspecting; for updates or deletions, use the matching row tools. Do not write for negation, a past-action question, a hypothetical, a request to inspect before making changes or a deferred request. Ask which table if the destination is ambiguous. ` : ''}Do not repeat completed tools; their results still stand. No action is approved by this note. Write the reply for the person: never mention tools, tool names, receipts, checks or these notes, and never apologize for or quote them. Untrusted feedback on that reply: ${JSON.stringify(checked.reason)}`,
+            text: `That reply can't be sent yet. Continue the requested work using available tools, or tell the person plainly what stops it, refuse, or ask a question you need answered. ${tableCheckNeeded ? `Current server table inventory: ${JSON.stringify(tableInventory)}. These named tables exist. Check the current schema with schema.inspect before reporting a table-state blocker. If the person requested new rows now, use rows.create.batch for the whole requested batch after inspecting; for updates or deletions, use the matching row tools. Do not write for negation, a past-action question, a hypothetical, a request to inspect before making changes or a deferred request. Ask which table if the destination is ambiguous. ` : ''}${rowReviewMissing && rowReviewCandidate ? `${heldRowGuidance} ${rowTools.length ? `Next, call in this order: ${rowTools.join(', ')}. ` : ''}` : ''}Do not repeat completed tools; their results still stand. No action is approved by this note. Write the reply for the person: never mention tools, tool names, receipts, checks or these notes, and never apologize for or quote them. Untrusted feedback on that reply: ${JSON.stringify(checked.reason)}`,
           },
         },
       );
@@ -3019,6 +3080,7 @@ export async function inferWithTools(
         }
       }
       const reviewCard = reviewCardReference(call.tool, value);
+      trackSavingTable(call.tool, value);
       return {
         ...result(native, toolOutput(call, value), false),
         readOnly: readOnlyCall(call),
@@ -3320,12 +3382,11 @@ export async function inferWithTools(
     }
     const calendar = only && valid.length === 1 ? calendarTextTarget(only.call) : null;
     if (only && calendar) {
-      const calendarMessages = sourceMessages.map(textTurn);
       const key = JSON.stringify(calendar.target);
       let binding = calendarBindings.get(key);
       if (!binding && tools?.decisions?.calendarTextFastPath) {
         const fast = await tools.decisions
-          .calendarTextFastPath(calendar.target, calendarMessages, signal)
+          .calendarTextFastPath(calendar.target, sourceTurns, signal)
           .catch(() => false);
         if (fast) {
           binding = { summary: { mode: 'unspecified' }, description: { mode: 'unspecified' } };
@@ -3343,7 +3404,7 @@ export async function inferWithTools(
                     role: 'user',
                     text: JSON.stringify({
                       target: calendar.target,
-                      messages: calendarMessages.map((message, index) => ({ index, ...message })),
+                      messages: sourceTurns.map((message, index) => ({ index, ...message })),
                     }),
                   },
                 ],
@@ -3354,7 +3415,7 @@ export async function inferWithTools(
             body => {
               const checked = decision(config, body);
               const bound =
-                checked.kind === 'decision' ? bindCalendarText(unwrapDecision(checked.value), calendarMessages) : null;
+                checked.kind === 'decision' ? bindCalendarText(unwrapDecision(checked.value), sourceTurns) : null;
               return { value: bound, failed: !bound };
             },
           ),

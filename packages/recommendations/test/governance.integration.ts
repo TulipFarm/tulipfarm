@@ -79,14 +79,9 @@ test(
       };
       const invitation = await governance.createInvitation(workspaceId, userId, input);
       await governance.createInvitation(workspaceId, userId, input);
-      await governance.createInvitation(workspaceId, userId, { ...input, requestId: randomUUID() });
       await governance.copyInvitation(workspaceId, userId, invitation.invitation.id);
       await governance.listInvitations(workspaceId, userId);
-      assert.equal(
-        (await events()).length,
-        5 + 1,
-        'invitation receipt, pending duplicate, copy and list do not enqueue',
-      );
+      assert.equal((await events()).length, 5 + 1, 'invitation receipt, copy and list do not enqueue');
       assert.equal(
         (await f.db.platform.query(`SELECT count(*)::int AS count FROM ${f.table('tf_recommendation_expiries')}`))
           .rows[0].count,

@@ -5,6 +5,7 @@ import type {
   GitHubTriggerEvent,
   RecordFilter,
   SlackText,
+  TextTemplate,
   Trigger,
 } from '@tulipfarm/workflows/contracts';
 
@@ -39,8 +40,7 @@ export function describeValue(value: WorkflowValue) {
 export function describeSlackText(text: SlackText) {
   return text.kind === 'template' ? JSON.stringify(text.template) : describeValue(text);
 }
-export function describeSlackFills(text: SlackText) {
-  if (text.kind !== 'template') return null;
+export function describeFills(text: TextTemplate) {
   return Object.entries(text.values)
     .map(([key, value]) => `{{${key}}} from ${describeValue(value)}`)
     .join('; ');

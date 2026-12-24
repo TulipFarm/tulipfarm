@@ -311,7 +311,7 @@ export function GoogleProposalReview({
       <dl className="grid min-w-0 gap-2 text-sm">
         <dt className="font-medium">Google account ID</dt>
         <dd className="break-all">{proposal.integration.accountId}</dd>
-        <dt className="font-medium">Approval digest</dt>
+        <dt className="font-medium">Action digest</dt>
         <dd className="break-all font-mono">{proposal.digest}</dd>
         <dt className="font-medium">Expires</dt>
         <dd>{new Date(proposal.expiresAt).toLocaleString()}</dd>
@@ -688,7 +688,7 @@ export function GoogleProposalReview({
           <GoogleResultCard proposal={proposal} mutation={mutation} auto={review.auto} />
           {isCalendarAction(proposal.operation) ? (
             proposal.receipt?.status === 'succeeded' ? (
-              <Disclosure title="Approved event details">
+              <Disclosure title="Event details">
                 <CalendarActionSummary operation={proposal.operation} />
               </Disclosure>
             ) : (
@@ -705,7 +705,7 @@ export function GoogleProposalReview({
               eventId={currentEventId}
             />
           )}
-          <Disclosure title="Exact payload and approval reference">{payload}</Disclosure>
+          <Disclosure title="Exact payload and reference">{payload}</Disclosure>
           {proposal.receipt ? (
             <>
               <Badge variant={proposal.receipt.status === 'succeeded' ? 'success' : 'warning'}>
@@ -723,7 +723,7 @@ export function GoogleProposalReview({
                 <Alert variant="destructive">
                   <AlertDescription>
                     Google may have completed this action. Its outcome is unknown. Inspect Google or use a read-only
-                    check. Never replay this action or approve a replacement without verifying the original outcome.
+                    check. Never replay or replace this action without verifying the original outcome.
                   </AlertDescription>
                 </Alert>
               )}

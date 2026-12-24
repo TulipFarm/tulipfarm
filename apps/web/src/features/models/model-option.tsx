@@ -1,5 +1,6 @@
 import type { ModelCatalogFamily } from '@tulipfarm/config/model-catalog';
 import { ModelLogo } from './model-logo';
+import { isByokProvider } from './byok-plan-api';
 import { familyPlan, type PlanProvider } from './chatgpt-plan-api';
 
 const credits = (value: number | null | undefined) => (value == null ? 'Not priced' : value.toLocaleString());
@@ -15,7 +16,15 @@ const planNames: Record<PlanProvider, string> = {
   'byok-openai-compatible': 'Custom API key',
 };
 
-export function ModelOption({ family, details = false }: { family: ModelCatalogFamily; details?: boolean }) {
+export function ModelOption({
+  family,
+  details = false,
+  planFee = false,
+}: {
+  family: ModelCatalogFamily;
+  details?: boolean;
+  planFee?: boolean | undefined;
+}) {
   const plan = familyPlan(family);
   return (
     <span className="flex min-w-0 items-center gap-2.5">
@@ -29,7 +38,7 @@ export function ModelOption({ family, details = false }: { family: ModelCatalogF
         {details && (
           <span className="text-xs font-normal text-muted-foreground">
             {plan ? (
-              `${planNames[plan]}, no workspace credits`
+              `${planNames[plan]}, ${planFee && !isByokProvider(plan) ? 'plus a small credit fee' : 'no workspace credits'}`
             ) : family.inputCreditsPerMillionTokens == null && family.outputCreditsPerMillionTokens == null ? (
               'Not priced'
             ) : (

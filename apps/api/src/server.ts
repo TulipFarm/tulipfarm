@@ -11,7 +11,6 @@ import { workerHealthProbe } from '@tulipfarm/config/worker-health';
 
 const role = apiRole();
 const probe = role === 'jobs' ? undefined : workerHealthProbe(process.env);
-const frontEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('WORKER_HEALTH_')));
 const service = apiTelemetryService(role);
 await startExtensions('api', { resolve: specifier => import.meta.resolve(specifier), service });
 try {
@@ -90,6 +89,9 @@ try {
     await app.listen({ host: '127.0.0.1', port });
   } else {
     const backend = await app.listen({ host: '127.0.0.1', port: 0 });
+    const frontEnv = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !key.startsWith('WORKER_HEALTH_')),
+    );
     front = spawn(apiBinary(), [], {
       stdio: 'inherit',
       env: { ...frontEnv, TULIPFARM_API_BIND: host, TULIPFARM_API_PORT: portValue, TULIPFARM_API_FALLBACK: backend },

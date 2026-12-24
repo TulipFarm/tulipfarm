@@ -16,6 +16,14 @@ export const membersTableId = '55555555-5555-4555-8555-555555555556';
 export const agentId = '66666666-6666-4666-8666-666666666666';
 export const teammate = governance.members[1];
 export const teammatePhoto = `${base}/workspace-members/77777777-7777-4777-8777-777777777777/photos/${'b'.repeat(64)}`;
+export const outsider = { id: '33333333-3333-4333-8333-333333333335', name: 'Grant', email: 'grant@example.test' };
+export const namesake = {
+  membershipId: '33333333-3333-4333-8333-333333333336',
+  name: 'Grace Lee',
+  email: 'glee@example.test',
+  photo: null,
+  current: true,
+};
 const photoPng = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
   'base64',
@@ -56,6 +64,7 @@ export const keyOf = n => `TUL-${String(n).padStart(3, '0')}`;
 const token = '88888888-8888-4888-8888-888888888888';
 
 export function tasksApi() {
+  const mentions = { failing: false, extra: [] };
   const rows = new Map(
     [
       [1, 'Order new labels', null, null],
@@ -130,7 +139,7 @@ export function tasksApi() {
       if (path === '/v1/auth/get-session')
         return json({
           session: { id: 'fixture-session', userId: 'ada' },
-          user: { id: 'ada', name: 'Ada', email: 'ada@example.com', lastModelFamilyId: null },
+          user: { id: 'ada', name: 'Ada', email: 'ada@example.com' },
         });
       if (path === '/v1/feature-flags') return json({});
       if (path === '/v1/workspaces') return json([workspace]);
@@ -155,6 +164,8 @@ export function tasksApi() {
               photo: teammatePhoto,
               current: true,
             },
+            { membershipId: outsider.id, name: outsider.name, email: outsider.email, photo: null, current: true },
+            ...mentions.extra,
           ],
           agents: [{ id: agentId, name: 'Ops Helper', available: true }],
         });
@@ -237,6 +248,37 @@ export function tasksApi() {
         row.state = move === 'run' ? 'queued' : move === 'done' ? 'done' : null;
         return json(thread);
       }
+      if (path.endsWith('/mentionable'))
+        return mentions.failing
+          ? json({}, 503)
+          : json({
+              membershipIds: [membership.membershipId, teammate.id, ...mentions.extra.map(item => item.membershipId)],
+            });
+      const comment = path.match(/\/thread\/comments(?:\/([^/]+))?$/);
+      if (comment) {
+        const body = request.postDataJSON();
+        writes.push(['comment', method, body]);
+        if (method === 'POST')
+          thread.items.push({
+            id: `bbbbbbbb-bbbb-4bbb-8bbb-${String(thread.items.length + 1).padStart(12, '0')}`,
+            kind: 'comment',
+            author: { type: 'member', id: membership.membershipId },
+            body: body.body,
+            event: null,
+            mentions: body.mentions,
+            createdAt: '2026-11-25T09:00:00.000Z',
+            editedAt: null,
+            deleted: false,
+            mine: true,
+            attachments: [],
+          });
+        else
+          Object.assign(
+            thread.items.find(item => item.id === comment[1]),
+            { body: body.body, mentions: body.mentions, editedAt: '2026-11-25T10:00:00.000Z' },
+          );
+        return json(thread);
+      }
       if (path.endsWith('/thread')) return json(thread);
       if (method !== 'GET' && path.startsWith(`${base}/tables/${tableId}/`)) {
         const body = request.postDataJSON();
@@ -262,7 +304,7 @@ export function tasksApi() {
     return json({ kind: 'available', ...record(row) });
   }
 
-  return { rows, reminders, thread, writes, unhandled, route, activityOverrides };
+  return { rows, reminders, thread, writes, unhandled, route, activityOverrides, mentions };
 }
 
 export async function until(check, message, timeout = 10_000) {

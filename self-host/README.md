@@ -201,6 +201,10 @@ publishes a port. `searxng/settings.yml` enables JSON output and turns off the
 public-instance limiter. Without `SEARXNG_SECRET`, each start generates a new
 SearXNG secret key.
 
+With the CLI, run `tulipfarm web --profiles public-web`. It starts both services
+and sets any endpoint you have not set yourself. `--profiles` replaces the saved
+list, so name every profile you want, for example `public-web,render`.
+
 To use your own services, leave `public-web` out of `COMPOSE_PROFILES` and set
 the endpoints to their origins. Huntsman serves `POST /v1/scrape`; set
 `HUNTSMAN_TOKEN` (or `HUNTSMAN_TOKEN_FILE`, mounted into api and worker) to the
@@ -369,9 +373,12 @@ tulipfarm upgrade
 tulipfarm status   # Health: healthy (200)
 ```
 
-`upgrade` keeps your data volumes and settings. With `--build-from-source` it
-rebuilds from your checkout instead of downloading. It does not run the
-workspace rollout above.
+`upgrade` keeps your data volumes and settings. An install started with
+`--build-from-source` is rebuilt from your checkout instead of downloaded. After
+the API is healthy, `upgrade` runs the workspace rollout above, so you do not run
+it yourself. If the API does not become healthy or the rollout fails, `upgrade`
+exits with an error. Fix the cause and run `tulipfarm upgrade` again; repeating
+it is safe.
 
 ## Email transport
 
@@ -387,6 +394,10 @@ from the start. No ACS credentials are needed. The worker also needs its
 restricted `EMAIL_DELIVERY_DATABASE_URL` and email encryption keys, which setup
 generates. Set `EMAIL_PROVIDER=smtp` on the API as well so password reset email
 is offered; keep the SMTP password only on the worker.
+
+`tulipfarm promote` asks for the SMTP settings and saves them under these names.
+`tulipfarm web`, `upgrade` and `promote` also move `SMTP_PASS` and `EMAIL_FROM`,
+saved by older launchers, to `SMTP_PASSWORD` and `SMTP_FROM_ADDRESS`.
 
 ## Web app
 

@@ -10,12 +10,14 @@ import {
 } from '@tulipfarm/workspace-storage/recommendations';
 import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
 import { createRecommendationWork } from '../src/work.ts';
-import { createPersonalMemoryService } from '../../conversations/src/personal-memory.ts';
+import { configureKeepPersonalMemory, createPersonalMemoryService } from '../../conversations/src/personal-memory.ts';
+import { fakeKeep } from '../../conversations/test/fake-keep.ts';
 
 test(
   'durable member claims fence late output, retain pending events and stop terminal retries',
   { timeout: 60000 },
-  async () => {
+  async t => {
+    t.after(configureKeepPersonalMemory({ client: fakeKeep().client }));
     const db = await fixture();
     let runtime;
     try {
@@ -91,18 +93,19 @@ test(
 
       const memory = createPersonalMemoryService(runtime);
       await memory.save(w.id, w.userId, { content: 'Private fixture', expectedRevision: 0 });
+      const revision = async () => (await memory.read(w.id, w.userId)).revision;
       const count = async () =>
         (await db.platform.query(`SELECT count(*)::int AS count FROM ${table('tf_recommendation_events')}`)).rows[0]
           .count;
       const before = await count();
       await memory.read(w.id, w.userId);
-      await memory.save(w.id, w.userId, { content: 'Private fixture', expectedRevision: 1 });
+      await memory.save(w.id, w.userId, { content: 'Private fixture', expectedRevision: await revision() });
       assert.equal(await count(), before, 'reads and identical saved memory do not enqueue');
       await due();
       const privateClaim = await work.claim(w.id, w.membershipId);
       assert.equal(await work.saveOutput(w.id, privateClaim, snapshot), true);
       assert.deepEqual(await work.output(w.id, privateClaim), snapshot);
-      await memory.delete(w.id, w.userId, { expectedRevision: 2 });
+      await memory.delete(w.id, w.userId, { expectedRevision: await revision() });
       assert.equal(await count(), before + 1);
       assert.equal(
         (await db.platform.query(`SELECT * FROM ${table('tf_recommendation_snapshots')}`)).rowCount,

@@ -1,3 +1,4 @@
+import { summarizeTableChange } from '@tulipfarm/tables/schema-summary';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -397,18 +398,23 @@ function planSummary(plan: ReviewedPlan) {
   if (plan.input.kind === 'restore') return 'Restore · the table and its rows are available again';
   if (plan.input.kind === 'import') return `Import · ${rows}`;
   if (plan.input.kind === 'records') return `Row changes · ${rows}`;
+  const tableChanges = summarizeTableChange(plan.before, plan.after);
   if (!plan.before)
-    return `New table · ${plan.after.fields.length} ${plan.after.fields.length === 1 ? 'field' : 'fields'}`;
+    return [
+      `New table · ${plan.after.fields.length} ${plan.after.fields.length === 1 ? 'field' : 'fields'}`,
+      ...tableChanges,
+    ].join(' · ');
   const before = new Map(plan.before.fields.map(field => [field.id, JSON.stringify(field)]));
   const added = plan.after.fields.filter(field => !before.has(field.id)).length;
   const changed = plan.after.fields.filter(
     field => before.has(field.id) && before.get(field.id) !== JSON.stringify(field),
   ).length;
   const removed = plan.before.fields.length - (plan.after.fields.length - added);
-  const parts = [added && `${added} added`, changed && `${changed} changed`, removed && `${removed} removed`].filter(
+  const fields = [added && `${added} added`, changed && `${changed} changed`, removed && `${removed} removed`].filter(
     Boolean,
   );
-  return `${parts.length ? `Fields ${parts.join(', ')}` : 'No field changes'}${plan.effectCount ? ` · ${rows}` : ''}`;
+  const changes = [...(fields.length ? [`Fields ${fields.join(', ')}`] : []), ...tableChanges];
+  return [...(changes.length ? changes : ['No field changes']), ...(plan.effectCount ? [rows] : [])].join(' · ');
 }
 
 const badgeVariant = (status: ProposalView['status']) =>
