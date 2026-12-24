@@ -140,6 +140,22 @@ test('existing-agent instructions save and activation in the real app', { timeou
             acceptSave(command, input);
           }
           json = command;
+        } else if (method === 'PUT' && path.endsWith(`/agents/${id}/enrollment`)) {
+          const input = request.postDataJSON();
+          state.writes.push({ kind: 'configure', input });
+          const { teamIds, ...policy } = input;
+          state.policy = { ...state.policy, ...policy, enrollment: teamIds, version: state.policy.version + 1 };
+          json = { saved: true };
+        } else if (method === 'POST' && path.endsWith(`/agents/${id}/activations`)) {
+          const input = request.postDataJSON();
+          state.writes.push({ kind: 'activate', input });
+          if (state.activationError) {
+            status = 409;
+            json = { error: state.activationError };
+          } else {
+            state.detail.activations = [{ id: input.requestId, revision: input.revision, scope: input.scope }];
+            json = { activationId: input.requestId };
+          }
         } else if (method === 'POST' && path.endsWith(`/agents/${id}/activations/replace`)) {
           const input = request.postDataJSON();
           state.writes.push({ kind: 'activate', input });
@@ -304,6 +320,50 @@ test('existing-agent instructions save and activation in the real app', { timeou
       );
       assert.equal(state.detail.activations.length, 0);
     });
+
+    for (const { mode, activations, activationError, alreadyOn, kinds } of [
+      { mode: 'auto', activations: false, kinds: ['configure', 'activate'] },
+      { mode: 'auto', activations: false, activationError: 'agent-changed', kinds: ['configure', 'activate'] },
+      { mode: 'auto', activations: false, alreadyOn: true, kinds: ['configure', 'activate'] },
+      { mode: 'auto', activations: true, kinds: ['configure'] },
+      { mode: 'ask', activations: false, kinds: ['configure'] },
+    ])
+      await t.test(
+        `${alreadyOn ? 'saving limits with execution already on' : 'turning on execution'} in ${mode} mode ${activations ? 'with an active version' : 'for a new agent'}${activationError ? ' keeps the saved setting when activation fails' : ''}`,
+        async () => {
+          const state = fixture();
+          state.reviewMode = mode;
+          state.activationError = activationError ?? null;
+          state.policy.enabled = alreadyOn ?? false;
+          if (!activations) state.detail.activations = [];
+          const { page, errors } = await open(state, 'execution');
+          const execution = page.getByRole('region', { name: 'Execution & run limits', exact: true });
+          const hint = execution.getByText(/Saving also activates the saved instructions/);
+          if (alreadyOn) await execution.getByRole('spinbutton').first().fill('2');
+          else await execution.getByRole('checkbox', { name: 'Enable execution', exact: true }).click();
+          if (mode === 'auto' && !activations) await hint.waitFor();
+          await execution.getByRole('button', { name: 'Save execution settings', exact: true }).click();
+          if (kinds.includes('activate') && !activationError)
+            await execution.getByText('Saved instructions are activated.', { exact: true }).waitFor();
+          else if (activationError) await execution.getByRole('alert').waitFor();
+          else await execution.getByText('Administration saved.', { exact: true }).waitFor();
+          await delay(300);
+          assert.deepEqual(
+            state.writes.map(write => write.kind),
+            kinds,
+          );
+          assert.equal(state.policy.enabled, true);
+          if (kinds.includes('activate')) {
+            assert.equal(state.writes[1].input.revision, state.detail.definitionRevision);
+            assert.deepEqual(state.writes[1].input.scope, state.policy.limits);
+          } else assert.equal(await hint.count(), 0);
+          assert.deepEqual(errors, []);
+          if (process.env.AUTO_MODE_SCREENSHOTS)
+            await execution.screenshot({
+              path: `${process.env.AUTO_MODE_SCREENSHOTS}/execution-${mode}-${activations}-${activationError ?? 'ok'}.png`,
+            });
+        },
+      );
 
     await t.test('new actions require review in place; cancel keeps edits and makes no writes', async () => {
       const state = fixture();

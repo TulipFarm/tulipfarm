@@ -63,6 +63,7 @@ export async function invokeWorkflowRunTool(call: WorkflowRunToolCall, context: 
     const woken: Work[] = [];
     const applied = await workflowStale(
       autoPolicyWrite(runtime, privateBud, { workspaceId, actor, callId, origin }, async (bound, tx, revision) => {
+        woken.length = 0;
         const outcome = await autoAuthoringDecision(tx, callId, actor.membershipId, revision, async () => {
           const draft = await createAuthoringDrafts(bound).propose(workspaceId, actor, callId, origin, proposal);
           const appliedOutcome = await createWorkflowDrafts(bound, workspaceId, {
