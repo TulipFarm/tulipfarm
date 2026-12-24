@@ -41,7 +41,6 @@ import {
   webhookModeSchema,
   workflowSchema,
   type GitHubTrigger,
-  type GmailTrigger,
   type Progress,
   type Trigger,
 } from './contracts.ts';
@@ -64,7 +63,6 @@ import {
   recordSource,
   recordTriggerCommonVersion,
   requireRecordAudience,
-  requireRecordReader,
   requireRecordZone,
   canReadRecords,
   upcomingRecordOccurrences,
@@ -72,7 +70,7 @@ import {
   type RecordTrigger,
 } from './record-triggers.ts';
 import { rowSource, rowTriggerCommonVersion, type RowTrigger } from './row-triggers.ts';
-import { requireTableStepAuthority, requireTableStepFields, requireTableStepReader } from './table-steps.ts';
+import { requireTableStepAuthority, requireTableStepFields } from './table-steps.ts';
 import { requireAgentStepAuthority, requireAgentStepReader } from './agent-steps.ts';
 export { ProviderFailure } from './provider-adapters.ts';
 export { WebhookKeyUnavailable, WebhookRejected } from './webhook-keys.ts';
@@ -105,10 +103,10 @@ import {
   webhookColumns,
   webhookRotation,
   type Fired,
-  type GmailTriggerActor,
   type WorkflowOptions,
   type WorkflowRuntime,
 } from './service-helpers.ts';
+import { createDefinitionAccess, gmailActor } from './definition-access.ts';
 import { createWorkflowQueries } from './service-queries.ts';
 import { createWorkflowWebhooks } from './service-webhooks.ts';
 import { createWorkflowRecovery, readRecovery } from './service-recovery.ts';
@@ -153,38 +151,16 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
   ) {
     return workflowTransaction(runtime, workspaceId, operation, mode, user);
   }
-  async function gmailActor(tx: AuthorizationTransaction, membershipId: string): Promise<GmailTriggerActor> {
-    const member = (
-      await tx.client.query(
-        `SELECT id, user_id FROM ${table(tx, 'tf_memberships')} WHERE id=$1 AND removed_at IS NULL`,
-        [membershipId],
-      )
-    ).rows[0];
-    if (!member) throw new AccessDenied();
-    return { membershipId: idSchema.parse(member.id), userId: z.string().parse(member.user_id) };
-  }
-  async function requireGmailAccess(tx: AuthorizationTransaction, trigger: GmailTrigger, membershipId: string) {
-    if (!options.gmailAccess) return;
-    const actor = await gmailActor(tx, membershipId);
-    await options.gmailAccess.verifyAccess(tx, actor, trigger.integrationId);
-  }
-  async function authorizeSource(tx: AuthorizationTransaction, trigger: Trigger, membershipId: string) {
-    if (trigger.kind === 'provider') await providers.authorize(tx, trigger, membershipId);
-    if (trigger.kind === 'record' || trigger.kind === 'row') await requireRecordReader(tx, membershipId, trigger);
-    if (trigger.kind === 'gmail') await requireGmailAccess(tx, trigger, membershipId);
-  }
+  const access = createDefinitionAccess(options.gmailAccess?.verifyAccess);
+  const { authorizeSource, requireGmailAccess } = access;
   async function authorizeSources(
     tx: AuthorizationTransaction,
     definition: z.infer<typeof definitionSchema>,
     membershipId: string,
     mode: 'execution' | 'definition' = 'execution',
   ) {
-    for (const trigger of definition.triggers) await authorizeSource(tx, trigger, membershipId);
-    await requireTableStepReader(tx, membershipId, definition);
+    await access.requireDefinitionSources(tx, definition, membershipId);
     if (mode === 'execution') await requireAgentStepReader(tx, membershipId, definition);
-    for (const step of definition.steps)
-      if (step.kind === 'http' && step.credential)
-        await providers.authorizeIntegration(tx, step.credential.integrationId, membershipId);
   }
   async function slackOrigin(tx: WorkflowTransaction, runId: string, stepId: string) {
     if (tx.commonVersion < 1) throw new AccessDenied();
@@ -1729,11 +1705,10 @@ export function createWorkflows(runtime: WorkflowRuntime, options: WorkflowOptio
     requireRunAccess,
   } = createWorkflowQueries({
     options,
-    providers,
     memberTransaction,
     read,
-    authorizeSource,
     authorizeSources,
+    requireDefinitionProvenance: access.requireDefinitionProvenance,
   });
 
   const {

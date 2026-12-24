@@ -65,7 +65,7 @@ import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { taskTransition, withTaskTelemetry } from './task-telemetry.ts';
 import { recordsTaskFailure } from './task-pause.ts';
 import { visiblePage } from './visible-page.ts';
-import { taskTitle } from './task-title.ts';
+import { indexedTitlesVersion, taskTitle } from './task-title.ts';
 import { delegatedRequestId, subagentLimits } from './subagent-contracts.ts';
 import { effectiveAgentScope, unavailableTableMessage } from './data-scope.ts';
 import { isAuthorizedEscalationResponder } from './escalation-recipients.ts';
@@ -1080,7 +1080,8 @@ export function createAgentTasks(
             const sought = query.search.toLowerCase();
             if (
               !first.text.toLowerCase().includes(sought) &&
-              !(await localTitle(tx, actor, row, first.text))?.toLowerCase().includes(sought)
+              (tx.commonVersion < indexedTitlesVersion ||
+                !(await localTitle(tx, actor, row, first.text))?.toLowerCase().includes(sought))
             )
               continue;
           } catch (error) {

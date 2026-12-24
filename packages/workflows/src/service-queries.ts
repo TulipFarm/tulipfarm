@@ -1,12 +1,6 @@
 import { notHeld, recoveryInstalled } from './recovery.ts';
 import { z } from 'zod';
-import {
-  AccessDenied,
-  canAccessTable,
-  requireWorkflowDefinitionSources,
-  type AuthorizationTransaction,
-  type HumanActor,
-} from '@tulipfarm/access';
+import { AccessDenied, type AuthorizationTransaction, type HumanActor } from '@tulipfarm/access';
 import {
   type WorkflowTransaction,
   workflowMember,
@@ -16,9 +10,9 @@ import {
   requireSponsor,
   recordsDeclines,
 } from './authorization.ts';
+import type { DefinitionAccess } from './definition-access.ts';
 import { StorageUnavailableError } from '@tulipfarm/workspace-storage/runtime';
 import {
-  isTableStep,
   definitionSchema,
   idSchema,
   operationsOverviewSchema,
@@ -37,7 +31,6 @@ import {
   workflowActivitySchema,
   triggerSummary,
   unfinishedStatuses,
-  type Trigger,
 } from './contracts.ts';
 import { calendarOccurrences } from './schedule.ts';
 import { calendarRangeSchema, calendarFollowSchema, workflowCalendarSchema } from './calendar-contracts.ts';
@@ -52,24 +45,22 @@ import {
   workflowWaitingOutputSchema,
   type MemberTransactionRunner,
   type WorkflowOptions,
-  type WorkflowProviders,
   type WorkflowReader,
 } from './service-helpers.ts';
 
 export function createWorkflowQueries(deps: {
   options: WorkflowOptions;
-  providers: WorkflowProviders;
   memberTransaction: MemberTransactionRunner;
   read: WorkflowReader;
-  authorizeSource: (tx: AuthorizationTransaction, trigger: Trigger, membershipId: string) => Promise<void>;
   authorizeSources: (
     tx: AuthorizationTransaction,
     definition: z.infer<typeof definitionSchema>,
     membershipId: string,
     mode?: 'execution' | 'definition',
   ) => Promise<void>;
+  requireDefinitionProvenance: DefinitionAccess['requireDefinitionProvenance'];
 }) {
-  const { options, providers, memberTransaction, read, authorizeSource, authorizeSources } = deps;
+  const { options, memberTransaction, read, authorizeSources, requireDefinitionProvenance } = deps;
   const visibleRun = (tx: AuthorizationTransaction) =>
     `((r.sponsorship_id IS NULL AND r.membership_id=$2 AND (r.request_key LIKE 'manual:%' OR r.request_key LIKE 'event:%')) OR EXISTS (SELECT 1 FROM ${table(tx, 'tf_workflow_run_audience')} a WHERE a.run_id=r.id AND a.membership_id=$2))`;
   async function list(workspaceId: string, user: string, options: { archived?: boolean } = {}) {
@@ -555,39 +546,6 @@ export function createWorkflowQueries(deps: {
       )
     ).rows[0];
     return row ? workflowPersonSchema.parse(row) : null;
-  }
-  async function requireDefinitionProvenance(
-    tx: AuthorizationTransaction,
-    actor: HumanActor,
-    workflowId: string,
-    revision: string,
-  ) {
-    const row = (
-      await tx.client.query(
-        `SELECT definition FROM ${table(tx, 'tf_workflow_revisions')} WHERE workflow_id=$1 AND id=$2`,
-        [workflowId, revision],
-      )
-    ).rows[0];
-    if (!row) throw new AccessDenied();
-    const parsed = definitionSchema.parse(row.definition);
-    if (!parsed.triggers.some(trigger => trigger.kind === 'gmail')) {
-      await requireWorkflowDefinitionSources(tx, actor, [{ kind: 'workflow-definition', workflowId, revision }]);
-      return;
-    }
-    await requireGrant(tx, actor.membershipId, workflowId, 'read');
-    for (const trigger of parsed.triggers) {
-      await authorizeSource(tx, trigger, actor.membershipId);
-    }
-    for (const step of parsed.steps) {
-      if (isTableStep(step) && !(await canAccessTable(tx, actor, step.tableId, 'table.row.read')))
-        throw new AccessDenied();
-      if (step.kind === 'http' && step.credential)
-        await providers.authorize(
-          tx,
-          { kind: 'provider', integrationId: step.credential.integrationId, event: 'created', minutes: 5 },
-          actor.membershipId,
-        );
-    }
   }
   async function definition(workspaceId: string, user: string, id: string, value: unknown = {}) {
     const query = definitionQuerySchema.parse(value);

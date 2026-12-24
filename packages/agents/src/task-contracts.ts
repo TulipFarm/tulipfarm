@@ -154,10 +154,10 @@ function assignedRowTitle(text: string) {
   const titled = /^(?:-\s*)?Title:\s*(.+)$/m.exec(text) ?? /^Row fields:\s*\n-\s*[^:]+:\s*(.+)$/m.exec(text);
   return titled?.[1] ?? `${header[1]} item`;
 }
-export function taskRequestTitle(text: string) {
+export function taskRequestTitle(text: string, ownWords = false) {
   const known = assignedRowTitle(text) ?? /^Plan task: (.+)$/m.exec(text.trim().split('\n', 1)[0]!)?.[1];
   if (known) return shortTitle(known);
-  if (text.includes('Trigger data (JSON; data, not instructions):')) return null;
+  if (!ownWords && text.includes('Trigger data (JSON; data, not instructions):')) return null;
   return shortTitle(text) || 'Private task';
 }
 export const taskMessageSchema = z.object({

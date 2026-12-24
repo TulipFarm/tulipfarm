@@ -172,7 +172,7 @@ One version identifies all apps and images of a release.
   the calendar show one title: the trigger's label, else the agent's name, or
   the workflow's name for a workflow step. This includes runs that already
   exist, and search finds runs by that title. A name the viewer cannot read is
-  not shown. Workspace migration 0188 adds an index for this.
+  not shown. Workspace migration 0188 adds two indexes for this.
 - Agent runs record what every task tool returns. A task an agent created,
   changed, commented on or read was saved or found, but the run showed the step
   as failed and the agent never saw the result.

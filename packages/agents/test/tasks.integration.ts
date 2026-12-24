@@ -9,6 +9,7 @@ import { reserveCredits, settleCredits } from '@tulipfarm/workspace-storage/cred
 import { fixture, connect, denied } from '../../workspace-storage/test/integration/fixture.ts';
 import { createWorkflows } from '@tulipfarm/workflows';
 import { activate } from '../../workflows/test/commands.fixture.ts';
+import { createTableWithRows, tableDefinition } from '../../tables/test/fixture.ts';
 import { createAgentTasks } from '../src/tasks.ts';
 import { createWorkspaceSkills } from '../src/workspace-skills.ts';
 import { savedTaskAgent } from './task-fixture.ts';
@@ -83,14 +84,14 @@ test('task pages and request search stay newest first across timestamp ties and 
   assert.equal(remainder.nextCursor, null);
 });
 
-test('runs are titled by what started them, only as far as their owner can read', { timeout: 120000 }, async t => {
+async function titledRuns(t, version = undefined) {
   const db = await fixture();
   let runtime;
   t.after(async () => {
     await runtime?.close();
     await db.close();
   });
-  const w = await db.create(await workspaceTableMigrations());
+  const w = await db.create((await workspaceTableMigrations()).slice(0, version));
   runtime = createWorkspaceRuntime({
     replicaCount: 1,
     reservedConnections: 2,
@@ -98,11 +99,16 @@ test('runs are titled by what started them, only as far as their owner can read'
     resolveCredential: async id => ({ workspaceId: id, generation: 1, connectionString: db.login(w) }),
   });
   const table = name => `"${w.names.schema}".${name}`;
-  const { agentId } = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
+  const { agentId, teamId } = await savedTaskAgent(db, w, runtime, w.userId, w.membershipId);
   const tasks = createAgentTasks(runtime);
+  const firstShown = new Map();
   const workflows = createWorkflows(runtime, {
     agentTasks: {
-      start: (workspaceId, user, value) => tasks.startForWorkflow(workspaceId, user, { ...value, sources: [] }),
+      start: async (workspaceId, user, value) => {
+        const task = await tasks.startForWorkflow(workspaceId, user, { ...value, sources: [] });
+        firstShown.set(task.id, { text: value.text, title: await shown(task.id) });
+        return task;
+      },
       result: async () => ({ status: 'pending', pauseReason: null }),
     },
   });
@@ -152,7 +158,37 @@ test('runs are titled by what started them, only as far as their owner can read'
     assert.equal(listed.title, title, 'the list and the run page show one title');
     return title;
   }
+  return {
+    db,
+    w,
+    runtime,
+    table,
+    agentId,
+    teamId,
+    tasks,
+    firstShown,
+    startRequest,
+    saveWorkflow,
+    startWorkflow,
+    shown,
+  };
+}
 
+test('runs are titled by what started them, only as far as their owner can read', { timeout: 120000 }, async t => {
+  const {
+    db,
+    w,
+    runtime,
+    table,
+    agentId,
+    teamId,
+    tasks,
+    firstShown,
+    startRequest,
+    saveWorkflow,
+    startWorkflow,
+    shown,
+  } = await titledRuns(t);
   const triggered = await saveWorkflow('Fern', {
     owned: true,
     triggers: [
@@ -170,6 +206,29 @@ test('runs are titled by what started them, only as far as their owner can read'
   const digest = await saveWorkflow('Weekly digest', {
     step: { prompt: { kind: 'literal', value: 'Step 2 of 3. Use the rows you were given.' } },
   });
+  const customers = await createTableWithRows({
+    db,
+    workspace: w,
+    runtime,
+    definition: tableDefinition({ owningTeamId: teamId, label: 'Customers' }),
+  });
+  await db.platform.query(
+    `INSERT INTO ${table('tf_grants')} (team_id,asset_id,permission) VALUES ($1,$2,'table.row.read')`,
+    [teamId, customers.tableId],
+  );
+  const rows = await saveWorkflow('Customer rows', {
+    owned: true,
+    triggers: [{ id: 'added', kind: 'row', label: 'New customer', tableId: customers.tableId, event: 'created' }],
+    step: { prompt: { kind: 'literal', value: 'Greet the customer.' } },
+  });
+  const long = await saveWorkflow('Long briefing', {
+    step: {
+      prompt: { kind: 'literal', value: 'Read this first. '.repeat(480).slice(0, 8000).trim() },
+      context: { kind: 'input', path: [] },
+    },
+  });
+  const customer = await startWorkflow(rows, 'added');
+  const briefing = await startWorkflow(long);
   const labelled = await startWorkflow(triggered, 'signup');
   const unlabelled = [];
   for (const trigger of ['hourly', 'mornings', 'deploys', null])
@@ -199,6 +258,16 @@ test('runs are titled by what started them, only as far as their owner can read'
       [step],
     );
   });
+  await t.test('a run is titled from the moment it exists, even when its long prompt was cut', async () => {
+    const { text, title } = firstShown.get(briefing);
+    assert.ok(!text.includes('Trigger data (JSON'), 'the prompt is cut before its trigger data');
+    assert.equal(title, 'Long briefing');
+    assert.equal(firstShown.get(labelled).title, 'New signup');
+  });
+  await t.test('a request that quotes a trigger prompt keeps its own words', async () => {
+    const quoted = 'Why did my agent get "Trigger data (JSON; data, not instructions):" today?';
+    assert.equal(await shown(await startRequest(quoted)), quoted);
+  });
   await t.test('assigned rows, plan tasks and typed requests use their own words', async () => {
     const row = `You are Fern, assigned to a row in the table "Tasks" (task TUL-042, table ${randomUUID()}, row ${randomUUID()}). Work on it now.\n\nRow fields:\n- Title: Renew the venue contract`;
     assert.equal(await shown(await startRequest(row)), 'Renew the venue contract');
@@ -208,10 +277,8 @@ test('runs are titled by what started them, only as far as their owner can read'
     );
     assert.equal(await shown(await startRequest('Find a\n  florist')), 'Find a florist');
   });
-  await t.test('an existing run without a workflow link never falls back to the trigger prompt', async () => {
-    await db.platform.query(`UPDATE ${table('tf_workflow_steps')} SET output=NULL WHERE output->>'taskId'=ANY($1)`, [
-      [unlabelled[0]],
-    ]);
+  await t.test('an older run without a saved start never falls back to the trigger prompt', async () => {
+    await db.platform.query(`DELETE FROM ${table('tf_agent_task_commands')} WHERE receipt->>'id'=$1`, [unlabelled[0]]);
     assert.equal(await shown(unlabelled[0]), 'Private assistant');
   });
   await t.test('another step output that names a run cannot retitle it', async () => {
@@ -227,6 +294,14 @@ test('runs are titled by what started them, only as far as their owner can read'
     );
     assert.equal(await shown(request), 'My own request');
   });
+  await t.test('losing the table behind a trigger hides its label while the workflow stays shared', async () => {
+    await db.platform.query(`UPDATE ${table('tf_memberships')} SET role='member' WHERE id=$1`, [w.membershipId]);
+    assert.equal(await shown(customer), 'New customer');
+    await db.platform.query(`DELETE FROM ${table('tf_grants')} WHERE asset_id=$1`, [customers.tableId]);
+    assert.equal(await shown(customer), 'Private assistant');
+    assert.deepEqual((await tasks.list(w.id, w.userId, { search: 'New customer' })).tasks, []);
+    assert.equal(await shown(labelled), 'New signup');
+  });
   await t.test('losing workflow access hides its name and trigger label', async () => {
     await db.platform.query(`DELETE FROM ${table('tf_workflow_grants')} WHERE workflow_id=ANY($1)`, [
       [triggered, digest],
@@ -241,6 +316,20 @@ test('runs are titled by what started them, only as far as their owner can read'
     assert.equal(await shown(labelled), 'Agent run');
     assert.equal(await shown(step), 'Agent run');
   });
+});
+
+test('search below common version 188 matches requests without looking up titles', { timeout: 60000 }, async t => {
+  const { w, tasks, saveWorkflow, startWorkflow, shown } = await titledRuns(t, 187);
+  const digest = await saveWorkflow('Weekly digest', {
+    step: { prompt: { kind: 'literal', value: 'Use the rows you were given.' } },
+  });
+  const step = await startWorkflow(digest);
+  assert.equal(await shown(step), 'Weekly digest');
+  assert.deepEqual((await tasks.list(w.id, w.userId, { search: 'weekly digest' })).tasks, []);
+  assert.deepEqual(
+    (await tasks.list(w.id, w.userId, { search: 'rows you were' })).tasks.map(task => task.id),
+    [step],
+  );
 });
 
 test('request search resumes after its bounded scan even when a batch has no matches', async t => {
