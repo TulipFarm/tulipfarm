@@ -18,7 +18,7 @@ import { createChatTableProposals, tableProposalOptions } from '../src/table-pro
 import { requireTableSources, requireTableImportReference } from '../src/table-sources.ts';
 import { tableDefinitionMessages } from '@tulipfarm/tables/definition';
 import { tableProposalRules } from '@tulipfarm/tables/proposal-contracts';
-import { tableProposalJsonSchema } from '@tulipfarm/tables/proposal-json-schema';
+import { tableProposalInputSchema } from '../src/tools-catalog.ts';
 import { conversationFixture } from '../../conversations/test/fixture.ts';
 import { tableDefinition } from '../../tables/test/fixture.ts';
 import { createActionReviewService } from '@tulipfarm/workspaces/action-review';
@@ -112,6 +112,9 @@ test('direct private Bud saves every requested table in Auto and honors a saved 
       projection: { definition: input.definition },
     }),
   });
+  const changeStatus = async () =>
+    (await tools.reviewCards(w.id, actor, direct.origin.conversationId, [{ kind: 'table', id: queued.id }]))[0].status;
+  assert.equal(await changeStatus(), 'running');
   for (const id of [queued.id, many.id]) {
     let state;
     for (let i = 0; i < 20 && state !== 'completed' && state !== 'blocked'; i++) {
@@ -120,6 +123,7 @@ test('direct private Bud saves every requested table in Auto and honors a saved 
     }
     assert.equal(state, 'completed');
   }
+  assert.equal(await changeStatus(), 'completed');
   assert.equal(
     (
       await f.db.platform.query(
@@ -244,18 +248,18 @@ test('direct private Bud saves every requested table in Auto and honors a saved 
       }
     }
   }
-  const rule = 'ask before creating a table or an agent';
-  const { revision, confirmation } = await settings.preview(w.id, w.userId, { rule });
-  await settings.save(w.id, w.userId, { mode: 'ask', expectedRevision: revision, confirmation, rule });
+  const { revision } = await settings.snapshot(w.id, w.userId);
+  const authoring = await settings.save(w.id, w.userId, {
+    mode: 'ask',
+    expectedRevision: revision,
+    actions: ['create-table', 'create-agent'],
+  });
   assert.ok((await addRow('Maple')).id);
   assert.equal((await (await request('Create a table named Orders.')).invoke()).status, 'pending');
-  const rowRule = 'ask before adding rows';
-  const preview = await settings.preview(w.id, w.userId, { rule: rowRule });
   await settings.save(w.id, w.userId, {
     mode: 'ask',
-    expectedRevision: preview.revision,
-    confirmation: preview.confirmation,
-    rule: rowRule,
+    expectedRevision: authoring.revision,
+    actions: ['create-row'],
   });
   assert.ok((await addRow('Elm')).draftId);
   assert.equal(
@@ -495,7 +499,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       assert.ok(skill.constraints.includes(message), message);
     }
     assert.match(skill.constraints, /Call tables\.propose with input set to the plans as one JSON-encoded string\./);
-    assert.deepEqual(skill.proposalInputSchema, tableProposalJsonSchema());
+    assert.deepEqual(skill.proposalInputSchema, tableProposalInputSchema);
     assert.equal(await count('tf_table_proposals'), proposals);
   });
   await t.test('an admin sees creatable teams they do not belong to only as opaque ids', async () => {

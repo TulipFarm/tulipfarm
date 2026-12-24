@@ -3028,6 +3028,7 @@ export async function readCoachState(
             WHERE i.table_id=generation.table_id
           ) stats ON true
           WHERE generation.state='active' AND c.archived_at IS NULL AND ${tableGrant}
+            AND NOT EXISTS (SELECT 1 FROM ${table('tf_system_tables')} s WHERE s.table_id=generation.table_id)
           ORDER BY generation.table_id DESC LIMIT 12`,
           member.role === 'admin' ? [] : [actor.membershipId],
         )

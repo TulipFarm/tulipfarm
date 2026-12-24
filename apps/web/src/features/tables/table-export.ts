@@ -1,7 +1,11 @@
 import { queryLimits } from '@tulipfarm/tables/query';
+import { filesApi } from '@/features/files/api';
+import { actorLabel, actorsApi } from './actors';
 import type { TableApi, TableDefinition } from './api';
 import { formatTableValue } from './definition-view';
 import { linkedRefs, tableQueries } from './queries';
+import { fileIdsOf } from './references';
+import { TableRequestError } from './request-state';
 import { csvLine, viewRequest, type TableView } from './table-view';
 import type { TableValues } from './review-contracts';
 
@@ -58,6 +62,25 @@ export async function exportSelectedCsv(
   return ids.length;
 }
 
+async function readable<T>(load: Promise<T>, denied: T): Promise<T> {
+  try {
+    return await load;
+  } catch (error) {
+    if (error instanceof TableRequestError && [403, 404].includes(error.status)) return denied;
+    throw error;
+  }
+}
+
+async function fileNames(workspaceId: string, fileIds: readonly string[], signal: AbortSignal) {
+  const api = filesApi(workspaceId);
+  const ids = [...new Set(fileIds)];
+  const names = new Map<string, string>();
+  for (let start = 0; start < ids.length; start += 100)
+    for (const file of await readable(api.summaries(ids.slice(start, start + 100), signal), []))
+      names.set(file.id, file.name);
+  return names;
+}
+
 async function downloadCsv(
   api: TableApi,
   table: TableDefinition,
@@ -68,12 +91,21 @@ async function downloadCsv(
   const columns = view.select
     ? table.definition.fields.filter(field => view.select!.includes(field.id))
     : table.definition.fields;
+  const exported = kept.map(values =>
+    Object.fromEntries(columns.flatMap(field => (values[field.id] ? [[field.id, values[field.id]!]] : []))),
+  );
   const names = await tableQueries.linked(api, linkedRefs(kept)).load(signal);
+  const files = await fileNames(api.workspaceId, fileIdsOf(exported), signal);
+  const directory = exported.some(values => Object.values(values).some(value => value.kind === 'actor'))
+    ? await readable(actorsApi(api.workspaceId).directory(signal), undefined)
+    : undefined;
   signal.throwIfAborted();
   const text = (values: TableValues, fieldId: string) => {
     const value = values[fieldId];
     if (value == null) return '';
     if (value.kind === 'relationship') return value.recordIds.map(id => names[id] ?? id).join(', ');
+    if (value.kind === 'file') return value.fileIds.map(id => files.get(id) ?? 'File unavailable').join(', ');
+    if (value.kind === 'actor') return actorLabel(directory, value.actor);
     if (value.kind === 'date' || value.kind === 'timestamp') return value.value;
     return formatTableValue(value, table.definition, fieldId);
   };

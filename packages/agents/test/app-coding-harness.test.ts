@@ -5,20 +5,10 @@ import {
   APP_HARNESS_RESULT_MARKER,
   buildAppAgentsMd,
   parseHarnessEventLine,
-  resolveAppHarness,
   runAppHarnessTurn,
   starterTemplateFiles,
   type AppActivityEvent,
-  type AppHarnessUsage,
 } from '../src/app-coding-harness.ts';
-
-test('resolveAppHarness picks connected harness or falls back to built-in pi', () => {
-  assert.equal(resolveAppHarness({ 'claude-code': false, codex: false, copilot: false }), 'pi');
-  assert.equal(resolveAppHarness({ 'claude-code': true, codex: true, copilot: true }), 'claude-code');
-  assert.equal(resolveAppHarness({ 'claude-code': true, codex: true, copilot: false }, 'codex'), 'codex');
-  assert.equal(resolveAppHarness({ 'claude-code': false, codex: false, copilot: true }, 'claude-code'), 'copilot');
-  assert.equal(resolveAppHarness({ 'claude-code': true, codex: false, copilot: false }, 'pi'), 'pi');
-});
 
 test('starterTemplateFiles generates Vite+React+TS+Tailwind4+Sprout starter and visibility-aware AGENTS.md', () => {
   const privateFiles = starterTemplateFiles({ appName: 'Ops Hub', visibility: 'private' });
@@ -146,7 +136,6 @@ test('runAppHarnessTurn streams incremental activity and meters Pi usage increme
   } as unknown as ExecutionBackend;
 
   const events: AppActivityEvent[] = [];
-  const usages: AppHarnessUsage[] = [];
   const result = await runAppHarnessTurn(fakeBackend, {
     workspaceId: '11111111-1111-4111-8111-111111111111',
     appId: '22222222-2222-4222-8222-222222222222',
@@ -155,9 +144,7 @@ test('runAppHarnessTurn streams incremental activity and meters Pi usage increme
     harness: 'pi',
     prompt: 'Build an orders dashboard',
     onActivity: event => events.push(event),
-    usageSink: usage => {
-      usages.push(usage);
-    },
+    meter: null,
   });
 
   assert.equal(preparedTemplate, 'pi');
@@ -169,7 +156,6 @@ test('runAppHarnessTurn streams incremental activity and meters Pi usage increme
   assert.equal(result.summary, 'Built Ops Hub');
   assert.equal(result.usage.inputTokens, 500);
   assert.equal(result.usage.outputTokens, 100);
-  assert.equal(usages.length, 1);
   assert.equal(
     events.some(e => e.kind === 'tool_start' && e.tool === 'write'),
     true,

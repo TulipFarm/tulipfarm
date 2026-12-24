@@ -40,6 +40,7 @@ export async function planSessionFetch(
   token: string,
   body: string,
   signal?: AbortSignal,
+  onActivity?: OnModelActivity,
 ): Promise<Response> {
   let conversation: Conversation;
   let streamed: boolean;
@@ -53,10 +54,19 @@ export async function planSessionFetch(
   signal?.throwIfAborted();
   let session: Session | undefined;
   try {
-    session = await claim(provider, token, conversation);
+    const opening = claim(provider, token, conversation);
+    session = await raceAbort(
+      opening,
+      signal,
+      () =>
+        void opening.then(
+          late => late.close(),
+          () => undefined,
+        ),
+    );
     const claimed = session;
-    if (streamed) return await streamStep(provider, claimed, conversation, signal);
-    const step = await raceAbort(claimed.advance(conversation), signal, () => claimed.close());
+    if (streamed) return await streamStep(provider, claimed, conversation, signal, onActivity);
+    const step = await raceAbort(claimed.advance(conversation, undefined, onActivity), signal, () => claimed.close());
     claimed.release();
     return Response.json(
       provider === 'claude' ? toAnthropic(step, conversation.model) : toChatCompletions(step, conversation.model),
@@ -103,6 +113,7 @@ async function streamStep(
   session: Session,
   conversation: Conversation,
   signal: AbortSignal | undefined,
+  onActivity: OnModelActivity | undefined,
 ): Promise<Response> {
   const events = provider === 'claude' ? anthropicEvents(conversation.model) : chatCompletionEvents(conversation.model);
   const encoder = new TextEncoder();
@@ -125,10 +136,14 @@ async function streamStep(
   };
   const first = new Deferred<void>();
   const work = raceAbort(
-    session.advance(conversation, words => {
-      emit(events.text(words));
-      first.resolve();
-    }),
+    session.advance(
+      conversation,
+      words => {
+        emit(events.text(words));
+        first.resolve();
+      },
+      onActivity,
+    ),
     signal,
     () => session.close(),
   );
@@ -447,10 +462,11 @@ const stableSystem = (system: string) => system.replace(/# Deferred tools\n[\s\S
 const toolsKey = (tools: readonly Tool[]) => tools.map(tool => tool.name).join(',');
 
 type Words = (words: string) => void;
+export type OnModelActivity = (activity: 'output' | 'tool-call') => void;
 
 type Vendor = {
-  send(prompt: string, onText?: Words): Promise<Step>;
-  resume(results: Result[], onText?: Words): Promise<Step>;
+  send(prompt: string, onText?: Words, onActivity?: OnModelActivity): Promise<Step>;
+  resume(results: Result[], onText?: Words, onActivity?: OnModelActivity): Promise<Step>;
   setTools?(tools: Tool[]): Promise<void>;
   close(): void;
 };
@@ -488,7 +504,7 @@ class Session {
       : delta.every(message => message.role === 'user');
   }
 
-  async advance(conversation: Conversation, onText?: Words): Promise<Step> {
+  async advance(conversation: Conversation, onText?: Words, onActivity?: OnModelActivity): Promise<Step> {
     const delta = conversation.messages.slice(this.seen.length);
     const reused = this.seen.length > 0;
     const updates = conversation.messages
@@ -502,7 +518,7 @@ class Session {
     if (reused && tools !== this.tools) await this.vendor.setTools!(conversation.tools);
     this.tools = tools;
     let step: Step;
-    if (!this.seen.length) step = await this.vendor.send(startPrompt(conversation), onText);
+    if (!this.seen.length) step = await this.vendor.send(startPrompt(conversation), onText, onActivity);
     else if (this.pending.length) {
       const [first, ...rest] = delta;
       if (first?.role !== 'tool' || rest.length) throw new Error('unexpected continuation');
@@ -517,12 +533,13 @@ class Session {
           ...results[results.length - 1]!,
           output: [results[results.length - 1]!.output, ...updates].join('\n\n'),
         };
-      step = await this.vendor.resume(results, onText);
+      step = await this.vendor.resume(results, onText, onActivity);
     } else {
       if (!delta.every(message => message.role === 'user')) throw new Error('unexpected continuation');
       step = await this.vendor.send(
         [...updates, ...delta.map(message => (message.role === 'user' ? message.text : ''))].join('\n\n'),
         onText,
+        onActivity,
       );
     }
     const answered: Message =
@@ -671,8 +688,13 @@ class Turn {
   failed?: PlanSessionError;
   settled = false;
   private readonly onText: Words | undefined;
-  constructor(onText?: Words) {
+  private readonly onActivity: OnModelActivity | undefined;
+  constructor(onText?: Words, onActivity?: OnModelActivity) {
     this.onText = onText;
+    this.onActivity = onActivity;
+  }
+  active(activity: Parameters<OnModelActivity>[0]) {
+    if (!this.settled) this.onActivity?.(activity);
   }
   words(words: string) {
     if (!this.settled && words) this.onText?.(words);
@@ -837,6 +859,8 @@ async function copilotVendor(token: string, model: string, system: string, tools
     const current = turn;
     if (!current) return;
     const data = record(event.data);
+    if (event.type.startsWith('assistant.'))
+      current.active(event.type === 'assistant.tool_call_delta' ? 'tool-call' : 'output');
     switch (event.type) {
       case 'assistant.message_delta':
         if (typeof data.deltaContent === 'string') current.words(data.deltaContent);
@@ -870,17 +894,17 @@ async function copilotVendor(token: string, model: string, system: string, tools
         break;
     }
   });
-  const begin = (onText?: Words) => (turn = new Turn(onText));
+  const begin = (onText?: Words, onActivity?: OnModelActivity) => (turn = new Turn(onText, onActivity));
   return {
-    async send(prompt, onText) {
-      const current = begin(onText);
+    async send(prompt, onText, onActivity) {
+      const current = begin(onText, onActivity);
       await session.send({ prompt }).catch((error: unknown) => {
         current.fail(copilotError({ message: error instanceof Error ? error.message : String(error) }));
       });
       return current.done.promise;
     },
-    async resume(given, onText) {
-      const current = begin(onText);
+    async resume(given, onText, onActivity) {
+      const current = begin(onText, onActivity);
       for (const item of given) result(item.id).resolve(item);
       return current.done.promise;
     },
@@ -1094,6 +1118,11 @@ async function claudeVendor(token: string, model: string, system: string, tools:
           const event = record(message.event);
           const delta = record(event.delta);
           const topLevel = message.parent_tool_use_id == null;
+          current.active(
+            event.type === 'content_block_start' && record(event.content_block).type === 'tool_use'
+              ? 'tool-call'
+              : 'output',
+          );
           if (topLevel && event.type === 'message_start') streaming = true;
           if (topLevel && event.type === 'message_stop') {
             streaming = false;
@@ -1144,15 +1173,15 @@ async function claudeVendor(token: string, model: string, system: string, tools:
     }
   })();
   return {
-    async send(prompt, onText) {
-      const current = (turn = new Turn(onText));
+    async send(prompt, onText, onActivity) {
+      const current = (turn = new Turn(onText, onActivity));
       fresh = [];
       limited = undefined;
       inbox.push(prompt);
       return current.done.promise;
     },
-    async resume(given, onText) {
-      const current = (turn = new Turn(onText));
+    async resume(given, onText, onActivity) {
+      const current = (turn = new Turn(onText, onActivity));
       for (const item of given) {
         const deferred = waiting.get(item.id);
         waiting.delete(item.id);
@@ -1202,5 +1231,8 @@ export const planSessionsForTest = {
   },
   useClaudeQuery(fake?: ClaudeQuery) {
     claudeQuery = fake;
+  },
+  useCopilotClient(fake?: InstanceType<CopilotSdk['CopilotClient']>) {
+    copilotClient = fake && Promise.resolve(fake);
   },
 };

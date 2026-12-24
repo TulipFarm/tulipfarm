@@ -45,12 +45,15 @@ export const codingRunCallSchema = z
     task: z.string().trim().min(1).describe('What the coding agent should do, in full.'),
     agent: z
       .enum(codingAgents)
+      .optional()
       .describe(
-        'claude-code runs on Claude, codex on ChatGPT, copilot on GitHub Copilot, and pi uses the built-in harness.',
+        "Only when the person names a coding agent. claude-code runs on Claude, codex on ChatGPT, copilot on GitHub Copilot, and pi on workspace models and API keys. Omit to use the person's default or the workspace default coding model.",
       ),
     model: codingModelSchema
       .optional()
-      .describe('Model ID passed to the coding agent CLI via --model. Omit to use the CLI default.'),
+      .describe(
+        'Only when the person names a model. A model ID from agents.context or one the coding agent accepts. Omit to use the default coding model.',
+      ),
     branch: branchSchema.optional().describe('Branch to start from. Defaults to the repository default branch.'),
     githubAccount: z
       .string()
@@ -86,6 +89,7 @@ export const codingRunCallSchema = z
   })
   .refine(call => !call.completion || call.pullRequest === true, 'Completion requires a pull request');
 export type CodingRunCall = z.infer<typeof codingRunCallSchema>;
+export type ResolvedCodingRunCall = CodingRunCall & { agent: CodingAgent };
 
 export const taskCodingRunResultSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('plan-required'), message: z.string() }),

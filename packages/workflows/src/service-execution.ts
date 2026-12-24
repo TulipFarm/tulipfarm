@@ -47,6 +47,7 @@ import {
   agentTextLimit,
   databaseNow,
   recordWorkflowFailure,
+  resolvePrompt,
   resolveWorkflowFailureNotification,
   table,
   triggerContext,
@@ -900,11 +901,13 @@ export function createWorkflowExecution(deps: {
           if (due && due.getTime() - (await databaseNow(tx)).getTime() > maxWaitSeconds * 1000) {
             return failStep('wait-until-too-far');
           }
+          const prompt =
+            step.kind === 'human' ? resolvePrompt(step.prompt, payloadSchema.parse(raw.input), outputs) : null;
           const seconds = step.kind === 'delay' ? step.seconds : step.kind === 'human' ? step.timeoutSeconds : null;
           const inserted = (
             await tx.client.query(
               `INSERT INTO ${table(tx, 'tf_workflow_steps')} (run_id,step_id,ordinal,status,prompt,due_at) VALUES ($1,$2,$3,'waiting',$4,COALESCE($6::timestamptz,clock_timestamp()+$5*interval '1 second')) RETURNING EXTRACT(EPOCH FROM (due_at-clock_timestamp()))::float8 AS remaining`,
-              [work.runId, step.id, ordinal, step.kind === 'human' ? step.prompt : null, seconds, due],
+              [work.runId, step.id, ordinal, prompt, seconds, due],
             )
           ).rows[0];
           remaining = z.number().parse(inserted.remaining);

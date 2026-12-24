@@ -424,6 +424,8 @@ test('named-agent task records preserve exact protected approval with typed reco
       assert.deepEqual(contexts[2][1], {
         call: stale,
         status: 'failed',
+        runGeneration: 0,
+        sequence: 1,
         result: {
           error: 'record-conflict',
           instruction:
@@ -549,6 +551,11 @@ test('named-agent task records preserve exact protected approval with typed reco
         expectedToken: person.token,
         values: { [fieldId]: { kind: 'text', value: 'Person edit' } },
       });
+      const updateConflict = {
+        error: 'record-conflict',
+        instruction:
+          'No rows changed. Read the current rows and retry only the requested fields with their latest tokens. Tell the person no rows changed and ask them to try the change again; never show tool names, row IDs or tokens.',
+      };
       const conflict = {
         error: 'record-conflict',
         instruction:
@@ -563,7 +570,7 @@ test('named-agent task records preserve exact protected approval with typed reco
           expectedToken: seen.result.token,
           values: { [fieldId]: { kind: 'text', value: 'Agent edit' } },
         }),
-        { status: 'failed', result: conflict },
+        { status: 'completed', result: updateConflict },
       );
       assert.deepEqual(
         await call({
@@ -573,7 +580,7 @@ test('named-agent task records preserve exact protected approval with typed reco
           recordId: id,
           expectedToken: seen.result.token,
         }),
-        { status: 'failed', result: conflict },
+        { status: 'completed', result: conflict },
       );
       assert.deepEqual(
         await call({
@@ -583,7 +590,7 @@ test('named-agent task records preserve exact protected approval with typed reco
           recordId: id,
           values: { [fieldId]: { kind: 'text', value: 'Blind edit' } },
         }),
-        { status: 'failed', result: conflict },
+        { status: 'completed', result: updateConflict },
       );
       assert.equal(
         (await tableService.read(w.id, user, { tableId, revision, recordId: id })).values[fieldId].value,
@@ -638,19 +645,19 @@ test('named-agent task records preserve exact protected approval with typed reco
         return write(line, ...rest);
       });
       try {
-        assert.equal(await executor.execute({ workspaceId: w.id, runId: run.runId, callId: existing }), 'failed');
+        assert.equal(await executor.execute({ workspaceId: w.id, runId: run.runId, callId: existing }), 'completed');
       } finally {
         t.mock.restoreAll();
       }
-      const toolFailures = failures.filter(line => line.category === 'tool');
+      const toolFailures = failures.filter(line => line.category === 'tool' && line.runtime === 'agent');
       assert.equal(toolFailures.length, 1);
       assert.equal(toolFailures[0].tool, 'rows.create');
-      assert.equal(toolFailures[0].outcome, 'error');
+      assert.equal(toolFailures[0].outcome, 'result_error');
       assert.equal(typeof toolFailures[0].duration_ms, 'number');
-      assert.match(toolFailures[0]['error.type'], /^[A-Za-z0-9]/);
+      assert.equal(toolFailures[0]['error.code'], 'record-conflict');
       assert.deepEqual(
         (await executor.readResult({ workspaceId: w.id, runId: run.runId, callId: existing }, owner)).result,
-        { code: 'tool-failed' },
+        conflict,
       );
       await tableService.mutate(w.id, user, {
         kind: 'delete',
@@ -663,7 +670,7 @@ test('named-agent task records preserve exact protected approval with typed reco
   );
   await t.test('chat turns read rows before direct updates or deletes and re-read after a person edit', async () => {
     const offered = [];
-    for (const kind of ['update', 'delete']) {
+    for (const kind of ['update', 'delete', 'stuck']) {
       const id = randomUUID();
       await tableService.mutate(w.id, user, {
         kind: 'create',
@@ -686,6 +693,15 @@ test('named-agent task records preserve exact protected approval with typed reco
           const results = input.prompt.startsWith('{') ? JSON.parse(input.prompt).results : [];
           let call;
           if (!results.length) call = { tool: 'rows.get', tableId, expectedAppliedRevision: revision, recordId: id };
+          else if (kind === 'stuck')
+            call = {
+              tool: 'rows.update',
+              tableId,
+              expectedAppliedRevision: revision,
+              recordId: id,
+              expectedToken: tableId,
+              values: { [fieldId]: { kind: 'text', value: 'Chat edit' } },
+            };
           else if (kind === 'update' && results.length === 1) {
             const person = await tableService.read(w.id, user, { tableId, revision, recordId: id });
             await tableService.mutate(w.id, user, {
@@ -708,7 +724,7 @@ test('named-agent task records preserve exact protected approval with typed reco
             assert.deepEqual(results[1].result, {
               error: 'record-conflict',
               instruction:
-                'The row changed after your last read or no read token was supplied. Read it again with rows.get, then retry with the new token.',
+                'No rows changed. Read the current rows and retry only the requested fields with their latest tokens. Tell the person no rows changed and ask them to try the change again; never show tool names, row IDs or tokens.',
             });
             call = { tool: 'rows.get', tableId, expectedAppliedRevision: revision, recordId: id };
           } else if (kind === 'update')
@@ -747,7 +763,7 @@ test('named-agent task records preserve exact protected approval with typed reco
       });
       const turn = { id: randomUUID(), activationId: agent.activationId, scope, prompt: 'Change the row' };
       await chat.submit(w.id, user, agent.agentId, turn);
-      for (let n = 0; n < 6 && (await chat.read(w.id, user, agent.agentId, turn.id)).status === 'pending'; n++)
+      for (let n = 0; n < 8 && (await chat.read(w.id, user, agent.agentId, turn.id)).status === 'pending'; n++)
         await chat.processTurn(w.id, turn.id);
       assert.equal((await chat.read(w.id, user, agent.agentId, turn.id)).status, 'answered');
       assert.equal(
@@ -756,10 +772,11 @@ test('named-agent task records preserve exact protected approval with typed reco
             turn.id,
           ])
         ).rows[0].n,
-        kind === 'update' ? 4 : 2,
+        { update: 4, delete: 2, stuck: 4 }[kind],
       );
       const current = await tableService.read(w.id, user, { tableId, revision, recordId: id });
       if (kind === 'update') assert.equal(current.values[fieldId].value, 'Chat edit');
+      else if (kind === 'stuck') assert.equal(current.values[fieldId].value, 'Chat original');
       else assert.equal(current, null);
     }
     assert.ok(offered.every(value => JSON.stringify(value) === JSON.stringify(tools)));

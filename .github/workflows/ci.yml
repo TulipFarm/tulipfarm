@@ -308,6 +308,7 @@ jobs:
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/row-drafts.integration.ts test/project-drafts.integration.ts
             pnpm --filter @tulipfarm/evals run test:integration
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/skill-imports.integration.ts
+            pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/slack-rich-context.integration.ts
             pnpm --filter @tulipfarm/conversations exec node --test --test-concurrency=1 --test-name-pattern='tool execution returns safe domain recovery|skill failures name|skill reads retry' test/integration/tool-errors.test.ts
           ) & pids+=($!)
           (
@@ -351,6 +352,8 @@ jobs:
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/browser-usage.integration.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/background-usage-cost.integration.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/operation-samples.integration.ts
+            pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/coding-settings.integration.ts
+            pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/coding-credits.integration.ts
           ) & pids+=($!)
           (
             set -euo pipefail

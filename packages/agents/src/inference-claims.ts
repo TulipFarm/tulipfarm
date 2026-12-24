@@ -50,7 +50,6 @@ export const rejectionCauses: Record<ToolRejection, string> = {
   'render-batch': 'I tried to show the answer while other work was still running',
   'unknown-tool': "I tried to use a step that isn't available in this chat",
   'invalid-arguments': "the details I sent weren't in the format that step needs",
-  'write-batch': 'I tried to make several changes in one step',
   'mcp-invalid': "my requests didn't match what the connected app accepts",
   'ungrounded-outbound': "I tried to send something that wasn't backed by data I had read",
 };
@@ -75,7 +74,14 @@ const toolErrorCode = (output: string) => {
     return undefined;
   }
 };
-export function unfinishedReplyFor(items: readonly LoopItem[]): string {
+const appBuildResultSchema = z.object({ status: z.string(), buildId: z.string().optional() });
+const stopSentences = {
+  limit: 'I ran out of steps before I had a complete answer.',
+  unconfirmed: "I couldn't confirm the result.",
+  'plan-not-saved': "The plan wasn't saved.",
+  'file-not-saved': "The file wasn't saved.",
+};
+export function unfinishedReplyFor(items: readonly LoopItem[], stop: keyof typeof stopSentences): string {
   const outcomes = new Map<string, string | undefined>();
   let changed = false;
   const setupCommands = new Map<string, string>();
@@ -109,7 +115,11 @@ export function unfinishedReplyFor(items: readonly LoopItem[]): string {
           else if (code !== 'repeated-tool-failure' || !missingLookup) onlyLookup = false;
         } else if (isWorkTool(result.name) || code || result.error) onlyLookup = false;
         if (confirmedWrite(result)) changed = true;
-        const label = activityByNativeName.get(result.name);
+        const appRun = appBuildTools.has(result.name)
+          ? appBuildResultSchema.safeParse(toolResultValue(result.output)).data
+          : undefined;
+        if (appRun?.status === 'failed') code ??= 'build-failed';
+        const label = appRun?.buildId ? toolActivityLabels[buildTool] : activityByNativeName.get(result.name);
         if (!label) continue;
         outcomes.delete(label);
         outcomes.set(label, code === 'rows-already-added' ? undefined : code);
@@ -128,9 +138,7 @@ export function unfinishedReplyFor(items: readonly LoopItem[]): string {
           : 'failed';
   return [
     "I couldn't finish this request.",
-    failed.length
-      ? `${failed.map(([label, code]) => `${label} ${cause(code)}`).join('. ')}.`
-      : 'I ran out of steps before I had a complete answer.',
+    failed.length ? `${failed.map(([label, code]) => `${label} ${cause(code)}`).join('. ')}.` : stopSentences[stop],
     incompleteSetup
       ? 'The agent instructions were saved, but setup is incomplete.'
       : savedAgent
@@ -156,13 +164,11 @@ export const agentAuthoringRefusal = (text: string) =>
   /\b(?:agents[._](?:context|draft)|(?:drafting|authoring) tools?)\b`?(?: tool| function)?(?:\s+|:\s*)(?:(?:(?:is|are)\s+)?(?:currently\s+)?(?:unavailable|not (?:available|offered|enabled|provided))|(?:isn't|isn’t|aren't|aren’t)\s+(?:currently\s+)?(?:available|offered|enabled|provided))\b|\b(?:i|we) (?:do not|don't|don’t) have (?:access to )?(?:the )?`?(?:agents[._](?:context|draft)|(?:drafting|authoring) tools?)\b/i.test(
     text,
   );
-const appDraftFileWrites = new Set(['apps.files.write', 'apps.files.delete']);
-export const isAppDraftFileWrite = (call: FrameworkCall) => appDraftFileWrites.has(call.tool);
 export const batchesWithReads = (call: FrameworkCall) => readOnlyCall(call) || call.tool === 'tables.import.file';
-export const writeAlone =
-  'Not run. Request a tool that changes data alone, in its own response. Read-only tools can run together.';
-export const writeHeld =
-  'Not run, because a tool that changes data must be requested alone. The read-only calls of this response ran. Request this call again on its own if it is still needed.';
+export const afterIncomplete =
+  'Not run, because an earlier call in this response did not complete. Check its result, then request this call again if it is still needed.';
+export const alreadyRan =
+  'Not run. This exact action already has a receipt in this turn. Use its existing result or a read-only status tool. A receipt is not proof of success; do not repeat a pending, failed, or uncertain action.';
 export const completionCheckSchema = z.strictObject({
   decision: z.strictObject({
     status: z.enum(['completed', 'waiting', 'refused', 'blocked', 'continue']),
@@ -378,6 +384,7 @@ export function unbackedWriteClaim(candidate: string, wrote: boolean, fileClaims
 
 // eslint-disable-next-line tulipfarm/product-copy -- A tool name, not user-facing copy.
 export const buildTool = 'apps.preview.build';
+const appBuildTools = new Set([buildTool, 'apps.code.run'].map(nativeToolName));
 const appTools = {
   public: `apps.code.run, apps.status, apps.files.list, apps.files.read, apps.files.write, apps.files.delete and ${buildTool}`,
   private: `apps.code.run, apps.status, apps.files.list, apps.files.read, apps.files.write, apps.files.delete and ${buildTool}`,
@@ -1040,6 +1047,8 @@ export const rowRequest =
   /\b(?:add|insert|append|put|include|create|prepare|draft|propose|generate|change|update|edit|set|delete|remove)\b[^.?!]*\b(?:rows?|items?|records?|entr(?:y|ies)|lines?)\b/i;
 export const rowReviewStoppedReply =
   "I couldn't prepare the review card, so no rows were changed. Ask me to try again.";
+export const otherCardKept = 'The other card in this chat is not affected.';
+export const rowReviewStoppedBesideCard = `I couldn't prepare the review card for the rows, so no rows were changed. Ask me to try again. ${otherCardKept}`;
 
 export function rowReviewReceipt(result: ToolResult, items: readonly LoopItem[]) {
   if (!madeCard(result)) return false;
@@ -1058,6 +1067,13 @@ export function rowReviewReceipt(result: ToolResult, items: readonly LoopItem[])
     return false;
   }
 }
+
+export const otherCardInReply = (items: readonly LoopItem[]) =>
+  items.some(
+    item =>
+      item.kind === 'results' &&
+      item.results.some(result => madeCard(result) && (result.reviewPending || !rowReviewReceipt(result, items))),
+  );
 
 export function rowReviewClarification(candidate: string, items: readonly LoopItem[]) {
   if (!asksAboutTable(candidate) || !/\bwhich\b/i.test(candidate) || tableIdQuestion(candidate)) return false;
@@ -1154,17 +1170,23 @@ export function rowRequestSkipped(
 }
 
 const rowVerbs = [
-  { verb: /\b(?:delete|remove)\b/i, tools: ['rows.list', 'rows.delete'] },
-  { verb: /\b(?:change|update|edit|set)\b/i, tools: ['rows.list', 'rows.update.batch', 'rows.update'] },
+  { verb: /\b(?:delet(?:e|ing)|remov(?:e|ing))\b/i, tools: ['rows.list', 'rows.delete'] },
   {
-    verb: /\b(?:add|insert|append|put|include|create|prepare|draft|propose|generate)\b/i,
+    verb: /\b(?:chang(?:e|ing)|updat(?:e|ing)|edit(?:ing)?|set(?:ting)?)\b/i,
+    tools: ['rows.list', 'rows.update.batch', 'rows.update'],
+  },
+  {
+    verb: /\b(?:add(?:ing)?|insert(?:ing)?|append(?:ing)?|put(?:ting)?|includ(?:e|ing)|creat(?:e|ing)|prepar(?:e|ing)|draft(?:ing)?|propos(?:e|ing)|generat(?:e|ing))\b/i,
     tools: ['rows.create.batch', 'rows.create'],
   },
 ];
-export function forcedRowTools(request: string, offered: readonly string[]) {
-  if (!rowRequest.test(request) || tableRequest.test(request)) return [];
+const draftNoun = /\b(?:an?|the|your|my)\s+(?:draft|change|update|edit)\b/gi;
+const draftOfUpdate = /\b(?:draft|prepare|propose)\s+an?\s+(?=(?:change|update|edit)\s+(?:to|of|for|in|on)\b)/gi;
+export function forcedRowTools(request: string, offered: readonly string[], reviewRequested = false) {
+  if (!(reviewRequested || rowRequest.test(request)) || tableRequest.test(request)) return [];
+  const wording = request.replace(draftOfUpdate, '').replace(draftNoun, ' ');
   const first = rowVerbs
-    .map(entry => ({ ...entry, at: request.search(entry.verb) }))
+    .map(entry => ({ ...entry, at: wording.search(entry.verb) }))
     .filter(entry => entry.at >= 0)
     .sort((a, b) => a.at - b.at)[0];
   const write = first?.tools.map(nativeToolName).find(name => offered.includes(name));

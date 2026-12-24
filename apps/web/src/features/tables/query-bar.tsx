@@ -366,9 +366,7 @@ function SearchMenu({
 }
 
 function TextSearch({ view, apply }: Pick<Props, 'view' | 'apply'>) {
-  const [search, setSearch] = useUrlDraft(view.search ?? '', next =>
-    apply({ ...view, search: next.trim() || undefined }),
-  );
+  const [search, setSearch] = useUrlDraft(view.search ?? '', next => apply({ ...view, search: next || undefined }));
   return (
     <div className="space-y-2">
       <SearchField

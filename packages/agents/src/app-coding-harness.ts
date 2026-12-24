@@ -8,7 +8,16 @@ import {
   type ExecutionSecret,
 } from '@tulipfarm/execution-contract';
 import { errorAttributes, log } from '@tulipfarm/observability';
-import { codingPlanSecret, copilotPrefixCommand, copilotTokenPrefix } from './coding-runs.ts';
+import { codingPlanSecret, copilotPrefixCommand, copilotTokenPrefix, resolveCodingModel } from './coding-runs.ts';
+import type { CodingAgent } from './coding-run-contracts.ts';
+import {
+  codingCreditsExhaustedMessage,
+  codingUsageMarker,
+  meteredBackend,
+  piStreamMeter,
+  type CodingMeter,
+} from './coding-usage.ts';
+import { piModelArgument, piModelsCommand, type PiRoute } from './pi-route.ts';
 
 const appAuthoringSkillRoot = new URL('../skills/app-authoring/', import.meta.url);
 let cachedAppAuthoringSkillFiles: Readonly<Record<string, string>> | null = null;
@@ -38,8 +47,7 @@ function escapeHtmlAttribute(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-export const appHarnesses = ['claude-code', 'codex', 'copilot', 'pi'] as const;
-export type AppHarnessKind = (typeof appHarnesses)[number];
+export type AppHarnessKind = CodingAgent;
 
 export const appHarnessLabels: Record<AppHarnessKind, string> = {
   'claude-code': 'Claude Code',
@@ -54,12 +62,6 @@ export const APP_HARNESS_RESULT_MARKER = 'TULIPFARM_APP_TURN ';
 
 const CLEANUP_TIMEOUT_MS = 10_000;
 const ERROR_OUTPUT_CHARS = 2000;
-
-export type AppHarnessPlanAvailability = {
-  readonly 'claude-code': boolean;
-  readonly codex: boolean;
-  readonly copilot: boolean;
-};
 
 export type AppHarnessUsage = {
   readonly inputTokens: number;
@@ -97,13 +99,13 @@ export type AppHarnessTurnInput = {
   readonly workspaceMcpToken?: string;
   readonly harnessToken?: string;
   readonly harnessHosts?: readonly string[];
-  readonly piModel?: string;
+  readonly piRoute?: PiRoute | undefined;
   readonly model?: string;
   readonly timeoutMs?: number;
   readonly cleanupTimeoutMs?: number;
   readonly signal?: AbortSignal;
   readonly onActivity?: (event: AppActivityEvent) => void;
-  readonly usageSink?: (usage: AppHarnessUsage) => Promise<void> | void;
+  readonly meter: CodingMeter | null;
 };
 
 export type AppHarnessTurnResult = {
@@ -117,18 +119,6 @@ export type AppHarnessTurnResult = {
   readonly bundle?: Uint8Array;
   readonly error?: string;
 };
-
-export function resolveAppHarness(
-  available: AppHarnessPlanAvailability,
-  preferred?: AppHarnessKind | null,
-): AppHarnessKind {
-  if (preferred === 'pi') return 'pi';
-  if (preferred && available[preferred]) return preferred;
-  if (available['claude-code']) return 'claude-code';
-  if (available.codex) return 'codex';
-  if (available.copilot) return 'copilot';
-  return 'pi';
-}
 
 export function buildAppAgentsMd(input: {
   readonly appName: string;
@@ -336,7 +326,7 @@ export function harnessInvocation(harness: AppHarnessKind, model?: string): stri
     case 'copilot':
       return `copilot${modelFlag} --prompt="$APP_PROMPT" --output-format json --silent --allow-all </dev/null`;
     case 'pi':
-      return `printf %s "$APP_PROMPT" | PI_OFFLINE=1 pi --mode json -p${modelFlag}`;
+      return `printf %s "$APP_PROMPT" | PI_OFFLINE=1 pi --mode json -p${modelFlag} | node -e ${shellQuote(piStreamMeter)}`;
   }
 }
 
@@ -344,6 +334,7 @@ export function buildAppHarnessScript(input: {
   readonly harness: AppHarnessKind;
   readonly model?: string;
   readonly copilotPrefix?: string;
+  readonly piRoute?: PiRoute | undefined;
   readonly hasBundleRead: boolean;
   readonly hasBundleWrite: boolean;
   readonly hasWorkspaceMcp: boolean;
@@ -364,6 +355,8 @@ export function buildAppHarnessScript(input: {
     '  git reset --hard --quiet refs/remotes/in/main',
     'fi',
   ];
+  if (input.harness === 'pi' && input.piRoute)
+    lines.push('export PI_CODING_AGENT_DIR="$RUN_ROOT/.tulipfarm/pi"', piModelsCommand(input.piRoute));
   if (input.hasBundleRead) {
     lines.push(
       'if [ -n "${APP_BUNDLE_READ_URL:-}" ] && curl -fsSL "$APP_BUNDLE_READ_URL" -o /tmp/app.bundle 2>/dev/null; then',
@@ -431,12 +424,11 @@ function asNumber(value: unknown): number {
 
 export function parsePiUsageEvent(record: Record<string, unknown>): AppHarnessUsage | null {
   const type = record.type;
-  if (type !== 'message_end' && type !== 'turn_end') return null;
-  const message =
-    record.message && typeof record.message === 'object' ? (record.message as Record<string, unknown>) : null;
+  if (type !== 'message_end' && type !== 'compaction_end') return null;
+  const source = type === 'message_end' ? record.message : record.result;
+  const message = source && typeof source === 'object' ? (source as Record<string, unknown>) : null;
   const rawUsage =
-    (message?.usage && typeof message.usage === 'object' ? (message.usage as Record<string, unknown>) : null) ??
-    (record.usage && typeof record.usage === 'object' ? (record.usage as Record<string, unknown>) : null);
+    message?.usage && typeof message.usage === 'object' ? (message.usage as Record<string, unknown>) : null;
   if (!rawUsage) return null;
   const costObj =
     rawUsage.cost && typeof rawUsage.cost === 'object' ? (rawUsage.cost as Record<string, unknown>) : null;
@@ -456,9 +448,20 @@ export function parsePiUsageEvent(record: Record<string, unknown>): AppHarnessUs
   };
 }
 
+export function piModelFailure(line: string): string | null | undefined {
+  if (!line.includes('"message_end"')) return undefined;
+  try {
+    const { type, message } = JSON.parse(line);
+    if (type !== 'message_end' || message?.role !== 'assistant') return undefined;
+    return message.stopReason === 'error' ? String(message.errorMessage || 'The model request failed.') : null;
+  } catch {
+    return undefined;
+  }
+}
+
 export function parseHarnessEventLine(harness: AppHarnessKind, line: string): AppActivityEvent | null {
   const trimmed = line.trim();
-  if (!trimmed || trimmed.startsWith(APP_HARNESS_RESULT_MARKER)) return null;
+  if (!trimmed || trimmed.startsWith(APP_HARNESS_RESULT_MARKER) || trimmed.startsWith(codingUsageMarker)) return null;
   if (!trimmed.startsWith('{')) {
     return { kind: 'text', text: trimmed };
   }
@@ -531,15 +534,20 @@ function hostOfUrl(url: string): string | null {
 }
 
 export async function runAppHarnessTurn(
-  backend: ExecutionBackend,
+  executionBackend: ExecutionBackend,
   input: AppHarnessTurnInput,
 ): Promise<AppHarnessTurnResult> {
+  const backend = meteredBackend(executionBackend, input.meter);
   const timeoutMs = input.timeoutMs ?? APP_TURN_TIMEOUT_MS;
   const starter = starterTemplateFiles({ appName: input.appName, visibility: input.visibility });
   const copilotPrefix = input.harness === 'copilot' && input.harnessToken ? copilotTokenPrefix(input.harnessToken) : '';
   const script = buildAppHarnessScript({
     harness: input.harness,
-    ...(input.model ? { model: input.model } : {}),
+    ...(input.piRoute
+      ? { model: piModelArgument(input.piRoute), piRoute: input.piRoute }
+      : input.model
+        ? { model: resolveCodingModel(input.harness, input.model) }
+        : {}),
     ...(copilotPrefix ? { copilotPrefix } : {}),
     hasBundleRead: Boolean(input.bundleReadUrl),
     hasBundleWrite: Boolean(input.bundleWriteUrl),
@@ -553,6 +561,7 @@ export async function runAppHarnessTurn(
     secrets.push(
       codingPlanSecret(input.harness, input.harnessToken, {
         name: 'harness',
+        piRoute: input.piRoute,
         ...(input.harnessHosts?.length ? { hosts: input.harnessHosts } : {}),
       }),
     );
@@ -642,6 +651,18 @@ export async function runAppHarnessTurn(
     };
   }
 
+  if (input.meter && !(await input.meter.admit()))
+    return {
+      status: 'failed',
+      harness: input.harness,
+      summary: codingCreditsExhaustedMessage,
+      changedFiles: [],
+      commitSha: null,
+      buildPassed: false,
+      usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 },
+      error: codingCreditsExhaustedMessage,
+    };
+
   let totalUsage: AppHarnessUsage = {
     inputTokens: 0,
     outputTokens: 0,
@@ -661,6 +682,7 @@ export async function runAppHarnessTurn(
   let markerPayload: MarkerPayload | null = null;
   let lineBuffer = '';
   let outputTail = '';
+  let piFailure: string | null = null;
   const processLine = async (line: string) => {
     if (line.startsWith(APP_HARNESS_RESULT_MARKER)) {
       try {
@@ -670,12 +692,16 @@ export async function runAppHarnessTurn(
       }
       return;
     }
+    if (line.startsWith(codingUsageMarker)) return;
     if (!line.trimStart().startsWith('{')) outputTail = `${outputTail}\n${line}`.slice(-ERROR_OUTPUT_CHARS * 2);
+    if (input.harness === 'pi') {
+      const failure = piModelFailure(line);
+      if (failure !== undefined) piFailure = failure;
+    }
     const event = parseHarnessEventLine(input.harness, line);
     if (!event) return;
     if (event.kind === 'usage') {
       totalUsage = addUsage(totalUsage, event.usage);
-      await input.usageSink?.(event.usage);
     } else if (event.kind === 'text') {
       textFragments.push(event.text);
     }
@@ -828,7 +854,8 @@ export async function runAppHarnessTurn(
       error: `The app took too long to build. ${appHarnessLabels[input.harness]} did not finish within the time limit.`,
     };
   }
-  const ok = Boolean(finalPayload && finalPayload.exitCode === 0 && finalPayload.buildPassed);
+  const modelFailure = piFailure as string | null;
+  const ok = Boolean(finalPayload && finalPayload.exitCode === 0 && finalPayload.buildPassed && modelFailure === null);
   const redact = (text: string) =>
     [input.harnessToken, input.workspaceMcpToken, input.bundleReadUrl, input.bundleWriteUrl]
       .filter((secret): secret is string => Boolean(secret))
@@ -839,8 +866,10 @@ export async function runAppHarnessTurn(
     ? 'The coding sandbox stopped before the app turn finished.'
     : finalPayload.exitCode !== 0
       ? `${appHarnessLabels[input.harness]} exited with code ${finalPayload.exitCode}.`
-      : 'The app did not pass its type check or build.';
-  const detail = redact(finalPayload?.log || outputTail);
+      : modelFailure !== null
+        ? `${appHarnessLabels[input.harness]} could not use its model.`
+        : 'The app did not pass its type check or build.';
+  const detail = redact(modelFailure || finalPayload?.log || outputTail);
   if (!ok) {
     stage = finalPayload?.exitCode === 0 ? 'check' : 'run';
     report('failed', finalPayload ? { 'harness.exit_code': finalPayload.exitCode } : {});

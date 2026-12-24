@@ -102,8 +102,8 @@ export const valueSchema = z.discriminatedUnion('kind', [
     path: z.array(z.enum(['id', 'kind'])).max(1),
   }),
 ]);
-const templatePlaceholder = /\{\{\s*([a-z][a-z0-9_]{0,47})\s*\}\}/g;
-export const slackTemplateSchema = z
+export const templatePlaceholder = /\{\{\s*([a-z][a-z0-9_]{0,47})\s*\}\}/g;
+export const textTemplateSchema = z
   .strictObject({
     kind: z.literal('template'),
     template: z.string().min(1),
@@ -124,8 +124,9 @@ export const slackTemplateSchema = z
           path: ['values', key],
         });
   });
-export const slackTextSchema = z.union([valueSchema, slackTemplateSchema]);
+export const slackTextSchema = z.union([valueSchema, textTemplateSchema]);
 export type SlackText = z.infer<typeof slackTextSchema>;
+export type TextTemplate = z.infer<typeof textTemplateSchema>;
 const requestHeaderNameSchema = z
   .string()
   .regex(/^[a-z0-9][a-z0-9-]{0,63}$/)
@@ -277,7 +278,7 @@ export const stepSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     id: name,
     kind: z.literal('human'),
-    prompt: z.string().min(1),
+    prompt: z.union([z.string().min(1), textTemplateSchema]),
     timeoutSeconds: z.number().int().min(60).max(2592000),
   }),
   z.strictObject({
@@ -1304,7 +1305,7 @@ export class ConditionIncomparable extends Error {
 }
 const numericOperand = Symbol('numeric-operand');
 type NumericOperand = { [numericOperand]: string };
-const typedValueSchema = z.discriminatedUnion('kind', [
+export const typedValueSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('numeric'), value: z.string().nullable() }),
   z.object({ kind: z.literal('single-select'), optionId: z.string().nullable() }),
   z.object({ kind: z.literal('multi-select'), optionIds: z.array(z.string()) }),

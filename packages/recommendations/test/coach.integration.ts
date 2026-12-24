@@ -47,6 +47,8 @@ test(
       assert.equal(afterCollapse.mode, 'ongoing');
       assert.ok(afterCollapse.card);
 
+      assert.equal(afterCollapse.context.counts.tables, 0, 'built-in tables are not the workspace tables');
+
       const firstCard = afterCollapse.card;
       const afterDismiss = await f.runtime.transaction(w.id, commonCompatibility, async tx => {
         const actor = await resolveHuman(tx, alice.userId);

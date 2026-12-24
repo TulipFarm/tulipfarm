@@ -218,7 +218,6 @@ test(
     try {
       const fixture = skillImportFixture();
       fixture.workspace.name = 'Acme';
-      fixture.session.user.lastModelFamilyId = 'deepseek-pro';
       const catalog = {
         families: [catalogFamily('deepseek-pro'), catalogFamily('grok-fast'), catalogFamily('kimi')],
         imageModels: [],
@@ -226,19 +225,12 @@ test(
       };
       const page = await browser.newPage();
       activePage = page;
-      const savedModels = [];
       const sends = [];
       const chats = new Map();
       await page.route('**/v1/**', route => {
         const request = route.request();
         const path = new URL(request.url()).pathname;
         if (path.endsWith('/model-catalog')) return route.fulfill({ json: catalog });
-        if (path === '/v1/auth/update-user') {
-          const model = request.postDataJSON().lastModelFamilyId;
-          savedModels.push(model);
-          fixture.session.user.lastModelFamilyId = model;
-          return route.fulfill({ json: { status: true } });
-        }
         const conversation = /\/conversations\/([\w-]+)(\/.*)?$/.exec(path);
         if (conversation) {
           const [, id, rest = ''] = conversation;
@@ -267,6 +259,10 @@ test(
         }
         return route.fulfill(fixture.respond(request.method(), request.url(), request.postDataJSON()));
       });
+      await page.goto(`${server.origin}/${fixture.workspace.slug}`);
+      await modelPicker(page, 'Grok 4.3 Fast').click();
+      await modelOption(page, 'DeepSeek V4 Pro').click();
+      await modelPickerSaved(page, 'DeepSeek V4 Pro');
       await page.goto(`${server.origin}/${fixture.workspace.slug}/skills`);
       assert.equal(
         await page.getByRole('link', { name: 'New skill', exact: true }).getAttribute('aria-description'),
@@ -282,7 +278,6 @@ test(
         () => document.querySelector('[role="textbox"][aria-label="Message"]')?.textContent === '',
       );
       assert.equal(sends[0].model, 'grok-fast');
-      assert.deepEqual(savedModels, [], 'Sending an applied workspace default must not save a preference');
       await page.goto(`${server.origin}/${fixture.workspace.slug}`);
       await modelPicker(page, 'DeepSeek V4 Pro').waitFor();
       await modelPicker(page, 'DeepSeek V4 Pro').click();
@@ -294,7 +289,6 @@ test(
         () => document.querySelector('[role="textbox"][aria-label="Message"]')?.textContent === '',
       );
       assert.equal(sends.at(-1).model, 'grok-fast');
-      assert.deepEqual(savedModels, ['grok-fast']);
       await page.goto(`${server.origin}/${fixture.workspace.slug}`);
       await modelPicker(page, 'Grok 4.3 Fast').waitFor();
       await page.goto(`${server.origin}/${fixture.workspace.slug}/skills`);
@@ -302,7 +296,6 @@ test(
       await modelPicker(page, 'Grok 4.3 Fast').click();
       await modelOption(page, 'Kimi K2.6').click();
       await modelPicker(page, 'Kimi K2.6').waitFor();
-      assert.deepEqual(savedModels, ['grok-fast', 'kimi']);
       await notifyChange(page, fixture.workspace.id, fixture.session.user.id, 'catalog');
       await modelPicker(page, 'Kimi K2.6').waitFor();
       await page.goto(`${server.origin}/${fixture.workspace.slug}`);

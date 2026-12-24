@@ -25,12 +25,7 @@ import {
   saveWorkspaceMachineSizesSchema,
   workspaceMachineSizesSchema,
 } from '@tulipfarm/workspaces/machine-sizes-contracts';
-import {
-  actionReviewSettingsSchema,
-  previewReviewSchema,
-  reviewPreviewSchema,
-  saveReviewSchema,
-} from '@tulipfarm/workspaces/action-review-contracts';
+import { actionReviewSettingsSchema, saveReviewSchema } from '@tulipfarm/workspaces/action-review-contracts';
 import {
   deleteWorkspaceReceiptSchema,
   deleteWorkspaceSchema,
@@ -75,8 +70,7 @@ export function registerWorkspaceSettings(
     });
     routes.setErrorHandler((error, _request, reply) => {
       if (requestBoundaryError(error, reply)) return;
-      if (error instanceof ActionReviewError)
-        return reply.code(error.code === 'action-review-admin-required' ? 403 : 400).send({ error: error.code });
+      if (error instanceof ActionReviewError) return reply.code(403).send({ error: error.code });
       if (error instanceof MachineSizesError) return reply.code(403).send({ error: error.code });
       if (error instanceof CodingWarmSnapshotsError) return reply.code(403).send({ error: error.code });
       if (error instanceof ExecutionBudgetsError) return reply.code(403).send({ error: error.code });
@@ -173,15 +167,6 @@ export function registerWorkspaceSettings(
     );
     routes.get(reviewPath, { schema: schema('getActionReviewV1', actionReviewSettingsSchema) }, request =>
       review.snapshot(params.parse(request.params).workspaceId, user(request)),
-    );
-    routes.post(
-      // oxlint-disable-next-line tulipfarm/product-copy -- A stable route, not user-facing copy.
-      `${reviewPath}/preview`,
-      {
-        schema: schema('previewActionReviewV1', reviewPreviewSchema, previewReviewSchema),
-        validatorCompiler: reviewValidator(previewReviewSchema),
-      },
-      request => review.preview(params.parse(request.params).workspaceId, user(request), request.body),
     );
     routes.put(
       reviewPath,

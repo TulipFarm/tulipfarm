@@ -159,15 +159,18 @@ test('a matching setup receipt preserves a saved definition when activation is b
   assert.equal(toolOutcomeStatus(draft, 'agents.draft'), 'waiting');
   assert.equal(toolOutcomeStatus({ ...draft, setupReceipt: blocked }, 'agents.draft'), 'blocked');
   const reply = (status: unknown) =>
-    unfinishedReplyFor([
-      {
-        kind: 'results',
-        results: [
-          { name: 'agents_draft', output: JSON.stringify(draft), executionStatus: 'waiting' },
-          { name: 'agents_status', output: JSON.stringify(status), readOnly: true },
-        ],
-      },
-    ]);
+    unfinishedReplyFor(
+      [
+        {
+          kind: 'results',
+          results: [
+            { name: 'agents_draft', output: JSON.stringify(draft), executionStatus: 'waiting' },
+            { name: 'agents_status', output: JSON.stringify(status), readOnly: true },
+          ],
+        },
+      ],
+      'unconfirmed',
+    );
   assert.match(reply(blocked), /instructions were saved, but setup is incomplete/);
   assert.doesNotMatch(reply(blocked), /saved failed|Nothing was changed/);
   assert.doesNotMatch(reply({ ...blocked, commandId: member }), /The agent instructions were saved/);

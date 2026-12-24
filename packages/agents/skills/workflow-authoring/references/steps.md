@@ -8,7 +8,7 @@ A value is `{"kind":"literal","value"}`, `{"kind":"input","path":[]}`, or `{"kin
 
 ## Basic steps
 
-- `{"id","kind":"human","prompt","timeoutSeconds":60 to 2592000}` asks a person to approve, decline, or comment. Declining outputs `"approved":false` and ends the run as declined, so no later step runs. For "ask me first, then do it", put the action after this step and add no condition. To do something else on a decline, add a later `condition` that reads the step's `["approved"]` and list those steps in `otherwise`.
+- `{"id","kind":"human","prompt":text or template,"timeoutSeconds":60 to 2592000}` asks a person to approve, decline, or comment. Declining outputs `"approved":false` and ends the run as declined, so no later step runs. For "ask me first, then do it", put the action after this step and add no condition. To do something else on a decline, add a later `condition` that reads the step's `["approved"]` and list those steps in `otherwise`.
 - `{"id","kind":"delay","seconds"}`
 - `{"id","kind":"wait-until","at":value holding an ISO datetime}`
 - `{"id","kind":"transform","fields":{name:value}}`
@@ -47,6 +47,14 @@ The URL is fixed, not a mapped value. Header values must resolve to strings. Hea
 Credentials refer to an existing workflow-provider integration, not an ordinary chat integration. The credential header defaults to `x-api-key`. Do not put secrets in the URL, headers, body, or workflow definition, invent integration IDs, or use HTTP to bypass provider permissions or approvals.
 
 An HTTP response is not proof of provider success: the step records its status and body without interpreting provider errors. An idempotency header does not guarantee the remote service deduplicates a repeated request. HTTP is not a native Slack send step.
+
+## Decision text
+
+The person deciding sees only the `prompt`, so show what they are deciding on. When the run has input or earlier results that matter, such as a customer, an amount or a draft reply, use a template instead of fixed text:
+
+`{"id":"approve","kind":"human","prompt":{"kind":"template","template":"Approve a {{amount}} refund for {{customer}}?\n\nReply to send:\n{{reply}}","values":{"amount":{"kind":"input","path":["amount"]},"customer":{"kind":"input","path":["customer"]},"reply":{"kind":"step","step":"draft","path":["result"]}}},"timeoutSeconds":86400}`
+
+Values follow the template rules under Slack message, with two differences: a missing, null or empty value shows as `(missing)` and does not fail the run, and lists and objects show as JSON. Name single fields rather than a whole object. Values are fixed when the step starts waiting. Use fixed text only when nothing in the run helps the decision.
 
 ## Slack message
 

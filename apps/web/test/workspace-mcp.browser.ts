@@ -12,6 +12,7 @@ const server = spawn(
   ['test/serve-built-app.ts', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
   { cwd: new URL('..', import.meta.url), stdio: 'ignore' },
 );
+let reviewMode = 'ask';
 let browser, page;
 const workspace = {
   id: randomUUID(),
@@ -356,7 +357,9 @@ try {
         };
         json = actions[0];
       }
-    } else if (path === '/v1/auth/get-session')
+    } else if (path.endsWith('/settings/action-review'))
+      json = { mode: reviewMode, revision: 0, rule: null, interpretation: null, actions: [], canManage: false };
+    else if (path === '/v1/auth/get-session')
       json = {
         session: { id: 'mcp-session', userId: 'ada' },
         user: { id: 'ada', name: 'Ada', email: 'ada@example.test' },
@@ -628,6 +631,24 @@ try {
   await page.getByRole('button', { name: `Turn ${integration.name} on`, exact: true }).click();
   await page.getByRole('button', { name: `Turn ${integration.name} off`, exact: true }).waitFor();
   assert.equal(details.get(integration.id).integration.status, 'ready');
+  const asksFirst = page.getByText('Ask you first', { exact: true }).locator('..');
+  for (const [mode, overview, tools] of [
+    ['ask', /\d+ tools?/, 'Asks you in chat first, unless you choose otherwise'],
+    ['auto', /None in Auto mode/, 'Runs on its own in Auto mode. Your choices here apply when Auto is off'],
+  ]) {
+    reviewMode = mode;
+    await go(`/integrations/mcp-${integration.id}`);
+    await asksFirst.filter({ hasText: overview }).waitFor();
+    if (process.env.MCP_SCREENSHOT_DIR)
+      await page.screenshot({ path: `${process.env.MCP_SCREENSHOT_DIR}/mcp-${mode}-overview.png` });
+    if (mode === 'auto') assert.doesNotMatch(await page.getByRole('main').innerText(), /approv/i);
+    await go(`/integrations/mcp-${integration.id}?tab=tools`);
+    await page.getByText(tools, { exact: false }).waitFor();
+    if (process.env.MCP_SCREENSHOT_DIR)
+      await page.screenshot({ path: `${process.env.MCP_SCREENSHOT_DIR}/mcp-${mode}-tools.png` });
+    if (mode === 'auto') assert.doesNotMatch(await page.getByRole('main').innerText(), /approv/i);
+  }
+  reviewMode = 'ask';
   await go(`/integrations/mcp-${shared.id}?tab=access`);
   const grantPicker = page.getByRole('combobox', { name: 'Add people and teams', exact: true });
   await grantPicker.click();

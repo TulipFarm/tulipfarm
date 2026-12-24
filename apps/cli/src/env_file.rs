@@ -76,16 +76,31 @@ pub fn parse_env_file(content: &str) -> BTreeMap<String, String> {
         let val = if raw_val.len() >= 2 && raw_val.starts_with('\'') && raw_val.ends_with('\'') {
             raw_val[1..raw_val.len() - 1].to_string()
         } else if raw_val.len() >= 2 && raw_val.starts_with('"') && raw_val.ends_with('"') {
-            raw_val[1..raw_val.len() - 1]
-                .replace("\\n", "\n")
-                .replace("\\\"", "\"")
-                .replace("\\\\", "\\")
+            decode_double_quoted(&raw_val[1..raw_val.len() - 1])
         } else {
             raw_val.to_string()
         };
         result.insert(key.to_string(), val);
     }
     result
+}
+
+fn decode_double_quoted(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some(escaped @ ('"' | '\\' | '$')) => out.push(escaped),
+            Some(other) => out.extend(['\\', other]),
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 fn is_plain_env_value(value: &str) -> bool {
@@ -102,6 +117,7 @@ fn encode_env_value(value: &str) -> String {
     let escaped = value
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
+        .replace('$', "\\$")
         .replace('\n', "\\n");
     format!("\"{escaped}\"")
 }
