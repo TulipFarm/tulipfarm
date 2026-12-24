@@ -11,6 +11,7 @@ import { ChatIcon, CheckIcon, CopyIcon, ExternalLinkIcon, GlobeIcon, RefreshIcon
 import { workspaceRoute } from '@/router';
 import { appApi, appFailureMessage, type AppDetail } from './api';
 import { AppPreviewFrame } from './app-preview-frame';
+import { AppDataAccess } from './data-access';
 import { creditPauseNote, kindLabels, roleLabels, servingStatus, tulipfarmAddress } from './labels';
 import { publishableBuild, usePublishApp } from './publish';
 
@@ -276,6 +277,7 @@ export function AppOverview({ app }: { app: AppDetail }) {
             ))}
           </SettingsGroup>
         </div>
+        <AppDataAccess app={app} />
       </div>
     </>
   );
