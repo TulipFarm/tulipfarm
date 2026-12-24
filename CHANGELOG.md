@@ -160,6 +160,11 @@ One version identifies all apps and images of a release.
 
 ### Fixed
 
+- When the owner of a private task assigns it to someone through Bud, the table
+  view or the API, that person now gets edit access and an Inbox notice. If
+  someone else assigns it to a person who can't open it, the change is refused
+  with a message that the owner must share the task first. Agent runs get the
+  same refusal, even when the owner started them.
 - Bud's reply after handing a task to an agent no longer shows as hidden. It is
   hidden only when you can no longer use an app or source that the task used.
 - Local and self-hosted Postgres no longer restarts and drops every connection

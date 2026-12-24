@@ -117,7 +117,7 @@ export const taskToolDescriptions = {
   'tasks.update':
     "Change a task's title, description, parent or the workspace's own fields, by key. Use tasks.assign to change the assignee. In Auto permission mode this applies at once; otherwise it may need the person to approve it on a card.",
   'tasks.assign':
-    'Assign a task to a person or an agent, or remove its assignee, by key. A person is notified; an agent starts working. In Auto permission mode this applies at once; otherwise it may need the person to approve it on a card.',
+    'Assign a task to a person or an agent, or remove its assignee, by key. A person is notified; an agent starts working. When the person in this chat owns a private task, assigning it to someone also shares it with them so they can open and edit it. Anyone else, and any agent run outside a chat, can assign a private task only to people who can already open it. In Auto permission mode this applies at once; otherwise it may need the person to approve it on a card.',
   'tasks.comment':
     "Post a comment on a task's thread as the person in this chat, by key. Mentioned members are notified. Post only text the person asked for. Pass attachments to add files from this chat; outside Auto permission mode, such a comment, or one in a chat that used outside content, goes to an approval card first.",
   'tasks.remind':
@@ -130,6 +130,12 @@ export const tasksTableRefusal = {
   error: 'tasks-table',
   instruction:
     'This is the Tasks table. Use the tasks.* tools instead: tasks.list, tasks.get, tasks.create, tasks.update, tasks.assign, tasks.comment and tasks.remind. Nothing was changed.',
+};
+
+export const taskNotSharedRefusal = {
+  error: 'task-not-shared',
+  instruction:
+    "The task is private and that person can't open it. Its owner must share it with them first, or assign it themselves. Nothing was changed. Tell the person in this chat.",
 };
 
 const text = (value: TableValue | undefined) => (value?.kind === 'text' ? value.value : null);
