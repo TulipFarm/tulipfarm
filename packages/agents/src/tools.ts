@@ -72,7 +72,7 @@ import { requireInvestigationToolBoundary } from './investigation-boundary.ts';
 import { GitHubBatchError } from '@tulipfarm/github/batch-contracts';
 import type { createGitHubBatches } from '@tulipfarm/github/batches';
 import { proposeTableSchema, TableProposalError } from '@tulipfarm/tables/proposal-contracts';
-import { createChatTableProposals, tableReviewSummary } from './table-proposals.ts';
+import { createChatTableProposals, createsTable, newTableVisibility, tableReviewSummary } from './table-proposals.ts';
 import {
   chatRowReview,
   outsideContentBatchReply,
@@ -864,7 +864,7 @@ export function createChatTools(
               decision: 'workspace-policy',
               instruction: isUpdate
                 ? 'Table update is queued and applying automatically. Do not ask the person to approve it.'
-                : 'Table creation is queued. Do not link to the table or say it exists until publication completes. Tell the person that everyone in its owning team will be able to see and edit it.',
+                : `Table creation is queued. Do not link to the table or say it exists until publication completes. Tell the person: ${newTableVisibility}`,
             };
           });
           if (applied && 'result' in applied) {
@@ -2880,7 +2880,14 @@ export function createChatTools(
               continue;
             }
             if (review.status !== 'pending' || review.freshness !== 'current') {
-              states.push({ reference, status: review.status === 'pending' ? review.freshness : review.status });
+              const created =
+                ['approved', 'running', 'partial', 'completed'].includes(review.status) &&
+                review.manifest.plans.some(createsTable);
+              states.push({
+                reference,
+                status: review.status === 'pending' ? review.freshness : review.status,
+                ...(created && { createsTable: true as const }),
+              });
               continue;
             }
             const attachments = review.manifest.plans.some(
