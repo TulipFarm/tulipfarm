@@ -22,13 +22,13 @@ for (const name of ['compose.yaml', 'self-host/compose.yaml'])
       const directory = await mkdtemp(join(tmpdir(), 'compose-postgres-'));
       const override = join(directory, 'override.yaml');
       await writeFile(override, 'services:\n  postgres:\n    ports: !reset []\n');
-      const required = [...(await readFile(file, 'utf8')).matchAll(/\$\{([A-Z0-9_]+):?\?/g)].map(match => [
+      const placeholderEnv = [...(await readFile(file, 'utf8')).matchAll(/\$\{([A-Z0-9_]+):?\?/g)].map(match => [
         match[1]!,
         'disposable',
       ]);
       const compose = (...args: string[]) =>
         exec('docker', ['compose', '-p', `compose-postgres-${suffix}`, '-f', file, '-f', override, ...args], {
-          env: { ...process.env, ...Object.fromEntries(required) },
+          env: { ...process.env, ...Object.fromEntries(placeholderEnv) },
         });
       const suffix = randomUUID().slice(0, 8);
       try {
