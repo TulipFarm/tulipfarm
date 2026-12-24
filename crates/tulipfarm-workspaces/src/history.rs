@@ -2,7 +2,7 @@ use crate::{
     EntryError, Store,
     conversation::authorization::{member_id, visible},
     entry::{operation_error, stored_data_error},
-    history_sources::{Authority, Checks, Context, HIDDEN, HistoryError, Policy},
+    history_sources::{Authority, Checks, Context, HIDDEN, HistoryError, MCP, Policy},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -273,6 +273,8 @@ struct Row {
     origins: Vec<Value>,
     #[serde(skip)]
     replacement: Option<&'static str>,
+    #[serde(skip)]
+    concealed: bool,
     calls: Vec<Value>,
     sequence: i32,
     author: String,
@@ -497,6 +499,7 @@ struct HistoryPage {
 
 impl HistoryPage {
     fn assemble(self) -> Result<Vec<u8>, EntryError> {
+        let concealed = self.rows.iter().any(|row| row.concealed);
         let mut messages = Vec::with_capacity(self.rows.len());
         for row in self.rows {
             let mut tools = Vec::new();
@@ -505,7 +508,11 @@ impl HistoryPage {
                 let id = serde_json::from_value(call["id"].clone())
                     .map_err(|_| stored_data_error("tool_call.id"))?;
                 let detailed = call["calendar"] == true && call["detailed"] == true;
-                let label = "Reading your Google Calendar data";
+                let (label, brand) = if concealed {
+                    ("Reading your Google data", "google")
+                } else {
+                    ("Reading your Google Calendar data", "google-calendar")
+                };
                 tools.push(Receipt {
                     id,
                     tool: call["tool"]
@@ -517,11 +524,11 @@ impl HistoryPage {
                         .ok_or_else(|| stored_data_error("tool_call.status"))?
                         .into(),
                     activity_status: detailed.then_some("completed"),
-                    activity: detailed.then_some(label),
+                    activity: (detailed && !concealed).then_some(label),
                     narration: (),
                     presentation: Presentation {
                         label: if detailed { label } else { "Used a tool" },
-                        brand: detailed.then_some("google-calendar"),
+                        brand: detailed.then_some(brand),
                     },
                     web: (),
                     api: detailed.then_some(()),
@@ -596,10 +603,9 @@ impl Row {
             });
         }
         if !self.sources.is_null() {
-            self.replacement = policy
-                .authorize(w, &self.sources, Context::Reply)
-                .await?
-                .or(generated);
+            let denial = policy.authorize(w, &self.sources, Context::Reply).await?;
+            self.concealed = matches!(denial, Some(HIDDEN | MCP));
+            self.replacement = denial.or(generated);
         }
         for call in &mut self.calls {
             let retained = policy
