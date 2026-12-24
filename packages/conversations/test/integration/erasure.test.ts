@@ -1608,7 +1608,7 @@ test('a file that a tool result only names is never erased with the chat', async
 });
 
 test('upgrading leaves the files of chats that were already erased', async t => {
-  const f = await setup(t, '0186_erase_remaining_chat_data.sql');
+  const f = await setup(t, '0187_erase_remaining_chat_data.sql');
   const made = madeFiles(f);
   const files: string[] = [];
   for (const make of Object.values(made.kinds)) {
@@ -2101,7 +2101,7 @@ test('erasing a chat blanks the Slack message it sent', async t => {
 });
 
 test('upgrading removes the Slack text of direct message chats that were already erased', async t => {
-  const f = await setup(t, '0186_erase_remaining_chat_data.sql');
+  const f = await setup(t, '0187_erase_remaining_chat_data.sql');
   const slack = await slackSetup(f);
   const chatId = await directChat(f, slack);
   const skipped = await slack.mention('11.000001');
