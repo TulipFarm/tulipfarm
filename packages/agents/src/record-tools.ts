@@ -39,6 +39,7 @@ import {
   agentStaleRevisionSchema,
 } from './record-contracts.ts';
 import { readableTableFiles } from './table-sources.ts';
+import { tasksTableId } from './task-reminders.ts';
 import { matchesTableName } from './chat-table-lookup.ts';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
 import { agentRowClassificationResultSchema, createRecordBatchSchema, updateRecordBatchSchema } from './contracts.ts';
@@ -513,6 +514,7 @@ export function createAgentRecordTools(runtime: AgentStorage, taskCapability?: o
         limit?: number | undefined;
         name?: string | undefined;
         ids?: readonly string[] | undefined;
+        excludeTasks?: boolean | undefined;
       } = {},
     ) {
       const query = z
@@ -521,6 +523,7 @@ export function createAgentRecordTools(runtime: AgentStorage, taskCapability?: o
           limit: z.int().min(1).max(100).default(25),
           name: z.string().trim().min(1).max(200).optional(),
           ids: z.array(z.uuid()).optional(),
+          excludeTasks: z.boolean().default(false),
         })
         .parse(input);
       return runtime.transaction(workspaceId, commonCompatibility, async tx => {
@@ -528,7 +531,8 @@ export function createAgentRecordTools(runtime: AgentStorage, taskCapability?: o
         const ids = await listedTableIds(tx, actor);
         const visible = [];
         const only = query.ids && new Set(query.ids);
-        for (const id of [...new Set(ids)].filter(id => !only || only.has(id)).sort()) {
+        const hidden = query.excludeTasks ? await tasksTableId(tx) : null;
+        for (const id of [...new Set(ids)].filter(id => id !== hidden && (!only || only.has(id))).sort()) {
           if (
             !(
               await tx.client.query(

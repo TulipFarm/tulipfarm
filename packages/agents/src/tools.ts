@@ -564,6 +564,7 @@ export function createChatTools(
         const page = await tableService.definitions(workspaceId, actor, {
           limit: call.limit,
           archived: call.archived,
+          excludeTasks: Boolean(context.origin),
           ...(call.name ? { search: call.name } : {}),
           ...(call.after ? { after: call.after } : {}),
         });
@@ -995,6 +996,7 @@ export function createChatTools(
           after: call.after,
           limit: call.limit,
           name: call.name,
+          excludeTasks: Boolean(context.origin),
         });
         if (page.tables.length || call.after || !call.name) return page;
         return { ...page, ...(await archivedMatch(workspaceId, actor, call.name)) };

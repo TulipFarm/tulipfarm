@@ -56,10 +56,12 @@ export function createTeamGitHubSourceCheck(options: {
       outside && deferred
         ? remoteSourceCheck(JSON.stringify(['github-source', options.workspaceId, actor, source]), async () => {
             const read = await outside.transaction(options.workspaceId, compatibility, tx =>
-              prepare(tx, actor, source),
+              prepare({ ...tx, readOnly: true }, actor, source),
             );
             await probe(read, source, { requests: 0, deadline: remoteSourceCheckDeadline() });
-            await outside.transaction(options.workspaceId, compatibility, tx => prepare(tx, actor, source));
+            await outside.transaction(options.workspaceId, compatibility, tx =>
+              prepare({ ...tx, readOnly: true }, actor, source),
+            );
           })
         : 'inline';
     if (remote === 'deferred') {
@@ -87,7 +89,7 @@ export function createTeamGitHubSourceCheck(options: {
         (
           await tx.client.query(
             `SELECT s.owner,s.repo,c.credential FROM ${table('tf_integrations')} c JOIN ${table('tf_integration_sources')} s ON s.integration_id=c.id
-         WHERE c.id=$1 AND s.id=$2 AND c.generation=$3 AND c.grants_version=$4 AND c.enabled AND c.deleted_at IS NULL AND c.credential IS NOT NULL FOR SHARE OF c`,
+         WHERE c.id=$1 AND s.id=$2 AND c.generation=$3 AND c.grants_version=$4 AND c.enabled AND c.deleted_at IS NULL AND c.credential IS NOT NULL${tx.readOnly ? '' : ' FOR SHARE OF c'}`,
             [source.integrationId, source.sourceId, source.generation, source.grantsVersion],
           )
         ).rows[0],

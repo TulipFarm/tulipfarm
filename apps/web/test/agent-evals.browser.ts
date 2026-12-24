@@ -252,6 +252,32 @@ test('agent evals in the real app', { timeout: 240_000 }, async t => {
       await page.getByRole('region', { name: 'Agent editor' }).getByText('Claude Haiku 4.5').first().waitFor();
       assert.deepEqual(errors, []);
     });
+
+    await t.test('switching tabs keeps the page where it is', async () => {
+      const { page, errors } = await open({ tab: 'evals' });
+      await page.setViewportSize({ width: 1440, height: 700 });
+      const tab = name => page.getByRole('tab', { name, exact: true });
+      const scroller = page.locator('[data-scroll-restoration-id="workspace-page"]');
+      const scrollTop = () => scroller.evaluate(node => node.scrollTop);
+      const furthest = () => scroller.evaluate(node => node.scrollHeight - node.clientHeight);
+      const switchTo = async (control, search) => {
+        const before = await scrollTop();
+        assert.ok(before > 0, 'the page starts scrolled down');
+        await control.click();
+        await page.waitForURL(url => url.search === search);
+        await page.waitForTimeout(300);
+        assert.equal(await scrollTop(), Math.min(before, await furthest()), `scroll position after ${search}`);
+      };
+      await tab('Activation').scrollIntoViewIfNeeded();
+      await tab('Activation').hover();
+      await page.mouse.wheel(0, 150);
+      await page.waitForTimeout(300);
+      await switchTo(tab('Activation'), '?tab=execution');
+      await switchTo(tab('Access & data'), '?tab=access');
+      await switchTo(tab('Evals & lessons'), '?tab=evals');
+      await switchTo(page.getByRole('button', { name: 'Lessons', exact: true }), '?tab=evals&sub=lessons');
+      assert.deepEqual(errors, []);
+    });
   } finally {
     await browser?.close();
     vite.kill();

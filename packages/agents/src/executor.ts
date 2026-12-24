@@ -26,6 +26,7 @@ import {
 } from './task-files.ts';
 import {
   AccessDenied,
+  AuthorizationLockUpgradeError,
   canAccessAsset,
   canAccessTable,
   currentMember,
@@ -273,6 +274,15 @@ async function requireIssueAccess(
 
 function executionUnavailable(error: unknown) {
   return new Error('Agent tool execution unavailable', transientFailure(error) ? { cause: error } : undefined);
+}
+
+async function withAuthorizationUpgrade<T>(attempt: (mode: 'read' | 'write') => Promise<T>) {
+  try {
+    return await attempt('read');
+  } catch (error) {
+    if (!(error instanceof AuthorizationLockUpgradeError)) throw error;
+    return attempt('write');
+  }
 }
 
 export function createAgentExecutor(options: Options) {
@@ -1638,19 +1648,21 @@ export function createAgentExecutor(options: Options) {
                 throw new AccessDenied();
               const guarded: Runtime = {
                 transaction: (workspaceId, range, action) =>
-                  deferRemoteSourceChecks(() =>
-                    runtime.transaction(workspaceId, range, async tx => {
-                      if (workspaceId !== ids.workspaceId) throw new AccessDenied();
-                      await lockAuthorization(tx);
-                      const binding = await taskRun(tx, ids.runId);
-                      if (!binding) throw new AccessDenied();
-                      await lockTask(tx, binding.task_id);
-                      await taskOutputAllowed(tx, workspaceId, ids.runId, true);
-                      await resolveRunProcedures(tx, ids.runId);
-                      if (!(await work.live(tx))) throw new TaskWorkFenced();
-                      flushDeferredRemoteSourceChecks();
-                      return action(tx);
-                    }),
+                  withAuthorizationUpgrade(mode =>
+                    deferRemoteSourceChecks(() =>
+                      runtime.transaction(workspaceId, range, async tx => {
+                        if (workspaceId !== ids.workspaceId) throw new AccessDenied();
+                        await lockAuthorization(tx, mode);
+                        const binding = await taskRun(tx, ids.runId);
+                        if (!binding) throw new AccessDenied();
+                        await lockTask(tx, binding.task_id);
+                        await taskOutputAllowed(tx, workspaceId, ids.runId, true);
+                        await resolveRunProcedures(tx, ids.runId);
+                        if (!(await work.live(tx))) throw new TaskWorkFenced();
+                        flushDeferredRemoteSourceChecks();
+                        return action(tx);
+                      }),
+                    ),
                   ),
               };
               const response = await options.github(guarded).execute({
@@ -1983,37 +1995,39 @@ export function createAgentExecutor(options: Options) {
               if (!options.skills || actor.kind !== 'human') throw new AccessDenied();
               const guarded: Runtime = {
                 transaction: (workspaceId, range, operation) =>
-                  deferRemoteSourceChecks(() =>
-                    runtime.transaction(workspaceId, range, async tx => {
-                      if (workspaceId !== ids.workspaceId) throw new AccessDenied();
-                      await lockAuthorization(tx);
-                      await requireExternalRun(tx, workspaceId, ids.runId, options.externalGuard);
-                      const pinned = await resolveRunProcedures(tx, ids.runId);
-                      const official =
-                        call.tool === 'skills.execute' && !isWorkspaceSkillId(call.skillId)
-                          ? readOfficialSkillEntry(call.skillId)
-                          : undefined;
-                      const officialAllowed = Boolean(
-                        official && (call.revision === official.digest || call.revision === official.revision),
-                      );
-                      if (
-                        !officialAllowed &&
-                        !pinned.some(skill => skill.id === call.skillId && skill.revision === call.revision)
-                      )
-                        throw new AccessDenied();
-                      const binding = await taskRun(tx, ids.runId);
-                      if (binding) await taskOutputAllowed(tx, workspaceId, ids.runId, true);
-                      if (!(await work.live(tx))) throw new TaskWorkFenced();
-                      const persisted = await tx.client.query(
-                        `SELECT 1 FROM ${relation(tx, 'tf_agent_tool_calls')} c JOIN ${relation(tx, 'tf_agent_runs')} r ON r.id=c.run_id
+                  withAuthorizationUpgrade(mode =>
+                    deferRemoteSourceChecks(() =>
+                      runtime.transaction(workspaceId, range, async tx => {
+                        if (workspaceId !== ids.workspaceId) throw new AccessDenied();
+                        await lockAuthorization(tx, mode);
+                        await requireExternalRun(tx, workspaceId, ids.runId, options.externalGuard);
+                        const pinned = await resolveRunProcedures(tx, ids.runId);
+                        const official =
+                          call.tool === 'skills.execute' && !isWorkspaceSkillId(call.skillId)
+                            ? readOfficialSkillEntry(call.skillId)
+                            : undefined;
+                        const officialAllowed = Boolean(
+                          official && (call.revision === official.digest || call.revision === official.revision),
+                        );
+                        if (
+                          !officialAllowed &&
+                          !pinned.some(skill => skill.id === call.skillId && skill.revision === call.revision)
+                        )
+                          throw new AccessDenied();
+                        const binding = await taskRun(tx, ids.runId);
+                        if (binding) await taskOutputAllowed(tx, workspaceId, ids.runId, true);
+                        if (!(await work.live(tx))) throw new TaskWorkFenced();
+                        const persisted = await tx.client.query(
+                          `SELECT 1 FROM ${relation(tx, 'tf_agent_tool_calls')} c JOIN ${relation(tx, 'tf_agent_runs')} r ON r.id=c.run_id
             JOIN ${relation(tx, 'tf_agent_definitions')} d ON d.agent_id=r.agent_id AND d.revision=r.definition_revision
             WHERE c.id=$1 AND c.run_id=$2 AND c.call=$3::jsonb AND c.status='waiting' AND d.definition->'tools' ? $4`,
-                        [ids.callId, ids.runId, JSON.stringify(call), call.tool],
-                      );
-                      if (!persisted.rowCount) throw new AccessDenied();
-                      flushDeferredRemoteSourceChecks();
-                      return operation(tx);
-                    }),
+                          [ids.callId, ids.runId, JSON.stringify(call), call.tool],
+                        );
+                        if (!persisted.rowCount) throw new AccessDenied();
+                        flushDeferredRemoteSourceChecks();
+                        return operation(tx);
+                      }),
+                    ),
                   ),
               };
               const sources = await guarded.transaction(ids.workspaceId, agentCompatibility, async tx => {

@@ -373,12 +373,6 @@ export function createInvokeWithSources(deps: {
       }
       throw error;
     }
-    if (context.origin && (call.tool === 'tables.list' || call.tool === 'tables.definitions')) {
-      const tasksTable = await chatTasksTable(context);
-      const listed = z.looseObject({ tables: z.array(z.looseObject({ id: z.string() })) }).safeParse(result);
-      if (tasksTable && listed.success)
-        result = { ...listed.data, tables: listed.data.tables.filter(table => table.id !== tasksTable) };
-    }
     if (context.origin && call.tool === 'tables.definitions')
       result = await chatTableDefinitions(
         runtime,

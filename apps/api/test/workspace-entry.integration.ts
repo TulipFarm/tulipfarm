@@ -208,11 +208,11 @@ test('workspace entry through the public listener checks live membership and rem
   const beforePost = hits;
   await front.inject({ url: plans, method: 'POST', headers: { origin, cookie: member.cookie } });
   assert.equal(hits, beforePost + 1);
-  for (const suffix of ['/messages', '/plans/', '/plans/extra']) {
+  assert.deepEqual((await read(`${detail}/messages`, 200, member.cookie)).messages, []);
+  for (const suffix of ['/plans/', '/plans/extra']) {
     const before = hits;
-    const response = await front.inject({ url: detail + suffix, headers: { origin, cookie: member.cookie } });
+    await front.inject({ url: detail + suffix, headers: { origin, cookie: member.cookie } });
     assert.equal(hits, before + 1);
-    if (suffix === '/messages') assert.equal(response.statusCode, 200);
   }
   await db.platform.query(`UPDATE app.api_rate_limits SET expires_at=now()-interval '1 second'`);
   const limited = await login('budget@example.test');

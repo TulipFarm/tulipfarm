@@ -288,9 +288,10 @@ test(
           task.id,
         ]);
       };
-      await legacy(Date.now() + 3600000);
+      const deadline = Date.now() + 3600000;
+      await legacy(deadline);
       assert.equal((await tasks.read(w.id, owner.userId, task.id)).waitingOn, 'browser');
-      assert.deepEqual(await progress(w.id, task.id), { kind: 'waiting' });
+      assert.deepEqual(await progress(w.id, task.id), { kind: 'waiting', wakeAt: deadline });
       await engine.process(w.id, task.id);
       assert.equal((await toolCall(task.id, 'browser.handoff')).status, 'waiting', 'it waits until its deadline');
 

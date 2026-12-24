@@ -46,7 +46,6 @@ import { useFeatureChanges, useFeatureRead } from '@/lib/query';
 import { workspaceRoute } from '@/router';
 import { knowledgeApi, personalKnowledgeRead } from '@/features/files/knowledge-api';
 import { KnowledgeLibrary } from '@/features/files/knowledge-library';
-import { ReadResult } from '@/features/integrations/slack-knowledge-shared';
 
 const units: Record<DefaultKnowledgeProduct, [string, string]> = {
   'google-drive': ['drive', 'drives'],
@@ -381,20 +380,16 @@ export default function KnowledgePage() {
         title="Knowledge"
         description="Notes, files and connected sources that Bud can cite. Manage your private preferences in Settings → Assistant & memory."
       />
-      <ReadResult state={entries.state} label="your knowledge" retry={entries.refresh}>
-        {items => (
-          <KnowledgeLibrary
-            workspaceId={workspace.id}
-            slug={workspace.slug}
-            entries={items}
-            refresh={entries.refresh}
-            delayed={entries.delayed}
-            restart={entries.restart}
-            learnedOnly={learnedOnly}
-            setLearnedOnly={setLearnedOnly}
-          />
-        )}
-      </ReadResult>
+      <KnowledgeLibrary
+        workspaceId={workspace.id}
+        slug={workspace.slug}
+        entriesState={entries.state}
+        refresh={entries.refresh}
+        delayed={entries.delayed}
+        restart={entries.restart}
+        learnedOnly={learnedOnly}
+        setLearnedOnly={setLearnedOnly}
+      />
       <ReadFeedback
         state={read.state}
         loading={

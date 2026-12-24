@@ -12,7 +12,7 @@ Applies on top of the root [AGENTS.md](../../AGENTS.md).
 
 ## Invariants
 
-- **No secret decryption in the API:** Oxlint forbids importing `@tulipfarm/secrets/send` in `apps/api`. Operations that decrypt and send secrets belong in `apps/worker`.
+- **No secret decryption in the API:** Oxlint forbids importing `@tulipfarm/secrets/send` in `apps/api`. Operations that decrypt and send secrets belong in `apps/worker`. The Rust API (`apps/api-rs`) has one exception: it decrypts GitHub tokens for read-only access checks on chat history.
 - **Workspace scoping & authorization:** every workspace endpoint must resolve the viewer and enforce authorization through `@tulipfarm/access` before touching workspace data.
 - **Local dev sign-in:** `GET /v1/dev/session?email=...&redirect=/path` sets cookies for `http://localhost:5173`; always use `localhost:3001` (not `127.0.0.1:3001`) so cookies match the web origin. Dev sign-in is disabled in production and off loopback.
 - **Extension isolation:** register/consume optional hosted behavior only through `@tulipfarm/extensions` slots so OSS runs with `TULIPFARM_EXTENSIONS=` unset.

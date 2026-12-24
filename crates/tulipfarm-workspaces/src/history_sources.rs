@@ -10,6 +10,8 @@ use tulipfarm_access::{
 };
 use tulipfarm_db::WorkspaceTx;
 use uuid::Uuid;
+mod batches;
+pub use batches::WriteTarget;
 
 pub(crate) const HIDDEN: &str =
     "This reply is hidden because it uses information you cannot access.";
@@ -54,6 +56,8 @@ pub struct GitHubCheck {
 }
 
 pub struct WorkerSnapshot {
+    pub personal_id: Option<String>,
+    pub dependencies: Vec<GitHubCheck>,
     pub envelope: Value,
     pub repository: Option<(String, String)>,
 }
@@ -79,7 +83,7 @@ impl GitHubCheck {
         w: &WorkspaceTx<'_>,
         config_hash: &str,
     ) -> Result<Option<WorkerSnapshot>, EntryError> {
-        let policy = Policy::new(
+        let mut policy = Policy::new(
             self.workspace,
             self.user,
             self.membership,
@@ -103,12 +107,35 @@ impl GitHubCheck {
         if revision.as_ref() != Some(&self.revision) {
             return Ok(None);
         }
+        if let Binding::Batch {
+            account_id,
+            batch_id,
+            ..
+        } = &self.binding
+        {
+            let Some(batch) = policy
+                .issue_batch(
+                    w,
+                    &self.origin,
+                    *batch_id,
+                    *account_id,
+                    self.generation,
+                    self.selection_version,
+                )
+                .await?
+            else {
+                return Ok(None);
+            };
+            if !policy.dependencies(w, batch).await? {
+                return Ok(None);
+            }
+        }
         match self.binding {
-            Binding::Personal { account_id, proof } => {
-                if !proof.supported() {
+            Binding::Personal { account_id, .. } | Binding::Batch { account_id, .. } => {
+                if matches!(&self.binding,Binding::Personal {proof,..} if !proof.supported()) {
                     return Ok(None);
                 }
-                let sql=format!("SELECT credential FROM {} WHERE id=$1 AND owner_membership_id=$2 AND generation=$3
+                let sql=format!("SELECT credential,identity->>'id' FROM {} WHERE id=$1 AND owner_membership_id=$2 AND generation=$3
                     AND config_hash=$4 AND credential IS NOT NULL AND xmin::text=split_part($5,':',2)",w.table("tf_github_accounts"));
                 let Some(row) =
                     w.tx.query_opt(
@@ -126,6 +153,8 @@ impl GitHubCheck {
                     return Ok(None);
                 };
                 Ok(Some(WorkerSnapshot {
+                    personal_id: row.try_get(1)?,
+                    dependencies: policy.checks.pending,
                     envelope: row.try_get(0)?,
                     repository: None,
                 }))
@@ -160,6 +189,8 @@ impl GitHubCheck {
                     return Ok(None);
                 };
                 Ok(Some(WorkerSnapshot {
+                    personal_id: None,
+                    dependencies: Vec::new(),
                     envelope: row.try_get(0)?,
                     repository: Some((row.try_get(1)?, row.try_get(2)?)),
                 }))
@@ -168,14 +199,29 @@ impl GitHubCheck {
     }
 
     fn provider_calls(&self) -> usize {
-        let targets = match &self.binding {
-            Binding::Personal { proof, .. } => &proof.access_targets,
+        let (operation, targets) = match &self.binding {
+            Binding::Batch { targets, .. } => return targets.iter().map(WriteTarget::calls).sum(),
+            Binding::Personal { proof, .. } => {
+                if proof.transport == Transport::OfficialMcp {
+                    return 5;
+                }
+                if let Some(list) = &proof.project_list {
+                    return 1 + list.projects.len();
+                }
+                if let Some(id) = &proof.project_identity {
+                    return 1 + id.repositories.len();
+                }
+                (&proof.operation, &proof.access_targets)
+            }
             Binding::Team { proof, .. } if matches!(proof.operation, Read::Comments { .. }) => {
                 return 2;
             }
-            Binding::Team { proof, .. } => &proof.access_targets,
+            Binding::Team { proof, .. } => (&proof.operation, &proof.access_targets),
         };
-        targets.as_ref().map_or(1, Vec::len)
+        match operation {
+            Read::PullChecks { .. } | Read::PullStatus { .. } => 2,
+            _ => targets.as_ref().map_or(1, |v| v.len().max(1)),
+        }
     }
 }
 
@@ -194,16 +240,21 @@ pub enum Origin {
 #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Binding {
+    Batch {
+        account_id: Uuid,
+        batch_id: Uuid,
+        targets: Vec<WriteTarget>,
+    },
     Personal {
         account_id: Uuid,
-        proof: Proof,
+        proof: Box<Proof>,
     },
     Team {
         integration_id: Uuid,
         source_id: Uuid,
         grants_version: i32,
         permissions: Vec<String>,
-        proof: TeamProof,
+        proof: Box<TeamProof>,
     },
 }
 
@@ -216,6 +267,24 @@ fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 #[derive(Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Proof {
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub project_identity: Option<ProjectIdentity>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub project_list: Option<ProjectList>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub discussion_identity: Option<DiscussionIdentity>,
     pub operation: Read,
     pub transport: Transport,
     pub digest: String,
@@ -231,6 +300,77 @@ pub struct Proof {
         skip_serializing_if = "Option::is_none"
     )]
     pub download: Option<Download>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiscussionIdentity {
+    pub discussion_id: String,
+    pub repository_node_id: String,
+    pub repository_id: u64,
+    pub owner_node_id: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectList {
+    pub owner_node_id: String,
+    pub projects: Vec<ProjectIdentity>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectIdentity {
+    pub project_id: String,
+    pub project_number: u64,
+    pub owner_node_id: String,
+    pub owner: String,
+    pub owner_type: String,
+    pub repositories: Vec<ProjectRepository>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub deleted: Option<bool>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectRepository {
+    pub id: String,
+    pub database_id: u64,
+    pub name_with_owner: String,
+    pub owner: RepositoryOwner,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepositoryOwner {
+    pub id: String,
+    pub login: String,
+}
+
+fn segment(s: &str) -> bool {
+    !matches!(s, "" | "." | "..")
+        && s.len() <= 100
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+}
+
+impl ProjectIdentity {
+    fn valid(&self) -> bool {
+        segment(&self.owner)
+            && matches!(self.owner_type.as_str(), "organization" | "user")
+            && (1..=9007199254740991).contains(&self.project_number)
+            && self.deleted != Some(false)
+            && self.repositories.len() <= 30
+            && self.repositories.iter().all(|r| {
+                r.name_with_owner
+                    .split_once('/')
+                    .is_some_and(|(o, n)| segment(o) && segment(n))
+            })
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
@@ -285,6 +425,180 @@ pub enum Transport {
 #[derive(Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum Read {
+    #[serde(rename = "discussion.search")]
+    DiscussionSearch {
+        query: String,
+        per_page: u8,
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        after: Option<String>,
+    },
+    #[serde(rename = "pull.shipping")]
+    Shipping {
+        owner: String,
+        repo: String,
+        number: u64,
+        head_sha: String,
+    },
+    #[serde(rename = "pull.threads")]
+    Threads {
+        owner: String,
+        repo: String,
+        number: u64,
+        per_page: u8,
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        after: Option<String>,
+    },
+    #[serde(rename = "pull.thread-comments")]
+    ThreadComments {
+        owner: String,
+        repo: String,
+        number: u64,
+        head_sha: String,
+        thread_id: String,
+        per_page: u8,
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        after: Option<String>,
+    },
+    #[serde(rename = "branch.list")]
+    Branches {
+        owner: String,
+        repo: String,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "pull.diff")]
+    Diff {
+        owner: String,
+        repo: String,
+        number: u64,
+    },
+    #[serde(rename = "pull.files")]
+    Files {
+        owner: String,
+        repo: String,
+        number: u64,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "pull.comments")]
+    PullComments {
+        owner: String,
+        repo: String,
+        number: u64,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "pull.reviews")]
+    Reviews {
+        owner: String,
+        repo: String,
+        number: u64,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "pull.commits")]
+    Commits {
+        owner: String,
+        repo: String,
+        number: u64,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "project.list")]
+    ProjectList {
+        owner: String,
+        owner_type: String,
+        per_page: u8,
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        after: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        query: Option<String>,
+    },
+    #[serde(rename = "project.read")]
+    Project {
+        owner: String,
+        owner_type: String,
+        number: u64,
+    },
+    #[serde(rename = "project.items")]
+    ProjectItems {
+        owner: String,
+        owner_type: String,
+        number: u64,
+        per_page: u8,
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        after: Option<String>,
+    },
+    #[serde(rename = "project.fields")]
+    ProjectFields {
+        owner: String,
+        owner_type: String,
+        number: u64,
+        per_page: u8,
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        after: Option<String>,
+    },
+    #[serde(rename = "discussion.read")]
+    Discussion {
+        owner: String,
+        repo: String,
+        number: u64,
+    },
+    #[serde(rename = "discussion.comments")]
+    DiscussionComments {
+        owner: String,
+        repo: String,
+        number: u64,
+        per_page: u8,
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        after: Option<String>,
+    },
+    #[serde(rename = "discussion.replies")]
+    DiscussionReplies {
+        owner: String,
+        repo: String,
+        number: u64,
+        comment_id: String,
+        per_page: u8,
+        #[serde(
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        after: Option<String>,
+    },
     #[serde(rename = "issue.search")]
     IssueSearch {
         query: String,
@@ -311,6 +625,22 @@ pub enum Read {
     },
     #[serde(rename = "repository.list")]
     RepositoryList { page: u8, per_page: u8 },
+    #[serde(rename = "pull.checks")]
+    PullChecks {
+        owner: String,
+        repo: String,
+        number: u64,
+        page: u8,
+        per_page: u8,
+    },
+    #[serde(rename = "pull.status")]
+    PullStatus {
+        owner: String,
+        repo: String,
+        number: u64,
+        page: u8,
+        per_page: u8,
+    },
     #[serde(rename = "issue.comments")]
     Comments {
         owner: String,
@@ -351,6 +681,19 @@ pub enum Read {
     },
     #[serde(rename = "repository.read")]
     Repository { owner: String, repo: String },
+    #[serde(rename = "file.content")]
+    FileContent {
+        owner: String,
+        repo: String,
+        path: String,
+        #[serde(
+            rename = "ref",
+            default,
+            deserialize_with = "present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        reference: Option<String>,
+    },
     #[serde(rename = "file.read")]
     File {
         owner: String,
@@ -367,33 +710,79 @@ pub enum Read {
 }
 
 impl Read {
-    fn permission(&self) -> &'static str {
+    fn permissions(&self) -> &'static [&'static str] {
         match self {
+            Self::Discussion { .. }
+            | Self::DiscussionComments { .. }
+            | Self::DiscussionReplies { .. }
+            | Self::DiscussionSearch { .. } => &["github.discussions.read"],
             Self::Issue { .. } | Self::Comments { .. } | Self::IssueSearch { .. } => {
-                "github.issues.read"
+                &["github.issues.read"]
             }
-            Self::Pull { .. } | Self::PullSearch { .. } => "github.pulls.read",
-            Self::ReleaseAsset { .. } => "github.releases.read",
-            Self::Run { .. } | Self::Artifact { .. } => "github.actions.read",
-            _ => "github.code.read",
+            Self::Pull { .. }
+            | Self::PullSearch { .. }
+            | Self::Threads { .. }
+            | Self::ThreadComments { .. }
+            | Self::Reviews { .. }
+            | Self::PullComments { .. } => &["github.pulls.read"],
+            Self::Files { .. } | Self::Diff { .. } | Self::Commits { .. } => {
+                &["github.pulls.read", "github.code.read"]
+            }
+            Self::PullChecks { .. } | Self::PullStatus { .. } | Self::Shipping { .. } => {
+                &["github.pulls.read", "github.actions.read"]
+            }
+            Self::ReleaseAsset { .. } => &["github.releases.read"],
+            Self::Run { .. } | Self::Artifact { .. } => &["github.actions.read"],
+            _ => &["github.code.read"],
         }
     }
     fn supports(&self, targets: Option<&[Read]>, team: bool) -> bool {
+        if matches!(self, Self::DiscussionSearch { .. }) {
+            return team
+                && self.valid()
+                && targets.is_some_and(|ts| {
+                    ts.len() <= 30
+                        && ts
+                            .iter()
+                            .all(|t| matches!(t, Self::Discussion { .. }) && t.valid())
+                });
+        }
+        if matches!(
+            self,
+            Self::Project { .. }
+                | Self::DiscussionComments { .. }
+                | Self::DiscussionReplies { .. }
+                | Self::FileContent { .. }
+                | Self::ProjectList { .. }
+                | Self::ProjectItems { .. }
+                | Self::ProjectFields { .. }
+        ) {
+            return !team && targets.is_none() && self.valid();
+        }
         if !self.valid() {
             return false;
         }
         let Some(targets) = targets else {
-            return !matches!(
+            return !team
+                || !matches!(
+                    self,
+                    Self::IssueSearch { .. }
+                        | Self::PullSearch { .. }
+                        | Self::FileSearch { .. }
+                        | Self::RepositorySearch { .. }
+                        | Self::RepositoryList { .. }
+                );
+        };
+        (!team || !matches!(self, Self::RepositoryList { .. }))
+            && targets.len() <= 30
+            && matches!(
                 self,
                 Self::IssueSearch { .. }
                     | Self::PullSearch { .. }
-                    | Self::FileSearch { .. }
                     | Self::RepositorySearch { .. }
                     | Self::RepositoryList { .. }
-            );
-        };
-        !targets.is_empty()
-            && targets.len() <= 30
+                    | Self::FileSearch { .. }
+            )
             && targets.iter().all(|target| {
                 target.valid()
                     && match self {
@@ -418,7 +807,103 @@ impl Read {
                     .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
         };
         let paging = |p: &u8, n: &u8| (1..=100).contains(p) && (1..=30).contains(n);
+        let sha = |s: &str| {
+            s.len() == 40
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        };
         let (owner, repo, valid) = match self {
+            Self::DiscussionSearch {
+                query,
+                per_page,
+                after,
+            } => {
+                return !query.trim().is_empty()
+                    && query.chars().count() <= 256
+                    && (1..=30).contains(per_page)
+                    && after.as_ref().is_none_or(|s| (1..=1024).contains(&s.len()));
+            }
+            Self::Shipping {
+                owner,
+                repo,
+                number,
+                head_sha,
+            } => (
+                owner,
+                repo,
+                (1..=9007199254740991).contains(number) && sha(head_sha),
+            ),
+            Self::Threads {
+                owner,
+                repo,
+                number,
+                after,
+                per_page,
+            }
+            | Self::ThreadComments {
+                owner,
+                repo,
+                number,
+                after,
+                per_page,
+                ..
+            } => {
+                if let Self::ThreadComments {
+                    thread_id,
+                    head_sha,
+                    ..
+                } = self
+                    && (!sha(head_sha)
+                        || !(1..=256).contains(&thread_id.len())
+                        || !thread_id
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"_=-".contains(&b)))
+                {
+                    return false;
+                }
+                (
+                    owner,
+                    repo,
+                    valid_project(owner, "user", *number, *per_page, after.as_deref()),
+                )
+            }
+            Self::Branches {
+                owner,
+                repo,
+                page,
+                per_page,
+            } => (owner, repo, paging(page, per_page)),
+            Self::ProjectList {
+                owner,
+                owner_type,
+                per_page,
+                after,
+                query,
+            } => {
+                return valid_project(owner, owner_type, 1, *per_page, after.as_deref())
+                    && query
+                        .as_ref()
+                        .is_none_or(|q| !q.trim().is_empty() && q.len() <= 256);
+            }
+            Self::Project {
+                owner,
+                owner_type,
+                number,
+            } => return valid_project(owner, owner_type, *number, 1, None),
+            Self::ProjectItems {
+                owner,
+                owner_type,
+                number,
+                per_page,
+                after,
+            }
+            | Self::ProjectFields {
+                owner,
+                owner_type,
+                number,
+                per_page,
+                after,
+            } => return valid_project(owner, owner_type, *number, *per_page, after.as_deref()),
             Self::IssueSearch {
                 query,
                 page,
@@ -440,7 +925,49 @@ impl Read {
                 per_page,
             } => return paging(page, per_page) && !query.trim().is_empty() && query.len() <= 256,
             Self::RepositoryList { page, per_page } => return paging(page, per_page),
-            Self::Comments {
+            Self::Files {
+                owner,
+                repo,
+                number,
+                page,
+                per_page,
+            }
+            | Self::Reviews {
+                owner,
+                repo,
+                number,
+                page,
+                per_page,
+            }
+            | Self::PullComments {
+                owner,
+                repo,
+                number,
+                page,
+                per_page,
+            }
+            | Self::Commits {
+                owner,
+                repo,
+                number,
+                page,
+                per_page,
+            }
+            | Self::PullChecks {
+                owner,
+                repo,
+                number,
+                page,
+                per_page,
+            }
+            | Self::PullStatus {
+                owner,
+                repo,
+                number,
+                page,
+                per_page,
+            }
+            | Self::Comments {
                 owner,
                 repo,
                 number,
@@ -456,7 +983,17 @@ impl Read {
             | Self::ReleaseAsset { owner, repo, id } => {
                 (owner, repo, (1..=9007199254740991).contains(id))
             }
-            Self::Issue {
+            Self::Diff {
+                owner,
+                repo,
+                number,
+            }
+            | Self::Discussion {
+                owner,
+                repo,
+                number,
+            }
+            | Self::Issue {
                 owner,
                 repo,
                 number,
@@ -467,7 +1004,37 @@ impl Read {
                 number,
             } => (owner, repo, (1..=9007199254740991).contains(number)),
             Self::Repository { owner, repo } => (owner, repo, true),
-            Self::File {
+            Self::DiscussionComments {
+                owner,
+                repo,
+                number,
+                per_page,
+                after,
+            }
+            | Self::DiscussionReplies {
+                owner,
+                repo,
+                number,
+                per_page,
+                after,
+                ..
+            } => (
+                owner,
+                repo,
+                (1..=9007199254740991).contains(number)
+                    && (1..=30).contains(per_page)
+                    && after
+                        .as_ref()
+                        .is_none_or(|s| (1..=1024).contains(&s.chars().count()))
+                    && !matches!(self,Self::DiscussionReplies{comment_id,..} if !(1..=256).contains(&comment_id.len()) || !comment_id.bytes().all(|b|b.is_ascii_alphanumeric()||b"_=-".contains(&b))),
+            ),
+            Self::FileContent {
+                owner,
+                repo,
+                path,
+                reference,
+            }
+            | Self::File {
                 owner,
                 repo,
                 path,
@@ -487,9 +1054,115 @@ impl Read {
     }
 }
 
+fn valid_project(owner: &str, kind: &str, number: u64, n: u8, after: Option<&str>) -> bool {
+    segment(owner)
+        && matches!(kind, "organization" | "user")
+        && (1..=9007199254740991).contains(&number)
+        && (1..=30).contains(&n)
+        && after.is_none_or(|c| (1..=1024).contains(&c.len()))
+}
+
 impl Proof {
     fn supported(&self) -> bool {
-        if self.transport != Transport::Rest
+        if self.transport == Transport::OfficialMcp {
+            return matches!(
+                self.operation,
+                Read::File { .. }
+                    | Read::RepositorySearch { .. }
+                    | Read::FileSearch { .. }
+                    | Read::Branches { .. }
+                    | Read::Diff { .. }
+                    | Read::Files { .. }
+                    | Read::Reviews { .. }
+                    | Read::PullComments { .. }
+                    | Read::Commits { .. }
+                    | Read::Pull { .. }
+                    | Read::PullChecks { .. }
+                    | Read::PullStatus { .. }
+            ) && self.operation.valid()
+                && digest(&self.digest)
+                && self.access_targets.is_none()
+                && self.download.is_none()
+                && self.project_identity.is_none()
+                && self.discussion_identity.is_none()
+                && self.project_list.is_none();
+        }
+        if [
+            self.project_identity.is_some(),
+            self.project_list.is_some(),
+            self.discussion_identity.is_some(),
+            self.access_targets.is_some(),
+            self.download.is_some(),
+        ]
+        .into_iter()
+        .filter(|b| *b)
+        .count()
+            > 1
+        {
+            return false;
+        }
+        let transport = match &self.operation {
+            Read::ProjectList { .. } => {
+                let Some(list) = &self.project_list else {
+                    return false;
+                };
+                if list.projects.len() > 30
+                    || !list
+                        .projects
+                        .iter()
+                        .all(|id| id.valid() && id.repositories.is_empty())
+                {
+                    return false;
+                }
+                Transport::Graphql
+            }
+            Read::Project {
+                owner,
+                owner_type,
+                number,
+            }
+            | Read::ProjectItems {
+                owner,
+                owner_type,
+                number,
+                ..
+            }
+            | Read::ProjectFields {
+                owner,
+                owner_type,
+                number,
+                ..
+            } => {
+                if !self.project_identity.as_ref().is_some_and(|id| {
+                    id.valid()
+                        && id.owner.eq_ignore_ascii_case(owner)
+                        && id.owner_type == *owner_type
+                        && id.project_number == *number
+                }) {
+                    return false;
+                }
+                Transport::Graphql
+            }
+            _ if self.project_identity.is_some() || self.project_list.is_some() => return false,
+            Read::Discussion { .. }
+            | Read::DiscussionComments { .. }
+            | Read::DiscussionReplies { .. }
+            | Read::Shipping { .. }
+            | Read::Threads { .. }
+            | Read::ThreadComments { .. } => Transport::Graphql,
+            _ => Transport::Rest,
+        };
+        if self.transport != transport
+            || self.discussion_identity.as_ref().is_some_and(|id| {
+                !(1..=9007199254740991).contains(&id.repository_id)
+                    || !matches!(
+                        self.operation,
+                        Read::Discussion { .. }
+                            | Read::DiscussionComments { .. }
+                            | Read::DiscussionReplies { .. }
+                            | Read::Repository { .. }
+                    )
+            })
             || !digest(&self.digest)
             || !self
                 .operation
@@ -622,7 +1295,9 @@ enum Source {
         task_id: Option<Uuid>,
         #[serde(default, deserialize_with = "present")]
         task_generation: Option<u32>,
-        proof: Option<Proof>,
+        #[serde(default, deserialize_with = "present")]
+        batch_id: Option<Uuid>,
+        proof: Option<Box<Proof>>,
     },
     #[serde(rename = "github-source")]
     Github {
@@ -635,7 +1310,7 @@ enum Source {
         #[serde(default, deserialize_with = "present")]
         investigation: Option<Investigation>,
         #[serde(default, deserialize_with = "present")]
-        read_proof: Option<TeamProof>,
+        read_proof: Option<Box<TeamProof>>,
     },
     #[serde(rename = "integration-source")]
     Integration {
@@ -690,6 +1365,7 @@ struct Citation {
 pub(crate) enum Context {
     Reply,
     Receipt,
+    Result,
     Dependency,
 }
 
@@ -1346,7 +2022,8 @@ impl Policy {
         context: Context,
     ) -> Result<Option<&'static str>, EntryError> {
         let member = self.actor.membership_id;
-        let project = self.project && context != Context::Dependency;
+        let project =
+            (self.project || context == Context::Result) && context != Context::Dependency;
         let mut denial = HIDDEN;
         let ok = match source {
             Source::KnowledgeDocument(_) => false,
@@ -1443,6 +2120,7 @@ impl Policy {
                 conversation_id,
                 task_id,
                 task_generation,
+                batch_id,
                 proof,
             } => {
                 let origin = match (origin.as_deref(), conversation_id, task_id, task_generation) {
@@ -1455,20 +2133,42 @@ impl Policy {
                     },
                     _ => return Ok(Some(REVOKED)),
                 };
-                let Some(proof) = proof else {
-                    return Ok(Some(REVOKED));
-                };
-                if membership_id != member || !proof.supported() {
+                if membership_id != member {
                     return Ok(Some(REVOKED));
                 }
+                let binding = match (proof, batch_id) {
+                    (Some(proof), None) if proof.supported() => {
+                        Binding::Personal { account_id, proof }
+                    }
+                    (Some(proof), None)
+                        if proof.operation.valid()
+                            && proof.access_targets.is_none()
+                            && proof.download.is_none()
+                            && proof.project_identity.is_none()
+                            && proof.project_list.is_none()
+                            && matches!(
+                                proof.operation,
+                                Read::Project { .. }
+                                    | Read::DiscussionSearch { .. }
+                                    | Read::ProjectFields { .. }
+                                    | Read::ProjectList { .. }
+                                    | Read::ProjectItems { .. }
+                            ) =>
+                    {
+                        self.checks.unavailable = true;
+                        return Ok(Some(HIDDEN));
+                    }
+                    (None, Some(batch_id)) if matches!(origin, Origin::Task { .. }) => {
+                        Binding::Batch {
+                            account_id,
+                            batch_id,
+                            targets: Vec::new(),
+                        }
+                    }
+                    _ => return Ok(Some(REVOKED)),
+                };
                 return self
-                    .github(
-                        w,
-                        origin,
-                        generation,
-                        selection_version,
-                        Binding::Personal { account_id, proof },
-                    )
+                    .github(w, origin, generation, selection_version, binding)
                     .await;
             }
             Source::Integration {
@@ -1495,12 +2195,15 @@ impl Policy {
             } => {
                 let versions = Some((generation, grants_version));
                 if let Some(inv) = investigation {
+                    if context == Context::Result {
+                        return Ok(Some(REVOKED));
+                    }
                     let (Some(permissions), Some(proof)) = (required_permissions, read_proof)
                     else {
                         return Ok(Some(REVOKED));
                     };
                     if inv.membership_id != member
-                        || permissions != [proof.operation.permission()]
+                        || permissions != proof.operation.permissions()
                         || !proof
                             .operation
                             .supports(proof.access_targets.as_deref(), true)
@@ -1602,9 +2305,30 @@ impl Policy {
         origin: Origin,
         generation: i32,
         selection_version: i32,
-        binding: Binding,
+        mut binding: Binding,
     ) -> Result<Option<&'static str>, EntryError> {
         let denied = Some(REVOKED);
+        if let Binding::Batch {
+            account_id,
+            batch_id,
+            targets,
+        } = &mut binding
+        {
+            let Some(batch) = self
+                .issue_batch(
+                    w,
+                    &origin,
+                    *batch_id,
+                    *account_id,
+                    generation,
+                    selection_version,
+                )
+                .await?
+            else {
+                return Ok(denied);
+            };
+            *targets = batch.targets;
+        }
         let Some(revision) = self
             .github_selection(w, &origin, generation, selection_version, &binding)
             .await?
@@ -1667,13 +2391,13 @@ impl Policy {
             }
         };
         let selected=match binding {
-            Binding::Personal{account_id,..}=>w.tx.query_opt(&format!("SELECT concat_ws(':',s.xmin,a.xmin) FROM {selection} s JOIN {} a ON a.id=s.account_id
+            Binding::Personal{account_id,..}|Binding::Batch{account_id,..}=>w.tx.query_opt(&format!("SELECT concat_ws(':',s.xmin,a.xmin) FROM {selection} s JOIN {} a ON a.id=s.account_id
                 WHERE s.{column}=$1 AND s.version=$2 AND a.id=$3 AND a.generation=$4 AND s.account_generation=a.generation
                 AND a.owner_membership_id=$5 AND a.state='active' AND a.credential IS NOT NULL AND (NOT $6 OR a.use_for_chat)
                 AND (a.expires_at IS NULL OR a.expires_at>clock_timestamp())",w.table("tf_github_accounts")),
                 &[&id,&selection_version,account_id,&generation,&membership,&chat]).await?,
             Binding::Team{integration_id,source_id,grants_version,permissions,proof}=>{
-                if *grants_version<=0 || permissions.as_slice()!=[proof.operation.permission()] ||
+                if *grants_version<=0 || permissions.as_slice()!=proof.operation.permissions() ||
                     !self.integration(w,*integration_id,*source_id,Some((generation,*grants_version)),permissions).await? {return Ok(None)}
                 w.tx.query_opt(&format!("SELECT concat_ws(':',s.xmin,i.xmin,r.xmin) FROM {selection} s
                     JOIN {} i ON i.id=s.integration_id JOIN {} r ON r.integration_id=i.id
@@ -1682,7 +2406,34 @@ impl Policy {
                     &[&id,&selection_version,integration_id,&generation,source_id]).await?
             },
         };
-        Ok(selected.map(|r| r.try_get(0)).transpose()?)
+        let Some(row) = selected else { return Ok(None) };
+        let mut revision: String = row.try_get(0)?;
+        if let Binding::Batch {
+            account_id,
+            batch_id,
+            targets,
+        } = binding
+        {
+            let Some(batch) = self
+                .issue_batch(
+                    w,
+                    origin,
+                    *batch_id,
+                    *account_id,
+                    generation,
+                    selection_version,
+                )
+                .await?
+            else {
+                return Ok(None);
+            };
+            if *targets != batch.targets {
+                return Ok(None);
+            }
+            revision.push(':');
+            revision.push_str(&batch.digest);
+        }
+        Ok(Some(revision))
     }
 
     async fn local(
@@ -1768,7 +2519,11 @@ impl Policy {
             {
                 return Ok(false);
             }
-            Local::CreationTeam { .. } if project && context == Context::Reply => return Ok(true),
+            Local::CreationTeam { .. }
+                if project && matches!(context, Context::Reply | Context::Result) =>
+            {
+                return Ok(true);
+            }
             Local::WorkflowProvider { generation, .. } if generation <= 0 => return Ok(false),
             Local::TulipfarmFile { ref read, .. }
             | Local::LibraryFile {

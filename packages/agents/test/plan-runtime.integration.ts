@@ -9,6 +9,7 @@ import { workspaceTableMigrations } from '@tulipfarm/workspaces/table-migrations
 import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
 import { createAgentPlans, planCompatibility } from '../src/plans.ts';
 import { createPlanRuntime } from '../src/plan-runtime.ts';
+import { createTaskRuntime } from '../src/task-runtime.ts';
 import { createAgentTasks } from '../src/tasks.ts';
 import { savedTaskAgent } from './task-fixture.ts';
 import { registerExtension } from '@tulipfarm/extensions';
@@ -449,9 +450,11 @@ test(
     assert.deepEqual(await scheduler.step(w.id, plan.id, wake), { kind: 'waiting', specialists: [] });
 
     await db.platform.query(`DELETE FROM ${table('tf_member_teams')} WHERE team_id=$1`, [agent.teamId]);
+    assert.equal((await scheduler.step(w.id, plan.id, wake)).kind, 'waiting');
+    await createTaskRuntime(runtime, null).process(w.id, attempt.agentTaskId);
     assert.equal((await scheduler.step(w.id, plan.id, wake)).kind, 'terminal');
     assert.equal(states(await read(plan.id)).kept, 'failed');
-    assert.equal((await attempts(plan.id))[0].failure, 'access-revoked');
+    assert.equal((await attempts(plan.id))[0].failure, 'saved-task-failed');
 
     assert.equal((await scheduler.step(w.id, later.id, wake)).kind, 'terminal');
     const view = await read(later.id);
@@ -545,12 +548,12 @@ test(
     await control({
       action: 'resume',
       expectedVersion: view.version,
-      budget: { toolCalls: 400, activeMilliseconds: 1800000 },
+      budget: { toolCalls: 800, activeMilliseconds: 3600000 },
     });
     view = await read(plan.id);
     assert.equal(view.lifecycle, 'active');
     assert.equal(view.pause, null);
-    assert.equal(view.budget.toolCalls, 400);
+    assert.equal(view.budget.toolCalls, 800);
 
     for (let failure = 0; failure < 2; failure += 1) {
       const [next] = (await scheduler.step(w.id, plan.id, async () => {})).specialists;
@@ -688,7 +691,8 @@ test('plans need the source-check migration; an older workspace lists none and r
   const sourceChecks = ({ name }) => name.endsWith('_plan_source_checks.sql');
   const all = await workspaceTableMigrations();
   assert.equal(planCompatibility.minimum, all.findIndex(sourceChecks) + 1, 'the minimum is that migration');
-  const { w, starter, plans, runtime, db, chat } = await setup(t, migration => !sourceChecks(migration));
+  const older = all.slice(0, planCompatibility.minimum - 1);
+  const { w, starter, plans, runtime, db, chat } = await setup(t, ({ name }) => older.some(item => item.name === name));
   assert.deepEqual(await plans.list(w.id, starter, await chat()), [], 'its chats list no plans, as if plans were off');
   await assert.rejects(plans.list(w.id, starter, randomUUID()), AccessDenied);
   const incompatible = error => error.code === 'incompatible_version';
@@ -698,6 +702,6 @@ test('plans need the source-check migration; an older workspace lists none and r
   await assert.rejects(plans.read(w.id, starter, randomUUID()), incompatible);
   assert.equal(
     (await db.platform.query(`SELECT count(*)::integer AS n FROM "${w.names.schema}".tf_common_migrations`)).rows[0].n,
-    all.length - 1,
+    older.length,
   );
 });

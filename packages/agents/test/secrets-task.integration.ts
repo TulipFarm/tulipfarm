@@ -297,7 +297,7 @@ test(
       const task = await start();
       for (let n = 0; n < 8 && (await tasks.read(w.id, owner.userId, task.id)).status === 'pending'; n++)
         await offEngine.process(w.id, task.id);
-      assert.equal((await tasks.read(w.id, owner.userId, task.id)).status, 'failed');
+      assert.equal((await tasks.read(w.id, owner.userId, task.id)).status, 'completed');
       assert.equal(
         await toolCall(task.id, 'secrets.request'),
         undefined,

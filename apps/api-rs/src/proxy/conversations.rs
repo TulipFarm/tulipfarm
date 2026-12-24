@@ -1,4 +1,4 @@
-use super::workspaces::Collection;
+use super::{ConversationRoute, workspaces::Collection};
 use axum::{
     Json,
     extract::Request,
@@ -8,7 +8,7 @@ use axum::{
 use percent_encoding::percent_decode_str;
 use serde_json::json;
 use std::net::IpAddr;
-use tulipfarm_workspaces::{ConversationRead, EntryError};
+use tulipfarm_workspaces::{ConversationRead, EntryError, history_sources::HistoryError};
 use uuid::Uuid;
 
 pub(super) const DETAIL: &str = "/v1/workspaces/:workspaceId/conversations/:chatId";
@@ -24,17 +24,15 @@ pub(super) fn label(route: Option<super::ConversationRoute>) -> &'static str {
     }
 }
 
-fn error_response(read: ConversationRead, error: EntryError) -> Response {
+fn error_response(plans: bool, error: EntryError) -> Response {
     let (status, message) = match error {
         EntryError::Disabled | EntryError::MembershipDenied => (StatusCode::NOT_FOUND, "not-found"),
-        EntryError::NotFound if read == ConversationRead::Plans => {
-            (StatusCode::NOT_FOUND, "plan-not-found")
-        }
+        EntryError::NotFound if plans => (StatusCode::NOT_FOUND, "plan-not-found"),
         EntryError::NotFound => (StatusCode::NOT_FOUND, "conversation-not-found"),
         EntryError::Invalid => (StatusCode::BAD_REQUEST, "invalid-request"),
         EntryError::Temporary => (StatusCode::SERVICE_UNAVAILABLE, "temporarily-unavailable"),
         EntryError::Updating => (StatusCode::SERVICE_UNAVAILABLE, "workspace-updating"),
-        EntryError::Unavailable | EntryError::Internal if read == ConversationRead::Plans => (
+        EntryError::Unavailable | EntryError::Internal if plans => (
             StatusCode::SERVICE_UNAVAILABLE,
             "plan-operation-unavailable",
         ),
@@ -66,15 +64,16 @@ pub(super) async fn respond(
     collection: Option<&Collection>,
     request: Request,
     ip: IpAddr,
-    read: ConversationRead,
+    route: ConversationRoute,
 ) -> Response {
-    let failure = |error| error_response(read, error);
+    let plans = matches!(route, ConversationRoute::Native(ConversationRead::Plans));
+    let failure = |error| error_response(plans, error);
     let Some(collection) = collection else {
         return failure(EntryError::Unavailable);
     };
     let (parts, _) = request.into_parts();
     let mut path = parts.uri.path().rsplit('/');
-    if read == ConversationRead::Plans {
+    if !matches!(route, ConversationRoute::Native(ConversationRead::Detail)) {
         path.next();
     }
     let (Some(chat), Some(workspace)) = (path.next(), path.nth(1)) else {
@@ -94,11 +93,15 @@ pub(super) async fn respond(
     let Some(workspace) = route_uuid(&workspace) else {
         return failure(EntryError::MembershipDenied);
     };
-    let Some(chat) = percent_decode_str(chat)
+    let chat = percent_decode_str(chat)
         .decode_utf8()
         .ok()
-        .and_then(|s| route_uuid(&s))
-    else {
+        .and_then(|s| route_uuid(&s));
+    let cursor = match route {
+        ConversationRoute::Messages => tulipfarm_api::messages::cursor(parts.uri.query()),
+        ConversationRoute::Native(_) => Some(None),
+    };
+    let (Some(chat), Some(before)) = (chat, cursor) else {
         return failure(
             collection
                 .store
@@ -106,12 +109,25 @@ pub(super) async fn respond(
                 .await,
         );
     };
-    match collection
-        .store
-        .read_conversation(&user, workspace, chat, read)
-        .await
-    {
-        Ok(value) => Json(value).into_response(),
-        Err(error) => failure(error),
+    match route {
+        ConversationRoute::Native(read) => match collection
+            .store
+            .read_conversation(&user, workspace, chat, read)
+            .await
+        {
+            Ok(value) => Json(value).into_response(),
+            Err(error) => failure(error),
+        },
+        ConversationRoute::Messages => match collection
+            .store
+            .history_page(&user, workspace, chat, before, &collection.verifier)
+            .await
+        {
+            Ok(body) => body.into_response(),
+            Err(HistoryError::Entry(error)) => failure(error),
+            Err(HistoryError::Unavailable) => {
+                ([("retry-after", "5")], failure(EntryError::Unavailable)).into_response()
+            }
+        },
     }
 }

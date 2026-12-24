@@ -13,7 +13,7 @@ import { createTableWithRows, tableDefinition, textField, text } from '../../tab
 import { createAgentRecordTools } from '../src/record-tools.ts';
 import { createAttachments } from '../../conversations/src/attachments.ts';
 import { createConversations } from '../../conversations/src/index.ts';
-import { fixture, markWorkspaceReady } from '../../workspace-storage/test/integration/fixture.ts';
+import { fixture } from '../../workspace-storage/test/integration/fixture.ts';
 import { createAgentTasks } from '../src/tasks.ts';
 import { createTaskRuntime } from '../src/task-runtime.ts';
 import { createTaskApprovals, createTaskApprovalDecision } from '../src/task-approvals.ts';
@@ -178,7 +178,14 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.fail('boundary not reached');
   };
   const engine = createTaskRuntime(runtime, model);
-  const heldReservation = '25000000000000';
+  const heldReservation = async id =>
+    (await db.platform.query(`SELECT reserved FROM ${table('tf_credit_usage')} WHERE flow_id=$1`, [id])).rows[0]
+      .reserved;
+
+  t.beforeEach(async () => {
+    await db.platform.query('DELETE FROM app.model_route_health_claims');
+    await db.platform.query('DELETE FROM app.model_route_health');
+  });
 
   await t.test('failed admitted reads consume the limit once across replay', async () => {
     choose = async () => ({
@@ -280,12 +287,8 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       false,
     );
   });
-  await t.test('API discovery settles paused late usage after rollback without business work', async () => {
-    const { createRequire } = await import('node:module');
-    const require = createRequire(new URL('../../../apps/api/package.json', import.meta.url));
-    const Fastify = require('fastify'),
-      { Pool } = require('pg');
-    const { registerTableDispatch } = await import('../../../apps/api/dist/table-dispatch.js');
+  await t.test('worker recovery settles paused late usage after rollback without business work', async () => {
+    const { createTaskRecovery } = await import('../../../apps/worker/dist/task-dispatch.js');
     const task = await start();
     const response = Promise.withResolvers();
     let rollback = false,
@@ -328,39 +331,23 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     response.resolve(success({ kind: 'answer', text: 'Lost late decision.' }));
     await waitFor(() => rollback);
     await delay(50);
-    assert.deepEqual((await state(task.id)).cost, { chargedCreditUnits: '0', heldCreditUnits: heldReservation });
-    await markWorkspaceReady(db.platform, w.id);
-    const pool = new Pool({ connectionString: db.connectionString, options: '-c search_path=app' });
-    const app = Fastify({ logger: false });
-    let dispatches = 0;
-    registerTableDispatch(app, {
-      pool,
-      runtime,
-      temporal: {
-        connection: { withDeadline: (_deadline, action) => action() },
-        client: {
-          workflow: {
-            start: async (name, options) => {
-              if (name === 'agentTaskStep' && options.args[1] === task.id) {
-                dispatches++;
-                await recovery.process(...options.args);
-              }
-            },
-          },
-        },
-      },
+    assert.deepEqual((await state(task.id)).cost, {
+      chargedCreditUnits: '0',
+      heldCreditUnits: await heldReservation(task.id),
     });
-    try {
-      await app.ready();
-      for (const deadline = Date.now() + 120000; (await state(task.id)).cost.heldCreditUnits !== '0';) {
-        assert.ok(Date.now() < deadline, 'discovery did not settle the late usage');
-        await delay(250);
-      }
-      await delay(4500);
-    } finally {
-      await app.close();
-      await pool.end();
-    }
+    let dispatches = 0;
+    const discovery = createTaskRecovery({
+      runtime,
+      discover: async () => [w.id],
+      wake: async (workspaceId, taskId) => {
+        if (taskId !== task.id) return;
+        dispatches++;
+        await recovery.process(workspaceId, taskId);
+      },
+      failure: () => {},
+    });
+    await discovery.recoverAgentTaskPage(w.id);
+    await discovery.recoverAgentTaskPage(w.id);
     const settled = await state(task.id);
     assert.deepEqual(settled.cost, { chargedCreditUnits: '1000000000000', heldCreditUnits: '0' });
     assert.equal(settled.status, 'paused');
@@ -534,11 +521,14 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         )
       ).rows[0];
       assert.equal(observation.pending, true);
-      assert.deepEqual((await state(task.id)).cost, { chargedCreditUnits: '0', heldCreditUnits: heldReservation });
+      assert.deepEqual((await state(task.id)).cost, {
+        chargedCreditUnits: '0',
+        heldCreditUnits: await heldReservation(task.id),
+      });
       await db.platform.query(`DELETE FROM ${table('tf_agent_grants')} WHERE agent_id=$1 AND permission='invoke'`, [
         agent.agentId,
       ]);
-      await assert.rejects(tasks.history(w.id, user, task.id), AccessDenied);
+      assert.ok((await tasks.history(w.id, user, task.id)).messages.length);
       await assert.rejects(start(), AccessDenied);
       await db.platform.query(
         `UPDATE ${table('tf_model_attempts')} SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1`,
@@ -569,7 +559,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       assert.equal(providerCalls, 1);
       assert.equal(await queuedCalls(task.id), 0);
       assert.equal((await records.getRecord(w.id, user, tableId, revision, recordId)).values[fieldId].value, ' alice ');
-      await assert.rejects(tasks.history(w.id, user, task.id), AccessDenied);
+      assert.ok((await tasks.history(w.id, user, task.id)).messages.length);
     } finally {
       await db.platform.query(
         `INSERT INTO ${table('tf_agent_grants')} (agent_id,team_id,permission) VALUES ($1,$2,'invoke') ON CONFLICT DO NOTHING`,
@@ -578,7 +568,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       await db.platform.query(`UPDATE ${table('tf_memberships')} SET role='member' WHERE id=$1`, [member]);
     }
   });
-  await t.test('unknown and unobserved holds do not schedule endless accounting', async () => {
+  await t.test('unknown and unobserved calls do not schedule endless accounting', async () => {
     const { createTaskProgress } = await import('../src/task-progress.ts');
     const { observeTaskModel } = await import('../src/task-model-accounting.ts');
     const progress = createTaskProgress(runtime);
@@ -607,7 +597,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     await engine.process(w.id, task.id);
     assert.deepEqual(await progress(w.id, task.id), { kind: 'waiting' });
     assert.equal((await engine.pending(w.id)).includes(task.id), false);
-    assert.deepEqual((await state(task.id)).cost, { chargedCreditUnits: '0', heldCreditUnits: heldReservation });
+    assert.deepEqual((await state(task.id)).cost, { chargedCreditUnits: '0', heldCreditUnits: '0' });
     await db.platform.query(
       `UPDATE ${table('tf_agent_task_model_accounting')} SET observation=NULL,observed_milliseconds=NULL WHERE attempt_id=$1`,
       [accounting.attempt_id],
@@ -1045,7 +1035,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       running = createTaskRuntime(runtime, lateModel).process(w.id, task.id);
     await entered.promise;
     await running;
-    assert.equal((await state(task.id)).cost.heldCreditUnits, heldReservation);
+    assert.equal((await state(task.id)).cost.heldCreditUnits, await heldReservation(task.id));
     release.resolve();
     await waitFor(async () => (await state(task.id)).cost.heldCreditUnits === '0');
     const attempt = (
@@ -1108,7 +1098,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       );
     }
   });
-  await t.test('unknown usage stays held and revoked postsettlement budget denies publication', async () => {
+  await t.test('an unanswered call is free and a revoked postsettlement budget denies publication', async () => {
     await delay(1100);
     const unknown = await start({ limits: { toolCalls: 10, credits: 100, activeMilliseconds: 60000 } });
     await createTaskRuntime(runtime, {
@@ -1123,7 +1113,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
         usage: { kind: 'unknown' },
       }),
     }).process(w.id, unknown.id);
-    assert.deepEqual((await state(unknown.id)).cost, { chargedCreditUnits: '0', heldCreditUnits: heldReservation });
+    assert.deepEqual((await state(unknown.id)).cost, { chargedCreditUnits: '0', heldCreditUnits: '0' });
     await delay(1100);
     let budget = '10000000000000';
     const entered = Promise.withResolvers(),
@@ -1216,76 +1206,70 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     assert.equal(await executor.execute(ids(proposal.actions[1].id)), 'completed');
     assert.equal((await state(task.id)).activeMilliseconds, charged);
   });
-  await t.test(
-    'not-started rollback recovery zeros both ledgers once while dispatched unknown stays held',
-    async () => {
-      for (const dispatch of ['not-started', 'unknown']) {
-        const response = {
-          kind: 'failure',
-          reason: 'configuration',
-          status: null,
-          retryAfterMs: null,
-          actualModel: null,
-          requestId: null,
-          usage: { kind: 'unknown' },
-          ...(dispatch === 'not-started' ? { dispatch } : {}),
-        };
-        const task = await start({ limits: { toolCalls: 10, credits: 100, activeMilliseconds: 60000 } });
-        let rollback = false;
-        const failing = {
-          transaction: (workspaceId, range, operation) =>
-            runtime.transaction(workspaceId, range, async tx => {
-              const result = await operation(tx);
-              if (
-                !rollback &&
-                (
-                  await tx.client.query(
-                    `SELECT 1 FROM ${table('tf_model_attempts')} a JOIN ${table('tf_agent_task_runs')} r ON r.run_id=a.run_id WHERE r.task_id=$1 AND a.status='failed'`,
-                    [task.id],
-                  )
-                ).rowCount
-              ) {
-                rollback = true;
-                throw new Error('observed settlement rollback');
-              }
-              return result;
-            }),
-        };
-        await assert.rejects(
-          createTaskRuntime(failing, { ...model, infer: async () => response }).process(w.id, task.id),
-          /observed settlement rollback/,
-        );
-        const attempt = (
-          await db.platform.query(
-            `SELECT a.* FROM ${table('tf_model_attempts')} a JOIN ${table('tf_agent_task_runs')} r ON r.run_id=a.run_id WHERE r.task_id=$1`,
-            [task.id],
-          )
-        ).rows[0];
+  await t.test('not-started rollback recovery and an unanswered call both zero the ledgers once', async () => {
+    for (const dispatch of ['not-started', 'unknown']) {
+      const response = {
+        kind: 'failure',
+        reason: 'configuration',
+        status: null,
+        retryAfterMs: null,
+        actualModel: null,
+        requestId: null,
+        usage: { kind: 'unknown' },
+        ...(dispatch === 'not-started' ? { dispatch } : {}),
+      };
+      const task = await start({ limits: { toolCalls: 10, credits: 100, activeMilliseconds: 60000 } });
+      let rollback = false;
+      const failing = {
+        transaction: (workspaceId, range, operation) =>
+          runtime.transaction(workspaceId, range, async tx => {
+            const result = await operation(tx);
+            if (
+              !rollback &&
+              (
+                await tx.client.query(
+                  `SELECT 1 FROM ${table('tf_model_attempts')} a JOIN ${table('tf_agent_task_runs')} r ON r.run_id=a.run_id WHERE r.task_id=$1 AND a.status='failed'`,
+                  [task.id],
+                )
+              ).rowCount
+            ) {
+              rollback = true;
+              throw new Error('observed settlement rollback');
+            }
+            return result;
+          }),
+      };
+      await assert.rejects(
+        createTaskRuntime(failing, { ...model, infer: async () => response }).process(w.id, task.id),
+        /observed settlement rollback/,
+      );
+      const attempt = (
         await db.platform.query(
-          `UPDATE ${table('tf_model_attempts')} SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1`,
-          [attempt.id],
-        );
-        await db.platform.query(`UPDATE ${table('tf_agent_tasks')} SET status='paused' WHERE id=$1`, [task.id]);
-        await Promise.all([engine.process(w.id, task.id), engine.process(w.id, task.id)]);
-        for (let n = 0; n < 2; n++)
-          await runtime.transaction(w.id, commonCompatibility, async tx => {
-            await settleAttempt(tx, model, await latestGeneration(tx, attempt.run_id), attempt, response);
-          });
-        assert.deepEqual((await state(task.id)).cost, {
-          chargedCreditUnits: '0',
-          heldCreditUnits: dispatch === 'not-started' ? '0' : heldReservation,
+          `SELECT a.* FROM ${table('tf_model_attempts')} a JOIN ${table('tf_agent_task_runs')} r ON r.run_id=a.run_id WHERE r.task_id=$1`,
+          [task.id],
+        )
+      ).rows[0];
+      await db.platform.query(
+        `UPDATE ${table('tf_model_attempts')} SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1`,
+        [attempt.id],
+      );
+      await db.platform.query(`UPDATE ${table('tf_agent_tasks')} SET status='paused' WHERE id=$1`, [task.id]);
+      await Promise.all([engine.process(w.id, task.id), engine.process(w.id, task.id)]);
+      for (let n = 0; n < 2; n++)
+        await runtime.transaction(w.id, commonCompatibility, async tx => {
+          await settleAttempt(tx, model, await latestGeneration(tx, attempt.run_id), attempt, response);
         });
-        assert.equal(
-          (
-            await db.platform.query(`SELECT spent_pico_usd FROM ${table('tf_model_generations')} WHERE run_id=$1`, [
-              attempt.run_id,
-            ])
-          ).rows[0].spent_pico_usd,
-          dispatch === 'not-started' ? '0' : attempt.reserved_pico_usd,
-        );
-      }
-    },
-  );
+      assert.deepEqual((await state(task.id)).cost, { chargedCreditUnits: '0', heldCreditUnits: '0' });
+      assert.equal(
+        (
+          await db.platform.query(`SELECT spent_pico_usd FROM ${table('tf_model_generations')} WHERE run_id=$1`, [
+            attempt.run_id,
+          ])
+        ).rows[0].spent_pico_usd,
+        '0',
+      );
+    }
+  });
   await t.test('dispatch transaction failure still observes eventual known provider usage', async () => {
     await delay(1100);
     const entered = Promise.withResolvers(),

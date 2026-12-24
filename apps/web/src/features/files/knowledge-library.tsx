@@ -24,6 +24,7 @@ import {
 } from '@tulipfarm/sprout/dialog';
 import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { useFeatureChanges, useFeatureRead } from '@/lib/query';
+import type { ReadState } from '@/features/tables/request-state';
 import { knowledgeRoute } from '@/router';
 import { KnowledgeCitation } from '@/features/chat/knowledge-citation';
 import { CommandFeedback, ReadResult, useCommand, useExpired } from '@/features/integrations/slack-knowledge-shared';
@@ -351,7 +352,7 @@ function SearchResults({ api, query }: { api: Api; query: string }) {
 export function KnowledgeLibrary({
   workspaceId,
   slug,
-  entries,
+  entriesState,
   refresh,
   delayed,
   restart,
@@ -360,7 +361,7 @@ export function KnowledgeLibrary({
 }: {
   workspaceId: string;
   slug: string;
-  entries: KnowledgeEntry[];
+  entriesState: ReadState<KnowledgeEntry[]>;
   refresh: () => Promise<void>;
   delayed: boolean;
   restart: () => void;
@@ -376,6 +377,10 @@ export function KnowledgeLibrary({
   const [selected, setSelected] = useState<FileSummary | null>(null);
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
+  const readable = entriesState.kind === 'ready' && !entriesState.error;
+  const entries = readable ? entriesState.data : [];
+  if (!readable && editor?.entry) setEditor(null);
+  if (!readable && removing) setRemoving(null);
   const shown = learnedOnly ? entries.filter(entry => entry.learned) : entries;
   const entryId = knowledgeRoute.useSearch({ select: search => search.entry });
   const reading = useFeatureRead({
@@ -486,80 +491,88 @@ export function KnowledgeLibrary({
       )}
       {search ? (
         <SearchResults api={api} query={search} />
-      ) : shown.length ? (
-        <ul aria-label="Knowledge entries" className="divide-y rounded-lg border">
-          {shown.map(entry => (
-            <li key={entry.documentId} className="flex flex-wrap items-center justify-between gap-3 p-4">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="break-words font-medium hover:underline">
-                    <Link
-                      to="/$workspaceSlug/knowledge"
-                      params={{ workspaceSlug: slug }}
-                      search={{ entry: entry.documentId }}
-                    >
-                      {entry.title}
-                    </Link>
-                  </h3>
-                  <span role="status">
-                    <Badge variant={tones[entry.parsing]}>{labels[entry.parsing]}</Badge>
-                  </span>
-                </div>
-                <p className="line-clamp-2 break-words text-sm text-muted-foreground">
-                  {entry.kind === 'note' ? entry.notePreview || entry.noteText || 'Note' : 'File'}
-                </p>
-                <LearnedFrom entry={entry} slug={slug} />
-                {entry.failure && <p className="text-sm text-destructive">Reason: {entry.failure}</p>}
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {entry.canRetry && entry.parsing === 'failed' && (
+      ) : (
+        <ReadResult state={entriesState} label="your knowledge" retry={refresh}>
+          {() =>
+            shown.length ? (
+              <ul aria-label="Knowledge entries" className="divide-y rounded-lg border">
+                {shown.map(entry => (
+                  <li key={entry.documentId} className="flex flex-wrap items-center justify-between gap-3 p-4">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="break-words font-medium hover:underline">
+                          <Link
+                            to="/$workspaceSlug/knowledge"
+                            params={{ workspaceSlug: slug }}
+                            search={{ entry: entry.documentId }}
+                          >
+                            {entry.title}
+                          </Link>
+                        </h3>
+                        <span role="status">
+                          <Badge variant={tones[entry.parsing]}>{labels[entry.parsing]}</Badge>
+                        </span>
+                      </div>
+                      <p className="line-clamp-2 break-words text-sm text-muted-foreground">
+                        {entry.kind === 'note' ? entry.notePreview || entry.noteText || 'Note' : 'File'}
+                      </p>
+                      <LearnedFrom entry={entry} slug={slug} />
+                      {entry.failure && <p className="text-sm text-destructive">Reason: {entry.failure}</p>}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {entry.canRetry && entry.parsing === 'failed' && (
+                        <Button
+                          variant="outline"
+                          disabled={retry.locked}
+                          onClick={() => void retry.send({ entry, commandId: crypto.randomUUID() })}
+                        >
+                          Retry
+                        </Button>
+                      )}
+                      <Button variant="outline" aria-label={`Edit ${entry.title}`} onClick={() => setEditor({ entry })}>
+                        {entry.kind === 'note' ? 'Edit note' : 'Retitle'}
+                      </Button>
+                      <Button variant="outline" aria-label={`Remove ${entry.title}`} onClick={() => setRemoving(entry)}>
+                        Remove
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : learnedOnly ? (
+              <StatePanel
+                kind="empty"
+                heading="h3"
+                title="No learned entries yet"
+                description="Bud adds business facts you share in your chats and agent tasks here, where only you can see them."
+              />
+            ) : (
+              <StatePanel
+                kind="empty"
+                heading="h3"
+                title="No personal entries yet"
+                description="Add a note, or bring in files and connected sources so agents can use them."
+              >
+                <div className="flex flex-wrap justify-center gap-2">
                   <Button
                     variant="outline"
-                    disabled={retry.locked}
-                    onClick={() => void retry.send({ entry, commandId: crypto.randomUUID() })}
+                    onClick={() => void navigate({ to: '/$workspaceSlug/files', params: { workspaceSlug: slug } })}
                   >
-                    Retry
+                    Upload files
                   </Button>
-                )}
-                <Button variant="outline" aria-label={`Edit ${entry.title}`} onClick={() => setEditor({ entry })}>
-                  {entry.kind === 'note' ? 'Edit note' : 'Retitle'}
-                </Button>
-                <Button variant="outline" aria-label={`Remove ${entry.title}`} onClick={() => setRemoving(entry)}>
-                  Remove
-                </Button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      ) : learnedOnly ? (
-        <StatePanel
-          kind="empty"
-          heading="h3"
-          title="No learned entries yet"
-          description="Bud adds business facts you share in your chats and agent tasks here, where only you can see them."
-        />
-      ) : (
-        <StatePanel
-          kind="empty"
-          heading="h3"
-          title="No personal entries yet"
-          description="Add a note, or bring in files and connected sources so agents can use them."
-        >
-          <div className="flex flex-wrap justify-center gap-2">
-            <Button
-              variant="outline"
-              onClick={() => void navigate({ to: '/$workspaceSlug/files', params: { workspaceSlug: slug } })}
-            >
-              Upload files
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => void navigate({ to: '/$workspaceSlug/integrations', params: { workspaceSlug: slug } })}
-            >
-              Connect a source
-            </Button>
-          </div>
-        </StatePanel>
+                  <Button
+                    variant="outline"
+                    onClick={() =>
+                      void navigate({ to: '/$workspaceSlug/integrations', params: { workspaceSlug: slug } })
+                    }
+                  >
+                    Connect a source
+                  </Button>
+                </div>
+              </StatePanel>
+            )
+          }
+        </ReadResult>
       )}
       {entryId && (
         <Dialog

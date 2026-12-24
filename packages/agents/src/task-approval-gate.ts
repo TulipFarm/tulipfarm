@@ -121,7 +121,9 @@ export async function taskOutputAllowed(
   for (const row of rows) {
     const github = githubTaskResultSchema.safeParse(row.result);
     if (github.success)
-      await requireDraftSources(tx, owner, github.data.sources, new Set(), execute ? runId : undefined);
+      await requireDraftSources(tx, owner, github.data.sources, new Set(), execute ? runId : undefined, {
+        readOnly: !execute,
+      });
     if (row.call.tool === 'github.issue.read' || row.call.tool.startsWith('google.'))
       throw new TaskApprovalError('task-read-unsupported');
     const resources =

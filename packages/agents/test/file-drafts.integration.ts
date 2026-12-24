@@ -239,11 +239,11 @@ test('chat lists every team with its people and hides people the asker cannot se
     'an admin sees open invitations and the teams they join',
   );
   assert.equal(asAdmin.pendingInvitationCount, 1);
-  assert.deepEqual([asAdmin.memberCount, asAdmin.teamCount, asAdmin.truncated], [3, 3, false]);
+  assert.deepEqual([asAdmin.memberCount, asAdmin.teamCount, asAdmin.truncated], [3, 4, false]);
   const filtered = await tool({ tool: 'members.find', query: 'Ops and Sales' });
   assert.equal(filtered.scope, 'filtered');
   assert.deepEqual([filtered.memberCount, filtered.teamCount], [0, 2]);
-  assert.deepEqual([filtered.workspaceMemberCount, filtered.workspaceTeamCount], [3, 3]);
+  assert.deepEqual([filtered.workspaceMemberCount, filtered.workspaceTeamCount], [3, 4]);
   assert.equal(asAdmin.scope, 'workspace');
   const adminView = people(asAdmin);
   assert.deepEqual(
@@ -256,9 +256,9 @@ test('chat lists every team with its people and hides people the asker cannot se
       [[ben, 'member']],
     ],
   );
-  assert.ok(Array.isArray(adminView['Workspace admins']), 'the admins team shows under its display name');
+  assert.ok(Array.isArray(adminView.Admin), 'the admins team shows under its display name');
   assert.deepEqual(
-    (await tool({ tool: 'members.find', query: 'workspace admins' })).teams.map(team => team.teamId),
+    (await tool({ tool: 'members.find', query: 'admin team' })).teams.map(team => team.teamId),
     [admins],
   );
 
