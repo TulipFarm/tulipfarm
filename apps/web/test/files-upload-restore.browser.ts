@@ -494,6 +494,9 @@ test(
         'Versions',
         'Copy link',
         'Share',
+        'Rename',
+        'Move',
+        'Move to trash',
       ]);
       await shot('viewer-actions-375');
       await page.keyboard.press('Escape');

@@ -8,7 +8,7 @@ import {
 } from '@/components/data-list';
 import { RefreshingIndicator } from '@/components/read-feedback';
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { Link, useElementScrollRestoration } from '@tanstack/react-router';
+import { Link, useElementScrollRestoration, useLocation } from '@tanstack/react-router';
 import {
   BookIcon,
   BriefcaseIcon,
@@ -78,9 +78,17 @@ import { clearedFilters, FilterBar } from '@/features/files/filters';
 import { DeleteForeverDialog, deletionNotice, StorageUsage } from '@/features/files/deletion';
 import { DetailsDialog, typeLabel } from '@/features/files/details';
 import { GoogleDrive } from '@/features/files/google-drive';
-import { MoveDialog, type MoveOutcome } from '@/features/files/move';
+import { trashedNotice, trashFailure, useSetTrashed, type FileNotice } from '@/features/files/item-actions';
+import { MoveDialog, moveNotice, type MoveOutcome } from '@/features/files/move';
 import { copyLink, SharingDialog } from '@/features/files/sharing';
-import { NameDialog, UploadList, useFileDrop, useUploads, type Destination } from '@/features/files/operations';
+import {
+  NameDialog,
+  RenameDialog,
+  UploadList,
+  useFileDrop,
+  useUploads,
+  type Destination,
+} from '@/features/files/operations';
 import { UseInChatDialog } from '@/features/files/use-in-chat';
 import { AddToKnowledgeDialog } from '@/features/files/add-to-knowledge';
 import { AddToProjectDialog } from '@/features/files/add-to-project';
@@ -104,11 +112,6 @@ type Dialog =
   | { kind: 'chat' | 'knowledge' | 'project'; items: FileSummary[] }
   | { kind: 'restore'; item: FileSummary }
   | { kind: 'delete'; item: FileSummary }
-  | null;
-type Notice =
-  | { kind: 'done'; text: string; undo?: FileSummary }
-  | { kind: 'failed'; text: string }
-  | { kind: 'partial'; text: string; failures: { item: FileSummary; message: string }[] }
   | null;
 const count = (total: number) => (total === 1 ? '1 item' : `${total} items`);
 
@@ -141,6 +144,8 @@ function Library({
   const api = useFilesApi(workspaceId);
   const { changed } = useFilesChanges();
   const optimism = useFilesOptimism();
+  const saveTrashed = useSetTrashed(api);
+  const trashedFile = useLocation({ select: location => location.state.trashedFile });
   const view = search.section ?? 'mine';
   const query = search.q ?? '';
   const allSources = search.scope === 'all' && query !== '';
@@ -188,7 +193,7 @@ function Library({
   const listDrop = drop.zone(view === 'google' || allSources ? null : destination);
   const chooser = useRef<HTMLInputElement>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
-  const [notice, setNotice] = useState<Notice>(null);
+  const [notice, setNotice] = useState<FileNotice | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [selected, setSelected] = useState<ReadonlyMap<string, FileSummary>>(new Map());
   const noticeRegion = useRef<HTMLDivElement>(null);
@@ -216,6 +221,11 @@ function Library({
     setNotice(null);
     setSelected(new Map());
   }, [view, search.folder, query, allSources, JSON.stringify(library.filters)]);
+  useEffect(() => {
+    if (!trashedFile) return;
+    setNotice(trashedNotice(trashedFile));
+    void navigate({ search, replace: true, resetScroll: false });
+  }, [trashedFile]);
   useEffect(() => {
     if (!expired) return;
     void navigate({ search: { ...search, after: undefined }, replace: true });
@@ -249,21 +259,13 @@ function Library({
   async function setTrashed(item: FileSummary, trashed: boolean) {
     setPending(item.id);
     setNotice(null);
-    const undo = await optimism(
-      [item.id],
-      () => null,
-      section => (section === 'trash') !== trashed,
-    );
     try {
-      await api.trash(item.id, trashed);
-      setNotice({
-        kind: 'done',
-        text: trashed ? `“${item.name}” moved to Trash.` : `“${item.name}” restored to its original location.`,
-        ...(trashed ? { undo: item } : {}),
-      });
+      await saveTrashed(item, trashed);
+      setNotice(
+        trashed ? trashedNotice(item) : { kind: 'done', text: `“${item.name}” restored to its original location.` },
+      );
       if (!trashed) focusNoticeSoon();
     } catch (error) {
-      undo();
       if (!trashed && error instanceof TableRequestError && error.code === 'file-restore-destination') {
         setDialog({ kind: 'restore', item });
         return;
@@ -319,14 +321,7 @@ function Library({
       try {
         await api.trash(item.id, true);
       } catch (error) {
-        const outcome = failedWrite(null, error);
-        failures.push({
-          item,
-          message:
-            outcome.kind === 'rejected'
-              ? `${outcome.message} It wasn’t moved to Trash.`
-              : 'We couldn’t confirm whether it moved to Trash. Refresh the list to check.',
-        });
+        failures.push({ item, message: trashFailure(error, 'Refresh the list to check.') });
       }
     }
     if (failures.length) {
@@ -357,19 +352,7 @@ function Library({
     if (!outcome) return;
     focusNotice.current = true;
     setSelected(new Map(outcome.failed.map(failure => [failure.item.id, failure.item])));
-    const only =
-      outcome.moved.length === 1 && !outcome.failed.length
-        ? `“${outcome.moved[0]?.name}”`
-        : count(outcome.moved.length);
-    setNotice(
-      outcome.failed.length
-        ? {
-            kind: 'partial',
-            text: `${count(outcome.moved.length)} ${verb.toLowerCase()} to ${outcome.destination.label}. ${count(outcome.failed.length)} need${outcome.failed.length === 1 ? 's' : ''} attention.`,
-            failures: outcome.failed,
-          }
-        : { kind: 'done', text: `${verb} ${only} to ${outcome.destination.label}.` },
-    );
+    setNotice(moveNotice(outcome, verb));
   }
   const select = (item: FileSummary, checked: boolean) =>
     setSelected(current => {
@@ -390,6 +373,51 @@ function Library({
         New folder
       </Button>
     </>
+  );
+
+  const notices = (
+    <div
+      ref={noticeRegion}
+      tabIndex={-1}
+      className="space-y-2 rounded-lg empty:hidden focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+    >
+      {notice?.kind === 'failed' && (
+        <Alert variant="destructive">
+          <AlertDescription>{notice.text}</AlertDescription>
+        </Alert>
+      )}
+      {notice?.kind === 'partial' && (
+        <Alert variant="destructive">
+          <AlertDescription>
+            <p>{notice.text}</p>
+            <ul className="mt-1 list-disc pl-5">
+              {notice.failures.map(failure => (
+                <li key={failure.item.id} className="wrap-anywhere">
+                  “{failure.item.name}”: {failure.message}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1">Items that need attention stay selected.</p>
+          </AlertDescription>
+        </Alert>
+      )}
+      {notice?.kind === 'done' && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="status" className="text-sm text-foreground wrap-anywhere">
+            {notice.text}
+          </p>
+          {notice.undo && (
+            <UndoButton
+              key={notice.text}
+              disabled={pending !== null}
+              undo={() => {
+                if (notice.undo) void setTrashed(notice.undo, false);
+              }}
+            />
+          )}
+        </div>
+      )}
+    </div>
   );
 
   return (
@@ -496,10 +524,14 @@ function Library({
                   <SearchField label="Search all sources" value={draft} maxLength={255} onChange={setDraft} />
                 </div>
                 {scope}
+                {notices}
                 <AllSources workspaceId={workspaceId} membershipId={membershipId} search={search} change={change} />
               </>
             ) : view === 'google' ? (
-              <GoogleDrive workspaceId={workspaceId} scope={scope} />
+              <>
+                {notices}
+                <GoogleDrive workspaceId={workspaceId} scope={scope} />
+              </>
             ) : (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -684,48 +716,7 @@ function Library({
                   </p>
                 )}
                 <UploadList uploads={uploads} />
-                <div
-                  ref={noticeRegion}
-                  tabIndex={-1}
-                  className="space-y-2 rounded-lg empty:hidden focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                >
-                  {notice?.kind === 'failed' && (
-                    <Alert variant="destructive">
-                      <AlertDescription>{notice.text}</AlertDescription>
-                    </Alert>
-                  )}
-                  {notice?.kind === 'partial' && (
-                    <Alert variant="destructive">
-                      <AlertDescription>
-                        <p>{notice.text}</p>
-                        <ul className="mt-1 list-disc pl-5">
-                          {notice.failures.map(failure => (
-                            <li key={failure.item.id} className="wrap-anywhere">
-                              “{failure.item.name}”: {failure.message}
-                            </li>
-                          ))}
-                        </ul>
-                        <p className="mt-1">Items that need attention stay selected.</p>
-                      </AlertDescription>
-                    </Alert>
-                  )}
-                  {notice?.kind === 'done' && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p role="status" className="text-sm text-foreground wrap-anywhere">
-                        {notice.text}
-                      </p>
-                      {notice.undo && (
-                        <UndoButton
-                          key={notice.text}
-                          disabled={pending !== null}
-                          undo={() => {
-                            if (notice.undo) void setTrashed(notice.undo, false);
-                          }}
-                        />
-                      )}
-                    </div>
-                  )}
-                </div>
+                {notices}
                 <Listing
                   state={listing}
                   retry={read.refresh}
@@ -1007,9 +998,18 @@ function Library({
             onClose={outcome => moved(outcome, 'Restored')}
           />
         )}
-        {(dialog?.kind === 'folder' || dialog?.kind === 'rename') && (
+        {dialog?.kind === 'rename' && (
+          <RenameDialog
+            key={dialog.item.id}
+            api={api}
+            item={dialog.item}
+            finalFocus={finalFocus}
+            done={setNotice}
+            onClose={() => setDialog(null)}
+          />
+        )}
+        {dialog?.kind === 'folder' && (
           <NameDialog
-            key={dialog.kind === 'rename' ? dialog.item.id : 'folder'}
             mode={dialog}
             open
             onOpenChange={open => {
@@ -1017,24 +1017,11 @@ function Library({
             }}
             refresh={() => void changed()}
             finalFocus={finalFocus}
-            submit={async (name, id) => {
-              if (dialog.kind !== 'rename') return api.createFolder(id, name, dialog.destination.parentId);
-              const undo = await optimism([dialog.item.id], item => ({ ...item, name }));
-              try {
-                return await api.rename(dialog.item.id, name);
-              } catch (error) {
-                undo();
-                void changed();
-                throw error;
-              }
-            }}
+            submit={(name, id) => api.createFolder(id, name, dialog.destination.parentId)}
             done={item => {
               void changed();
-              if (dialog.kind === 'folder') focusNotice.current = true;
-              setNotice({
-                kind: 'done',
-                text: dialog.kind === 'rename' ? `Renamed to “${item.name}”.` : `Folder “${item.name}” created.`,
-              });
+              focusNotice.current = true;
+              setNotice({ kind: 'done', text: `Folder “${item.name}” created.` });
             }}
           />
         )}
