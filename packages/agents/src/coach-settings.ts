@@ -31,10 +31,11 @@ const storedSchema = z.object({
   updatedAt: z.date(),
 });
 
-const installed = (tx: AgentTransaction) => relationInstalled(tx.client, relation(tx, 'tf_coach_settings'));
+const coachSettingsInstalled = (tx: AgentTransaction) =>
+  relationInstalled(tx.client, relation(tx, 'tf_coach_settings'));
 
-async function stored(tx: AgentTransaction, lock = false) {
-  if (!(await installed(tx))) return null;
+async function readStoredCoachSettings(tx: AgentTransaction, lock = false) {
+  if (!(await coachSettingsInstalled(tx))) return null;
   const row = (
     await tx.client.query(
       `SELECT model_id AS "modelId", revision, editor_membership_id AS "editorMembershipId", updated_at AS "updatedAt"
@@ -44,7 +45,7 @@ async function stored(tx: AgentTransaction, lock = false) {
   return row ? storedSchema.parse(row) : null;
 }
 
-function resolved(environment: ModelEnvironment, familyId: string) {
+function resolveModelOrNull(environment: ModelEnvironment, familyId: string) {
   try {
     return environment.resolve(familyId);
   } catch (error) {
@@ -53,16 +54,24 @@ function resolved(environment: ModelEnvironment, familyId: string) {
   }
 }
 
+export function coachModelLimitProblem(resolution: ResolvedModel, limits: CoachLimits) {
+  if (limits.inputBytes > resolution.route.maxInputTokens) return 'input-limit';
+  if (limits.outputTokens > resolution.route.maxOutputTokens) return 'output-limit';
+  return null;
+}
+
+export function coachCallQuote(resolution: ResolvedModel, limits: Pick<CoachLimits, 'inputBytes' | 'outputTokens'>) {
+  return {
+    ...resolution,
+    maxInputTokens: limits.inputBytes,
+    maxOutputTokens: limits.outputTokens,
+    date: new Date().toISOString().slice(0, 10),
+  };
+}
+
 function largestCallCost(resolution: ResolvedModel, limits: CoachLimits): bigint | null {
   try {
-    const cost = BigInt(
-      reserveModelCost({
-        ...resolution,
-        maxInputTokens: limits.inputBytes,
-        maxOutputTokens: limits.outputTokens,
-        date: new Date().toISOString().slice(0, 10),
-      }),
-    );
+    const cost = BigInt(reserveModelCost(coachCallQuote(resolution, limits)));
     return cost > 0n ? cost : null;
   } catch {
     return null;
@@ -72,7 +81,7 @@ function largestCallCost(resolution: ResolvedModel, limits: CoachLimits): bigint
 function deploymentCallCost(environment: ModelEnvironment, familyId: string, limits: CoachLimits): bigint {
   const deployment = environment.catalog.role('recommendation');
   if (!deployment || deployment.id === familyId) return 0n;
-  const resolution = resolved(environment, deployment.id);
+  const resolution = resolveModelOrNull(environment, deployment.id);
   const cost = resolution && largestCallCost(resolution, limits);
   return cost && cost <= BigInt(limits.maximumPicoUsd) ? cost : 0n;
 }
@@ -88,18 +97,14 @@ function coachModelProblem(
   if (!model) return 'not-served';
   if (isPlanProvider(model.route.type)) return 'personal-plan';
   if (!enabled || model.paused || !model.selectable) return 'turned-off';
-  const resolution = resolved(environment, familyId);
+  const resolution = resolveModelOrNull(environment, familyId);
   if (!resolution || !environment.inference(resolution)) return 'not-served';
-  if (limits.inputBytes > resolution.route.maxInputTokens) return 'input-limit';
-  if (limits.outputTokens > resolution.route.maxOutputTokens) return 'output-limit';
+  const limitProblem = coachModelLimitProblem(resolution, limits);
+  if (limitProblem) return limitProblem;
   const cost = largestCallCost(resolution, limits);
   if (cost === null) return 'price-unknown';
   const total = cost + deploymentCallCost(environment, familyId, limits);
   return total > BigInt(limits.maximumPicoUsd) ? 'spend-limit' : null;
-}
-
-async function enabledFamilies(tx: AgentTransaction) {
-  return new Set((await modelAvailability(tx)).filter(row => row.enabled).map(row => row.familyId));
 }
 
 export async function workspaceCoachModel(
@@ -107,13 +112,13 @@ export async function workspaceCoachModel(
   limits: CoachLimits,
   environment: ModelEnvironment = modelEnvironment(),
 ): Promise<{ familyId: string; unavailableReason: CoachModelUnavailableReason | null } | null> {
-  const familyId = (await stored(tx))?.modelId;
+  const familyId = (await readStoredCoachSettings(tx))?.modelId;
   if (!familyId) return null;
-  const enabled = (await enabledFamilies(tx)).has(familyId);
+  const enabled = (await modelAvailability(tx)).some(row => row.familyId === familyId && row.enabled);
   return { familyId, unavailableReason: coachModelProblem(environment, familyId, enabled, limits) };
 }
 
-async function choices(
+async function coachModelChoices(
   tx: AgentTransaction,
   environment: ModelEnvironment,
   limits: CoachLimits | null,
@@ -121,16 +126,15 @@ async function choices(
   chosen: string | null,
 ): Promise<CoachModelChoice[]> {
   const { catalog } = environment;
-  const listed = new Set((await modelAvailability(tx)).map(row => row.familyId));
-  const enabled = await enabledFamilies(tx);
+  const enabledByFamily = new Map((await modelAvailability(tx)).map(row => [row.familyId, row.enabled]));
   const workspace = catalog.models
-    .filter(model => model.selectable && listed.has(model.id) && !isPlanProvider(model.route.type))
+    .filter(model => model.selectable && enabledByFamily.has(model.id) && !isPlanProvider(model.route.type))
     .map((model): CoachModelChoice => ({
       id: model.id,
       name: model.name,
       source: 'workspace',
       provider: model.vendor,
-      unavailableReason: coachModelProblem(environment, model.id, enabled.has(model.id), limits),
+      unavailableReason: coachModelProblem(environment, model.id, enabledByFamily.get(model.id) ?? false, limits),
     }));
   const plans = (await agentModelChoices(tx, catalog, membershipId)).flatMap((model): CoachModelChoice[] =>
     model.source === 'workspace'
@@ -157,14 +161,14 @@ async function choices(
   return models;
 }
 
-async function current(
+async function currentCoachSettings(
   tx: AgentTransaction,
   limits: CoachLimits | null,
   membershipId: string,
   lock = false,
 ): Promise<CoachSettings> {
   const environment = modelEnvironment();
-  const row = await stored(tx, lock);
+  const row = await readStoredCoachSettings(tx, lock);
   const modelId = row?.modelId ?? null;
   return coachSettingsSchema.parse({
     modelId,
@@ -173,7 +177,7 @@ async function current(
     revision: row?.revision ?? 0,
     editorMembershipId: row?.editorMembershipId ?? null,
     updatedAt: row?.updatedAt.toISOString() ?? null,
-    models: await choices(tx, environment, limits, membershipId, modelId),
+    models: await coachModelChoices(tx, environment, limits, membershipId, modelId),
   });
 }
 
@@ -188,12 +192,14 @@ export function createCoachSettingsService(runtime: AgentStorage, readLimits: ()
       const actor = await lockAndResolveHuman(tx, user, 'read');
       const member = await currentMember(tx, actor);
       if (admin && member.role !== 'admin') throw new AccessDenied();
-      if (admin && !(await installed(tx))) throw new AgentError('coach-settings-unavailable', 503);
+      if (admin && !(await coachSettingsInstalled(tx))) throw new AgentError('coach-settings-unavailable', 503);
       return operation(tx, actor);
     });
   }
   async function read(workspaceId: string, user: string) {
-    return authorized(workspaceId, user, false, (tx, actor) => current(tx, readLimits(), actor.membershipId));
+    return authorized(workspaceId, user, false, (tx, actor) =>
+      currentCoachSettings(tx, readLimits(), actor.membershipId),
+    );
   }
   async function save(workspaceId: string, user: string, value: unknown) {
     const input = coachSettingsCommandSchema.parse(value);
@@ -212,7 +218,7 @@ export function createCoachSettingsService(runtime: AgentStorage, readLimits: ()
         return coachSettingsReceiptSchema.parse(previous.receipt);
       }
       const limits = readLimits();
-      const before = await current(tx, limits, actor.membershipId, true);
+      const before = await currentCoachSettings(tx, limits, actor.membershipId, true);
       if (before.revision !== input.expectedRevision) throw new AgentError('coach-settings-revision-conflict');
       if (
         input.modelId !== null &&
@@ -228,7 +234,7 @@ export function createCoachSettingsService(runtime: AgentStorage, readLimits: ()
       );
       const receipt = coachSettingsReceiptSchema.parse({
         requestId: input.requestId,
-        ...(await current(tx, limits, actor.membershipId)),
+        ...(await currentCoachSettings(tx, limits, actor.membershipId)),
       });
       await tx.client.query(
         `INSERT INTO ${relation(tx, 'tf_coach_settings_commands')} (membership_id,request_id,input,receipt) VALUES ($1,$2,$3,$4)`,

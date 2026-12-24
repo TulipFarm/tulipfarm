@@ -325,6 +325,21 @@ test('a workspace chooses the model that writes Coach recommendations', { timeou
     const worker = compose();
     assert.deepEqual(await run(other, worker), published());
     assert.deepEqual(await run(admin, worker), published('chosen-1'));
+    failing = new Set(['chosen-1']);
+    assert.deepEqual(await run(admin, worker), published('chosen-1'));
+    failing = new Set();
+    assert.ok(events.some(([event]) => event === 'chosen-model-failed'));
+    const attempt = (
+      await f.db.platform.query(
+        `SELECT model_id,state FROM app.platform_recommendation_attempts ORDER BY created_at DESC LIMIT 1`,
+      )
+    ).rows[0];
+    assert.deepEqual(attempt, { model_id: 'chosen-1', state: 'unknown' });
+    const saved = await runtime.transaction(admin.id, recommendationCompatibility, tx =>
+      readSavedRecommendations(tx, admin.membershipId),
+    );
+    assert.ok(saved.items.length > 0);
+    assert.ok(!saved.items.some(item => item.id.startsWith('generated-')));
     restore();
   });
 

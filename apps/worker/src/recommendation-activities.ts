@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { AccessDenied, lockAuthorization, type HumanActor } from '@tulipfarm/access';
 import { reserveModelCost } from '@tulipfarm/config';
 import { inferWithSystem, ModelRequestNotDispatched, pricedUsage } from '@tulipfarm/agents/inference';
-import { workspaceCoachModel } from '@tulipfarm/agents/coach-settings';
+import { coachCallQuote, coachModelLimitProblem, workspaceCoachModel } from '@tulipfarm/agents/coach-settings';
 import { shouldGenerateRecommendations } from '@tulipfarm/agents/decisions';
 import { budPersona } from '@tulipfarm/conversations/bud-contracts';
 import { modelEnvironment, type ModelEnvironment } from '@tulipfarm/agents/model-environment';
@@ -346,12 +346,12 @@ export function createRecommendationActivities(options: {
           );
         const deployment = options.model;
         const text = await generate(model, ids.first).catch(async (error: unknown) => {
-          if (!chosen || !deployment || chosen.modelId === deployment.modelId || !providerFailed(error)) throw error;
+          if (!chosen || chosen.modelId === deployment?.modelId || !providerFailed(error)) throw error;
           options.log('chosen-model-failed', workspaceId, membershipId, recommendationFailureDetail(error));
           await settleUnknown(budget, ids.first);
-          return generate(deployment, ids.fallback);
+          return deployment ? generate(deployment, ids.fallback) : null;
         });
-        const generated = parseGeneratedRecommendations(text, input.context);
+        const generated = text === null ? [] : parseGeneratedRecommendations(text, input.context);
         const combined = combineRecommendations(input.signals, generated);
         const items = await attachLivePreviews(
           workspaceId,
@@ -454,22 +454,10 @@ function recommendationModel(
 ): RecommendationModel | null {
   const resolution = environment.resolve(familyId);
   const route = resolution && environment.inference(resolution);
-  if (
-    !resolution ||
-    !route ||
-    config.inputBytes > resolution.route.maxInputTokens ||
-    config.outputTokens > resolution.route.maxOutputTokens
-  )
-    return null;
+  if (!resolution || !route || coachModelLimitProblem(resolution, config)) return null;
   return {
     modelId: resolution.modelId,
     generate: (context, slots, meter, generateOptions) => {
-      const price = {
-        ...resolution,
-        maxInputTokens: config.inputBytes,
-        maxOutputTokens: config.outputTokens,
-        date: new Date().toISOString().slice(0, 10),
-      };
       const countKind = (kind: string) => context.entries.filter(entry => entry.kind === kind).length;
       const inventory = {
         tables: countKind('table'),
@@ -493,7 +481,10 @@ function recommendationModel(
         [{ role: 'user', text: JSON.stringify(payload) }],
         async attempt => {
           if (attempt.inputBytes > config.inputBytes) throw new Error('recommendation-input-limit');
-          const quote = { ...price, maxInputTokens: attempt.inputBytes };
+          const quote = coachCallQuote(resolution, {
+            inputBytes: attempt.inputBytes,
+            outputTokens: config.outputTokens,
+          });
           const maximum = reserveModelCost(quote);
           if (BigInt(maximum) > BigInt(config.maximumPicoUsd)) throw new Error('recommendation-run-limit');
           const settle = await meter(maximum);

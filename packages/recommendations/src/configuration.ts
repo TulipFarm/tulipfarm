@@ -17,7 +17,7 @@ const configurationSchema = z.object({
 
 const modelLimitsSchema = configurationSchema.pick({ inputBytes: true, outputTokens: true, maximumPicoUsd: true });
 
-function configured(env: NodeJS.ProcessEnv) {
+function recommendationVariables(env: NodeJS.ProcessEnv) {
   return {
     databaseUrl: env.RECOMMENDATION_DATABASE_URL,
     inputBytes: env.RECOMMENDATION_MAX_INPUT_BYTES,
@@ -34,14 +34,14 @@ function configured(env: NodeJS.ProcessEnv) {
 export function recommendationConfiguration(env: NodeJS.ProcessEnv = process.env) {
   if (!Object.keys(env).some(key => key.startsWith('RECOMMENDATION_') && env[key])) return null;
   const family = loadModelCatalog(env).role('recommendation')?.id ?? null;
-  const result = configurationSchema.safeParse(configured(env));
+  const result = configurationSchema.safeParse(recommendationVariables(env));
   if (result.success) return { ...result.data, family };
   if (family === null) return null;
   throw new Error('recommendation-configuration-invalid');
 }
 
 export function recommendationModelLimits(env: NodeJS.ProcessEnv = process.env) {
-  return modelLimitsSchema.safeParse(configured(env)).data ?? null;
+  return modelLimitsSchema.safeParse(recommendationVariables(env)).data ?? null;
 }
 
 export function recommendationEligibility(pool: Pick<Pool, 'query'>) {
