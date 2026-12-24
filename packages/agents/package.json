@@ -315,6 +315,14 @@
       "types": "./dist/image-settings-contracts.d.ts",
       "default": "./dist/image-settings-contracts.js"
     },
+    "./coach-settings": {
+      "types": "./dist/coach-settings.d.ts",
+      "default": "./dist/coach-settings.js"
+    },
+    "./coach-settings-contracts": {
+      "types": "./dist/coach-settings-contracts.d.ts",
+      "default": "./dist/coach-settings-contracts.js"
+    },
     "./coding-settings": {
       "types": "./dist/coding-settings.d.ts",
       "default": "./dist/coding-settings.js"

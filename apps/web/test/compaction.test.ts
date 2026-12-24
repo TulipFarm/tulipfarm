@@ -95,6 +95,8 @@ test('the policy form validates percents, budget models, and instructions before
   assert.deepEqual(Object.keys(compactionErrors({ ...draft, trigger: '100' }, families)), ['trigger']);
   assert.deepEqual(Object.keys(compactionErrors({ ...draft, target: '7.5' }, families)), ['target']);
   assert.deepEqual(Object.keys(compactionErrors({ ...draft, model: 'grok-fast' }, families)), ['model']);
+  assert.deepEqual(compactionErrors({ ...draft, model: 'same-as-chat', fallback: 'claude-haiku' }, families), {});
+  assert.deepEqual(Object.keys(compactionErrors({ ...draft, fallback: 'same-as-chat' }, families)), ['fallback']);
   assert.deepEqual(Object.keys(compactionErrors({ ...draft, fallback: 'claude-haiku' }, families)), ['fallback']);
   assert.deepEqual(Object.keys(compactionErrors({ ...draft, prompt: 'x'.repeat(2001) }, families)), ['prompt']);
 });

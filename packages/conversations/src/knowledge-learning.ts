@@ -11,7 +11,7 @@ import {
 import { CreditsExhausted } from '@tulipfarm/workspace-storage/credits';
 import { qualified } from '@tulipfarm/workspace-storage/runtime';
 import type { MaintenanceFence } from './maintenance-contracts.ts';
-import type { ConversationCompactor, EffectiveCompactionPolicy } from './compaction.ts';
+import { latestChatModel, type ConversationCompactor, type EffectiveCompactionPolicy } from './compaction.ts';
 
 export type LearnedKnowledgePort = Pick<LearnedKnowledge, 'entries' | 'apply'>;
 
@@ -105,7 +105,7 @@ export async function reconcileMaintenanceKnowledge(
       await complete(tx, fence.jobId);
       return { kind: 'done' } as const;
     }
-    const policy = current.policy ?? (await compactor.policy(tx));
+    const policy = current.policy ?? (await compactor.policy(tx, await latestChatModel(tx, fence.conversationId)));
     return {
       kind: 'generate',
       actor: current.actor,

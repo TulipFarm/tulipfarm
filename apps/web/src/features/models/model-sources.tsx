@@ -4,7 +4,7 @@ import { workspaceModelsRoute } from '@/router';
 import { Badge } from '@tulipfarm/sprout/badge';
 import { BrandIcon, type Brand } from '@tulipfarm/sprout/brand-icon';
 import { Button } from '@tulipfarm/sprout/button';
-import { CodeIcon, ImageIcon, KeyIcon, MinimizeIcon } from '@tulipfarm/icons';
+import { CodeIcon, ImageIcon, KeyIcon, MinimizeIcon, SparklesIcon } from '@tulipfarm/icons';
 import { isByokProvider } from './byok-plan-api';
 import { usePlanFee } from './use-model-catalog';
 import { useChatGptConnection, useTokenConnection } from './plan-connections';
@@ -31,6 +31,7 @@ export type ModelSource =
   | 'coding'
   | 'compaction'
   | 'images'
+  | 'coach'
   | `plan:${string}`;
 
 const providerBrands: Record<Subscription['provider'], Brand | null> = {
@@ -247,6 +248,14 @@ export function ModelSources({
             </Tile>,
             'Images',
             'Image models and limits',
+          )}
+          {item(
+            'coach',
+            <Tile>
+              <SparklesIcon size="sm" aria-hidden="true" />
+            </Tile>,
+            'Coach',
+            'Model for Inbox suggestions',
           )}
         </RailGroup>
       </nav>

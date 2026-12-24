@@ -5,7 +5,6 @@ import { loadModelCatalog } from '@tulipfarm/config';
 const positivePicoUsd = z.string().regex(/^[1-9]\d{0,29}$/);
 const configurationSchema = z.object({
   databaseUrl: z.url(),
-  family: z.string().min(1),
   inputBytes: z.coerce.number().int().min(1).max(512_000),
   outputTokens: z.coerce.number().int().min(1).max(4096),
   timeoutMs: z.coerce.number().int().min(1).max(45_000),
@@ -16,13 +15,11 @@ const configurationSchema = z.object({
   periodSeconds: z.coerce.number().int().min(1).max(31_536_000),
 });
 
-export function recommendationConfiguration(env: NodeJS.ProcessEnv = process.env) {
-  if (!Object.keys(env).some(key => key.startsWith('RECOMMENDATION_') && env[key])) return null;
-  const family = loadModelCatalog(env).role('recommendation')?.id;
-  if (!family) return null;
-  const result = configurationSchema.safeParse({
+const modelLimitsSchema = configurationSchema.pick({ inputBytes: true, outputTokens: true, maximumPicoUsd: true });
+
+function recommendationVariables(env: NodeJS.ProcessEnv) {
+  return {
     databaseUrl: env.RECOMMENDATION_DATABASE_URL,
-    family,
     inputBytes: env.RECOMMENDATION_MAX_INPUT_BYTES,
     outputTokens: env.RECOMMENDATION_MAX_OUTPUT_TOKENS,
     timeoutMs: env.RECOMMENDATION_TIMEOUT_MS,
@@ -31,9 +28,20 @@ export function recommendationConfiguration(env: NodeJS.ProcessEnv = process.env
     workspacePicoUsd: env.RECOMMENDATION_WORKSPACE_PICO_USD,
     platformPicoUsd: env.RECOMMENDATION_PLATFORM_PICO_USD,
     periodSeconds: env.RECOMMENDATION_PERIOD_SECONDS,
-  });
-  if (!result.success) throw new Error('recommendation-configuration-invalid');
-  return result.data;
+  };
+}
+
+export function recommendationConfiguration(env: NodeJS.ProcessEnv = process.env) {
+  if (!Object.keys(env).some(key => key.startsWith('RECOMMENDATION_') && env[key])) return null;
+  const family = loadModelCatalog(env).role('recommendation')?.id ?? null;
+  const result = configurationSchema.safeParse(recommendationVariables(env));
+  if (result.success) return { ...result.data, family };
+  if (family === null) return null;
+  throw new Error('recommendation-configuration-invalid');
+}
+
+export function recommendationModelLimits(env: NodeJS.ProcessEnv = process.env) {
+  return modelLimitsSchema.safeParse(recommendationVariables(env)).data ?? null;
 }
 
 export function recommendationEligibility(pool: Pick<Pool, 'query'>) {
