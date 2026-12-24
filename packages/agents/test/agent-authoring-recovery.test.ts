@@ -164,6 +164,55 @@ for (const [settled, status, instruction] of [
     assert.match(result.text, /where the agent stands/);
   });
 
+for (const [code, blocked, reason] of [
+  ['setup-access-denied', 'blocked', /required permission is missing/],
+  ['activation-scope-exceeds-limits', 'blocked', /exceeds the agent’s limits/],
+  ['linked-workflow-archived', 'conflict', /workflow is archived/],
+])
+  test(`an activation confirmed in chat and blocked by ${code} tells the model why`, async t => {
+    const draftId = '55555555-5555-4555-8555-555555555555';
+    const command = { commandId: member, agentId, status: 'accepted', savedRevision: revision };
+    const setup = {
+      commandId: '33333333-3333-4333-8333-333333333333',
+      agentId,
+      status: 'preparing',
+      savedRevision: null,
+      activationId: '44444444-4444-4444-8444-444444444444',
+      version: 1,
+      digest: 'b'.repeat(64),
+      error: null,
+    };
+    const { requests } = await replay(
+      t,
+      [{ calls: [use('drafts.decide', { draftId, decision: 'activate' })] }, { text: 'Here is what blocks it.' }],
+      async call =>
+        call.tool === 'agents.status'
+          ? {
+              ...setup,
+              status: blocked,
+              savedRevision: revision,
+              ...(blocked === 'blocked' ? { setupError: code, error: null } : { error: code }),
+            }
+          : {
+              draftId,
+              decision: 'activate',
+              status: 'applied',
+              outcome: { kind: 'agent', receipt: command, setupReceipt: setup },
+              url: `/sample/agents/${agentId}`,
+              instruction: 'The pending card has been applied.',
+            },
+      {
+        messages: [{ role: 'user', text: 'Activate it.' }],
+        completion: { status: 'completed', reason: 'Reported.' },
+        builtinSkills: [],
+      },
+    );
+    const shown = requests[1].messages.find(message => message.role === 'tool').content;
+    const seen = JSON.parse(shown.slice(shown.indexOf('{')));
+    assert.equal(seen.status, blocked);
+    assert.match(seen.instruction, reason);
+  });
+
 test('activation follows the original setup past definition acceptance without another write', async t => {
   const setup = {
     commandId: '33333333-3333-4333-8333-333333333333',

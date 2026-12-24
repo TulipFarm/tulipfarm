@@ -375,9 +375,22 @@ const confirmedAgentSaveSchema = z.looseObject({
     setupReceipt: agentSetupReceiptSchema.optional(),
   }),
 });
+const setupBlockedReason = (status: string, value: unknown) => {
+  const failure = z.object({ setupError: z.string().nullish(), error: z.string().nullish() }).safeParse(value).data;
+  const code = failure?.setupError ?? failure?.error;
+  if (code === 'activation-scope-exceeds-limits')
+    return 'The requested data access exceeds the agent’s limits. Review the access and limits before activating.';
+  if (code === 'setup-access-denied')
+    return 'A required permission is missing. Review the agent’s access before activating.';
+  if (code === 'linked-workflow-archived') return 'The agent’s workflow is archived. Restore it before activating.';
+  if (status === 'conflict' || code?.endsWith('-conflict'))
+    return 'The setup changed during activation. Review the latest version before activating.';
+  return 'Open the agent to review the setup issue before activating.';
+};
 const confirmedSaveOutcome = (
   status: z.infer<typeof agentCommandStatusSchema>['status'] | z.infer<typeof agentSetupReceiptSchema>['status'],
   saved: boolean,
+  settled: unknown,
 ) => {
   if (status === 'active')
     return { status: 'applied', instruction: 'The agent is saved and active. Confirm that and link to it.' };
@@ -392,8 +405,7 @@ const confirmedSaveOutcome = (
   return saved
     ? {
         status,
-        instruction:
-          'The agent instructions were saved, but setup is incomplete. Explain that, link to the agent and do not claim it is active.',
+        instruction: `The agent instructions were saved, but setup is incomplete. ${setupBlockedReason(status, settled)} Explain that, link to the agent and do not claim it is active.`,
       }
     : {
         status: 'failed',
@@ -903,20 +915,8 @@ export async function inferWithTools(
         if (current.status === 'saved' || current.status === 'accepted')
           return completeReply(['The agent definition was saved.', inactive, link].filter(Boolean).join(' '), true);
         if (current.savedRevision && ['blocked', 'failed', 'conflict'].includes(current.status)) {
-          const failure = z
-            .object({ setupError: z.string().nullish(), error: z.string().nullish() })
-            .safeParse(value).data;
-          const code = failure?.setupError ?? failure?.error;
-          const reason =
-            code === 'activation-scope-exceeds-limits'
-              ? 'The requested data access exceeds the agent’s limits. Review the access and limits before activating.'
-              : code === 'setup-access-denied'
-                ? 'A required permission is missing. Review the agent’s access before activating.'
-                : current.status === 'conflict' || code?.endsWith('-conflict')
-                  ? 'The setup changed during activation. Review the latest version before activating.'
-                  : 'Open the agent to review the setup issue before activating.';
           return completeReply(
-            `The agent definition was saved, but setup is incomplete. ${reason} ${link}`.trim(),
+            `The agent definition was saved, but setup is incomplete. ${setupBlockedReason(current.status, value)} ${link}`.trim(),
             true,
           );
         }
@@ -3184,6 +3184,7 @@ export async function inferWithTools(
       if (!confirmed) return value;
       const { receipt, setupReceipt } = confirmed.outcome;
       let command = setupReceipt ?? receipt;
+      let settled: unknown = command;
       const { commandId, agentId } = command;
       const activationId = setupReceipt?.activationId;
       for (const delay of activationId ? activationCheckDelays : saveCheckDelays) {
@@ -3198,10 +3199,11 @@ export async function inferWithTools(
         const current = (setupReceipt ? agentSetupReceiptSchema : agentCommandStatusSchema).safeParse(checked).data;
         if (!current || current.commandId !== commandId || current.agentId !== agentId) break;
         command = current;
+        settled = checked;
       }
       return {
         ...confirmed,
-        ...confirmedSaveOutcome(command.status, Boolean(command.savedRevision)),
+        ...confirmedSaveOutcome(command.status, Boolean(command.savedRevision), settled),
         outcome: { kind: 'agent', ...(setupReceipt ? { setupReceipt: command } : { receipt: command }) },
       };
     };
