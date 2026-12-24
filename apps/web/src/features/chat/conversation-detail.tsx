@@ -58,6 +58,7 @@ import {
   type ConversationApi,
   type ConversationMessage,
   type ConversationPart,
+  type SendCommand,
   type SkillReference,
 } from './conversation-api';
 import { StagedAttachments, useConversationAttachments } from './conversation-attachments';
@@ -82,14 +83,15 @@ import { parseChatDraft, type ChatDraft } from './editor-document';
 import { emptyChatDocument } from './editor-extensions';
 import { ConversationFileReference, ConversationGoogleFileReference, useRichFileMentions } from './file-mentions';
 import { IntegrationLinks } from './integration-links';
+import { isQuestion } from './interaction-contracts';
 import { queueRendererCalls } from './layout-calls';
 import { newestTools, reconcileLiveTools, unclaimedToolTurns } from './live-tools';
 import { ChatMaintenance } from './maintenance';
 import { MemoryChanges } from './memory-change';
-import { QuestionDock, usePendingQuestion } from './pending-question';
+import { QuestionDock, usePendingQuestion, useShownRequest } from './pending-question';
 import { usePlanAccount } from './plan-account';
 import { ChatPlans } from './plans';
-import { useConversationHistory } from './queries';
+import { useConversationHistory, useConversationInteraction } from './queries';
 import { turnLabels } from './reply-footer';
 import { RichMessage } from './rich-message';
 import { SentSkill } from './skill-picker';
@@ -225,12 +227,28 @@ export function ConversationDetail({
     [savedData, stream.tools],
   );
   const activityTools = visibleActivityTools(newestTools(data?.messages ?? [], stream.tools));
-  const incomingTurns = unclaimedToolTurns(data?.messages ?? [], stream.tools);
-  useResultAttention(
-    'reply',
-    !!data?.messages.some(message => message.turn?.status === 'waiting'),
-    'Your input is needed in chat',
+  const turnWaiting = !!data?.messages.some(message => message.turn?.status === 'waiting');
+  const requestIds = (data?.messages ?? []).flatMap(message =>
+    message.parts.flatMap(part => (part.kind === 'request' ? [part.requestId] : [])),
   );
+  const shownRequest = useShownRequest(requestIds);
+  const requestId = shownRequest ?? (turnWaiting ? requestIds.at(-1) : undefined);
+  const requestRead = useConversationInteraction(
+    api,
+    chatId,
+    { kind: 'request', requestId: requestId ?? '' },
+    !!shownRequest,
+  );
+  const interaction = requestId && requestRead.state.kind === 'ready' ? requestRead.state.data : null;
+  const question =
+    interaction?.kind === 'information' && interaction.request.status === 'pending' && isQuestion(interaction.request)
+      ? interaction.request
+      : null;
+  const typedQuestion =
+    question && (question.answerSchema.kind === 'text' || question.answerSchema.allowText) ? question : null;
+  const questionLoading = turnWaiting && !!requestId && requestRead.state.kind === 'loading';
+  const incomingTurns = unclaimedToolTurns(data?.messages ?? [], stream.tools);
+  useResultAttention('reply', turnWaiting, 'Your input is needed in chat');
   useEffect(() => {
     if (!data || !visible || compact) return;
     const previous = document.title;
@@ -547,9 +565,10 @@ export function ConversationDetail({
     setRefreshed(true);
   };
   const write = useConversationCommand(api, (command, recoveredPages) => {
-    if (command.kind === 'send') {
+    if (command.kind === 'answer') setOutgoing(null);
+    if (command.kind === 'send' || command.kind === 'answer') {
       if (recoveredPages) setPages(value => Math.max(value, recoveredPages));
-      if (command.model) models.sent();
+      if (command.kind === 'send' && command.model) models.sent();
       setContent(emptyRichDocument());
       uploads.clear();
       mentions.clear();
@@ -587,6 +606,7 @@ export function ConversationDetail({
   const googleBlocked = sharedChat && mentions.references.some(reference => reference.source === 'google');
   const canSend =
     !!validContent &&
+    !questionLoading &&
     uploads.ready &&
     !googleBlocked &&
     (hasText ? !textError(text) && !compactCommandError(text) : staged);
@@ -599,7 +619,9 @@ export function ConversationDetail({
     !!packageInstallRequest([{ kind: 'text', text, content: validContent }], mode);
   const codeStartInput = mode === 'code' ? buildCodeSessionStartInput(codeDraft) : null;
   const codeSendReady = mode === 'code' && codeStartInput !== null && !codeAvailability?.unavailableReason;
-  const sendAvailable = mode === 'code' ? codeSendReady : (models.usable && !!models.model) || packageSend;
+  const answering = !!typedQuestion && !staged && !compactCommand(text);
+  const messageAvailable = mode === 'code' ? codeSendReady : (models.usable && !!models.model) || packageSend;
+  const sendAvailable = answering || messageAvailable;
   useEffect(() => {
     if (!draft || !prefill?.autoSend || sentPrefill.current || locked) return;
     const content = textDocument(prefill.prompt);
@@ -613,6 +635,10 @@ export function ConversationDetail({
   }, [draft, prefill, locked, models.usable, models.model, sharedChat, mode]);
   function send() {
     if (locked || !validContent || !canSend || !sendAvailable) return;
+    if (typedQuestion && answering) {
+      answer(typedQuestion, validContent);
+      return;
+    }
     const compact = !draft && !staged ? compactCommand(text) : null;
     if (compact) {
       post(validContent, [{ kind: 'compact', ...compact }], null, []);
@@ -641,6 +667,35 @@ export function ConversationDetail({
             },
       );
     post(hasText ? validContent : emptyRichDocument(), parts, skills.staged, orderedReferences);
+  }
+  function answer(request: NonNullable<typeof typedQuestion>, shown: ChatDocument) {
+    if (posting.current) return;
+    posting.current = true;
+    const otherwise = messageAvailable ? sendCommand([{ kind: 'text', text, content: shown }]) : null;
+    if (otherwise)
+      setOutgoing({
+        id: otherwise.messageId,
+        content: structuredClone(shown),
+        references: [],
+        skill: null,
+        at: Date.now(),
+      });
+    followLatest.current = 'following';
+    setRefreshed(false);
+    void write
+      .submit({
+        kind: 'answer',
+        chatId,
+        requestId: request.id,
+        commandId: crypto.randomUUID(),
+        responseId: crypto.randomUUID(),
+        expectedRevision: request.revision,
+        answer: { kind: 'text', text },
+        otherwise,
+      })
+      .finally(() => {
+        posting.current = false;
+      });
   }
   function pickGitHub(login: string) {
     const reply = `I selected GitHub account ${login}. Continue my previous GitHub request with it.`;
@@ -720,6 +775,21 @@ export function ConversationDetail({
     });
   }, [answeredLayouts, layoutsLocked, setLayoutHost]);
   useEffect(() => () => setLayoutHost(null), [setLayoutHost]);
+  function sendCommand(parts: ConversationPart[]): SendCommand {
+    const code = mode === 'code' ? buildCodeSessionStartInput(codeDraft) : null;
+    return {
+      kind: 'send',
+      chatId,
+      commandId: crypto.randomUUID(),
+      messageId: crypto.randomUUID(),
+      ...(models.model ? { model: models.model.id } : {}),
+      ...(models.model?.plan && planAccount?.value ? { planConnectionId: planAccount.value } : {}),
+      parts,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      mode,
+      ...(code ? { code } : {}),
+    };
+  }
   function post(
     shown: ChatDocument,
     parts: ConversationPart[],
@@ -736,7 +806,7 @@ export function ConversationDetail({
     )
       return;
     posting.current = true;
-    const messageId = crypto.randomUUID();
+    const command = sendCommand(parts);
     if (draft) {
       sendNavigation.current = true;
       void (
@@ -756,7 +826,7 @@ export function ConversationDetail({
       });
     }
     const outgoingMessage = {
-      id: messageId,
+      id: command.messageId,
       content: structuredClone(shown),
       references: [...references],
       skill,
@@ -766,22 +836,9 @@ export function ConversationDetail({
     else setOutgoing(outgoingMessage);
     followLatest.current = 'following';
     setRefreshed(false);
-    void write
-      .submit({
-        kind: 'send',
-        chatId,
-        commandId: crypto.randomUUID(),
-        messageId,
-        ...(models.model ? { model: models.model.id } : {}),
-        ...(models.model?.plan && planAccount?.value ? { planConnectionId: planAccount.value } : {}),
-        parts,
-        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        mode,
-        ...(codePayload ? { code: codePayload } : {}),
-      })
-      .finally(() => {
-        posting.current = false;
-      });
+    void write.submit(command).finally(() => {
+      posting.current = false;
+    });
   }
   const titleValidation = editing ? titleError(editing.title) : null;
   const project =
@@ -1044,6 +1101,7 @@ export function ConversationDetail({
           content={draftSent ? emptyRichDocument() : content}
           onContentChange={setContent}
           onSend={send}
+          answersQuestion={answering}
           canSend={!locked && canSend && sendAvailable && (!agent || agent.canChat)}
           placeholder={
             compact
@@ -1075,7 +1133,7 @@ export function ConversationDetail({
             ) : undefined
           }
           sendDisabledReason={
-            !sharedChat && !compact && mode === 'code'
+            !answering && !sharedChat && !compact && mode === 'code'
               ? !codeStartInput
                 ? 'Select a repository to start a code session'
                 : (codeAvailability?.unavailableReason ?? undefined)
@@ -1150,6 +1208,11 @@ export function ConversationDetail({
           onModelChange={models.select}
           planAccount={planAccount}
         />
+        {typedQuestion && staged && (
+          <p role="status" className="px-2 text-xs text-muted-foreground">
+            Answers can’t include files or skills, so this will be sent as a separate message.
+          </p>
+        )}
       </div>
       <ChatModelStatus
         catalog={models}

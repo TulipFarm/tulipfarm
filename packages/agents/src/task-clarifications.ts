@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AccessDenied, canAccessAsset, requireTablePermission, type HumanActor } from '@tulipfarm/access';
 import { writeRunState } from '@tulipfarm/tables/store';
+import { formatTaskKey, taskNumberOf } from '@tulipfarm/tables/task-keys';
 import { canWriteTask, privateTaskVisible } from '@tulipfarm/tables/task-privacy';
 import { relationInstalled } from '@tulipfarm/workspace-storage/transaction-reads';
 import { agentCompatibility, relation, type AgentStorage, type AgentTransaction } from './store.ts';
@@ -63,6 +64,97 @@ export function parseClarificationBlock(text: string): {
   } catch {
     return { draft: null, text };
   }
+}
+
+const clarificationMarker = /(^|\n)[ \t]*\**CLARIFICATION:\**[ \t]*/i;
+
+function jsonEnd(text: string) {
+  let depth = 0;
+  let quoted = false;
+  for (let index = 0; index < text.length; index++) {
+    const character = text[index];
+    if (quoted) {
+      if (character === '\\') index++;
+      else if (character === '"') quoted = false;
+    } else if (character === '"') quoted = true;
+    else if (character === '{' || character === '[') depth++;
+    else if ((character === '}' || character === ']') && --depth === 0) return index + 1;
+  }
+  const blank = /\n[ \t]*\n/.exec(text);
+  return blank ? blank.index : text.length;
+}
+
+function withoutClarificationMarkup(text: string): string {
+  const marker = clarificationMarker.exec(text);
+  if (!marker) return text;
+  const before = text.slice(0, marker.index).trim();
+  let after = text.slice(marker.index + marker[0].length);
+  const opening = /^\s*(?:```[a-z]*\s*)?(?=[{[])/i.exec(after);
+  if (opening) {
+    const block = after.slice(opening[0].length);
+    after = block.slice(jsonEnd(block)).replace(/^\s*```/, '');
+  }
+  return [before, withoutClarificationMarkup(after).trim()].filter(Boolean).join('\n\n');
+}
+
+export function readableClarification(text: string): string {
+  if (!clarificationMarker.test(text)) return text;
+  const { draft, text: rest } = parseClarificationBlock(text);
+  const visible = withoutClarificationMarkup(rest);
+  if (!draft) return visible || 'The agent asked for more details, but its question could not be read.';
+  return [
+    visible,
+    `**${draft.title}**`,
+    draft.summary,
+    draft.fields.map(field => `- ${field.label}${field.description ? `: ${field.description}` : ''}`).join('\n'),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+export function clarificationDraftFor(reply: string): TaskClarificationDraft | null {
+  const { draft } = parseClarificationBlock(reply);
+  if (draft) return draft;
+  if (!/Choose a GitHub (account|source)/i.test(reply)) return null;
+  return {
+    title: 'Select a GitHub account to continue',
+    summary: 'Pick which GitHub account or team connection this task should use.',
+    fields: [{ id: 'github_account', kind: 'github_account', label: 'GitHub account', required: true }],
+  };
+}
+
+export async function openTaskQuestion(
+  tx: AgentTransaction,
+  taskId: string,
+): Promise<{ taskKey: string | null; tableId: string; rowId: string } | null> {
+  if (!(await relationInstalled(tx.client, relation(tx, 'tf_row_assignment_runs')))) return null;
+  const run = z
+    .object({ table_id: z.uuid(), row_id: z.uuid(), settled: z.boolean(), text: z.string().nullable() })
+    .optional()
+    .parse(
+      (
+        await tx.client.query(
+          `SELECT r.table_id,r.row_id,r.ended_at IS NOT NULL AS settled,
+             (SELECT m.text FROM ${relation(tx, 'tf_agent_task_messages')} m WHERE m.task_id=r.task_id AND m.role='agent' ORDER BY m.sequence DESC LIMIT 1) AS text
+           FROM ${relation(tx, 'tf_row_assignment_runs')} r WHERE r.task_id=$1 LIMIT 1`,
+          [taskId],
+        )
+      ).rows[0],
+    );
+  if (!run?.text || !clarificationDraftFor(run.text)) return null;
+  if (!(await relationInstalled(tx.client, relation(tx, 'tf_row_clarifications')))) return null;
+  if (
+    run.settled &&
+    !(
+      await tx.client.query(
+        `SELECT 1 FROM ${relation(tx, 'tf_row_clarifications')} WHERE agent_task_id=$1 AND status='open' LIMIT 1`,
+        [taskId],
+      )
+    ).rowCount
+  )
+    return null;
+  const number = await taskNumberOf(tx, run.table_id, run.row_id);
+  return { taskKey: number === null ? null : formatTaskKey(number), tableId: run.table_id, rowId: run.row_id };
 }
 
 async function listGitHubAccountChoices(tx: AgentTransaction, actor: HumanActor): Promise<GitHubAccountChoice[]> {

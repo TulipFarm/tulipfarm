@@ -56,7 +56,7 @@ test('credit admission explains the pause even below the cap and distinguishes w
 test('non-paused status ignores stale reasons and approval remains separate', () => {
   assert.equal(taskStatusLabel({ ...task, status: 'pending', pauseReason: 'user' }), 'Working');
   assert.equal(taskStatusLabel({ ...task, status: 'waiting-approval', pauseReason: null }), 'Needs your review');
-  assert.match(taskNextStep({ ...task, status: 'waiting-approval' }), /unapproved batch/);
+  assert.match(taskNextStep({ ...task, status: 'waiting-approval' }), /until you approve/);
 });
 
 test('failed tasks explain their recorded reason and fall back to neutral guidance', () => {

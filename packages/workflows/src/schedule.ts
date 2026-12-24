@@ -42,6 +42,70 @@ export function nextCronOccurrences(trigger: Extract<Trigger, { kind: 'cron' }>,
   );
 }
 
+const hour = 60 * 60000;
+const weekdayCycleYears = 12;
+
+function cronRunsOnConsecutiveDays(expression: string) {
+  const days = CronExpressionParser.parse(`0 0 ${expression.trim().split(/\s+/).slice(-3).join(' ')}`, {
+    currentDate: new Date('2023-12-31T00:00:00.000Z'),
+    tz: 'UTC',
+  });
+  let previous = days.next().getTime();
+  for (let run = 0; run < 60 && previous < Date.UTC(2024 + weekdayCycleYears, 0); run++) {
+    const next = days.next().getTime();
+    if (next - previous === 24 * hour) return true;
+    previous = next;
+  }
+  return false;
+}
+
+function forwardClockChanges(timezone: string, from: Date) {
+  const format = new Intl.DateTimeFormat('en', { timeZone: timezone, timeZoneName: 'longOffset' });
+  const offset = (time: number) => {
+    const [, sign, hours, minutes] = /([+-])(\d+):(\d+)/.exec(format.format(time)) ?? [];
+    return hours ? (Number(hours) * 60 + Number(minutes)) * (sign === '-' ? -1 : 1) : 0;
+  };
+  const week = 7 * 24 * hour;
+  const changes: number[] = [];
+  for (let start = from.getTime(), index = 0; index < weekdayCycleYears * 53; index++, start += week) {
+    const before = offset(start);
+    if (offset(start + week) <= before) continue;
+    let low = start,
+      high = start + week;
+    while (high - low > 60000) {
+      const middle = (low + high) / 2;
+      if (offset(middle) === before) low = middle;
+      else high = middle;
+    }
+    changes.push(high);
+  }
+  return changes;
+}
+
+export function cronRunsCloserThan(
+  { expression, timezone }: Pick<Extract<Trigger, { kind: 'cron' }>, 'expression' | 'timezone'>,
+  minimumMinutes: number,
+  from = new Date(),
+) {
+  const { fields } = CronExpressionParser.parse(expression);
+  const minutes = fields.minute.values.map(Number);
+  const hours = fields.hour.values.map(Number);
+  if (minutes.some((minute, index) => index > 0 && minute - minutes[index - 1]! < minimumMinutes)) return true;
+  if (60 - minutes.at(-1)! + minutes[0]! >= minimumMinutes) return false;
+  if (hours.some((value, index) => index > 0 && value - hours[index - 1]! === 1)) return true;
+  if (hours[0] === 0 && hours.at(-1) === 23 && cronRunsOnConsecutiveDays(expression)) return true;
+  return forwardClockChanges(timezone, from).some(change => {
+    const runs = CronExpressionParser.parse(expression, { currentDate: new Date(change - 3 * hour), tz: timezone });
+    let previous = runs.next().getTime();
+    while (previous < change + 3 * hour) {
+      const next = runs.next().getTime();
+      if (next - previous < minimumMinutes * 60000) return true;
+      previous = next;
+    }
+    return false;
+  });
+}
+
 export function calendarOccurrences(trigger: Trigger, nextRunAt: string, from: string, to: string, limit = 250) {
   const start = Math.max(Date.parse(from), Date.parse(nextRunAt)),
     end = Date.parse(to);

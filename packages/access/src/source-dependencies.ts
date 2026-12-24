@@ -3,7 +3,7 @@ import { uuidSchema } from './contracts.ts';
 import { githubReadSchema, githubDownloadReceiptSchema } from './github-read.ts';
 import { githubInvestigationPermissionSchema } from './github-investigation.ts';
 
-export const integrationSourceDependencySchema = z.strictObject({
+const integrationSourceDependencySchema = z.strictObject({
   kind: z.literal('integration-source'),
   integrationId: uuidSchema,
   sourceId: uuidSchema,

@@ -589,7 +589,7 @@ export function createAgentChat(
           )
             throw new AgentError('model-budget-exceeded');
           const decision = modelDecisionSchema.parse(result.decision);
-          if (decision.kind === 'clarify' || decision.kind === 'propose') throw new AgentError('model-retry-conflict');
+          if (decision.kind === 'clarify') throw new AgentError('model-retry-conflict');
           let persistedDecision = decision;
           if (decision.kind === 'tool') {
             const sequence = z

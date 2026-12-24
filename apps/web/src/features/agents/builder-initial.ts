@@ -4,6 +4,7 @@ import { conversationApi } from '@/features/chat/conversation-api';
 import { TableRequestError } from '@/features/tables/request-state';
 import type { agentApi } from './api';
 import type { BuilderInitial } from './builder-draft';
+import { savedSetupDraft } from './setup-draft';
 
 export function useBuilderInitial(
   api: ReturnType<typeof agentApi>,
@@ -31,14 +32,8 @@ export function useBuilderInitial(
           'This chat draft is no longer available for editing. Return to chat and request a fresh setup.',
         );
       const input = view.proposal.input;
-      let version = 0;
-      try {
-        version = (await api.setupDraft(id, signal)).version;
-      } catch (error) {
-        if (!(error instanceof TableRequestError && error.code === 'setup-draft-not-found')) throw error;
-      }
       return {
-        version,
+        version: (await savedSetupDraft(api, id, signal))?.version ?? 0,
         expectedSoulRevision: input.expectedSoulRevision,
         expectedSavedRevision: input.expectedSavedRevision,
         expectedPolicyVersion: input.expectedPolicyVersion ?? 0,

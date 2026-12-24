@@ -309,7 +309,6 @@ jobs:
             pnpm --filter @tulipfarm/evals run test:integration
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/skill-imports.integration.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/slack-rich-context.integration.ts
-            pnpm --filter @tulipfarm/conversations exec node --test --test-concurrency=1 --test-name-pattern='tool execution returns safe domain recovery|skill failures name|skill reads retry' test/integration/tool-errors.test.ts
           ) & pids+=($!)
           (
             set -euo pipefail
@@ -323,6 +322,11 @@ jobs:
             pnpm --filter @tulipfarm/agents exec node --test --test-name-pattern='table enrollment' test/setup.integration.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/activation-replacement.integration.ts
             pnpm --filter @tulipfarm/agents exec node --test --test-concurrency=1 test/tasks.integration.ts
+          ) & pids+=($!)
+          (
+            set -euo pipefail
+            pnpm --filter @tulipfarm/conversations exec node --test --test-concurrency=1 test/integration/calendar.test.ts test/integration/events.test.ts test/integration/executor.test.ts test/integration/file-outputs.test.ts test/integration/planning-execution.test.ts test/integration/planning-mode.test.ts test/integration/public-web.test.ts test/integration/public-web-access.test.ts test/integration/results.test.ts test/integration/skill-invocations.test.ts test/integration/titles.test.ts test/integration/tool-errors.test.ts test/integration/tool-history-status.test.ts test/integration/tools.test.ts
+            pnpm --filter @tulipfarm/tables exec node --test --test-concurrency=1 test/integration/generations.test.ts test/integration/proposals.test.ts test/integration/tasks.test.ts
           ) & pids+=($!)
           status=0
           for pid in "${pids[@]}"; do
@@ -355,6 +359,7 @@ jobs:
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/coding-settings.integration.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/compaction-model.integration.ts
             pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/coding-credits.integration.ts
+            pnpm --filter @tulipfarm/worker exec node --test --test-concurrency=1 test/github-reads.integration.ts
           ) & pids+=($!)
           (
             set -euo pipefail

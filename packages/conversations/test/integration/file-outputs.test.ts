@@ -165,10 +165,7 @@ test(
       assert.equal(Buffer.from((await f.files.download(w.id, w.userId, id)).bytes).toString(), report);
       assert.deepEqual(
         (await f.receipts(chatId)).map(row => [row.tool, row.status, row.output.result.file.id]),
-        [
-          ['files.create', 'completed', id],
-          ['files.create', 'completed', id],
-        ],
+        [['files.create', 'completed', id]],
       );
       assert.deepEqual((await f.files.usage(w.id, w.userId)).usedBytes, Buffer.byteLength(report));
 
@@ -182,7 +179,7 @@ test(
       const tools = (await f.store.history(w.id, w.userId, chatId)).messages.flatMap(message => message.tools);
       assert.deepEqual(
         tools.map(tool => tool.fileId),
-        [id, id],
+        [id],
       );
       await f.files.rename(w.id, w.userId, id, 'Renamed.md');
       const replay = await createFileOutput(

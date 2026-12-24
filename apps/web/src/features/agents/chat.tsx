@@ -106,8 +106,8 @@ export function AgentChat({
         {value =>
           value.configured ? (
             <p role="status" className="text-sm text-muted-foreground">
-              Model configured. Your submitted prompt and activated instructions go to the selected model provider. Tool
-              results stay in this workspace.
+              Model configured. Your prompt, the activated instructions and the results of any reads go to the selected
+              model provider.
             </p>
           ) : (
             <StatePanel

@@ -1,7 +1,7 @@
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { modelImageMediaTypes } from '@tulipfarm/media';
 import { z } from 'zod';
-import { agentDefinitionSchema, scopeSchema, taskMutationSchema } from './contracts.ts';
+import { agentDefinitionSchema, scopeSchema } from './contracts.ts';
 import { googleAgentToolCallSchema } from './google-tool-contracts.ts';
 import { resolvedProceduresSchema } from './workspace-skill-contracts.ts';
 import { resolveSelectedSkill, resolveSelectedSkills, skillSelectionsSchema } from './skills.ts';
@@ -34,11 +34,6 @@ export const modelDecisionSchema = z.discriminatedUnion('kind', [
     calls: z.array(modelToolSchema).min(2).max(8),
   }),
   z.strictObject({ kind: z.literal('clarify'), text: z.string().min(1) }),
-  z.strictObject({
-    kind: z.literal('propose'),
-    text: z.string().min(1),
-    calls: z.array(taskMutationSchema).min(1).max(50),
-  }),
 ]);
 export const taskFileContentSchema = z
   .array(
@@ -315,11 +310,6 @@ export function parseModelDecision(value: unknown, input: Parameters<AgentModel>
       }
     }
   }
-  if (
-    decision.kind === 'propose' &&
-    (!input.task || decision.calls.some(call => !input.definition.tools.includes(call.tool)))
-  )
-    throw new Error('tool-not-admitted');
   return decision;
 }
 export class ModelUnavailable extends Error {

@@ -44,24 +44,27 @@ const run = (driver, checks, patch = {}) =>
     driver,
   });
 
-test('the saved agent reads live, proposes a row, and the proposal is recorded as approved and simulated', async () => {
+test('the saved agent reads live and its row change is simulated', async () => {
   const { driver, inputs } = driverWith([
     decided({ kind: 'tool', text: 'Finding the table', call: { tool: 'tables.list' } }),
     decided({
-      kind: 'propose',
+      kind: 'tool',
       text: 'Adding Acme',
-      calls: [{ tool: 'rows.create', tableId, expectedAppliedRevision: 'a'.repeat(40), values: { [fieldId]: null } }],
+      call: { tool: 'rows.create', tableId, expectedAppliedRevision: 'a'.repeat(40), values: { [fieldId]: null } },
     }),
     decided({ kind: 'answer', text: 'Added Acme to leads.' }),
   ]);
-  const outcome = await run(driver, [{ kind: 'tool-called', tool: 'tables.list' }, { kind: 'approval-requested' }]);
+  const outcome = await run(driver, [
+    { kind: 'tool-called', tool: 'tables.list' },
+    { kind: 'tool-called', tool: 'rows.create' },
+  ]);
   const [result] = outcome.results;
   assert.equal(result.pass, true, JSON.stringify(result.verdicts));
   assert.deepEqual(
-    result.transcript.calls.map(call => [call.tool, call.mode, call.approval ?? false]),
+    result.transcript.calls.map(call => [call.tool, call.mode]),
     [
-      ['tables.list', 'live', false],
-      ['rows.create', 'simulated', true],
+      ['tables.list', 'live'],
+      ['rows.create', 'simulated'],
     ],
   );
   assert.equal(result.transcript.status, 'completed');
