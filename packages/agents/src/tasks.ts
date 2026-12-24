@@ -40,6 +40,7 @@ import type { Journey } from './learning-contracts.ts';
 import { matchingProcedure } from './skill-learning.ts';
 import { boundRuntime } from './task-approval-gate.ts';
 import { authoredSources, runAuthoredSources, requireTaskDefinitionSources } from './draft-sources.ts';
+import { chatListedTables } from './owner-started.ts';
 import { bindFileSources } from '@tulipfarm/conversations/file-references';
 import {
   AgentTaskError,
@@ -227,6 +228,10 @@ export function createAgentTasks(
     );
     const listed = new Set(direct.map(source => canonicalJson(source)));
     const authored = await (runId ? runAuthoredSources(tx, actor, runId) : authoredSources(tx, direct));
+    const listedTables =
+      runId && direct.some(source => source.kind === 'table-schema')
+        ? await chatListedTables(tx, actor, runId)
+        : new Set<string>();
     for (const source of await requiredSourceClosure(tx, direct)) {
       const key = canonicalJson(source);
       if (source.kind === 'personal-memory' && authored.has(key) && !listed.has(key))
@@ -236,7 +241,10 @@ export function createAgentTasks(
           tx,
           actor,
           source,
-          source.kind === 'github-personal' && authored.has(key) ? undefined : runId,
+          (source.kind === 'github-personal' && authored.has(key)) ||
+            (source.kind === 'table-schema' && listedTables.has(source.tableId))
+            ? undefined
+            : runId,
         );
     }
     for (const source of sources) {

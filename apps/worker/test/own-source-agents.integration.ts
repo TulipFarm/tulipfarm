@@ -314,6 +314,86 @@ test(
   },
 );
 
+test(
+  'a table name the chat only listed does not stop a task; a table Bud looked up still needs agent access',
+  { timeout },
+  async t => {
+    const f = await authored(t);
+    const agent = await f.agent();
+    const { activationId } = await agent.activate(f.owner);
+    const table = async () => {
+      const source = { kind: 'table-schema', tableId: randomUUID(), revision: 'a'.repeat(40) };
+      await f.db.platform.query(
+        `INSERT INTO ${f.table('tf_table_catalog')} (id,owning_team_id,display_name,target_revision,physical_table) SELECT $1::uuid,owning_team_id,'Listed table',$2,$3 FROM ${f.table('tf_agents')} WHERE id=$4`,
+        [source.tableId, source.revision, `r_${source.tableId.replaceAll('-', '')}`, agent.agentId],
+      );
+      await f.db.platform.query(
+        `INSERT INTO ${f.table('tf_grants')} (team_id,asset_id,permission) SELECT owning_team_id,$1::uuid,'table.row.read' FROM ${f.table('tf_agents')} WHERE id=$2`,
+        [source.tableId, agent.agentId],
+      );
+      return source;
+    };
+    const listed = await table();
+    const lookedUp = await table();
+    const unlisted = await table();
+    await f.db.platform.query(
+      `INSERT INTO ${f.table('tf_conversation_model_sources')} (turn_id,epoch,step,sources) VALUES ($1,99,0,$2)`,
+      [f.turnId, JSON.stringify([listed, lookedUp])],
+    );
+    const step = change =>
+      f.unchecked(client =>
+        client.query(`UPDATE ${f.table('tf_conversation_execution_steps')} SET output=${change} WHERE turn_id=$1`, [
+          f.turnId,
+        ]),
+      );
+    await step(
+      `jsonb_set(output,'{sources}',output->'sources'||'[{"kind":"table-rows","tableId":"${lookedUp.tableId}","revision":"r"}]')`,
+    );
+    const tasks = createAgentTasks(f.runtime);
+    const task = await f.start(agent.agentId);
+    await f.root(task.id, f.turnId);
+    const runId = await f.run(task, activationId);
+    const check = source =>
+      deferRemoteSourceChecks(() => tasks.checkSources(f.one.id, f.owner.userId, [source], runId));
+
+    await f.db.platform.query(`UPDATE ${f.table('tf_memberships')} SET role='member' WHERE id=$1`, [
+      f.owner.membershipId,
+    ]);
+    await check(listed);
+    await assert.rejects(check(lookedUp), AccessDenied, 'a table Bud read in the chat');
+    await assert.rejects(check(unlisted), AccessDenied, 'a table the chat never listed');
+    await assert.rejects(check({ ...listed, kind: 'table-rows' }), AccessDenied, 'rows always need agent access');
+
+    const typed = await f.start(agent.agentId, { ownerTyped: true });
+    const typedRun = await f.run(typed, activationId);
+    await assert.rejects(
+      deferRemoteSourceChecks(() => tasks.checkSources(f.one.id, f.owner.userId, [listed], typedRun)),
+      AccessDenied,
+      'a task from another place has no starting list',
+    );
+
+    await f.unchecked(client =>
+      client.query(
+        `INSERT INTO ${f.table('tf_slack_dm_roots')} (conversation_id,identity_id,installation_id,generation,channel,root_ts) VALUES ($1,$2,$3,1,'D1','1.000001')`,
+        [f.chatId, randomUUID(), randomUUID()],
+      ),
+    );
+    await assert.rejects(check(listed), AccessDenied, 'Slack chats keep the agent check');
+    await f.unchecked(client => client.query(`DELETE FROM ${f.table('tf_slack_dm_roots')}`));
+    await check(listed);
+
+    await f.db.platform.query(`DELETE FROM ${f.table('tf_grants')} WHERE asset_id=$1`, [listed.tableId]);
+    await assert.rejects(check(listed), AccessDenied, 'the owner must still be able to see the table');
+    await f.db.platform.query(
+      `INSERT INTO ${f.table('tf_grants')} (team_id,asset_id,permission) SELECT owning_team_id,$1::uuid,'table.row.read' FROM ${f.table('tf_agents')} WHERE id=$2`,
+      [listed.tableId, agent.agentId],
+    );
+    await check(listed);
+    await step('NULL');
+    await assert.rejects(check(listed), AccessDenied, 'an unknown tool result keeps the agent check');
+  },
+);
+
 test('runs the owner did not start stay refused even when they act as the owner', { timeout }, async t => {
   const f = await authored(t);
   const agent = await f.agent();

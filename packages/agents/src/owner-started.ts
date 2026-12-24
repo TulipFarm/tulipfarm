@@ -63,3 +63,41 @@ export async function ownerStartedRun(tx: AgentTransaction, actor: HumanActor, r
   if (!run) return false;
   return run.task_id ? ownerStartedTask(tx, actor, run.task_id) : true;
 }
+
+export async function chatListedTables(
+  tx: AgentTransaction,
+  actor: HumanActor,
+  runId: string,
+): Promise<ReadonlySet<string>> {
+  if (!(await ownerStartedRun(tx, actor, runId))) return new Set();
+  const rows = await tx.client.query(
+    `WITH RECURSIVE lineage AS (
+      SELECT id,parent_task_id,knowledge_root,created_at,0 AS depth FROM ${relation(tx, 'tf_agent_tasks')}
+        WHERE id=(SELECT task_id FROM ${relation(tx, 'tf_agent_runs')} WHERE id=$1)
+      UNION ALL
+      SELECT p.id,p.parent_task_id,p.knowledge_root,p.created_at,l.depth+1 FROM ${relation(tx, 'tf_agent_tasks')} p
+        JOIN lineage l ON p.id=l.parent_task_id WHERE l.depth<16
+    ), started AS (
+      SELECT t.id AS turn_id,t.conversation_id,r.created_at FROM lineage r
+        JOIN ${relation(tx, 'tf_conversation_turns')} t
+          ON t.id=CASE WHEN r.knowledge_root->>'kind'='chat' THEN (r.knowledge_root->>'id')::uuid END
+        WHERE r.parent_task_id IS NULL AND t.id IN (${ownerSentTurns(tx)})
+    ), calls AS (
+      SELECT c.status,s.output FROM started
+        JOIN ${relation(tx, 'tf_conversation_turns')} t ON t.conversation_id=started.conversation_id
+        JOIN ${relation(tx, 'tf_conversation_tool_calls')} c ON c.turn_id=t.id AND c.created_at<=started.created_at
+        LEFT JOIN ${relation(tx, 'tf_conversation_execution_steps')} s ON s.call_id=c.id
+    )
+    SELECT DISTINCT source->>'tableId' AS id FROM started
+      JOIN ${relation(tx, 'tf_conversation_model_sources')} m ON m.turn_id=started.turn_id
+      CROSS JOIN LATERAL jsonb_array_elements(m.sources) source
+      WHERE source->>'kind'='table-schema'
+        AND NOT EXISTS (SELECT 1 FROM calls WHERE status='completed' AND output IS NULL)
+        AND NOT EXISTS (
+          SELECT 1 FROM calls
+            WHERE output->'sources' @> jsonb_build_array(jsonb_build_object('tableId',source->>'tableId'))
+        )`,
+    [runId, actor.membershipId, actor.userId],
+  );
+  return new Set(rows.rows.map(row => String(row.id)));
+}
