@@ -295,6 +295,14 @@ test('create agent discovery loads setup, Slack checks and publication status to
     true,
   );
   assert.throws(() => previewAgentTriggerCadence({ kind: 'interval', minutes: 15 }), /task-schedule-interval/);
+  const cron =
+    (expression, timezone = 'UTC') =>
+    () =>
+      previewAgentTriggerCadence({ kind: 'cron', expression, timezone });
+  assert.throws(cron('5,50 * * * *'), /task-schedule-interval/);
+  assert.throws(cron('0,45 1,3 * * *', 'America/New_York'), /task-schedule-interval/);
+  assert.doesNotThrow(cron('5,35 * * * *'));
+  assert.throws(cron('0 25 * * *'), /schedule-invalid/);
   assert.equal(
     previewAgentTriggerCadence({ kind: 'interval', minutes: 30 }, new Date('2026-10-12T00:00:00.000Z')).nextRunAt,
     '2026-10-12T00:30:00.000Z',

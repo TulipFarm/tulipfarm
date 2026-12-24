@@ -20,6 +20,7 @@ import { createTaskApprovals, createTaskApprovalDecision } from '../src/task-app
 import { createModelRouteHealth } from '../src/model-health.ts';
 import { createAgentExecutor, settleTaskCodingRun } from '../src/executor.ts';
 import { savedTaskAgent } from './task-fixture.ts';
+import { storeTaskProposal } from './stored-proposal-fixture.ts';
 import { createConversations } from '../../conversations/src/index.ts';
 import { createAttachments } from '../../conversations/src/attachments.ts';
 import { createHash } from 'node:crypto';
@@ -46,7 +47,7 @@ const route = {
   boundedDecision: true,
 };
 const bundle = syntheticOpusBundle('task-test', route);
-test('adaptive task uses persisted reads, owner clarification, exact approval and retained cost', async t => {
+test('adaptive task uses persisted reads, owner clarification, a stored proposal and retained cost', async t => {
   const db = await fixture();
   let runtime;
   t.after(async () => {
@@ -131,22 +132,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     else if (!context.history.some(m => m.role === 'owner' && m.text === 'Use title case.')) {
       assert.equal(context.results[0].result.values[fieldId].value, ' alice ');
       decision = { kind: 'clarify', text: 'Should I use title case?' };
-    } else if (!context.results.some(r => r.call.tool === 'rows.update'))
-      decision = {
-        kind: 'propose',
-        text: 'Change the name to Alice.',
-        calls: [
-          {
-            tool: 'rows.update',
-            tableId,
-            expectedAppliedRevision: revision,
-            recordId,
-            expectedToken: context.results[1].result.token,
-            values: { [fieldId]: text('Alice') },
-          },
-        ],
-      };
-    else {
+    } else {
       assert.equal(context.results.at(-1).status, 'completed');
       decision = { kind: 'answer', text: 'The name is now Alice.' };
     }
@@ -203,11 +189,25 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
     await service.continueTask(w.id, user, task.id, reply),
     await service.continueTask(w.id, user, task.id, reply),
   );
-  await engine.process(w.id, task.id);
-  assert.equal((await service.read(w.id, user, task.id)).status, 'waiting-approval');
   const approvals = createTaskApprovals(runtime);
-  const [proposalStatus] = (await approvals.list(w.id, user, task.id)).proposals;
-  const proposal = await approvals.read(w.id, user, task.id, proposalStatus.id);
+  const proposal = await storeTaskProposal({
+    db,
+    table,
+    runtime,
+    workspaceId: w.id,
+    user,
+    taskId: task.id,
+    calls: [
+      {
+        tool: 'rows.update',
+        tableId,
+        expectedAppliedRevision: revision,
+        recordId,
+        expectedToken: (await createAgentRecordTools(runtime).getRecord(w.id, user, tableId, revision, recordId)).token,
+        values: { [fieldId]: text('Alice') },
+      },
+    ],
+  });
   assert.equal(proposal.actions[0].before.values[fieldId].value, ' alice ');
   assert.equal(proposal.actions[0].after.values[fieldId].value, 'Alice');
   await engine.process(w.id, task.id);
@@ -243,7 +243,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
   const completed = await service.read(w.id, user, task.id);
   assert.equal(completed.cost.chargedCreditUnits, '1000000000000');
   assert.equal(completed.cost.heldCreditUnits, '0');
-  assert.equal(selections, 5);
+  assert.equal(selections, 4);
   const followup = await service.reopen(w.id, user, task.id, {
     requestId: randomUUID(),
     expectedGeneration: 0,
@@ -488,35 +488,34 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       }
     },
   );
-  await t.test('Auto runs a proposed row change without asking, and Ask stops an unsent one', async () => {
+  await t.test('Auto runs a stored row change without asking, and Ask stops an unsent one', async () => {
     const records = createAgentRecordTools(runtime);
     const nameOf = async () => (await records.getRecord(w.id, user, tableId, revision, recordId)).values[fieldId].value;
     const propose = async name => {
-      const token = (await records.getRecord(w.id, user, tableId, revision, recordId)).token;
       const next = await start();
       const auto = createTaskRuntime(runtime, {
         ...model,
-        infer: async (_resolution, input) =>
-          success(
-            JSON.parse(input.prompt).results.some(r => r.call.tool === 'rows.update')
-              ? { kind: 'answer', text: 'Renamed.' }
-              : {
-                  kind: 'propose',
-                  text: 'Rename the contact.',
-                  calls: [
-                    {
-                      tool: 'rows.update',
-                      tableId,
-                      expectedAppliedRevision: revision,
-                      recordId,
-                      expectedToken: token,
-                      values: { [fieldId]: text(name) },
-                    },
-                  ],
-                },
-          ),
+        infer: async () => success({ kind: 'answer', text: 'Renamed.' }),
       });
-      await auto.process(w.id, next.id);
+      await storeTaskProposal({
+        db,
+        table,
+        runtime,
+        workspaceId: w.id,
+        user,
+        taskId: next.id,
+        status: 'pending',
+        calls: [
+          {
+            tool: 'rows.update',
+            tableId,
+            expectedAppliedRevision: revision,
+            recordId,
+            expectedToken: (await records.getRecord(w.id, user, tableId, revision, recordId)).token,
+            values: { [fieldId]: text(name) },
+          },
+        ],
+      });
       return { next, auto };
     };
     await reviewMode('auto');
@@ -538,7 +537,7 @@ ${await readFile(new URL('../../../apps/database/migrations/0001_baseline.sql', 
       await reviewMode('ask');
     }
   });
-  await t.test('direct model mutations cannot bypass proposal admission', async () => {
+  await t.test('direct model mutations cannot bypass tool admission', async () => {
     const next = await start();
     const prompts = [];
     const bad = createTaskRuntime(runtime, {

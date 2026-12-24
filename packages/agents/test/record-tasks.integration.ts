@@ -12,6 +12,7 @@ import { createGeneration, activateGeneration, writeGenerationRecord } from '@tu
 import { createTableService } from '@tulipfarm/tables/service';
 import { fixture, connect, denied } from '../../workspace-storage/test/integration/fixture.ts';
 import { savedTaskAgent } from './task-fixture.ts';
+import { storeTaskProposal } from './stored-proposal-fixture.ts';
 import { createAgentTasks } from '../src/tasks.ts';
 import { createTaskApprovals, createTaskApprovalDecision } from '../src/task-approvals.ts';
 import { createAgentExecutor } from '../src/executor.ts';
@@ -261,23 +262,8 @@ test('named-agent task records preserve exact protected approval with typed reco
             text: 'Read record',
             call: { tool: 'rows.get', tableId: id, expectedAppliedRevision: rev, recordId: expected.id },
           };
-        } else if (!context.results.some(r => r.call.tool === 'rows.update')) {
-          assert.deepEqual(context.results[1].result.values[field], { kind: 'text', value: expected.before });
-          decision = {
-            kind: 'propose',
-            text: 'Review exact update',
-            calls: [
-              {
-                tool: 'rows.update',
-                tableId: id,
-                expectedAppliedRevision: rev,
-                recordId: expected.id,
-                expectedToken: context.results[1].result.token,
-                values: { [field]: { kind: 'text', value: expected.after } },
-              },
-            ],
-          };
         } else {
+          assert.deepEqual(context.results[1].result.values[field], { kind: 'text', value: expected.before });
           assert.equal(context.results.at(-1).status, 'completed');
           assert.deepEqual(context.results.at(-1).result.values[field], { kind: 'text', value: expected.after });
           decision = { kind: 'answer', text: 'Approved update completed.' };
@@ -300,12 +286,27 @@ test('named-agent task records preserve exact protected approval with typed reco
       scope,
       limits: { toolCalls: 10, credits: 100, activeMilliseconds: 600000 },
     });
-    for (let n = 0; n < 8 && (await tasks.read(w.id, user, task.id)).status === 'pending'; n++)
-      await engine.process(w.id, task.id);
-    assert.equal((await tasks.read(w.id, user, task.id)).status, 'waiting-approval');
-    const [summary] = (await approvals.list(w.id, user, task.id)).proposals;
-    const proposal = await approvals.read(w.id, user, task.id, summary.id);
+    for (let n = 0; n < 4; n++) await engine.process(w.id, task.id);
+    assert.equal((await tasks.read(w.id, user, task.id)).toolCalls, 2);
     const token = (await tableService.read(w.id, user, { tableId: id, revision: rev, recordId: expected.id })).token;
+    const proposal = await storeTaskProposal({
+      db,
+      table,
+      runtime,
+      workspaceId: w.id,
+      user,
+      taskId: task.id,
+      calls: [
+        {
+          tool: 'rows.update',
+          tableId: id,
+          expectedAppliedRevision: rev,
+          recordId: expected.id,
+          expectedToken: token,
+          values: { [field]: { kind: 'text', value: expected.after } },
+        },
+      ],
+    });
     assert.deepEqual(proposal.actions[0].call, {
       tool: 'rows.update',
       tableId: id,
@@ -324,11 +325,11 @@ test('named-agent task records preserve exact protected approval with typed reco
     for (let n = 0; n < 6 && (await tasks.read(w.id, user, task.id)).status !== 'completed'; n++)
       await engine.process(w.id, task.id);
     assert.equal((await tasks.read(w.id, user, task.id)).status, 'completed');
-    assert.deepEqual(decisions, ['tool', 'tool', 'propose', 'answer']);
+    assert.deepEqual(decisions, ['tool', 'tool', 'answer']);
     assert.equal((await tasks.read(w.id, user, task.id)).toolCalls, 3);
     return proposal;
   }
-  await t.test('selected model contract and actual task runtime read then approved update', async () => {
+  await t.test('selected model contract and actual task runtime read then finish a stored proposal', async () => {
     const schema = JSON.stringify(
       modelNativeTools({
         prompt: 'Read then update',
@@ -342,7 +343,7 @@ test('named-agent task records preserve exact protected approval with typed reco
     await taskJourney(tableId, fieldId, revision, { id: recordId, before: ' alice ', after: 'Alice' });
   });
   await t.test(
-    'a person edit between the task agent read and its proposal returns a conflict the agent re-reads from',
+    'a person edit between the task agent read and its update returns a conflict the agent re-reads from',
     async () => {
       const id = randomUUID(),
         contexts = [];
@@ -389,9 +390,9 @@ test('named-agent task records preserve exact protected approval with typed reco
               values: { [fieldId]: { kind: 'text', value: 'Person edit' } },
             });
             stale = change(results[0].result);
-            decision = { kind: 'propose', text: 'Review the checked name', calls: [stale] };
+            decision = { kind: 'tool', text: 'Save the checked name', call: stale };
           } else if (results.length === 3)
-            decision = { kind: 'propose', text: 'Review the checked name', calls: [change(results[2].result)] };
+            decision = { kind: 'tool', text: 'Save the checked name', call: change(results[2].result) };
           else decision = { kind: 'answer', text: 'The checked name was saved.' };
           return {
             kind: 'success',
@@ -420,36 +421,19 @@ test('named-agent task records preserve exact protected approval with typed reco
       });
       for (let n = 0; n < 10 && (await tasks.read(w.id, user, task.id)).status === 'pending'; n++)
         await engine.process(w.id, task.id);
-      assert.equal((await tasks.read(w.id, user, task.id)).status, 'waiting-approval');
+      assert.equal((await tasks.read(w.id, user, task.id)).status, 'completed');
       assert.deepEqual(contexts[2][1], {
         call: stale,
-        status: 'failed',
+        status: 'completed',
         runGeneration: 0,
         sequence: 1,
         result: {
           error: 'record-conflict',
           instruction:
-            'The row changed after your last read or no read token was supplied. Read it again with rows.get, then retry with the new token.',
+            'No rows changed. Read the current rows and retry only the requested fields with their latest tokens. Tell the person no rows changed and ask them to try the change again; never show tool names, row IDs or tokens.',
         },
       });
-      const current = await tableService.read(w.id, user, { tableId, revision, recordId: id });
-      const { proposals } = await approvals.list(w.id, user, task.id);
-      assert.equal(proposals.length, 1);
-      const proposal = await approvals.read(w.id, user, task.id, proposals[0].id);
-      assert.deepEqual(proposal.actions[0].call, {
-        tool: 'rows.update',
-        tableId,
-        expectedAppliedRevision: revision,
-        recordId: id,
-        expectedToken: current.token,
-        values: { [fieldId]: { kind: 'text', value: 'Person edit (checked)' } },
-      });
-      assert.equal(proposal.actions[0].token, current.token);
-      assert.deepEqual(proposal.actions[0].before.values[fieldId], { kind: 'text', value: 'Person edit' });
-      await decide(w.id, user, task.id, proposal.id, { digest: proposal.digest, decision: 'approve' });
-      for (let n = 0; n < 6 && (await tasks.read(w.id, user, task.id)).status !== 'completed'; n++)
-        await engine.process(w.id, task.id);
-      assert.equal((await tasks.read(w.id, user, task.id)).status, 'completed');
+      assert.equal((await approvals.list(w.id, user, task.id)).proposals.length, 0);
       assert.equal(
         (await tableService.read(w.id, user, { tableId, revision, recordId: id })).values[fieldId].value,
         'Person edit (checked)',

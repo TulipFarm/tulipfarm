@@ -13,6 +13,7 @@ import { WorkflowRow, workflowState } from '@/features/workflows/workflow-summar
 import { BuilderTriggers, defaultTriggerPrompt, type BuilderTrigger } from './builder-triggers';
 import { useAgentApi, useAgentChanges, useAgentPolicy } from './queries';
 import type { AgentContext, AgentDetail } from './api';
+import { useAgentSetupDraft } from './setup-draft';
 
 export function AgentTriggerWorkflows({
   agentId,
@@ -58,7 +59,7 @@ export function AgentTriggerWorkflows({
   const ready = !loading && !failed && state.kind === 'ready' && linked.state.kind === 'ready';
 
   return (
-    <div id="agent-trigger-workflows" className="grid gap-4">
+    <div id="agent-trigger-workflows" tabIndex={-1} className="grid gap-4 outline-none">
       {loading && (
         <section aria-label="Triggers" className="grid gap-3 rounded-xl border border-border bg-card p-4 sm:p-5">
           <div>
@@ -189,6 +190,8 @@ function InitialAgentTriggers({
 }) {
   const api = useAgentApi(workspaceId);
   const policyRead = useAgentPolicy(api, agentId, true);
+  const draftRead = useAgentSetupDraft(api, agentId);
+  const [stagedVersion, setStagedVersion] = useState<number | null>(null);
   const [triggers, setTriggers] = useState<BuilderTrigger[]>([]);
   const [prompt, setPrompt] = useState<string | undefined>(undefined);
   const [incomplete, setIncomplete] = useState(false);
@@ -197,7 +200,7 @@ function InitialAgentTriggers({
 
   async function saveTriggers() {
     if (saving || !triggers.length || incomplete) return;
-    if (policyRead.state.kind !== 'ready') {
+    if (policyRead.state.kind !== 'ready' || draftRead.state.kind !== 'ready') {
       setError('Could not load agent settings. Refresh and try again.');
       return;
     }
@@ -207,7 +210,7 @@ function InitialAgentTriggers({
       const policy = policyRead.state.data;
       const staged = await api.saveSetupDraft(agentId, {
         requestId: crypto.randomUUID(),
-        expectedVersion: 0,
+        expectedVersion: stagedVersion ?? draftRead.state.data?.version ?? 0,
         expectedSoulRevision: context.currentSoulRevision,
         expectedSavedRevision: detail.savedRevision,
         expectedPolicyVersion: policy.version,
@@ -228,6 +231,8 @@ function InitialAgentTriggers({
           prompt: prompt?.trim() || defaultTriggerPrompt,
         },
       });
+      setStagedVersion(staged.version);
+      void draftRead.refresh();
       const receipt = await api.publishSetup(agentId, {
         requestId: crypto.randomUUID(),
         version: staged.version,

@@ -23,7 +23,7 @@ const taskNextSteps: Record<TaskSummary['status'], string> = {
   pending: 'The agent is working. You can leave this page and return to check progress.',
   completed: 'Review the result below. Send a follow-up to continue this task.',
   'waiting-clarification': 'The agent needs your answer. Read its question and reply below.',
-  'waiting-approval': 'Review the proposed changes below. Nothing in an unapproved batch can run.',
+  'waiting-approval': 'Review the request below. Nothing runs until you approve it.',
   paused:
     'This task is paused and keeps its progress. Read the latest update, then reply below when you want it to continue.',
   failed:
@@ -94,7 +94,15 @@ const failureGuidance: Record<TaskFailureReason, { label: string; recovery: stri
 };
 
 type TaskState = Pick<TaskSummary, 'status' | 'pauseReason'> &
-  Partial<Pick<TaskSummary, 'failureReason' | 'waitingOn'>>;
+  Partial<Pick<TaskSummary, 'failureReason' | 'waitingOn' | 'question'>>;
+
+const openQuestion = (task: TaskState) => (task.status === 'completed' ? task.question : undefined);
+
+export const taskShownStatus = (task: TaskState): TaskSummary['status'] =>
+  openQuestion(task) ? 'waiting-clarification' : task.status;
+
+const questionRecovery = (place: string) =>
+  `The agent needs your answer. Read its question below, then answer it in the ${place} to continue.`;
 
 const browserGuidance = {
   label: 'Needs you in the browser',
@@ -110,9 +118,11 @@ function guidance(task: TaskState) {
 }
 
 export function taskStatusLabel(task: TaskState) {
-  return guidance(task)?.label ?? taskStatusLabels[task.status];
+  return guidance(task)?.label ?? taskStatusLabels[taskShownStatus(task)];
 }
 
 export function taskNextStep(task: TaskState) {
+  const question = openQuestion(task);
+  if (question) return questionRecovery(question.taskKey ? 'task' : 'table row');
   return guidance(task)?.recovery ?? taskNextSteps[task.status];
 }

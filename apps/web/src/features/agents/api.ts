@@ -32,6 +32,7 @@ import {
   agentLinkedWorkflowSchema,
   agentSetupDraftSchema,
   agentSetupReceiptSchema,
+  agentTriggerMinimumMinutes,
   type SaveAgentSetupDraft,
   type PublishAgentSetup,
 } from '@tulipfarm/agents/setup-contracts';
@@ -54,7 +55,7 @@ const rejections: Partial<Record<string, string>> = {
   'activation-selection-required':
     "Saved, but not activated. Some active versions have different access and TulipFarm can't tell which one is newest. In Execution, revoke the versions you no longer want, then activate again.",
   'setup-draft-outdated': 'This setup was saved before triggers were combined. Save it again before activating.',
-  'task-schedule-interval': `Scheduled triggers run this agent at most once every 30 minutes. Choose a 30-minute-or-longer interval or calendar expression. Your input is retained.`,
+  'task-schedule-interval': `Scheduled triggers run this agent at most once every ${agentTriggerMinimumMinutes} minutes. Choose a ${agentTriggerMinimumMinutes}-minute-or-longer interval or calendar expression. Your input is retained.`,
   'schedule-invalid':
     'This calendar schedule is invalid. Check the cron expression and IANA time zone. Your input is retained.',
 };

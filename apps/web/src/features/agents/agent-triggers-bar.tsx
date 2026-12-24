@@ -151,7 +151,8 @@ export function AgentTriggersBar({
                   <Link
                     to="/$workspaceSlug/agents/$agentId/edit"
                     params={{ workspaceSlug: slug, agentId }}
-                    search={{ tab: 'execution' }}
+                    search={{ tab: 'triggers' }}
+                    hash="agent-trigger-workflows"
                   />
                 }
               >

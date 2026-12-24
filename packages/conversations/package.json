@@ -87,14 +87,6 @@
       "types": "./dist/source-access.d.ts",
       "default": "./dist/source-access.js"
     },
-    "./provenance": {
-      "types": "./dist/provenance.d.ts",
-      "default": "./dist/provenance.js"
-    },
-    "./provenance-migrations": {
-      "types": "./dist/provenance-migrations.d.ts",
-      "default": "./dist/provenance-migrations.js"
-    },
     "./chat-access": {
       "types": "./dist/chat-access.d.ts",
       "default": "./dist/chat-access.js"

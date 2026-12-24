@@ -80,9 +80,11 @@ export function AgentBuilder({
   const [triggerResetKey, setTriggerResetKey] = useState(0);
   const submitIntent = useRef<'save' | null>(null);
   const prepared = useRef<SaveAgentSetupDraft | null>(null);
+  const [savingDraft, setSavingDraft] = useState(false);
   const changed = useAgentChanges();
   const write = useTableWrite(
     async (operation: Operation) => {
+      setSavingDraft(operation.decision === 'save');
       const { draft } = operation;
       if (prepared.current?.requestId !== draft.requestId) {
         prepared.current = base
@@ -284,7 +286,7 @@ export function AgentBuilder({
                 dirty={dirty && !terminal}
                 submit={{
                   label: 'Create agent',
-                  pendingLabel: 'Creating agent…',
+                  pendingLabel: savingDraft ? 'Saving draft…' : 'Creating agent…',
                   state: sending
                     ? { kind: 'busy' }
                     : locked
@@ -332,11 +334,11 @@ export function AgentBuilder({
                   >
                     <Spinner size="sm" aria-hidden="true" />
                     <span>
-                      {write.state.kind === 'sending'
-                        ? submitIntent.current === 'save'
-                          ? 'Saving agent draft…'
-                          : 'Creating and activating agent…'
-                        : resultText.preparing}
+                      {savingDraft
+                        ? 'Saving agent draft…'
+                        : write.state.kind === 'sending'
+                          ? 'Creating and activating agent…'
+                          : resultText.preparing}
                     </span>
                   </div>
                 )}

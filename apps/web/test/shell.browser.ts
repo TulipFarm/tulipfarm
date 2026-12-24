@@ -227,6 +227,17 @@ try {
     await dialog.getByRole('option', { name: /Usage/ }).waitFor();
     await input.fill('Customer orders');
     await dialog.getByRole('option', { name: /Customer orders/ }).waitFor();
+    for (const [query, name] of [
+      ['calendar', 'Calendar'],
+      ['projects', 'Projects'],
+      ['skills', 'Skills'],
+      ['packages', 'Packages'],
+      ['agent runs', 'Agent runs'],
+      ['agent tasks', 'Agent runs'],
+    ] as const) {
+      await input.fill(query);
+      await dialog.getByRole('option', { name: new RegExp(`^${name}`) }).waitFor();
+    }
     await input.fill('create agent');
     await dialog.getByRole('option', { name: /Create agent/ }).waitFor();
     await input.press('Enter');
