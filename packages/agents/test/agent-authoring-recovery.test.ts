@@ -328,6 +328,10 @@ test('a context read for another agent cannot fill missing guards, and field err
       body => {
         assert.match(JSON.stringify(body.messages), /input.*expectedWorkflowRevision/);
         assert.match(JSON.stringify(body.messages), /input.*expectedWorkflowGeneration/);
+        assert.equal(body.tool_choice.function.name, 'agents_context');
+        return { calls: [use('agents.context')] };
+      },
+      body => {
         assert.equal(body.tool_choice.function.name, 'agents_draft');
         return {
           calls: [
@@ -348,7 +352,7 @@ test('a context read for another agent cannot fill missing guards, and field err
     },
   );
   assert.equal(result.text, ready);
-  assert.deepEqual(executed, ['agents.context', 'agents.draft']);
+  assert.deepEqual(executed, ['agents.context', 'agents.context', 'agents.draft']);
 });
 
 test('a prior-turn context receipt cannot fill missing draft guards', async t => {
@@ -480,30 +484,6 @@ test('an invalid draft sent before setup details are read refreshes context befo
   );
   assert.equal(result.text, ready);
   assert.deepEqual(executed, ['agents.context', 'agents.draft']);
-});
-
-test('context read for one agent does not stand in for another agent during a draft repair', async t => {
-  const input = { ...draftInput(), definition: { ...draftInput().definition, name: null } };
-  const executed = [];
-  const { result } = await replay(
-    t,
-    [
-      { calls: [use('agents.context', { agentId })] },
-      { calls: [use('agents.draft', { agent: 'new', input })] },
-      body => {
-        assert.equal(body.tool_choice.function.name, 'agents_context');
-        return { calls: [use('agents.context')] };
-      },
-      { calls: [use('agents.draft', { agent: 'new', input: draftInput() })] },
-      { text: ready },
-    ],
-    async call => {
-      executed.push(call.tool);
-      return call.tool === 'agents.context' ? context : receipt;
-    },
-  );
-  assert.equal(result.text, ready);
-  assert.deepEqual(executed, ['agents.context', 'agents.context', 'agents.draft']);
 });
 
 test('a dispatched validation error returns field paths for one repair without rereading context', async t => {
