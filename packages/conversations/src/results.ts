@@ -3,12 +3,7 @@ import { sourceDependencySchema, type SourceDependency } from '@tulipfarm/access
 import { modelFamilyIdSchema } from '@tulipfarm/config/model-identifier';
 import { modelFallbackReasons } from '@tulipfarm/config/model-fallback';
 import { replyRenderInputSchema } from './layout-contracts.ts';
-export {
-  integrationSourceDependencySchema,
-  sourceDependencySchema,
-  sourceDependenciesSchema,
-  type SourceDependency,
-} from '@tulipfarm/access';
+export { sourceDependencySchema, sourceDependenciesSchema, type SourceDependency } from '@tulipfarm/access';
 export const conversationResultSchema = z.strictObject({
   text: z.string().max(2097152),
   sources: z.array(sourceDependencySchema).max(1000),

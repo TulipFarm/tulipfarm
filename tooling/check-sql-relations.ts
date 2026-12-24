@@ -2,11 +2,7 @@ import { globSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const migrationGlobs = [
-  'packages/workspace-storage/common/*.sql',
-  'apps/database/migrations/*.sql',
-  'packages/conversations/provenance/*.sql',
-];
+const migrationGlobs = ['packages/workspace-storage/common/*.sql', 'apps/database/migrations/*.sql'];
 const sourceGlobs = ['crates/**/*.rs', 'packages/**/*.{ts,tsx,mts,cts}', 'apps/**/*.{ts,tsx,mts,cts}'];
 const identifier = String.raw`(?:(?:"[^"]+"|[\w{}$%]+)\s*\.\s*)?"?(tf_[a-z0-9_]+)"?`;
 const declarations = String.raw`\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:MATERIALIZED|UNLOGGED|TEMPORARY|TEMP)\s+)?(?:TABLE|VIEW)\s+(?:IF\s+NOT\s+EXISTS\s+)?${identifier}`;
