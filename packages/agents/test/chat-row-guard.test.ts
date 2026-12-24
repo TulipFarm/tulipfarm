@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { earlierRowWrites, namesTable, waitingCardChange } from '../src/chat-row-guard.ts';
-import { asksToBuild, rowReviewPrefilter } from '../src/row-review-request.ts';
+import { asksToBuild, draftFirstRequest, rowReviewPrefilter } from '../src/row-review-request.ts';
 
 test('row review prefilter needs row context, including a known table name', () => {
   for (const text of ['Review my quarterly plan.', 'Draft an email.', 'Look up the weather.', 'Check my calendar.'])
@@ -119,7 +119,7 @@ test('only the immediately preceding unbacked assistant proposal continues a row
   );
   assert.equal(
     rowReviewPrefilter([request, { role: 'assistant', text: 'May I prepare the review card?' }, retry]),
-    undefined,
+    `${request.text}\n${retry.text}`,
   );
   assert.equal(
     rowReviewPrefilter([
@@ -252,4 +252,37 @@ test('a waiting row card is described by the change its saved call holds', () =>
     'change 2 rows (Done, Closed) in',
   );
   assert.equal(waitingCardChange({ tool: 'rows.create', values: { name: 'not a field id' } }).summary, 'add 1 row to');
+});
+
+test('a request to see the draft first lasts through the questions it takes to prepare it', () => {
+  const user = text => ({ role: 'user' as const, text });
+  const bud = (text, rowReviews = []) => ({ role: 'assistant' as const, text, rowReviews });
+  const ask = user('Add a contact for Rose, and show me the draft first.');
+  const which = bud('Which table should it go in? I can see Contacts and Leads.');
+  const joined = `${ask.text}\nContacts`;
+  assert.equal(draftFirstRequest([ask]), ask.text);
+  assert.equal(draftFirstRequest([ask, which, user('Contacts')]), joined);
+  assert.equal(rowReviewPrefilter([ask, which, user('Contacts')], ['Contacts']), joined);
+  assert.equal(
+    draftFirstRequest([ask, which, user('Contacts'), bud('What is the phone number?'), user('555 0100')]),
+    `${joined}\n555 0100`,
+  );
+  assert.equal(draftFirstRequest([ask, bud('Do you mean the Contacts table?'), user('Yes')]), `${ask.text}\nYes`);
+  assert.equal(
+    draftFirstRequest([ask, bud('Which table should I add it to?'), user('OK, Contacts')]),
+    `${ask.text}\nOK, Contacts`,
+  );
+  for (const turns of [
+    [ask, bud('Here is the draft: Rose. Should I add it?'), user('Yes')],
+    [ask, bud('Here is the draft: Rose. Does this look right?'), user('Looks good')],
+    [ask, bud('Here is the draft: Rose. Should I add it?'), user('Yes, add it please')],
+    [ask, which, user('Contacts, go ahead')],
+    [ask, which, user('Contacts, and just add it, no need for a draft')],
+    [ask, which, user('Contacts. Skip the draft.')],
+    [ask, which, user('Never mind')],
+    [ask, bud('I could not find that table.'), user('Add Lime to Contacts')],
+    [ask, bud('It is on the card. Anything else?', [{ table: 'Contacts', input: {} }]), user('Add Lime to Contacts')],
+    [user('Add a contact for Rose.'), which, user('Contacts')],
+  ])
+    assert.equal(draftFirstRequest(turns), undefined, turns.at(-1)?.text);
 });

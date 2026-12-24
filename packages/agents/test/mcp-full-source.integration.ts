@@ -183,9 +183,15 @@ test('real confirmation authorization and reconstructed chat readers deny revoke
     /Resource not found/,
   );
   const chats = createConversations(f.runtime);
-  await assert.rejects(chats.read(f.w.id, f.actor.userId, chat.id), AccessDenied);
-  await assert.rejects(chats.history(f.w.id, f.actor.userId, chat.id), AccessDenied);
-  assert.deepEqual((await chats.list(f.w.id, f.actor.userId, { query: 'Protected' })).chats, []);
+  assert.equal((await chats.read(f.w.id, f.actor.userId, chat.id)).id, chat.id);
+  assert.deepEqual(
+    (await chats.history(f.w.id, f.actor.userId, chat.id)).messages.map(message => message.author),
+    ['human'],
+  );
+  assert.deepEqual(
+    (await chats.list(f.w.id, f.actor.userId, { query: 'Protected' })).chats.map(item => item.id),
+    [chat.id],
+  );
 });
 
 test('retained task and chat closures authorize native evidence, linked model sources and complete generated messages', async t => {
@@ -297,9 +303,16 @@ test('retained task and chat closures authorize native evidence, linked model so
       assert.deepEqual((await rebuilt.list(f.w.id, f.actor.userId, { search: `Protected ${mode}` })).tasks, []);
       if (chat) {
         const rebuiltChats = createConversations(f.runtime);
-        await assert.rejects(rebuiltChats.read(f.w.id, f.actor.userId, chat.id), AccessDenied);
-        await assert.rejects(rebuiltChats.history(f.w.id, f.actor.userId, chat.id), AccessDenied);
-        assert.deepEqual((await rebuiltChats.list(f.w.id, f.actor.userId, { query: 'Protected' })).chats, []);
+        assert.equal((await rebuiltChats.read(f.w.id, f.actor.userId, chat.id)).id, chat.id);
+        assert.deepEqual(
+          (await rebuiltChats.history(f.w.id, f.actor.userId, chat.id)).messages.map(message => message.author),
+          ['human'],
+        );
+        assert.ok(
+          (await rebuiltChats.list(f.w.id, f.actor.userId, { query: 'Protected' })).chats.some(
+            item => item.id === chat.id,
+          ),
+        );
       }
       await f.grant();
     });

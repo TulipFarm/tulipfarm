@@ -453,6 +453,14 @@ export function createCodeSessionActivities(
             cpuMillis: machineSizes.codingCpuMillis,
             agent: effectiveAgent,
             model: choice.model,
+            meter:
+              services.meter?.({
+                workspaceId,
+                membershipId: session.ownerMembershipId,
+                flow: { kind: 'flow', id: sessionId },
+                plan,
+                model: choice.model,
+              }) ?? null,
             planToken: plan.token,
             piRoute: plan.piRoute,
             githubToken: github.token,
@@ -743,6 +751,14 @@ export function createCodeSessionActivities(
               cpuMillis: machineSizes.codingCpuMillis,
               agent: reviewAgent,
               model: choice.model,
+              meter:
+                services.meter?.({
+                  workspaceId,
+                  membershipId: session.ownerMembershipId,
+                  flow: { kind: 'flow', id: sessionId },
+                  plan,
+                  model: choice.model,
+                }) ?? null,
               planToken: plan.token,
               piRoute: plan.piRoute,
               githubToken: github.token,

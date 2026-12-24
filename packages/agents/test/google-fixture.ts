@@ -11,6 +11,7 @@ import { createAgentExecutor } from '../src/executor.ts';
 
 export async function googleRuntimeFixture() {
   const f = await googleFixture();
+  await f.db.platform.query(`UPDATE ${f.table('tf_action_review')} SET mode='legacy' WHERE id=1`);
   const calls = [];
   let failWrite = false;
   const server = createServer(async (request, response) => {

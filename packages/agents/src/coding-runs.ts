@@ -16,6 +16,7 @@ import {
 } from './coding-run-contracts.ts';
 import { codingAgentOfModel } from './coding-settings-contracts.ts';
 import type { CodingPreferences } from './coding-settings.ts';
+import { codingCreditsExhaustedMessage, meteredBackend, piLogMeter, type CodingMeter } from './coding-usage.ts';
 import { piModelArgument, piModelsCommand, piSecret, type PiRoute } from './pi-route.ts';
 import type { CodingRunRecord } from './coding-run-store.ts';
 
@@ -84,6 +85,14 @@ export type CodingRunPullRequestService = {
     forkOwner?: string;
   }): Promise<({ ok: true } & PullReceipt) | { ok: false; message: string }>;
 };
+export const builtInPiConnection = 'built-in-pi';
+export type CodingMeterInput = {
+  workspaceId: string;
+  membershipId: string;
+  flow: { kind: 'task' | 'flow'; id: string };
+  plan: CodingRunPlan;
+  model: string | null;
+};
 export type CodingRunServices = {
   plan(
     workspaceId: string,
@@ -101,6 +110,7 @@ export type CodingRunServices = {
   preferences?(workspaceId: string, membershipId: string): Promise<CodingPreferences>;
   hasPlan(workspaceId: string, membershipId: string, provider: CodingPlanProvider): Promise<boolean>;
   builtInPiToken?(): string | null;
+  meter?(input: CodingMeterInput): CodingMeter | null;
   resolveMemoryMiB?(workspaceId: string): Promise<number | undefined>;
   resolveCpuMillis?(workspaceId: string): Promise<number | undefined>;
   github(
@@ -177,7 +187,7 @@ const commands: Record<CodingAgent, string> = {
     'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; codex exec "${m[@]}" --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --output-last-message "$out/message.txt" -- "$task" >"$out/agent.log" 2>&1 </dev/null',
   copilot:
     'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; copilot "${m[@]}" --prompt="$task" --output-format json --silent --allow-all >"$out/agent.jsonl" 2>"$out/agent.log" </dev/null',
-  pi: 'm=(); if [ -n "$model" ]; then m=(--model "$model"); fi; printf %s "$task" | PI_OFFLINE=1 pi --mode json -p "${m[@]}" >"$out/agent.jsonl" 2>"$out/agent.log" && node -e "$piCheck" "$out/agent.jsonl" 2>>"$out/agent.log"',
+  pi: 'set -o pipefail; m=(); if [ -n "$model" ]; then m=(--model "$model"); fi; printf %s "$task" | PI_OFFLINE=1 pi --mode json -p "${m[@]}" 2>"$out/agent.log" | node -e "$piMeter" "$out/agent.jsonl" 2>>"$out/agent.log" && node -e "$piCheck" "$out/agent.jsonl" 2>>"$out/agent.log"',
 };
 
 const piFailureCheck = `
@@ -349,6 +359,7 @@ export function codingRunScript(agent: CodingAgent, tokenPrefix = '', piRoute?: 
     : agent === 'pi'
       ? [
           `  export piCheck=${shellQuote(piFailureCheck)}`,
+          `  export piMeter=${shellQuote(piLogMeter)}`,
           ...(piRoute ? ['  export PI_CODING_AGENT_DIR="$out/pi"', `  ${piModelsCommand(piRoute)}`] : []),
         ]
       : [];
@@ -545,7 +556,7 @@ export async function resolveCodingPlan(
     }
     if (options.builtIn === false) return null;
     const token = services.builtInPiToken?.()?.trim();
-    return token ? { connectionId: 'built-in-pi', ownerMembershipId: membershipId, token } : null;
+    return token ? { connectionId: builtInPiConnection, ownerMembershipId: membershipId, token } : null;
   }
   if (model) {
     const family = planModelOfFamily(model);
@@ -769,6 +780,14 @@ export function createCodingRuns(
           branch: call.branch ?? null,
           agent: call.agent,
           model: call.model ?? null,
+          meter:
+            services.meter?.({
+              workspaceId,
+              membershipId: run.actor.membershipId,
+              flow: { kind: 'flow', id: run.conversationId },
+              plan,
+              model: call.model ?? null,
+            }) ?? null,
           planToken: plan.token,
           piRoute: plan.piRoute,
           githubToken: github.token,
@@ -858,6 +877,7 @@ export type CodingJob = {
   branch: string | null;
   agent: CodingAgent;
   model?: string | null;
+  meter: CodingMeter | null;
   planToken: string;
   piRoute?: PiRoute | undefined;
   githubToken: string;
@@ -988,6 +1008,17 @@ export async function runCodingJob(
       message: 'Address pull request feedback',
       repository: job.repository,
     });
+  if (job.meter && !(await job.meter.admit()))
+    return {
+      status: 'failed',
+      message: codingCreditsExhaustedMessage,
+      files: [],
+      diff: '',
+      diffTruncated: false,
+      fullDiff: '',
+      base: null,
+      pushed: false,
+    };
   const coAuthorTrailer = publication ? await resolveCommitCoAuthorTrailer({ githubToken: job.githubToken }) : null;
   const push = publication
     ? [
@@ -1001,7 +1032,7 @@ export async function runCodingJob(
     : [];
   const tokenPrefix = job.agent === 'copilot' ? copilotTokenPrefix(job.planToken) : '';
   const result = await runIsolated(
-    backend,
+    meteredBackend(backend, job.meter),
     configuration,
     {
       workspaceId: job.workspaceId,

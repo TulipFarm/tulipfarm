@@ -6,13 +6,13 @@ import { planApprovalVersion } from './plans.ts';
 import { digestJson } from '@tulipfarm/tables/canonical';
 import { log } from '@tulipfarm/observability';
 import {
-  asksForPreview,
   asksToActivateAgent,
   asksToHoldSend,
   asksToKeepInactive,
   conditionalApprovalPhrase,
   withAgentNames,
 } from './hold-phrases.ts';
+import { draftFirstRequest } from './row-review-request.ts';
 
 type Context = {
   workspaceId: string;
@@ -164,8 +164,8 @@ export async function verifyChatPreApproval(
     const turn = await activeAuthoringTurn(tx, origin.conversationId, origin.turnId, actor, true);
     if (!turn) return false;
     if (explicitChatPreApproval(turn.text)) return true;
-    if (!(tx.commonVersion >= 113) || asksForPreview(turn.text)) return false;
-    if ((await readReviewPolicy(tx)).mode !== 'auto') return false;
+    if (!(tx.commonVersion >= 113) || (await readReviewPolicy(tx)).mode !== 'auto') return false;
+    if (await draftAskedFirst(tx, origin.conversationId, turn)) return false;
     return !(await stillDeclined(tx, origin.conversationId, actor, turn, asksToHoldSend, [holdReleasePhrase]));
   });
 }
@@ -504,8 +504,28 @@ async function stillDeclined(
   return false;
 }
 
-const asksForReview = (mode: string, text: string) =>
-  mode === 'auto' ? asksForPreview(text) : explicitPreviewOptOut.test(text);
+async function draftAskedFirst(tx: AgentTransaction, conversationId: string, turn: { sequence: number }) {
+  const name = (s: string) => relation(tx, s);
+  const { rows } = await tx.client.query<{ role: string; text: string; rowReviews: string[] }>(
+    `SELECT CASE m.author_kind WHEN 'human' THEN 'user' ELSE 'assistant' END AS role,
+       COALESCE((SELECT string_agg(p.text,' ' ORDER BY p.ordinal) FROM ${name('tf_conversation_parts')} p
+         WHERE p.message_id=m.id AND p.kind='text'),'') AS text,
+       ARRAY(SELECT d.id::text FROM ${name('tf_chat_authoring_drafts')} d
+         JOIN ${name('tf_conversation_turns')} t ON t.id=d.turn_id AND t.response_message_id=m.id
+         WHERE d.conversation_id=m.conversation_id) AS "rowReviews"
+     FROM ${name('tf_conversation_messages')} m
+     WHERE m.conversation_id=$1 AND m.sequence<=$2 ORDER BY m.sequence DESC LIMIT 20`,
+    [conversationId, turn.sequence],
+  );
+  return Boolean(draftFirstRequest(rows.reverse()));
+}
+
+const asksForReview = async (
+  tx: AgentTransaction,
+  mode: string,
+  conversationId: string,
+  turn: { text: string; sequence: number },
+) => (mode === 'auto' ? draftAskedFirst(tx, conversationId, turn) : explicitPreviewOptOut.test(turn.text));
 
 export const isAutoWorkspace = (runtime: AgentStorage, workspaceId: string, actor: HumanActor) =>
   withHuman(runtime, workspaceId, actor, 'read', tx => isAutoMode(tx));
@@ -572,7 +592,7 @@ export async function policyWrite(
       return { review: true };
     }
     if (!approvedPlan && !chatPreApproved && shouldAsk(policy, action)) return { review: true };
-    if (!row && asksForReview(policy.mode, turn.text)) {
+    if (!row && (await asksForReview(tx, policy.mode, origin.conversationId, turn))) {
       logPolicyFallback(action, 'explicit-review-request');
       return { review: true };
     }
@@ -638,7 +658,7 @@ export async function autoPolicyWrite<T extends Record<string, unknown>>(
     if (tx.commonVersion < 113) return null;
     const policy = await readReviewPolicy(tx);
     const turn = await activeAuthoringTurn(tx, origin.conversationId, origin.turnId, actor, true);
-    if (!turn || asksForReview(policy.mode, turn.text)) return null;
+    if (!turn || (await asksForReview(tx, policy.mode, origin.conversationId, turn))) return null;
     if (policy.mode !== 'auto' && !explicitChatPreApproval(turn.text)) return null;
     const bound = boundStorage(tx, workspaceId);
     const result = await write(bound, tx, policy.revision);

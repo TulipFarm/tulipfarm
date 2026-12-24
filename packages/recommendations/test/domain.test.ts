@@ -356,6 +356,7 @@ test('bounded context keeps own memory, denies an unreadable table, and never re
                 content: 'salary',
                 digest: 'hidden',
                 physical_table: 'hidden_payroll',
+                built_in: false,
               },
             ],
             rowCount: 1,

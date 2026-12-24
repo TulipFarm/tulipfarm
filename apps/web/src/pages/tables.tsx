@@ -4,8 +4,9 @@ import { tableDetailRoute, tableEditRoute, taskRoute, tasksRoute, workspaceRoute
 import { Button } from '@tulipfarm/sprout/button';
 import { PageContent } from '@tulipfarm/sprout/page-content';
 import { PageHeader } from '@tulipfarm/sprout/page-header';
-import { CreateInChatSample, StatePanel } from '@tulipfarm/sprout/state-panel';
+import { StatePanel } from '@tulipfarm/sprout/state-panel';
 import { SampleTable, SampleText, SampleWindow } from '@tulipfarm/sprout/state-sample';
+import { useAutoReview } from '@/features/settings/use-auto-review';
 import { TableDetail } from '@/features/tables/tables';
 import { TaskBoard, TaskBoardSkeleton } from '@/features/task-board/task-board';
 import { canonicalTaskKey } from '@/features/task-board/task-api';
@@ -137,6 +138,8 @@ export function EditTablePage() {
 
 function SchemaInChat({ tableId }: { tableId?: string }) {
   const { workspace } = workspaceRoute.useRouteContext();
+  const review = useAutoReview(workspace.id);
+  const auto = review.loading || review.auto;
   return (
     <PageContent>
       <PageHeader
@@ -152,10 +155,10 @@ function SchemaInChat({ tableId }: { tableId?: string }) {
         title={tableId ? 'Change fields in chat' : 'Build tables in chat'}
         description={
           tableId
-            ? 'Tell the built-in assistant which fields to add, rename, or remove. Review the exact changes and their effect on existing rows in your chat before approving.'
-            : 'Describe the fields and changes you need to the built-in assistant. Review the exact schema and row effects in your chat before approving execution.'
+            ? `Tell the built-in assistant which fields to add, rename, or remove.${auto ? '' : ' Review the exact changes and their effect on existing rows in your chat before approving.'}`
+            : `Describe the fields and changes you need to the built-in assistant.${auto ? '' : ' Review the exact schema and row effects in your chat before approving execution.'}`
         }
-        sample={tableId ? <EditFieldsSample /> : <CreateInChatSample />}
+        sample={<FieldsSample edit={!!tableId} auto={auto} />}
       >
         <Button
           nativeButton={false}
@@ -175,21 +178,43 @@ function SchemaInChat({ tableId }: { tableId?: string }) {
   );
 }
 
-function EditFieldsSample() {
+function FieldsSample({ edit, auto }: { edit: boolean; auto: boolean }) {
+  const fields = edit
+    ? [
+        ['Renewal date', 'Add date'],
+        ['Region', 'Make required'],
+      ]
+    : [
+        ['Name', 'Text'],
+        ['Contact email', 'Email'],
+        ['Payment terms', 'Choice'],
+        ['Region', 'Choice'],
+      ];
   return (
     <SampleWindow icon={ChatIcon} trail={['New chat']}>
       <div className="sprout-state-panel-samples-chat">
-        <p className="sprout-state-panel-samples-bubble">Add a renewal date to this table and make region required.</p>
+        <p className="sprout-state-panel-samples-bubble">
+          {edit
+            ? 'Add a renewal date to this table and make region required.'
+            : 'Track our suppliers with a name, contact email, payment terms, and region.'}
+        </p>
         <p className="sprout-state-panel-samples-reply">
-          I’ll change these fields. Existing rows keep their values. Review the changes before approving.
+          {edit ? (
+            'I’ll change these fields. Existing rows keep their values.'
+          ) : (
+            <>
+              I’ll create a <strong>Suppliers</strong> table with these fields.
+            </>
+          )}
+          {!auto && ` Review the ${edit ? 'changes' : 'schema'} before approving.`}
         </p>
         <div className="sprout-state-panel-samples-schema">
           <SampleTable
-            columns={[{ label: 'Field', size: 'lg' }, { label: 'Change' }]}
-            rows={[
-              [<SampleText tone="strong">Renewal date</SampleText>, <SampleText tone="muted">Add date</SampleText>],
-              [<SampleText tone="strong">Region</SampleText>, <SampleText tone="muted">Make required</SampleText>],
-            ]}
+            columns={[{ label: 'Field', size: 'lg' }, { label: edit ? 'Change' : 'Type' }]}
+            rows={fields.map(([field, detail]) => [
+              <SampleText tone="strong">{field}</SampleText>,
+              <SampleText tone="muted">{detail}</SampleText>,
+            ])}
           />
         </div>
       </div>

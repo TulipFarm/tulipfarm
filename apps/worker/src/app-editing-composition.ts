@@ -173,6 +173,15 @@ export function workerAppEditing(
               memoryMiB: machineSizes.codingMemoryMiB,
               cpuMillis: machineSizes.codingCpuMillis,
               timeoutMs: 6 * 60_000,
+              meter: choice.plan
+                ? (planServices.meter?.({
+                    workspaceId: input.workspaceId,
+                    membershipId: input.actor.membershipId,
+                    flow: { kind: 'flow', id: input.conversationId },
+                    plan: choice.plan,
+                    model: choice.model,
+                  }) ?? null)
+                : null,
               ...(input.initialBundle ? { initialBundle: input.initialBundle } : {}),
               ...(choice.plan ? { harnessToken: choice.plan.token, piRoute: choice.plan.piRoute } : {}),
               ...(choice.plan && choice.model ? { model: choice.model } : {}),

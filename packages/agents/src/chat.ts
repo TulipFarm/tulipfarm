@@ -6,14 +6,9 @@ import { settleCredits } from '@tulipfarm/workspace-storage/credits';
 import { AccessDenied, canAccessAsset, currentMember, lockAndResolveHuman, lockAuthorization } from '@tulipfarm/access';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { createAgentExecutor } from './executor.ts';
-import {
-  agentDefinitionSchema,
-  recordConflict,
-  scopeSchema,
-  toolResultSchema,
-  type ExecutionStatus,
-} from './contracts.ts';
+import { agentDefinitionSchema, scopeSchema, toolResultSchema, type ExecutionStatus } from './contracts.ts';
 import { frameworkCallSchema } from './tools-catalog.ts';
+import { rowWriteTools } from './tools-observations.ts';
 import { chatInputSchema, chatReceiptSchema, modelAttemptReceiptSchema } from './chat-contracts.ts';
 import { modelDecisionSchema } from './model.ts';
 import type { InferenceResult } from './inference.ts';
@@ -102,6 +97,28 @@ const readTokenTools = new Set<string>([
   'rows.resolveReference',
 ]);
 const callsSchema = z.array(z.object({ call: frameworkCallSchema, status: z.string(), result: toolResultSchema }));
+const repairableRowWriteSchema = z.object({
+  error: z.enum(['record-conflict', 'invalid-values', 'stale-generation', 'duplicate-key', 'linked-record']),
+});
+const rowWriteFailureLimit = 3;
+async function canRepairRowWrite(
+  tx: AgentTransaction,
+  runId: string,
+  { call, result }: z.infer<typeof callsSchema>[number],
+) {
+  if (!rowWriteTools.has(call.tool) || !repairableRowWriteSchema.safeParse(result).success) return false;
+  const { failed } = z
+    .object({ failed: z.number().int() })
+    .parse(
+      (
+        await tx.client.query(
+          `SELECT count(*)::int AS failed FROM ${relation(tx, 'tf_agent_tool_calls')} WHERE run_id=$1 AND call->>'tool'=ANY($2::text[]) AND result ? 'error'`,
+          [runId, [...rowWriteTools]],
+        )
+      ).rows[0],
+    );
+  return failed < rowWriteFailureLimit;
+}
 function boundRuntime(runtime: Runtime, tx: Transaction, workspaceId: string): Runtime {
   return {
     ...runtime,
@@ -723,8 +740,8 @@ export function createAgentChat(
         (!parallel &&
           (decision.kind !== 'tool' ||
             !single ||
-            (statuses[0] !== 'completed' && canonicalJson(single.result) !== canonicalJson(recordConflict)) ||
-            (!readTokenTools.has(single.call.tool) && canonicalJson(single.result) !== canonicalJson(recordConflict))))
+            ((statuses[0] !== 'completed' || !readTokenTools.has(single.call.tool)) &&
+              !(await canRepairRowWrite(tx, id, single)))))
       )
         return false;
       const generation = await latestGeneration(tx, id);
