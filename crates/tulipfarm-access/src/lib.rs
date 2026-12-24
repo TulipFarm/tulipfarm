@@ -16,8 +16,8 @@ use tulipfarm_workspace_storage::qualified;
 use uuid::Uuid;
 
 pub use capabilities::{
-    AssetGrant, CapabilityTeam, EffectiveCapabilities, TableAsset, TablePermission,
-    effective_capabilities, resolve_member_capabilities,
+    AssetGrant, CapabilityTeam, EffectiveCapabilities, TableAccess, TableAsset, TablePermission,
+    effective_capabilities, resolve_member_capabilities, table_access,
 };
 pub use policy::{ReviewPolicy, read_review_policy, should_ask};
 pub use sources::{
@@ -266,20 +266,6 @@ fn decode_member(row: tokio_postgres::Row) -> Result<Member, AccessError> {
         user_id: row.try_get("user_id")?,
         role: row.try_get("role")?,
     })
-}
-
-async fn relation_installed(
-    tx: &Transaction<'_>,
-    schema: &str,
-    name: &str,
-) -> Result<bool, AccessError> {
-    let rel = qualified(schema, name);
-    let present = tx
-        .query_one("SELECT to_regclass($1)::text AS relation", &[&rel])
-        .await?
-        .try_get::<_, Option<String>>("relation")?
-        .is_some();
-    Ok(present)
 }
 
 pub async fn can_access_table(
