@@ -123,7 +123,8 @@ printf '%s\\n' ${lines(events.finish)}`,
     async startJob({ command }) {
       started++;
       state = { state: 'running' };
-      output = [];
+      const chunks = [];
+      output = chunks;
       const work = mkdtempSync(join(root, 'work-'));
       child = spawn(
         command.program,
@@ -144,11 +145,11 @@ printf '%s\\n' ${lines(events.finish)}`,
       );
       for (const stream of ['stdout', 'stderr'])
         child[stream].on('data', data =>
-          output.push({ kind: 'chunk', sequence: output.length + 1, stream, data: data.toString('base64') }),
+          chunks.push({ kind: 'chunk', sequence: chunks.length + 1, stream, data: data.toString('base64') }),
         );
       child.on('close', exitCode => {
-        output.push({ kind: 'end', sequence: output.length + 1 });
-        if (state.state === 'running') state = { state: 'completed', exitCode };
+        chunks.push({ kind: 'end', sequence: chunks.length + 1 });
+        if (output === chunks && state.state === 'running') state = { state: 'completed', exitCode };
       });
       return state;
     },
