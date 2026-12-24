@@ -798,7 +798,8 @@ export async function inferWithTools(
       return completeReply('The request was submitted. The agent card shows the latest status.', true);
     }
     const settled = reviewReply || layout ? [] : await settledTables();
-    const update = settled.length ? tableChangeUpdate(settled.map(state => state.status)) : undefined;
+    const update =
+      settled.length && !savingTables.size ? tableChangeUpdate(settled.map(state => state.status)) : undefined;
     return completeReply(
       reviewReply ?? (update ? `${text}\n\n${update}` : text),
       checked || Boolean(reviewReply),

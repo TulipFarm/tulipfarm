@@ -2109,6 +2109,46 @@ for (const [label, settlesOn, status, replies, expected] of [
     assert.deepEqual(result.savingTables, settlesOn === Infinity ? [savingChange] : undefined);
   });
 
+test('the last check stays silent while another table change from the same reply still runs', async t => {
+  const other = '00000000-0000-4000-8000-000000000013';
+  const rounds = [
+    { calls: [use('tables.propose', { input: JSON.stringify({ plans: [] }) })] },
+    { calls: [use('tables.propose', { input: JSON.stringify({ plans: [{}] }) })] },
+    { text: stillPending },
+  ];
+  t.mock.method(globalThis, 'fetch', async (_url, init) =>
+    Response.json(
+      isCompletionRequest(JSON.parse(init.body))
+        ? selectReply('azure', verdict())
+        : nativeReply('azure', rounds.shift()),
+    ),
+  );
+  const changes = [savingChange, other];
+  let checks = 0;
+  const result = await inferWithTools(
+    nativeRoutes.azure,
+    [{ role: 'user', text: 'Delete the microchip_id field from Pets and from Owners.' }],
+    async () => ({ id: changes.shift(), digest: 'a'.repeat(64), tableId: petsTable, status: 'saving' }),
+    undefined,
+    false,
+    null,
+    {
+      preloadedTools: ['tables.propose'],
+      reviewCards: async references => {
+        if (references.length === 2) checks++;
+        return references.map(reference => ({
+          reference,
+          status: reference.id === savingChange && checks >= 3 ? 'completed' : 'running',
+        }));
+      },
+    },
+  );
+  assert.equal(rounds.length, 0);
+  assert.equal(checks, 3);
+  assert.equal(result.text, stillPending);
+  assert.deepEqual(result.savingTables, [other]);
+});
+
 for (const [status, createsTable] of [
   ['completed', true],
   ['approved', true],

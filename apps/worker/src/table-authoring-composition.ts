@@ -57,9 +57,9 @@ export function createTableAuthoringComposition() {
           throw retryError('table-publication-retry', error);
         }
       },
-      async recordTableProposalCompleted(workspaceId: string, proposalId: string) {
-        await updateTableReply(workspaceId, proposalId);
-        await trackTableProposalCompleted(workspaceId, proposalId);
+      async recordTableProposalCompleted(workspaceId: string, proposalId: string, interrupted = false) {
+        await updateTableReply(workspaceId, proposalId, interrupted);
+        if (!interrupted) await trackTableProposalCompleted(workspaceId, proposalId);
       },
       async prepareAgentDefinition(workspaceId: string, commandId: string) {
         return (await agents.prepare(workspaceId, commandId)).status;

@@ -1,8 +1,7 @@
 import { escapeMarkdown } from '@tulipfarm/memory-core/parser/tokens';
 import { commonCompatibility } from '@tulipfarm/workspace-storage/runtime';
-import { recordConversationActivity } from './activity.ts';
 import { notifyConversationChange } from './event-publisher.ts';
-import { tableChangeUpdate } from './results.ts';
+import { tableChangeUpdate, tableChangeUpdatePrefix } from './results.ts';
 import { privateReply, table, type ConversationRuntime, type RuntimeTransaction } from './runtime-helpers.ts';
 import { tablePolicyReceipt, tablePolicyState } from './tool-activity-history.ts';
 import { standaloneTurn } from './turn-requester.ts';
@@ -11,16 +10,18 @@ const replyKnowledgeGrace = '5 seconds';
 
 type Reply = { conversationId: string; turnId: string; messageId: string };
 
-async function appendText(tx: RuntimeTransaction, reply: Reply, text: string) {
-  const saved = await tx.client.query(
+async function appendText(tx: RuntimeTransaction, reply: Reply, text: string, latest = '') {
+  await tx.client.query(
     `INSERT INTO ${table(tx, 'tf_conversation_parts')} (conversation_id,message_id,ordinal,kind,text)
       SELECT $1::uuid,$2::uuid,next.ordinal,'text',$3::text
       FROM (SELECT COALESCE(max(ordinal)+1,0) AS ordinal FROM ${table(tx, 'tf_conversation_parts')} WHERE message_id=$2::uuid) next
       WHERE next.ordinal<=31 AND NOT EXISTS (
-        SELECT 1 FROM ${table(tx, 'tf_conversation_parts')} WHERE message_id=$2::uuid AND strpos(text,$3::text)>0)`,
-    [reply.conversationId, reply.messageId, text],
+        SELECT 1 FROM (SELECT text FROM ${table(tx, 'tf_conversation_parts')}
+          WHERE message_id=$2::uuid AND strpos(text,$4::text)>0
+          ORDER BY ordinal DESC LIMIT CASE WHEN $4::text='' THEN NULL ELSE 1 END) said
+        WHERE strpos(said.text,$3::text)>0)`,
+    [reply.conversationId, reply.messageId, text, latest],
   );
-  return Boolean(saved.rowCount);
 }
 
 export async function appendCreatedLinks(tx: RuntimeTransaction, reply: Reply) {
@@ -49,8 +50,12 @@ export async function appendCreatedLinks(tx: RuntimeTransaction, reply: Reply) {
   }
 }
 
-export async function appendTableOutcome(tx: RuntimeTransaction, reply: Reply, unseenOnly = false) {
-  if (tx.commonVersion < 113) return false;
+export async function appendTableOutcome(
+  tx: RuntimeTransaction,
+  reply: Reply,
+  { unseenOnly = false, interruptedId = null }: { unseenOnly?: boolean; interruptedId?: string | null } = {},
+): Promise<'running' | 'retrying' | 'settled'> {
+  if (tx.commonVersion < 113) return 'running';
   const name = (value: string) => table(tx, value);
   const changes = (
     await tx.client.query<{ status: string; unseen: boolean }>(
@@ -59,8 +64,11 @@ export async function appendTableOutcome(tx: RuntimeTransaction, reply: Reply, u
           WHEN EXISTS (SELECT 1 FROM ${name('tf_table_proposal_decisions')} WHERE proposal_id=p.id AND decision='reject')
             OR control.operation='cancel' OR p.expires_at<=clock_timestamp() THEN 'cancelled'
           WHEN EXISTS (SELECT 1 FROM ${name('tf_table_executions')} e WHERE e.proposal_id=p.id AND e.phase='blocked'
-            AND NOT (control.operation IS NOT DISTINCT FROM 'resume' AND control.sequence>e.resumed_sequence)) THEN 'failed'
-          WHEN ${tablePolicyState(name, tx.commonVersion)}='stopped' THEN 'cancelled'
+            AND NOT (control.operation IS NOT DISTINCT FROM 'resume' AND control.sequence>e.resumed_sequence))
+            THEN CASE WHEN r.completed>0 THEN 'partial' ELSE 'failed' END
+          WHEN ${tablePolicyState(name, tx.commonVersion)}='stopped'
+            THEN CASE WHEN r.completed>0 THEN 'partial' ELSE 'cancelled' END
+          WHEN p.id=$3::uuid THEN 'retrying'
           ELSE 'running' END AS status,
         COALESCE(r.settled_at>(SELECT created_at FROM ${name('tf_conversation_results')} WHERE turn_id=p.turn_id)
           -interval '${replyKnowledgeGrace}',true) AS unseen
@@ -72,22 +80,24 @@ export async function appendTableOutcome(tx: RuntimeTransaction, reply: Reply, u
       WHERE p.conversation_id=$1 AND p.turn_id=$2 AND (${tablePolicyReceipt(name, tx.commonVersion)}
         OR EXISTS (SELECT 1 FROM ${name('tf_table_proposal_decisions')} WHERE proposal_id=p.id AND decision='approve'
           AND created_at<=COALESCE((SELECT created_at FROM ${name('tf_conversation_results')} WHERE turn_id=p.turn_id),clock_timestamp())))`,
-      [reply.conversationId, reply.turnId],
+      [reply.conversationId, reply.turnId, interruptedId],
     )
   ).rows;
-  if (!changes.length || changes.some(change => change.status === 'running')) return false;
-  if (unseenOnly && !changes.some(change => change.unseen)) return false;
-  return appendText(tx, reply, tableChangeUpdate(changes.map(change => change.status)));
+  if (!changes.length || changes.some(change => change.status === 'running')) return 'running';
+  const retrying = changes.some(change => change.status === 'retrying');
+  if (!unseenOnly || retrying || changes.some(change => change.unseen))
+    await appendText(tx, reply, tableChangeUpdate(changes.map(change => change.status)), tableChangeUpdatePrefix);
+  return retrying ? 'retrying' : 'settled';
 }
 
 export function createTableReplyUpdates(runtime: ConversationRuntime) {
-  return (workspaceId: string, proposalId: string) =>
+  return (workspaceId: string, proposalId: string, interrupted = false) =>
     runtime.transaction(workspaceId, commonCompatibility, async tx => {
       if (tx.commonVersion < 113) return;
       const chat = (
         await tx.client.query<{ id: string; project_id: string | null }>(
           `SELECT c.id,c.project_id FROM ${table(tx, 'tf_conversations')} c
-            WHERE c.id=(SELECT conversation_id FROM ${table(tx, 'tf_table_proposals')} WHERE id=$1) AND c.kind='private'
+            WHERE c.id=(SELECT conversation_id FROM ${table(tx, 'tf_table_proposals')} WHERE id=$1) AND c.kind='private' AND c.deleted_at IS NULL
             AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_slack_default_turns')} s WHERE s.conversation_id=c.id)
             AND NOT EXISTS (SELECT 1 FROM ${table(tx, 'tf_slack_dm_roots')} s WHERE s.conversation_id=c.id)
             FOR UPDATE`,
@@ -106,9 +116,13 @@ export function createTableReplyUpdates(runtime: ConversationRuntime) {
       ).rows[0];
       if (!turn) return;
       const reply = { conversationId: chat.id, turnId: turn.id, messageId: turn.message_id };
-      if (!(await appendTableOutcome(tx, reply, true))) return;
-      if (!chat.project_id && !(await standaloneTurn(tx, chat.id, turn.id))) await appendCreatedLinks(tx, reply);
-      await recordConversationActivity(tx, chat.id);
+      const outcome = await appendTableOutcome(tx, reply, {
+        unseenOnly: true,
+        interruptedId: interrupted ? proposalId : null,
+      });
+      if (outcome === 'running') return;
+      if (outcome === 'settled' && !chat.project_id && !(await standaloneTurn(tx, chat.id, turn.id)))
+        await appendCreatedLinks(tx, reply);
       await notifyConversationChange(tx, {
         workspaceId,
         conversationId: chat.id,

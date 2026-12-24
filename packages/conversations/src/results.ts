@@ -51,10 +51,16 @@ export function conversationResult(value: string | ConversationResult): Conversa
   );
 }
 
+export const tableChangeUpdatePrefix = 'Update: the table change';
+
 export function tableChangeUpdate(statuses: readonly string[]) {
-  if (statuses.every(status => status === 'completed')) return 'Update: the table change has now finished.';
-  if (statuses.includes('failed')) return 'Update: the table change failed. Check its card for details.';
-  return 'Update: the table change did not finish. Check its card for details.';
+  if (statuses.includes('retrying'))
+    return `${tableChangeUpdatePrefix} did not finish on this attempt and will be tried again. Check its card for the latest status.`;
+  if (statuses.every(status => status === 'completed')) return `${tableChangeUpdatePrefix} has now finished.`;
+  if (statuses.some(status => status === 'completed' || status === 'partial'))
+    return `${tableChangeUpdatePrefix} only partly finished. Check its card for details.`;
+  if (statuses.includes('failed')) return `${tableChangeUpdatePrefix} failed. Check its card for details.`;
+  return `${tableChangeUpdatePrefix} did not finish. Check its card for details.`;
 }
 
 export function mergeSources(sources: readonly SourceDependency[]): SourceDependency[] {

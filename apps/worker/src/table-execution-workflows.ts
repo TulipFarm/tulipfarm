@@ -1,9 +1,5 @@
-import { continueAsNew, proxyActivities, sleep } from '@temporalio/workflow';
-import type {
-  createTableExecution,
-  createTableProposalCompletionTelemetry,
-  createTablePublication,
-} from '@tulipfarm/tables/execution';
+import { continueAsNew, patched, proxyActivities, sleep } from '@temporalio/workflow';
+import type { createTableExecution, createTablePublication } from '@tulipfarm/tables/execution';
 
 function tableProposalWaitMs(waits: number) {
   return Math.min(250 * 2 ** Math.max(0, waits - 1), 60_000);
@@ -17,7 +13,7 @@ export async function executeTableProposal(
 ): Promise<void> {
   const { publishTableProposal, recordTableProposalCompleted } = proxyActivities<{
     publishTableProposal: ReturnType<typeof createTablePublication>;
-    recordTableProposalCompleted: ReturnType<typeof createTableProposalCompletionTelemetry>;
+    recordTableProposalCompleted: (workspaceId: string, proposalId: string, interrupted?: boolean) => Promise<void>;
   }>({
     startToCloseTimeout: '60 minutes',
     retry: { initialInterval: '1 second', maximumInterval: '30 seconds', maximumAttempts: 5 },
@@ -28,12 +24,19 @@ export async function executeTableProposal(
     retry: { initialInterval: '1 second', maximumInterval: '10 seconds', maximumAttempts: 10 },
   });
   for (let i = 0; i < 100; i++) {
-    const status = await advanceTableProposal(workspaceId, proposalId);
+    let status: Awaited<ReturnType<typeof advanceTableProposal>>;
+    try {
+      status = await advanceTableProposal(workspaceId, proposalId);
+      if (status === 'publish') await publishTableProposal(workspaceId, proposalId);
+    } catch (error) {
+      if (patched('table-proposal-interrupted-update-v1'))
+        await recordTableProposalCompleted(workspaceId, proposalId, true).catch(() => undefined);
+      throw error;
+    }
     if (status === 'completed' || status === 'blocked') {
       await recordTableProposalCompleted(workspaceId, proposalId);
       return;
     }
-    if (status === 'publish') await publishTableProposal(workspaceId, proposalId);
     waits = status === 'wait' ? waits + 1 : 0;
     await sleep(waits ? tableProposalWaitMs(waits) : 100);
   }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fixture, connect } from '../../workspace-storage/test/integration/fixture.ts';
 import { createWorkspaceRuntime } from '@tulipfarm/workspace-storage/runtime';
 import { inTransaction } from '@tulipfarm/workspace-storage/provisioning';
@@ -21,8 +22,9 @@ import { tableProposalRules } from '@tulipfarm/tables/proposal-contracts';
 import { tableProposalInputSchema } from '../src/tools-catalog.ts';
 import { conversationFixture } from '../../conversations/test/fixture.ts';
 import { tableDefinition } from '../../tables/test/fixture.ts';
-import { createConversationExecutor } from '../../conversations/src/runtime.ts';
-import { createTableReplyUpdates } from '../../conversations/src/table-updates.ts';
+import { createConversationExecutor } from '@tulipfarm/conversations/runtime';
+import { createTableReplyUpdates } from '@tulipfarm/conversations/table-updates';
+import { conversationStreamKey, readConversationStreamAfter } from '@tulipfarm/workspace-storage/realtime';
 import { createActionReviewService } from '@tulipfarm/workspaces/action-review';
 
 test('direct private Bud saves every requested table in Auto and honors a saved table review rule', async t => {
@@ -328,7 +330,21 @@ test('a finished reply reports how its table change ended', async t => {
   const stale = 'It was queued, but publication is unconfirmed. Please try again later.';
   const finished = 'Update: the table change has now finished.';
   const failed = 'Update: the table change failed. Check its card for details.';
-  const ask = async (who, labels, during = async () => ({}), status = 'saving') => {
+  const partly = 'Update: the table change only partly finished. Check its card for details.';
+  const retrying =
+    'Update: the table change did not finish on this attempt and will be tried again. Check its card for the latest status.';
+  const notices = async conversationId => {
+    await delay(20);
+    return (await readConversationStreamAfter(conversationStreamKey(w.id, conversationId), '0')).length;
+  };
+  const join = () =>
+    f.db.platform.query(`INSERT INTO ${f.table('tf_member_teams')}(membership_id,team_id) VALUES($1,$2)`, [
+      member.membershipId,
+      team,
+    ]);
+  const leave = () =>
+    f.db.platform.query(`DELETE FROM ${f.table('tf_member_teams')} WHERE membership_id=$1`, [member.membershipId]);
+  const ask = async (who, labels, during = async () => ({}), status = 'saving', together = false) => {
     const conversationId = randomUUID();
     await f.store.create(w.id, who.userId, { chatId: conversationId, commandId: randomUUID() });
     const { turnId } = await f.store.send(w.id, who.userId, conversationId, {
@@ -339,28 +355,30 @@ test('a finished reply reports how its table change ended', async t => {
     });
     const saved = [];
     const outcome = await createConversationExecutor(runtime, async () => {
-      for (const label of labels) {
-        const target = tableDefinition({ owningTeamId: team, label });
+      for (const group of together ? [labels] : labels.map(label => [label])) {
+        const targets = group.map(label => tableDefinition({ owningTeamId: team, label }));
         const { result } = await tools.invokeWithSources(
           { workspaceId: w.id, actor: who, callId: randomUUID(), origin: { conversationId, turnId, sources: [] } },
           {
             tool: 'tables.propose',
             input: JSON.stringify({
-              plans: [
-                {
-                  kind: 'schema',
-                  tableId: target.id,
-                  expectedRevision: null,
-                  dependsOn: [],
-                  target,
-                  transforms: { outputs: [] },
-                },
-              ],
+              plans: targets.map(target => ({
+                kind: 'schema',
+                tableId: target.id,
+                expectedRevision: null,
+                dependsOn: [],
+                target,
+                transforms: { outputs: [] },
+              })),
             }),
           },
         );
         assert.equal(result.status, status, JSON.stringify(result));
-        saved.push({ id: result.id, digest: result.digest, link: `[Open ${label}](/test/tables/${target.id})` });
+        saved.push({
+          id: result.id,
+          digest: result.digest,
+          link: `[Open ${group[0]}](/test/tables/${targets[0].id})`,
+        });
       }
       return { text: stale, sources: [], ...(await during(saved, conversationId)) };
     }).process({ workspaceId: w.id, conversationId, turnId, generation: 0 });
@@ -411,11 +429,96 @@ test('a finished reply reports how its table change ended', async t => {
   await settle(w.id, told.saved[0].id);
   assert.deepEqual(await told.parts(), ['I created Rooms.', told.saved[0].link], 'the reply already knew');
 
+  const repeated = await ask(admin, ['Beds'], async () => ({ text: `${stale}\n\n${finished}` }));
+  assert.equal(await apply(repeated.saved[0].id), 'completed');
+  let heard = await notices(repeated.conversationId);
+  await settle(w.id, repeated.saved[0].id);
+  assert.deepEqual(await repeated.parts(), [`${stale}\n\n${finished}`, repeated.saved[0].link]);
+  assert.equal(await notices(repeated.conversationId), ++heard, 'the same wording never hides the link or the refresh');
+  await settle(w.id, repeated.saved[0].id);
+  assert.equal(await notices(repeated.conversationId), ++heard, 'a retry refreshes the open chat again');
+
+  const state = async conversationId =>
+    (
+      await f.db.platform.query(
+        `SELECT is_closed,activity_generation,activity_at,(SELECT count(*)::int FROM ${f.table('tf_conversation_parts')}
+          WHERE conversation_id=c.id) AS parts FROM ${f.table('tf_conversations')} c WHERE id=$1`,
+        [conversationId],
+      )
+    ).rows[0];
+  const closed = await ask(admin, ['Lamps']);
+  assert.equal(await apply(closed.saved[0].id), 'completed');
+  await f.db.platform.query(`UPDATE ${f.table('tf_conversations')} SET is_closed=true WHERE id=$1`, [
+    closed.conversationId,
+  ]);
+  const resting = await state(closed.conversationId);
+  heard = await notices(closed.conversationId);
+  await settle(w.id, closed.saved[0].id);
+  assert.deepEqual(
+    await state(closed.conversationId),
+    { ...resting, parts: resting.parts + 2 },
+    'an update does not reopen a closed chat',
+  );
+  assert.equal(await notices(closed.conversationId), heard + 1);
+
+  const removed = await ask(admin, ['Rugs']);
+  assert.equal(await apply(removed.saved[0].id), 'completed');
+  await f.db.platform.query(`UPDATE ${f.table('tf_conversations')} SET deleted_at=clock_timestamp() WHERE id=$1`, [
+    removed.conversationId,
+  ]);
+  const gone = await state(removed.conversationId);
+  await settle(w.id, removed.saved[0].id);
+  assert.deepEqual(await state(removed.conversationId), gone, 'a deleted chat is left alone');
+
+  const interrupted = await ask(admin, ['Doors']);
+  await settle(w.id, interrupted.saved[0].id, true);
+  await settle(w.id, interrupted.saved[0].id, true);
+  assert.deepEqual(await interrupted.parts(), [stale, retrying]);
+  assert.equal(await apply(interrupted.saved[0].id), 'completed');
+  await settle(w.id, interrupted.saved[0].id);
+  assert.deepEqual(await interrupted.parts(), [stale, retrying, finished, interrupted.saved[0].link]);
+
+  const split = await ask(member, ['Leads', 'Deals'], undefined, 'saving', true);
+  const receipts = async () =>
+    (
+      await f.db.platform.query(
+        `SELECT 1 FROM ${f.table('tf_table_proposal_receipts')} WHERE proposal_id=$1 AND receipt->>'status'='completed'`,
+        [split.saved[0].id],
+      )
+    ).rowCount;
+  for (let i = 0; i < 20 && !(await receipts()); i++)
+    if ((await advance(w.id, split.saved[0].id)) === 'publish') await publish(w.id, split.saved[0].id);
+  assert.equal(await receipts(), 1);
+  await settle(w.id, split.saved[0].id);
+  assert.deepEqual(await split.parts(), [stale], 'the second table is still being created');
+  await leave();
+  assert.equal(await apply(split.saved[0].id), 'blocked');
+  await settle(w.id, split.saved[0].id);
+  assert.equal((await split.parts())[1], partly);
+  await join();
+
+  const mixed = await ask(member, ['Chairs', 'Tables two']);
+  assert.equal(await apply(mixed.saved[0].id), 'completed');
+  await leave();
+  assert.equal(await apply(mixed.saved[1].id), 'blocked');
+  await settle(w.id, mixed.saved[1].id);
+  assert.deepEqual(await mixed.parts(), [stale, partly, mixed.saved[0].link]);
+  await join();
+
   const refused = await ask(member, ['Staff']);
-  await f.db.platform.query(`DELETE FROM ${f.table('tf_member_teams')} WHERE membership_id=$1`, [member.membershipId]);
+  await leave();
   assert.equal(await apply(refused.saved[0].id), 'blocked');
   await settle(w.id, refused.saved[0].id);
   assert.deepEqual(await refused.parts(), [stale, failed]);
+  await f.db.platform.query(
+    `INSERT INTO ${f.table('tf_table_proposal_controls')}(proposal_id,sequence,digest,membership_id,command_id,operation)
+      VALUES($1,0,$2,$3,$4,'resume')`,
+    [refused.saved[0].id, refused.saved[0].digest, member.membershipId, randomUUID()],
+  );
+  await settle(w.id, refused.saved[0].id, true);
+  assert.equal(await apply(refused.saved[0].id), 'blocked');
+  await settle(w.id, refused.saved[0].id);
+  assert.deepEqual(await refused.parts(), [stale, failed, retrying, failed], 'the last line is the current outcome');
 
   const settings = createActionReviewService({ runtime });
   await settings.save(w.id, w.userId, {
