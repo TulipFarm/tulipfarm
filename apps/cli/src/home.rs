@@ -108,10 +108,8 @@ pub fn build_compose_override_yaml(config: &LauncherConfig) -> String {
         lines.push("    build: !reset null".to_string());
     }
 
-    let extra_services = [
+    let extra_services: [(&str, &str, &str); 6] = [
         ("setup", ".", "apps/database/Dockerfile"),
-        ("history-config", ".", "apps/worker/Dockerfile"),
-        ("history-worker", ".", "apps/api/Dockerfile"),
         ("worker", ".", "apps/worker/Dockerfile"),
         ("storage-worker", ".", "apps/storage-worker-rs/Dockerfile"),
         ("render-worker", ".", "apps/render-worker/Dockerfile"),

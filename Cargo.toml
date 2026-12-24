@@ -110,6 +110,7 @@ url = "2"
 uuid = { version = "1", features = ["serde", "v4"] }
 
 tulipfarm-config = { path = "crates/tulipfarm-config" }
+tulipfarm-github-verifier = { path = "crates/tulipfarm-github-verifier" }
 tulipfarm-keyring = { path = "crates/tulipfarm-keyring" }
 tulipfarm-telemetry = { path = "crates/tulipfarm-telemetry" }
 tulipfarm-db = { path = "crates/tulipfarm-db" }

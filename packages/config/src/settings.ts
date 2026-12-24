@@ -2181,15 +2181,6 @@ export const settings: readonly Setting[] = [
   })),
 
   {
-    name: 'HISTORY_READER_PASSWORD',
-    group: 'Self-host setup',
-    services: ['database'],
-    requirement: 'optional',
-    secret: true,
-    description:
-      'Password for the `tulipfarm_history_reader` login when you manage it yourself. Setup generates one when unset.',
-  },
-  {
     name: 'TULIPFARM_DATABASE_ADMIN_URL',
     group: 'Self-host setup',
     services: ['database'],

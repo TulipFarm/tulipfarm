@@ -9,7 +9,8 @@ use anyhow::{Context, Result};
 use axum::{Json, body::to_bytes, response::IntoResponse};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{net::IpAddr, time::Duration};
+use std::{net::IpAddr, sync::Arc, time::Duration};
+use tulipfarm_github_verifier::Verifier;
 
 pub(super) const PATH: &str = "/v1/workspaces";
 pub(super) const HEADER: &str = "x-workspace-adapter";
@@ -17,9 +18,9 @@ pub(super) const HEADER: &str = "x-workspace-adapter";
 pub(super) struct Collection {
     address: SocketAddr,
     key: HeaderValue,
-    pub(super) store: store::Store,
+    pub(super) store: Arc<store::Store>,
     pub(super) admission: tulipfarm_admission::Admission,
-    pub(super) verifier: tulipfarm_api::messages::GitHubVerifierClient,
+    pub(super) verifier: Verifier,
     actions: reqwest::Client,
 }
 
@@ -77,7 +78,8 @@ impl Collection {
     pub(super) fn new(address: SocketAddr, policy: &super::Policy) -> Result<Self> {
         let mut key = HeaderValue::from_str(&store::adapter_key()?)?;
         key.set_sensitive(true);
-        let store = store::Store::configured()?;
+        let store = Arc::new(store::Store::configured()?);
+        let verifier = Verifier::configured(store.clone())?;
         let env = tulipfarm_config::env_map_with_secret_files(&["BETTER_AUTH_SECRET"])?;
         let secure = url::Url::parse(
             env.get("BETTER_AUTH_URL")
@@ -101,9 +103,7 @@ impl Collection {
             key,
             store,
             admission,
-            verifier: tulipfarm_api::messages::GitHubVerifierClient(
-                env.get("GITHUB_VERIFIER_SOCKET").map(Into::into),
-            ),
+            verifier,
             actions: reqwest::Client::builder()
                 .default_headers([(header::ORIGIN, origin)].into_iter().collect())
                 .no_proxy()

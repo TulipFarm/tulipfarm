@@ -20,8 +20,12 @@ ryu-js.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip", "raw_value"] }
 sha2.workspace = true
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tracing.workspace = true
 tulipfarm-config.workspace = true
 tulipfarm-keyring.workspace = true
 tulipfarm-workspaces.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-std", "io-util", "macros"] }

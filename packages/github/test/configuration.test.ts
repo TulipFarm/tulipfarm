@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { githubHistoryConfiguration, githubRuntimeConfiguration } from '../dist/configuration.js';
-import { configurationHash } from '../src/provider.ts';
+import { githubRuntimeConfiguration } from '../dist/configuration.js';
 
 const configured = {
   NODE_ENV: 'production',
@@ -11,18 +10,6 @@ const configured = {
   GITHUB_MCP_READ_BINDINGS: '[]',
   GITHUB_MCP_WRITE_BINDINGS: '[]',
 };
-
-test('history configuration exposes only the provider hash and reviewed reads', () => {
-  assert.deepEqual(githubHistoryConfiguration(configured), {
-    GITHUB_CONFIG_HASH: configurationHash(githubRuntimeConfiguration(configured).oauth),
-    GITHUB_MCP_READ_BINDINGS: '[]',
-  });
-  assert.deepEqual(githubHistoryConfiguration({ NODE_ENV: 'production' }), {
-    GITHUB_CONFIG_HASH: 'disabled',
-    GITHUB_MCP_READ_BINDINGS: '[]',
-  });
-  assert.throws(() => githubHistoryConfiguration({ ...configured, GITHUB_OAUTH_CLIENT_SECRET: '' }));
-});
 
 test('production GitHub is disabled or complete', () => {
   assert.deepEqual(githubRuntimeConfiguration({ NODE_ENV: 'production' }), {

@@ -28,32 +28,6 @@ Azure provisioning, firewall rules and extension allowlisting require explicit
 also require that selection before managing the server. Merely importing setup
 or migration modules does not instantiate `AzureCliCredential`.
 
-## History reader
-
-For isolated storage, `self-host:setup` provisions `tulipfarm_history_reader`.
-Supply `HISTORY_READER_PASSWORD` to setup on every run to manage it externally.
-Otherwise retain the generated password in `--history-out` (default `DIR/history`
-under `--out DIR`). Keep this directory private and separate from API configuration.
-CLI bootstrap also accepts `HISTORY_READER_PASSWORD`; run migrations after bootstrap.
-Reruns restore read access to only `workspace_id`, `generation`, `stage` and
-`runtime_credential` on `app.workspace_storage`. Never substitute the application
-or migration login.
-
-Run `tulipfarm-history-worker` with `NODE_ENV=production`,
-`WORKSPACE_STORAGE_CAPABILITY=isolated-v1`, `DATABASE_URL` for this reader on the
-`tulipfarm` database, and the existing `WORKSPACE_RUNTIME` and `INTEGRATION_CREDENTIAL`
-keyrings (`_KEY_ID`, `_KEY`, optional `_PREVIOUS_KEYS`). The generated `DATABASE_URL`,
-`WORKSPACE_RUNTIME_KEY` and `INTEGRATION_CREDENTIAL_KEY` files work with the
-corresponding `_FILE` variables and key IDs `v1`. Set `GITHUB_VERIFIER_SOCKET` on
-both worker and API to `/run/tulipfarm-history/verifier.sock`.
-
-Pass the worker `GITHUB_CONFIG_HASH` (hex SHA-256 of the UTF-8 bytes of
-`JSON.stringify([clientId, clientSecret, redirectUri])`) and `GITHUB_MCP_READ_BINDINGS`
-from the same provider configuration. Do not pass OAuth secrets to the verifier.
-Without GitHub omit the hash or use `disabled` and omit bindings or use `[]`.
-The probe `tulipfarm-history-worker --healthcheck` checks a live socket response,
-not provider connectivity.
-
 ## Capability state
 
 `src/postgres.ts` records the first successful `isolated-v1` grant installation in

@@ -12,15 +12,10 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    env,
-    os::unix::fs::{FileTypeExt, PermissionsExt},
-    path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{UnixListener, UnixStream},
     sync::{Semaphore, broadcast},
     time::timeout,
 };
@@ -28,7 +23,8 @@ use tulipfarm_keyring::{Keyring, VersionedEnvelope, decrypt_versioned, parse_key
 use tulipfarm_workspaces::{
     Store,
     history_sources::{
-        Binding, Decision, DownloadKind, DownloadOperation, GitHubCheck, Read, WorkerSnapshot,
+        Authority, Binding, Decision, DownloadKind, DownloadOperation, GitHubCheck, Read,
+        WorkerSnapshot,
     },
 };
 use uuid::Uuid;
@@ -122,8 +118,8 @@ mod tests {
 
 struct Worker {
     bindings: mcp::Bindings,
-    store: Store,
-    keys: Keyring,
+    store: Arc<Store>,
+    keys: Option<Keyring>,
     config_hash: Option<String>,
     client: Client,
     provider: Provider,
@@ -237,7 +233,12 @@ impl Worker {
     async fn retained(&self, request: &GitHubCheck, budget: &mut usize) -> Check<()> {
         *budget = budget.checked_sub(1).ok_or(Unavailable)?;
         let snapshot = self.snapshot(request).await?;
-        let token = credential(&self.keys, request, snapshot.envelope).ok_or(Unavailable)?;
+        let token = credential(
+            self.keys.as_ref().ok_or(Unavailable)?,
+            request,
+            snapshot.envelope,
+        )
+        .ok_or(Unavailable)?;
         if let Binding::Personal { proof, .. } = &request.binding
             && proof.transport == tulipfarm_workspaces::history_sources::Transport::OfficialMcp
         {
@@ -879,20 +880,6 @@ impl Worker {
         guard.decision = self.verify(request).await.map_or_else(|d| d, |()| Granted);
         guard.decision
     }
-
-    async fn serve(&self, mut socket: UnixStream) -> Result<()> {
-        let mut data = Vec::new();
-        (&mut socket).take(65537).read_to_end(&mut data).await?;
-        ensure!(data.len() <= 65536);
-        if data == b"health" {
-            socket.write_all(b"ready").await?;
-            return Ok(());
-        }
-        let request: GitHubCheck = serde_json::from_slice(&data)?;
-        let decision = self.check(&request).await;
-        socket.write_all(&serde_json::to_vec(&decision)?).await?;
-        Ok(())
-    }
 }
 
 fn issue(body: &Value, number: u64) -> Check<()> {
@@ -1019,117 +1006,120 @@ fn download_identity(op: &DownloadOperation, body: Value) -> Check<Vec<u8>> {
     .map_err(|_| Unavailable)
 }
 
-pub async fn serve_local(repository: Option<&str>) -> Result<()> {
-    let db = Url::parse(&env::var("DATABASE_URL")?)?;
+pub struct Verifier {
+    worker: Arc<Worker>,
+    limit: Arc<Semaphore>,
+}
+
+impl Verifier {
+    pub fn configured(store: Arc<Store>) -> Result<Self> {
+        Self::new(store, None)
+    }
+
+    pub fn confined(store: Arc<Store>, repository: &str) -> Result<Self> {
+        Self::new(store, Some(repository))
+    }
+
+    fn new(store: Arc<Store>, repository: Option<&str>) -> Result<Self> {
+        let settings = tulipfarm_config::env_map_with_secret_files(&[
+            "INTEGRATION_CREDENTIAL_KEY",
+            "INTEGRATION_CREDENTIAL_PREVIOUS_KEYS",
+            "GITHUB_OAUTH_CLIENT_ID",
+            "GITHUB_OAUTH_CLIENT_SECRET",
+            "GITHUB_OAUTH_REDIRECT_URI",
+            "GITHUB_MCP_READ_BINDINGS",
+        ])?;
+        let config_hash = config_hash(&settings)?;
+        let keys = match parse_keyring(&settings, "INTEGRATION_CREDENTIAL") {
+            Ok(keys) => Some(keys),
+            Err(error) => {
+                if config_hash.is_some() {
+                    tracing::error!(%error, "GitHub history checks have no usable credential key");
+                }
+                None
+            }
+        };
+        let worker = Worker {
+            bindings: mcp::Bindings::parse(
+                settings
+                    .get("GITHUB_MCP_READ_BINDINGS")
+                    .map_or("[]", String::as_str),
+            )?,
+            pending: Mutex::new(HashMap::new()),
+            store,
+            keys,
+            config_hash,
+            client: Client::builder()
+                .no_proxy()
+                .redirect(redirect::Policy::none())
+                .user_agent("native-history-verifier")
+                .timeout(Duration::from_secs(2))
+                .build()?,
+            provider: provider(&settings, repository)?,
+        };
+        Ok(Self {
+            worker: Arc::new(worker),
+            limit: Arc::new(Semaphore::new(8)),
+        })
+    }
+}
+
+impl Authority for Verifier {
+    async fn check(&self, request: &GitHubCheck) -> Decision {
+        let Ok(permit) = self.limit.clone().try_acquire_owned() else {
+            return Unavailable;
+        };
+        let worker = self.worker.clone();
+        let request = request.clone();
+        tokio::spawn(async move {
+            let _permit = permit;
+            timeout(Duration::from_secs(8), worker.check(&request))
+                .await
+                .unwrap_or(Unavailable)
+        })
+        .await
+        .unwrap_or(Unavailable)
+    }
+}
+
+fn config_hash(settings: &HashMap<String, String>) -> Result<Option<String>> {
+    let values = [
+        "GITHUB_OAUTH_CLIENT_ID",
+        "GITHUB_OAUTH_CLIENT_SECRET",
+        "GITHUB_OAUTH_REDIRECT_URI",
+    ]
+    .map(|name| settings.get(name));
+    if values.iter().all(Option::is_none) {
+        return Ok(None);
+    }
     ensure!(
-        env::var("NODE_ENV")? == "test"
+        values.iter().all(|v| v.is_some_and(|s| !s.is_empty())),
+        "Invalid GitHub OAuth configuration"
+    );
+    Ok(Some(format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&values)?)
+    )))
+}
+
+fn provider(settings: &HashMap<String, String>, repository: Option<&str>) -> Result<Provider> {
+    let port = settings.get("GITHUB_FIXTURE_PORT").map(String::as_str);
+    if repository.is_none() && port.is_none() {
+        return Ok(Provider {
+            base: Url::parse("https://api.github.com/")?,
+            repository: None,
+        });
+    }
+    let setting = |name: &str| settings.get(name).map_or("", String::as_str);
+    let db = Url::parse(setting("DATABASE_URL"))?;
+    ensure!(
+        setting("NODE_ENV") == "test"
             && db.host_str() == Some("127.0.0.1")
             && db.username().starts_with("entry_")
             && db.path().starts_with("/storage_test_")
             && db.query().is_none()
-            && env::var_os("DATABASE_URL_FILE").is_none()
+            && !settings.contains_key("DATABASE_URL_FILE"),
+        "GitHub fixtures require a disposable test database"
     );
-    let provider = Provider::local(repository, env::var("GITHUB_FIXTURE_PORT").ok().as_deref())?;
-    serve(provider, Store::configured()?, env::vars().collect()).await
-}
-
-pub async fn serve_production() -> Result<()> {
-    ensure!(env::var("NODE_ENV")? == "production" && env::var_os("GITHUB_FIXTURE_PORT").is_none());
-    let settings = tulipfarm_config::env_map_with_secret_files(&[
-        "DATABASE_URL",
-        "INTEGRATION_CREDENTIAL_KEY",
-        "INTEGRATION_CREDENTIAL_PREVIOUS_KEYS",
-        "GITHUB_CONFIG_HASH",
-        "GITHUB_MCP_READ_BINDINGS",
-    ])?;
-    ensure!(
-        settings
-            .get("DATABASE_URL")
-            .is_some_and(|s| !s.trim().is_empty())
-    );
-    let provider = Provider {
-        base: Url::parse("https://api.github.com/")?,
-        repository: None,
-    };
-    serve(provider, Store::history_worker().await?, settings).await
-}
-
-struct SocketGuard(PathBuf);
-
-impl Drop for SocketGuard {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
-async fn serve(provider: Provider, store: Store, settings: HashMap<String, String>) -> Result<()> {
-    let config_hash = match settings.get("GITHUB_CONFIG_HASH").map(String::as_str) {
-        None | Some("disabled") => {
-            if let Some(raw) = settings.get("GITHUB_MCP_READ_BINDINGS") {
-                ensure!(serde_json::from_str::<Vec<Value>>(raw)?.is_empty());
-            }
-            None
-        }
-        Some(hash) if hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) => {
-            Some(hash.to_owned())
-        }
-        _ => anyhow::bail!("invalid GitHub configuration hash"),
-    };
-    let worker = Arc::new(Worker {
-        bindings: mcp::Bindings::parse(
-            settings
-                .get("GITHUB_MCP_READ_BINDINGS")
-                .map_or("[]", String::as_str),
-        )?,
-        pending: Mutex::new(HashMap::new()),
-        store,
-        keys: parse_keyring(&settings, "INTEGRATION_CREDENTIAL")?,
-        config_hash,
-        client: Client::builder()
-            .no_proxy()
-            .redirect(redirect::Policy::none())
-            .user_agent("native-history-verifier")
-            .timeout(Duration::from_secs(2))
-            .build()?,
-        provider,
-    });
-    let path = PathBuf::from(env::var("GITHUB_VERIFIER_SOCKET")?);
-    let directory = path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("missing directory"))?
-        .symlink_metadata()?;
-    ensure!(
-        path.is_absolute() && directory.is_dir() && directory.permissions().mode() & 0o077 == 0
-    );
-    let lock = std::fs::File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path.with_added_extension("lock"))?;
-    lock.try_lock()?;
-    if let Ok(existing) = path.symlink_metadata() {
-        ensure!(existing.file_type().is_socket());
-        std::fs::remove_file(&path)?;
-    }
-    let mut stop = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    let listener = UnixListener::bind(&path)?;
-    let guard = SocketGuard(path);
-    std::fs::set_permissions(&guard.0, std::fs::Permissions::from_mode(0o600))?;
-    let limit = Arc::new(Semaphore::new(8));
-    println!("ready");
-    loop {
-        let (socket, _) = tokio::select! {
-            result = listener.accept() => result?,
-            _ = stop.recv() => return Ok(()),
-            _ = tokio::signal::ctrl_c() => return Ok(()),
-        };
-        let Ok(permit) = limit.clone().try_acquire_owned() else {
-            continue;
-        };
-        let worker = worker.clone();
-        tokio::spawn(async move {
-            let _permit = permit;
-            let _ = timeout(Duration::from_secs(8), worker.serve(socket)).await;
-        });
-    }
+    Provider::local(repository, port)
 }

@@ -2,9 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { createConnection } from 'node:net';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +30,7 @@ import { credentialCipher as personalCipher } from '../../../packages/github/src
 import { configurationHash } from '../../../packages/github/src/provider.ts';
 import { credentialCipher as teamCipher } from '../../../packages/integrations/src/credentials.ts';
 import { readMigrations } from '../../database/src/migrations.ts';
+import { apiBinary } from '../src/api-binary.ts';
 import { mintAccessToken } from '../src/access-token-secret.ts';
 import { seedReceipts, sitesDomain } from './history-receipt-cases.ts';
 import { rustFront } from './rust-front.ts';
@@ -45,10 +44,6 @@ test('the public listener owns conversation reads and matches Fastify history', 
   url.username = `entry_${randomUUID().replaceAll('-', '')}`;
   url.password = randomBytes(32).toString('hex');
   const role = escapeIdentifier(url.username);
-  const readerUrl = new URL(url);
-  readerUrl.username = `history_${randomUUID().replaceAll('-', '')}`;
-  readerUrl.password = randomBytes(32).toString('hex');
-  const reader = escapeIdentifier(readerUrl.username);
   let app, front;
   t.after(async () => {
     try {
@@ -59,7 +54,7 @@ test('the public listener owns conversation reads and matches Fastify history', 
       await db.close();
       const admin = await connect(old.TEST_ADMIN_DATABASE_URL);
       try {
-        await admin.query(`DROP ROLE IF EXISTS ${role}, ${reader}`);
+        await admin.query(`DROP ROLE IF EXISTS ${role}`);
       } finally {
         await admin.end();
       }
@@ -76,10 +71,6 @@ test('the public listener owns conversation reads and matches Fastify history', 
  GRANT SELECT,INSERT,UPDATE,DELETE ON app.verifications,app.accounts TO ${role};
  GRANT SELECT,INSERT,UPDATE,DELETE ON app.api_rate_limits TO ${role};
  GRANT SELECT ON app.workspaces,app.workspace_storage TO ${role}`);
-  await db.databaseAdmin.query(`CREATE ROLE ${reader} LOGIN PASSWORD ${escapeLiteral(readerUrl.password)};
- GRANT CONNECT ON DATABASE ${escapeIdentifier(url.pathname.slice(1))} TO ${reader};
- GRANT USAGE ON SCHEMA app TO ${reader};
- GRANT SELECT (workspace_id, generation, stage, runtime_credential) ON app.workspace_storage TO ${reader}`);
   const previous = [];
   for (const version of [1, 27, 122]) {
     const stream = db.baseline.slice(0, version);
@@ -182,32 +173,14 @@ test('the public listener owns conversation reads and matches Fastify history', 
     ...catalog.map(([operation, name]) => ({ operation, name, contractDigest: toolContractDigest(pagedTool(name!)) })),
   ]);
   process.env.GITHUB_MCP_READ_BINDINGS = reviewed;
-  const githubEnv = { ...process.env };
   app = buildApp({ agentModel: null });
   let hits = 0;
   app.server.on('request', () => {
     hits++;
   });
   await app.ready();
-  delete process.env.GITHUB_MCP_READ_BINDINGS;
-  delete process.env.GITHUB_OAUTH_CLIENT_SECRET;
-  delete process.env.GITHUB_OAUTH_CLIENT_ID;
-  delete process.env.GITHUB_OAUTH_REDIRECT_URI;
-  delete process.env.INTEGRATION_CREDENTIAL_KEY;
-  delete process.env.INTEGRATION_CREDENTIAL_KEY_ID;
-  const dir = await mkdtemp('/tmp/history-');
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const socket = `${dir}/verify.sock`;
   const personalToken = randomUUID();
   const teamToken = randomUUID();
-  process.env.GITHUB_VERIFIER_SOCKET = socket;
-  for (const secret of [personalToken, teamToken, ring.keys.fixture])
-    assert.ok(!JSON.stringify(process.env).includes(secret));
-  front = await rustFront(app);
-  delete process.env.GITHUB_VERIFIER_SOCKET;
-  process.env.INTEGRATION_CREDENTIAL_KEY = ring.keys.fixture;
-  process.env.INTEGRATION_CREDENTIAL_KEY_ID = ring.activeKeyId;
-  const baseline = app.listeningOrigin;
   const accountId = randomUUID();
   const providerCalls: string[] = [];
   const started = Promise.withResolvers<void>();
@@ -227,6 +200,7 @@ test('the public listener owns conversation reads and matches Fastify history', 
   const run = { id: 13, status: 'completed', run_attempt: 1, head_sha: 'c'.repeat(40) };
   const teamHead = 'd'.repeat(40);
   let drift = false;
+  let providerAvailable = true;
   let overrideOutput: object | undefined;
   let teamProbe = false;
   let repeatCursor = false;
@@ -252,6 +226,7 @@ test('the public listener owns conversation reads and matches Fastify history', 
   };
   const mcpMethods: string[] = [];
   const provider = createServer(async (req, res) => {
+    if (!providerAvailable) return res.destroy();
     const path = req.url!;
     providerCalls.push(path);
     const send = (status: number, body: unknown) => {
@@ -484,6 +459,28 @@ test('the public listener owns conversation reads and matches Fastify history', 
   await once(provider, 'listening');
   const address = provider.address();
   assert.ok(address && typeof address === 'object');
+  process.env.GITHUB_FIXTURE_PORT = String(address.port);
+  const refuses = async (settings: NodeJS.ProcessEnv) => {
+    const denied = spawn(apiBinary(), [], {
+      env: {
+        ...process.env,
+        TULIPFARM_API_BIND: '127.0.0.1',
+        TULIPFARM_API_PORT: '0',
+        TULIPFARM_API_FALLBACK: app.listeningOrigin,
+        TULIPFARM_API_ORIGIN: 'http://127.0.0.1',
+        ...settings,
+      },
+      stdio: 'ignore',
+      timeout: 5000,
+    });
+    assert.deepEqual(await once(denied, 'close'), [1, null]);
+  };
+  front = await rustFront(app);
+  await refuses({ NODE_ENV: 'production' });
+  await refuses({ DATABASE_URL: db.connectionString });
+  await refuses({ GITHUB_OAUTH_CLIENT_SECRET: undefined });
+  delete process.env.GITHUB_FIXTURE_PORT;
+  const baseline = app.listeningOrigin;
   const http = globalThis.fetch;
   const runtime = createWorkspaceRuntime({
     replicaCount: 1,
@@ -497,8 +494,7 @@ test('the public listener owns conversation reads and matches Fastify history', 
     },
   });
   t.after(() => runtime.close());
-  const verifier = withGitHubSourceAuthorization(runtime, githubEnv);
-  let providerAvailable = true;
+  const verifier = withGitHubSourceAuthorization(runtime);
   t.mock.method(globalThis, 'fetch', async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const target = new URL(input instanceof Request ? input.url : input);
     if (target.hostname === '127.0.0.1') return http(input, init);
@@ -512,49 +508,39 @@ test('the public listener owns conversation reads and matches Fastify history', 
   const profile = old.NATIVE_PROFILE === 'release' ? 'release' : 'debug';
   const binary = (name: string) =>
     fileURLToPath(new URL(`../../../target/${profile}/examples/${name}`, import.meta.url));
-  const productionWorker = binary('../tulipfarm-history-worker');
-  function workerSettings(path: string, production: boolean, repository?: string) {
-    return {
-      NODE_ENV: production ? 'production' : env.NODE_ENV,
-      DATABASE_URL: production ? readerUrl.href : env.DATABASE_URL,
-      WORKSPACE_STORAGE_CAPABILITY: env.WORKSPACE_STORAGE_CAPABILITY,
-      WORKSPACE_RUNTIME_KEY_ID: env.WORKSPACE_RUNTIME_KEY_ID,
-      WORKSPACE_RUNTIME_KEY: env.WORKSPACE_RUNTIME_KEY,
-      INTEGRATION_CREDENTIAL_KEY_ID: ring.activeKeyId,
-      INTEGRATION_CREDENTIAL_KEY: ring.keys.fixture,
-      GITHUB_CONFIG_HASH: configurationHash(oauth),
-      GITHUB_MCP_READ_BINDINGS: reviewed,
-      GITHUB_FIXTURE_PORT: repository || production ? undefined : String(address.port),
-      GITHUB_VERIFIER_SOCKET: path,
-    };
-  }
-  async function startVerifier(
-    path: string,
-    repository?: string,
-    production = false,
-    overrides: NodeJS.ProcessEnv = {},
-  ) {
-    const executable = production ? productionWorker : binary('github_verifier');
-    const worker = spawn(executable, repository ? ['--verify-repository', repository] : [], {
-      env: { ...workerSettings(path, production, repository), ...overrides },
-      stdio: ['ignore', 'pipe', 'inherit'],
+  function startVerifier(repository?: string, overrides: NodeJS.ProcessEnv = {}) {
+    const checker = spawn(binary('github_verifier'), repository ? ['--verify-repository', repository] : [], {
+      env: {
+        ...process.env,
+        GITHUB_FIXTURE_PORT: repository ? undefined : String(address.port),
+        ...overrides,
+      },
+      stdio: ['pipe', 'pipe', 'inherit'],
     });
-    const stopped = once(worker, 'close');
+    const stopped = once(checker, 'close');
+    const waiting = new Map<number, (decision: string) => void>();
+    createInterface({ input: checker.stdout }).on('line', line => {
+      const { id, decision } = JSON.parse(line);
+      waiting.get(id)!(decision);
+      waiting.delete(id);
+    });
     t.after(async () => {
-      worker.kill();
+      checker.kill();
       await stopped;
     });
-    assert.deepEqual(
-      await Promise.race([
-        stopped,
-        once(createInterface({ input: worker.stdout }), 'line', { signal: AbortSignal.timeout(10000) }),
-      ]),
-      ['ready'],
-    );
-    assert.equal((await stat(path)).mode & 0o777, 0o600);
-    return { worker, stopped };
+    let id = 0;
+    return async (request: object) => {
+      const reply = Promise.withResolvers<string>();
+      waiting.set(++id, reply.resolve);
+      checker.stdin.write(`${JSON.stringify({ id, request })}\n`);
+      return Promise.race([
+        reply.promise,
+        stopped.then(() => assert.fail('GitHub checker exited')),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('GitHub check timeout')), 10000).unref()),
+      ]);
+    };
   }
-  const { worker, stopped } = await startVerifier(socket);
+  const check = startVerifier();
   async function login(email: string) {
     const response = await fetch(`${baseline}/v1/dev/session?email=${email}`, { redirect: 'manual' });
     assert.equal(response.status, 302);
@@ -1258,50 +1244,16 @@ test('the public listener owns conversation reads and matches Fastify history', 
     origin: { kind: 'chat', conversationId: chat },
     binding: { Personal: { account_id: accountId, proof: github(1).proof } },
   };
-  async function ipc(input: object, path = socket) {
-    const channel = createConnection(path);
-    channel.setTimeout(5000, () => channel.destroy(new Error('IPC timeout')));
-    channel.end(JSON.stringify(input));
-    let reply = '';
-    for await (const chunk of channel) reply += chunk;
-    return reply;
-  }
-  const beforeIpc = providerCalls.length;
-  const liveSocket = `${dir}/worker.sock`;
-  const productionSettings = workerSettings(liveSocket, true);
-  async function refuses(settings: NodeJS.ProcessEnv) {
-    const denied = spawn(productionWorker, [], { env: settings, stdio: 'ignore', timeout: 5000 });
-    assert.deepEqual(await once(denied, 'close'), [1, null]);
-  }
-  await refuses({ ...productionSettings, GITHUB_FIXTURE_PORT: String(address.port) });
-  await refuses({ ...productionSettings, DATABASE_URL: db.connectionString });
-  await refuses({ ...productionSettings, DATABASE_URL: url.href });
-  await refuses({ ...productionSettings, GITHUB_CONFIG_HASH: 'invalid' });
-  await db.databaseAdmin.query(`GRANT UPDATE (stage) ON app.workspace_storage TO ${reader}`);
-  await refuses(productionSettings);
-  await db.databaseAdmin.query(`REVOKE UPDATE (stage) ON app.workspace_storage FROM ${reader}`);
-  const health = () =>
-    once(spawn(productionWorker, ['--healthcheck'], { env: productionSettings, stdio: 'ignore' }), 'close');
-  const disabled = await startVerifier(liveSocket, undefined, true, {
-    GITHUB_CONFIG_HASH: 'disabled',
-    GITHUB_MCP_READ_BINDINGS: '[]',
+  const beforeCheck = providerCalls.length;
+  const withoutGitHub = startVerifier(undefined, {
+    GITHUB_OAUTH_CLIENT_ID: undefined,
+    GITHUB_OAUTH_CLIENT_SECRET: undefined,
+    GITHUB_OAUTH_REDIRECT_URI: undefined,
+    GITHUB_MCP_READ_BINDINGS: undefined,
   });
-  assert.deepEqual(await health(), [0, null]);
-  assert.equal(await ipc(request, liveSocket), '"Revoked"');
-  disabled.worker.kill();
-  await disabled.stopped;
-  const service = await startVerifier(liveSocket, undefined, true);
-  await refuses(productionSettings);
-  const staleCheck = { ...request, revision: 'stale' };
-  assert.equal(await ipc(staleCheck, liveSocket), '"Revoked"');
-  service.worker.kill('SIGKILL');
-  assert.deepEqual(await service.stopped, [null, 'SIGKILL']);
-  assert.deepEqual(await health(), [1, null]);
-  const replacement = await startVerifier(liveSocket, undefined, true);
-  assert.equal(await ipc(staleCheck, liveSocket), '"Revoked"');
-  replacement.worker.kill();
-  assert.deepEqual(await replacement.stopped, [0, null]);
-  await assert.rejects(stat(liveSocket), { code: 'ENOENT' });
+  assert.equal(await withoutGitHub(request), 'Revoked');
+  const withoutKey = startVerifier(undefined, { INTEGRATION_CREDENTIAL_KEY: undefined });
+  assert.equal(await withoutKey(request), 'Unavailable');
   const invalidProof = { ...github(1).proof, accessTargets: [github(2).proof.operation] };
   for (const invalid of [
     { user: other.id },
@@ -1310,7 +1262,7 @@ test('the public listener owns conversation reads and matches Fastify history', 
     { revision: '1:1' },
     { binding: { Personal: { account_id: accountId, proof: invalidProof } } },
   ])
-    assert.equal(await ipc({ ...request, ...invalid }), '"Revoked"');
+    assert.equal(await check({ ...request, ...invalid }), 'Revoked');
   const actor = { kind: 'human' as const, userId: member.id, membershipId: member.mid };
   const verify = (source: object, milliseconds: number, viewer = actor) =>
     deferRemoteSourceChecks(
@@ -1328,31 +1280,30 @@ test('the public listener owns conversation reads and matches Fastify history', 
   await assert.rejects(verify(github(1), 5000, { ...actor, membershipId: other.mid }), revoked);
   await assert.rejects(verify({ ...github(1), selectionVersion: 2 }, 5000), revoked);
   await assert.rejects(verify(github(1), -1), SourceAuthorizationUnavailable);
-  assert.equal(providerCalls.length, beforeIpc);
+  assert.equal(providerCalls.length, beforeCheck);
   await assert.rejects(verify(github(11), 400), SourceAuthorizationUnavailable);
   assert.equal(providerCalls.at(-1), '/repos/fixture/history/issues/11');
-  assert.equal(await ipc(request), '"Granted"');
-  const scopedSocket = `${dir}/scoped.sock`;
-  await startVerifier(scopedSocket, 'fixture/other');
-  assert.equal(await ipc(request, scopedSocket), '"Unavailable"');
-  assert.equal(await ipc({ ...request, user: other.id }), '"Revoked"');
-  assert.equal(await ipc({ ...request, selection_version: 2 }), '"Revoked"');
-  assert.equal(await ipc({ ...request, revision: 'stale' }), '"Revoked"');
-  assert.equal(providerCalls.length, beforeIpc + 2);
+  assert.equal(await check(request), 'Granted');
+  const scoped = startVerifier('fixture/other');
+  assert.equal(await scoped(request), 'Unavailable');
+  assert.equal(await check({ ...request, user: other.id }), 'Revoked');
+  assert.equal(await check({ ...request, selection_version: 2 }), 'Revoked');
+  assert.equal(await check({ ...request, revision: 'stale' }), 'Revoked');
+  assert.equal(providerCalls.length, beforeCheck + 2);
   const overlap = { ...request, binding: { Personal: { account_id: accountId, proof: github(12).proof } } };
-  const firstCheck = ipc(overlap);
+  const firstCheck = check(overlap);
   assert.equal(await Promise.race([started.promise, firstCheck]), undefined);
-  const secondCheck = ipc(overlap);
+  const secondCheck = check(overlap);
   try {
-    assert.equal(await ipc({ ...overlap, revision: 'stale' }), '"Revoked"');
-    assert.equal(await ipc(request), '"Granted"');
+    assert.equal(await check({ ...overlap, revision: 'stale' }), 'Revoked');
+    assert.equal(await check(request), 'Granted');
   } finally {
     finish.resolve();
   }
-  assert.deepEqual(await Promise.all([firstCheck, secondCheck]), ['"Granted"', '"Granted"']);
+  assert.deepEqual(await Promise.all([firstCheck, secondCheck]), ['Granted', 'Granted']);
   const checks = () => providerCalls.filter(path => path === '/repos/fixture/history/issues/12').length;
   assert.equal(checks(), 1);
-  assert.equal(await ipc(overlap), '"Granted"');
+  assert.equal(await check(overlap), 'Granted');
   assert.equal(checks(), 2);
   const accounts = table('tf_atlassian_accounts');
   const atlasGrants = table('tf_atlassian_account_team_grants');
@@ -2354,15 +2305,13 @@ test('the public listener owns conversation reads and matches Fastify history', 
   await setSources([teamSource(comments)]);
   assert.doesNotMatch(JSON.stringify(await protectedPage()), /Answer/);
   assert.equal(providerCalls.length, beforeTeamDenied);
-  worker.kill();
-  await stopped;
   await db.platform.query(
     `UPDATE ${selection} SET integration_id=NULL,integration_generation=NULL,investigation=false,account_id=$2,account_generation=1,version=4 WHERE conversation_id=$1`,
     [chat, accountId],
   );
   await setSources([{ ...github(1), selectionVersion: 4 }]);
-  await protectedPage(503);
   providerAvailable = false;
+  await protectedPage(503);
   await fastifyPage(503);
   await setSources([]);
   await db.platform.query(

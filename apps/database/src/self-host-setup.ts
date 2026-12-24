@@ -6,7 +6,7 @@ import { loadSecretFiles, SecretFileError } from '@tulipfarm/config/secret-files
 import { z } from 'zod';
 import { installExtensions } from './extensions.ts';
 import { loadDatabaseExtensions, migrate } from './migrations.ts';
-import { bootstrap, connect, ensureKeepDatabase, historyReaderRole } from './postgres.ts';
+import { bootstrap, connect, ensureKeepDatabase } from './postgres.ts';
 import { createEmailLogin, inspectEmailLogin } from './product-release-access.ts';
 import { productEmailRole, ProductReleaseError } from './product-release.ts';
 import { DatabaseError } from './config.ts';
@@ -25,20 +25,18 @@ import {
   type ObjectStorage,
 } from './setup.ts';
 
-const help = `Usage: pnpm self-host:setup --out DIR [--api-out API_DIR] [--history-out HISTORY_DIR]
+const help = `Usage: pnpm self-host:setup --out DIR
 
 Prepares an empty PostgreSQL server and S3-compatible bucket for a self-hosted
 TulipFarm, then writes generated service environment files to DIR:
 
   api.env  worker.env  storage-worker.env  temporal.env  keep.env  state.json
 
-History reader files go in HISTORY_DIR (default DIR/history). Back up that directory too.
-Safe to rerun. state.json holds the other generated keys and passwords; later runs reuse
+Safe to rerun. state.json holds every generated key and password; later runs reuse
 it so encrypted data stays readable. Keep DIR private and back it up, or import the
 files into your secret store and delete them. Output never prints secret values.
 
 Environment:
-  HISTORY_READER_PASSWORD              Optional externally managed password for tulipfarm_history_reader.
   TULIPFARM_DATABASE_ADMIN_URL          Superuser URL, for example postgresql://postgres:PASSWORD@postgres:5432/postgres
                                         Query parameters such as ?sslmode=require are copied to generated URLs.
   TULIPFARM_DATABASE_HOST               Optional host:port that services use. Defaults to the admin URL host.
@@ -119,30 +117,8 @@ function withDatabase(url: string, database: string) {
   return parsed.href;
 }
 
-async function historyPassword(directory: string) {
-  if (process.env.HISTORY_READER_PASSWORD !== undefined) return process.env.HISTORY_READER_PASSWORD;
-  const path = join(directory, 'password');
-  try {
-    return hex.parse(await readFile(path, 'utf8'));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
-      throw new SetupError('Restore the private history password from backup.');
-  }
-  const password = randomHex();
-  await writeFile(path, password, { mode: 0o600, flag: 'wx' });
-  return password;
-}
-
 async function main() {
-  const { values } = parseArgs({
-    options: {
-      out: { type: 'string' },
-      'api-out': { type: 'string' },
-      'history-out': { type: 'string' },
-      help: { type: 'boolean' },
-    },
-    strict: true,
-  });
+  const { values } = parseArgs({ options: { out: { type: 'string' }, help: { type: 'boolean' } }, strict: true });
   if (values.help) {
     process.stdout.write(help);
     return;
@@ -160,9 +136,6 @@ async function main() {
   const out = resolve(values.out);
   await mkdir(out, { recursive: true, mode: 0o700 });
   const state = await loadState(join(out, 'state.json'));
-  const historyOut = resolve(values['history-out'] ?? join(out, 'history'));
-  await mkdir(historyOut, { recursive: true, mode: 0o700 });
-  const historyReader = await historyPassword(historyOut);
 
   const adminUrl = env.TULIPFARM_DATABASE_ADMIN_URL;
   const admin = new URL(adminUrl);
@@ -186,7 +159,6 @@ async function main() {
       owner: state.roles.owner,
       application: state.roles.application,
       temporal: state.roles.temporal,
-      historyReader,
     }),
   );
 
@@ -255,16 +227,8 @@ async function main() {
     databaseUrl: databaseUrl(endpoint, 'tulipfarm', state.roles.application),
   });
   const generator = 'pnpm self-host:setup';
-  for (const [name, value] of Object.entries({
-    DATABASE_URL: databaseUrl(endpoint, historyReaderRole, historyReader),
-    WORKSPACE_RUNTIME_KEY: state.keys.runtime,
-    INTEGRATION_CREDENTIAL_KEY: state.keys.integration,
-  }))
-    await writeFile(join(historyOut, name), value, { mode: 0o600 });
   const keep = { KEEP_ENDPOINT: 'http://keep:7357', KEEP_TOKEN: state.keep.token };
-  const apiOut = values['api-out'] ? resolve(values['api-out']) : out;
-  await mkdir(apiOut, { recursive: true, mode: 0o700 });
-  await writeEnvFile(join(apiOut, 'api.env'), generator, {
+  await writeEnvFile(join(out, 'api.env'), generator, {
     ...services.api,
     ...keep,
     BETTER_AUTH_SECRET: state.betterAuthSecret,
