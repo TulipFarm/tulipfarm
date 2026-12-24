@@ -16,7 +16,7 @@ import {
 import { billingSource, errorSite, log, ModelCallError } from '@tulipfarm/observability';
 import { modelDecisionSchema, type DecisionRejectionInfo } from './model.ts';
 import { providerFetch } from './provider-fetch.ts';
-import { planSessionFetch, type PlanSessionProvider } from './plan-sessions.ts';
+import { planSessionFetch, type PlanSessionProvider, type OnModelActivity } from './plan-sessions.ts';
 import { type StreamTrace } from './inference-stream.ts';
 import { withoutReasoningMarkup } from './reasoning-markup.ts';
 import { modelCallTimeoutMs } from '@tulipfarm/config/timeouts';
@@ -127,6 +127,7 @@ export function dispatchProviderRequest(
   headers: Record<string, string>,
   body: string,
   signal: AbortSignal,
+  onActivity?: OnModelActivity,
 ): Promise<Response> {
   if (planSessionRoute(route)) {
     return planSessionFetch(
@@ -134,6 +135,7 @@ export function dispatchProviderRequest(
       route.provider === 'github-copilot' ? route.apiKey : (route.accessToken ?? ''),
       body,
       signal,
+      onActivity,
     );
   }
   return providerFetch(url, {

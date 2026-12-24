@@ -50,7 +50,6 @@ export const rejectionCauses: Record<ToolRejection, string> = {
   'render-batch': 'I tried to show the answer while other work was still running',
   'unknown-tool': "I tried to use a step that isn't available in this chat",
   'invalid-arguments': "the details I sent weren't in the format that step needs",
-  'write-batch': 'I tried to make several changes in one step',
   'mcp-invalid': "my requests didn't match what the connected app accepts",
   'ungrounded-outbound': "I tried to send something that wasn't backed by data I had read",
 };
@@ -165,13 +164,11 @@ export const agentAuthoringRefusal = (text: string) =>
   /\b(?:agents[._](?:context|draft)|(?:drafting|authoring) tools?)\b`?(?: tool| function)?(?:\s+|:\s*)(?:(?:(?:is|are)\s+)?(?:currently\s+)?(?:unavailable|not (?:available|offered|enabled|provided))|(?:isn't|isn’t|aren't|aren’t)\s+(?:currently\s+)?(?:available|offered|enabled|provided))\b|\b(?:i|we) (?:do not|don't|don’t) have (?:access to )?(?:the )?`?(?:agents[._](?:context|draft)|(?:drafting|authoring) tools?)\b/i.test(
     text,
   );
-const appDraftFileWrites = new Set(['apps.files.write', 'apps.files.delete']);
-export const isAppDraftFileWrite = (call: FrameworkCall) => appDraftFileWrites.has(call.tool);
 export const batchesWithReads = (call: FrameworkCall) => readOnlyCall(call) || call.tool === 'tables.import.file';
-export const writeAlone =
-  'Not run. Request a tool that changes data alone, in its own response. Read-only tools can run together.';
-export const writeHeld =
-  'Not run, because a tool that changes data must be requested alone. The read-only calls of this response ran. Request this call again on its own if it is still needed.';
+export const afterIncomplete =
+  'Not run, because an earlier call in this response did not complete. Check its result, then request this call again if it is still needed.';
+export const alreadyRan =
+  'Not run. This exact action already has a receipt in this turn. Use its existing result or a read-only status tool. A receipt is not proof of success; do not repeat a pending, failed, or uncertain action.';
 export const completionCheckSchema = z.strictObject({
   decision: z.strictObject({
     status: z.enum(['completed', 'waiting', 'refused', 'blocked', 'continue']),

@@ -251,7 +251,7 @@ export type ToolInferenceContext = {
   priorCalls?: number;
   priorToolCalls?: readonly unknown[];
   priorFileResults?: readonly { call: unknown; result: unknown }[];
-  priorToolResults?: readonly { call: unknown; output: unknown }[];
+  priorToolResults?: readonly { call: unknown; output: unknown; beforeRetry?: boolean | undefined }[];
   readWorkspaceDirectory?: (() => Promise<unknown>) | undefined;
   priorReviewCards?: readonly ReviewCardReference[];
   reviewCards?: ((references: readonly ReviewCardReference[]) => Promise<readonly ReviewCardState[]>) | undefined;
@@ -334,7 +334,6 @@ export type ToolRejection =
   | 'render-batch'
   | 'unknown-tool'
   | 'invalid-arguments'
-  | 'write-batch'
   | 'mcp-invalid'
   | 'ungrounded-outbound';
 type NativeStep =

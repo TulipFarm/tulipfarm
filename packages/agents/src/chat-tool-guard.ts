@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { toolOutcomeStatus } from '@tulipfarm/conversations/tool-activity';
 import { canonicalJson } from '@tulipfarm/tables/canonical';
 import { createApiCallGuard } from './api-call-guard.ts';
 import { readOnlyCall, type FrameworkCall } from './tools.ts';
@@ -9,30 +10,40 @@ const repeatableTools = new Set<string>(['tables.import.file']);
 const rerunAfterWrite = new Set<string>(['apps.preview.build']);
 const repeatable = (call: { tool: string; method?: unknown; action?: unknown; importSelection?: unknown }) =>
   repeatableTools.has(call.tool) || readOnlyCall(call);
-const failedOutput = (output: string) => {
+const outputFields = z.looseObject({ error: z.unknown(), status: z.unknown(), executed: z.unknown() }).partial();
+const parseOutput = (output: string) => {
   try {
-    const value: unknown = JSON.parse(output.slice(output.indexOf('{')));
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-    const { error, status } = value as { error?: unknown; status?: unknown };
-    return (typeof error === 'string' && error !== 'approval-pending') || status === 'failed';
+    return outputFields.safeParse(JSON.parse(output.slice(output.indexOf('{')))).data;
   } catch {
-    return false;
+    return undefined;
   }
 };
+const skippedOutput = (output: string) => parseOutput(output)?.executed === false;
+const failedOutput = (output: string) => {
+  const { error, status } = parseOutput(output) ?? {};
+  return (typeof error === 'string' && error !== 'approval-pending') || status === 'failed';
+};
+const outputText = (output: unknown) => (typeof output === 'string' ? output : JSON.stringify(output ?? null));
 const fingerprint = (value: unknown) => createHash('sha256').update(canonicalJson(value)).digest('hex');
 
 export function createChatToolGuard(
   priorCalls: readonly unknown[] = [],
-  priorResults: readonly { call: unknown; output: unknown }[] = [],
+  priorResults: readonly { call: unknown; output: unknown; beforeRetry?: boolean | undefined }[] = [],
 ) {
   const writes = new Set<string>();
   const wrote = (call: { tool: string }) => {
     if (!rerunAfterWrite.has(call.tool)) for (const tool of rerunAfterWrite) writes.delete(fingerprint({ tool }));
     writes.add(fingerprint(call));
   };
+  const skipped = priorResults
+    .filter(({ output }) => skippedOutput(outputText(output)))
+    .map(({ call }) => fingerprint(call));
   for (const value of priorCalls) {
     const call = z.object({ tool: z.string() }).passthrough().parse(value);
-    if (!repeatable(call)) wrote(call);
+    if (repeatable(call)) continue;
+    const skip = skipped.indexOf(fingerprint(call));
+    if (skip < 0) wrote(call);
+    else skipped.splice(skip, 1);
   }
   const reads = new Set<string>();
   const api = createApiCallGuard(priorCalls, priorResults);
@@ -42,10 +53,15 @@ export function createChatToolGuard(
     if (!rerunAfterWrite.has(call.tool)) writeFailures.set(call.tool, (writeFailures.get(call.tool) ?? 0) + 1);
     return true;
   };
-  for (const { call, output } of priorResults) {
+  const settledWrite = (call: { tool: string; method?: unknown }, output: string) => {
+    if (!repeatable(call) && toolOutcomeStatus(parseOutput(output), call.tool) === 'completed')
+      writeFailures.delete(call.tool);
+  };
+  for (const { call, output, beforeRetry } of priorResults) {
     const parsed = z.object({ tool: z.string() }).passthrough().safeParse(call);
-    if (parsed.success && parsed.data.tool !== 'api.request')
-      failedWrite(parsed.data, typeof output === 'string' ? output : JSON.stringify(output ?? null));
+    if (beforeRetry || !parsed.success || parsed.data.tool === 'api.request') continue;
+    const text = outputText(output);
+    if (!skippedOutput(text) && !failedWrite(parsed.data, text)) settledWrite(parsed.data, text);
   }
   let idleRounds = 0;
   return {
@@ -77,6 +93,7 @@ export function createChatToolGuard(
       return api.refused(call) || (!repeatable(call) && writes.has(fingerprint(call)));
     },
     record(call: FrameworkCall, output: string) {
+      if (call.tool !== 'api.request' && skippedOutput(output)) return;
       let failed = false;
       if (call.tool === 'api.request')
         try {
@@ -93,6 +110,7 @@ export function createChatToolGuard(
         return;
       }
       if (!repeatable(call)) {
+        settledWrite(call, output);
         wrote(call);
         reads.clear();
         idleRounds = 0;

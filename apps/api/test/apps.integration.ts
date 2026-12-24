@@ -315,6 +315,20 @@ test('app routes answer members by role and repeat safely', { timeout: 60000 }, 
   assert.equal(approved.body.approval.monthlyLimitUnits, '5000');
   assert.equal(approved.body.role, null);
 
+  await t.test('an admin without access can open an app but not edit, share or publish it', async () => {
+    assert.equal((await http(admin, 'GET', `/${appId}`)).body.role, null);
+    const self = `/${appId}/grants/member:${workspace.membershipId}`;
+    for (const [method, path, body] of [
+      ['PATCH', `/${appId}`, { title: 'Changed by an admin' }],
+      ['GET', `/${appId}/grants`],
+      ['PUT', self, { role: 'edit' }],
+      ['POST', `/${appId}/publish`, { ...publish, requestId: randomUUID() }],
+    ]) {
+      const refused = await http(admin, method, path, body);
+      assert.deepEqual([refused.status, refused.body.failure.code], [403, 'forbidden'], `${method} ${path}`);
+    }
+  });
+
   const published = await http(editor, 'POST', `/${appId}/publish`, publish);
   assert.equal(published.status, 202);
   assert.equal(published.body.operation.kind, 'publish');

@@ -48,6 +48,7 @@ import { agentApi } from '@/features/agents/api';
 import { useWorkflows } from '@/features/workflows/queries';
 import { filesApi } from '@/features/files/api';
 import { appApi } from '@/features/apps/api';
+import { canEdit } from '@/features/apps/labels';
 import { useAppChanges, useApps } from '@/features/apps/queries';
 import { skillApi } from '@/features/skills/api';
 import { useSkills } from '@/features/skills/queries';
@@ -470,7 +471,6 @@ export function SharingSettingsPage() {
 
     if (appsRead.state.kind === 'ready') {
       for (const app of appsRead.state.data) {
-        const canEdit = app.role === 'edit' || app.role === null;
         const label =
           app.kind === 'public'
             ? 'Public link'
@@ -494,8 +494,8 @@ export function SharingSettingsPage() {
             people: [],
             teams: [],
           },
-          canShare: canEdit,
-          canBulkGeneral: canEdit && app.kind !== 'public',
+          canShare: canEdit(app),
+          canBulkGeneral: canEdit(app) && app.kind !== 'public',
           isFolder: false,
           asset: { kind: 'app', id: app.id, name: app.title, app },
         });
@@ -860,15 +860,12 @@ export function SharingSettingsPage() {
                               </div>
 
                               <div className="flex w-28 shrink-0 items-center justify-end gap-1">
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  disabled={!row.canShare}
-                                  onClick={() => setSharing(row.asset)}
-                                >
-                                  <ShareIcon size="sm" aria-hidden="true" />
-                                  Share
-                                </Button>
+                                {row.canShare && (
+                                  <Button variant="outline" size="sm" onClick={() => setSharing(row.asset)}>
+                                    <ShareIcon size="sm" aria-hidden="true" />
+                                    Share
+                                  </Button>
+                                )}
                                 <DropdownMenu>
                                   <DropdownMenuTrigger
                                     render={
@@ -883,10 +880,12 @@ export function SharingSettingsPage() {
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent size="menu" align="end">
                                     <DropdownMenuGroup>
-                                      <DropdownMenuItem disabled={!row.canShare} onClick={() => setSharing(row.asset)}>
-                                        <ShareIcon size="sm" aria-hidden="true" />
-                                        Manage access
-                                      </DropdownMenuItem>
+                                      {row.canShare && (
+                                        <DropdownMenuItem onClick={() => setSharing(row.asset)}>
+                                          <ShareIcon size="sm" aria-hidden="true" />
+                                          Manage access
+                                        </DropdownMenuItem>
+                                      )}
                                       <DropdownMenuItem render={assetOpenElement(row, workspace.slug)}>
                                         <ExternalLinkIcon size="sm" aria-hidden="true" />
                                         Open
